@@ -454,6 +454,77 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         tensor_value_typed(self.types, data, element, shape, span)
     }
 
+    /// Scalar fused multiply-add `a.fma(b, c)` with single rounding in the destination float format.
+    pub(super) fn scalar_fma(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [a_op, b_op, c_op] = args else {
+            return Err(RunnerError::internal(span, "fma arity"));
+        };
+        let (Value::Float(a), Value::Float(b), Value::Float(c)) = (
+            self.eval_operand(a_op, span)?,
+            self.eval_operand(b_op, span)?,
+            self.eval_operand(c_op, span)?,
+        ) else {
+            return Err(RunnerError::internal(span, "fma operand type mismatch"));
+        };
+        let format = self
+            .prepared
+            .width_facts
+            .effective(self.types, return_ty.semantic_id())
+            .and_then(NumericWidth::float_format)
+            .unwrap_or(radix_types::FloatFormat::F64);
+        Ok(Value::Float(format.fma(a, b, c)))
+    }
+
+    /// Elementwise fused multiply-add `a.fma(b, c)` over three equal-shape float tensors.
+    pub(super) fn tensor_fma(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+    ) -> Result<Value, RunnerError> {
+        let [a_op, b_op, c_op] = args else {
+            return Err(RunnerError::internal(span, "tensor fma arity"));
+        };
+        let a_tensor = self.tensor_arg(a_op, span)?;
+        let b_tensor = self.tensor_arg(b_op, span)?;
+        let c_tensor = self.tensor_arg(c_op, span)?;
+        let shape = a_tensor.borrow().shape.clone();
+        if b_tensor.borrow().shape != shape || c_tensor.borrow().shape != shape {
+            return Err(RunnerError::internal(
+                span,
+                "tensor fma operand shapes differ",
+            ));
+        }
+        let element = self.tensor_element_type(return_ty);
+        let format = element
+            .and_then(|element| self.prepared.width_facts.effective(self.types, element))
+            .and_then(NumericWidth::float_format)
+            .unwrap_or(radix_types::FloatFormat::F64);
+        let as_vals = self.tensor_logical_values(&a_tensor, span)?;
+        let bs_vals = self.tensor_logical_values(&b_tensor, span)?;
+        let cs_vals = self.tensor_logical_values(&c_tensor, span)?;
+        let mut data = Vec::with_capacity(as_vals.len());
+        for ((a, b), c) in as_vals.into_iter().zip(bs_vals).zip(cs_vals) {
+            let (Value::Float(a), Value::Float(b), Value::Float(c)) = (a, b, c) else {
+                return Err(RunnerError::internal(
+                    span,
+                    "tensor fma element type mismatch",
+                ));
+            };
+            let mapped = Value::Float(format.fma(a, b, c));
+            data.push(match element {
+                Some(element) => self.store_tensor_element(element, mapped, span)?,
+                None => mapped,
+            });
+        }
+        tensor_value_typed(self.types, data, element, shape, span)
+    }
+
     /// Map runner GELU over Float cells; retain shape/compatible backing kind.
     pub(super) fn tensor_gelu(
         &mut self,

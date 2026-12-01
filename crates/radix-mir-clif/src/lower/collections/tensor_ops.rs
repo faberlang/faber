@@ -382,6 +382,43 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(result), Rep::Tensor)
     }
 
+    /// Lower elementwise fused multiply-add `a.fma(b, c)` over three equal-shape float tensors
+    /// through the host tensor bridge.
+    pub(in crate::lower) fn tensor_fma(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([a_op, b_op, c_op], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor fma operation shape"));
+        };
+        let (a, a_rep) = self.scalar(a_op)?;
+        let (b, b_rep) = self.scalar(b_op)?;
+        let (c, c_rep) = self.scalar(c_op)?;
+        if a_rep != Rep::Tensor || b_rep != Rep::Tensor || c_rep != Rep::Tensor {
+            return Err(Decline::new("tensor fma operands"));
+        }
+        let Type::Tensor(element, _) =
+            resolve(self.state.input.types, call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor fma result type"));
+        };
+        let kind = tensor_kind_code(self.state.input.types, *element)
+            .or_else(|| packed_tensor_kind_code(self.state.input.types, *element))
+            .ok_or_else(|| {
+                crate::lower::decline_not_yet!(
+                    "tensor_fma_result_element",
+                    "tensor fma result element"
+                )
+            })?;
+        let kind_val = self.builder.ins().iconst(types::I64, kind);
+        let result = self
+            .call_runtime(&abi::device::TENSOR_FMA, &[a, b, c, kind_val])?
+            .ok_or_else(|| Decline::new("tensor fma result"))?;
+        self.define_result(destination, Some(result), Rep::Tensor)
+    }
+
     /// Lower whole-tensor equality, whose result is one scalar boolean.
     pub(in crate::lower) fn tensor_whole_eq(
         &mut self,

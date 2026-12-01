@@ -329,6 +329,24 @@ fn expand_site(
             shape.element,
             site.return_ty,
         ),
+        MirVectorOp::Fma => {
+            let [a, b, c] = places.as_slice() else {
+                return Err(site_error(
+                    site,
+                    VECTOR_OP_ARITY,
+                    "vector fma requires three operands",
+                ));
+            };
+            fma_lanes(
+                &mut head,
+                a,
+                b,
+                c,
+                shape.width,
+                shape.element,
+                site.return_ty,
+            )
+        }
         MirVectorOp::Not => not_lanes(&mut head, lhs, shape.width, shape.element, site.return_ty),
         MirVectorOp::Select => {
             let split = SelectSplit {
@@ -801,6 +819,28 @@ fn ldexp_lanes(
             b.lane_call(
                 MirIntrinsic::Collection(MirCollectionOp::Ldexp),
                 vec![lane(vector, i), exp_operand],
+                element,
+            )
+        })
+        .collect();
+    b.construct_vector(fields, result)
+}
+
+/// Lane-wise fused multiply-add `a.fma(b, c)` over three equal-width float vectors.
+fn fma_lanes(
+    b: &mut Lanes<'_>,
+    a: &MirPlace,
+    mul: &MirPlace,
+    add: &MirPlace,
+    width: u8,
+    element: MirType,
+    result: MirType,
+) -> MirOperand {
+    let fields = (0..width)
+        .map(|i| {
+            b.lane_call(
+                MirIntrinsic::Collection(MirCollectionOp::Fma),
+                vec![lane(a, i), lane(mul, i), lane(add, i)],
                 element,
             )
         })

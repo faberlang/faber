@@ -565,6 +565,49 @@ pub(super) unsafe extern "C" fn tensor_ldexp_tensor(
     })
 }
 
+/// Elementwise fused multiply-add `(a_handle, b_handle, c_handle, kind) -> handle`.
+pub(super) unsafe extern "C" fn tensor_fma(
+    arena: *const Arena,
+    a_handle: i64,
+    b_handle: i64,
+    c_handle: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let format = float_format_from_bridge_kind(kind)
+        .unwrap_or_else(|| trap(arena, "tensor fma element kind"));
+    let (a_t, b_t, c_t) = with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[a_handle, b_handle, c_handle]);
+        (
+            lookup_tensor(arena, state, a_handle).borrow().clone(),
+            lookup_tensor(arena, state, b_handle).borrow().clone(),
+            lookup_tensor(arena, state, c_handle).borrow().clone(),
+        )
+    });
+    let shape = a_t.shape.clone();
+    if b_t.shape != shape || c_t.shape != shape {
+        trap(arena, "tensor fma operand shapes differ");
+    }
+    let as_vals = super::views::view_logical_values(arena, &a_t, "tensor fma layout is invalid");
+    let bs_vals = super::views::view_logical_values(arena, &b_t, "tensor fma layout is invalid");
+    let cs_vals = super::views::view_logical_values(arena, &c_t, "tensor fma layout is invalid");
+    with_bridge(arena, move |state| {
+        let mapped = as_vals
+            .into_iter()
+            .zip(bs_vals)
+            .zip(cs_vals)
+            .map(|((a, b), c)| {
+                let (Value::Float(a), Value::Float(b), Value::Float(c)) = (a, b, c) else {
+                    trap(arena, "tensor fma element type mismatch");
+                };
+                Value::Float(format.fma(a, b, c))
+            })
+            .collect::<Vec<_>>();
+        build_ldexp_tensor(arena, state, kind, shape, mapped)
+    })
+}
+
 /// One integer-tensor conversion cell, or the message op 104 would trap with. Checked
 /// narrowing records that message instead of trapping; the trapping conversion calls the same
 /// rules so both routes word an out-of-range cell identically.

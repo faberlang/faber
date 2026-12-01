@@ -765,6 +765,7 @@ fn is_whole_tensor_view_consumer(statement: &MirStatement, view_names: &BTreeSet
                             MirCollectionOp::TensorMath(_)
                                 | MirCollectionOp::TensorMath2(_)
                                 | MirCollectionOp::TensorLdexp
+                                | MirCollectionOp::TensorFma
                         )
                 }
                 _ => false,

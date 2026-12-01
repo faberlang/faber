@@ -14,7 +14,8 @@ use super::{
     FloatCC, GatherSite, HoistedBinding, InstBuilder, IntCC, KernelLowerer, MirBinOp,
     MirCollectionOp, MirIntrinsic, MirMathFunction, MirOperand, MirPlace, MirPlaceBase,
     MirRuntimeCall, MirStatementKind, MirType, Scalar, SemanticType, SlotKey, TensorBinding, Value,
-    carrier_of, cell_carrier, intrinsic_variant_name, owned_binding, rounds_f32, types,
+    carrier_of, cell_carrier, intrinsic_variant_name, native_fma_carrier, owned_binding,
+    rounds_f32, types,
 };
 
 pub(super) enum TensorExpression {
@@ -296,6 +297,11 @@ impl KernelLowerer<'_, '_> {
             )
         {
             return Err("kernel tensor select requires f32 or f64 elements".to_owned());
+        }
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorFma)
+            && native_fma_carrier(self.types, element).is_none()
+        {
+            return Err("kernel tensor fma narrow float format".to_owned());
         }
         // The first lowering covers IEEE float arithmetic only. Integer tensors need the
         // exact, potentially wider intermediate carrier before their checked cell store.
@@ -944,12 +950,25 @@ impl KernelLowerer<'_, '_> {
                         _ => {}
                     }
                 }
+                // Narrow-format tensor FMA (f16, bf16, parametric floats) cannot execute
+                // with one rounding through f32/f64 hardware FMA; fail closed here.
+                let fma_carrier = if matches!(
+                    intrinsic,
+                    MirIntrinsic::Collection(MirCollectionOp::TensorFma)
+                ) {
+                    Some(
+                        native_fma_carrier(self.types, *element)
+                            .ok_or_else(|| "kernel tensor fma narrow float format".to_owned())?,
+                    )
+                } else {
+                    None
+                };
                 // Native binary32 lift arithmetic: like `float_binary`, the
                 // hardware f32 operation reproduces the interpreter's law
                 // (operands rounded, the operation in f64, the result rounded
                 // back) exactly for + - * /. Every other intrinsic keeps the
                 // f64 path and the store-side rounding.
-                let native_f32 = matches!(
+                let native_f32 = (matches!(
                     intrinsic,
                     MirIntrinsic::TensorLift(
                         radix_mir::MirLiftOp::Add
@@ -957,7 +976,8 @@ impl KernelLowerer<'_, '_> {
                             | radix_mir::MirLiftOp::Mul
                             | radix_mir::MirLiftOp::Div
                     )
-                ) && rounds_f32(self.types, *element);
+                ) && rounds_f32(self.types, *element))
+                    || fma_carrier == Some(super::Carrier::F32);
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
                     let (value, carrier) = self.tensor_element(arg, index, mode, hoisted)?;
@@ -1002,6 +1022,14 @@ impl KernelLowerer<'_, '_> {
                         MirBinOp::Mul => self.builder.ins().fmul(*a, *b),
                         _ => self.builder.ins().fdiv(*a, *b),
                     }
+                } else if matches!(
+                    intrinsic,
+                    MirIntrinsic::Collection(MirCollectionOp::TensorFma)
+                ) {
+                    let [a, b, c] = values.as_slice() else {
+                        return Err("kernel tensor fma arity".to_owned());
+                    };
+                    self.builder.ins().fma(*a, *b, *c)
                 } else {
                     let [value] = values.as_slice() else {
                         return Err("kernel tensor unary arity".to_owned());
@@ -1033,7 +1061,9 @@ impl KernelLowerer<'_, '_> {
                 } else if matches!(
                     intrinsic,
                     MirIntrinsic::TensorLift(_)
-                        | MirIntrinsic::Collection(MirCollectionOp::TensorMath(_))
+                        | MirIntrinsic::Collection(
+                            MirCollectionOp::TensorMath(_) | MirCollectionOp::TensorFma
+                        )
                 ) {
                     self.round_result(value, *element)
                 } else {

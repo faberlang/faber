@@ -105,6 +105,65 @@ fn lerp_rejects_integer_vectors_and_matrices() {
 }
 
 #[test]
+fn lerp_accepts_equal_shape_weight_and_rejects_shape_mismatch() {
+    accepts(
+        "functio lifted(tensor<f64, [3]> a, tensor<f64, [3]> b, tensor<f64, [3]> t) → tensor<f64, [3]> {\n    redde a.lerp(b, t)\n}",
+    );
+    accepts(
+        "functio lifted(vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b, vector<f32, magnitudo 3> t) → vector<f32, magnitudo 3> {\n    redde a.lerp(b, t)\n}",
+    );
+    accepts(
+        "functio lifted(matrix<f64, [2, 2]> a, matrix<f64, [2, 2]> b, matrix<f64, [2, 2]> t) → matrix<f64, [2, 2]> {\n    redde a.lerp(b, t)\n}",
+    );
+    assert!(
+        !errors_of(
+            "functio lifted(tensor<f64, [3]> a, tensor<f64, [3]> b, tensor<f64, [4]> t) → tensor<f64, [3]> {\n    redde a.lerp(b, t)\n}",
+        )
+        .is_empty(),
+        "mismatched tensor weight shape must be rejected"
+    );
+    assert!(
+        !errors_of(
+            "functio lifted(vector<f64, magnitudo 3> a, vector<f64, magnitudo 3> b, vector<f64, magnitudo 2> t) → vector<f64, magnitudo 3> {\n    redde a.lerp(b, t)\n}",
+        )
+        .is_empty(),
+        "mismatched vector weight width must be rejected"
+    );
+}
+
+#[test]
+fn fma_accepts_float_tensors_vectors_and_matrices() {
+    accepts(
+        "functio lifted(tensor<f64, [3]> a, tensor<f64, [3]> b, tensor<f64, [3]> c) → tensor<f64, [3]> {\n    redde a.fma(b, c)\n}",
+    );
+    accepts(
+        "functio lifted(tensor<f32, [3]> a, tensor<f32, [3]> b, tensor<f32, [3]> c) → tensor<f32, [3]> {\n    redde a.fma(b, c)\n}",
+    );
+    accepts(
+        "functio lifted(vector<f64, magnitudo 3> a, vector<f64, magnitudo 3> b, vector<f64, magnitudo 3> c) → vector<f64, magnitudo 3> {\n    redde a.fma(b, c)\n}",
+    );
+    accepts(
+        "functio lifted(matrix<f64, [2, 2]> a, matrix<f64, [2, 2]> b, matrix<f64, [2, 2]> c) → matrix<f64, [2, 2]> {\n    redde a.fma(b, c)\n}",
+    );
+}
+
+#[test]
+fn fma_rejects_integer_tensors_vectors_and_matrices() {
+    rejects_with_issue(
+        "functio lifted(tensor<i32, [3]> a, tensor<i32, [3]> b, tensor<i32, [3]> c) → tensor<i32, [3]> {\n    redde a.fma(b, c)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+    rejects_with_issue(
+        "functio lifted(vector<i32, magnitudo 3> a, vector<i32, magnitudo 3> b, vector<i32, magnitudo 3> c) → vector<i32, magnitudo 3> {\n    redde a.fma(b, c)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+    rejects_with_issue(
+        "functio lifted(matrix<i32, [2, 2]> a, matrix<i32, [2, 2]> b, matrix<i32, [2, 2]> c) → matrix<i32, [2, 2]> {\n    redde a.fma(b, c)\n}",
+        ISSUE_FLOAT_ELEMENT,
+    );
+}
+
+#[test]
 fn absolute_takes_integer_elements_and_range_types_them() {
     // Scalar `absolutum` of an `i8` is a `u8` (the range rule); the tensor
     // lift is "the scalar operation per element", so the element follows.

@@ -213,6 +213,7 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "neq",
     "conj",
     "ldexp",
+    "fma",
     "lerp",
     // intrinsics — the scalar numeric family's canonical keys are the standard
     // math names (operator ruling 2026-11-25): sign, floor, round, ceiling,
@@ -292,6 +293,7 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "cbrt",
     "exp",
     "ldexp",
+    "fma",
     "lerp",
     "ln",
     "log10",

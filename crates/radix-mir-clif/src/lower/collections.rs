@@ -111,6 +111,9 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Ldexp, Rep::Float) => {
                 self.collection_ldexp_scalar(destination, args, handle)
             }
+            (MirCollectionOp::Fma, Rep::Float) => {
+                self.collection_fma_scalar(destination, args, handle)
+            }
             _ => self.collection_pattern(destination, op, args, receiver, handle, rep),
         }
     }

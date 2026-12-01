@@ -1318,6 +1318,18 @@ pub(super) fn check_intrinsic_method_call(
         ));
     }
 
+    if matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) && entry.faber_name == "lerp"
+    {
+        return Some(check_shaped_lerp_intrinsic(
+            checker, entry, payload_ty, ctx.inner, args, span,
+        ));
+    }
+
     // A syntactic closure selects callback replacement. Other expressions use
     // the catalog's text replacement expectation, not a callable union type.
     if entry.params.contains(&IntrinsicParamKind::StringOrReplacer)
@@ -1978,13 +1990,16 @@ fn tensor_float_element_allowed(
         IntrinsicMirKind::Collection(
             radix_types::MirCollectionOp::TensorMath2(_)
                 | radix_types::MirCollectionOp::TensorLdexp
+                | radix_types::MirCollectionOp::TensorFma
         )
     ) || (matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Vector | radix_intrinsics::IntrinsicReceiver::Matrix
     ) && matches!(
         entry.mir_kind,
-        IntrinsicMirKind::Collection(radix_types::MirCollectionOp::Ldexp)
+        IntrinsicMirKind::Collection(
+            radix_types::MirCollectionOp::Ldexp | radix_types::MirCollectionOp::Fma
+        )
     )) || (matches!(
         entry.receiver,
         radix_intrinsics::IntrinsicReceiver::Tensor
@@ -2095,6 +2110,75 @@ fn check_ldexp_intrinsic(
     }
     checker.invalid_operand_types("ldexp_exponent_must_be_integer", arg_span);
     checker.error_type
+}
+
+/// Type-check `.lerp(b, t)` on `Tensor`, `Vector`, or `Matrix`: `b` must match the receiver's
+/// shaped type, while `t` accepts either a scalar of the receiver's float element type (broadcast
+/// across every lane) or an equal-shaped aggregate of the same family and element type.
+fn check_shaped_lerp_intrinsic(
+    checker: &mut TypeChecker<'_>,
+    entry: &MethodIntrinsic,
+    receiver_ty: TypeId,
+    inner: Option<TypeId>,
+    args: &mut [HirCallArg],
+    span: radix_lexer::Span,
+) -> TypeId {
+    if args.len() != 2 {
+        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    }
+    let Some(recv_elem) = inner else {
+        checker.typecheck_call_arg_exprs(args);
+        return checker.error_type;
+    };
+    let b_ty = checker.check_expr_with_expected(&mut args[0].expr, Some(receiver_ty));
+    let b_span = args[0].span;
+    if !matches!(checker.types.get(b_ty), Type::Error) {
+        checker.unify_carrier_assign(b_ty, receiver_ty, b_span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    }
+
+    let t_hint = super::ops::operands::is_numeric_literal(&args[1].expr).then_some(recv_elem);
+    let t_ty = checker.check_expr_with_expected(&mut args[1].expr, t_hint);
+    let t_span = args[1].span;
+    let t_resolved = checker.resolve_inferred_type(t_ty);
+    if matches!(checker.types.get(t_resolved), Type::Error) {
+        return receiver_ty;
+    }
+    let (_, t_payload) = checker.types.peel_access_marker(t_resolved);
+    let shaped_t = matches!(
+        checker.types.get(t_payload),
+        Type::Tensor(..) | Type::Vector(..) | Type::Matrix(..)
+    );
+    if shaped_t {
+        let same_family = matches!(
+            (entry.receiver, checker.types.get(t_payload)),
+            (
+                radix_intrinsics::IntrinsicReceiver::Tensor,
+                Type::Tensor(..)
+            ) | (
+                radix_intrinsics::IntrinsicReceiver::Vector,
+                Type::Vector(..)
+            ) | (
+                radix_intrinsics::IntrinsicReceiver::Matrix,
+                Type::Matrix(..)
+            )
+        );
+        if same_family {
+            checker.unify_carrier_assign(
+                t_payload,
+                receiver_ty,
+                t_span,
+                ISSUE_ARGUMENT_TYPE_MISMATCH,
+            );
+        } else {
+            checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, t_span);
+            return checker.error_type;
+        }
+    } else {
+        checker.unify_carrier_assign(t_ty, recv_elem, t_span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    }
+    receiver_ty
 }
 
 /// Build a synchronous, infallible, monomorphic signature with required owned slots.

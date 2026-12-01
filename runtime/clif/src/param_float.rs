@@ -215,6 +215,19 @@ impl Fmt {
     }
 
     fn encode_scaled(self, negative: bool, unbiased_exp: i128, sig_53: u64) -> u64 {
+        self.encode_scaled_sticky(negative, unbiased_exp, sig_53 << 1, false)
+    }
+
+    fn encode_scaled_sticky(
+        self,
+        negative: bool,
+        unbiased_exp: i128,
+        sig_54: u64,
+        sticky: bool,
+    ) -> u64 {
+        if !self.signed && negative {
+            return self.canonical_nan_bits(false);
+        }
         let sign_out = if self.signed && negative {
             1_u64 << (self.exp_bits + self.mant_bits)
         } else {
@@ -225,18 +238,19 @@ impl Fmt {
 
         if self.mant_bits == 0 {
             let e_raw = unbiased_exp.saturating_add(bias);
-            let frac_52 = sig_53 & ((1_u64 << 52) - 1);
-            if e_raw < -1 || e_raw >= max_exp || (e_raw == max_exp - 1 && frac_52 > 0) {
+            let frac_53 = sig_54 & ((1_u64 << 53) - 1);
+            let has_frac = frac_53 > 0 || sticky;
+            if e_raw < -1 || e_raw >= max_exp || (e_raw == max_exp - 1 && has_frac) {
                 return self.canonical_nan_bits(negative);
             }
             if e_raw == -1 {
                 return sign_out;
             }
-            let e_rounded = match frac_52.cmp(&(1_u64 << 51)) {
+            let e_rounded = match frac_53.cmp(&(1_u64 << 52)) {
                 Ordering::Less => e_raw,
                 Ordering::Greater => e_raw.saturating_add(1),
                 Ordering::Equal => {
-                    if (e_raw & 1) != 0 {
+                    if sticky || (e_raw & 1) != 0 {
                         e_raw.saturating_add(1)
                     } else {
                         e_raw
@@ -251,18 +265,13 @@ impl Fmt {
             return sign_out | (self.max_exp_field() << self.mant_bits);
         }
         if target_exp >= 1 {
-            let drop = 52 - u32::from(self.mant_bits);
-            let mut rounded = if drop == 0 {
-                sig_53
-            } else {
-                let half = 1_u64 << (drop - 1);
-                let rem = sig_53 & ((1_u64 << drop) - 1);
-                let mut q = sig_53 >> drop;
-                if rem > half || (rem == half && (q & 1) == 1) {
-                    q += 1;
-                }
-                q
-            };
+            let drop = 53 - u32::from(self.mant_bits);
+            let half = 1_u64 << (drop - 1);
+            let rem = sig_54 & ((1_u64 << drop) - 1);
+            let mut rounded = sig_54 >> drop;
+            if rem > half || (rem == half && (sticky || (rounded & 1) == 1)) {
+                rounded += 1;
+            }
             if rounded == (1_u64 << (u32::from(self.mant_bits) + 1)) {
                 rounded >>= 1;
                 target_exp += 1;
@@ -275,18 +284,18 @@ impl Fmt {
             return sign_out | (exp_bits << self.mant_bits) | mant_bits;
         }
 
-        let drop = i128::from(52 - i32::from(self.mant_bits)) + (1 - target_exp);
-        if drop >= 54 {
+        let drop = i128::from(53 - i32::from(self.mant_bits)) + (1 - target_exp);
+        if drop >= 55 {
             return sign_out;
         }
-        let rounded = if drop == 53 {
-            u64::from(sig_53 > (1_u64 << 52))
+        let rounded = if drop == 54 {
+            u64::from(sig_54 > (1_u64 << 53) || (sig_54 == (1_u64 << 53) && sticky))
         } else {
             let shift = u32::try_from(drop).unwrap_or(0);
             let half = 1_u64 << (shift - 1);
-            let rem = sig_53 & ((1_u64 << shift) - 1);
-            let mut q = sig_53 >> shift;
-            if rem > half || (rem == half && (q & 1) == 1) {
+            let rem = sig_54 & ((1_u64 << shift) - 1);
+            let mut q = sig_54 >> shift;
+            if rem > half || (rem == half && (sticky || (q & 1) == 1)) {
                 q += 1;
             }
             q
@@ -347,6 +356,208 @@ impl Fmt {
         let scaled_exp = i128::from(unbiased_exp).saturating_add(k);
         self.decode(self.encode_scaled(negative, scaled_exp, sig_53))
     }
+
+    fn fma(self, a: f64, b: f64, c: f64) -> f64 {
+        if self.signed && self.exp_bits == 11 && self.mant_bits == 52 {
+            return a.mul_add(b, c);
+        }
+        if self.signed && self.exp_bits == 8 && self.mant_bits == 23 {
+            #[allow(clippy::cast_possible_truncation)]
+            return f64::from((a as f32).mul_add(b as f32, c as f32));
+        }
+        if a.is_nan()
+            || b.is_nan()
+            || c.is_nan()
+            || a.is_infinite()
+            || b.is_infinite()
+            || c.is_infinite()
+            || a == 0.0
+            || b == 0.0
+        {
+            return self.decode(self.encode(a.mul_add(b, c)));
+        }
+
+        let (neg_a, exp_a, sig_a) = decompose_full(a);
+        let (neg_b, exp_b, sig_b) = decompose_full(b);
+        let prod_neg = neg_a ^ neg_b;
+        let prod_128 = u128::from(sig_a) * u128::from(sig_b);
+        let prod_lsb_exp = i128::from(exp_a) + i128::from(exp_b) - 104;
+
+        let (res_neg, res_256, base_lsb_exp) = if c == 0.0 {
+            (prod_neg, U256::from_u128(prod_128), prod_lsb_exp)
+        } else {
+            let (neg_c, exp_c, sig_c) = decompose_full(c);
+            let c_lsb_exp = i128::from(exp_c) - 52;
+            let prod_msb_offset = 127 - prod_128.leading_zeros();
+            let prod_msb_exp = prod_lsb_exp + i128::from(prod_msb_offset);
+            let c_msb_exp = i128::from(exp_c);
+            let same_sign = prod_neg == neg_c;
+
+            if prod_msb_exp - c_msb_exp > 120 {
+                let shifted = U256::from_u128(prod_128).shl(2);
+                let combined = if same_sign {
+                    shifted.add_one()
+                } else {
+                    shifted.sub_one()
+                };
+                (prod_neg, combined, prod_lsb_exp - 2)
+            } else if c_msb_exp - prod_msb_exp > 120 {
+                let shifted = U256::from_u128(u128::from(sig_c)).shl(4);
+                let combined = if same_sign {
+                    shifted.add_one()
+                } else {
+                    shifted.sub_one()
+                };
+                (neg_c, combined, c_lsb_exp - 4)
+            } else {
+                let base = prod_lsb_exp.min(c_lsb_exp);
+                let prod_shift = u32::try_from(prod_lsb_exp - base).unwrap_or(0);
+                let c_shift = u32::try_from(c_lsb_exp - base).unwrap_or(0);
+                let prod_val = U256::from_u128(prod_128).shl(prod_shift);
+                let c_val = U256::from_u128(u128::from(sig_c)).shl(c_shift);
+                if same_sign {
+                    (prod_neg, prod_val.add(c_val), base)
+                } else {
+                    match prod_val.cmp(&c_val) {
+                        Ordering::Equal => return self.decode(self.encode(0.0)),
+                        Ordering::Greater => (prod_neg, prod_val.sub(c_val), base),
+                        Ordering::Less => (neg_c, c_val.sub(prod_val), base),
+                    }
+                }
+            }
+        };
+
+        let Some(msb_pos) = res_256.msb_pos() else {
+            return self.decode(self.encode(0.0));
+        };
+        let unbiased_exp = base_lsb_exp + i128::from(msb_pos);
+        let (sig_54, sticky) = if msb_pos <= 53 {
+            (res_256.low_u64() << (53 - msb_pos), false)
+        } else {
+            let shift = msb_pos - 53;
+            (
+                res_256.shr(shift).low_u64(),
+                res_256.low_bits_nonzero(shift),
+            )
+        };
+        self.decode(self.encode_scaled_sticky(res_neg, unbiased_exp, sig_54, sticky))
+    }
+}
+
+fn decompose_full(value: f64) -> (bool, i32, u64) {
+    let bits = value.to_bits();
+    let negative = (bits >> 63) != 0;
+    let f64_exp = ((bits >> 52) & 0x7FF) as u32;
+    let f64_mant = bits & ((1_u64 << 52) - 1);
+    let (unbiased_exp, sig_53) = decompose(f64_exp, f64_mant);
+    (negative, unbiased_exp, sig_53)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct U256 {
+    hi: u128,
+    lo: u128,
+}
+
+impl U256 {
+    const fn from_u128(lo: u128) -> Self {
+        Self { hi: 0, lo }
+    }
+
+    const fn low_u64(self) -> u64 {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.lo as u64
+        }
+    }
+
+    const fn shl(self, shift: u32) -> Self {
+        if shift == 0 {
+            self
+        } else if shift < 128 {
+            Self {
+                hi: (self.hi << shift) | (self.lo >> (128 - shift)),
+                lo: self.lo << shift,
+            }
+        } else if shift < 256 {
+            Self {
+                hi: self.lo << (shift - 128),
+                lo: 0,
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    const fn shr(self, shift: u32) -> Self {
+        if shift == 0 {
+            self
+        } else if shift < 128 {
+            Self {
+                hi: self.hi >> shift,
+                lo: (self.lo >> shift) | (self.hi << (128 - shift)),
+            }
+        } else if shift < 256 {
+            Self {
+                hi: 0,
+                lo: self.hi >> (shift - 128),
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    const fn low_bits_nonzero(self, bits: u32) -> bool {
+        if bits == 0 {
+            false
+        } else if bits < 128 {
+            (self.lo & ((1_u128 << bits) - 1)) != 0
+        } else if bits == 128 {
+            self.lo != 0
+        } else if bits < 256 {
+            self.lo != 0 || (self.hi & ((1_u128 << (bits - 128)) - 1)) != 0
+        } else {
+            self.lo != 0 || self.hi != 0
+        }
+    }
+
+    const fn msb_pos(self) -> Option<u32> {
+        if self.hi != 0 {
+            Some(255 - self.hi.leading_zeros())
+        } else if self.lo != 0 {
+            Some(127 - self.lo.leading_zeros())
+        } else {
+            None
+        }
+    }
+
+    const fn add(self, rhs: Self) -> Self {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_add(rhs.hi).wrapping_add(carry as u128),
+            lo,
+        }
+    }
+
+    const fn sub(self, rhs: Self) -> Self {
+        let (lo, borrow) = self.lo.overflowing_sub(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_sub(rhs.hi).wrapping_sub(borrow as u128),
+            lo,
+        }
+    }
+
+    const fn add_one(self) -> Self {
+        self.add(Self { hi: 0, lo: 1 })
+    }
+
+    const fn sub_one(self) -> Self {
+        self.sub(Self { hi: 0, lo: 1 })
+    }
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.hi.cmp(&other.hi).then_with(|| self.lo.cmp(&other.lo))
+    }
 }
 
 fn pow2_f64(exp: i32) -> f64 {
@@ -403,6 +614,10 @@ pub(crate) fn ldexp(value: f64, exp: i64, unsigned_exp: i8, packed: i32) -> f64 
         i128::from(exp)
     };
     Fmt::unpack(packed).map_or(value, |fmt| fmt.ldexp(value, k))
+}
+
+pub(crate) fn fma(a: f64, b: f64, c: f64, packed: i32) -> f64 {
+    Fmt::unpack(packed).map_or_else(|| a.mul_add(b, c), |fmt| fmt.fma(a, b, c))
 }
 
 #[cfg(test)]

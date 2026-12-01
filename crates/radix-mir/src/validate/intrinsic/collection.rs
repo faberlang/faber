@@ -148,7 +148,9 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorQuantizedMatMul
         | MirCollectionOp::TensorGroupedMatMul
         | MirCollectionOp::TensorSsmConv1d
-        | MirCollectionOp::SparseSet => CollectionArity::Exact(3),
+        | MirCollectionOp::SparseSet
+        | MirCollectionOp::Fma
+        | MirCollectionOp::TensorFma => CollectionArity::Exact(3),
         MirCollectionOp::TensorRmsNorm
         | MirCollectionOp::TensorRope
         | MirCollectionOp::TensorRopeHalf => CollectionArity::Exact(4),
@@ -353,6 +355,7 @@ impl Validator<'_, '_> {
                 },
             ),
             MirCollectionOp::Ldexp => self.validate_ldexp(scope, first_arg_ty, call, span),
+            MirCollectionOp::Fma => self.validate_fma(scope, first_arg_ty, call, span),
             MirCollectionOp::Absolute | MirCollectionOp::Signum => {
                 self.validate_abs_or_sign(op, first_arg_ty, call, span);
             }
@@ -423,6 +426,7 @@ impl Validator<'_, '_> {
             | MirCollectionOp::TensorMath(_)
             | MirCollectionOp::TensorMath2(_)
             | MirCollectionOp::TensorLdexp
+            | MirCollectionOp::TensorFma
             | MirCollectionOp::TensorGelu
             | MirCollectionOp::TensorRelu
             | MirCollectionOp::TensorSoftmax

@@ -4898,6 +4898,67 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_ldexp_tensor(
     unsafe { register(arena, scaled, &[left_handle, right_handle]) }
 }
 
+/// Elementwise fused multiply-add `a.fma(b, c)` over three equal-shape float tensors on the AOT
+/// object route: `(a_handle, b_handle, c_handle, dense kind code) -> handle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_fma(
+    arena: *const Arena,
+    a_handle: i64,
+    b_handle: i64,
+    c_handle: i64,
+    code: i64,
+) -> i64 {
+    let (target_kind, packed_fmt): (DenseKind, i32) =
+        if let Some(packed_fmt) = float_format_from_code(code) {
+            (DenseKind::F64, packed_fmt)
+        } else {
+            let target_kind = DenseKind::from_code(code).unwrap_or_else(|| {
+                exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+            });
+            let packed_fmt = match target_kind {
+                DenseKind::F32 => (1 << 16) | (8 << 8) | 23,
+                DenseKind::F64 => (1 << 16) | (11 << 8) | 52,
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            };
+            (target_kind, packed_fmt)
+        };
+    let fused = {
+        // SAFETY: live arena; handles name registry tensors.
+        let host = unsafe { host(arena) };
+        let a_t = host.get(a_handle);
+        let b_t = host.get(b_handle);
+        let c_t = host.get(c_handle);
+        if a_t.shape != b_t.shape
+            || a_t.shape != c_t.shape
+            || a_t.cells.len() != b_t.cells.len()
+            || a_t.cells.len() != c_t.cells.len()
+        {
+            exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+        }
+        let alloc = *a_t.cells.allocator();
+        let len = a_t.cells.len();
+        let shape = clone_copy(&a_t.shape);
+        let cells = from_fn(alloc, len, |offset| {
+            let a = cell_f64(a_t.cells.kind(), a_t.load_cell(offset));
+            let b = cell_f64(b_t.cells.kind(), b_t.load_cell(offset));
+            let c = cell_f64(c_t.cells.kind(), c_t.load_cell(offset));
+            let value = crate::param_float::fma(a, b, c, packed_fmt);
+            match target_kind {
+                DenseKind::F32 => u64::from((value as f32).to_bits()),
+                DenseKind::F64 => value.to_bits(),
+                _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+            }
+        });
+        Tensor {
+            shape,
+            cells: Cells::from_raw(target_kind, alloc, cells),
+            lanes: None,
+        }
+    };
+    // SAFETY: live arena; source handles stay rooted across collection.
+    unsafe { register(arena, fused, &[a_handle, b_handle, c_handle]) }
+}
+
 /// One cell's binary64 value, widening the stored kinds the unary conversion reads.
 #[allow(clippy::cast_precision_loss)]
 fn cell_f64(kind: DenseKind, raw: i64) -> f64 {

@@ -803,6 +803,7 @@ impl FunctionBuilder<'_> {
                 | MirCollectionOp::Absolute
                 | MirCollectionOp::Signum
                 | MirCollectionOp::Ldexp
+                | MirCollectionOp::Fma
         ) {
             lowered_receiver = self.settle_unsized_float_receiver(receiver, lowered_receiver, expr_ty, expr.span)?;
         }

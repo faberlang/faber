@@ -376,6 +376,42 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(Some(destination), (Some(computed), Rep::Float))
     }
 
+    /// Exact single-rounded fused multiply-add `a.fma(b, c)` in the destination float format via
+    /// `__faber_clif_v1_float_fma`, preserving fused semantics across `f64`, `f32`, `f16`, `bf16`,
+    /// and parameterized `float[S, E, M]`.
+    pub(super) fn collection_fma_scalar(
+        &mut self,
+        destination: Option<&MirPlace>,
+        args: &[MirOperand],
+        a: Value,
+    ) -> Lowered<()> {
+        let Some(destination) = destination else {
+            return Err(Decline::new("fma without destination"));
+        };
+        let [_, b_op, c_op] = args else {
+            return Err(Decline::new("fma arity"));
+        };
+        let (b, b_rep) = self.scalar(b_op)?;
+        let (c, c_rep) = self.scalar(c_op)?;
+        if b_rep != Rep::Float || c_rep != Rep::Float {
+            return Err(Decline::new("fma operand representation"));
+        }
+        let format = self
+            .place_type(destination)
+            .ok()
+            .map_or(radix_types::FloatFormat::F64, |ty| {
+                float_format_of_type(self.state.input.types, ty.semantic_id())
+            });
+        let packed_val = self
+            .builder
+            .ins()
+            .iconst(types::I32, pack_float_format(format));
+        let computed = self
+            .call_runtime(&abi::FLOAT_FMA, &[a, b, c, packed_val])?
+            .ok_or_else(|| Decline::new("fma result"))?;
+        self.finish_collection(Some(destination), (Some(computed), Rep::Float))
+    }
+
     fn round_narrow_float_result(&mut self, destination: &MirPlace, computed: Value) -> Value {
         if self.float_narrow_place(destination) == 1 {
             let narrow = self.builder.ins().fdemote(types::F32, computed);

@@ -526,6 +526,112 @@ impl FloatFormat {
         self.decode_to_f64(encoded)
     }
 
+    /// Compute exact single-rounded fused multiply-add `a * b + c` in this format.
+    ///
+    /// Never expands to a separately rounded multiply followed by an add: `f64` and `f32`
+    /// dispatch directly to IEEE 754 `mul_add`, and all other binary float formats (`f16`,
+    /// `bf16`, parameterized `float[S, E, M]`) form the exact unrounded sum in 256-bit fixed
+    /// point with sticky tracking before performing a single round-to-nearest ties-to-even step.
+    #[must_use]
+    pub fn fma(self, a: f64, b: f64, c: f64) -> f64 {
+        if self == Self::F64 {
+            return a.mul_add(b, c);
+        }
+        if self == Self::F32 {
+            #[allow(clippy::cast_possible_truncation)]
+            return f64::from((a as f32).mul_add(b as f32, c as f32));
+        }
+        self.fma_exact(a, b, c)
+    }
+
+    /// General single-rounded FMA over any [`FloatFormat`] (`exp_bits <= 11`, `mant_bits <= 52`).
+    ///
+    /// Exposed to unit tests so the exact 256-bit path can be cross-checked bit-for-bit against
+    /// `f32::mul_add` and `f64::mul_add` in addition to narrower formats.
+    #[must_use]
+    pub(crate) fn fma_exact(self, a: f64, b: f64, c: f64) -> f64 {
+        if a.is_nan()
+            || b.is_nan()
+            || c.is_nan()
+            || a.is_infinite()
+            || b.is_infinite()
+            || c.is_infinite()
+            || a == 0.0
+            || b == 0.0
+        {
+            return self.round_f64(a.mul_add(b, c));
+        }
+
+        let (neg_a, exp_a, sig_a) = decompose_f64(a);
+        let (neg_b, exp_b, sig_b) = decompose_f64(b);
+        let prod_neg = neg_a ^ neg_b;
+        let prod_128 = u128::from(sig_a) * u128::from(sig_b);
+        let prod_lsb_exp = i128::from(exp_a) + i128::from(exp_b) - 104;
+
+        let (res_neg, res_256, base_lsb_exp) = if c == 0.0 {
+            (prod_neg, U256::from_u128(prod_128), prod_lsb_exp)
+        } else {
+            let (neg_c, exp_c, sig_c) = decompose_f64(c);
+            let c_lsb_exp = i128::from(exp_c) - 52;
+            let prod_msb_offset = 127 - prod_128.leading_zeros();
+            let prod_msb_exp = prod_lsb_exp + i128::from(prod_msb_offset);
+            let c_msb_exp = i128::from(exp_c);
+            let same_sign = prod_neg == neg_c;
+
+            if prod_msb_exp - c_msb_exp > 120 {
+                // `prod` dominates `c` by >120 bits (>14 bits below `prod`'s LSB): fold `c` into
+                // a single sticky bit below `prod << 2`.
+                let shifted = U256::from_u128(prod_128).shl(2);
+                let combined = if same_sign {
+                    shifted.add_one()
+                } else {
+                    shifted.sub_one()
+                };
+                (prod_neg, combined, prod_lsb_exp - 2)
+            } else if c_msb_exp - prod_msb_exp > 120 {
+                // `c` dominates `prod` by >120 bits: fold `prod` into a sticky bit below `c << 4`.
+                let shifted = U256::from_u128(u128::from(sig_c)).shl(4);
+                let combined = if same_sign {
+                    shifted.add_one()
+                } else {
+                    shifted.sub_one()
+                };
+                (neg_c, combined, c_lsb_exp - 4)
+            } else {
+                let base = prod_lsb_exp.min(c_lsb_exp);
+                let prod_shift = u32::try_from(prod_lsb_exp - base).unwrap_or(0);
+                let c_shift = u32::try_from(c_lsb_exp - base).unwrap_or(0);
+                let prod_val = U256::from_u128(prod_128).shl(prod_shift);
+                let c_val = U256::from_u128(u128::from(sig_c)).shl(c_shift);
+                if same_sign {
+                    (prod_neg, prod_val.add(c_val), base)
+                } else {
+                    match prod_val.cmp(&c_val) {
+                        Ordering::Equal => return self.round_f64(0.0),
+                        Ordering::Greater => (prod_neg, prod_val.sub(c_val), base),
+                        Ordering::Less => (neg_c, c_val.sub(prod_val), base),
+                    }
+                }
+            }
+        };
+
+        let Some(msb_pos) = res_256.msb_pos() else {
+            return self.round_f64(0.0);
+        };
+        let unbiased_exp = base_lsb_exp + i128::from(msb_pos);
+        let (sig_54, sticky) = if msb_pos <= 53 {
+            let shifted = res_256.low_u64() << (53 - msb_pos);
+            (shifted, false)
+        } else {
+            let shift = msb_pos - 53;
+            let sig = res_256.shr(shift).low_u64();
+            let sticky = res_256.low_bits_nonzero(shift);
+            (sig, sticky)
+        };
+        let encoded = self.encode_scaled_significand_sticky(res_neg, unbiased_exp, sig_54, sticky);
+        self.decode_to_f64(encoded)
+    }
+
     /// Next strictly smaller representable finite value below `hi` (for half-open `‥hi` ranges).
     ///
     /// Returns `None` when no smaller finite value exists in this format.
@@ -624,6 +730,21 @@ impl FloatFormat {
     /// Single-rounding encoder for `(-1)^negative * sig_53 * 2^(unbiased_exp - 52)`,
     /// where `2^52 <= sig_53 < 2^53`.
     fn encode_scaled_significand(self, negative: bool, unbiased_exp: i128, sig_53: u64) -> u64 {
+        self.encode_scaled_significand_sticky(negative, unbiased_exp, sig_53 << 1, false)
+    }
+
+    /// Single-rounding encoder for `(-1)^negative * (sig_54 + eps) * 2^(unbiased_exp - 53)`,
+    /// where `2^53 <= sig_54 < 2^54` and `eps` is in `(0, 1)` iff `sticky` is true.
+    fn encode_scaled_significand_sticky(
+        self,
+        negative: bool,
+        unbiased_exp: i128,
+        sig_54: u64,
+        sticky: bool,
+    ) -> u64 {
+        if !self.signed && negative {
+            return self.canonical_nan_bits(false);
+        }
         let sign_out = if self.signed && negative {
             1_u64 << (self.exp_bits + self.mant_bits)
         } else {
@@ -634,21 +755,22 @@ impl FloatFormat {
 
         if self.mant_bits == 0 {
             let e_raw = unbiased_exp.saturating_add(bias);
-            let frac_52 = sig_53 & ((1_u64 << 52) - 1);
+            let frac_53 = sig_54 & ((1_u64 << 53) - 1);
+            let has_frac = frac_53 > 0 || sticky;
             // Apply the ruled M == 0 domain limits before rounding:
             // underflow strictly below `2^(-bias - 1)` and overflow strictly past `2^emax`
             // both yield NaN; `[2^(-bias - 1), 2^(-bias))` encodes to the minimum power `2^(-bias)`.
-            if e_raw < -1 || e_raw >= max_exp || (e_raw == max_exp - 1 && frac_52 > 0) {
+            if e_raw < -1 || e_raw >= max_exp || (e_raw == max_exp - 1 && has_frac) {
                 return self.canonical_nan_bits(negative);
             }
             if e_raw == -1 {
                 return sign_out;
             }
-            let e_rounded = match frac_52.cmp(&(1_u64 << 51)) {
+            let e_rounded = match frac_53.cmp(&(1_u64 << 52)) {
                 Ordering::Less => e_raw,
                 Ordering::Greater => e_raw.saturating_add(1),
                 Ordering::Equal => {
-                    if (e_raw & 1) != 0 {
+                    if sticky || (e_raw & 1) != 0 {
                         e_raw.saturating_add(1)
                     } else {
                         e_raw
@@ -666,18 +788,13 @@ impl FloatFormat {
         }
 
         if target_exp >= 1 {
-            let drop = 52 - u32::from(self.mant_bits);
-            let mut rounded = if drop == 0 {
-                sig_53
-            } else {
-                let half = 1_u64 << (drop - 1);
-                let rem = sig_53 & ((1_u64 << drop) - 1);
-                let mut q = sig_53 >> drop;
-                if rem > half || (rem == half && (q & 1) == 1) {
-                    q += 1;
-                }
-                q
-            };
+            let drop = 53 - u32::from(self.mant_bits);
+            let half = 1_u64 << (drop - 1);
+            let rem = sig_54 & ((1_u64 << drop) - 1);
+            let mut rounded = sig_54 >> drop;
+            if rem > half || (rem == half && (sticky || (rounded & 1) == 1)) {
+                rounded += 1;
+            }
             if rounded == (1_u64 << (u32::from(self.mant_bits) + 1)) {
                 rounded >>= 1;
                 target_exp += 1;
@@ -691,19 +808,19 @@ impl FloatFormat {
         }
 
         // Subnormal / underflow: target_exp <= 0.
-        let drop = i128::from(52 - i32::from(self.mant_bits)) + (1 - target_exp);
-        if drop >= 54 {
+        let drop = i128::from(53 - i32::from(self.mant_bits)) + (1 - target_exp);
+        if drop >= 55 {
             return sign_out;
         }
-        let rounded = if drop == 53 {
-            // Midpoint is 2^52; quotient is 0 (even), so round up only strictly above half.
-            u64::from(sig_53 > (1_u64 << 52))
+        let rounded = if drop == 54 {
+            // Midpoint is 2^53; quotient is 0 (even), so round up only strictly above half.
+            u64::from(sig_54 > (1_u64 << 53) || (sig_54 == (1_u64 << 53) && sticky))
         } else {
             let shift = u32::try_from(drop).unwrap_or(0);
             let half = 1_u64 << (shift - 1);
-            let rem = sig_53 & ((1_u64 << shift) - 1);
-            let mut q = sig_53 >> shift;
-            if rem > half || (rem == half && (q & 1) == 1) {
+            let rem = sig_54 & ((1_u64 << shift) - 1);
+            let mut q = sig_54 >> shift;
+            if rem > half || (rem == half && (sticky || (q & 1) == 1)) {
                 q += 1;
             }
             q
@@ -712,6 +829,124 @@ impl FloatFormat {
             return sign_out | (1_u64 << self.mant_bits);
         }
         sign_out | rounded
+    }
+}
+
+/// Decompose a finite non-zero `f64` into `(negative, unbiased_exp, sig_53)`.
+fn decompose_f64(value: f64) -> (bool, i32, u64) {
+    let bits = value.to_bits();
+    let negative = (bits >> 63) != 0;
+    let f64_exp = ((bits >> 52) & 0x7FF) as u32;
+    let f64_mant = bits & ((1_u64 << 52) - 1);
+    let (unbiased_exp, sig_53) = decompose_nonzero_finite_f64(f64_exp, f64_mant);
+    (negative, unbiased_exp, sig_53)
+}
+
+/// Minimal unsigned 256-bit integer for exact FMA significand alignment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct U256 {
+    hi: u128,
+    lo: u128,
+}
+
+impl U256 {
+    const fn from_u128(lo: u128) -> Self {
+        Self { hi: 0, lo }
+    }
+
+    const fn low_u64(self) -> u64 {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.lo as u64
+        }
+    }
+
+    const fn shl(self, shift: u32) -> Self {
+        if shift == 0 {
+            self
+        } else if shift < 128 {
+            Self {
+                hi: (self.hi << shift) | (self.lo >> (128 - shift)),
+                lo: self.lo << shift,
+            }
+        } else if shift < 256 {
+            Self {
+                hi: self.lo << (shift - 128),
+                lo: 0,
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    const fn shr(self, shift: u32) -> Self {
+        if shift == 0 {
+            self
+        } else if shift < 128 {
+            Self {
+                hi: self.hi >> shift,
+                lo: (self.lo >> shift) | (self.hi << (128 - shift)),
+            }
+        } else if shift < 256 {
+            Self {
+                hi: 0,
+                lo: self.hi >> (shift - 128),
+            }
+        } else {
+            Self { hi: 0, lo: 0 }
+        }
+    }
+
+    const fn low_bits_nonzero(self, bits: u32) -> bool {
+        if bits == 0 {
+            false
+        } else if bits < 128 {
+            (self.lo & ((1_u128 << bits) - 1)) != 0
+        } else if bits == 128 {
+            self.lo != 0
+        } else if bits < 256 {
+            self.lo != 0 || (self.hi & ((1_u128 << (bits - 128)) - 1)) != 0
+        } else {
+            self.lo != 0 || self.hi != 0
+        }
+    }
+
+    const fn msb_pos(self) -> Option<u32> {
+        if self.hi != 0 {
+            Some(255 - self.hi.leading_zeros())
+        } else if self.lo != 0 {
+            Some(127 - self.lo.leading_zeros())
+        } else {
+            None
+        }
+    }
+
+    const fn add(self, rhs: Self) -> Self {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_add(rhs.hi).wrapping_add(carry as u128),
+            lo,
+        }
+    }
+
+    const fn sub(self, rhs: Self) -> Self {
+        let (lo, borrow) = self.lo.overflowing_sub(rhs.lo);
+        Self {
+            hi: self.hi.wrapping_sub(rhs.hi).wrapping_sub(borrow as u128),
+            lo,
+        }
+    }
+
+    const fn add_one(self) -> Self {
+        self.add(Self { hi: 0, lo: 1 })
+    }
+
+    const fn sub_one(self) -> Self {
+        self.sub(Self { hi: 0, lo: 1 })
+    }
+
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.hi.cmp(&other.hi).then_with(|| self.lo.cmp(&other.lo))
     }
 }
 

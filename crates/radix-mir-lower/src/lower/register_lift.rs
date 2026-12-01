@@ -698,6 +698,52 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Build a new row-major matrix by applying fused `.fma(b, c)` to each cell.
+    ///
+    /// All three matrices are lowered once in left-to-right source order before per-cell emission,
+    /// preserving `MirCollectionOp::Fma` per cell without expanding to separate multiply and add.
+    pub(super) fn lower_matrix_fma(
+        &mut self,
+        receiver: &HirExpression,
+        mul: &HirExpression,
+        add: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let (element, rows, columns) = self.matrix_lift_shape(expr)?;
+        let LaneSource::Cells(a_place) = self.matrix_lift_source(receiver)? else {
+            return None;
+        };
+        let LaneSource::Cells(b_place) = self.matrix_lift_source(mul)? else {
+            return None;
+        };
+        let LaneSource::Cells(c_place) = self.matrix_lift_source(add)? else {
+            return None;
+        };
+        let element = MirType::semantic(element);
+        let result_ty = self.expr_ty(expr)?;
+        let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+        for row in 0..rows {
+            for column in 0..columns {
+                let a_cell = matrix_cell_operand(&a_place, row, column);
+                let b_cell = matrix_cell_operand(&b_place, row, column);
+                let c_cell = matrix_cell_operand(&c_place, row, column);
+                let mut lanes = MatrixLanes { builder: self, span: expr.span };
+                let value = lanes.lane_call(
+                    MirIntrinsic::Collection(MirCollectionOp::Fma),
+                    vec![a_cell, b_cell, c_cell],
+                    element,
+                );
+                fields.push(MirAggregateItem::Operand(value));
+            }
+        }
+        Some(self.construct_temp(
+            MirAggregateKind::Matrix,
+            MirAggregateFields::Ordered(fields),
+            result_ty,
+            expr.span,
+        ))
+    }
+
     /// Build a new row-major matrix by applying one cataloged unary math function to each cell.
     ///
     /// The result shape bounds the unrolling and the receiver is read once as matrix storage.

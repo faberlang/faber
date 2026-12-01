@@ -277,6 +277,18 @@ pub extern "C" fn __faber_clif_v1_float_ldexp(
     param_float::ldexp(value, exp, unsigned_exp, packed_fmt)
 }
 
+/// Compute exact single-rounded fused multiply-add `a * b + c` in the packed binary float format.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_float_fma(
+    _arena: *const Arena,
+    a: f64,
+    b: f64,
+    c: f64,
+    packed_fmt: i32,
+) -> f64 {
+    param_float::fma(a, b, c, packed_fmt)
+}
+
 /// The outcome of the latest parse: 0 ok, 1 malformed integer, 2 integer out
 /// of range, 3 malformed float.
 pub(crate) static PARSE_STATUS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);

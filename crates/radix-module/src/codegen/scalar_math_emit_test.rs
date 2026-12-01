@@ -75,7 +75,9 @@ fn swift_lowers_every_function_to_the_foundation_free_function() {
             // by name rather than substituting `exp(x) - 1` or `log(1 + x)`.
             if matches!(
                 function,
-                radix_types::MirMathFunction::Expm1 | radix_types::MirMathFunction::Log1p
+                radix_types::MirMathFunction::Expm1
+                    | radix_types::MirMathFunction::Log1p
+                    | radix_types::MirMathFunction::Rsqrt
             ) {
                 let diagnostics = failure_diagnostics(Target::HirSwift, &source(function.latin_name(), ty));
                 assert!(
@@ -127,12 +129,12 @@ fn rust_f64_calls_the_std_function_directly() {
         let Some(Output::Rust(out)) = result.output else {
             panic!("rust output for {}: {:?}", function.name(), result.diagnostics);
         };
-        assert!(
-            out.code.contains(&format!("x.{}()", rust_name(function))),
-            "{}:\n{}",
-            function.name(),
-            out.code
-        );
+        let expected = if function == radix_types::MirMathFunction::Rsqrt {
+            "(1.0 / (p_x.sqrt()))".to_owned()
+        } else {
+            format!("x.{}()", rust_name(function))
+        };
+        assert!(out.code.contains(&expected), "{}:\n{}", function.name(), out.code);
     }
 }
 
@@ -144,13 +146,12 @@ fn rust_f32_computes_in_f64_and_rounds_back() {
         let Some(Output::Rust(out)) = result.output else {
             panic!("rust output for {}: {:?}", function.name(), result.diagnostics);
         };
-        assert!(
-            out.code
-                .contains(&format!("((p_x as f64).{}() as f32)", rust_name(function))),
-            "{}:\n{}",
-            function.name(),
-            out.code
-        );
+        let expected = if function == radix_types::MirMathFunction::Rsqrt {
+            "((1.0f64 / ((p_x as f64).sqrt())) as f32)".to_owned()
+        } else {
+            format!("((p_x as f64).{}() as f32)", rust_name(function))
+        };
+        assert!(out.code.contains(&expected), "{}:\n{}", function.name(), out.code);
         // The lifted math family's canonical keys are the standard math names
         // (operator ruling 2026-11-25), so the retired Latin spellings must
         // not reach the emitted code: a clean break, no alias.
@@ -214,4 +215,53 @@ fn typescript_lowers_lerp_scalar() {
         assert!(out.code.contains(body), "{}", out.code);
         assert!(out.code.contains(")(p_a, p_b, p_t)"), "{}", out.code);
     }
+}
+
+#[test]
+fn rust_emits_fused_fma_while_python_and_ts_fail_closed() {
+    for ty in ["f64", "f32"] {
+        let source =
+            format!("functio fused({ty} a, {ty} b, {ty} c) → {ty} {{\n    redde a.fma(b, c)\n}}\nincipit {{\n}}\n");
+        let rust = compile(Target::HirRust, &source);
+        let Some(Output::Rust(rust_out)) = rust.output else {
+            panic!("Rust {ty}: {:?}", rust.diagnostics);
+        };
+        assert!(rust_out.code.contains(".mul_add(p_b, p_c)"), "{}", rust_out.code);
+
+        let py = compile(Target::HirPython, &source);
+        assert!(py.output.is_none(), "Python must fail closed on {ty} fma");
+        assert!(
+            py.diagnostics.iter().any(|d| {
+                d.args
+                    .iter()
+                    .any(|a| a.name == "issue" && a.value == "python_fma_unsupported_not_yet")
+            }),
+            "expected python_fma_unsupported_not_yet diagnostic, got {:?}",
+            py.diagnostics
+        );
+
+        let ts = compile(Target::HirTypeScript, &source);
+        assert!(ts.output.is_none(), "TypeScript must fail closed on {ty} fma");
+        assert!(
+            ts.diagnostics.iter().any(|d| {
+                d.args
+                    .iter()
+                    .any(|a| a.name == "issue" && a.value == "ts_fma_unsupported_not_yet")
+            }),
+            "expected ts_fma_unsupported_not_yet diagnostic, got {:?}",
+            ts.diagnostics
+        );
+    }
+}
+
+#[test]
+fn typescript_lifts_equal_shape_tensor_lerp() {
+    let source =
+        "functio interp(tf64[3] a, tf64[3] b, tf64[3] t) → tf64[3] {\n    redde a.lerp(b, t)\n}\nincipit {\n}\n";
+    let result = compile(Target::HirTypeScript, source);
+    let Some(Output::TypeScript(out)) = result.output else {
+        panic!("TS tensor lerp: {:?}", result.diagnostics);
+    };
+    assert!(out.code.contains("(__a0: any, __b0: any, __t0: any)"), "{}", out.code);
+    assert!(out.code.contains(")(p_a, p_b, p_t)"), "{}", out.code);
 }

@@ -1748,3 +1748,376 @@ fn row_stripes_rejects_reassigned_lane_local() {
         "reassigned lane local must not certify a stripe: {stripes:?}"
     );
 }
+
+#[test]
+fn kernel_fma_refuses_narrow_bf16_and_f16_scalar_and_tensor() {
+    use radix_mir::{MirCollectionOp, MirIntrinsic, MirRuntimeCall};
+
+    for (width, codec) in [
+        (NumericWidth::BF16, CellCodec::Bf16),
+        (NumericWidth::F16, CellCodec::F16),
+    ] {
+        // 1. Scalar FMA inside a lane kernel targeting a narrow float place.
+        let mut types = TypeTable::new();
+        let elem = MirType::semantic(types.sized_numeric(Primitive::Float, width));
+        let extent = types.intern_index(IndexExpr::Literal(4));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
+        let tensor_ty = MirType::semantic(types.tensor_with_shape(elem.semantic_id(), shape));
+        let lane_ty = MirType::semantic(types.primitive(Primitive::Int));
+        let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+        let s = span();
+        let lane = MirOperand::Place(MirPlace::local(MirLocalId(4)));
+        let idx = |local| {
+            MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(local)),
+                projections: vec![MirProjection::Index(lane.clone())],
+            })
+        };
+        let scalar_fn = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(2),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(3),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::MutRef,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(4),
+                    name: None,
+                    ty: lane_ty,
+                    mode: MirParamMode::Owned,
+                    span: s,
+                },
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(3),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: true,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(4),
+                    name: None,
+                    ty: lane_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(5),
+                    name: None,
+                    ty: elem,
+                    mutable: true,
+                    span: s,
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(5))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Fma),
+                                args: vec![idx(0), idx(1), idx(2)],
+                                return_ty: elem,
+                            },
+                        },
+                        span: s,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace {
+                                base: MirPlaceBase::Local(MirLocalId(3)),
+                                projections: vec![MirProjection::Index(lane.clone())],
+                            },
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                                    MirLocalId(5),
+                                ))),
+                                ty: elem,
+                                span: s,
+                            },
+                        },
+                        span: s,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: s,
+                },
+                span: s,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: s,
+        };
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![scalar_fn],
+            },
+            MirValidationContext::new(&types),
+        )
+        .expect("narrow scalar fma kernel MIR validates");
+        let interner = Interner::new();
+        let Err(err) = crate::kernel::compile_lane_kernel(&LaneKernelRequest {
+            validated: &validated,
+            types: &types,
+            interner: &interner,
+            function: MirFunctionId(0),
+            params: vec![
+                ParamSeed::Tensor {
+                    local: MirLocalId(0),
+                    binding: 0,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(1),
+                    binding: 1,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(2),
+                    binding: 2,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(3),
+                    binding: 3,
+                },
+                ParamSeed::Lane {
+                    local: MirLocalId(4),
+                },
+            ],
+            bindings: vec![
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+            ],
+            recoverable: Vec::new(),
+            checked_slots: Vec::new(),
+        }) else {
+            panic!("narrow scalar fma must fail closed in CLIF kernel lowering");
+        };
+        assert!(
+            err.contains("narrow float format"),
+            "unexpected scalar error for {width:?}: {err}"
+        );
+
+        // 2. Whole-tensor TensorFma inside a CLIF tensor kernel targeting narrow float elements.
+        let tensor_fn = MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![
+                MirParam {
+                    local: MirLocalId(0),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(1),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(2),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::Ref,
+                    span: s,
+                },
+                MirParam {
+                    local: MirLocalId(3),
+                    name: None,
+                    ty: tensor_ty,
+                    mode: MirParamMode::MutRef,
+                    span: s,
+                },
+            ],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: s,
+                },
+                MirLocal {
+                    id: MirLocalId(3),
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: true,
+                    span: s,
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(3))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorFma),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            ],
+                            return_ty: tensor_ty,
+                        },
+                    },
+                    span: s,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: s,
+                },
+                span: s,
+            }],
+            return_ty: void_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: s,
+        };
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![tensor_fn],
+            },
+            MirValidationContext::new(&types),
+        )
+        .expect("narrow tensor fma kernel MIR validates");
+        let Err(err) = crate::kernel::compile_lane_kernel(&LaneKernelRequest {
+            validated: &validated,
+            types: &types,
+            interner: &interner,
+            function: MirFunctionId(0),
+            params: vec![
+                ParamSeed::Tensor {
+                    local: MirLocalId(0),
+                    binding: 0,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(1),
+                    binding: 1,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(2),
+                    binding: 2,
+                },
+                ParamSeed::Tensor {
+                    local: MirLocalId(3),
+                    binding: 3,
+                },
+            ],
+            bindings: vec![
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+                BindingFact::Tensor {
+                    codec,
+                    extent_args: Vec::new(),
+                },
+            ],
+            recoverable: Vec::new(),
+            checked_slots: Vec::new(),
+        }) else {
+            panic!("narrow tensor fma must fail closed in CLIF kernel lowering");
+        };
+        assert!(
+            err.contains("narrow float format"),
+            "unexpected tensor error for {width:?}: {err}"
+        );
+    }
+}

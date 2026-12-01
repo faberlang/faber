@@ -178,6 +178,12 @@ impl Widen<'_> {
         ) {
             return (argument_count == 1).then_some(1);
         }
+        if matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(name),
+            Some(radix_intrinsics::IntrinsicId::Fma)
+        ) {
+            return (argument_count == 2).then_some(1);
+        }
         if argument_count != 0 {
             return None;
         }

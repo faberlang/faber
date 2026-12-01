@@ -1051,3 +1051,35 @@ fn an_unchecked_scalar_op_carries_no_store_node() {
     assert_eq!(expand(&fixture, &mut function).len(), 0);
     assert_eq!(store_checks(&function), 0);
 }
+
+#[test]
+fn fma_checks_its_arity_and_expands_three_distinct_operands() {
+    let fixture = fixture(3);
+    let mut missing_third = function_with(&fixture, MirVectorOp::Fma, ab(), fixture.vector);
+    assert_eq!(
+        expand(&fixture, &mut missing_third),
+        vec![VECTOR_OP_ARITY.to_owned()]
+    );
+    assert!(has_vector_op(&missing_third));
+
+    let args = vec![
+        MirOperand::Place(place(0)),
+        MirOperand::Place(place(1)),
+        MirOperand::Place(place(4)),
+    ];
+    let mut valid = function_with(&fixture, MirVectorOp::Fma, args, fixture.vector);
+    valid.params.push(param(4, fixture.vector));
+    assert_eq!(expand(&fixture, &mut valid).len(), 0);
+    assert!(!has_vector_op(&valid));
+    let fma_calls = all_statements(&valid)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(call.intrinsic, MirIntrinsic::Collection(radix_types::MirCollectionOp::Fma))
+            )
+        })
+        .count();
+    assert_eq!(fma_calls, 3);
+    assert!(ValidatedMir::new(program(valid), MirValidationContext::new(&fixture.types)).is_ok());
+}

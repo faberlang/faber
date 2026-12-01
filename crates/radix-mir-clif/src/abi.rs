@@ -1062,6 +1062,12 @@ pub const FLOAT_LDEXP: RuntimeSymbol = RuntimeSymbol {
     params: &[F64, I64, I8, I32],
     ret: Some(F64),
 };
+/// Compute exact single-rounded fused multiply-add `a * b + c` in a packed binary float format.
+pub const FLOAT_FMA: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_float_fma",
+    params: &[F64, F64, F64, I32],
+    ret: Some(F64),
+};
 /// Compile a pattern text: text -> regex handle, or null when the pattern is
 /// rejected (its payload is [`REGEX_ERROR`]).
 pub const REGEX_COMPILE: RuntimeSymbol = RuntimeSymbol {
@@ -3029,6 +3035,13 @@ pub mod device {
         params: &[I64, I64, I32, I64],
         ret: Some(I64),
     };
+    /// Elementwise fused multiply-add `a.fma(b, c)` over three equal-shape float tensors:
+    /// `(a_handle, b_handle, c_handle, element_kind) -> handle`.
+    pub const TENSOR_FMA: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_fma",
+        params: &[I64, I64, I64, I64],
+        ret: Some(I64),
+    };
     /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
     /// (operation, left tag/bits, right tag/bits, element kind) -> tensor handle.
     /// Unlike `TensorLift`, these methods apply element policies without float-width rounding.
@@ -3437,6 +3450,7 @@ pub mod device {
             TENSOR_MAP2.name,
             TENSOR_LDEXP_SCALAR.name,
             TENSOR_LDEXP_TENSOR.name,
+            TENSOR_FMA.name,
             TENSOR_METHOD.name,
             TENSOR_ROWS.name,
             TENSOR_STORE.name,
@@ -3740,6 +3754,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     PARAM_FLOAT_TO_BITS,
     PARAM_FLOAT_FROM_BITS,
     FLOAT_LDEXP,
+    FLOAT_FMA,
     TEXT_CHARS,
     CHAR_FROM_TEXT,
     CHAR_FROM_CODE,
@@ -4086,6 +4101,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_MAP2,
     device::TENSOR_LDEXP_SCALAR,
     device::TENSOR_LDEXP_TENSOR,
+    device::TENSOR_FMA,
     device::TENSOR_MATMUL,
     device::TENSOR_ROWS,
     device::PACKED_TENSOR_CREATE,

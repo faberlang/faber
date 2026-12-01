@@ -176,6 +176,35 @@ impl Validator<'_, '_> {
         );
     }
 
+    pub(super) fn validate_fma(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        if !self.is_float_type(receiver_ty) {
+            self.error(span, "fma receiver is not fractus");
+            return;
+        }
+        for index in 1..=2 {
+            if let Some(arg) = call.args.get(index)
+                && let Some(actual_ty) = self.validate_operand(scope, arg, span)
+            {
+                self.require_assignable(actual_ty, receiver_ty, span, "fma operand type mismatch");
+            }
+        }
+        self.require_exact(
+            call.return_ty,
+            self.policy_float_scalar_value(receiver_ty),
+            span,
+            "fma result type mismatch",
+        );
+    }
+
     fn is_fixed_integer_type(&self, ty: MirType) -> bool {
         match self.type_kind(ty) {
             Type::Primitive(Primitive::Int)

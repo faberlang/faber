@@ -1142,6 +1142,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::Hypot => self.scalar_hypot(args, span, return_ty),
             MirCollectionOp::Ldexp => self.scalar_ldexp(args, span, return_ty),
             MirCollectionOp::TensorLdexp => self.tensor_ldexp(args, span, return_ty),
+            MirCollectionOp::Fma => self.scalar_fma(args, span, return_ty),
+            MirCollectionOp::TensorFma => self.tensor_fma(args, span, return_ty),
             MirCollectionOp::TensorGelu => self.tensor_gelu(args, span),
             MirCollectionOp::TensorRelu => self.tensor_relu(args, span),
             MirCollectionOp::TensorSoftmax => self.tensor_softmax(args, span),

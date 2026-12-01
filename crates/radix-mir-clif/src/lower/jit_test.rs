@@ -2408,6 +2408,230 @@ fn scalar_rsqrt_uses_reciprocal_root_and_preserves_signed_zero() {
     }
 }
 
+#[test]
+fn scalar_fma_preserves_fused_cancellation_across_float_formats() {
+    extern "C" fn reference_float_fma(
+        _arena: *const std::ffi::c_void,
+        a: f64,
+        b: f64,
+        c: f64,
+        packed_fmt: i32,
+    ) -> f64 {
+        let raw = packed_fmt.cast_unsigned();
+        let signed = ((raw >> 16) & 1) != 0;
+        let exp = ((raw >> 8) & 0xFF) as u8;
+        let mant = (raw & 0xFF) as u8;
+        radix_types::FloatFormat::new(signed, exp, mant)
+            .map_or_else(|| a.mul_add(b, c), |fmt| fmt.fma(a, b, c))
+    }
+    extern "C" fn reference_f16_to_bits(_arena: *const std::ffi::c_void, value: f64) -> i64 {
+        radix_types::FloatFormat::F16
+            .encode_f64(value)
+            .cast_signed()
+    }
+    extern "C" fn reference_f16_from_bits(_arena: *const std::ffi::c_void, raw: i64) -> f64 {
+        radix_types::FloatFormat::F16.decode_to_f64(raw.cast_unsigned())
+    }
+    extern "C" fn reference_param_round(
+        _arena: *const std::ffi::c_void,
+        value: f64,
+        packed_fmt: i32,
+    ) -> f64 {
+        let raw = packed_fmt.cast_unsigned();
+        let signed = ((raw >> 16) & 1) != 0;
+        let exp = ((raw >> 8) & 0xFF) as u8;
+        let mant = (raw & 0xFF) as u8;
+        radix_types::FloatFormat::new(signed, exp, mant).map_or(value, |fmt| fmt.round_f64(value))
+    }
+
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let cases = [
+        (
+            types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F64),
+            1.0_f64 + f64::EPSILON,
+            1.0_f64 - f64::EPSILON,
+            -1.0_f64,
+            (1.0_f64 + f64::EPSILON).mul_add(1.0_f64 - f64::EPSILON, -1.0_f64),
+        ),
+        (
+            types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32),
+            f64::from(1.0_f32 + f32::EPSILON),
+            f64::from(1.0_f32 - f32::EPSILON),
+            -1.0_f64,
+            f64::from((1.0_f32 + f32::EPSILON).mul_add(1.0_f32 - f32::EPSILON, -1.0_f32)),
+        ),
+        (
+            types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F16),
+            1.0 + 2.0_f64.powi(-10),
+            1.0 - 2.0_f64.powi(-10),
+            -1.0,
+            -2.0_f64.powi(-20),
+        ),
+        (
+            types.sized_numeric(Primitive::Float, radix_types::NumericWidth::BF16),
+            1.0 + 2.0_f64.powi(-7),
+            1.0 - 2.0_f64.powi(-7),
+            -1.0,
+            -2.0_f64.powi(-14),
+        ),
+        (
+            types.sized_numeric(Primitive::Float, radix_types::NumericWidth::BF16),
+            1.0078125,
+            1.5,
+            -2.0_f64.powi(-30),
+            1.5078125,
+        ),
+    ];
+
+    for (ty_id, a, b, c, expected) in cases {
+        let float = MirType::semantic(ty_id);
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: Vec::new(),
+                locals: vec![
+                    integer_local(0, float),
+                    integer_local(1, float),
+                    integer_local(2, float),
+                    integer_local(3, float),
+                ],
+                temps: Vec::new(),
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Operand(MirOperand::Constant(
+                                        MirConstant::Float(a),
+                                    )),
+                                    ty: float,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(1)),
+                                value: MirValue {
+                                    id: MirValueId(1),
+                                    kind: MirValueKind::Operand(MirOperand::Constant(
+                                        MirConstant::Float(b),
+                                    )),
+                                    ty: float,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(2)),
+                                value: MirValue {
+                                    id: MirValueId(2),
+                                    kind: MirValueKind::Operand(MirOperand::Constant(
+                                        MirConstant::Float(c),
+                                    )),
+                                    ty: float,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::RuntimeCall {
+                                destination: Some(MirPlace::local(MirLocalId(3))),
+                                call: MirRuntimeCall {
+                                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::Fma),
+                                    args: vec![
+                                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                    ],
+                                    return_ty: float,
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(3),
+                        )))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: float,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let symbols = [
+            (
+                crate::abi::SET_DISPLAY_TOKENS.name,
+                probe_tokens as *const u8,
+            ),
+            (
+                crate::abi::CALL_ENTER.name,
+                call_boundary_value as *const u8,
+            ),
+            (
+                crate::abi::CALL_LEAVE.name,
+                call_boundary_value as *const u8,
+            ),
+            (crate::abi::TRAP.name, trap_value as *const u8),
+            (crate::abi::FLOAT_FMA.name, reference_float_fma as *const u8),
+            (
+                crate::abi::F16_TO_BITS.name,
+                reference_f16_to_bits as *const u8,
+            ),
+            (
+                crate::abi::F16_FROM_BITS.name,
+                reference_f16_from_bits as *const u8,
+            ),
+            (
+                crate::abi::PARAM_FLOAT_ROUND.name,
+                reference_param_round as *const u8,
+            ),
+        ];
+        let input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let jit = lower_program_jit_value(&input, &symbols).expect("fma value image emits");
+        let mut probe = EmptyEntryProbe::default();
+        let mut cell = [0_i64; 2];
+        let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+        assert_eq!(status, 0);
+        assert!(
+            cell[0] == crate::abi::TAG_FLOAT || cell[0] == crate::abi::TAG_FLOAT32,
+            "unexpected float tag {}",
+            cell[0]
+        );
+        assert_eq!(
+            f64::from_bits(cell[1].cast_unsigned()).to_bits(),
+            expected.to_bits()
+        );
+    }
+}
+
 /// The 13 libm-backed scalar math functions and the unary exp/log construct
 /// call libm directly and must stay bit-identical to the runtime's
 /// `__faber_clif_v1_math_f64` arms on the value grid: signed zeros, subnormals,

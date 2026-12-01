@@ -2946,10 +2946,11 @@ of the same name exactly where that method is legal: `ถ้าไม่ก็ x
 (`x.exp()`, `x.ln()`, `x.abs()`). The set is closed: `ถ้าไม่ก็ cos tan`, the inverses
 `asin acos atan`, the hyperbolics `sinh cosh tanh` and their inverses
 `asinh acosh atanh`, plus the exponential `exp`, the natural logarithm `ln`,
-the absolute value `abs` and `sigmoid`. All sixteen are standard math names and
-canonical catalog keys, untranslated across locale packs, as are `sqrt`, `cbrt`,
-`log10`, `sign`, `floor`, `round`, `ceiling`, `truncate`, `power`, `clamp`,
-`rank` and `norm`. `abs` keeps the receiver's meaning: on an
+the absolute value `abs`, `sigmoid` and the reciprocal square root `rsqrt`. All
+seventeen are standard math names and canonical catalog keys, untranslated
+across locale packs, as are `sqrt`, `cbrt`, `log10`, `sign`, `floor`, `round`,
+`ceiling`, `truncate`, `power`, `clamp`, `rank`, `norm`, `ldexp`, `fma` and
+`lerp`. `abs` keeps the receiver's meaning: on an
 integer it is the integer `abs`. A word is
 a prefix only in a unary operand slot, before a token on the same line that
 can only start an operand: a non-keyword name, a number, `(`, a radical or a
@@ -2957,8 +2958,11 @@ rounding opener. Whitespace is required except before `(`, so `ถ้าไม�
 `ถ้าไม่ก็ (x)` are both prefixes. The word is never reserved, but a shadowing
 binding causes its prefix forms to be refused with `SEM001.math_word_shadowed`.
 Operand uses still refer to the binding: `ถ้าไม่ก็ -x` is `ถ้าไม่ก็ - x` (write
-`ถ้าไม่ก็(-x)` for the math form). `atan2` takes two
-operands and stays the method `y.atan2(x)`.
+`ถ้าไม่ก็(-x)` for the math form). Multi-operand elementary math stays in method
+form: `y.atan2(x)`, `y.hypot(x)`, `x.ldexp(k)`, fused multiply-add `a.fma(b, c)`
+(single rounding in the receiver's float format; never expanded to separate
+multiply and add), and linear interpolation `a.lerp(b, t)` (`a + (b - a) * t`,
+accepting a scalar broadcast or equal-shaped weight `t` on shaped receivers).
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
@@ -2979,7 +2983,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `และ` / `หรือ` / `ไม่` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `หรือว่าง แต่ละ v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `หรือว่าง` acts on the whole value, and a tensor is never nihil, so `t หรือว่าง v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt cbrt exp ln log10 ถ้าไม่ก็ cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (canonical standard names, untranslated in every locale pack) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⊔`/`⊓` tensor against tensor, the comparisons `≺ ≻ ≼ ≽ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `และ` / `หรือ` / `ไม่` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `หรือว่าง แต่ละ v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `หรือว่าง` acts on the whole value, and a tensor is never nihil, so `t หรือว่าง v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt rsqrt cbrt exp ln log10 ถ้าไม่ก็ cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (canonical standard names, untranslated in every locale pack) lift the same way, alongside `atan2`, `hypot`, `ldexp`, fused `fma`, and `lerp` (scalar broadcast or equal-shape weight); the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `⋅` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≼ ≽ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`

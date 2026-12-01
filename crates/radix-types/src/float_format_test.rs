@@ -384,3 +384,120 @@ fn exponent_only_domain_limits_apply_before_rounding() {
     assert_eq!(ue8m0.next_below(3.0), Some(2.0));
     assert_eq!(ue8m0.next_below(2.0), Some(1.0));
 }
+
+#[test]
+fn fma_exact_matches_f32_and_f64_and_prevents_double_rounding() {
+    // f64 catastrophic cancellation: (1 + 2^-52)*(1 - 2^-52) - 1 = -2^-104 (unfused gives 0.0).
+    let a64 = 1.0_f64 + f64::EPSILON;
+    let b64 = 1.0_f64 - f64::EPSILON;
+    let c64 = -1.0_f64;
+    let want64 = a64.mul_add(b64, c64);
+    assert_ne!(want64, a64 * b64 + c64);
+    assert_eq!(
+        FloatFormat::F64.fma(a64, b64, c64).to_bits(),
+        want64.to_bits()
+    );
+    assert_eq!(
+        FloatFormat::F64.fma_exact(a64, b64, c64).to_bits(),
+        want64.to_bits()
+    );
+
+    // f32 catastrophic cancellation: (1 + 2^-23)*(1 - 2^-23) - 1 = -2^-46 (unfused gives 0.0).
+    let a32 = 1.0_f32 + f32::EPSILON;
+    let b32 = 1.0_f32 - f32::EPSILON;
+    let c32 = -1.0_f32;
+    let want32 = f64::from(a32.mul_add(b32, c32));
+    assert_ne!(want32, f64::from(a32 * b32 + c32));
+    assert_eq!(
+        FloatFormat::F32
+            .fma(f64::from(a32), f64::from(b32), f64::from(c32))
+            .to_bits(),
+        want32.to_bits()
+    );
+    assert_eq!(
+        FloatFormat::F32
+            .fma_exact(f64::from(a32), f64::from(b32), f64::from(c32))
+            .to_bits(),
+        want32.to_bits()
+    );
+
+    // f16 cancellation: (1 + 2^-10)*(1 - 2^-10) - 1 = -2^-20 (subnormal in f16: 2^-20 = 16 * 2^-24).
+    let f16_fmt = FloatFormat::F16;
+    let eps16 = pow2_f64(-10);
+    let a16 = 1.0 + eps16;
+    let b16 = 1.0 - eps16;
+    let unfused_16 = f16_fmt.round_f64(f16_fmt.round_f64(a16 * b16) - 1.0);
+    assert_eq!(unfused_16, 0.0);
+    assert_eq!(f16_fmt.fma(a16, b16, -1.0), -pow2_f64(-20));
+
+    // bf16 cancellation: (1 + 2^-7)*(1 - 2^-7) - 1 = -2^-14 (normal in bf16; unfused rounds to 0).
+    let bf16_fmt = FloatFormat::BF16;
+    let eps_bf = pow2_f64(-7);
+    let a_bf = 1.0 + eps_bf;
+    let b_bf = 1.0 - eps_bf;
+    let unfused_bf = bf16_fmt.round_f64(bf16_fmt.round_f64(a_bf * b_bf) - 1.0);
+    assert_eq!(unfused_bf, 0.0);
+    assert_eq!(bf16_fmt.fma(a_bf, b_bf, -1.0), -pow2_f64(-14));
+
+    // bf16 single-rounding midpoint test: 1.0078125 * 1.5 - 2^-30 lies strictly below the
+    // bf16 midpoint 1.51171875 between 1.5078125 (odd) and 1.515625 (even), so single-rounded
+    // bf16 FMA must round down to 1.5078125. Double-rounding through f32 hits the midpoint
+    // and rounds ties-to-even up to 1.515625.
+    let double_rounded_bf = bf16_fmt.round_f64(f64::from(
+        (1.0078125_f32).mul_add(1.5_f32, -2.0_f32.powi(-30)),
+    ));
+    assert_eq!(double_rounded_bf, 1.515625);
+    assert_eq!(bf16_fmt.fma(1.0078125, 1.5, -pow2_f64(-30)), 1.5078125);
+
+    // Overflowing intermediate product cancelled by addend in f16 (max_finite = 65504):
+    // 256 * 256 = 65536 (overflows f16 to +inf), minus 65504 = 32 (exact finite in f16).
+    assert!(f16_fmt.round_f64(256.0 * 256.0).is_infinite());
+    assert_eq!(f16_fmt.fma(256.0, 256.0, -65504.0), 32.0);
+
+    // Exact tie with tiny opposite-sign perturbation (tests >120-bit sticky subtraction):
+    // For f16 (mant=10), 1.0 + 2^-11 is exact midpoint between 1.0 (even) and 1.0 + 2^-10.
+    // Adding +2^-200 pushes above midpoint -> rounds up; subtracting 2^-200 stays below -> 1.0.
+    let mid16 = 1.0 + pow2_f64(-11);
+    assert_eq!(f16_fmt.fma(1.0, mid16, pow2_f64(-200)), 1.0 + pow2_f64(-10));
+    assert_eq!(f16_fmt.fma(1.0, mid16, -pow2_f64(-200)), 1.0);
+    // Symmetric dominance where `c` dominates `a * b` by >120 bits:
+    assert_eq!(
+        f16_fmt.fma(pow2_f64(-100), pow2_f64(-100), mid16),
+        1.0 + pow2_f64(-10)
+    );
+    assert_eq!(f16_fmt.fma(-pow2_f64(-100), pow2_f64(-100), mid16), 1.0);
+
+    // Exact cancellation returns +0.0 per IEEE 754 roundTiesToEven.
+    let zero_bits = f16_fmt.fma(2.0, 3.0, -6.0).to_bits();
+    assert_eq!(zero_bits, 0.0_f64.to_bits());
+
+    // Parameterized FP8 E4M3 (sign=1, exp=4, mant=3) cancellation:
+    let e4m3 = FloatFormat::new(true, 4, 3).expect("valid e4m3");
+    let eps8 = pow2_f64(-3);
+    assert_eq!(e4m3.fma(1.0 + eps8, 1.0 - eps8, -1.0), -pow2_f64(-6));
+
+    // Cross-check fma_exact against f64::mul_add on tricky exponent gaps and subnormals.
+    let samples = [
+        (1.0 + f64::EPSILON, 1.0 - f64::EPSILON, -1.0),
+        (1e300, 1e10, -f64::MAX),
+        (1e-200, 1e-200, 1e-300),
+        (1.0, 1.0 + pow2_f64(-53), pow2_f64(-200)),
+        (1.0, 1.0 + pow2_f64(-53), -pow2_f64(-200)),
+        (3.5, -2.25, 7.875),
+        (-0.0, 1.0, -0.0),
+        (0.0, f64::INFINITY, 1.0),
+    ];
+    for (a, b, c) in samples {
+        let exact = FloatFormat::F64.fma_exact(a, b, c);
+        let native = a.mul_add(b, c);
+        if native.is_nan() {
+            assert!(exact.is_nan(), "expected NaN for ({a}, {b}, {c})");
+        } else {
+            assert_eq!(
+                exact.to_bits(),
+                native.to_bits(),
+                "mismatch for ({a}, {b}, {c}): exact={exact} native={native}"
+            );
+        }
+    }
+}

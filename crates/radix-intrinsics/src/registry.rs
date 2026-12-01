@@ -132,6 +132,7 @@ intrinsic_ids! {
     EndsWith => "finis",
     Flatten => "flatten",
     Floor => "floor",
+    Fma => "fma",
     View => "formata",
     Gather => "gather",
     Gelu => "gelu",
@@ -1528,6 +1529,15 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection Ldexp
     ),
+    // Fused multiply-add computes `a * b + c` with a single rounding in the receiver's format.
+    intrinsic!(
+        Float,
+        "fma",
+        2,
+        &[IntrinsicParamKind::Inner, IntrinsicParamKind::Inner],
+        SameAsReceiver,
+        collection Fma
+    ),
     // The logistic activation composes existing scalar ops, like SiLU on tensors: its
     // special MIR expansion is why CodegenOnly is not a support verdict.
     intrinsic!(Float, "sigmoid", 0, &[], SameAsReceiver, CodegenOnly),
@@ -1804,6 +1814,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "atan2", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Atan2),
     intrinsic!(Tensor, "hypot", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, tensor_math2 Hypot),
     intrinsic!(Tensor, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection TensorLdexp),
+    intrinsic!(
+        Tensor,
+        "fma",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        collection TensorFma
+    ),
     intrinsic!(
         Tensor,
         "relu",
@@ -2240,6 +2258,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Matrix, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
     intrinsic!(Matrix, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     intrinsic!(Matrix, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection Ldexp),
+    intrinsic!(
+        Matrix,
+        "fma",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        collection Fma
+    ),
     // vector
     intrinsic!(
         Vector,
@@ -2405,6 +2431,14 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Vector, "expm1", 0, &[], SameAsReceiver, register_math Expm1),
     intrinsic!(Vector, "log1p", 0, &[], SameAsReceiver, register_math Log1p),
     intrinsic!(Vector, "ldexp", 1, &[IntrinsicParamKind::LdexpExponent], SameAsReceiver, collection Ldexp),
+    intrinsic!(
+        Vector,
+        "fma",
+        2,
+        &[IntrinsicParamKind::ReceiverSelf, IntrinsicParamKind::ReceiverSelf],
+        SameAsReceiver,
+        collection Fma
+    ),
     // intervallum
     intrinsic!(Range, "clamp", 1, &[IntrinsicParamKind::ReceiverSelf], SameAsReceiver, collection IntervalClamp),
     intrinsic!(Range, "continet", 1, &[IntrinsicParamKind::Inner], Bool, collection IntervalContains),

@@ -523,6 +523,30 @@ impl Emitter<'_> {
                 };
                 return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
             }
+            IntrinsicMirKind::Collection(MirCollectionOp::Fma) => {
+                let [b_arg, c_arg] = args else {
+                    return Err(not_yet("float method outside the subset"));
+                };
+                let mut operands = [receiver, self.expr(&b_arg.expr)?, self.expr(&c_arg.expr)?];
+                if !matches!(operands[1].value, Value::Float | Value::Float32)
+                    || !matches!(operands[2].value, Value::Float | Value::Float32)
+                {
+                    return Err(not_yet("float method argument that is not a float"));
+                }
+                self.support.need(Helper::Float);
+                let prelude = self.sequence(&mut operands)?;
+                let [a, b, c] = operands;
+                let effect = effect || b.effect || c.effect;
+                let call = if float_value == Value::Float32 {
+                    format!(
+                        "fmaf((float)({}), (float)({}), (float)({}))",
+                        a.text, b.text, c.text
+                    )
+                } else {
+                    format!("fma({}, {}, {})", a.text, b.text, c.text)
+                };
+                return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
+            }
             _ => return Err(not_yet("float method outside the subset")),
         };
         Ok(Operand::new(text, float_value).with_effect(effect))

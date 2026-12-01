@@ -1542,6 +1542,7 @@ impl<'a> ClifCapability<'a> {
                 | MirCollectionOp::Atan2
                 | MirCollectionOp::Hypot
                 | MirCollectionOp::Ldexp
+                | MirCollectionOp::Fma
                 | MirCollectionOp::ArgMax
                 | MirCollectionOp::ArgMin
                 | MirCollectionOp::ScalarMath(_)
@@ -2085,6 +2086,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMath(_)
                         | MirCollectionOp::TensorMath2(_)
                         | MirCollectionOp::TensorLdexp
+                        | MirCollectionOp::TensorFma
                         | MirCollectionOp::TensorRelu
                         | MirCollectionOp::TensorGelu
                         | MirCollectionOp::TensorSoftmax

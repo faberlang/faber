@@ -1706,11 +1706,13 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                 | MirCollectionOp::TensorGelu
                 | MirCollectionOp::TensorMath(
                     MirMathFunction::Sqrt
+                        | MirMathFunction::Rsqrt
                         | MirMathFunction::Exp
                         | MirMathFunction::Sin
                         | MirMathFunction::Cos,
                 )
-                | MirCollectionOp::TensorLdexp,
+                | MirCollectionOp::TensorLdexp
+                | MirCollectionOp::TensorFma,
         ) | MirIntrinsic::ThreadReduce(_)
             | MirIntrinsic::Scan(_)
             | MirIntrinsic::ShapedCompare(_)
@@ -1749,7 +1751,7 @@ fn is_admitted_lane_scalar_call(
         || classifier.is_scalar_extremum(call)
         || matches!(
             call.intrinsic,
-            MirIntrinsic::Collection(MirCollectionOp::Ldexp)
+            MirIntrinsic::Collection(MirCollectionOp::Ldexp | MirCollectionOp::Fma)
         )
 }
 

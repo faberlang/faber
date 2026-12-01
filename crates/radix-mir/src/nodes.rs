@@ -1815,6 +1815,8 @@ pub enum MirVectorOp {
     /// Lane-wise `x.ldexp(k)` over a float vector and either a scalar integer
     /// exponent or an equal-width integer vector of exponents.
     Ldexp,
+    /// Lane-wise fused multiply-add `a.fma(b, c)` over three equal-width float vectors.
+    Fma,
 }
 
 impl MirVectorOp {
@@ -1835,7 +1837,7 @@ impl MirVectorOp {
             | Self::Dot
             | Self::Cross
             | Self::Ldexp => 2,
-            Self::Select => 3,
+            Self::Select | Self::Fma => 3,
         }
     }
 
@@ -1857,6 +1859,7 @@ impl MirVectorOp {
             Self::Swizzle(_) => "swizzle",
             Self::Math(_) => "math",
             Self::Ldexp => "ldexp",
+            Self::Fma => "fma",
         }
     }
 

@@ -35,6 +35,8 @@ impl FunctionBuilder<'_> {
             (MirVectorOp::Math(function), &[])
         } else if method_name == "ldexp" && args.len() == 1 {
             (MirVectorOp::Ldexp, args)
+        } else if method_name == "fma" && args.len() == 2 {
+            (MirVectorOp::Fma, args)
         } else {
             let method = vector_method_kind(method_name)?;
             match method {
@@ -92,7 +94,7 @@ impl FunctionBuilder<'_> {
             return Some(Err(LoweringFailure));
         };
         operands.push(self.vector_operand_place(lhs, vector_ty, receiver.span));
-        if let [arg] = peer_args {
+        for arg in peer_args {
             let Some(rhs) = self.lower_expr_value(&arg.expr) else {
                 return Some(Err(LoweringFailure));
             };
@@ -226,6 +228,11 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_matrix_ldexp(receiver, &arg.expr, expr);
         }
+        if method_name == "fma"
+            && let [mul, add] = args
+        {
+            return self.lower_matrix_fma(receiver, &mul.expr, &add.expr, expr);
+        }
         let lhs = self.lower_expr_value(receiver)?;
         let matrix_ty = MirType::semantic(receiver_ty);
         let lhs = self.value_base_place(lhs, matrix_ty, receiver.span);
@@ -342,15 +349,29 @@ impl FunctionBuilder<'_> {
         let peer_mir_ty = peer.ty.map_or(receiver_mir_ty, MirType::semantic);
         let a = self.value_base_place(a, receiver_mir_ty, receiver.span);
         let b = self.value_base_place(b, peer_mir_ty, peer.span);
+        let t_is_shaped = weight.ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(self.types.peel_access_marker(ty).1),
+                Type::Vector(..) | Type::Matrix(..)
+            )
+        });
+        let t_place = t_is_shaped.then(|| {
+            let t_mir_ty = weight.ty.map_or(receiver_mir_ty, MirType::semantic);
+            self.value_base_place(t.clone(), t_mir_ty, weight.span)
+        });
         let elem_ty = MirType::semantic(element_ty);
         let mut fields = Vec::new();
         if let Some(lanes) = lanes {
             fields.reserve(usize::from(lanes));
             for lane in 0..lanes {
+                let t_lane = match &t_place {
+                    Some(tp) => vector_lane_operand(tp, lane),
+                    None => t.clone(),
+                };
                 fields.push(MirAggregateItem::Operand(self.lerp_lane(
                     vector_lane_operand(&a, lane),
                     vector_lane_operand(&b, lane),
-                    t.clone(),
+                    t_lane,
                     elem_ty,
                     expr.span,
                 )));
@@ -359,10 +380,14 @@ impl FunctionBuilder<'_> {
             fields.reserve(usize::from(rows) * usize::from(columns));
             for row in 0..rows {
                 for column in 0..columns {
+                    let t_cell = match &t_place {
+                        Some(tp) => matrix_cell_operand(tp, row, column),
+                        None => t.clone(),
+                    };
                     fields.push(MirAggregateItem::Operand(self.lerp_lane(
                         matrix_cell_operand(&a, row, column),
                         matrix_cell_operand(&b, row, column),
-                        t.clone(),
+                        t_cell,
                         elem_ty,
                         expr.span,
                     )));

@@ -833,6 +833,17 @@ pub enum MirCollectionOp {
     /// `receiver.length() > argument.length()`. Appended to preserve the postcard
     /// discriminants of preceding `MirCollectionOp` variants in FMIR artifacts.
     IsStrictSuperset,
+    /// Scalar fused multiply-add (`a.fma(b, c)`): operands `[a, b, c]` compute
+    /// `a * b + c` with a single rounding in the receiver's binary float format.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    Fma,
+    /// Elementwise tensor fused multiply-add (`a.fma(b, c)`): operands `[a, b, c]`
+    /// (three equal-shape float tensors) compute elementwise `a * b + c` with a
+    /// single rounding in the element's binary float format. Appended to preserve
+    /// the postcard discriminants of preceding `MirCollectionOp` variants in FMIR
+    /// artifacts.
+    TensorFma,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.

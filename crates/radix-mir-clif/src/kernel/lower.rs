@@ -2719,6 +2719,50 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let (computed, carrier) = self.round_to_place(computed, destination)?;
                 self.store_slot(destination, computed, carrier)
             }
+            MirIntrinsic::Collection(MirCollectionOp::Fma) => {
+                let [a_op, b_op, c_op] = call.args.as_slice() else {
+                    return Err("kernel fma arity".to_owned());
+                };
+                let destination = destination.ok_or("kernel fma without destination")?;
+                let dest_ty = self.place_type(destination)?;
+                match native_fma_carrier(self.types, dest_ty) {
+                    Some(Carrier::F32) => {
+                        let mut f32_arg = |op: &MirOperand| -> Result<Value, String> {
+                            if let MirOperand::Constant(MirConstant::Float(value)) = op {
+                                return Ok(self.builder.ins().f32const(*value as f32));
+                            }
+                            let (value, carrier) = self.eval_operand(op)?;
+                            if !carrier.is_float() {
+                                return Err("kernel fma carrier".to_owned());
+                            }
+                            if carrier == Carrier::F32 {
+                                Ok(value)
+                            } else {
+                                Err("kernel fma mixed float width".to_owned())
+                            }
+                        };
+                        let a = f32_arg(a_op)?;
+                        let b = f32_arg(b_op)?;
+                        let c = f32_arg(c_op)?;
+                        let computed = self.builder.ins().fma(a, b, c);
+                        self.store_slot(destination, computed, Carrier::F32)
+                    }
+                    Some(Carrier::Float) => {
+                        let (a, a_carrier) = self.eval_operand(a_op)?;
+                        let (b, b_carrier) = self.eval_operand(b_op)?;
+                        let (c, c_carrier) = self.eval_operand(c_op)?;
+                        if !a_carrier.is_float() || !b_carrier.is_float() || !c_carrier.is_float() {
+                            return Err("kernel fma carrier".to_owned());
+                        }
+                        let a = self.widen_to_f64(a, a_carrier)?;
+                        let b = self.widen_to_f64(b, b_carrier)?;
+                        let c = self.widen_to_f64(c, c_carrier)?;
+                        let computed = self.builder.ins().fma(a, b, c);
+                        self.store_slot(destination, computed, Carrier::Float)
+                    }
+                    _ => Err("kernel fma narrow float format".to_owned()),
+                }
+            }
             MirIntrinsic::Collection(MirCollectionOp::Absolute) => {
                 let [operand] = call.args.as_slice() else {
                     return Err("kernel absolute arity".to_owned());
@@ -2792,6 +2836,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 | MirCollectionOp::TensorDiv
                 | MirCollectionOp::TensorNeg
                 | MirCollectionOp::TensorMath(_)
+                | MirCollectionOp::TensorFma
                 | MirCollectionOp::TensorTranspose
                 | MirCollectionOp::TensorGather
                 | MirCollectionOp::TensorFill,
@@ -5399,6 +5444,24 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
             NumericWidth::F32 | NumericWidth::F16 | NumericWidth::BF16
         )
     )
+}
+
+/// Native IEEE carrier (`f32` or `f64`) whose hardware FMA executes with one
+/// rounding directly in `ty`. Narrow formats (`f16`, `bf16`, parametric floats)
+/// return `None` so CLIF kernel lowering fails closed rather than double-rounding.
+fn native_fma_carrier(table: &TypeTable, ty: MirType) -> Option<Carrier> {
+    let mut id = ty.semantic_id();
+    while let SemanticType::Alias(_, inner) = table.get(id) {
+        id = *inner;
+    }
+    match table.get(id) {
+        SemanticType::SizedNumeric(Primitive::Float, NumericWidth::F32)
+        | SemanticType::PolicyFloat(_, NumericWidth::F32) => Some(Carrier::F32),
+        SemanticType::Primitive(Primitive::Float)
+        | SemanticType::SizedNumeric(Primitive::Float, NumericWidth::F64)
+        | SemanticType::PolicyFloat(_, NumericWidth::F64) => Some(Carrier::Float),
+        _ => None,
+    }
 }
 
 /// Cell carrier of a codec.

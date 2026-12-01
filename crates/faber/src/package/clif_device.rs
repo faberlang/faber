@@ -91,9 +91,9 @@ use cells::{
 };
 use lift::{
     lift_result_tensor, lift_result_value, lift_values, narrow_f64, tensor_arithmetic,
-    tensor_float_extremum, tensor_ldexp_scalar, tensor_ldexp_tensor, tensor_lift, tensor_map,
-    tensor_map2, tensor_matmul, tensor_method, tensor_narrow_checked, tensor_narrow_failure,
-    tensor_select, tensor_store, value_as_float,
+    tensor_float_extremum, tensor_fma, tensor_ldexp_scalar, tensor_ldexp_tensor, tensor_lift,
+    tensor_map, tensor_map2, tensor_matmul, tensor_method, tensor_narrow_checked,
+    tensor_narrow_failure, tensor_select, tensor_store, value_as_float,
 };
 use views::{
     duplicate_tensor_value, reshape_tensor_view, slice_tensor_view, tensor_duplicate,
@@ -2156,6 +2156,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             device::TENSOR_LDEXP_TENSOR.name,
             tensor_ldexp_tensor as *const u8,
         ),
+        (device::TENSOR_FMA.name, tensor_fma as *const u8),
         (device::TENSOR_METHOD.name, tensor_method as *const u8),
         (
             device::TENSOR_ROWS.name,
