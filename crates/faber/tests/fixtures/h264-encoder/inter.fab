@@ -72,7 +72,7 @@ fn motion_window(list<b8> reference, int width, int height, int mb_x, int mb_y) 
 }
 
 fn sad(list<b8> source, list<b8> reference, int dx, int dy) → int {
-    return reduce via sum from 0 ‥ 256 let i {
+    return reduce via sum exclusive 256 let i {
         let int d ← ((source[i] ↦ u8) ↦ int) - ((reference[(i / 16 + dy + 4) * 24 + i % 16 + dx + 4] ↦ u8) ↦ int)
         return d ≺ 0 ✓ 0 - d ✗ d
     }
