@@ -3184,6 +3184,10 @@ help = 'use a main exit value from 0 through 255'
 message = "a foreign value of unknown type ({found}) cannot be stored in a cell of {expected}"
 help = "convert the imported value explicitly before storing it: `value ↦ {expected}`"
 
+[diagnostics.SEM010.issues.equality_field_not_comparable]
+message = "field {field} of {owner} does not support structural equality"
+help = "remove or replace the non-comparable field before using ≡ or ≢"
+
 [diagnostics.SEM010.issues.equality_exact_types_required]
 message = "equality requires identical types; use `≅` to compare numeric values across types, or `↦` to convert one side explicitly before comparing (ascii ↦ int for the scalar value, or compare against an ascii literal like 'a')"
 help = "make the types identical before `≡` or `≢`; use `≅` for numeric values across types, or convert one side with `↦`"

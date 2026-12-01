@@ -2415,7 +2415,7 @@ the float operand's width. `≡`/`≢` stay structural and exact-type, so
 (`discretio`), structural equality compares every field recursively; union
 values must also have the same variant. The rule requires every field and
 payload to support `≡`, and a non-comparable field is refused with a diagnostic
-naming it (the refusal is not yet implemented). (Ruling 51, 2026-10-27, ruled and not yet built: between
+naming it (refusal is partial). (Ruling 51, 2026-10-27, ruled and not yet built: between
 integers of any width and policy `≡`/`≢` compare by exact value, as `≺` does;
 across number families they are unchanged.) A comparison stores nothing, so the family-crossing rule
 does not reach it.

@@ -65,3 +65,76 @@ functio lesser(Gradus a, Gradus b) → bivalens {
     let values: Vec<i64> = rows.iter().map(|(_, value)| *value).collect();
     assert_eq!(values, vec![10, 11, 30]);
 }
+
+#[test]
+fn equality_comparability_rejects_named_fields_but_not_identity() {
+    let class = "genus Capsa { varia copia<numerus> res }\n";
+    for op in ["≡", "≢"] {
+        let source =
+            format!("{class} functio eq(Capsa a, Capsa b) → bivalens {{ redde a {op} b }}");
+        let result = analyze_source_la(&source);
+        let args = &result.diagnostics;
+        assert!(
+            args.iter().any(|diag| {
+                diag.args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "equality_field_not_comparable")
+                    && diag
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "field" && arg.value == "res")
+            }),
+            "missing field diagnostic: {args:?}"
+        );
+    }
+    assert_accepts_la(&format!(
+        "{class} functio same(Capsa a) → bivalens {{ redde a est Capsa }}"
+    ));
+}
+
+#[test]
+fn equality_comparability_checks_specialized_generic_fields() {
+    let declaration = "genus Capsa<T> { varia T res }\n";
+    assert_rejects_with_issue_la(
+        &format!(
+            "{declaration} functio eq(Capsa<copia<numerus>> a, Capsa<copia<numerus>> b) → bivalens {{ redde a ≡ b }}"
+        ),
+        "equality_field_not_comparable",
+    );
+    assert_accepts_la(&format!(
+        "{declaration} functio eq(Capsa<numerus> a, Capsa<numerus> b) → bivalens {{ redde a ≢ b }}"
+    ));
+}
+
+#[test]
+fn equality_comparability_screens_union_payload_and_nested_class() {
+    let source = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
+        genus Capsa { varia Electio value }\n\
+        functio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }";
+    assert_rejects_with_issue_la(source, "equality_field_not_comparable");
+    let union = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
+        functio eq(Electio a, Electio b) → bivalens { redde a ≢ b }";
+    assert_rejects_with_issue_la(union, "equality_field_not_comparable");
+    assert_accepts_la(
+        "discretio Electio { Vacua, Plena { numerus res } }\n\
+        functio eq(Electio a, Electio b) → bivalens { redde a ≡ b }",
+    );
+}
+
+#[test]
+fn equality_comparability_checks_optional_records_and_preserves_nil_checks() {
+    let class = "genus Capsa { varia copia<numerus> res }\n";
+    assert_rejects_with_issue_la(
+        &format!(
+            "{class} functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens {{ redde a ≡ b }}"
+        ),
+        "equality_field_not_comparable",
+    );
+    assert_accepts_la(&format!(
+        "{class} functio absent(Capsa ∪ nihil a) → bivalens {{ redde a ≡ nulla }}"
+    ));
+    assert_accepts_la(
+        "genus Capsa { varia numerus res }\n\
+        functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens { redde a ≡ b }",
+    );
+}

@@ -138,10 +138,11 @@
 # 2026-12-01: +2 each for SEM014 cannot_infer_size_param message and help.
 # +2 each for SEM008.issues.filum_group_reduction_mode (message and help).
 # +2 each for SEM008.issues.filum_group_lowering_pending (message and help).
+# 2026-12-01: +2 each for SEM010 equality_field_not_comparable message and help.
 [budget]
-ar = 1085
-hi = 1086
-"th-TH" = 1086
-vi = 1087
-"zh-Hans" = 1092
-"zh-Hant" = 1094
+ar = 1087
+hi = 1088
+"th-TH" = 1088
+vi = 1089
+"zh-Hans" = 1094
+"zh-Hant" = 1096

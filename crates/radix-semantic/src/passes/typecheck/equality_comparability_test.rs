@@ -40,7 +40,7 @@ fn equality_comparability_preserves_explicit_fallback_cases() {
     fields.insert(interner.intern("field"), set);
     let record = types.intern(Type::Record(fields));
     let resolver = Resolver::new();
-    let checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     assert_eq!(checker.equality_non_comparable_field(json), (true, None));
     assert_eq!(checker.equality_non_comparable_field(int), (false, None));
     assert_eq!(checker.equality_non_comparable_field(record), (false, None));
@@ -112,4 +112,62 @@ fn equality_comparability_terminates_on_recursive_variants() {
         checker.equality_non_comparable_field(union),
         (true, Some(bad))
     );
+}
+
+#[test]
+fn equality_comparability_substitutes_only_stored_generic_fields() {
+    use radix_types::AppliedArg;
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let param_name = interner.intern("T");
+    let field_name = interner.intern("value");
+    let param = types.intern(Type::Param(param_name));
+    let int = types.primitive(Primitive::Int);
+    let set = types.set(int);
+    let owner = DefId(60);
+    let base = types.intern(Type::Struct(owner));
+    let good = types.intern(Type::Applied(base, vec![AppliedArg::Type(int)]));
+    let bad = types.intern(Type::Applied(base, vec![AppliedArg::Type(set)]));
+    let siblings = types.tuple(vec![good, bad]);
+    let resolver = Resolver::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    checker.type_params_by_def.insert(owner, vec![param_name]);
+    checker.struct_field_order.insert(owner, vec![field_name]);
+    let field = StructFieldInfo {
+        ty: param,
+        optional: false,
+        required: true,
+        span: Default::default(),
+        modifier: None,
+        visibility: radix_syntax::MemberVisibility::Public,
+    };
+    let mut fields = FxHashMap::default();
+    fields.insert(field_name, field);
+    checker.structs.insert(
+        owner,
+        StructInfo {
+            fields,
+            methods: FxHashMap::default(),
+            method_visibility: FxHashMap::default(),
+        },
+    );
+    assert_eq!(checker.equality_non_comparable_field(good), (false, None));
+    assert_eq!(
+        checker.equality_non_comparable_field(bad),
+        (true, Some(field_name))
+    );
+    assert_eq!(
+        checker.equality_non_comparable_field(siblings),
+        (true, Some(field_name))
+    );
+    // A type argument not stored in any field must not itself cause refusal.
+    checker
+        .structs
+        .get_mut(&owner)
+        .unwrap()
+        .fields
+        .get_mut(&field_name)
+        .unwrap()
+        .ty = int;
+    assert_eq!(checker.equality_non_comparable_field(bad), (false, None));
 }

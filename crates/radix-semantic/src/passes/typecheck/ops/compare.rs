@@ -11,8 +11,8 @@
 
 use super::numeric::{IntFamily, NumericShape};
 use super::{
-    EQUALITY_EXACT_TYPES_REQUIRED, INSTANS_ORDERING_OPERANDS_REQUIRED,
-    NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED,
+    EQUALITY_EXACT_TYPES_REQUIRED, EQUALITY_FIELD_NOT_COMPARABLE,
+    INSTANS_ORDERING_OPERANDS_REQUIRED, NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED,
 };
 use crate::passes::typecheck::{TypeChecker, integer_range};
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
@@ -478,8 +478,41 @@ impl TypeChecker<'_> {
             || self.word_pair(lhs, rhs))
         {
             self.exact_equality_types_for_operands(lhs, lhs_ty, rhs, rhs_ty, lhs.span);
+            if !matches!(op, HirBinOp::Is | HirBinOp::IsNot) {
+                let left = self.equality_operand_carrier(lhs, lhs_ty);
+                let right = self.equality_operand_carrier(rhs, rhs_ty);
+                if self.types.equals(left, right) && self.is_nominal_equality_carrier(left) {
+                    let (bad, field) = self.equality_non_comparable_field(left);
+                    if bad && let Some(field) = field {
+                        let field = self
+                            .interned_literal_payload(field)
+                            .unwrap_or("?")
+                            .to_owned();
+                        let owner = self.format_type_for_diagnostic(left);
+                        self.error_issue_with_args(
+                            SemanticErrorKind::TypeMismatch,
+                            EQUALITY_FIELD_NOT_COMPARABLE,
+                            lhs.span,
+                            &[("field", field), ("owner", owner)],
+                        );
+                    }
+                }
+            }
         }
         self.bool_type()
+    }
+
+    fn is_nominal_equality_carrier(&self, ty: TypeId) -> bool {
+        let mut ty = self.resolve_inferred_type(ty);
+        loop {
+            ty = self.types.peel_access_marker(ty).1;
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
+                Type::Applied(base, _) => ty = *base,
+                Type::Struct(_) | Type::Enum(_) => return true,
+                _ => return false,
+            }
+        }
     }
 
     fn is_primitive_carrier(&self, ty: TypeId, prim: Primitive) -> bool {

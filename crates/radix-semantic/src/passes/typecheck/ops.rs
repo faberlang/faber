@@ -103,6 +103,7 @@ const GLYPH_INNER_DIM_MISMATCH: &str = "glyph_inner_dim_mismatch";
 const GLYPH_CROSS_WIDTH_MISMATCH: &str = "glyph_cross_width_mismatch";
 const GLYPH_CROSS_WIDTH_THREE_REQUIRED: &str = "glyph_cross_width_three_required";
 const GLYPH_HADAMARD_SHAPES_MISMATCH: &str = "glyph_hadamard_shapes_mismatch";
+const EQUALITY_FIELD_NOT_COMPARABLE: &str = "equality_field_not_comparable";
 const EQUALITY_EXACT_TYPES_REQUIRED: &str = "equality_exact_types_required";
 const COMMON_TYPE_MISMATCH: &str = "common_type_mismatch";
 const ASSIGNMENT_TYPE_MISMATCH: &str = "assignment_type_mismatch";

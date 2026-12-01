@@ -2718,6 +2718,10 @@ help = 'use a main exit value from 0 through 255'
 message = "valor peregrinus ignoti generis ({found}) in cellam {expected} reponi non potest"
 help = "translationem fidei per conversionem coge: `valor ↦ {expected}`"
 
+[diagnostics.SEM010.issues.equality_field_not_comparable]
+message = "campus {field} generis {owner} aequalitatem structuralem non sustinet"
+help = "campum non comparabilem remove vel muta ante ≡ aut ≢"
+
 [diagnostics.SEM010.issues.equality_exact_types_required]
 message = "equality requires identical types; use `≅` to compare numeric values across types, or `↦` to convert one side explicitly before comparing (ascii ↦ numerus for the scalar value, or compare against an ascii literal like 'a')"
 help = "make the expression type match the expected type"
