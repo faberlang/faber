@@ -334,8 +334,8 @@ fn range_reduction_first_preserves_unsigned_member_type() {
 }
 
 #[test]
-fn range_reduction_first_requires_body() {
-    use crate::test_support::assert_rejects_with_issue_la;
+fn range_reduction_first_accepts_bodyless_ranges() {
+    use crate::test_support::analyze_ok_la;
 
     for source in [
         "ante 4",
@@ -345,8 +345,8 @@ fn range_reduction_first_requires_body() {
         "ex 0 ‥ 4",
         "ex 3 … 0",
     ] {
-        let program = format!("incipit {{ nota reducta via prima {source} }}");
-        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+        let program = format!("incipit {{ sit numerus ∪ nihil x ← reducta via prima {source} }}");
+        let _ = analyze_ok_la(&program);
     }
 }
 
