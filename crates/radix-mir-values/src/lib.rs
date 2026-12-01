@@ -23,6 +23,8 @@ pub mod inf;
 pub mod kernel_dispatch;
 /// Kernel-call snapshots and comparison of reference and dispatched results.
 pub mod kernel_trace;
+/// List construction helpers for runtime value carriers.
+pub mod list_build;
 pub mod regex_program;
 pub mod routes;
 /// Conversation routing, stream terminals, and reference-counted resource lifetimes.
