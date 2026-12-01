@@ -335,3 +335,90 @@ fn specialized_policy_words_resolve_in_the_reader_locale() {
     assert_eq!(reduction_policy_word(&en, "∑"), None);
     assert_eq!(sort_policy_word(&en, "unknown"), None);
 }
+
+#[test]
+fn specialized_operator_binding_respects_slot_and_reader_locale() {
+    use super::{
+        OperatorPolicySlot as Slot, SpecializedOperatorPolicy as Resolved,
+        SpecializedPolicyLookup as Lookup, specialized_operator_policy,
+    };
+    use radix_hir::{HirReductionOp, HirSortDirection};
+    use radix_types::GenericPolicyArg::{Infer, Param, Policy};
+
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    let mut interner = radix_lexer::Interner::new();
+    let sum = interner.intern("sum");
+    let summa = interner.intern("summa");
+    let asc = interner.intern("asc");
+    let unknown = interner.intern("unknown");
+    let parameter = interner.intern("V");
+    let resolve = |pack, binding, slot| specialized_operator_policy(pack, &interner, binding, slot);
+    assert_eq!(
+        resolve(&en, Policy(sum), Slot::ReductionOrScan),
+        Lookup::Resolved(Resolved::Reduction(HirReductionOp::Sum))
+    );
+    assert_eq!(
+        resolve(&la, Policy(summa), Slot::ReductionOrScan),
+        Lookup::Resolved(Resolved::Reduction(HirReductionOp::Sum))
+    );
+    assert_eq!(
+        resolve(&en, Policy(asc), Slot::Sort),
+        Lookup::Resolved(Resolved::Sort(HirSortDirection::Ascending))
+    );
+    assert_eq!(
+        resolve(&en, Policy(sum), Slot::Sort),
+        Lookup::IncompatibleWord
+    );
+    assert_eq!(
+        resolve(&en, Policy(asc), Slot::ReductionOrScan),
+        Lookup::IncompatibleWord
+    );
+    assert_eq!(
+        resolve(&la, Policy(sum), Slot::ReductionOrScan),
+        Lookup::IncompatibleWord
+    );
+    assert_eq!(
+        resolve(&en, Policy(unknown), Slot::Sort),
+        Lookup::IncompatibleWord
+    );
+    assert_eq!(
+        resolve(&en, Param(parameter), Slot::ReductionOrScan),
+        Lookup::Unresolved
+    );
+    assert_eq!(
+        resolve(
+            &en,
+            Infer(radix_types::policy_inference::PolicyVar::from_index(0)),
+            Slot::Sort
+        ),
+        Lookup::Unresolved
+    );
+}
+
+#[test]
+fn specialized_conversion_binding_distinguishes_unresolved_and_wrong_slot() {
+    use super::{SpecializedPolicyLookup as Lookup, specialized_conversion_policy};
+    use radix_syntax::ConversionPolicy;
+    use radix_types::GenericPolicyArg::{Param, Policy};
+
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    let mut interner = radix_lexer::Interner::new();
+    let floor = interner.intern("floor");
+    let sum = interner.intern("sum");
+    let unknown = interner.intern("unknown");
+    let parameter = interner.intern("V");
+    let resolve = |pack, binding| specialized_conversion_policy(pack, &interner, binding);
+    assert_eq!(
+        resolve(&en, Policy(floor)),
+        Lookup::Resolved(ConversionPolicy::Floor)
+    );
+    assert_eq!(
+        resolve(&la, Policy(floor)),
+        Lookup::Resolved(ConversionPolicy::Floor)
+    );
+    assert_eq!(resolve(&en, Policy(sum)), Lookup::IncompatibleWord);
+    assert_eq!(resolve(&en, Policy(unknown)), Lookup::IncompatibleWord);
+    assert_eq!(resolve(&en, Param(parameter)), Lookup::Unresolved);
+}

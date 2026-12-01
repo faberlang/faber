@@ -125,6 +125,80 @@ pub fn sort_policy_word(pack: &LocalePack, word: &str) -> Option<radix_hir::HirS
     })
 }
 
+/// A resolved concrete word for an operator `via` slot. Operand and result
+/// compatibility must still be checked before replacing a symbolic HIR operator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecializedOperatorPolicy {
+    /// A reduction or scan operator.
+    Reduction(radix_hir::HirReductionOp),
+    /// A sort direction.
+    Sort(radix_hir::HirSortDirection),
+}
+
+/// The operator slot whose policy word is being specialized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperatorPolicySlot {
+    /// A reduction or scan operator; scan-specific restrictions are checked separately.
+    ReductionOrScan,
+    /// A sort direction (not a scan's independent order clause).
+    Sort,
+}
+
+/// Outcome of resolving a specialization binding in a policy slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecializedPolicyLookup<T> {
+    /// A forwarded parameter or inference hole needs a later binding.
+    Unresolved,
+    /// The concrete word is unknown or does not name a policy for this slot.
+    IncompatibleWord,
+    /// The word names a policy; type and structural compatibility remain unchecked.
+    Resolved(T),
+}
+
+/// Resolve a concrete policy binding in the reader's locale for the given slot.
+/// A successful lookup does not establish operand, result, fallibility, or scan compatibility.
+#[must_use]
+pub fn specialized_operator_policy(
+    pack: &LocalePack,
+    interner: &radix_lexer::Interner,
+    binding: radix_types::GenericPolicyArg,
+    slot: OperatorPolicySlot,
+) -> SpecializedPolicyLookup<SpecializedOperatorPolicy> {
+    let radix_types::GenericPolicyArg::Policy(word) = binding else {
+        return SpecializedPolicyLookup::Unresolved;
+    };
+    let word = interner.resolve(word);
+    let resolved = match slot {
+        OperatorPolicySlot::ReductionOrScan => {
+            reduction_policy_word(pack, word).map(SpecializedOperatorPolicy::Reduction)
+        }
+        OperatorPolicySlot::Sort => {
+            sort_policy_word(pack, word).map(SpecializedOperatorPolicy::Sort)
+        }
+    };
+    resolved.map_or(
+        SpecializedPolicyLookup::IncompatibleWord,
+        SpecializedPolicyLookup::Resolved,
+    )
+}
+
+/// Resolve a conversion policy binding in the reader's locale. This checks only
+/// the word, not its source, target, or failure-channel compatibility.
+#[must_use]
+pub fn specialized_conversion_policy(
+    pack: &LocalePack,
+    interner: &radix_lexer::Interner,
+    binding: radix_types::GenericPolicyArg,
+) -> SpecializedPolicyLookup<radix_syntax::ConversionPolicy> {
+    let radix_types::GenericPolicyArg::Policy(word) = binding else {
+        return SpecializedPolicyLookup::Unresolved;
+    };
+    conversion_policy_word(pack, interner.resolve(word)).map_or(
+        SpecializedPolicyLookup::IncompatibleWord,
+        SpecializedPolicyLookup::Resolved,
+    )
+}
+
 /// Reader-pack schema version required by metadata validation.
 ///
 /// Omitted TOML `schema_version` fields default to this value; other values
