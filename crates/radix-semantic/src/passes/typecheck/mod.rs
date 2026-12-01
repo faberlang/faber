@@ -1318,7 +1318,18 @@ impl<'a> TypeChecker<'a> {
     /// declaration span here. Entries replace existing interface rows; an empty import set is a
     /// no-op. This is metadata registration, not validation of an imported implementation.
     pub fn collect_imported_file_interfaces(&mut self) {
-        for (def_id, methods) in self.resolver.imported_file_interfaces() {
+        for (def_id, methods) in self.resolver.imported_file_interface_surfaces() {
+            // Interface shells carry contract parameters even at arity zero;
+            // other nominal type exports may also have empty surfaces. Keep
+            // accepting nonempty legacy surfaces without parameter metadata.
+            if methods.is_empty()
+                && self
+                    .resolver
+                    .imported_contract_type_params(def_id)
+                    .is_none()
+            {
+                continue;
+            }
             let methods = methods
                 .into_iter()
                 .map(|method| {
