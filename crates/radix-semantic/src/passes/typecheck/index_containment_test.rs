@@ -238,3 +238,30 @@ fn witness_cell_on_its_own_axis_proves_host_index_infallibly() {
     let source = "functio lege<magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<numerus, 0 ‥ A> ordo) → fractus {\n    redde tabula[[ordo, 0]]\n}\n";
     let _ = test_support::analyze_ok_la(source);
 }
+
+#[test]
+fn tensor_window_literal_out_of_bounds_is_reported() {
+    for index in ["8", "-1"] {
+        let source = format!(
+            "functio lege(tensor<f32, [8, 4]> tabula) → vacuum {{\n    nota tabula[{index}]\n}}\n"
+        );
+        test_support::assert_rejects_with_issue_la(&source, OUT_OF_BOUNDS);
+    }
+}
+
+#[test]
+fn tensor_window_bounds_do_not_change_matrix_or_in_bounds_indices() {
+    for (receiver, index) in [("tensor<f32, [8, 4]>", "7"), ("matrix<f32, [8, 4]>", "8")] {
+        let source =
+            format!("functio lege({receiver} tabula) → vacuum {{\n    nota tabula[{index}]\n}}\n");
+        let result = test_support::analyze_source_la(&source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .all(|diag| diag.issue() != Some(OUT_OF_BOUNDS)),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}

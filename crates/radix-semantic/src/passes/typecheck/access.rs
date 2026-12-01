@@ -1331,6 +1331,7 @@ impl TypeChecker<'_> {
         };
         let result = self.check_index_from_type(obj_ty, idx_ty, object.span, index.span);
         super::tensor_index::reject_static_bounded_index_oob(self, obj_ty, index);
+        super::tensor_index::reject_tensor_leading_index_oob(self, obj_ty, index);
         super::tensor_index::warn_unproven_kernel_index(self, obj_ty, index);
         super::tensor_index::check_vector_lane_index(self, obj_ty, index);
         self.reject_static_bytes_index_oob(object, index);

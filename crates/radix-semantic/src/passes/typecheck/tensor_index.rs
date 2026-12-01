@@ -1361,6 +1361,46 @@ pub(super) fn reject_static_bounded_index_oob(
     report_static_index_oob(checker, index, &range);
 }
 
+/// Diagnose a constant leading-axis tensor index without treating it as a
+/// complete coordinate. Matrices and coordinate-list indices use their own rules.
+pub(super) fn reject_tensor_leading_index_oob(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    index: &HirExpression,
+) {
+    let resolved = checker.resolve_inferred_type(receiver_ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    let Type::Tensor(_, shape) = checker.types.get(payload).clone() else {
+        return;
+    };
+    let shape = checker.resolve_index(shape);
+    let IndexExpr::Tuple(dims) = checker.types.get_index(shape).clone() else {
+        return;
+    };
+    if dims.len() < 2 {
+        return;
+    }
+    let Some(value) = crate::passes::const_int_value(index) else {
+        return;
+    };
+    let first = checker.resolve_index(dims[0]);
+    let IndexExpr::Literal(bound) = checker.types.get_index(first) else {
+        return;
+    };
+    let bound = *bound;
+    if value < 0 || u128::try_from(value).map_or(true, |n| n >= u128::from(bound)) {
+        report_static_index_oob(
+            checker,
+            index,
+            &StaticIndexRange::OutOfRange {
+                indices: vec![value],
+                bound,
+                axis: 0,
+            },
+        );
+    }
+}
+
 /// Check a two-axis matrix bracket list whose range slots retain their axes.
 /// Integer slots select coordinates; two ranges produce a matrix block, while
 /// one range produces a row or column vector.
