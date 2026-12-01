@@ -1,0 +1,22 @@
++++ toml
+term = "binder-conversio-requires-name"
+kind = "reject"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "A conversion tail cannot follow a loop pattern."
+syntax = "for from xs let [a, b] ↦ f32 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["PARSE001:itera_binder_conversio_requires_name"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2]
+
+    for from xs let [a, b] ↦ f32 { print a }
+}

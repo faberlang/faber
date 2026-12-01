@@ -1,0 +1,23 @@
++++ toml
+term = "binder-conversio-via"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "A source element conversion accepts a via hint and fallback."
+syntax = "for from xs let n ↦ i32 via hex ⊥ 7 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+
++++ faber
+main {
+    let list<string> xs ← ["ff", "bad!"]
+
+    for from xs let n ↦ i32 via hex ⊥ 7 {
+        print n
+    }
+}
+
++++ text stdout
+255
+7

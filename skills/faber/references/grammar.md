@@ -30,6 +30,7 @@ The en forms writers most often need (all probed against the built binary):
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
+| `for exclusive 16 let j ↦ f32` | `itera ante 16 sit j ↦ f32` | convert each named binder using ordinary `↦` rules; stepping remains integer |
 | `for from a with b, exclusive n let x with y, i` | `itera ex a cum b, ante n sit x cum y, i` | comma-separated clauses are nested loops (leftmost outermost); `with`/`cum` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop; written binders open with `let`/`mut`, and the whole binder series may be omitted to discard values |
 | `for from a with b at [i]` | `itera ex a cum b apud [i]` | coordinates are clause-by-clause, outer first; lockstep sources in one clause share a coordinate set |
 | `for from xs let x if x ≻ 0 { … }` | `itera ex xs sit x si x ≻ 0 { … }` | repeatable `if`/`si` filter guard after binders (logical `and`); false skips the element (`continue`) |
@@ -52,6 +53,14 @@ files there), the device reduction in `corpus/reference/concept/summa/summa-en.f
 (`reduce via sum from … at [i] thread lane let s { … }` inside a kernel entry), and tensor
 glyph arithmetic in `corpus/reference/operator-group/*/glyph-*.fab`. When writing en Faber, open the nearest
 exemplar first and match its spellings exactly.
+
+Loop binder rule (see `itera_binding` and `conversio_tail` in `grammar/EBNF.md`):
+
+```ebnf
+itera_binding ::= array_pattern | object_pattern | name_slot conversio_expr? (('cum' name_slot conversio_expr?) | (',' name_slot conversio_expr?))*
+conversio_expr ::= conversio_tail
+conversio_tail ::= '↦' type_annotation via_clause? inline_default?
+```
 
 ## Core Shape
 
@@ -492,7 +501,7 @@ Type forms:
 - inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `PARSE010 binding_type_slot_required`); binders take no type slot
 - type holes: `_` fills a type or shape slot (`let _ name`, `_ { … }`, `tf32[_]`, `_ /pattern/`); `∪` is a standalone finite-union hole. Count slots use `size _` for the capacity hole (`list<T, size _>`, `string<size _>`, `vector<T, size _>`); bare `_` in a count slot is `SEM008 capacity_hole_requires_size`. A policy generic slot uses `via _` as its inference hole (`heap<int, size _, via _>`, `f<via _>(x)`): solved from initializer/expected or call-argument witnesses, unsolved it is `SEM008 policy_hole_unsolved`, conflicting witnesses are `SEM008 policy_hole_conflict`, in a parameter/return signature `SEM008 policy_hole_in_signature`, and bare `_` there is `SEM008 policy_hole_requires_via`. `_` also remains the catch-all match pattern (`case _`).
 - name hole: `?` fills a positional name slot and binds nothing: `let int ? ← value`, `fn f(int ?) { … }`, array destructuring `[first, ?]`, a variant payload binder `case V let a, ?`, and a loop name `for from xs let ?`. It cannot be read, may repeat in one scope, and does not raise an unused warning. `_` is refused as a loop binder, as a lone typed binding (`let int _ ← e`) and as an array-pattern element; `?` fills those name slots. `mut ?`, `const ?` and `ref ?` are refused by name (`name_hole_writable_refused`). `T?` as a type suffix is refused (write `T ∪ none`); `int ?` in a name slot is the hole. These holes are not interchangeable.
-- loop binders: every written `for` or carried-`reduce` binder series opens with `let` or `mut` (`let mut` makes every head binder mutable); the entire binder series may be omitted (`for from xs { … }`) to discard values, while a written series covers the complete head
+- loop binders: every written `for` or carried-`reduce` binder series opens with `let` or `mut` (`let mut` makes every head binder mutable); the entire binder series may be omitted (`for from xs { … }`) to discard values, while a written series covers the complete head. A `for` name may carry an ordinary `↦` conversion tail, including `via` and `⊥`, applied to each value before the body; each lockstep name has its own tail. Array and object patterns take none; carried reductions currently refuse binder tails (`PARSE001 reducta_carry_binder_conversio_refused`).
 - inferred constructor: `_ { x = 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x = 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x = 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/reference/keyword/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
 - width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`;

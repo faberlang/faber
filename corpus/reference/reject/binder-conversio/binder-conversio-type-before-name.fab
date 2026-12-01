@@ -1,0 +1,20 @@
++++ toml
+term = "binder-conversio-type-before-name"
+kind = "reject"
+grammar = ["itera_stmt", "itera_binding"]
+category = "loop"
+canonical = false
+summary = "A loop binder conversion follows its name."
+syntax = "for exclusive 3 let j ↦ f32 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+no_expected = "rejects"
+diagnostics = ["PARSE022:itera_binder_type_before_name"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive 3 let f32 j { print j }
+}

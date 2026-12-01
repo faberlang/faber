@@ -1,0 +1,27 @@
++++ toml
+term = "binder-conversio-stop"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "An out-of-range loop binder conversion stops just like an ordinary conversion."
+syntax = "for range 300 … 300 let n ↦ u8 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 65
+stderr_contains = "integer conversion out of range"
+
++++ faber
+main {
+    print "before"
+
+    for range 300 … 300 let n ↦ u8 {
+        print n
+    }
+}
+
++++ text stdout
+before

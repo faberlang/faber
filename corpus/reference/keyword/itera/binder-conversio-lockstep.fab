@@ -1,0 +1,22 @@
++++ toml
+term = "binder-conversio-lockstep"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "Each lockstep binder has its own conversion before the filter."
+syntax = "for exclusive 2 with inclusive 1 let x ↦ f32 with y ↦ string { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+
++++ faber
+main {
+    for exclusive 2 with inclusive 1 let x ↦ f32 with y ↦ string if x ≻ 0.0 {
+        print x
+        print y
+    }
+}
+
++++ text stdout
+1.0
+1

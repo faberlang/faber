@@ -1,0 +1,29 @@
++++ toml
+term = "binder-conversio-f32"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "An integer range steps in integers while its binder receives f32 values."
+syntax = "for exclusive 3 let j ↦ f32 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+
++++ faber
+main {
+    for exclusive 3 let j ↦ f32 {
+        print j
+    }
+
+    for range 16777216 … 16777218 let j ↦ f32 {
+        print j
+    }
+}
+
++++ text stdout
+0.0
+1.0
+2.0
+16777216.0
+16777216.0
+16777218.0

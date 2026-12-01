@@ -1,0 +1,22 @@
++++ toml
+term = "binder-conversio-la"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "Latin loop binders use the same conversion symbol."
+syntax = "itera ante 3 sit j ↦ f32 { ... }"
+related = ["itera", "conversio"]
+locale = "la"
+
++++ faber
+incipit {
+    itera ante 3 sit j ↦ f32 {
+        nota j
+    }
+}
+
++++ text stdout
+0.0
+1.0
+2.0
