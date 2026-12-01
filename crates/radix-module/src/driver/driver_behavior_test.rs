@@ -1,6 +1,6 @@
 //! Behavioural coverage for driver entrypoints and fail-closed target routes.
 
-use super::{Config, ModuleCompileRequest, Session, WarnPolicy, compile, compile_analyzed};
+use super::{Config, DiagnosticPolicy, ModuleCompileRequest, Session, compile, compile_analyzed};
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, Severity};
 
@@ -141,7 +141,7 @@ fn compile_analyzed_promotes_denied_warning_before_codegen() {
     let compile_session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN001".to_owned()] }),
+            .with_diagnostic_policy(DiagnosticPolicy::default().with_deny("WARN001")),
     );
     let result = compile_analyzed(&compile_session, "denied.fab", source, analyzed);
 

@@ -4,7 +4,7 @@
 use super::compile;
 use crate::CompileResult;
 use crate::codegen::Target;
-use crate::driver::{Config, ModuleCompileRequest, Session, WarnPolicy};
+use crate::driver::{Config, DiagnosticPolicy, ModuleCompileRequest, Session};
 
 const MEMBER_PUBLICA_SOURCE: &str = r#"
 genus Demo {
@@ -16,10 +16,10 @@ incipit {
 }
 "#;
 
-fn compile_with_policy(policy: WarnPolicy) -> CompileResult {
+fn compile_with_policy(policy: DiagnosticPolicy) -> CompileResult {
     let config = Config::default()
         .with_target(Target::HirRust)
-        .with_warn_policy(policy)
+        .with_diagnostic_policy(policy)
         .with_latin_locale();
     compile(
         &Session::new(config),
@@ -32,7 +32,7 @@ fn compile_with_policy(policy: WarnPolicy) -> CompileResult {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn member_public_is_a_warning_by_default() {
-    let result = compile_with_policy(WarnPolicy::default());
+    let result = compile_with_policy(DiagnosticPolicy::default());
     assert!(result.success(), "{:?}", result.diagnostics);
     assert!(
         result
@@ -46,7 +46,7 @@ fn member_public_is_a_warning_by_default() {
 
 #[test]
 fn member_public_is_an_error_under_deny_all_warnings() {
-    let result = compile_with_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+    let result = compile_with_policy(DiagnosticPolicy::deny_warnings());
     assert!(!result.success(), "{:?}", result.diagnostics);
     assert!(
         result

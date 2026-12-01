@@ -674,7 +674,7 @@ fn config_for_target(
             .locale_pack_loader
             .clone_from(&base.locale_pack_loader);
         config.library_home.clone_from(&base.library_home);
-        config.warn_policy.clone_from(&base.warn_policy);
+        config.diagnostic_policy.clone_from(&base.diagnostic_policy);
         config.device_mode = base.device_mode;
         config.deny_kernel_tiers = base.deny_kernel_tiers;
         config.deterministic_kernels = base.deterministic_kernels;
@@ -1607,7 +1607,11 @@ fn provider_unit_for_target_with_form(
 
 /// Derive the base provider config shared by memo-key selection and actual analysis.
 fn provider_analysis_config(session: &crate::driver::Session, target_path: &Path) -> crate::driver::Config {
-    let mut config = session.config.clone().with_bodyless_functions();
+    let mut config = session
+        .config
+        .clone()
+        .with_bodyless_functions()
+        .with_diagnostic_policy(crate::driver::DiagnosticPolicy::capped(crate::driver::CapLevel::Allow));
     // The provider's own reader surface wins over the importing session's
     // pack selection (chain steps 1–2 of `import_target_locale_pack`): the
     // session pack rides only as the non-explicit fallback, never as an
@@ -1703,10 +1707,14 @@ fn provider_unit_for_target_inner(
         resolver,
         tensor_edge_policies,
         shape_obligations,
-        diagnostics,
+        mut diagnostics,
         provider_units: nested,
         ..
     } = unit;
+    // Cap provider-body warnings and soft deprecations (`CapLevel::Allow`) so internal
+    // diagnostics in dependencies (`norma`, `gradus`, external deps) never spam or fail a
+    // consumer build; hard errors already failed analysis above.
+    let _provider_summary = crate::driver::cap_provider_diagnostics(&mut diagnostics);
     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(crate::driver::ProviderUnit {
         hir,
         types,

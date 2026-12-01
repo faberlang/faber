@@ -347,9 +347,16 @@ pub fn cmd_build(
     } else {
         raw_input_path
     };
-    let warn_policy = radix::module::driver::WarnPolicy {
-        deny_all_warnings: command.deny_warnings,
-        deny_codes: command.deny_codes,
+    let diagnostic_policy = if no_package {
+        command.diagnostic_policy
+    } else {
+        match super::resolve_diagnostic_policy(&command.diagnostic_policy, &input_path) {
+            Ok(policy) => policy,
+            Err(diag) => {
+                let diag = super::attach_path_diagnostic_context(diag);
+                fail_with_diagnostic(&diag)
+            }
+        }
     };
     let safe = if no_package {
         safe
@@ -368,7 +375,10 @@ pub fn cmd_build(
             command.locale.as_deref(),
             command.diagnostics_locale.as_deref(),
         ) {
-            Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
+            Ok((config, locale_pack)) => (
+                config.with_diagnostic_policy(diagnostic_policy),
+                locale_pack,
+            ),
             Err(diag) => {
                 let diag = super::attach_path_diagnostic_context(diag);
                 fail_with_diagnostic(&diag)
@@ -390,7 +400,10 @@ pub fn cmd_build(
             )
         };
         match resolved {
-            Ok((config, locale_pack)) => (config.with_warn_policy(warn_policy), locale_pack),
+            Ok((config, locale_pack)) => (
+                config.with_diagnostic_policy(diagnostic_policy),
+                locale_pack,
+            ),
             Err(diag) => {
                 let diag = super::attach_path_diagnostic_context(diag);
                 fail_with_diagnostic(&diag)
@@ -398,7 +411,7 @@ pub fn cmd_build(
         }
     } else {
         let config = match super::locale::default_config_with_locale(target) {
-            Ok(config) => config.with_warn_policy(warn_policy),
+            Ok(config) => config.with_diagnostic_policy(diagnostic_policy),
             Err(diag) => fail_with_diagnostic(&diag),
         };
         let locale_pack = config.locale_pack.clone();
@@ -1537,14 +1550,20 @@ pub fn cmd_check_package_with_routing(
     };
     let (config, locale_pack) = match config_result {
         Ok((config, pack)) => {
+            let diagnostic_policy = if no_package {
+                command.diagnostic_policy.clone()
+            } else {
+                match super::resolve_diagnostic_policy(&command.diagnostic_policy, &input_path) {
+                    Ok(policy) => policy,
+                    Err(diag) => {
+                        let diag = super::attach_path_diagnostic_context(diag);
+                        fail_with_diagnostic(&diag)
+                    }
+                }
+            };
             let config = config
                 .with_target_explicit(target_explicit)
-                .with_warn_policy(radix::module::driver::WarnPolicy {
-                    deny_all_warnings: command.deny_warnings,
-                    // Cloned: the target-refusal step rebuilds the same policy
-                    // from `command` after analysis.
-                    deny_codes: command.deny_codes.clone(),
-                });
+                .with_diagnostic_policy(diagnostic_policy);
             // Each CLI flag beats its manifest `[check]` key, which beats the baked
             // default; the two budgets never borrow each other's layers.
             let check = if no_package {
@@ -1609,7 +1628,7 @@ pub fn cmd_check_package_with_routing(
     }
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);
     diagnostics = crate::postprocess::drop_declared_locale002_notes(diagnostics);
-    radix::module::apply_warn_policy(&mut diagnostics, &config.warn_policy);
+    radix::module::apply_diagnostic_policy(&mut diagnostics, &config.diagnostic_policy);
 
     let mut fatal_errors = 0usize;
     let mut fatal_diagnostics = Vec::new();
@@ -2254,7 +2273,7 @@ pub fn cmd_emit_package(
     threads: Option<u32>,
     format: bool,
     linter: bool,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: KernelPolicy,
 ) {
     if command.target == Target::MirEvm {
@@ -2286,7 +2305,15 @@ pub fn cmd_emit_package(
                     fail_with_diagnostic(&diag)
                 }
             };
-            let config = kernel.apply(config.with_warn_policy(warn_policy.clone()), Some(&path));
+            let effective_policy = match super::resolve_diagnostic_policy(diagnostic_policy, &path)
+            {
+                Ok(policy) => policy,
+                Err(diag) => {
+                    let diag = super::attach_path_diagnostic_context(diag);
+                    fail_with_diagnostic(&diag)
+                }
+            };
+            let config = kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path));
             let code = match compile_package_metal_text(&config, &path) {
                 Ok(code) => code,
                 Err(diagnostics) => report_diagnostics_and_exit(
@@ -2319,7 +2346,7 @@ pub fn cmd_emit_package(
         threads
             .and_then(std::num::NonZeroU32::new)
             .map(radix::module::driver::HostWorkerCount::Fixed),
-        warn_policy,
+        diagnostic_policy,
         kernel,
     );
 
@@ -2720,7 +2747,7 @@ pub fn compile_package_input(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     host_worker_count: Option<radix::module::driver::HostWorkerCount>,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: KernelPolicy,
 ) -> (CompileResult, Option<radix::module::locale::LocalePack>) {
     if input.is_empty() || input[0] == "-" {
@@ -2747,7 +2774,14 @@ pub fn compile_package_input(
         Some(count) => config.with_host_worker_count(count),
         None => config,
     };
-    let config = kernel.apply(config.with_warn_policy(warn_policy.clone()), Some(&path));
+    let effective_policy = match super::resolve_diagnostic_policy(diagnostic_policy, &path) {
+        Ok(policy) => policy,
+        Err(diag) => {
+            let diag = super::attach_path_diagnostic_context(diag);
+            fail_with_diagnostic(&diag)
+        }
+    };
+    let config = kernel.apply(config.with_diagnostic_policy(effective_policy), Some(&path));
     // The package emitter owns target routing, including the `clif` object and
     // `sexp` merged-program lanes that have no plan-driven package assembly.
     (

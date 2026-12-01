@@ -112,8 +112,12 @@ use std::path::Path;
 pub use codegen::Target;
 /// Diagnostic transport, conversion, edition identity, and catalog queries exposed by `diagnostics`.
 pub use diagnostics::{Diagnostic, DiagnosticConvert, Edition, EditionParseError, is_known_diagnostic_code};
-/// Driver configuration, explicit import requests, session memo scope, and warning policy.
-pub use driver::{Config, DeviceMode, HostWorkerCount, ModuleCompileRequest, Session, WarnPolicy, apply_warn_policy};
+/// Driver configuration, explicit import requests, session memo scope, and diagnostic policy.
+pub use driver::{
+    CapLevel, Config, DeviceMode, DiagnosticLevel, DiagnosticPolicy, DiagnosticRule, DiagnosticSelector,
+    HostWorkerCount, ModuleCompileRequest, ProviderDiagnosticSummary, Session, apply_diagnostic_policy,
+    cap_provider_diagnostics, future_incompat_dependency_note, is_known_diagnostic_selector,
+};
 
 /// Output and diagnostics from one compiler invocation.
 ///

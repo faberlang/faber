@@ -91,8 +91,9 @@ pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
 pub use session::{
-    Config, CrossModuleNumericSpecializePolicy, DeviceMode, HostWorkerCount, LocalePackLoader, Session, SessionMemos,
-    WarnPolicy,
+    CapLevel, Config, CrossModuleNumericSpecializePolicy, DeviceMode, DiagnosticLevel, DiagnosticPolicy,
+    DiagnosticRule, DiagnosticSelector, HostWorkerCount, LocalePackLoader, ProviderDiagnosticSummary, Session,
+    SessionMemos, is_known_diagnostic_selector, resolve_diagnostic_entry,
 };
 pub use source::{
     PeeledSource, SourceFile, SourceLoadError, SourceSectionRange, peel_raw_source, section_warning_diagnostics,
@@ -125,18 +126,60 @@ pub(crate) const MISSING_PARSE_PROGRAM_MESSAGE: &str = "successful parse result 
 /// Internal diagnostic text when a successful semantic result lacks HIR.
 const MISSING_SEMANTIC_HIR_MESSAGE: &str = "successful semantic result missing lowered HIR";
 
-/// Promote warning diagnostics to errors according to a [`WarnPolicy`].
+/// Apply a tri-state [`DiagnosticPolicy`] at the compilation boundary.
 ///
-/// This is the boundary-promotion step: phases keep emitting `Severity::Warning`
-/// unchanged, and this function reclassifies matching warnings to
-/// `Severity::Error` in place. Code, span, and help text are preserved; only
-/// severity flips. `Severity::Info` and `Severity::Error` are never changed.
-pub fn apply_warn_policy(diags: &mut [Diagnostic], policy: &WarnPolicy) {
-    for d in diags.iter_mut() {
-        if policy.promotes(d.severity, d.code) {
-            d.severity = Severity::Error;
+/// Phases keep emitting their natural severities (`Error`, `Warning`, or `Info`
+/// for soft deprecations). This boundary step suppresses diagnostics matched by
+/// `Allow` (or `CapLevel::Allow`) and reclassifies remaining matches to
+/// `Warning` or `Error` in place. Hard errors (`Severity::Error`, including
+/// `E####` and `edition >= retired` deprecations) are never suppressed or
+/// downgraded. Code, span, fixes, and help text are preserved.
+pub fn apply_diagnostic_policy(diags: &mut Vec<Diagnostic>, policy: &DiagnosticPolicy) {
+    diags.retain_mut(|d| {
+        if let Some(severity) = policy.resolve_severity(d) {
+            d.severity = severity;
+            true
+        } else {
+            false
+        }
+    });
+}
+
+/// Cap diagnostics originating inside an analyzed dependency/`ProviderUnit` body.
+///
+/// Applies [`CapLevel::Allow`] so internal warnings and soft deprecations inside
+/// libraries (`norma`, `gradus`, external deps) never spam or fail a consumer
+/// build, while keeping hard errors untouched. Returns counts of suppressed
+/// non-error diagnostics and suppressed `future-incompat` advisories.
+pub fn cap_provider_diagnostics(diags: &mut Vec<Diagnostic>) -> ProviderDiagnosticSummary {
+    let mut summary = ProviderDiagnosticSummary::default();
+    for diag in diags.iter() {
+        if diag.severity == Severity::Error {
+            continue;
+        }
+        summary.suppressed_count += 1;
+        if resolve_diagnostic_entry(diag)
+            .is_some_and(|entry| crate::diagnostics::DiagnosticGroups::FUTURE_INCOMPAT.matches_entry(entry))
+        {
+            summary.future_incompat_count += 1;
         }
     }
+    apply_diagnostic_policy(diags, &DiagnosticPolicy::capped(CapLevel::Allow));
+    summary
+}
+
+/// Build a compact informational summary note when an imported dependency
+/// triggers `future-incompat` diagnostics during provider analysis.
+#[must_use]
+pub fn future_incompat_dependency_note(provider: &str, count: usize) -> Diagnostic {
+    let noun = if count == 1 { "diagnostic" } else { "diagnostics" };
+    Diagnostic::new(
+        Severity::Info,
+        format!("dependency `{provider}` contains code that triggers {count} future-incompat {noun}"),
+    )
+    .with_phase(DiagnosticPhase::Analysis)
+    .with_arg("provider", provider.to_owned())
+    .with_arg("count", count.to_string())
 }
 
 /// Caller-supplied import contracts for fail-closed module analysis.
@@ -388,7 +431,7 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
             analysis
         }
         Err(mut diagnostics) => {
-            apply_warn_policy(&mut diagnostics, &session.config.warn_policy);
+            apply_diagnostic_policy(&mut diagnostics, &session.config.diagnostic_policy);
             return CompileResult { output: None, diagnostics };
         }
     };
@@ -420,9 +463,9 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
 pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: AnalyzedModule) -> CompileResult {
     let mut analysis = analyzed;
 
-    // Promote warnings to errors per the session's deny policy before any
-    // downstream path assembles a CompileResult from analysis.diagnostics.
-    apply_warn_policy(&mut analysis.diagnostics, &session.config.warn_policy);
+    // Apply the session's diagnostic policy before any downstream path assembles
+    // a CompileResult from analysis.diagnostics.
+    apply_diagnostic_policy(&mut analysis.diagnostics, &session.config.diagnostic_policy);
     if analysis.diagnostics.iter().any(Diagnostic::is_error) {
         return CompileResult { output: None, diagnostics: analysis.diagnostics };
     }

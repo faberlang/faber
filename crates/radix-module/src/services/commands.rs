@@ -30,10 +30,10 @@ pub enum DiagnosticMode {
     Diagnostics,
 }
 
-/// Request semantic checking, with package routing and post-analysis warning policy.
+/// Request semantic checking, with package routing and post-analysis diagnostic policy.
 ///
 /// The carrier does not execute the request. Consumers must combine service
-/// success with any errors introduced by `deny_warnings` or `deny_codes`.
+/// success with any errors introduced by `diagnostic_policy`.
 /// This request has no backend field: target-specific refusal probes are
 /// separate product inputs, not inferred from the diagnostic or reader locale.
 #[derive(Debug)]
@@ -51,12 +51,9 @@ pub struct CheckCommand {
     /// Whether selected unresolved/import-driven semantic errors become warnings.
     pub permissive: bool,
 
-    /// Promote all warning diagnostics to errors.
-    pub deny_warnings: bool,
-
-    /// Catalog codes whose warning diagnostics should be promoted to errors.
-    /// An empty vector requests no code-specific promotion.
-    pub deny_codes: Vec<String>,
+    /// Tri-state diagnostic policy (`--allow`, `--warn`, `--deny`, `--deny-warnings`,
+    /// `--deny-deprecated`).
+    pub diagnostic_policy: crate::driver::DiagnosticPolicy,
 
     /// Reporting style for normalized diagnostics.
     pub diagnostic_mode: DiagnosticMode,
@@ -173,12 +170,9 @@ pub struct BuildCommand {
     /// whether a manifest build target may replace `target`.
     pub target_explicit: bool,
 
-    /// Promote all warning diagnostics to errors.
-    pub deny_warnings: bool,
-
-    /// Catalog codes whose warning diagnostics should be promoted to errors.
-    /// An empty vector requests no code-specific promotion.
-    pub deny_codes: Vec<String>,
+    /// Tri-state diagnostic policy (`--allow`, `--warn`, `--deny`, `--deny-warnings`,
+    /// `--deny-deprecated`).
+    pub diagnostic_policy: crate::driver::DiagnosticPolicy,
 
     /// Requested reader-locale identifier, resolved by product policy rather
     /// than this carrier. `None` leaves source/package/default selection intact.

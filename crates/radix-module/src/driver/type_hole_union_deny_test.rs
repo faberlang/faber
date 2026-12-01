@@ -11,7 +11,7 @@
 use super::compile;
 use crate::codegen::Target;
 use crate::diagnostics::is_known_diagnostic_code;
-use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session, WarnPolicy, analyze_source};
+use crate::driver::{AnalyzeRequest, Config, DiagnosticPolicy, ModuleCompileRequest, Session, analyze_source};
 use crate::{CompileResult, Diagnostic};
 
 /// Emits both shape warnings: `_` solved to a multi-member union (WARN016) and
@@ -26,10 +26,10 @@ incipit {
 }
 ";
 
-fn compile_with_policy(policy: WarnPolicy) -> CompileResult {
+fn compile_with_policy(policy: DiagnosticPolicy) -> CompileResult {
     let config = Config::default()
         .with_target(Target::HirRust)
-        .with_warn_policy(policy)
+        .with_diagnostic_policy(policy)
         .with_latin_locale();
     let session = Session::new(config);
     compile(&session, "test.fab", WARN016_WARN017_SOURCE, ModuleCompileRequest::default())
@@ -82,7 +82,7 @@ fn baseline_source_emits_both_hole_warnings() {
 
 #[test]
 fn deny_all_warnings_fails_warn016_warn017_source() {
-    let result = compile_with_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+    let result = compile_with_policy(DiagnosticPolicy::deny_warnings());
     assert!(
         !result.success(),
         "deny-all-warnings must fail the build: {:?}",
@@ -102,7 +102,7 @@ fn deny_all_warnings_fails_warn016_warn017_source() {
 
 #[test]
 fn deny_warn016_promotes_only_warn016() {
-    let result = compile_with_policy(WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN016".to_string()] });
+    let result = compile_with_policy(DiagnosticPolicy::default().with_deny("WARN016"));
     assert!(
         !result.success(),
         "denied WARN016 must fail the build: {:?}",
@@ -122,7 +122,7 @@ fn deny_warn016_promotes_only_warn016() {
 
 #[test]
 fn deny_warn017_promotes_only_warn017() {
-    let result = compile_with_policy(WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN017".to_string()] });
+    let result = compile_with_policy(DiagnosticPolicy::default().with_deny("WARN017"));
     assert!(
         !result.success(),
         "denied WARN017 must fail the build: {:?}",

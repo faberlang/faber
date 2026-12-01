@@ -218,7 +218,7 @@ fn compile_rejects_undeclared_tokenless_latin_keyword_in_grammar_slot() {
 
 #[test]
 fn deny_warnings_does_not_escalate_undeclared_latin_keyword_failure() {
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     // The retired fallback notice no longer exists and the parser gate
     // (S2-U2) rejects undeclared Latin keywords under a non-`la` pack, so
@@ -229,7 +229,7 @@ fn deny_warnings_does_not_escalate_undeclared_latin_keyword_failure() {
         .with_latin_locale()
         .with_target(Target::HirRust)
         .with_locale_pack(super::zh_locale_pack())
-        .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+        .with_diagnostic_policy(DiagnosticPolicy::deny_warnings());
     let session = Session::new(config);
     let source = "functio salve() → numerus {\n  sit _ t ← iuncta<numerus> [1]\n  redde 0\n}\n";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
@@ -700,12 +700,12 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
     );
 
     // The same source must also pass with all warnings denied.
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
     let config = Config::default()
         .with_latin_locale()
         .with_target(Target::HirRust)
         .with_locale_pack(pack)
-        .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+        .with_diagnostic_policy(DiagnosticPolicy::deny_warnings());
     let session = Session::new(config);
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(
@@ -721,12 +721,12 @@ fn compile_one_letter_parameter_names_do_not_suggest_reader002() {
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(pack_path).expect("installed English pack should load");
 
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
     let config = Config::default()
         .with_latin_locale()
         .with_target(Target::HirRust)
         .with_locale_pack(pack)
-        .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+        .with_diagnostic_policy(DiagnosticPolicy::deny_warnings());
     let session = Session::new(config);
     let source = r"fn double(int n) → int {
     return n * 2

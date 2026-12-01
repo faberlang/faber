@@ -185,8 +185,7 @@ fn build_command_for(
         threads: None,
         target: explicit.unwrap_or(Target::MirClif),
         target_explicit: explicit.is_some(),
-        deny_warnings: false,
-        deny_codes: Vec::new(),
+        diagnostic_policy: radix::module::driver::DiagnosticPolicy::default(),
         locale: None,
         diagnostics_locale: None,
         diagnostic_mode: radix::services::DiagnosticMode::Normal,
@@ -243,7 +242,7 @@ fn rust_is_an_emitted_host_target_for_thread_selection() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_host_worker_package_emit_input_preserves_fixed_and_default_policy() {
-    use radix::module::driver::{HostWorkerCount, WarnPolicy};
+    use radix::module::driver::{DiagnosticPolicy, HostWorkerCount};
 
     let dir = test_temp_dir("rust-worker-package-emit");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -284,7 +283,7 @@ functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuu
             None,
             None,
             workers,
-            &WarnPolicy::default(),
+            &DiagnosticPolicy::default(),
             super::KernelPolicy::default(),
         );
         let Some(radix::Output::Rust(output)) = result.output else {

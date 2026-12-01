@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use radix_module::codegen::Target;
-use radix_module::driver::Config;
-use radix_module::driver::WarnPolicy;
+use radix_module::driver::{Config, DiagnosticPolicy};
 
 use crate::c::{CPackageOptions, build_package_c, build_package_c_from_graph};
 
@@ -440,10 +439,7 @@ fn the_c_package_lane_applies_the_warn_policy() {
         &dir,
         &Config::default()
             .with_target(Target::HirC)
-            .with_warn_policy(WarnPolicy {
-                deny_all_warnings: true,
-                deny_codes: Vec::new(),
-            }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     )
     .expect_err("a denied warning refuses the C package build");
     assert!(

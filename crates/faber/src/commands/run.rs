@@ -92,8 +92,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         );
         exit_status::exit_usage();
     }
-    crate::commands::validate_deny_codes(&args.diagnostics.deny);
-    let warn_policy = args.diagnostics.warn_policy();
+    crate::commands::validate_diagnostic_args(&args.diagnostics);
+    let diagnostic_policy = args.diagnostics.diagnostic_policy();
     let diagnostic_mode = if args.diagnostics.no_diagnostics {
         radix::services::DiagnosticMode::Normal
     } else {
@@ -179,7 +179,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         .ok()
         .and_then(|(_, pack)| pack),
     );
-    enforce_run_warn_policy(&input_path, args, &warn_policy, diagnostic_mode);
+    enforce_run_diagnostic_policy(&input_path, args, &diagnostic_policy, diagnostic_mode);
 
     // Cluster topology owns placement and admission; letting an ordinary engine claim the run
     // first would ignore the requested worker endpoints and their budgets.
@@ -1301,15 +1301,31 @@ fn script_package_config(
 /// # Errors
 ///
 /// Returns package-discovery, manifest, or locale-resolution diagnostics without printing/exiting.
-/// When `--deny-warnings` or `--deny <CODE>` is active, analyze the source input under that
-/// warning policy before launching any execution engine so promoted warnings fail closed.
-fn enforce_run_warn_policy(
+/// When diagnostic policy can promote any non-error diagnostic to an error, analyze the source
+/// input under that policy before launching any execution engine so promoted diagnostics fail closed.
+fn enforce_run_diagnostic_policy(
     input_path: &Path,
     args: &RunArgs,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    cli_policy: &radix::module::driver::DiagnosticPolicy,
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
-    if !warn_policy.deny_all_warnings && warn_policy.deny_codes.is_empty() {
+    let effective_policy = if args.routing.no_package {
+        cli_policy.clone()
+    } else {
+        match package::resolve_diagnostic_policy(cli_policy, input_path) {
+            Ok(policy) => policy,
+            Err(diagnostic) => {
+                eprint_run_diagnostics(
+                    std::slice::from_ref(diagnostic.as_ref()),
+                    diagnostic_mode,
+                    None,
+                    eprint_route_diagnostics,
+                );
+                exit_status::exit_for_run_diagnostic(diagnostic.as_ref());
+            }
+        }
+    };
+    if !effective_policy.may_promote_to_error() {
         return;
     }
     let archive_guard = if super::archive::is_zip_archive(input_path) {
@@ -1372,7 +1388,7 @@ fn enforce_run_warn_policy(
     };
     let config = kernel
         .apply(config, (!args.routing.no_package).then_some(check_path))
-        .with_warn_policy(warn_policy.clone());
+        .with_diagnostic_policy(effective_policy.clone());
     let mut diagnostics = if args.routing.no_package {
         let Ok(source) = std::fs::read_to_string(check_path) else {
             return;
@@ -1391,7 +1407,7 @@ fn enforce_run_warn_policy(
     };
     diagnostics = radix::services::normalize_locale002_notes(diagnostics);
     diagnostics = faber_cli::postprocess::drop_declared_locale002_notes(diagnostics);
-    radix::module::apply_warn_policy(&mut diagnostics, warn_policy);
+    radix::module::apply_diagnostic_policy(&mut diagnostics, &effective_policy);
     if diagnostics.iter().any(Diagnostic::is_error) {
         if let Some(archive) = archive_guard {
             archive.remap_diagnostics(&mut diagnostics);

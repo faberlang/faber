@@ -734,29 +734,26 @@ fn user_defined_item_named_status_is_not_silently_dropped_from_faber_output() {
     );
 }
 
-// -- deny-warnings promotion tests --
+// -- diagnostic policy tests --
 
 #[test]
 fn deny_warnings_promotes_warning_to_error() {
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001")];
-    super::apply_warn_policy(&mut diags, &WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
-    assert!(diags[0].is_error(), "deny_all should promote warning to error");
+    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings());
+    assert!(diags[0].is_error(), "deny_warnings should promote warning to error");
 }
 
 #[test]
 fn deny_code_promotes_matching_warning_only() {
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001"),
         crate::diagnostics::Diagnostic::warning("deprecated feature").with_code("WARN006"),
     ];
-    super::apply_warn_policy(
-        &mut diags,
-        &WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN006".into()] },
-    );
+    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::default().with_deny("WARN006"));
     assert!(!diags[0].is_error(), "WARN001 should remain a warning");
     assert!(diags[1].is_error(), "WARN006 should be promoted to error");
 }
@@ -764,28 +761,25 @@ fn deny_code_promotes_matching_warning_only() {
 #[test]
 fn deny_policy_does_not_touch_info_or_errors() {
     use crate::diagnostics::Severity;
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::new(Severity::Info, "advisory note"),
         crate::diagnostics::Diagnostic::error("hard error").with_code("SEM001"),
     ];
-    super::apply_warn_policy(
-        &mut diags,
-        &WarnPolicy { deny_all_warnings: true, deny_codes: vec!["SEM001".into()] },
-    );
-    assert_eq!(diags[0].severity, Severity::Info, "Info should be untouched");
+    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings().with_deny("SEM001"));
+    assert_eq!(diags[0].severity, Severity::Info, "Info should be untouched by --deny-warnings");
     assert_eq!(diags[1].severity, Severity::Error, "Error should stay Error (no-op)");
 }
 
 #[test]
 fn deny_warnings_suppresses_output_after_promotion() {
-    use crate::driver::{Config, ModuleCompileRequest, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, ModuleCompileRequest, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     );
     let result = compile(
         &session,
@@ -812,44 +806,41 @@ fn deny_warnings_suppresses_output_after_promotion() {
 
 #[test]
 fn deny_warnings_promotes_prefer_string_template_to_error() {
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::warning("long string concatenation; prefer a string template")
             .with_code("WARN018"),
     ];
-    super::apply_warn_policy(&mut diags, &WarnPolicy { deny_all_warnings: true, deny_codes: vec![] });
+    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings());
     assert!(
         diags[0].is_error(),
-        "deny_all should promote WARN018 (PreferStringTemplate) to error"
+        "deny_warnings should promote WARN018 (PreferStringTemplate) to error"
     );
 }
 
 #[test]
 fn deny_code_promotes_prefer_string_template_specifically() {
-    use crate::driver::WarnPolicy;
+    use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001"),
         crate::diagnostics::Diagnostic::warning("long string concatenation; prefer a string template")
             .with_code("WARN018"),
     ];
-    super::apply_warn_policy(
-        &mut diags,
-        &WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN018".into()] },
-    );
+    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::default().with_deny("WARN018"));
     assert!(!diags[0].is_error(), "WARN001 should remain a warning under --deny WARN018");
     assert!(diags[1].is_error(), "WARN018 should be promoted to error via --deny WARN018");
 }
 
 #[test]
 fn deny_warnings_promotes_prefer_string_template_in_real_compile() {
-    use crate::driver::{Config, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     );
     let result = compile(
         &session,
@@ -884,12 +875,12 @@ incipit {
 
 #[test]
 fn deny_code_promotes_prefer_string_template_in_real_compile() {
-    use crate::driver::{Config, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: false, deny_codes: vec!["WARN018".into()] }),
+            .with_diagnostic_policy(DiagnosticPolicy::default().with_deny("WARN018")),
     );
     let result = compile(
         &session,
@@ -929,12 +920,12 @@ incipit {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn deny_all_does_not_promote_two_operand_concat() {
-    use crate::driver::{Config, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     );
     let result = compile(
         &session,
@@ -978,12 +969,12 @@ incipit {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn deny_all_does_not_promote_pure_variable_chain() {
-    use crate::driver::{Config, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     );
     let result = compile(
         &session,
@@ -1122,12 +1113,12 @@ fn leading_underscore_is_warning_by_default() {
 
 #[test]
 fn deny_warnings_promotes_leading_underscore_in_real_compile() {
-    use crate::driver::{Config, Session, WarnPolicy};
+    use crate::driver::{Config, DiagnosticPolicy, Session};
 
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_warn_policy(WarnPolicy { deny_all_warnings: true, deny_codes: vec![] }),
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
     );
     let result = compile(
         &session,
@@ -1143,6 +1134,104 @@ fn deny_warnings_promotes_leading_underscore_in_real_compile() {
         .unwrap_or_else(|| panic!("expected WARN030, got: {:?}", result.diagnostics));
     assert!(denied.is_error(), "--deny-warnings must promote WARN030 to error");
     assert!(result.output.is_none(), "promoted warning must stop codegen output");
+}
+
+#[test]
+fn allow_policy_suppresses_style_warning_even_under_deny_warnings() {
+    use crate::driver::{Config, DiagnosticPolicy, Session};
+
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings().with_allow("style")),
+    );
+    let result = compile(
+        &session,
+        "allow-style.fab",
+        r#"
+incipit {
+    sit textus x ← "seed"
+    sit textus m ← "a" + x + "b"
+    nota m
+}
+"#,
+        ModuleCompileRequest::default(),
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.code == Some("WARN018")),
+        "--allow style must suppress WARN018 even with --deny-warnings: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn cap_provider_diagnostics_suppresses_non_errors_and_counts_future_incompat() {
+    use crate::diagnostics::{Diagnostic, DiagnosticId, Severity};
+
+    let mut diags = vec![
+        Diagnostic::warning("unused in dependency").with_code("WARN001"),
+        Diagnostic::new(Severity::Info, "deprecated import binding")
+            .with_code(DiagnosticId::ImportBindingRetired.code()),
+        Diagnostic::error("hard error in dependency").with_code("SEM001"),
+    ];
+    let summary = super::cap_provider_diagnostics(&mut diags);
+    assert_eq!(summary.suppressed_count, 2);
+    assert_eq!(summary.future_incompat_count, 1);
+    assert_eq!(diags.len(), 1);
+    assert_eq!(diags[0].severity, Severity::Error);
+    assert_eq!(diags[0].code, Some("SEM001"));
+
+    let note = super::future_incompat_dependency_note("norma:textus", summary.future_incompat_count);
+    assert_eq!(note.severity, Severity::Info);
+    assert!(
+        note.args
+            .iter()
+            .any(|arg| arg.name == "provider" && arg.value == "norma:textus"),
+        "expected provider arg: {:?}",
+        note.args
+    );
+    assert!(
+        note.args
+            .iter()
+            .any(|arg| arg.name == "count" && arg.value == "1"),
+        "expected count arg: {:?}",
+        note.args
+    );
+}
+
+#[test]
+fn provider_unit_caps_internal_warnings_under_consumer_deny_warnings() {
+    use crate::driver::{CarriedProviderUnit, Config, DiagnosticPolicy, Session};
+    use crate::program::provider_unit_for_target;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let provider_path = temp.path().join("dep.fab");
+    // Contains an unused variable warning (WARN001) inside the provider body.
+    let provider_source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio septem() → numerus {\n    sit numerus unused ← 99\n    redde 7\n}\n";
+    std::fs::write(&provider_path, provider_source).expect("write provider");
+
+    let consumer_session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
+    );
+    let carried = provider_unit_for_target(&consumer_session, &provider_path, provider_source);
+    match carried {
+        CarriedProviderUnit::Unit(unit) => {
+            let guard = unit.lock().expect("lock provider unit");
+            assert!(
+                guard.diagnostics.is_empty(),
+                "provider-body warnings must be capped at Allow, got: {:?}",
+                guard.diagnostics
+            );
+        }
+        CarriedProviderUnit::Failed { message } => {
+            panic!("provider-body warning must not fail consumer build under --deny-warnings: {message}");
+        }
+    }
 }
 
 /// The locale-id guard rejects absolute, traversal, and separator ids before

@@ -397,3 +397,55 @@ fn manifest_edition_rejects_empty_and_unknown_with_pkg001_issue() {
         assert_eq!(accepted_arg(&err), Edition::accepted_names());
     }
 }
+
+#[test]
+fn manifest_diagnostics_table_validates_groups_flat_codes_and_specificity() {
+    use radix_module::diagnostics::{Diagnostic, DiagnosticId, Severity};
+    use std::collections::BTreeMap;
+
+    let path = Path::new("faber.toml");
+    let flat_code = DiagnosticId::ImportBindingRetired.code();
+
+    // Even though flat_code (`W...`) sorts alphabetically before `deprecated` in BTreeMap,
+    // `validate_diagnostics_table` orders `all` < narrow groups < specific codes so the
+    // specific code entry always overrides the group entry.
+    let mut table = BTreeMap::new();
+    table.insert("all".to_owned(), "warn".to_owned());
+    table.insert("deprecated".to_owned(), "deny".to_owned());
+    table.insert("perf".to_owned(), "deny".to_owned());
+    table.insert(flat_code.to_owned(), "allow".to_owned());
+
+    let policy = validate_diagnostics_table(&table, path).expect("valid [diagnostics] table");
+    let allowed_dep = Diagnostic::new(Severity::Info, "retired import").with_code(flat_code);
+    let other_dep =
+        Diagnostic::new(Severity::Info, "io form").with_code(DiagnosticId::IoFormDeprecated.code());
+    let perf_diag =
+        Diagnostic::warning("kernel idx").with_code(DiagnosticId::UnprovenKernelIndex.code());
+
+    assert_eq!(policy.resolve_severity(&allowed_dep), None);
+    assert_eq!(policy.resolve_severity(&other_dep), Some(Severity::Error));
+    assert_eq!(policy.resolve_severity(&perf_diag), Some(Severity::Error));
+}
+
+#[test]
+fn manifest_diagnostics_table_rejects_unknown_selectors_legacy_slugs_and_bad_levels() {
+    use std::collections::BTreeMap;
+
+    let path = Path::new("faber.toml");
+
+    for bad_key in ["no-such-group", "WARN001:unused_variable", ""] {
+        let mut table = BTreeMap::new();
+        table.insert(bad_key.to_owned(), "warn".to_owned());
+        let err = validate_diagnostics_table(&table, path)
+            .expect_err("unknown selector or legacy :issue slug must fail");
+        assert_eq!(err.code, Some("PKG001"));
+        assert_eq!(err.issue(), Some("package_diagnostic_selector_unknown"));
+    }
+
+    let mut bad_level = BTreeMap::new();
+    bad_level.insert("deprecated".to_owned(), "error".to_owned());
+    let err =
+        validate_diagnostics_table(&bad_level, path).expect_err("invalid level spelling must fail");
+    assert_eq!(err.code, Some("PKG001"));
+    assert_eq!(err.issue(), Some("package_diagnostic_level_invalid"));
+}

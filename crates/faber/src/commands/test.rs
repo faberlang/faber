@@ -116,7 +116,7 @@ struct RunMetadata {
 /// adapter can resume a worker panic, and device-dispatcher opening is outside proba's runner
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
-    crate::commands::validate_deny_codes(&args.diagnostics.deny);
+    crate::commands::validate_diagnostic_args(&args.diagnostics);
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
     }
@@ -262,9 +262,17 @@ pub(super) fn cmd_test(args: &TestArgs) {
         args.exclude.clone(),
     );
 
-    let warn_policy = radix::module::driver::WarnPolicy {
-        deny_all_warnings: args.diagnostics.deny_warnings,
-        deny_codes: args.diagnostics.deny.clone(),
+    let cli_policy = args.diagnostics.diagnostic_policy();
+    let diagnostic_policy = if args.routing.no_package {
+        cli_policy
+    } else {
+        match package::resolve_diagnostic_policy(&cli_policy, &input_path) {
+            Ok(policy) => policy,
+            Err(diag) => {
+                eprintln!("error: {}", diag.message);
+                exit_status::exit_for_diagnostic(&diag);
+            }
+        }
     };
 
     // Execution does not emit the manifest's target, but analysis still needs its target policy.
@@ -302,7 +310,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
             providers: args.kernel.providers.map(crate::cli::Providers::choice),
         };
         (
-            kernel.apply(config.with_warn_policy(warn_policy), None),
+            kernel.apply(config.with_diagnostic_policy(diagnostic_policy), None),
             diag_pack,
         )
     } else {
@@ -313,8 +321,10 @@ pub(super) fn cmd_test(args: &TestArgs) {
             args.diagnostics.diagnostics_locale.as_deref(),
         ) {
             Ok((config, locale_pack)) => (
-                args.kernel
-                    .apply_to_config(config.with_warn_policy(warn_policy), &input_path),
+                args.kernel.apply_to_config(
+                    config.with_diagnostic_policy(diagnostic_policy),
+                    &input_path,
+                ),
                 locale_pack,
             ),
             Err(diag) => {

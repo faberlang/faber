@@ -162,7 +162,7 @@ pub(crate) fn host_target_triple(arch: &str, os: &str) -> Option<String> {
 
 /// Binding loading and verification owned by the public `binding` module.
 pub use binding::{
-    load_target_bindings, verify_library_bindings, verify_library_bindings_with_warn_policy,
+    load_target_bindings, verify_library_bindings, verify_library_bindings_with_diagnostic_policy,
 };
 #[cfg(feature = "hir-rust")]
 /// Rust runtime selection and package diagnostics owned by `cargo`.
@@ -229,8 +229,8 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, ManifestProductWasm, ProvidersChoice, manifest_declared_build_target,
     manifest_declares_library, manifest_package_build_target as manifest_build_target_for_input,
-    read_manifest, resolve_deterministic_kernels, resolve_format_width, resolve_providers,
-    resolve_safe_kernels,
+    read_manifest, resolve_deterministic_kernels, resolve_diagnostic_policy, resolve_format_width,
+    resolve_providers, resolve_safe_kernels,
 };
 #[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.

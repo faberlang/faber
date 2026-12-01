@@ -70,8 +70,9 @@ pub struct FormatCommand {
     pub diagnostic_mode: radix::services::DiagnosticMode,
     /// Explicit diagnostic message locale, independent of code reader locale.
     pub diagnostics_locale: Option<String>,
-    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
-    pub warn_policy: radix::module::driver::WarnPolicy,
+    /// Tri-state diagnostic policy (`--allow`, `--warn`, `--deny`, `--deny-warnings`,
+    /// `--deny-deprecated`).
+    pub diagnostic_policy: radix::module::driver::DiagnosticPolicy,
     /// Files/directories to format; empty uses the current directory unless `stdin` is selected.
     pub paths: Vec<PathBuf>,
     /// Explicit `--library-home` override; `Some` wins over per-file manifest
@@ -179,7 +180,7 @@ pub fn cmd_format(command: &FormatCommand) {
             command.width,
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
-            &command.warn_policy,
+            &command.diagnostic_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(FormatDoc::Full(formatted)) => {
@@ -258,7 +259,7 @@ pub fn cmd_format(command: &FormatCommand) {
             width,
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
-            &command.warn_policy,
+            &command.diagnostic_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(FormatDoc::Full(formatted)) => formatted,
@@ -541,23 +542,41 @@ pub(super) fn convert_single_doc(
         source,
         diagnostic_mode,
         None,
-        &radix::module::driver::WarnPolicy::default(),
+        &radix::module::driver::DiagnosticPolicy::default(),
         normalize_kernel_heads,
     )
 }
 
 #[cfg(feature = "hir-faber")]
-pub(super) fn convert_single_doc_with_pack(
+pub(crate) fn convert_single_doc_with_pack(
     path: &Path,
     to: &str,
     from: Option<&str>,
     source: &str,
     diagnostic_mode: radix::services::DiagnosticMode,
     diagnostics_pack: Option<&radix::module::locale::LocalePack>,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     let name = path.display().to_string();
+    let effective_policy = if path == Path::new("<stdin>") {
+        diagnostic_policy.clone()
+    } else {
+        match faber_cli::package::resolve_diagnostic_policy(
+            diagnostic_policy,
+            &format_context_path(path),
+        ) {
+            Ok(policy) => policy,
+            Err(diagnostic) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &[(*diagnostic).clone()],
+                    diagnostic_mode,
+                    diagnostics_pack,
+                );
+                return Err(exit_status::status_for_diagnostic(&diagnostic));
+            }
+        }
+    };
     let mut session = match format_session(path, from, source) {
         Ok(session) => session,
         Err(diagnostic) => {
@@ -588,7 +607,9 @@ pub(super) fn convert_single_doc_with_pack(
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }
-    session.config = session.config.with_warn_policy(warn_policy.clone());
+    session.config = session
+        .config
+        .with_diagnostic_policy(effective_policy.clone());
     let emit_pack = match faber_cli::package::embedded_conversion_locale_pack(to) {
         Ok(pack) => pack,
         Err(diagnostic) => {
@@ -601,7 +622,7 @@ pub(super) fn convert_single_doc_with_pack(
         }
     };
     let mut result = radix::module::driver::reemit_faber(&session, &emit_pack, &name, source);
-    radix::module::apply_warn_policy(&mut result.diagnostics, warn_policy);
+    radix::module::apply_diagnostic_policy(&mut result.diagnostics, &effective_policy);
     let had_error = result
         .diagnostics
         .iter()
@@ -647,7 +668,7 @@ pub(super) fn format_single_doc_with_pack(
     _width: Option<NonZeroU32>,
     _diagnostic_mode: radix::services::DiagnosticMode,
     _diagnostics_pack: Option<&radix::module::locale::LocalePack>,
-    _warn_policy: &radix::module::driver::WarnPolicy,
+    _diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     _normalize_kernel_heads: bool,
 ) -> Result<FormatDoc, i32> {
     eprintln!("error: `faber format` is not compiled into this binary");
@@ -655,14 +676,14 @@ pub(super) fn format_single_doc_with_pack(
 }
 
 #[cfg(not(feature = "hir-faber"))]
-pub(super) fn convert_single_doc_with_pack(
+pub(crate) fn convert_single_doc_with_pack(
     _path: &Path,
     _to: &str,
     _from: Option<&str>,
     _source: &str,
     _diagnostic_mode: radix::services::DiagnosticMode,
     _diagnostics_pack: Option<&radix::module::locale::LocalePack>,
-    _warn_policy: &radix::module::driver::WarnPolicy,
+    _diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     _normalize_kernel_heads: bool,
 ) -> Result<String, i32> {
     eprintln!("error: `faber convert` is not compiled into this binary");
@@ -734,7 +755,7 @@ pub(super) fn format_single_doc(
         width,
         diagnostic_mode,
         None,
-        &radix::module::driver::WarnPolicy::default(),
+        &radix::module::driver::DiagnosticPolicy::default(),
         normalize_kernel_heads,
     )
 }
@@ -746,10 +767,28 @@ pub(crate) fn format_single_doc_with_pack(
     width: Option<NonZeroU32>,
     diagnostic_mode: radix::services::DiagnosticMode,
     diagnostics_pack: Option<&radix::module::locale::LocalePack>,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     normalize_kernel_heads: bool,
 ) -> Result<FormatDoc, i32> {
     let name = path.display().to_string();
+    let effective_policy = if path == Path::new("<stdin>") {
+        diagnostic_policy.clone()
+    } else {
+        match faber_cli::package::resolve_diagnostic_policy(
+            diagnostic_policy,
+            &format_context_path(path),
+        ) {
+            Ok(policy) => policy,
+            Err(diagnostic) => {
+                faber_cli::postprocess::print_diagnostics(
+                    &[(*diagnostic).clone()],
+                    diagnostic_mode,
+                    diagnostics_pack,
+                );
+                return Err(exit_status::status_for_diagnostic(&diagnostic));
+            }
+        }
+    };
     if let Err(error) = split_frontmatter(source) {
         if matches!(
             error,
@@ -798,7 +837,7 @@ pub(crate) fn format_single_doc_with_pack(
                     .with_file(name.clone()),
                 );
             }
-            radix::module::apply_warn_policy(&mut warnings, warn_policy);
+            radix::module::apply_diagnostic_policy(&mut warnings, &effective_policy);
             faber_cli::postprocess::print_diagnostics(&warnings, diagnostic_mode, diagnostics_pack);
             if warnings
                 .iter()
@@ -839,7 +878,9 @@ pub(crate) fn format_single_doc_with_pack(
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
     }
-    session.config = session.config.with_warn_policy(warn_policy.clone());
+    session.config = session
+        .config
+        .with_diagnostic_policy(effective_policy.clone());
     // A file inside a package formats with that package's import-template
     // names: `§name/…` imports validate against the manifest [paths] table
     // exactly as the package check route resolves them. Without this, the
@@ -875,7 +916,7 @@ pub(crate) fn format_single_doc_with_pack(
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
         .count();
-    radix::module::apply_warn_policy(&mut result.diagnostics, warn_policy);
+    radix::module::apply_diagnostic_policy(&mut result.diagnostics, &effective_policy);
 
     let post_policy_error_count = result
         .diagnostics

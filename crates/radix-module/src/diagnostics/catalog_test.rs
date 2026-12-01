@@ -320,7 +320,7 @@ fn is_known_diagnostic_code_accepts_catalog_codes() {
 }
 
 /// The advice code (`Severity::Info`) is a catalog code, so `--deny INFO001`
-/// is accepted; info is never promoted (`driver::apply_warn_policy`).
+/// is accepted; info is not promoted by `--deny-warnings` (`driver::apply_diagnostic_policy`).
 #[test]
 fn serialized_by_backend_advice_code_is_known_and_stable() {
     assert_eq!(serialized_by_backend_spec().code, "INFO001");

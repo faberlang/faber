@@ -132,7 +132,10 @@ pub fn build_package_c(
     // Analysis alone has not applied compile-boundary warning policy. Promote
     // denied warnings before planning so they cannot produce output files;
     // surviving diagnostics travel with the build for the product to report.
-    radix_module::apply_warn_policy(&mut package.diagnostics, &config.warn_policy);
+    let effective_policy =
+        crate::manifest::resolve_package_diagnostic_policy(&config.diagnostic_policy, input)
+            .map_err(|diag| vec![*diag])?;
+    radix_module::apply_diagnostic_policy(&mut package.diagnostics, &effective_policy);
     build_package_c_from_graph(&package, options)
 }
 

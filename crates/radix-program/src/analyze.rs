@@ -1351,10 +1351,11 @@ fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProv
         resolver,
         tensor_edge_policies,
         shape_obligations,
-        diagnostics,
+        mut diagnostics,
         provider_units,
         ..
     } = analysis;
+    let _provider_summary = radix_module::cap_provider_diagnostics(&mut diagnostics);
     CarriedProviderUnit::Unit(std::sync::Arc::new(std::sync::Mutex::new(ProviderUnit {
         hir,
         types,

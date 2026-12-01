@@ -31,7 +31,8 @@ use serde::Deserialize;
 use radix::program::library::is_valid_provider_segment;
 use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
-    manifest_build_target, validate_target_tables,
+    manifest_build_target, resolve_package_diagnostic_policy, validate_diagnostics_table,
+    validate_target_tables,
 };
 use radix::program::mir::DeviceSelection;
 
@@ -99,6 +100,12 @@ pub struct FaberManifest {
     /// Format-command settings (`[format]`): the opt-in wrap width.
     #[serde(default)]
     pub format: ManifestFormat,
+
+    /// Package-level diagnostic enforcement overrides (`[diagnostics]`), mapping named
+    /// groups (`deprecated`, `future-incompat`, `perf`, `style`, `all`) or registered
+    /// catalog codes to `"allow" | "warn" | "deny"`.
+    #[serde(default)]
+    pub diagnostics: BTreeMap<String, String>,
 }
 
 /// The `faber run --device` / `[device] device` value set.
@@ -816,6 +823,21 @@ fn manifest_device_path(
     Ok(Some(base.join(path)))
 }
 
+/// Resolve and validate package `[diagnostics]` policy for `input_path`, merging `cli_policy`
+/// on top so CLI flags always override `faber.toml`.
+///
+/// Fails closed with a structured diagnostic if a discovered `faber.toml` cannot be read,
+/// fails to parse, or contains an invalid `[diagnostics]` entry.
+///
+/// # Errors
+/// Returns the manifest I/O, parse, or `[diagnostics]` validation diagnostic.
+pub fn resolve_diagnostic_policy(
+    cli_policy: &radix::module::driver::DiagnosticPolicy,
+    input_path: &Path,
+) -> Result<radix::module::driver::DiagnosticPolicy, Box<Diagnostic>> {
+    resolve_package_diagnostic_policy(cli_policy, input_path)
+}
+
 /// Whether kernels run at the default tier for the package that owns
 /// `input_path`: the `--safe` flag, or `[device] safe = true` in its
 /// `faber.toml`. True `cli_safe` short-circuits without reading a manifest. Otherwise
@@ -1124,6 +1146,7 @@ pub(crate) fn validate_manifest(
     }
 
     validate_target_tables(&manifest.target, path)?;
+    validate_diagnostics_table(&manifest.diagnostics, path)?;
 
     // Validate defaults at load time as well as in resolvers, so a supported CLI override
     // does not make an invalid package configuration valid.

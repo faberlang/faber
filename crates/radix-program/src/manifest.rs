@@ -23,6 +23,7 @@ use std::path::Path;
 
 use radix_module::codegen::Target;
 use radix_module::diagnostics::{Diagnostic, Edition};
+use radix_module::driver::{DiagnosticLevel, DiagnosticPolicy, DiagnosticRule, DiagnosticSelector};
 use serde::Deserialize;
 
 /// Compiler projection of `faber.toml`.
@@ -67,6 +68,12 @@ pub struct FaberManifest {
     /// and exact version comparison belong to `lockfile`, not deserialization.
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
+
+    /// Package-level diagnostic enforcement overrides (`[diagnostics]`), mapping named
+    /// groups (`deprecated`, `future-incompat`, `perf`, `style`, `all`) or registered
+    /// catalog codes to `"allow" | "warn" | "deny"`. Validated by [`validate_diagnostics_table`].
+    #[serde(default)]
+    pub diagnostics: BTreeMap<String, String>,
 }
 
 /// Raw package metadata; discovery checks spelling and nonempty version/edition.
@@ -477,6 +484,78 @@ pub fn validate_target_tables(
         .with_arg("target", key.clone())
         .with_arg("accepted", accepted),
     ))
+}
+
+/// Validate `[diagnostics]` entries from `faber.toml` and build the package-level
+/// [`DiagnosticPolicy`].
+///
+/// Every key must be a known named diagnostic group (`deprecated`, `future-incompat`,
+/// `perf`, `style`, `all`) or a registered catalog code (never a legacy `CODE:issue`
+/// slug). Every value must be `"allow"`, `"warn"`, or `"deny"`.
+///
+/// Rules are ordered by selector specificity (`all` -> narrow named groups -> specific
+/// codes) so individual code entries always override group entries regardless of TOML
+/// key alphabetical order.
+///
+/// # Errors
+/// Returns `package_diagnostic_selector_unknown` for an unrecognized key or
+/// `package_diagnostic_level_invalid` for an invalid level string.
+pub fn validate_diagnostics_table(
+    diagnostics: &BTreeMap<String, String>,
+    path: &Path,
+) -> Result<DiagnosticPolicy, Box<Diagnostic>> {
+    let mut rules = Vec::with_capacity(diagnostics.len());
+    for (selector_raw, level_raw) in diagnostics {
+        let Some(selector) = DiagnosticSelector::parse_known(selector_raw) else {
+            return Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml [diagnostics] key '{selector_raw}' is not a known diagnostic group or code"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_diagnostic_selector_unknown")
+                .with_arg("selector", selector_raw.clone()),
+            ));
+        };
+        let Some(level) = DiagnosticLevel::parse(level_raw) else {
+            return Err(Box::new(
+                crate::package_diagnostic_error(format!(
+                    "faber.toml [diagnostics] value '{level_raw}' for '{selector_raw}' is invalid; use one of: allow, warn, deny"
+                ))
+                .with_file(path.display().to_string())
+                .with_arg("issue", "package_diagnostic_level_invalid")
+                .with_arg("selector", selector_raw.clone())
+                .with_arg("level", level_raw.clone())
+                .with_arg("accepted", "allow, warn, deny"),
+            ));
+        };
+        rules.push(DiagnosticRule::new(selector, level));
+    }
+    rules.sort_by_key(|rule| rule.selector.specificity());
+    Ok(DiagnosticPolicy {
+        rules,
+        ..DiagnosticPolicy::default()
+    })
+}
+
+/// Load and validate a package's `[diagnostics]` policy for `input` if a `faber.toml`
+/// manifest is discovered, merging `cli_policy` on top so CLI flags always override `faber.toml`.
+///
+/// When no manifest governs `input`, returns `Ok(cli_policy.clone())`. When a manifest is
+/// present but unreadable, malformed, or contains an invalid `[diagnostics]` entry, fails
+/// closed by returning the structured diagnostic rather than silently ignoring it.
+///
+/// # Errors
+/// Returns the manifest I/O, parse, or `[diagnostics]` validation diagnostic.
+pub fn resolve_package_diagnostic_policy(
+    cli_policy: &DiagnosticPolicy,
+    input: &Path,
+) -> Result<DiagnosticPolicy, Box<Diagnostic>> {
+    let Some(manifest_path) = crate::discovery::find_package_manifest_for_input(input) else {
+        return Ok(cli_policy.clone());
+    };
+    let manifest = read_manifest(&manifest_path)?;
+    let manifest_policy = validate_diagnostics_table(&manifest.diagnostics, &manifest_path)?;
+    Ok(manifest_policy.with_overrides(cli_policy))
 }
 
 /// Read and deserialize the compiler projection of a `faber.toml` manifest.

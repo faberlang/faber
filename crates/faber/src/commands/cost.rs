@@ -196,7 +196,7 @@ pub(super) fn cmd_cost(args: &CostArgs) {
         &input,
         args.source.locale.as_deref(),
         args.diagnostics.diagnostics_locale.as_deref(),
-        args.diagnostics.warn_policy(),
+        args.diagnostics.diagnostic_policy(),
         min_class,
     ) {
         Ok(report) => {
@@ -255,7 +255,7 @@ pub(crate) fn cost_report_for_input(
         input,
         locale,
         diagnostics_locale,
-        radix::module::driver::WarnPolicy::default(),
+        radix::module::driver::DiagnosticPolicy::default(),
         min_class,
     )
     .map_err(|(diagnostics, _)| diagnostics)
@@ -266,7 +266,7 @@ fn cost_report_for_input_with_policy(
     input: &Path,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
-    warn_policy: radix::module::driver::WarnPolicy,
+    diagnostic_policy: radix::module::driver::DiagnosticPolicy,
     min_class: CostClass,
 ) -> Result<CostReport, (Vec<Diagnostic>, Option<radix::module::locale::LocalePack>)> {
     let input_path = package::absolutize_path(input);
@@ -279,7 +279,12 @@ fn cost_report_for_input_with_policy(
                 return Err((vec![*diag], None));
             }
         };
-    let config = config.with_warn_policy(warn_policy);
+    let effective_policy = match package::resolve_diagnostic_policy(&diagnostic_policy, &input_path)
+    {
+        Ok(policy) => policy,
+        Err(diag) => return Err((vec![*diag], locale_pack)),
+    };
+    let config = config.with_diagnostic_policy(effective_policy);
     // The callback's interner and MIR share an identity scope. Resolve names while both are
     // borrowed, so the returned report needs neither the lowering arenas nor a live proof token.
     let (sites, names) = package::with_lowered_package_mir(&config, &input_path, |lowered| {

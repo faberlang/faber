@@ -270,13 +270,13 @@ pub fn compile_failure(diagnostics: Vec<Diagnostic>) -> PackageCompileResult {
     }
 }
 
-/// Apply warning policy after assembly so promoted warnings suppress output too.
+/// Apply diagnostic policy after assembly so promoted diagnostics suppress output too.
 /// This acts only on the primary result, not sibling files in the outer envelope.
 fn finalize_package_compile_result(
     mut result: CompileResult,
-    warn_policy: &radix_module::driver::WarnPolicy,
+    diagnostic_policy: &radix_module::driver::DiagnosticPolicy,
 ) -> CompileResult {
-    radix_module::apply_warn_policy(&mut result.diagnostics, warn_policy);
+    radix_module::apply_diagnostic_policy(&mut result.diagnostics, diagnostic_policy);
     if result.diagnostics.iter().any(Diagnostic::is_error) {
         result.output = None;
     }
@@ -402,7 +402,7 @@ fn fold_go_modules_into_output(_result: &mut PackageCompileResult) {}
 /// return a diagnostic even if an artifact plan exists; C uses its separate
 /// package builder and Cranelift uses `compile_package_clif`.
 ///
-/// Applies `config.warn_policy` to returned diagnostics and suppresses the
+/// Applies `config.diagnostic_policy` (overriding `faber.toml [diagnostics]`) to returned diagnostics and suppresses the
 /// primary output on error. Sibling files are not cleared after warning
 /// promotion; consumers must check primary success before using them. Inputs,
 /// callbacks, and effects follow `compile_package`, but no siblings are folded.
@@ -421,8 +421,23 @@ pub fn compile_package_result(
     seams: &EmissionSeams,
 ) -> PackageCompileResult {
     let mut result = compile_package_internal(config, input, None, false, None, seams);
-    result.compile_result =
-        finalize_package_compile_result(result.compile_result, &config.warn_policy);
+    match crate::manifest::resolve_package_diagnostic_policy(&config.diagnostic_policy, input) {
+        Ok(effective_policy) => {
+            result.compile_result =
+                finalize_package_compile_result(result.compile_result, &effective_policy);
+        }
+        Err(diag) => {
+            if !result
+                .compile_result
+                .diagnostics
+                .iter()
+                .any(Diagnostic::is_error)
+            {
+                result.compile_result.diagnostics.push(*diag);
+                result.compile_result.output = None;
+            }
+        }
+    }
     result
 }
 
@@ -477,8 +492,23 @@ pub fn compile_package_with_test_options(
 ) -> CompileResult {
     let mut result =
         compile_package_internal(config, input, test_selection, true, proba_filter, seams);
-    result.compile_result =
-        finalize_package_compile_result(result.compile_result, &config.warn_policy);
+    match crate::manifest::resolve_package_diagnostic_policy(&config.diagnostic_policy, input) {
+        Ok(effective_policy) => {
+            result.compile_result =
+                finalize_package_compile_result(result.compile_result, &effective_policy);
+        }
+        Err(diag) => {
+            if !result
+                .compile_result
+                .diagnostics
+                .iter()
+                .any(Diagnostic::is_error)
+            {
+                result.compile_result.diagnostics.push(*diag);
+                result.compile_result.output = None;
+            }
+        }
+    }
     result.compile_result
 }
 

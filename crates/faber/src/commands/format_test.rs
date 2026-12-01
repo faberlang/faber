@@ -2629,7 +2629,7 @@ fn warning_only_exemplars_format_with_full_output() {
             None,
             radix::services::DiagnosticMode::Normal,
             None,
-            &radix::module::driver::WarnPolicy::default(),
+            &radix::module::driver::DiagnosticPolicy::default(),
             false,
         ) {
             Ok(super::format::FormatDoc::Full(formatted)) => formatted,
@@ -2673,7 +2673,7 @@ fn warning_only_exemplars_format_with_full_output() {
             None,
             radix::services::DiagnosticMode::Normal,
             None,
-            &radix::module::driver::WarnPolicy::default(),
+            &radix::module::driver::DiagnosticPolicy::default(),
             false,
         ) {
             Ok(super::format::FormatDoc::Full(output)) => assert_eq!(output, expected),
@@ -2761,7 +2761,7 @@ fn target_bound_import_exemplars_format_without_a_target() {
             None,
             radix::services::DiagnosticMode::Normal,
             None,
-            &radix::module::driver::WarnPolicy::default(),
+            &radix::module::driver::DiagnosticPolicy::default(),
             false,
         ) {
             Ok(super::format::FormatDoc::Full(formatted)) => formatted,
@@ -2832,7 +2832,7 @@ fn cited_objectum_and_liber_exemplars_format_with_full_output() {
             None,
             radix::services::DiagnosticMode::Normal,
             None,
-            &radix::module::driver::WarnPolicy::default(),
+            &radix::module::driver::DiagnosticPolicy::default(),
             false,
         ) {
             Ok(super::format::FormatDoc::Full(formatted)) => formatted,
@@ -2855,7 +2855,7 @@ fn cited_objectum_and_liber_exemplars_format_with_full_output() {
             None,
             radix::services::DiagnosticMode::Normal,
             None,
-            &radix::module::driver::WarnPolicy::default(),
+            &radix::module::driver::DiagnosticPolicy::default(),
             false,
         ) {
             Ok(super::format::FormatDoc::Full(again)) => again,

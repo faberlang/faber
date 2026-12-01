@@ -302,14 +302,20 @@ fn diagnostic_mode(no_diagnostics: bool) -> DiagnosticMode {
     }
 }
 
-/// Validate every `--deny <CODE>` against the compiler's diagnostic catalog.
+/// Validate every `--allow`, `--warn`, and `--deny` selector against known groups and
+/// the compiler's diagnostic catalog (rejecting unknown names and legacy `:issue` slugs).
 ///
-/// Empty input is accepted. The first unknown code is printed to stderr and exits with `USAGE`.
-/// This only validates names; callers must separately install the warning policy on compilation.
-pub(super) fn validate_deny_codes(codes: &[String]) {
-    for code in codes {
-        if !radix::module::is_known_diagnostic_code(code) {
-            eprintln!("error: unknown diagnostic code '{code}' passed to --deny");
+/// Empty inputs are accepted. The first unknown selector is printed to stderr and exits with `USAGE`.
+pub(super) fn validate_diagnostic_args(diagnostics: &crate::cli::DiagnosticsArgs) {
+    validate_diagnostic_selectors("--allow", &diagnostics.allow);
+    validate_diagnostic_selectors("--warn", &diagnostics.warn);
+    validate_diagnostic_selectors("--deny", &diagnostics.deny);
+}
+
+fn validate_diagnostic_selectors(flag: &str, selectors: &[String]) {
+    for selector in selectors {
+        if !radix::module::is_known_diagnostic_selector(selector) {
+            eprintln!("error: unknown diagnostic code or group '{selector}' passed to {flag}");
             exit_status::exit_usage();
         }
     }
@@ -542,7 +548,8 @@ fn dispatch(command: Command) {
                 args.routing.package,
             );
             let target_explicit = args.target.is_some();
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
+            let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let out_dir_explicit = args.out_dir.is_some();
             let out_dir = args
                 .out_dir
@@ -561,8 +568,7 @@ fn dispatch(command: Command) {
                         .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,
-                    deny_warnings: args.diagnostics.deny_warnings,
-                    deny_codes: args.diagnostics.deny,
+                    diagnostic_policy,
                     locale: args.source.locale,
                     diagnostics_locale: args.diagnostics.diagnostics_locale,
                     diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
@@ -584,20 +590,20 @@ fn dispatch(command: Command) {
         },
         Command::Doctor(_) => cmd_doctor(),
         Command::Doc(args) => {
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
             let diagnostic_mode = args.diagnostics.diagnostic_mode();
-            let warn_policy = args.diagnostics.warn_policy();
+            let diagnostic_policy = args.diagnostics.diagnostic_policy();
             cmd_doc(&doc::DocCommand {
                 input: args.input,
                 json: args.json,
                 locale: args.source.locale,
                 diagnostic_mode,
                 diagnostics_locale: args.diagnostics.diagnostics_locale,
-                warn_policy,
+                diagnostic_policy,
             });
         }
         Command::Cost(args) => {
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
             reject_reader_locale_without_package(args.source.locale.as_deref(), &args.input, false);
             cmd_cost(&args);
         }
@@ -634,11 +640,11 @@ fn dispatch(command: Command) {
         Command::Emit(args) => {
             reject_in_memory_engine(Some(args.target));
             reject_mixed_stdin(&args.input, "emit");
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
             let fhir_package_input = args.target == crate::cli::FaberCliTarget::HirFhir
                 && !args.routing.no_package
                 && is_fhir_package_input(&args.input, args.routing.package);
-            let warn_policy = args.diagnostics.warn_policy();
+            let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let emit_command = EmitCommand {
                 input: args.input,
                 package: args.routing.package,
@@ -696,7 +702,12 @@ fn dispatch(command: Command) {
                     );
                     exit_status::exit_usage();
                 }
-                emit::cmd_emit_fhir(emit_command, &warn_policy, kernel, args.routing.no_package);
+                emit::cmd_emit_fhir(
+                    emit_command,
+                    &diagnostic_policy,
+                    kernel,
+                    args.routing.no_package,
+                );
             } else if emit::is_faber_emit(args.target) {
                 if emit_command.package {
                     eprintln!("error: package Faber emit is not supported; use single-file input");
@@ -707,7 +718,7 @@ fn dispatch(command: Command) {
                     emit_command,
                     args.format,
                     args.linter,
-                    &warn_policy,
+                    &diagnostic_policy,
                     kernel,
                     args.routing.no_package,
                 );
@@ -728,7 +739,7 @@ fn dispatch(command: Command) {
                     args.threads,
                     args.format,
                     args.linter,
-                    &warn_policy,
+                    &diagnostic_policy,
                     kernel,
                 );
             } else {
@@ -743,16 +754,16 @@ fn dispatch(command: Command) {
                     args.threads,
                     args.format,
                     args.linter,
-                    &warn_policy,
+                    &diagnostic_policy,
                     kernel,
                     args.routing.no_package,
                 );
             }
         }
         Command::Convert(args) => {
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
             let diagnostic_mode = args.diagnostics.diagnostic_mode();
-            let warn_policy = args.diagnostics.warn_policy();
+            let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let (paths, stdin) = match resolve_rewrite_stdin(
                 args.paths,
                 args.check,
@@ -769,7 +780,7 @@ fn dispatch(command: Command) {
             cmd_convert(&convert::ConvertCommand {
                 diagnostic_mode,
                 diagnostics_locale: args.diagnostics.diagnostics_locale,
-                warn_policy,
+                diagnostic_policy,
                 paths,
                 library_home: args.library.library_home,
                 to: args.to,
@@ -782,9 +793,9 @@ fn dispatch(command: Command) {
             });
         }
         Command::Format(args) => {
-            validate_deny_codes(&args.diagnostics.deny);
+            validate_diagnostic_args(&args.diagnostics);
             let diagnostic_mode = args.diagnostics.diagnostic_mode();
-            let warn_policy = args.diagnostics.warn_policy();
+            let diagnostic_policy = args.diagnostics.diagnostic_policy();
             let (paths, stdin) = match resolve_rewrite_stdin(
                 args.paths,
                 args.check,
@@ -801,7 +812,7 @@ fn dispatch(command: Command) {
             cmd_format(&format::FormatCommand {
                 diagnostic_mode,
                 diagnostics_locale: args.diagnostics.diagnostics_locale,
-                warn_policy,
+                diagnostic_policy,
                 paths,
                 library_home: args.library.library_home,
                 check: args.check,
@@ -862,7 +873,8 @@ fn cmd_check(args: crate::cli::CheckArgs) {
         &args.input,
         args.routing.package,
     );
-    validate_deny_codes(&args.diagnostics.deny);
+    validate_diagnostic_args(&args.diagnostics);
+    let diagnostic_policy = args.diagnostics.diagnostic_policy();
     let cli_edition = match resolve_cli_edition(args.edition.as_deref()) {
         Ok(edition) => edition,
         Err(diagnostic) => {
@@ -943,8 +955,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 input: args.input,
                 package: args.routing.package,
                 permissive: args.permissive,
-                deny_warnings: args.diagnostics.deny_warnings,
-                deny_codes: args.diagnostics.deny,
+                diagnostic_policy,
                 diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale.clone(),
@@ -968,8 +979,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
                 input: args.input,
                 package: args.routing.package,
                 permissive: args.permissive,
-                deny_warnings: args.diagnostics.deny_warnings,
-                deny_codes: args.diagnostics.deny,
+                diagnostic_policy,
                 diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
                 diagnostics_locale_pack: None,
                 locale: args.source.locale,
@@ -995,8 +1005,7 @@ fn cmd_check(args: crate::cli::CheckArgs) {
             input: args.input,
             package: args.routing.package,
             permissive: args.permissive,
-            deny_warnings: args.diagnostics.deny_warnings,
-            deny_codes: args.diagnostics.deny,
+            diagnostic_policy,
             diagnostic_mode: diagnostic_mode(args.diagnostics.no_diagnostics),
             diagnostics_locale_pack: None,
             locale: args.source.locale,
@@ -1165,10 +1174,7 @@ fn check_target_refusals_with_routing(
             command.locale.as_deref(),
             command.diagnostics_locale.as_deref(),
             None,
-            &radix::module::driver::WarnPolicy {
-                deny_all_warnings: command.deny_warnings,
-                deny_codes: command.deny_codes.clone(),
-            },
+            &command.diagnostic_policy,
             kernel,
         )
         .0
@@ -1192,18 +1198,28 @@ fn check_target_refusals_with_routing(
             )
         };
         let (config, code_pack) = match resolved {
-            Ok((config, pack)) => (
-                kernel.apply(
-                    config.with_target_explicit(true).with_warn_policy(
-                        radix::module::driver::WarnPolicy {
-                            deny_all_warnings: command.deny_warnings,
-                            deny_codes: command.deny_codes.clone(),
-                        },
+            Ok((config, pack)) => {
+                let effective_policy = if no_package {
+                    command.diagnostic_policy.clone()
+                } else {
+                    match package::resolve_diagnostic_policy(&command.diagnostic_policy, input_path)
+                    {
+                        Ok(policy) => policy,
+                        Err(diag) => package::fail_with_diagnostic(
+                            &package::attach_path_diagnostic_context(diag),
+                        ),
+                    }
+                };
+                (
+                    kernel.apply(
+                        config
+                            .with_target_explicit(true)
+                            .with_diagnostic_policy(effective_policy),
+                        (!no_package).then_some(input_path),
                     ),
-                    (!no_package).then_some(input_path),
-                ),
-                pack,
-            ),
+                    pack,
+                )
+            }
             Err(diag) => {
                 package::fail_with_diagnostic(&package::attach_path_diagnostic_context(diag))
             }
@@ -1276,8 +1292,8 @@ fn resolve_verify_library_root(input: &std::path::Path) -> std::path::PathBuf {
 /// Prints declaration/binding counts on success; reports diagnostics and exits on failure. This
 /// delegates contract verification, not execution of library implementations.
 fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
-    validate_deny_codes(&args.diagnostics.deny);
-    let warn_policy = args.diagnostics.warn_policy();
+    validate_diagnostic_args(&args.diagnostics);
+    let diagnostic_policy = args.diagnostics.diagnostic_policy();
     let root = resolve_verify_library_root(&args.input);
     let mode = args.diagnostics.diagnostic_mode();
     let diagnostics_locale_pack = match args.diagnostics.diagnostics_locale.as_deref() {
@@ -1295,7 +1311,11 @@ fn cmd_verify_library(args: crate::cli::VerifyLibraryArgs) {
         },
         None => None,
     };
-    match package::verify_library_bindings_with_warn_policy(&root, &args.target, &warn_policy) {
+    match package::verify_library_bindings_with_diagnostic_policy(
+        &root,
+        &args.target,
+        &diagnostic_policy,
+    ) {
         Ok(report) => {
             if !report.diagnostics.is_empty() {
                 faber_cli::postprocess::print_diagnostics(
@@ -1629,11 +1649,10 @@ fn cmd_check_file(
         None,
         &locale_config,
     );
-    let warn_policy = radix::module::driver::WarnPolicy {
-        deny_all_warnings: command.deny_warnings,
-        deny_codes: command.deny_codes.clone(),
-    };
-    radix::module::driver::apply_warn_policy(&mut result.diagnostics, &warn_policy);
+    radix::module::driver::apply_diagnostic_policy(
+        &mut result.diagnostics,
+        &command.diagnostic_policy,
+    );
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,
         command.diagnostic_mode,

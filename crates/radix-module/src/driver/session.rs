@@ -20,7 +20,10 @@
 
 use super::target_bindings::TargetBindings;
 use crate::codegen::{OutputMode, Target};
-use crate::diagnostics::{Edition, Severity};
+use crate::diagnostics::{
+    DIAGNOSTIC_CODES, Diagnostic, DiagnosticEntry, DiagnosticGroups, Edition, Severity, is_flat_diagnostic_code,
+    is_known_diagnostic_code, lookup_by_code, lookup_by_legacy,
+};
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
 /// Device-helper admission policy owned by `radix_types`, shared with semantic analysis.
@@ -33,36 +36,459 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Policy for promoting warning diagnostics to errors at the compilation boundary.
+/// Tri-state enforcement level for a diagnostic rule in [`DiagnosticPolicy`].
 ///
-/// Phases keep emitting `Severity::Warning` unchanged. One driver step applies
-/// this policy to the final diagnostic list before `CompileResult::success()`
-/// and rendering, flipping matching warnings to `Severity::Error` while leaving
-/// code, span, and help text intact. `Severity::Info` is never promoted.
-///
-/// Defaults to no promotions: warnings remain non-fatal unless a caller opts in.
-#[derive(Debug, Clone, Default)]
-pub struct WarnPolicy {
-    /// Promote every `Warning`-severity diagnostic to `Error`.
-    pub deny_all_warnings: bool,
-
-    /// Promote warnings whose code exactly matches one of these strings to `Error`.
-    /// Empty means no code-specific promotions. The CLI validates codes against the catalog;
-    /// library callers supply strings directly, and unmatched strings have no effect.
-    pub deny_codes: Vec<String>,
+/// Hard errors (`Severity::Error`, including `E####` and `edition >= retired`
+/// deprecations) are never affected by any level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticLevel {
+    /// Suppress matching non-error diagnostics (warnings and info advisories).
+    Allow,
+    /// Report matching non-error diagnostics as `Severity::Warning`.
+    /// Promotes matching `Severity::Info` advisories (such as soft deprecations) to warnings.
+    Warn,
+    /// Promote matching non-error diagnostics (`Severity::Warning` or `Severity::Info`) to
+    /// `Severity::Error`.
+    Deny,
 }
 
-impl WarnPolicy {
-    /// Return whether a diagnostic with the given severity and code should be
-    /// promoted to `Error`. Non-warning severities are never promoted.
-    /// `None` cannot match `deny_codes`, but still matches `deny_all_warnings`. This is a
-    /// predicate only: it does not mutate a diagnostic or validate its code.
+impl DiagnosticLevel {
+    /// Parse an exact lowercase level spelling (`allow`, `warn`, `deny`).
     #[must_use]
-    pub fn promotes(&self, severity: Severity, code: Option<&str>) -> bool {
-        if severity != Severity::Warning {
+    pub fn parse(spelling: &str) -> Option<Self> {
+        match spelling {
+            "allow" => Some(Self::Allow),
+            "warn" => Some(Self::Warn),
+            "deny" => Some(Self::Deny),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase spelling used in CLI help and `faber.toml [diagnostics]`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Warn => "warn",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Target selector for a [`DiagnosticRule`]: a named group, a catalog code, or all
+/// warning-severity diagnostics (`--deny-warnings` override layer).
+///
+/// Legacy `CODE:issue` slugs are explicitly rejected by [`Self::parse_known`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagnosticSelector {
+    /// Named warning/advisory group (`deprecated`, `future-incompat`, `perf`, `style`, `all`).
+    Group(DiagnosticGroups),
+    /// Single diagnostic code (flat `[WI]nnnn` or legacy code during transition).
+    Code(String),
+    /// All warning-severity diagnostics (excludes `Severity::Info` and soft deprecations
+    /// unless an earlier rule promoted them to `Warn`). Used to layer `--deny-warnings`
+    /// above manifest rules while keeping explicit CLI `--allow` exceptions below it.
+    Warnings,
+}
+
+impl DiagnosticSelector {
+    /// Parse a selector against known named groups and registered catalog codes.
+    ///
+    /// Rejects empty strings, legacy `CODE:issue` slugs (any string containing `:`),
+    /// and unrecognized names.
+    #[must_use]
+    pub fn parse_known(raw: &str) -> Option<Self> {
+        if raw.is_empty() || raw.contains(':') {
+            return None;
+        }
+        if let Some(group) = DiagnosticGroups::parse_group(raw) {
+            return Some(Self::Group(group));
+        }
+        if is_known_diagnostic_code(raw) {
+            return Some(Self::Code(raw.to_owned()));
+        }
+        None
+    }
+
+    /// Construct a selector from a raw string without catalog validation.
+    ///
+    /// Named groups are recognized; all other strings are stored as [`Self::Code`].
+    #[must_use]
+    pub fn from_raw(raw: &str) -> Self {
+        if let Some(group) = DiagnosticGroups::parse_group(raw) {
+            Self::Group(group)
+        } else {
+            Self::Code(raw.to_owned())
+        }
+    }
+
+    /// Relative specificity rank used when ordering unordered maps such as `faber.toml [diagnostics]`.
+    ///
+    /// `all` (0) < narrow named groups (1) < individual codes (2).
+    #[must_use]
+    pub const fn specificity(&self) -> u8 {
+        match self {
+            Self::Warnings => 0,
+            Self::Group(group) if group.bits() == DiagnosticGroups::ALL.bits() => 0,
+            Self::Group(_) => 1,
+            Self::Code(_) => 2,
+        }
+    }
+
+    /// Return whether this selector matches `diag` (with optional resolved registry `entry`).
+    ///
+    /// Callers must handle `Severity::Error` before consulting selectors.
+    #[must_use]
+    pub fn matches(&self, diag: &Diagnostic, entry: Option<&DiagnosticEntry>) -> bool {
+        match self {
+            Self::Warnings => diag.severity == Severity::Warning && !entry.is_some_and(|e| e.deprecation.is_some()),
+            Self::Group(group) => {
+                if *group == DiagnosticGroups::ALL {
+                    diag.severity != Severity::Error
+                } else {
+                    entry.is_some_and(|e| group.matches_entry(e))
+                }
+            }
+            Self::Code(selector_code) => {
+                if diag.code == Some(selector_code.as_str()) {
+                    return true;
+                }
+                entry.is_some_and(|e| {
+                    e.code == selector_code.as_str() || e.id.legacy_identity().code == selector_code.as_str()
+                })
+            }
+        }
+    }
+}
+
+impl fmt::Display for DiagnosticSelector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Warnings => f.write_str("warnings"),
+            Self::Group(group) => {
+                let name = if *group == DiagnosticGroups::DEPRECATED {
+                    "deprecated"
+                } else if *group == DiagnosticGroups::FUTURE_INCOMPAT {
+                    "future-incompat"
+                } else if *group == DiagnosticGroups::PERF {
+                    "perf"
+                } else if *group == DiagnosticGroups::STYLE {
+                    "style"
+                } else if *group == DiagnosticGroups::ALL {
+                    "all"
+                } else {
+                    "<group>"
+                };
+                f.write_str(name)
+            }
+            Self::Code(code) => f.write_str(code),
+        }
+    }
+}
+
+/// Return whether `raw` is a valid CLI / `faber.toml` diagnostic selector
+/// (a named group or a registered catalog code, never a legacy `CODE:issue` slug).
+#[must_use]
+pub fn is_known_diagnostic_selector(raw: &str) -> bool {
+    DiagnosticSelector::parse_known(raw).is_some()
+}
+
+/// One ordered rule pairing a [`DiagnosticSelector`] with a [`DiagnosticLevel`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticRule {
+    /// Group or code selector.
+    pub selector: DiagnosticSelector,
+    /// Enforcement level applied when the selector matches.
+    pub level: DiagnosticLevel,
+}
+
+impl DiagnosticRule {
+    /// Construct a rule from a parsed selector and level.
+    #[must_use]
+    pub const fn new(selector: DiagnosticSelector, level: DiagnosticLevel) -> Self {
+        Self { selector, level }
+    }
+
+    /// Construct an `Allow` rule from a raw group or code string.
+    #[must_use]
+    pub fn allow(selector: impl AsRef<str>) -> Self {
+        Self::new(DiagnosticSelector::from_raw(selector.as_ref()), DiagnosticLevel::Allow)
+    }
+
+    /// Construct a `Warn` rule from a raw group or code string.
+    #[must_use]
+    pub fn warn(selector: impl AsRef<str>) -> Self {
+        Self::new(DiagnosticSelector::from_raw(selector.as_ref()), DiagnosticLevel::Warn)
+    }
+
+    /// Construct a `Deny` rule from a raw group or code string.
+    #[must_use]
+    pub fn deny(selector: impl AsRef<str>) -> Self {
+        Self::new(DiagnosticSelector::from_raw(selector.as_ref()), DiagnosticLevel::Deny)
+    }
+}
+
+/// Upper bound applied to non-error diagnostics inside dependency/provider compilation units.
+///
+/// Hard errors (`Severity::Error`, including edition-retired diagnostics) are never capped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapLevel {
+    /// Suppress all non-error diagnostics (warnings and info advisories).
+    Allow,
+    /// Cap promoted non-error diagnostics at `Severity::Warning`.
+    Warn,
+}
+
+/// Summary counts produced when capping dependency/provider diagnostics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProviderDiagnosticSummary {
+    /// Total non-error diagnostics suppressed by provider capping.
+    pub suppressed_count: usize,
+    /// Subset of suppressed diagnostics belonging to `DiagnosticGroups::FUTURE_INCOMPAT`.
+    pub future_incompat_count: usize,
+}
+
+/// Resolve the central registry [`DiagnosticEntry`] for a [`Diagnostic`], if registered.
+///
+/// Checks `diagnostic_id` first, then flat `lookup_by_code`, then `lookup_by_legacy`
+/// with the diagnostic's `issue` argument, and finally a unique legacy-code match when
+/// no `issue` argument is attached.
+#[must_use]
+pub fn resolve_diagnostic_entry(diag: &Diagnostic) -> Option<&'static DiagnosticEntry> {
+    if let Some(id) = diag.diagnostic_id {
+        return Some(id.entry());
+    }
+    let code = diag.code?;
+    if let Some(entry) = lookup_by_code(code) {
+        return Some(entry);
+    }
+    if let Some(id) = lookup_by_legacy(code, diag.issue()) {
+        return Some(id.entry());
+    }
+    if diag.issue().is_some()
+        && let Some(id) = lookup_by_legacy(code, None)
+    {
+        return Some(id.entry());
+    }
+    if diag.issue().is_none() && !is_flat_diagnostic_code(code) {
+        let mut matched = DIAGNOSTIC_CODES
+            .iter()
+            .filter(|entry| entry.id.legacy_identity().code == code);
+        if let Some(first) = matched.next()
+            && matched.next().is_none()
+        {
+            return Some(first);
+        }
+    }
+    None
+}
+
+/// Tri-state diagnostic policy (`Allow | Warn | Deny`) applied at the compilation boundary.
+///
+/// Phases keep emitting their natural severities (`Error`, `Warning`, or `Info` for soft
+/// deprecations). One driver step applies this policy to the final diagnostic vector before
+/// `CompileResult::success()` and rendering:
+/// - Hard errors (`Severity::Error`, including `E####` and `edition >= retired` deprecations)
+///   are never downgraded or suppressed.
+/// - `deny_warnings` (`--deny-warnings`) promotes `Severity::Warning` only; `Severity::Info`
+///   advisories (including soft deprecations) remain non-fatal unless promoted by
+///   `deny_deprecated` or an explicit rule.
+/// - `deny_deprecated` (`--deny-deprecated`) promotes non-error diagnostics in
+///   `DiagnosticGroups::DEPRECATED` (both `Info` and `Warning`) to `Severity::Error`.
+/// - Explicit `rules` apply in order (later rules override earlier rules) to both
+///   `Severity::Warning` and `Severity::Info`.
+/// - `cap` clamps non-error outcomes (used with `CapLevel::Allow` for dependency/provider bodies).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiagnosticPolicy {
+    /// Promote remaining `Warning`-severity diagnostics to `Error` (`--deny-warnings`).
+    /// Does not promote `Severity::Info` advisories or explicitly allowed diagnostics.
+    pub deny_warnings: bool,
+
+    /// Promote non-error diagnostics in `DiagnosticGroups::DEPRECATED` (both `Info` and
+    /// `Warning`) to `Error` (`--deny-deprecated`).
+    pub deny_deprecated: bool,
+
+    /// Ordered selector rules (`Allow | Warn | Deny`); later matching rules win.
+    pub rules: Vec<DiagnosticRule>,
+
+    /// Optional upper bound for non-error diagnostics (e.g. `Some(CapLevel::Allow)` for providers).
+    pub cap: Option<CapLevel>,
+}
+
+impl DiagnosticPolicy {
+    /// Policy that promotes all `Severity::Warning` diagnostics to errors (`--deny-warnings`).
+    #[must_use]
+    pub fn deny_warnings() -> Self {
+        Self { deny_warnings: true, ..Self::default() }
+    }
+
+    /// Policy that promotes all `deprecated` diagnostics (`Info` and `Warning`) to errors
+    /// (`--deny-deprecated`).
+    #[must_use]
+    pub fn deny_deprecated() -> Self {
+        Self { deny_deprecated: true, ..Self::default() }
+    }
+
+    /// Policy that caps all non-error diagnostics at `cap` while leaving hard errors untouched.
+    #[must_use]
+    pub fn capped(cap: CapLevel) -> Self {
+        Self { cap: Some(cap), ..Self::default() }
+    }
+
+    /// Append an `Allow` rule for a raw selector string.
+    #[must_use]
+    pub fn with_allow(mut self, selector: impl AsRef<str>) -> Self {
+        self.rules.push(DiagnosticRule::allow(selector));
+        self
+    }
+
+    /// Append a `Warn` rule for a raw selector string.
+    #[must_use]
+    pub fn with_warn(mut self, selector: impl AsRef<str>) -> Self {
+        self.rules.push(DiagnosticRule::warn(selector));
+        self
+    }
+
+    /// Append a `Deny` rule for a raw selector string.
+    #[must_use]
+    pub fn with_deny(mut self, selector: impl AsRef<str>) -> Self {
+        self.rules.push(DiagnosticRule::deny(selector));
+        self
+    }
+
+    /// Enable `--deny-warnings`.
+    #[must_use]
+    pub fn with_deny_warnings(mut self) -> Self {
+        self.deny_warnings = true;
+        self
+    }
+
+    /// Enable `--deny-deprecated`.
+    #[must_use]
+    pub fn with_deny_deprecated(mut self) -> Self {
+        self.deny_deprecated = true;
+        self
+    }
+
+    /// Set the non-error diagnostic cap.
+    #[must_use]
+    pub fn with_cap(mut self, cap: CapLevel) -> Self {
+        self.cap = Some(cap);
+        self
+    }
+
+    /// Return whether this policy carries no switches, rules, or cap.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        !self.deny_warnings && !self.deny_deprecated && self.rules.is_empty() && self.cap.is_none()
+    }
+
+    /// Return whether this policy can promote any non-error diagnostic to `Severity::Error`.
+    #[must_use]
+    pub fn may_promote_to_error(&self) -> bool {
+        if self.cap.is_some() {
             return false;
         }
-        self.deny_all_warnings || code.is_some_and(|c| self.deny_codes.iter().any(|dc| dc == c))
+        self.deny_warnings
+            || self.deny_deprecated
+            || self
+                .rules
+                .iter()
+                .any(|rule| rule.level == DiagnosticLevel::Deny)
+    }
+
+    /// Merge a higher-precedence override layer (such as CLI flags) on top of `self`
+    /// (such as `faber.toml [diagnostics]`).
+    ///
+    /// Override switches (`deny_warnings`, `deny_deprecated`) are inserted after all base
+    /// rules so CLI switches override manifest `allow`/`warn` entries, and explicit override
+    /// rules (`--allow`, `--warn`, `--deny`) follow those switches so targeted CLI exceptions
+    /// (such as `--deny-warnings --allow WARN018`) are preserved.
+    #[must_use]
+    pub fn with_overrides(&self, overrides: &Self) -> Self {
+        let mut rules = self.rules.clone();
+        if overrides.deny_warnings {
+            rules.push(DiagnosticRule::new(DiagnosticSelector::Warnings, DiagnosticLevel::Deny));
+        }
+        if overrides.deny_deprecated {
+            rules.push(DiagnosticRule::new(
+                DiagnosticSelector::Group(DiagnosticGroups::DEPRECATED),
+                DiagnosticLevel::Deny,
+            ));
+        }
+        rules.extend(overrides.rules.iter().cloned());
+        Self {
+            deny_warnings: self.deny_warnings,
+            deny_deprecated: self.deny_deprecated,
+            rules,
+            cap: overrides.cap.or(self.cap),
+        }
+    }
+
+    /// Resolve the effective severity of `diag` under this policy.
+    ///
+    /// Returns `None` when a non-error diagnostic is suppressed (`Allow` or `CapLevel::Allow`).
+    /// Hard errors (`Severity::Error`) always return `Some(Severity::Error)`.
+    #[must_use]
+    pub fn resolve_severity(&self, diag: &Diagnostic) -> Option<Severity> {
+        if diag.severity == Severity::Error {
+            return Some(Severity::Error);
+        }
+
+        let entry = resolve_diagnostic_entry(diag);
+        // Per #7603, soft deprecations (`entry.deprecation.is_some()` and non-Error)
+        // default to `Severity::Info` so `--deny-warnings` does not fail builds on
+        // soft deprecations; `--deny-deprecated` or explicit rules promote them.
+        let default_severity = if entry.is_some_and(|e| e.deprecation.is_some()) {
+            Severity::Info
+        } else {
+            diag.severity
+        };
+
+        let mut effective = if self.deny_warnings && default_severity == Severity::Warning {
+            Some(DiagnosticLevel::Deny)
+        } else if self.deny_deprecated && entry.is_some_and(|e| DiagnosticGroups::DEPRECATED.matches_entry(e)) {
+            Some(DiagnosticLevel::Deny)
+        } else {
+            None
+        };
+
+        for rule in &self.rules {
+            let matched = match &rule.selector {
+                DiagnosticSelector::Warnings => {
+                    default_severity == Severity::Warning || effective == Some(DiagnosticLevel::Warn)
+                }
+                _ => rule.selector.matches(diag, entry),
+            };
+            if matched {
+                effective = Some(rule.level);
+            }
+        }
+
+        let severity = match effective {
+            Some(DiagnosticLevel::Allow) => return None,
+            Some(DiagnosticLevel::Warn) => Severity::Warning,
+            Some(DiagnosticLevel::Deny) => Severity::Error,
+            None => default_severity,
+        };
+
+        match self.cap {
+            Some(CapLevel::Allow) => None,
+            Some(CapLevel::Warn) => {
+                if severity == Severity::Error {
+                    Some(Severity::Warning)
+                } else {
+                    Some(severity)
+                }
+            }
+            None => Some(severity),
+        }
     }
 }
 
@@ -152,8 +578,8 @@ pub struct Config {
     /// richer story; this slot is the test and custom-layout override.
     pub library_home: Option<PathBuf>,
 
-    /// Warning-promotion policy applied at the compilation boundary.
-    pub warn_policy: WarnPolicy,
+    /// Diagnostic enforcement policy applied at the compilation boundary.
+    pub diagnostic_policy: DiagnosticPolicy,
 
     /// Optional resolved reader pack for source-surface activation.
     /// `None` normally asks the front end to resolve the default `en` pack, not Latin.
@@ -211,12 +637,12 @@ pub struct Config {
 
     /// Warning budget for per-function cyclomatic complexity. `None` uses the semantic
     /// default; `Some(0)` is an explicit budget, not a disabled check. Exceeding it emits a
-    /// warning, which can still become fatal through `warn_policy`.
+    /// warning, which can still become fatal through `diagnostic_policy`.
     pub complexity_budget: Option<u32>,
 
     /// Advisory complexity budget for `@ nucleum` kernel entries. `None` uses the semantic
     /// kernel default. This does not gate kernel admission; it emits warnings that remain
-    /// subject to `warn_policy`.
+    /// subject to `diagnostic_policy`.
     pub kernel_complexity_budget: Option<u32>,
 
     /// The kernel safe switch (`faber run --safe`, `faber build --safe`,
@@ -344,7 +770,7 @@ impl Default for Config {
             locale_root: discover_dev_locale_root(),
             locale_pack_loader: None,
             library_home: None,
-            warn_policy: WarnPolicy::default(),
+            diagnostic_policy: DiagnosticPolicy::default(),
             locale_pack: None,
             locale_pack_explicit: false,
             identity_library_member_surfaces: false,
@@ -489,10 +915,10 @@ impl Config {
         self.target_bindings_explicit || !self.target_bindings.is_empty()
     }
 
-    /// Set the warning-promotion policy applied at the compilation boundary.
+    /// Set the diagnostic enforcement policy applied at the compilation boundary.
     #[must_use]
-    pub fn with_warn_policy(mut self, policy: WarnPolicy) -> Self {
-        self.warn_policy = policy;
+    pub fn with_diagnostic_policy(mut self, policy: DiagnosticPolicy) -> Self {
+        self.diagnostic_policy = policy;
         self
     }
 

@@ -50,8 +50,9 @@ pub struct DocCommand {
     pub diagnostic_mode: radix::services::DiagnosticMode,
     /// Explicit message locale, independent of reader locale.
     pub diagnostics_locale: Option<String>,
-    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
-    pub warn_policy: radix::module::driver::WarnPolicy,
+    /// Tri-state diagnostic policy (`--allow`, `--warn`, `--deny`, `--deny-warnings`,
+    /// `--deny-deprecated`).
+    pub diagnostic_policy: radix::module::driver::DiagnosticPolicy,
 }
 
 /// Syntax-derived API of one source file, including files with no exported items.
@@ -145,8 +146,23 @@ struct DocJson<'a> {
 /// success, JSON includes one trailing newline and text preserves the extractor's file order.
 /// Does not write source files or perform semantic analysis.
 pub fn cmd_doc(command: &DocCommand) {
+    let effective_policy = match faber_cli::package::resolve_diagnostic_policy(
+        &command.diagnostic_policy,
+        &command.input,
+    ) {
+        Ok(policy) => policy,
+        Err(diagnostic) => {
+            let diagnostic = *diagnostic;
+            faber_cli::postprocess::print_diagnostics(
+                std::slice::from_ref(&diagnostic),
+                command.diagnostic_mode,
+                None,
+            );
+            faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+        }
+    };
     let mut config =
-        faber_cli::package::product_locale_base().with_warn_policy(command.warn_policy.clone());
+        faber_cli::package::product_locale_base().with_diagnostic_policy(effective_policy);
     let mut default_diagnostics_locale_pack = None;
     if let Some(locale) = command.locale.as_deref() {
         match faber_cli::package::load_locale_pack_for_input(&command.input, Some(locale)) {
@@ -259,12 +275,23 @@ pub(crate) fn document_input_with_config(
         // bodyless library functions) when one is discoverable.
         (spec.ok(), vec![input.clone()])
     };
-    let manifest = match spec.as_ref().filter(|spec| spec.manifest_backed) {
-        Some(spec) => Some(
-            radix::program::manifest::read_manifest(&spec.package_root.join("faber.toml"))
-                .map_err(|diagnostic| vec![*diagnostic])?,
-        ),
-        None => None,
+    let (manifest, manifest_policy) = match spec.as_ref().filter(|spec| spec.manifest_backed) {
+        Some(spec) => {
+            let manifest_path = spec.package_root.join("faber.toml");
+            let manifest = radix::program::manifest::read_manifest(&manifest_path)
+                .map_err(|diagnostic| vec![*diagnostic])?;
+            let manifest_policy = radix::program::manifest::validate_diagnostics_table(
+                &manifest.diagnostics,
+                &manifest_path,
+            )
+            .map_err(|diagnostic| vec![*diagnostic])?;
+            (Some(manifest), Some(manifest_policy))
+        }
+        None => (None, None),
+    };
+    let effective_policy = match manifest_policy {
+        Some(manifest_policy) => manifest_policy.with_overrides(&config.diagnostic_policy),
+        None => config.diagnostic_policy.clone(),
     };
     let display_root = if is_package {
         spec.as_ref().map(|spec| spec.package_root.clone())
@@ -304,7 +331,7 @@ pub(crate) fn document_input_with_config(
             &loaded.body,
         ));
     }
-    radix::module::apply_warn_policy(&mut diagnostics, &config.warn_policy);
+    radix::module::apply_diagnostic_policy(&mut diagnostics, &effective_policy);
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
     }

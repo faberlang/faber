@@ -824,7 +824,10 @@ impl LibraryInterfaceCache {
         let mut analysis_config = Config::default()
             .with_target(config.target)
             .with_device_mode(config.device_mode)
-            .with_bodyless_functions();
+            .with_bodyless_functions()
+            .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::capped(
+                radix_module::driver::CapLevel::Allow,
+            ));
         analysis_config.keep_authored_constants = config.keep_authored_constants;
         analysis_config.locale_root.clone_from(&config.locale_root);
         analysis_config
@@ -1742,7 +1745,13 @@ fn analyze_cached_library_interface_body(
         },
         &kernel_template_admissions,
     ) {
-        Ok(analysis) => analysis,
+        Ok(mut analysis) => {
+            // Cap dependency-internal non-error diagnostics (`CapLevel::Allow`) so library
+            // internals never spam or fail a consumer build.
+            let _provider_summary =
+                radix_module::cap_provider_diagnostics(&mut analysis.diagnostics);
+            analysis
+        }
         Err(diagnostics) => {
             return Err(diagnostics
                 .into_iter()

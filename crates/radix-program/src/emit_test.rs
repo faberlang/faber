@@ -347,10 +347,8 @@ entry = "main.fab"
     .expect("write manifest");
     fs::write(dir.join("src/main.fab"), "main { let int unused ← 1 }\n").expect("write entry");
 
-    let config = Config::default().with_warn_policy(radix_module::driver::WarnPolicy {
-        deny_all_warnings: true,
-        deny_codes: vec![],
-    });
+    let config = Config::default()
+        .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::deny_warnings());
     let result = compile_package(&config, &dir, &test_seams());
 
     assert!(
@@ -360,6 +358,66 @@ entry = "main.fab"
     assert!(
         result.diagnostics.iter().any(Diagnostic::is_error),
         "expected at least one promoted warning diagnostic"
+    );
+}
+
+#[test]
+fn compile_package_honors_manifest_diagnostics_and_cli_override() {
+    let dir = temp_dir("package-manifest-diagnostics");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "package-manifest-diagnostics"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[diagnostics]
+WARN001 = "deny"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(dir.join("src/main.fab"), "main { let int unused ← 1 }\n").expect("write entry");
+
+    // Without CLI overrides, manifest `[diagnostics] WARN001 = "deny"` promotes WARN001 to error.
+    let denied = compile_package(&Config::default(), &dir, &test_seams());
+    assert!(
+        denied.output.is_none(),
+        "manifest deny rule must stop generated output: {:?}",
+        denied.diagnostics
+    );
+    assert!(
+        denied
+            .diagnostics
+            .iter()
+            .any(|diag| diag.code == Some("WARN001") && diag.is_error()),
+        "expected promoted WARN001 from manifest [diagnostics]: {:?}",
+        denied.diagnostics
+    );
+
+    // CLI `--allow WARN001` overrides manifest `[diagnostics] WARN001 = "deny"`.
+    let allowed = compile_package(
+        &Config::default().with_diagnostic_policy(
+            radix_module::driver::DiagnosticPolicy::default().with_allow("WARN001"),
+        ),
+        &dir,
+        &test_seams(),
+    );
+    assert!(
+        !allowed
+            .diagnostics
+            .iter()
+            .any(|diag| diag.code == Some("WARN001")),
+        "CLI --allow WARN001 must override manifest deny rule: {:?}",
+        allowed.diagnostics
+    );
+    assert!(
+        !allowed.diagnostics.iter().any(Diagnostic::is_error),
+        "CLI override should leave no errors: {:?}",
+        allowed.diagnostics
     );
 }
 

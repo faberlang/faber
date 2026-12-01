@@ -29,7 +29,8 @@ use radix_module::diagnostics::Diagnostic;
 
 use crate::MANIFEST_FILE;
 use crate::manifest::{
-    FaberManifest, manifest_build_target, read_manifest, validate_target_tables,
+    FaberManifest, manifest_build_target, read_manifest, validate_diagnostics_table,
+    validate_target_tables,
 };
 use crate::member_path::resolve_package_member;
 use crate::paths::normalize_path;
@@ -225,6 +226,24 @@ pub fn is_manifest_backed_or_directory_package_input(input: &Path) -> bool {
         return true;
     }
     input.is_file() && nearest_manifest_for_file(&input).is_some()
+}
+
+/// Locate the `faber.toml` governing `input` (explicit manifest file, directory containing
+/// `faber.toml`, or nearest ancestor manifest for a source file), if one exists on disk.
+#[must_use]
+pub fn find_package_manifest_for_input(input: &Path) -> Option<PathBuf> {
+    let input = normalize_path(input);
+    if input.file_name().and_then(|name| name.to_str()) == Some(MANIFEST_FILE) {
+        return input.is_file().then_some(input);
+    }
+    if input.is_dir() {
+        let candidate = input.join(MANIFEST_FILE);
+        return candidate.is_file().then_some(candidate);
+    }
+    if input.is_file() {
+        return nearest_manifest_for_file(&input);
+    }
+    None
 }
 
 /// Discover source roots and entry selection from a package or legacy source input.
@@ -463,6 +482,7 @@ fn validate_compiler_manifest(
     }
 
     validate_target_tables(&manifest.target, path)?;
+    validate_diagnostics_table(&manifest.diagnostics, path)?;
 
     Ok(())
 }

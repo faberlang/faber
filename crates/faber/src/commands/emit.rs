@@ -88,7 +88,7 @@ pub fn cmd_emit_faber(
     command: EmitCommand,
     format: bool,
     linter: bool,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: faber_cli::package::KernelPolicy,
     no_package: bool,
 ) {
@@ -104,7 +104,7 @@ pub fn cmd_emit_faber(
         None,
         format,
         linter,
-        warn_policy,
+        diagnostic_policy,
         kernel,
         no_package,
     );
@@ -118,7 +118,7 @@ pub fn cmd_emit_faber(
 #[cfg(feature = "hir-fhir")]
 pub fn cmd_emit_fhir(
     command: EmitCommand,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: faber_cli::package::KernelPolicy,
     no_package: bool,
 ) {
@@ -178,10 +178,26 @@ pub fn cmd_emit_fhir(
     let output_path = command
         .output
         .unwrap_or_else(|| input_path.with_extension("fhir"));
+    let effective_policy = if no_package {
+        diagnostic_policy.clone()
+    } else {
+        match faber_cli::package::resolve_diagnostic_policy(diagnostic_policy, &input_path) {
+            Ok(policy) => policy,
+            Err(diagnostic) => {
+                let diagnostic = *diagnostic;
+                faber_cli::postprocess::print_diagnostics(
+                    std::slice::from_ref(&diagnostic),
+                    command.diagnostic_mode,
+                    diagnostic_pack.as_ref(),
+                );
+                faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+            }
+        }
+    };
     let locale_base = kernel.apply(
         emit_locale_base()
             .with_target(radix::Target::HirFhir)
-            .with_warn_policy(warn_policy.clone()),
+            .with_diagnostic_policy(effective_policy),
         (!no_package).then_some(input_path.as_path()),
     );
     let config = match code_pack {
@@ -225,7 +241,7 @@ pub fn cmd_emit_fhir(
 #[cfg(not(feature = "hir-fhir"))]
 pub fn cmd_emit_fhir(
     _command: EmitCommand,
-    _warn_policy: &radix::module::driver::WarnPolicy,
+    _diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     _kernel: faber_cli::package::KernelPolicy,
     _no_package: bool,
 ) {
@@ -524,7 +540,7 @@ pub fn cmd_emit_with_locale(
     threads: Option<u32>,
     format: bool,
     linter: bool,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: faber_cli::package::KernelPolicy,
     no_package: bool,
 ) {
@@ -552,8 +568,25 @@ pub fn cmd_emit_with_locale(
             .filter(|first| !first.is_empty() && first.as_str() != "-")
             .map(Path::new)
     };
+    let effective_policy = match input_path {
+        Some(path) => {
+            match faber_cli::package::resolve_diagnostic_policy(diagnostic_policy, path) {
+                Ok(policy) => policy,
+                Err(diagnostic) => {
+                    let diagnostic = *diagnostic;
+                    faber_cli::postprocess::print_diagnostics(
+                        std::slice::from_ref(&diagnostic),
+                        command.diagnostic_mode,
+                        None,
+                    );
+                    faber_cli::exit_status::exit_for_diagnostic(&diagnostic);
+                }
+            }
+        }
+        None => diagnostic_policy.clone(),
+    };
     let locale_base = kernel.apply(
-        emit_locale_base().with_warn_policy(warn_policy.clone()),
+        emit_locale_base().with_diagnostic_policy(effective_policy),
         input_path,
     );
     let locale_input: &[String] = if no_package { &[] } else { &command.input };

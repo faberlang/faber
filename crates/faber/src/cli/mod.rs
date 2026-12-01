@@ -186,7 +186,7 @@ pub struct SourcePolicyArgs {
     pub locale: Option<String>,
 }
 
-/// Shared diagnostic presentation, message-locale, and warning-promotion policy.
+/// Shared diagnostic presentation, message-locale, and tri-state diagnostic policy.
 #[derive(clap::Args, Debug, Default, Clone)]
 pub struct DiagnosticsArgs {
     /// Use compact diagnostics instead of the default message and help
@@ -197,12 +197,24 @@ pub struct DiagnosticsArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Promote all warning diagnostics to errors
+    /// Promote all warning diagnostics to errors (does not promote info advisories)
     #[arg(long)]
     pub deny_warnings: bool,
 
-    /// Promote diagnostics matching this catalog code to errors (repeatable)
-    #[arg(long = "deny", value_name = "CODE")]
+    /// Promote all deprecation diagnostics (`deprecated` group, including info advisories) to errors
+    #[arg(long)]
+    pub deny_deprecated: bool,
+
+    /// Suppress non-error diagnostics matching this catalog code or group (repeatable)
+    #[arg(long = "allow", value_name = "CODE|GROUP")]
+    pub allow: Vec<String>,
+
+    /// Report non-error diagnostics matching this catalog code or group as warnings (repeatable)
+    #[arg(long = "warn", value_name = "CODE|GROUP")]
+    pub warn: Vec<String>,
+
+    /// Promote non-error diagnostics matching this catalog code or group to errors (repeatable)
+    #[arg(long = "deny", value_name = "CODE|GROUP")]
     pub deny: Vec<String>,
 }
 
@@ -216,11 +228,28 @@ impl DiagnosticsArgs {
         }
     }
 
-    /// Build the compiler warning-promotion policy from `--deny-warnings` and `--deny`.
-    pub fn warn_policy(&self) -> radix::module::driver::WarnPolicy {
-        radix::module::driver::WarnPolicy {
-            deny_all_warnings: self.deny_warnings,
-            deny_codes: self.deny.clone(),
+    /// Build the compiler tri-state diagnostic policy from `--allow`, `--warn`, `--deny`,
+    /// `--deny-warnings`, and `--deny-deprecated`.
+    ///
+    /// Rules are ordered by selector specificity (`all` -> narrow groups -> specific codes)
+    /// so targeted code rules override broader group flags regardless of flag placement.
+    pub fn diagnostic_policy(&self) -> radix::module::driver::DiagnosticPolicy {
+        let mut rules = Vec::with_capacity(self.allow.len() + self.warn.len() + self.deny.len());
+        for selector in &self.allow {
+            rules.push(radix::module::driver::DiagnosticRule::allow(selector));
+        }
+        for selector in &self.warn {
+            rules.push(radix::module::driver::DiagnosticRule::warn(selector));
+        }
+        for selector in &self.deny {
+            rules.push(radix::module::driver::DiagnosticRule::deny(selector));
+        }
+        rules.sort_by_key(|rule| rule.selector.specificity());
+        radix::module::driver::DiagnosticPolicy {
+            deny_warnings: self.deny_warnings,
+            deny_deprecated: self.deny_deprecated,
+            rules,
+            cap: None,
         }
     }
 }

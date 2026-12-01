@@ -39,8 +39,9 @@ pub struct ConvertCommand {
     pub diagnostic_mode: radix::services::DiagnosticMode,
     /// Explicit diagnostic message locale, independent of code reader locale.
     pub diagnostics_locale: Option<String>,
-    /// Warning-promotion policy (`--deny-warnings` / `--deny`).
-    pub warn_policy: radix::module::driver::WarnPolicy,
+    /// Tri-state diagnostic policy (`--allow`, `--warn`, `--deny`, `--deny-warnings`,
+    /// `--deny-deprecated`).
+    pub diagnostic_policy: radix::module::driver::DiagnosticPolicy,
     /// Files or directories to convert; empty uses the current directory except in stdin mode.
     /// Discovery recursively collects lowercase `.fab` paths, skips nested `target`, `.git`, and
     /// `node_modules` directories, and sorts/deduplicates path spellings, not filesystem identity.
@@ -108,7 +109,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             &source,
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
-            &command.warn_policy,
+            &command.diagnostic_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(converted) => {
@@ -175,7 +176,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             &source,
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
-            &command.warn_policy,
+            &command.diagnostic_policy,
             command.normalize_kernel_heads,
         ) {
             Ok(converted) => converted,

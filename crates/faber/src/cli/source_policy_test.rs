@@ -395,10 +395,243 @@ fn diagnostics_policy_is_shared_across_all_eleven_commands() {
             diag.diagnostic_mode(),
             radix::services::DiagnosticMode::Normal
         );
-        let policy = diag.warn_policy();
-        assert!(policy.deny_all_warnings);
-        assert_eq!(policy.deny_codes, vec!["WARN028".to_owned()]);
+        let policy = diag.diagnostic_policy();
+        assert!(policy.deny_warnings);
+        assert_eq!(
+            policy.rules,
+            vec![radix::module::driver::DiagnosticRule::deny("WARN028")]
+        );
     }
+}
+
+#[test]
+fn diagnostics_args_parse_allow_warn_deny_and_deny_deprecated() {
+    let cli = Cli::try_parse_from([
+        "faber",
+        "check",
+        "--deny-warnings",
+        "--deny-deprecated",
+        "--allow",
+        "style",
+        "--warn",
+        "deprecated",
+        "--deny",
+        "perf",
+        "--allow",
+        "W0064",
+        "app.fab",
+    ])
+    .expect("diagnostics args must parse");
+    let Command::Check(args) = cli.command.expect("check command") else {
+        panic!("expected check command");
+    };
+    assert!(args.diagnostics.deny_warnings);
+    assert!(args.diagnostics.deny_deprecated);
+    assert_eq!(args.diagnostics.allow, vec!["style", "W0064"]);
+    assert_eq!(args.diagnostics.warn, vec!["deprecated"]);
+    assert_eq!(args.diagnostics.deny, vec!["perf"]);
+
+    let policy = args.diagnostics.diagnostic_policy();
+    assert!(policy.deny_warnings);
+    assert!(policy.deny_deprecated);
+    // Specific code rule (`W0064`) is sorted after group rules (`style`, `deprecated`, `perf`).
+    assert_eq!(
+        policy.rules.last(),
+        Some(&radix::module::driver::DiagnosticRule::allow("W0064"))
+    );
+}
+
+#[test]
+fn faber_manifest_validates_diagnostics_and_resolves_cli_override() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let manifest_path = dir.path().join("faber.toml");
+    std::fs::write(
+        &manifest_path,
+        r#"
+[package]
+name = "diag-pkg"
+
+[paths]
+entry = "src/main.fab"
+
+[diagnostics]
+deprecated = "warn"
+perf = "deny"
+WARN018 = "allow"
+"#,
+    )
+    .expect("write manifest");
+
+    let manifest = faber_cli::package::read_manifest(&manifest_path).expect("read manifest");
+    radix::program::manifest::validate_diagnostics_table(&manifest.diagnostics, &manifest_path)
+        .expect("valid [diagnostics] table should pass manifest validation");
+
+    let cli_policy = radix::module::driver::DiagnosticPolicy::default().with_allow("perf");
+    let effective = faber_cli::package::resolve_diagnostic_policy(&cli_policy, dir.path())
+        .expect("valid manifest [diagnostics] resolves");
+    let perf_diag = radix::module::diagnostics::Diagnostic::warning("kernel index")
+        .with_code(radix::module::diagnostics::DiagnosticId::UnprovenKernelIndex.code());
+    let dep_diag = radix::module::diagnostics::Diagnostic::new(
+        radix::module::diagnostics::Severity::Info,
+        "deprecated",
+    )
+    .with_code(radix::module::diagnostics::DiagnosticId::ImportBindingRetired.code());
+    assert_eq!(
+        effective.resolve_severity(&perf_diag),
+        None,
+        "CLI --allow perf must override manifest perf = deny"
+    );
+    assert_eq!(
+        effective.resolve_severity(&dep_diag),
+        Some(radix::module::diagnostics::Severity::Warning),
+        "manifest deprecated = warn must promote Info deprecation to Warning"
+    );
+
+    // Unknown selector in product manifest fails closed in both resolver and doc command.
+    std::fs::create_dir_all(dir.path().join("src")).expect("create src");
+    let entry_file = dir.path().join("src/main.fab");
+    std::fs::write(&entry_file, "main {}\n").expect("write entry");
+    std::fs::write(
+        &manifest_path,
+        r#"
+[package]
+name = "diag-pkg"
+
+[paths]
+entry = "src/main.fab"
+
+[diagnostics]
+"WARN001:unused_variable" = "allow"
+"#,
+    )
+    .expect("write invalid manifest");
+    let err = faber_cli::package::resolve_diagnostic_policy(&cli_policy, dir.path())
+        .expect_err("legacy :issue slug must fail closed in resolve_diagnostic_policy");
+    assert_eq!(err.issue(), Some("package_diagnostic_selector_unknown"));
+
+    let doc_err = crate::commands::doc::document_input_with_config(
+        &entry_file,
+        &faber_cli::package::product_locale_base(),
+    )
+    .expect_err("doc must fail closed when enclosing manifest has invalid [diagnostics]");
+    assert!(
+        doc_err
+            .iter()
+            .any(|diag| diag.issue() == Some("package_diagnostic_selector_unknown")),
+        "expected package_diagnostic_selector_unknown from doc, got: {doc_err:?}"
+    );
+}
+
+#[cfg(feature = "hir-faber")]
+#[test]
+fn format_and_convert_resolve_package_manifest_diagnostics() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join("src")).expect("create src");
+    let manifest_path = dir.path().join("faber.toml");
+    std::fs::write(
+        &manifest_path,
+        r#"
+[package]
+name = "fmt-diag"
+
+[paths]
+entry = "main.fab"
+
+[diagnostics]
+WARN001 = "deny"
+"#,
+    )
+    .expect("write manifest");
+
+    let fmt_file = dir.path().join("src/main.fab");
+    let source = "main {\n    let int unused ← 1\n}\n";
+    std::fs::write(&fmt_file, source).expect("write source");
+
+    // Package manifest `[diagnostics] WARN001 = "deny"` refuses formatting even with default CLI policy.
+    let status = crate::commands::format::format_single_doc_with_pack(
+        &fmt_file,
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        None,
+        &radix::module::driver::DiagnosticPolicy::default(),
+        false,
+    )
+    .expect_err("manifest WARN001 = deny must refuse formatting");
+    assert_eq!(status, faber_cli::exit_status::DATA_ERROR);
+
+    // Explicit CLI `--allow WARN001` overrides the manifest deny rule during format.
+    let cli_allow = radix::module::driver::DiagnosticPolicy::default().with_allow("WARN001");
+    assert!(
+        crate::commands::format::format_single_doc_with_pack(
+            &fmt_file,
+            source,
+            None,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &cli_allow,
+            false,
+        )
+        .is_ok(),
+        "CLI --allow WARN001 must override manifest deny rule during format"
+    );
+
+    // Package manifest `[diagnostics] WARN001 = "deny"` also governs conversion, and CLI `--allow WARN001` overrides it.
+    assert!(
+        crate::commands::format::convert_single_doc_with_pack(
+            &fmt_file,
+            "la",
+            Some("en"),
+            source,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &radix::module::driver::DiagnosticPolicy::default(),
+            false,
+        )
+        .is_err(),
+        "manifest WARN001 = deny must refuse conversion"
+    );
+    assert!(
+        crate::commands::format::convert_single_doc_with_pack(
+            &fmt_file,
+            "la",
+            Some("en"),
+            source,
+            radix::services::DiagnosticMode::Normal,
+            None,
+            &cli_allow,
+            false,
+        )
+        .is_ok(),
+        "CLI --allow WARN001 must override manifest deny rule during convert"
+    );
+
+    // Invalid [diagnostics] entry fails closed with CONFIG status during format.
+    std::fs::write(
+        &manifest_path,
+        r#"
+[package]
+name = "fmt-diag"
+
+[paths]
+entry = "main.fab"
+
+[diagnostics]
+"no-such-group" = "deny"
+"#,
+    )
+    .expect("write invalid manifest");
+    let bad_status = crate::commands::format::format_single_doc_with_pack(
+        &fmt_file,
+        source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        None,
+        &radix::module::driver::DiagnosticPolicy::default(),
+        false,
+    )
+    .expect_err("invalid manifest [diagnostics] must fail closed during format");
+    assert_eq!(bad_status, faber_cli::exit_status::CONFIG);
 }
 
 #[test]
@@ -422,10 +655,9 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
         "doc should preserve non-fatal PARSE052:base64_line_too_long warnings under default policy"
     );
 
-    let denied_by_code = base.with_warn_policy(radix::module::driver::WarnPolicy {
-        deny_all_warnings: false,
-        deny_codes: vec!["PARSE052".to_owned()],
-    });
+    let denied_by_code = base.with_diagnostic_policy(
+        radix::module::driver::DiagnosticPolicy::default().with_deny("PARSE052"),
+    );
     let err = crate::commands::doc::document_input_with_config(&doc_file, &denied_by_code)
         .expect_err("doc must fail when --deny PARSE052 promotes section warning");
     assert!(err.iter().any(|d| d.is_error()
@@ -437,7 +669,7 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
         let fmt_file = dir.path().join("warn_fmt.fab");
         let fmt_source = "+++ unknown extra\nfoo = 1\n+++\n\npublic func main() {\n    return\n}\n";
         std::fs::write(&fmt_file, fmt_source).expect("write fmt source");
-        let allow_policy = radix::module::driver::WarnPolicy::default();
+        let allow_policy = radix::module::driver::DiagnosticPolicy::default();
         assert!(
             crate::commands::format::format_single_doc_with_pack(
                 &fmt_file,
@@ -449,12 +681,9 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
                 false,
             )
             .is_ok(),
-            "format should succeed with section warnings under default warn policy"
+            "format should succeed with section warnings under default diagnostic policy"
         );
-        let deny_policy = radix::module::driver::WarnPolicy {
-            deny_all_warnings: true,
-            deny_codes: Vec::new(),
-        };
+        let deny_policy = radix::module::driver::DiagnosticPolicy::deny_warnings();
         let status = crate::commands::format::format_single_doc_with_pack(
             &fmt_file,
             fmt_source,

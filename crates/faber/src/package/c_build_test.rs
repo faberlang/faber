@@ -264,10 +264,7 @@ fn a_denied_warning_refuses_the_c_package_build() {
     let layout = discover_build_layout(&entry).expect("layout");
     let config = Config::default()
         .with_target(Target::HirC)
-        .with_warn_policy(radix::module::driver::WarnPolicy {
-            deny_all_warnings: true,
-            deny_codes: Vec::new(),
-        });
+        .with_diagnostic_policy(radix::module::driver::DiagnosticPolicy::deny_warnings());
     let failure = build_c_program(&config, &entry, &layout, false, None, Default::default())
         .expect_err("a denied warning must refuse the C package build");
     let CBuildFailure::Compilation(diagnostics) = failure else {

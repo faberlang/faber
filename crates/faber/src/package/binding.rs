@@ -119,24 +119,24 @@ pub fn verify_library_bindings(
     package_root: &Path,
     target: &str,
 ) -> Result<BindingVerification, Vec<Diagnostic>> {
-    verify_library_bindings_with_warn_policy(
+    verify_library_bindings_with_diagnostic_policy(
         package_root,
         target,
-        &radix::module::driver::WarnPolicy::default(),
+        &radix::module::driver::DiagnosticPolicy::default(),
     )
 }
 
-/// Verify library bindings while applying the caller's warning policy to source analysis.
-pub fn verify_library_bindings_with_warn_policy(
+/// Verify library bindings while applying the caller's diagnostic policy to source analysis.
+pub fn verify_library_bindings_with_diagnostic_policy(
     package_root: &Path,
     target: &str,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
 ) -> Result<BindingVerification, Vec<Diagnostic>> {
     verify_library_bindings_with_probe_mode(
         package_root,
         target,
         BindingProbeMode::Cargo,
-        warn_policy,
+        diagnostic_policy,
     )
 }
 
@@ -224,7 +224,7 @@ pub fn verify_library_binding_shapes(
         package_root,
         target,
         BindingProbeMode::ShapeOnly,
-        &radix::module::driver::WarnPolicy::default(),
+        &radix::module::driver::DiagnosticPolicy::default(),
     )
 }
 
@@ -234,7 +234,7 @@ fn verify_library_bindings_with_probe_mode(
     package_root: &Path,
     target: &str,
     probe_mode: BindingProbeMode,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
 ) -> Result<BindingVerification, Vec<Diagnostic>> {
     let manifest_path = package_root.join(super::MANIFEST_FILE);
     let manifest = match read_manifest(&manifest_path) {
@@ -306,7 +306,7 @@ fn verify_library_bindings_with_probe_mode(
             library.provider.as_str()
         });
     let (package, declarations, analysis_diagnostics) =
-        collect_binding_contracts(provider, package_root, warn_policy)?;
+        collect_binding_contracts(provider, package_root, diagnostic_policy)?;
     let declared_types = collect_declared_types(provider, &package);
     // Finish all route and spelling checks before shim/probe work. Otherwise a probe could hide
     // independent manifest mistakes behind the first external-tool diagnostic.
@@ -377,19 +377,21 @@ fn collect_declared_types(provider: &str, package: &AnalyzedProgram) -> BTreeSet
 fn collect_binding_contracts(
     provider: &str,
     package_root: &Path,
-    warn_policy: &radix::module::driver::WarnPolicy,
+    diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
 ) -> Result<(AnalyzedProgram, Vec<BindingContract>, Vec<Diagnostic>), Vec<Diagnostic>> {
     // Absolutize before package discovery so a relative `.` never collapses to an empty path key.
     let package_root = super::absolutize_path(package_root);
+    let effective_policy = super::resolve_diagnostic_policy(diagnostic_policy, &package_root)
+        .map_err(|diag| vec![*diag])?;
     let package = radix::program::analyze::analyze_package(
         &super::product_locale_base()
             .with_bodyless_functions()
-            .with_warn_policy(warn_policy.clone()),
+            .with_diagnostic_policy(effective_policy.clone()),
         &package_root,
         &faber_analysis_seams(),
     )?;
     let mut package_diagnostics = package.diagnostics.clone();
-    radix::module::apply_warn_policy(&mut package_diagnostics, warn_policy);
+    radix::module::apply_diagnostic_policy(&mut package_diagnostics, &effective_policy);
     if package_diagnostics.iter().any(Diagnostic::is_error) {
         return Err(package_diagnostics);
     }
