@@ -106,6 +106,44 @@ fn binary_image_round_trips_through_codec() {
 }
 
 #[test]
+fn parameterized_integer_widths_round_trip_through_image_codecs() {
+    use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
+
+    let mut table = TypeTable::new();
+    let mut expected = Vec::new();
+    for (bits, signed, width) in [
+        (2, true, NumericWidth::SignedBits(2)),
+        (8, true, NumericWidth::I8),
+        (64, true, NumericWidth::I64),
+        (1, false, NumericWidth::UnsignedBits(1)),
+        (7, false, NumericWidth::UnsignedBits(7)),
+        (64, false, NumericWidth::U64),
+    ] {
+        let index = table.intern_index(IndexExpr::Literal(bits));
+        let id = table
+            .concrete_parameterized_integer(index, signed)
+            .expect("valid extent")
+            .expect("concrete extent");
+        expected.push((id, Type::SizedNumeric(Primitive::Int, width)));
+    }
+    let snapshot = table.snapshot();
+    let mut text = text_image();
+    text.types.table = snapshot.clone();
+    let encoded = encode_text_image(&text).expect("encode text image");
+    let decoded = decode_text_image(&encoded, "0.79.0").expect("decode text image");
+    let mut binary = binary_image();
+    binary.types.table = snapshot;
+    let bytes = encode_binary_image(&binary).expect("encode binary image");
+    let decoded_binary = decode_binary_image(&bytes, "0.79.0").expect("decode binary image");
+    for snapshot in [decoded.types.table, decoded_binary.types.table] {
+        let restored = TypeTable::from_snapshot(snapshot).expect("restore type table");
+        for (id, ty) in &expected {
+            assert_eq!(restored.get(*id), ty);
+        }
+    }
+}
+
+#[test]
 fn decode_rejects_unsupported_version() {
     // A pre-break version-5 image fails closed under the clean-break
     // ratchet (the image schema now carries the DeviceArtifact packet).
@@ -119,6 +157,29 @@ fn decode_rejects_unsupported_version() {
                 actual,
                 expected: PACKAGE_MIR_ARTIFACT_VERSION
             }) if actual == version
+        ));
+    }
+}
+
+#[test]
+fn image_codecs_reject_adjacent_schema_versions() {
+    for version in [
+        PACKAGE_MIR_ARTIFACT_VERSION - 1,
+        PACKAGE_MIR_ARTIFACT_VERSION + 1,
+    ] {
+        let mut text = text_image();
+        text.version = version;
+        let encoded = encode_text_image(&text).expect("encode text image");
+        assert!(matches!(
+            decode_text_image(&encoded, "0.79.0"),
+            Err(FmirImageError::VersionMismatch { actual, expected: PACKAGE_MIR_ARTIFACT_VERSION }) if actual == version
+        ));
+        let mut binary = binary_image();
+        binary.version = version;
+        let bytes = encode_binary_image(&binary).expect("encode binary image");
+        assert!(matches!(
+            decode_binary_image(&bytes, "0.79.0"),
+            Err(FmirImageError::VersionMismatch { actual, expected: PACKAGE_MIR_ARTIFACT_VERSION }) if actual == version
         ));
     }
 }
