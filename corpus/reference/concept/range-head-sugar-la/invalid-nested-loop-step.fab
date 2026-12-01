@@ -1,0 +1,42 @@
++++ toml
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Nested implied walks defer inner bounds and step validation until the outer walk enters."
+syntax = "itera ante <finis>, usque <finis> per <gradus> sit <i>, <j> { ... }"
+related = ["itera", "ante", "usque"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+functio finis() → numerus {
+    nota "finis"
+    redde -1
+}
+
+functio gradus() → numerus {
+    nota "gradus"
+    redde 0
+}
+
+incipit {
+    itera ante 0, usque finis() per gradus() sit i, j {
+        nota "non"
+    }
+
+    nota "vacuum"
+
+    itera usque 0, usque finis() per gradus() sit i, j {
+        nota "non"
+    }
+}
+
++++ text stdout
+vacuum
+finis
+gradus
