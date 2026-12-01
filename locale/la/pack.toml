@@ -7146,6 +7146,10 @@ help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
 message = "conversio ligaminis reductionis in scopo C nondum sustinetur"
 help = "conversio ligaminis reductionis in hoc scopo nondum emittitur"
 
+[diagnostics.SEM011.issues.tensor_slice_view_lowering_unsupported_not_yet]
+message = "visus sectionis tensoris nondum deducuntur"
+help = "utere sectione tensoris duorum argumentorum donec visus magnitudine definiti sustinentur"
+
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "visus sectionis octetorum in hoc scopo nondum sustinentur"
 help = "utere scopo cum visibus sectionis octetorum: Rust vel CLIF"

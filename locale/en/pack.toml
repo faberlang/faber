@@ -7708,6 +7708,10 @@ help = "this target does not emit reduction binder conversions yet"
 message = "reduction binder conversion preludes are not supported by the C target yet"
 help = "this target does not emit reduction binder conversions yet"
 
+[diagnostics.SEM011.issues.tensor_slice_view_lowering_unsupported_not_yet]
+message = "tensor slice views are not lowered yet"
+help = "use the two-argument tensor slice until sized tensor views are supported"
+
 [diagnostics.SEM011.issues.slice_view_target_unsupported]
 message = "byte slice views are not implemented for this target"
 help = "use a target with byte slice view support: Rust or CLIF"

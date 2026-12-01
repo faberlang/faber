@@ -94,6 +94,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::Float, "ceiling", 0),
         (IntrinsicReceiver::Float, "truncate", 0),
         (IntrinsicReceiver::Tensor, "accipe", 1),
+        (IntrinsicReceiver::Tensor, "sectio", 1),
         (IntrinsicReceiver::Tensor, "sectio", 2),
         (IntrinsicReceiver::Tensor, "sectio", 3),
         (IntrinsicReceiver::Tensor, "ponde", 2),
@@ -143,7 +144,11 @@ fn empty_generic_rows_reject_angle_brackets_and_declared_rows_are_explicit() {
             "formata" | "rope" | "rope_half" | "softmax" | "limes"
         ) || matches!(
             (entry.receiver, entry.faber_name, entry.arg_count),
-            (IntrinsicReceiver::List, "sectio", 1)
+            (
+                IntrinsicReceiver::List | IntrinsicReceiver::Tensor,
+                "sectio",
+                1
+            )
         ) {
             continue;
         }
@@ -315,13 +320,17 @@ fn radix_cubica_rows_resolve() {
 #[test]
 fn tensor_slice_view_classification_is_not_a_copy_or_atomic_operation() {
     let slice = lookup_method(IntrinsicReceiver::Tensor, "sectio", 2).expect("tensor slice");
-    let view = MethodIntrinsic {
-        mir_kind: IntrinsicMirKind::TensorSliceView,
-        ..*slice
-    };
-    assert_eq!(mir_collection_op(&view), None);
-    assert_eq!(mir_atomic_op(&view), None);
-    assert!(!mir_is_higher_order_lista(&view));
+    let view = lookup_method_generic(IntrinsicReceiver::Tensor, "sectio", 1, 1)
+        .expect("tensor slice view");
+    assert_eq!(view.mir_kind, IntrinsicMirKind::TensorSliceView);
+    assert!(!view.failable);
+    assert_eq!(view.generic[0].sort, GenericParamSort::Size);
+    assert_eq!(view.missing_generic_issue, Some("slice_view_size_required"));
+    assert_eq!(view.params, &[IntrinsicParamKind::IntIndex]);
+    assert_eq!(view.return_kind, IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(mir_collection_op(view), None);
+    assert_eq!(mir_atomic_op(view), None);
+    assert!(!mir_is_higher_order_lista(view));
     assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::TensorSlice));
 }
 

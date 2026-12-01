@@ -169,3 +169,40 @@ fn byte_slice_view_is_admitted_on_clif_and_refused_on_wasm_and_interpreter() {
         result.diagnostics
     );
 }
+
+#[test]
+fn tensor_slice_view_refuses_lowering_on_host_and_rust() {
+    let source = "fn window(tf32[4, 2] raw) → void {\n    let tf32[2, 2] result ← raw.slice<size 2>(1)\n}\nmain {}\n";
+    for target in [radix_target::Target::MirClif, radix_target::Target::HirRust] {
+        let issues = analyzed_on(target, source);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i == "SEM011:tensor_slice_view_lowering_unsupported_not_yet"),
+            "{target:?}: {issues:?}"
+        );
+    }
+}
+
+#[test]
+fn tensor_slice_view_refuses_runtime_and_missing_sizes_before_lowering() {
+    for (source, expected) in [
+        (
+            "fn window(tf32[4, 2] raw) → void {\n    let size n ← 2\n    print raw.slice<size n>(1)\n}\nmain {}\n",
+            "SEM011:slice_view_size_not_static",
+        ),
+        (
+            "fn window(tf32[4, 2] raw) → void {\n    print raw.slice(1)\n}\nmain {}\n",
+            "SEM011:slice_view_size_required",
+        ),
+    ] {
+        let issues = analyzed_on(radix_target::Target::MirClif, source);
+        assert!(issues.iter().any(|i| i == expected), "{issues:?}");
+        assert!(
+            !issues
+                .iter()
+                .any(|i| i == "SEM011:tensor_slice_view_lowering_unsupported_not_yet"),
+            "{issues:?}"
+        );
+    }
+}

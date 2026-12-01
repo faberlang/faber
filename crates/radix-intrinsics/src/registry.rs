@@ -1878,6 +1878,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorMaterialize
     ),
+    // The sized leading-axis window has its own non-failable, trapping contract.
+    MethodIntrinsic {
+        generic: &[CatalogGenericParam::magnitudo("N")],
+        missing_generic_issue: Some("slice_view_size_required"),
+        ..intrinsic_row!(
+            Tensor,
+            "sectio",
+            1,
+            &[IntrinsicParamKind::IntIndex],
+            SameAsReceiver,
+            IntrinsicMirKind::TensorSliceView
+        )
+    },
     MethodIntrinsic {
         failable: true,
         ..intrinsic!(

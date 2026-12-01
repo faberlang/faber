@@ -805,9 +805,33 @@ pub(super) fn check_intrinsic_method_call(
     {
         return Some(checker.error_type);
     }
-    // Edge-policy resolution consumes a pending shifted view, while shift creates
-    // one. Dispatch both before the ordinary-method gate that refuses such views;
-    // their own checks decide whether the source provenance is usable.
+    if matches!(entry.mir_kind, IntrinsicMirKind::TensorSliceView) {
+        checker.typecheck_call_arg_exprs(args);
+        if let Some(size_arg) = explicit_type_args.first().copied() {
+            if let Some(size) = checker.explicit_size_witness_index(size_arg) {
+                if !matches!(
+                    checker.types.get_index(size),
+                    IndexExpr::Literal(_) | IndexExpr::Param(_)
+                ) {
+                    checker.invalid_operand_types(ISSUE_SLICE_VIEW_SIZE_NOT_STATIC, span);
+                    return Some(checker.error_type);
+                }
+            } else {
+                checker.invalid_operand_types_with_args(
+                    super::generic::ISSUE_GENERIC_TYPE_ARG_SORT,
+                    span,
+                    &[
+                        ("param", "N".to_owned()),
+                        ("expected", "a size argument".to_owned()),
+                    ],
+                );
+                return Some(checker.error_type);
+            }
+        }
+        // Never admit a view until every backend has a lowering or refusal.
+        checker.invalid_operand_types("tensor_slice_view_lowering_unsupported_not_yet", span);
+        return Some(checker.error_type);
+    }
     if matches!(entry.mir_kind, IntrinsicMirKind::ByteSliceView) {
         return Some(check_byte_slice_view(
             checker,
@@ -817,6 +841,9 @@ pub(super) fn check_intrinsic_method_call(
             span,
         ));
     }
+    // Edge-policy resolution consumes a pending shifted view, while shift creates
+    // one. Dispatch both before the ordinary-method gate that refuses such views;
+    // their own checks decide whether the source provenance is usable.
     if matches!(entry.mir_kind, IntrinsicMirKind::TensorEdgePolicy) {
         return Some(check_tensor_limes(
             checker,
