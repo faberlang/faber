@@ -441,8 +441,12 @@ Before writing any loop, check whether a dedicated construct states the intent:
   (`corpus/reference/keyword/apud/lockstep-at-index.fab`). A comma clause, `per` and `thread`
   are refused by name. Tensor/matrix heads desugar on compiling routes; remaining heads are
   refused with `SEM008:reducta_lockstep_unsupported`, except on Haskell when all sources
-  are ranges, with a binding and body and no coordinates, grouping or `thread`; COBOL also
-  admits plain integer ranges with one immutable binder per source and a single-term body,
+  are ranges, with a binding and body and no coordinates, grouping or `thread`; C admits
+  heads with a written range in any source position, at most one shared walk coordinate,
+  no grouping, `thread` or custom identity, and `sum`, `product`, `count`, `all`, `any`,
+  `max`, `min` or `first`. Its emitter rejects Magnus (`inf`) range carriers and requires integer
+  elements for list or tensor companions; qualification alone does not guarantee emission.
+  COBOL also admits plain integer ranges with one immutable binder per source and a single-term body,
   without coordinates, grouping, `thread` or filters, for its supported operators and
   result cells (see `references/grammar.md`).
   Check-only tensor exemplar: `corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab`;
