@@ -245,3 +245,36 @@ fn io_form_deprecated_warning_with_local_console_binding() {
         .collect();
     assert_eq!(replacements, ["console.out", "console.read_line()"]);
 }
+
+#[test]
+fn io_form_deprecated_output_span_survives_argument_lowering() {
+    use radix_hir::{HirExpressionKind, HirStatementKind};
+
+    let source = "incipit { nota 1 + 2, 3\n scribe 5\n mone 4\n vide 6 }";
+    let unit = crate::test_support::analyze_ok_la(source);
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    assert_eq!(entry.statements.len(), 4);
+    for (statement, (expected, arguments)) in entry.statements.iter().zip([
+        ("nota 1 + 2, 3", vec!["1 + 2", "3"]),
+        ("scribe 5", vec!["5"]),
+        ("mone 4", vec!["4"]),
+        ("vide 6", vec!["6"]),
+    ]) {
+        let HirStatementKind::Expr(expr) = &statement.kind else {
+            panic!("expected output expression");
+        };
+        let HirExpressionKind::Output(_, args) = &expr.kind else {
+            panic!("expected output");
+        };
+        assert_eq!(expr.span, statement.span);
+        assert_eq!(
+            &source[expr.span.start as usize..expr.span.end as usize],
+            expected
+        );
+        let actual: Vec<_> = args
+            .iter()
+            .map(|arg| &source[arg.span.start as usize..arg.span.end as usize])
+            .collect();
+        assert_eq!(actual, arguments);
+    }
+}
