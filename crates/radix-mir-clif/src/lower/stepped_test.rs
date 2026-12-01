@@ -1032,7 +1032,12 @@ fn throwing_generator(types: &TypeTable, throw_value: i64) -> MirFunction {
     failable
 }
 
-fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bool) {
+fn run_failable_looping_producer(
+    throw_value: i64,
+    propagate: bool,
+    unit_arg: bool,
+    is_async: bool,
+) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1041,6 +1046,7 @@ fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bo
     let vacuum = MirType::semantic(types.primitive(Primitive::Void));
 
     let mut failable = throwing_generator(&types, throw_value);
+    failable.is_async = is_async;
 
     // Consumer: walk the failable generator, settle via TryCall into error_block which prints error.
     let args = if unit_arg {
@@ -1141,6 +1147,17 @@ fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bo
     let program = MirProgram {
         functions: vec![entry, failable],
     };
+    if is_async {
+        let gaps: Vec<String> = crate::capability::classify_with_types(&program, &types)
+            .gaps()
+            .iter()
+            .map(|gap| gap.shape().to_owned())
+            .collect();
+        assert!(
+            gaps.is_empty(),
+            "an async failable producer admits: {gaps:?}"
+        );
+    }
     let (printed, counts) = run(&program, &types);
     assert_eq!(printed, [100, 0, 101, 1, 777, throw_value]);
     assert_eq!(counts.starts, 1);
@@ -1151,12 +1168,17 @@ fn run_failable_looping_producer(throw_value: i64, propagate: bool, unit_arg: bo
 
 #[test]
 fn failable_looping_producer_yields_in_order_and_settles_thrown_error() {
-    run_failable_looping_producer(42, false, false);
+    run_failable_looping_producer(42, false, false, false);
+}
+
+#[test]
+fn async_failable_looping_producer_interleaves_and_settles_thrown_error() {
+    run_failable_looping_producer(42, false, false, true);
 }
 
 #[test]
 fn failable_looping_producer_throwing_zero_settles_as_error_not_completion() {
-    run_failable_looping_producer(0, false, false);
+    run_failable_looping_producer(0, false, false, false);
 }
 
 #[test]
@@ -1201,7 +1223,7 @@ fn failable_stepped_producer_completes_without_error() {
 
 #[test]
 fn failable_stepped_consumer_propagates_zero_error() {
-    run_failable_looping_producer(0, true, false);
+    run_failable_looping_producer(0, true, false, false);
 }
 
 /// A failable consumer that propagates the inner producer's error is itself a producer for a
@@ -1289,7 +1311,7 @@ fn failable_stepped_consumer_propagation_returns_status_one_and_payload() {
 
 #[test]
 fn failable_stepped_producer_erases_unit_argument_before_error_word() {
-    run_failable_looping_producer(42, false, true);
+    run_failable_looping_producer(42, false, true, false);
 }
 
 #[test]
