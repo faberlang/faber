@@ -51,3 +51,38 @@ fn concrete_param_int_hir_lowering_and_refusals() {
         );
     }
 }
+
+#[test]
+fn symbolic_param_int_hir_lowering() {
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let name = interner.intern("W");
+    let mut lowerer =
+        Lowerer::new_with_contracts(&mut resolver, &mut types, &mut interner, None, None, None);
+    lowerer.push_type_params([(
+        radix_hir::DefId(0),
+        name,
+        radix_syntax::GenericParamKind::Size,
+    )]);
+    let width = ShapeExpr::Add(
+        Box::new(ShapeExpr::Var(radix_syntax::Ident {
+            name,
+            span: Span::new(0, 1),
+        })),
+        1,
+    );
+    for signed in [true, false] {
+        let ty = lowerer.lower_param_int_type(signed, &width);
+        let index = match lowerer.types.get(ty) {
+            Type::SymbolicSigned { width } if signed => *width,
+            Type::SymbolicUnsigned { width } if !signed => *width,
+            other => panic!("unexpected type: {other:?}"),
+        };
+        assert!(matches!(
+            lowerer.types.get_index(index),
+            radix_types::IndexExpr::Affine { offset: 1, .. }
+        ));
+    }
+    assert!(lowerer.take_errors().is_empty());
+}

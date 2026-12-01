@@ -276,8 +276,8 @@ impl Lowerer<'_> {
         ty_id
     }
 
-    /// Lower concrete integer extents; resolution still refuses this syntax until
-    /// symbolic integer types and their downstream consumers are implemented.
+    /// Lower validated concrete or symbolic integer extents. Resolution still
+    /// refuses this syntax until the remaining downstream consumers are ready.
     fn lower_param_int_type(&mut self, signed: bool, width: &ShapeExpr) -> TypeId {
         let width = match self.lower_figura_expr(width) {
             Ok(id) => id,
@@ -288,7 +288,8 @@ impl Lowerer<'_> {
         };
         match crate::passes::resolve::validate_param_int_indices(width, signed, self.types) {
             Ok(Some(ty)) => ty,
-            Ok(None) => self.types.intern(Type::Error),
+            Ok(None) if signed => self.types.symbolic_signed(width),
+            Ok(None) => self.types.symbolic_unsigned(width),
             Err(issue) => {
                 self.error(issue);
                 self.types.intern(Type::Error)

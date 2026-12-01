@@ -33,12 +33,12 @@ pub(super) const FAMILY_INF: &str = "inf";
 /// explicit integer width (`i32`, `i64`, etc.).
 pub(super) const FAMILY_INT: &str = "int";
 
-/// Family label of the bare host-only `signed` (`signatus`) type: kernels
-/// require an explicit integer width (`signed[W]`, `i32`, `i64`, etc.).
+/// Family label of bare and symbolic-width host-only `signed` (`signatus`).
+/// Kernels require a concrete integer width (`signed[32]`, `i32`, etc.).
 pub(super) const FAMILY_SIGNED: &str = "signed";
 
-/// Family label of the bare host-only `unsigned` (`insignatus`) type: kernels
-/// require an explicit integer width (`unsigned[W]`, `u32`, `u64`, etc.).
+/// Family label of bare and symbolic-width host-only `unsigned` (`insignatus`).
+/// Kernels require a concrete integer width (`unsigned[32]`, `u32`, etc.).
 pub(super) const FAMILY_UNSIGNED: &str = "unsigned";
 
 /// Family label of a `saturating<float>` cell: admitted by the language, but
@@ -155,6 +155,8 @@ impl Walk<'_> {
             // it is host-only, named by its marker. Every other width stays
             // legal here; requirement inference owns the width questions.
             Type::SizedNumeric(_, width) if width.is_unbounded() => Some(FAMILY_INF),
+            Type::SymbolicSigned { .. } => Some(FAMILY_SIGNED),
+            Type::SymbolicUnsigned { .. } => Some(FAMILY_UNSIGNED),
             Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
                 members.iter().find_map(|member| self.family(*member))
             }
@@ -170,8 +172,6 @@ impl Walk<'_> {
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
-            | Type::SymbolicSigned { .. }
-            | Type::SymbolicUnsigned { .. }
             | Type::Complex(_)
             | Type::Bits(_)
             | Type::ModularWord(_)
@@ -234,3 +234,7 @@ fn primitive_family(primitive: Primitive) -> Option<&'static str> {
         | Primitive::Never => None,
     }
 }
+
+#[cfg(test)]
+#[path = "kernel_legality_types_test.rs"]
+mod tests;
