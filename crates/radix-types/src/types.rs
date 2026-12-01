@@ -65,7 +65,7 @@
 use crate::DefId;
 use crate::index::{IndexExpr, IndexId};
 use crate::instant_precision::{InstansPrecision, is_instans_assignable};
-use crate::numeric_width::{BitsWidth, NumericWidth, is_numeric_assignable};
+use crate::numeric_width::{BitsWidth, NumericWidth, WidthLowerIssue, is_numeric_assignable};
 use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Symbol as LexSymbol;
 use serde::{Deserialize, Serialize};
@@ -1584,6 +1584,17 @@ impl TypeTable {
     /// Allocate a sized `numerus<W>` / `fractus<W>` primitive.
     pub fn sized_numeric(&mut self, prim: Primitive, width: NumericWidth) -> TypeId {
         self.intern(Type::SizedNumeric(prim, width))
+    }
+
+    /// Intern a concrete parameterized integer, or return `None` for a static
+    /// symbolic extent. Invalid or non-static extents are rejected.
+    pub fn concrete_parameterized_integer(
+        &mut self,
+        width: IndexId,
+        signed: bool,
+    ) -> Result<Option<TypeId>, WidthLowerIssue> {
+        let width = NumericWidth::parameterized_integer_index(width, signed, self)?;
+        Ok(width.map(|width| self.sized_numeric(Primitive::Int, width)))
     }
 
     /// Allocate a ranged integer cell (`policy<W, lo…hi>`, inclusive ends).

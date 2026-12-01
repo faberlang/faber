@@ -25,6 +25,55 @@ use crate::{
 };
 
 #[test]
+fn concrete_parameterized_integer_interns_and_checks_extents() {
+    use crate::WidthLowerIssue;
+
+    let mut types = TypeTable::new();
+    for (bits, signed, width) in [
+        (2, true, NumericWidth::SignedBits(2)),
+        (64, true, NumericWidth::I64),
+        (1, false, NumericWidth::UnsignedBits(1)),
+        (64, false, NumericWidth::U64),
+    ] {
+        let index = types.intern_index(IndexExpr::Literal(bits));
+        let expected = types.sized_numeric(Primitive::Int, width);
+        assert_eq!(
+            types.concrete_parameterized_integer(index, signed),
+            Ok(Some(expected))
+        );
+    }
+    let one = types.intern_index(IndexExpr::Literal(1));
+    assert_eq!(
+        types.concrete_parameterized_integer(one, true),
+        Err(WidthLowerIssue::ParamIntInvalidWidth)
+    );
+    let sixty_five = types.intern_index(IndexExpr::Literal(65));
+    assert_eq!(
+        types.concrete_parameterized_integer(sixty_five, false),
+        Err(WidthLowerIssue::ParamIntInvalidWidth)
+    );
+    let base = types.intern_index(IndexExpr::Literal(8));
+    let expression = types.intern_index(IndexExpr::Affine { base, offset: 56 });
+    let expected = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    assert_eq!(
+        types.concrete_parameterized_integer(expression, true),
+        Ok(Some(expected))
+    );
+    let parameter = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(10)));
+    assert_eq!(
+        types.concrete_parameterized_integer(parameter, true),
+        Ok(None)
+    );
+    let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter {
+        parameter: 0,
+    }));
+    assert_eq!(
+        types.concrete_parameterized_integer(runtime, false),
+        Err(WidthLowerIssue::ParamIntExtentNotStatic)
+    );
+}
+
+#[test]
 fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
     let mut types = TypeTable::new();
     let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));
