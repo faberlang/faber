@@ -1844,3 +1844,7 @@ fn lockstep_range_length(start: i128, end: i128, stride: i128, inclusive: bool, 
     };
     u64::try_from(count).ok()
 }
+
+#[cfg(test)]
+#[path = "collection_loop_test.rs"]
+mod lockstep_range_length_tests;
