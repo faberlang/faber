@@ -1,0 +1,26 @@
++++ toml
+term = "binder-conversio-boundary"
+kind = "keyword"
+grammar = ["itera_stmt", "itera_binding", "conversio_tail"]
+category = "loop"
+canonical = false
+summary = "Binder conversions run only for visited elements and respect integer range boundaries."
+syntax = "for range 254 … 256 let n ↦ u8 ⊥ 7 { ... }"
+related = ["itera", "conversio"]
+locale = "en"
+
++++ faber
+main {
+    for exclusive 0 let n ↦ u8 {
+        print n
+    }
+
+    for range 254 … 256 let n ↦ u8 ⊥ 7 {
+        print n
+    }
+}
+
++++ text stdout
+254
+255
+7
