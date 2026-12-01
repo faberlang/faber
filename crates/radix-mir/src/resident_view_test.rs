@@ -122,3 +122,51 @@ fn resident_view_rejects_temp_redefinition_and_direct_plus_forward() {
     call.args = vec![MirOperand::Temp(MirTempId(0))];
     assert!(resident_views(&escaped).is_empty());
 }
+
+#[test]
+fn static_resident_view_requires_equal_concrete_counts() {
+    use crate::resident_view::static_resident_views;
+    use radix_types::{IndexExpr, NumericWidth, Type};
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let mut tensor = |dims: &[u64]| {
+        let dims = dims
+            .iter()
+            .map(|&n| types.intern_index(IndexExpr::Literal(n)))
+            .collect();
+        let shape = types.intern_index(IndexExpr::Tuple(dims));
+        MirType::semantic(types.intern(Type::Tensor(element, shape)))
+    };
+    let source = tensor(&[4]);
+    let equal = tensor(&[1, 4]);
+    let unequal = tensor(&[2, 4]);
+    let overflow = tensor(&[i64::MAX as u64, 3]);
+    let dynamic_shape = types.intern_index(IndexExpr::Infer(radix_types::IndexVar(0)));
+    let dynamic = MirType::semantic(types.intern(Type::Tensor(element, dynamic_shape)));
+    let mut function = fixture();
+    function.params[0].ty = source;
+    let set_result = |function: &mut MirFunction, ty| {
+        let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+        else {
+            unreachable!()
+        };
+        call.return_ty = ty;
+    };
+    let validation = crate::MirValidationContext::new(&types);
+    set_result(&mut function, equal);
+    assert_eq!(static_resident_views(&function, &validation).len(), 1);
+    set_result(&mut function, unequal);
+    assert!(static_resident_views(&function, &validation).is_empty());
+    set_result(&mut function, overflow);
+    assert!(static_resident_views(&function, &validation).is_empty());
+    set_result(&mut function, dynamic);
+    assert!(static_resident_views(&function, &validation).is_empty());
+    set_result(&mut function, equal);
+    let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    call.args
+        .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+    assert!(static_resident_views(&function, &validation).is_empty());
+}

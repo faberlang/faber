@@ -101,6 +101,66 @@ pub fn resident_views(function: &MirFunction) -> Vec<ResidentView> {
         .collect()
 }
 
+/// Structural views whose source and result have the same element type and a
+/// provably equal, representable static element count. This is still not an
+/// admission proof: dominance, aliasing, layout and consumer support remain
+/// the caller's responsibility.
+#[must_use]
+pub fn static_resident_views(
+    function: &MirFunction,
+    validation: &crate::MirValidationContext<'_>,
+) -> Vec<ResidentView> {
+    resident_views(function)
+        .into_iter()
+        .filter(|view| {
+            let Some(source) = function
+                .params
+                .iter()
+                .find(|param| param.local == view.source)
+            else {
+                return false;
+            };
+            let Some(result) = function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|statement| {
+                    if !view.is_view_statement(statement) {
+                        return None;
+                    }
+                    match &statement.kind {
+                        MirStatementKind::RuntimeCall { call, .. } => Some(call.return_ty),
+                        _ => None,
+                    }
+                })
+            else {
+                return false;
+            };
+            let radix_types::Type::Tensor(source_element, source_shape) =
+                validation.types.get(source.ty.semantic_id())
+            else {
+                return false;
+            };
+            let radix_types::Type::Tensor(result_element, result_shape) =
+                validation.types.get(result.semantic_id())
+            else {
+                return false;
+            };
+            if source_element != result_element {
+                return false;
+            }
+            let count = |shape| {
+                crate::figura::i64s_from_literal_index(shape, validation.types.as_table())?
+                    .into_iter()
+                    .try_fold(1u64, |count, dim| {
+                        count.checked_mul(u64::try_from(dim).ok()?)
+                    })
+            };
+            matches!((count(*source_shape), count(*result_shape)), (Some(a), Some(b)) if a == b)
+        })
+        .collect()
+}
+
 /// The structural part of the test for one reshape call: a parameter source nothing writes,
 /// an unprojected temp result, and at most one forward into a local nothing else writes.
 fn resident_candidate(function: &MirFunction, statement: &MirStatement) -> Option<ResidentView> {
