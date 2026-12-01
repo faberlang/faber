@@ -1,0 +1,9 @@
++++ toml
+locale = "es"
+
++++ faber
+# Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
+inicio {
+  sea entero cantidad ← ７
+  imprimir cantidad
+}

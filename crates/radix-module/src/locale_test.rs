@@ -1051,9 +1051,11 @@ fn type_issue_templates_render_their_exact_rows_in_all_installed_packs() {
                 .render_diagnostic_text(&diagnostic)
                 .expect("type issue template should render")
                 .expect("type issue row should exist");
-            let expected_message = match (*locale, issue) {
-                ("en", "ratio_type_label_separator") => "expected ':' after the record element label",
-                _ => row.message.as_str(),
+            let expected_message = match issue {
+                "ratio_type_label_separator" => row
+                    .message
+                    .replace("{ratio}", &pack.types["ratio"].canonical),
+                _ => row.message.clone(),
             };
             assert_eq!(rendered.message, expected_message, "{locale}.{issue}");
             checked += 1;
@@ -1116,25 +1118,25 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
                 .render_diagnostic_text(&diagnostic)
                 .expect("declaration issue template should render")
                 .expect("declaration issue row should exist");
-            let expected_message = match (*locale, issue) {
-                ("en", "probandum_body_start") => "expected an opening brace for the describe body",
-                ("en", "probandum_body_end") => "expected a closing brace after the describe body",
-                ("en", "nucleum_annotation_fields_start") => {
-                    "expected an opening brace for the kernel annotation fields"
-                }
-                ("en", "nucleum_annotation_field_value_separator") => {
-                    "expected '=' after the kernel annotation field name"
-                }
-                ("en", "nucleum_annotation_fields_end") => {
-                    "expected a closing brace after the kernel annotation fields"
-                }
-                ("en", "elige_body_start") => "expected an opening brace for the switch body",
-                ("en", "elige_body_end") => "expected a closing brace after the switch cases",
-                ("en", "discerne_body_start") => "expected an opening brace for the match body",
-                ("en", "discerne_body_end") => "expected a closing brace after the match arms",
-                ("en", "custodi_body_start") => "expected an opening brace for the guard body",
-                ("en", "custodi_body_end") => "expected a closing brace after the guard clauses",
-                _ => row.message.as_str(),
+            let expected_message = match issue {
+                "probandum_body_start" | "probandum_body_end" => row
+                    .message
+                    .replace("{probandum}", &pack.keywords["probandum"].canonical),
+                "nucleum_annotation_fields_start"
+                | "nucleum_annotation_field_value_separator"
+                | "nucleum_annotation_fields_end" => row
+                    .message
+                    .replace("{nucleum}", &pack.keywords["nucleum"].canonical),
+                "elige_body_start" | "elige_body_end" => row
+                    .message
+                    .replace("{elige}", &pack.keywords["elige"].canonical),
+                "discerne_body_start" | "discerne_body_end" => row
+                    .message
+                    .replace("{discerne}", &pack.keywords["discerne"].canonical),
+                "custodi_body_start" | "custodi_body_end" => row
+                    .message
+                    .replace("{custodi}", &pack.keywords["custodi"].canonical),
+                _ => row.message.clone(),
             };
             assert_eq!(rendered.message, expected_message, "{locale}.{issue}");
             checked += 1;
@@ -3731,6 +3733,7 @@ fn translated_packs() -> Vec<&'static str> {
 /// duplicate route into the same budget.
 const IDENTICAL_TO_EN_PACK_BUDGETS: &[(&str, usize)] = &[
     ("ar", 1),
+    ("es", 1),
     ("hi", 1),
     ("th-TH", 1),
     ("vi", 1),

@@ -564,3 +564,46 @@ fn package_render_emits_reader002_typo_keyword_suggestion() {
 
     assert_plain_render_contract(&render_plain(suggestion, &pack), "warning[LOCALE002]");
 }
+
+#[test]
+fn es_reader_locale_sample_exemplar_and_faults_check_and_render() {
+    let sample_dir = locale_examples_root().join("es");
+    let (config, pack) =
+        config_with_locale(Target::HirRust, &sample_dir, Some("es"), None).expect("es config");
+    let pack = pack.expect("es reader pack");
+    let sample_diags = check_with_faber_seams(&config, &sample_dir);
+    assert!(
+        !sample_diags.iter().any(radix::module::Diagnostic::is_error),
+        "expected es sample package to check without errors, got: {sample_diags:?}"
+    );
+
+    let exemplar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../locale/es/exemplars/salve-munde.es.fab");
+    let (ex_config, _) = config_with_locale(Target::HirRust, &exemplar, Some("es"), None)
+        .expect("es exemplar config");
+    let ex_diags = check_with_faber_seams(&ex_config, &exemplar);
+    assert!(
+        !ex_diags.iter().any(radix::module::Diagnostic::is_error),
+        "expected es exemplar to check without errors, got: {ex_diags:?}"
+    );
+
+    let undef = locale_fault_path("es", "faults/undefined-variable.fab");
+    let (undef_config, _) =
+        config_with_locale(Target::HirRust, &undef, Some("es"), None).expect("es fault config");
+    let undef_diags = check_with_faber_seams(&undef_config, &undef);
+    let sem008 = undef_diags
+        .iter()
+        .find(|d| d.code == Some("SEM008"))
+        .expect("expected SEM008 on es undefined-variable fault");
+    assert_plain_render_contract(&render_plain(sem008, &pack), "error[SEM008");
+
+    let mismatch = locale_fault_path("es", "faults/type-mismatch.fab");
+    let (mismatch_config, _) = config_with_locale(Target::HirRust, &mismatch, Some("es"), None)
+        .expect("es mismatch config");
+    let mismatch_diags = check_with_faber_seams(&mismatch_config, &mismatch);
+    let sem010 = mismatch_diags
+        .iter()
+        .find(|d| d.code == Some("SEM010"))
+        .expect("expected SEM010 on es type-mismatch fault");
+    assert_plain_render_contract(&render_plain(sem010, &pack), "error[SEM010");
+}

@@ -1,0 +1,9 @@
++++ toml
+locale = "es"
+
++++ faber
+# Fault: text literal bound to a number-typed binding (SEM010).
+inicio {
+  sea entero tipo_erróneo ← "hola"
+  imprimir tipo_erróneo
+}

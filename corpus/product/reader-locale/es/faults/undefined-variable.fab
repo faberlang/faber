@@ -1,0 +1,8 @@
++++ toml
+locale = "es"
+
++++ faber
+# Fault: use of an undeclared name (SEM008 undefined_name).
+inicio {
+  imprimir faltante
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "es"
+
++++ faber
+
+inicio {
+  imprimir "¡Hola, mundo!"
+}
