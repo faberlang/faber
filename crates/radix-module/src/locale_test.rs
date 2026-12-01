@@ -3812,6 +3812,7 @@ const IDENTICAL_TO_EN_PACK_BUDGETS: &[(&str, usize)] = &[
     ("ar", 1),
     ("de", 1),
     ("es", 1),
+    ("fr", 1),
     ("hi", 1),
     ("pt-BR", 1),
     ("th-TH", 1),

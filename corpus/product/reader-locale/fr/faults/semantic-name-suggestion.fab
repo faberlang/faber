@@ -1,0 +1,9 @@
++++ toml
+locale = "fr"
+
++++ faber
+# Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
+principal {
+  soit chaîne donnée ← "Au revoir !"
+  afficher donnee
+}

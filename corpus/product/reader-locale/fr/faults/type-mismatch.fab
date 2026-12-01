@@ -1,0 +1,9 @@
++++ toml
+locale = "fr"
+
++++ faber
+# Fault: text literal bound to a number-typed binding (SEM010).
+principal {
+  soit entier mauvais_type ← "valeur_texte"
+  afficher mauvais_type
+}

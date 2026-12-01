@@ -1,0 +1,2340 @@
+[pack]
+id = "fr"
+schema_version = 1
+
+[keywords]
+ab = "plage"
+ad = "appeler"
+adfirma = "affirmer"
+annotatio = "annotation"
+ante = "exclusif"
+apud = "à"
+argmaxima = "argmax"
+argminima = "argmin"
+argumenta = "arguments"
+ascendens = "croissant"
+aut = "ou"
+axis = "axe"
+be = "be"
+bin = "bin"
+bits = "bits"
+brevis = "court"
+cape = "attraper"
+capta = "piéger"
+casu = "cas"
+causal = "causal"
+cede = "produire"
+ceil = "plafond"
+ceteri = "reste"
+ceterum = "défaut"
+clausura = "lambda"
+cli = "cli"
+code = "code"
+columna = "colonne"
+commune = "partagé"
+conversio = "conversion"
+conversion = "convertir"
+copy = "copier"
+cum = "avec"
+cursor = "curseur"
+custodi = "garde"
+de = "réf"
+descendens = "décroissant"
+descriptio = "description"
+discerne = "selon"
+discretio = "union"
+dum = "pendant"
+ego = "soi"
+elige = "choisir"
+ergo = "alors"
+errata = "erreurs"
+erratur = "échec"
+est = "est"
+et = "et"
+ex = "de"
+exitus = "sortie"
+fac = "faire"
+factum = "produit"
+falsum = "faux"
+fer = "retenue"
+fiet = "asynchrone"
+filum = "fil"
+finge = "variante"
+fiunt = "générateur"
+fixum = "constante"
+floor = "plancher"
+fragilis = "fragile"
+fragment = "fragment"
+full = "complet"
+functio = "fonction"
+futura = "futur"
+futurum = "prévu"
+generis = "statique"
+genus = "classe"
+gregatim = "lot"
+half = "moitié"
+half_even = "bancaire"
+hex = "hex"
+iace = "lever"
+iacit = "lève"
+idonea = "éligible"
+immutata = "immuable"
+imperia = "commandes"
+imperium = "commande"
+implendum = "interface"
+implet = "implémente"
+importa = "importer"
+in = "mutable"
+incipit = "principal"
+insere = "incorporer"
+insignatus = "non_signé"
+inter = "entre"
+interleaved = "entrelacé"
+interna = "interne"
+intra = "dans"
+intutus = "risqué"
+itera = "pour"
+iuncta = "tuple"
+lane = "voie"
+laxus = "relâché"
+le = "le"
+lege = "lire"
+liber = "libre"
+lineam = "ligne"
+longum = "long"
+machina = "périphérique"
+magnitudo = "taille"
+maxima = "max"
+metior = "mesurer"
+minima = "min"
+modulus = "modulaire"
+mone = "avertir"
+mori = "paniquer"
+nomen = "nom"
+non = "non"
+nondum = "instable"
+nonnumerus = "nan"
+nota = "afficher"
+nucleum = "noyau"
+nulla = "nul"
+numeratio = "compte"
+oct = "oct"
+omitte = "ignorer"
+omnia = "tous"
+operandus = "opérande"
+optio = "option"
+optiones = "options"
+ordinata = "trier"
+ordo = "énumération"
+own = "acquérir"
+pagina = "page"
+per = "pas"
+perge = "continuer"
+postpara = "nettoyer"
+postparabit = "nettoyer_async"
+praefixum = "précalcul"
+praepara = "préparer"
+praeparabit = "préparer_async"
+prima = "premier"
+privata = "privé"
+pro = "par"
+proba = "test"
+probandum = "décrire"
+protecta = "protégé"
+publica = "public"
+purus = "pur"
+quilibet = "existe"
+radix = "radix"
+redde = "retourner"
+reducta = "réduire"
+regio = "module"
+reice = "rejeter"
+repete = "répéter"
+requirit = "exiger"
+responsum = "répondre"
+rumpe = "rompre"
+scan = "balayage"
+scan_exclusive = "exclusif"
+scan_inclusive = "inclusif"
+scan_order = "ordre"
+scan_total = "total"
+schema = "schéma"
+scribe = "écrire"
+scriptum = "formater"
+secus = "sinon"
+si = "si"
+signatus = "signé"
+sin = "sinon_si"
+singula = "chaque"
+siste = "arrêter"
+sit = "soit"
+solum = "seul"
+solum_in = "uniquement"
+sparge = "étaler"
+sponte = "optionnel"
+summa = "somme"
+tacebit = "attendre"
+tacet = "passer"
+tag = "étiquette"
+temporis = "délai"
+trunc = "troncature"
+typus = "type"
+ubique = "global"
+usque = "inclusif"
+ut = "comme"
+vacua = "vide"
+varia = "mutable"
+vel = "coalescer"
+verbum = "mot"
+versio = "version"
+verte = "renommer"
+verum = "vrai"
+via = "via"
+vide = "déboguer"
+visibilitas = "visibilité"
+
+[types]
+ArithmeticaFault = "FauteArithmétique"
+ConversioFault = "FauteConversion"
+IndexFault = "FauteIndice"
+MapFault = "FauteTable"
+RangeFault = "FautePlage"
+ascii = "ascii"
+atomic = "atomique"
+bivalens = "booléen"
+census = "recensement"
+clampa = "borné"
+complexus = "complexe"
+copia = "ensemble"
+cursor = "itérateur"
+erratum = "erreur"
+exactus = "strict"
+filtrum = "filtre"
+finitus = "fini"
+fractus = "flottant"
+ignotum = "inconnu"
+insignatus = "non_signé"
+instans = "instant"
+intervallum = "intervalle"
+involuta = "cyclique"
+json = "json"
+lista = "liste"
+littera = "caractère"
+matrix = "matrice"
+meus = "envoi"
+modulus = "modulo"
+nihil = "rien"
+numerus = "entier"
+numquam = "jamais"
+objectum = "objet"
+paginae = "pages"
+promissum = "promesse"
+queue = "file"
+quidlibet = "quelconque"
+ratio = "enregistrement"
+reflexa = "reflété"
+regex = "regex"
+saturatus = "saturant"
+scrinium = "trame"
+series = "série"
+sermo = "canal"
+signatus = "signé"
+sparsa = "creux"
+stack = "pile"
+tabula = "table"
+tabulae = "registre"
+tensor = "tenseur"
+textus = "chaîne"
+trapped = "piégé"
+tuus = "réception"
+vacuum = "néant"
+valor = "valeur"
+vector = "vecteur"
+verba = "mots"
+
+[llm]
+system_prompt_snippet = "Écrivez du code Faber avec les mots-clés français (fonction, soit, constante, mutable, si, sinon, selon, retourner, etc.) et les glyphes structurels invariants (←, →, ∴). Déclarations type-d'abord : fonction saluer(chaîne message) → chaîne { retourner message } Quand une chaîne contient un guillemet (\" ou '), écrivez-la avec «...» : les guillemets français ne nécessitent aucun échappement."
+exemplars = ["./exemplars/salve-munde.fr.fab"]
+
+[intrinsics]
+abs = "abs"
+accipe = "obtenir"
+acos = "acos"
+acosh = "acosh"
+adde = "ajouter"
+addita = "ajouté"
+addita_bias = "avec_biais"
+alterna = "basculer"
+alternata = "basculé"
+appende = "annexer"
+applica = "appliquer"
+approximata = "approché"
+apud = "à"
+argmaxima = "argmax"
+argminima = "argmin"
+ascii = "estascii"
+asin = "asin"
+asinh = "asinh"
+atan = "atan"
+atan2 = "atan2"
+atanh = "atanh"
+cbrt = "cbrt"
+ceiling = "ceiling"
+clamp = "clamp"
+claves = "clés"
+coetus = "groupe"
+collecta = "collecter"
+compare_exchange = "comparer_échanger"
+complementa = "complémenter"
+complementata = "complémenté"
+coniuncta = "conjoint"
+coniunge = "conjoindre"
+conj = "conj"
+consentit = "correspond"
+continet = "contient"
+control = "contrôle"
+cos = "cos"
+cosh = "cosh"
+count_nonzero = "count_nonzero"
+crea = "créer"
+cross = "cross"
+cross_entropy = "cross_entropy"
+cumulata = "cumulé"
+cursor = "itérateur"
+decapita = "défiler"
+dele = "supprimer"
+densata = "densifier"
+detrahe = "dépiler"
+dextra = "décaler_droite"
+dextrata = "décalé_droite"
+differentia = "différence"
+digit = "chiffre"
+disiuncta = "disjoint"
+disiunge = "disjoindre"
+disloco = "décaler"
+divida = "diviser"
+divide = "découper"
+divisa = "divisé"
+dot = "dot"
+eq = "eq"
+exchange = "échanger"
+exhauri = "vider"
+exp = "exp"
+exp2 = "exp2"
+expande = "étendu"
+expm1 = "expm1"
+extende = "étendre"
+filtrata = "filtrer"
+fini = "terminer"
+finis = "finit"
+flatten = "flatten"
+floor = "floor"
+formata = "vue"
+gather = "gather"
+gelu = "gelu"
+habet = "possède"
+hypot = "hypot"
+immerge = "verser"
+initium = "commence"
+inter = "croiser"
+intersectio = "intersection"
+inventa = "trouver"
+inventum = "texte"
+inversa = "inversé"
+inverte = "inverser"
+layer_norm = "layer_norm"
+ldexp = "ldexp"
+letter = "lettre"
+limes = "bord"
+ln = "ln"
+load = "charger"
+log10 = "log10"
+log1p = "log1p"
+log2 = "log2"
+longitudo = "longueur"
+lower = "minuscule"
+maior = "supérieur"
+maiuscula = "majuscules"
+mappata = "mapper"
+materialize = "materialize"
+matmul = "matmul"
+maxima = "max"
+maxime = "minorer"
+maximus = "maximum"
+mean = "mean"
+minima = "min"
+minime = "majorer"
+minimus = "minimum"
+minor = "inférieur"
+minuscula = "minuscules"
+modula = "moduler"
+modulata = "modulo"
+multiplica = "multiplier"
+multiplicata = "multiplié"
+munita = "échapper"
+muta = "remplacer"
+nega = "opposer"
+negativa = "opposé"
+neq = "neq"
+nominatus = "nommé"
+norm = "norm"
+normalize = "normalize"
+omissa = "omettre"
+omnia = "tous"
+ordina = "trier"
+ordinata = "trié"
+ponde = "affecter"
+pone = "placer"
+power = "power"
+praeimple = "préremplir"
+prima = "prendre"
+primus = "premier"
+principium = "début"
+quilibet = "existe"
+rank = "rank"
+recide = "rogner"
+reducta = "réduire"
+relu = "relu"
+reperta = "trouver"
+reple = "remplir"
+reshape = "reshape"
+rms_norm = "rms_norm"
+rope = "rope"
+round = "round"
+rsqrt = "invracine"
+scatter = "disperser"
+sectio = "tranche"
+shape = "shape"
+sigmoid = "sigmoid"
+sign = "sign"
+silu = "silu"
+sin = "sin"
+sinh = "sinh"
+sinistra = "décaler_gauche"
+sinistrata = "décalé_gauche"
+softmax = "softmax"
+space = "espace"
+sqrt = "sqrt"
+store = "stocker"
+subseteq = "subseteq"
+subtracta = "soustrait"
+subtrahe = "soustraire"
+summa = "somme"
+supseteq = "supseteq"
+swizzle = "swizzle"
+symmetrica = "symétrique"
+tan = "tan"
+tanh = "tanh"
+terminus = "fin"
+transpose = "transpose"
+truncate = "truncate"
+ultima = "prendre_fin"
+ultimus = "dernier"
+unio = "réunion"
+union = "réunion"
+upper = "majuscule"
+vacua = "vide"
+valores = "valeurs"
+
+[diagnostics.LOCALE002]
+message = "la locale de lecture '{pack}' a rencontré une orthographe proche d'un mot-clé : '{spelling}'"
+help = "utilisez '{suggestion}' si vous vouliez ce mot-clé ; '{spelling}' reste un identifiant valide tel quel"
+
+[diagnostics.LOCALE002.issues.source_reads_as_other_locale]
+message = "le fichier source ne déclare aucune locale et ses mots-clés se lisent comme '{detected}'"
+help = "déclarez la locale via l'en-tête `+++ locale = \"{detected}\" +++` ou passez `--locale {detected}` ; cette note ne sélectionne pas la locale"
+
+[diagnostics.LOCALE003]
+message = "locale de lecture inconnue ou invalide '{locale_id}' dans l'en-tête"
+help = "vérifiez que l'identifiant de locale correspond à un nom de répertoire valide sous le chemin des packs de la bibliothèque standard"
+
+[diagnostics.LOCALE003.issues.invalid_id]
+message = "la locale d'en-tête '{locale_id}' n'est pas un identifiant de locale valide ; les identifiants doivent être de simples noms de répertoire"
+help = "Utilisez un simple nom de répertoire, et non un chemin, pour un pack de locale sous la racine configurée."
+
+[diagnostics.LOCALE003.issues.no_root]
+message = "l'en-tête déclare la locale '{locale_id}' mais aucune racine de packs de langue n'est configurée"
+help = "Configurez la racine des packs de lecture, puis choisissez un répertoire de locale qu'elle contient."
+
+[diagnostics.LOCALE003.issues.outside_root]
+message = "la locale d'en-tête '{locale_id}' se résout en dehors de la racine des packs de langue"
+help = "Vérifiez le répertoire de locale et ses liens symboliques ; son pack doit se résoudre à l'intérieur de la racine configurée."
+
+[diagnostics.LOCALE003.issues.load_failed]
+message = "locale de lecture inconnue '{locale_id}' dans l'en-tête : {detail}"
+help = "Vérifiez que le répertoire de locale contient un fichier `pack.toml` lisible et valide."
+
+[diagnostics.LOCALE003.issues.not_a_string]
+message = "la clé d'en-tête 'locale' doit être une chaîne de caractères"
+help = "Écrivez `locale` comme une chaîne entre guillemets, par exemple `locale = \"fr\"`."
+
+[diagnostics.LOCALE003.issues.unresolved]
+message = "la locale de lecture n'a pas pu être résolue pour cette source"
+help = "vérifiez que l'identifiant de locale correspond à un nom de répertoire valide sous le chemin des packs de la bibliothèque standard"
+
+[diagnostics.LOCALE004]
+message = "l'identifiant '{identifier}' mélange plusieurs écritures : {scripts}"
+help = "vérifiez la présence de caractères homoglyphes d'un autre alphabet ; le nom est accepté tel quel"
+
+[diagnostics.LEX001]
+message = "littéral de chaîne non terminé"
+help = "fermez le littéral de chaîne avant la fin de la ligne ou du fichier"
+
+[diagnostics.LEX001.issues.unterminated_regex_literal]
+message = "littéral d'expression régulière non terminé"
+help = "Fermez le motif brut par `/` avant la fin de la ligne ; échappez une barre oblique interne par `\\/`."
+
+[diagnostics.LEX001.issues.empty_regex_literal]
+message = "littéral d'expression régulière vide ; écrivez un motif entre les barres obliques"
+help = "écrivez un motif entre les barres obliques"
+
+[diagnostics.LEX002]
+message = "littéral numérique invalide"
+help = "vérifiez les séparateurs numériques et les préfixes de base"
+
+[diagnostics.LEX002.issues.float_overflow]
+message = "le littéral flottant est trop grand ; il déborde vers l'infini"
+help = "Choisissez une valeur finie dans la plage des flottants ; réduisez la magnitude ou diminuez l'exposant positif."
+
+[diagnostics.LEX002.issues.float_underflow]
+message = "le littéral flottant est trop petit ; il est arrondi à zéro par soupassement"
+help = "Augmentez la valeur non nulle ou rendez son exposant moins négatif pour rester dans la plage des flottants."
+
+[diagnostics.LEX003]
+message = "séquence d'échappement invalide"
+help = "utilisez une séquence d'échappement prise en charge ou échappez la barre oblique inverse"
+
+[diagnostics.LEX003.issues.unknown_escape]
+message = "échappement inconnu `\\{escape}` ; un littéral n'échappe que son propre délimiteur, la barre oblique inverse, n, t, r et u{{...}"
+help = "supprimez la barre oblique inverse, ou écrivez `\\\\` pour obtenir une barre oblique inverse"
+
+[diagnostics.LEX004]
+message = "caractère inattendu"
+help = "supprimez le caractère ou échappez-le s'il doit être littéral"
+
+[diagnostics.LEX004.issues.unexpected_character]
+message = "caractère inattendu : {char}"
+help = "S'il s'agit de texte, placez-le dans un littéral de chaîne ; sinon supprimez-le ou utilisez la graphie Faber attendue."
+
+[diagnostics.LEX004.issues.homoglyph_did_you_mean]
+message = "caractère inattendu : '{char}' ; vouliez-vous écrire '{suggestion}' ?"
+help = "remplacez '{char}' par la graphie canonique '{suggestion}'"
+
+[diagnostics.LEX006]
+message = "syntaxe de commentaire invalide"
+help = "préfixez les commentaires par # au lieu de // ou /* */"
+
+[diagnostics.LEX007]
+message = "les commentaires # ne peuvent terminer une ligne qu'après une instruction complète ou une accolade ouvrante"
+help = "Placez # après une instruction complète ou une accolade ouvrante ; jamais au milieu d'une expression inachevée."
+
+[diagnostics.CODEGEN001]
+message = "échec de la réémission du code source"
+help = "corrigez l'erreur de réémission avant le formatage ou la conversion"
+
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "cycle dans l'initialisation des constantes C : {cycle}"
+help = "rompez le cycle afin que chaque constante soit initialisée après celles qu'elle lit"
+
+[diagnostics.PARSE000]
+message = "erreur lexicale pendant l'analyse syntaxique"
+help = "corrigez d'abord l'erreur lexicale ; l'analyse syntaxique reprend sur des jetons propres"
+
+[diagnostics.PARSE001]
+message = "jeton attendu"
+help = "vérifiez que le jeton attendu est bien présent à cet endroit"
+
+[diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
+message = "un trou `...` dans une liste de champs `{ratio}` doit être le seul élément"
+help = "Utilisez `{ratio}<*>` pour inférer toute la liste de champs ; ne combinez pas `*` avec des champs nommés."
+
+[diagnostics.PARSE001.issues.ratio_type_arg_label_required]
+message = "un argument de type `{ratio}` doit être étiqueté"
+help = "Écrivez chaque argument de type `{ratio}` sous la forme `champ: type`, par exemple `nom: entier`."
+
+[diagnostics.PARSE001.issues.annotation_field_name]
+message = "un champ d'annotation doit être un identifiant"
+help = "écrivez un simple nom de champ à l'intérieur des accolades de l'annotation"
+
+[diagnostics.PARSE001.issues.label_bind_distinction]
+message = "la syntaxe d'étiquette utilise `{label_operator}`, et non l'opérateur de liaison `{binding_operator}`"
+help = "écrivez `{label}{label_operator} valeur` pour un argument étiqueté, ou passez-le par position"
+
+[diagnostics.PARSE001.issues.labeled_actual_non_template_call]
+message = "cet appel n'accepte pas d'arguments étiquetés ; les étiquettes sont réservées aux appels de modèles"
+help = "supprimez l'étiquette `{label}` et passez la valeur par position, ou appelez un littéral de modèle"
+
+[diagnostics.PARSE001.issues.labeled_actual_spread_unsupported]
+message = "un argument d'étalement ne peut pas porter d'étiquette"
+help = "supprimez l'étiquette de l'argument d'étalement"
+
+[diagnostics.PARSE001.issues.copy_into_value_expected]
+message = "une valeur est requise après l'opérateur de copie `{operator}`"
+help = "Écrivez l'expression source après `{operator}`."
+
+[diagnostics.PARSE001.issues.duplicate_tuple_element_label]
+message = "l'étiquette d'élément de tuple `{label}` est utilisée plusieurs fois"
+help = "donnez une étiquette distincte à chaque élément, ou supprimez les étiquettes"
+
+[diagnostics.PARSE001.issues.implements_slot_requires_name]
+message = "un emplacement d'implémentation doit nommer un contrat ; `_` n'est pas une déclaration de conformité"
+help = "écrivez le nom du contrat dans la clause d'implémentation"
+
+[diagnostics.PARSE001.issues.import_field_name]
+message = "un champ d'importation doit être un identifiant"
+help = "utilisez un nom de champ pris en charge : {ex}, {visibilitas}, {nomen}, {ut} ou {omnia}"
+
+[diagnostics.PARSE001.issues.item_list_missing_separator]
+message = "les éléments d'une liste doivent être séparés ; un séparateur manque avant cet élément"
+help = "ajoutez une virgule entre les éléments (ou `{cum}` entre les motifs)"
+
+[diagnostics.PARSE001.issues.item_list_trailing_comma]
+message = "une liste ne peut pas se terminer par une virgule avant son délimiteur fermant"
+help = "supprimez la virgule avant le délimiteur fermant"
+
+[diagnostics.PARSE001.issues.type_arguments_end]
+message = "'>' attendu après les arguments de type"
+help = "Ajoutez le `>` fermant après les arguments de type"
+
+[diagnostics.PARSE001.issues.function_type_start]
+message = "'(' attendu avant les paramètres du type de fonction"
+help = "Commencez le type de fonction par `(` avant les types de ses paramètres"
+
+[diagnostics.PARSE001.issues.function_type_parameters_end]
+message = "')' attendu après les paramètres du type de fonction"
+help = "Fermez la liste des paramètres par `)` avant la flèche de retour `→`"
+
+[diagnostics.PARSE001.issues.function_type_return_arrow]
+message = "'→' attendu avant le type de retour de la fonction"
+help = "Écrivez `→` entre la liste des paramètres et le type de retour"
+
+[diagnostics.PARSE001.issues.numeric_wrapper_start]
+message = "'<' attendu après le nom d'enveloppe numérique"
+help = "Utilisez un type à largeur explicite comme `i32` ou `f32` ; les types numériques n'acceptent plus `<...>`"
+
+[diagnostics.PARSE001.issues.tuple_type_label_separator]
+message = "':' attendu après l'étiquette d'élément de tuple"
+help = "Séparez l'étiquette d'un type tuple de son type par `:`, comme dans `tuple<nom: chaîne>`."
+
+[diagnostics.PARSE001.issues.ratio_type_label_separator]
+message = "':' attendu après l'étiquette d'élément {ratio}"
+help = "Séparez l'étiquette d'un champ d'enregistrement de son type par `:`, comme dans `enregistrement<nom: chaîne>`."
+
+[diagnostics.PARSE001.issues.shape_dimensions_end]
+message = "']' attendu après les dimensions de forme"
+help = "Fermez les dimensions de forme par `]`, comme dans `tf32[2, 3]`."
+
+[diagnostics.PARSE001.issues.shape_parenthesis_end]
+message = "')' attendu après la forme entre parenthèses"
+help = "Fermez l'expression de taille entre parenthèses par `)`, comme dans `{magnitudo} (n + 1)`."
+
+[diagnostics.PARSE001.issues.awaited_binding_assignment]
+message = "'←' attendu après la liaison attendue"
+help = "écrivez une déclaration `soit` ou `mutable` avec `↢` pour une liaison attendue"
+
+[diagnostics.PARSE001.issues.array_binding_pattern_start]
+message = "'[' attendu pour ouvrir le motif de liaison de tableau"
+help = "Ouvrez une liaison de tableau par `[`, comme dans `{sit} [premier, second] ← valeurs`."
+
+[diagnostics.PARSE001.issues.array_binding_pattern_end]
+message = "']' attendu pour fermer le motif de liaison de tableau"
+help = "Fermez la liaison de tableau par `]`, comme dans `{sit} [premier, second] ← valeurs`."
+
+[diagnostics.PARSE001.issues.object_binding_pattern_start]
+message = "accolade ouvrante attendue pour le motif de liaison d'objet"
+help = "Ouvrez une liaison d'objet par `{{`, comme dans `{sit} {{ nom } ← valeur`."
+
+[diagnostics.PARSE001.issues.object_binding_pattern_end]
+message = "accolade fermante attendue pour le motif de liaison d'objet"
+help = "Fermez la liaison d'objet par `}`, comme dans `{sit} {{ nom } ← valeur`."
+
+[diagnostics.PARSE001.issues.function_declaration_parameters_start]
+message = "'(' attendu avant les paramètres de la déclaration de fonction"
+help = "Écrivez les paramètres de la fonction entre parenthèses après son nom : `{functio} saluer(chaîne nom)`."
+
+[diagnostics.PARSE001.issues.function_declaration_parameters_end]
+message = "')' attendu après les paramètres de la déclaration de fonction"
+help = "Fermez la liste des paramètres après le dernier paramètre, comme dans `{functio} saluer(chaîne nom)`."
+
+[diagnostics.PARSE001.issues.class_body_end]
+message = "accolade fermante attendue après le corps de la classe"
+help = "Fermez la classe après ses membres, comme dans `{genus} Nom {{ {sit} entier valeur }`."
+
+[diagnostics.PARSE001.issues.interface_body_start]
+message = "accolade ouvrante attendue pour le corps de l'interface"
+help = "Ouvrez le corps de l'interface par `{{`, comme dans `{implendum} Nom {{ {functio} méthode() }`."
+
+[diagnostics.PARSE001.issues.interface_method_parameters_start]
+message = "'(' attendu avant les paramètres de la méthode d'interface"
+help = "Écrivez les paramètres de la méthode d'interface entre parenthèses : `{functio} méthode(chaîne nom)`."
+
+[diagnostics.PARSE001.issues.interface_method_parameters_end]
+message = "')' attendu après les paramètres de la méthode d'interface"
+help = "Fermez la liste des paramètres de la méthode après le dernier paramètre : `{functio} méthode(chaîne nom)`."
+
+[diagnostics.PARSE001.issues.interface_body_end]
+message = "accolade fermante attendue après le corps de l'interface"
+help = "Fermez l'interface après ses signatures de méthodes, comme dans `{implendum} Nom {{ {functio} méthode() }`."
+
+[diagnostics.PARSE001.issues.type_alias_value_separator]
+message = "'=' attendu avant la valeur de l'alias de type"
+help = "Écrivez un alias de type avec `=`, comme dans `{typus} Nom = chaîne`."
+
+[diagnostics.PARSE001.issues.schema_body_start]
+message = "accolade ouvrante attendue pour le corps du schéma"
+help = "Ouvrez le corps du schéma par `{{`, comme dans `{schema} Nom {{ {columna} entier id }`."
+
+[diagnostics.PARSE001.issues.schema_body_end]
+message = "accolade fermante attendue après le corps du schéma"
+help = "Fermez le schéma après ses colonnes, comme dans `{schema} Nom {{ {columna} entier id }`."
+
+[diagnostics.PARSE001.issues.enum_body_start]
+message = "accolade ouvrante attendue pour le corps de l'énumération"
+help = "Ouvrez le corps de l'énumération par `{{`, comme dans `{ordo} Nom {{ Premier, Second }`."
+
+[diagnostics.PARSE001.issues.enum_body_end]
+message = "accolade fermante attendue après le corps de l'énumération"
+help = "Fermez l'énumération après ses membres, comme dans `{ordo} Nom {{ Premier, Second }`."
+
+[diagnostics.PARSE001.issues.union_body_start]
+message = "accolade ouvrante attendue pour le corps de l'union"
+help = "Ouvrez le corps de l'union par `{{`, comme dans `{discretio} Nom {{ Premier, Second }`."
+
+[diagnostics.PARSE001.issues.union_variant_fields_end]
+message = "accolade fermante attendue après les champs de la variante d'union"
+help = "Fermez la charge utile d'une variante après ses champs, comme dans `Cercle {{ entier rayon }`."
+
+[diagnostics.PARSE001.issues.union_body_end]
+message = "accolade fermante attendue après le corps de l'union"
+help = "Fermez l'union après ses variantes, comme dans `{discretio} Nom {{ Premier, Second }`."
+
+[diagnostics.PARSE001.issues.import_record_start]
+message = "accolade ouvrante attendue pour l'enregistrement d'importation"
+help = "Ouvrez un enregistrement d'importation par `{{`, comme dans `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.PARSE001.issues.import_field_value_separator]
+message = "'=' attendu après le nom du champ d'importation"
+help = "Séparez un champ d'importation de sa valeur par `=`, comme dans `{ex} = \"norma:console\"`."
+
+[diagnostics.PARSE001.issues.import_record_end]
+message = "accolade fermante attendue après les champs de l'enregistrement d'importation"
+help = "Fermez l'enregistrement d'importation après ses champs, comme dans `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.PARSE001.issues.probandum_body_start]
+message = "accolade ouvrante attendue pour le corps de {probandum}"
+help = "Ouvrez le corps d'une suite de tests par `{{`, comme dans `{probandum} \"suite\" {{`."
+
+[diagnostics.PARSE001.issues.probandum_body_end]
+message = "accolade fermante attendue après le corps de {probandum}"
+help = "Fermez la suite de tests par `}` après ses tests et ses crochets de préparation."
+
+[diagnostics.PARSE001.issues.annotation_fields_start]
+message = "accolade ouvrante attendue pour les champs d'annotation"
+help = "Utilisez une annotation entre accolades pour les champs, telle que `@{cli} {{ nom = \"lanceur\" }`."
+
+[diagnostics.PARSE001.issues.annotation_field_value_separator]
+message = "'=' attendu après le nom du champ d'annotation"
+help = "Séparez un champ d'annotation de sa valeur par `=`, comme dans `@{cli} {{ nom = \"lanceur\" }`."
+
+[diagnostics.PARSE001.issues.annotation_fields_end]
+message = "accolade fermante attendue après les champs d'annotation"
+help = "Fermez une annotation entre accolades après ses champs, comme dans `@{cli} {{ nom = \"lanceur\" }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_fields_start]
+message = "accolade ouvrante attendue pour les champs de l'annotation {nucleum}"
+help = "Utilisez des options de noyau entre accolades, telles que `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_field_value_separator]
+message = "'=' attendu après le nom du champ de l'annotation {nucleum}"
+help = "Séparez l'option de noyau de sa valeur par `=`, comme dans `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.nucleum_annotation_fields_end]
+message = "accolade fermante attendue après les champs de l'annotation {nucleum}"
+help = "Fermez les options de noyau entre accolades après leurs champs, comme dans `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.PARSE001.issues.block_start]
+message = "accolade ouvrante attendue pour le bloc"
+help = "Ouvrez le bloc après son en-tête, comme dans `{si} prêt {{ {tacet} }`."
+
+[diagnostics.PARSE001.issues.block_end]
+message = "accolade fermante attendue pour terminer le bloc"
+help = "Fermez le bloc par `}` après ses instructions."
+
+[diagnostics.PARSE001.issues.generic_parameters_end]
+message = "'>' attendu après les paramètres génériques"
+help = "Fermez la liste des paramètres génériques par `>`, comme dans `{functio} identité<T>(T valeur)`."
+
+[diagnostics.PARSE001.issues.contract_type_arguments_end]
+message = "'>' attendu après les arguments de type du contrat"
+help = "Fermez les arguments de type d'un contrat par `>`, comme dans `Contrat<Type>`."
+
+[diagnostics.PARSE001.issues.elige_body_start]
+message = "accolade ouvrante attendue pour le corps de {elige}"
+help = "Écrivez `{elige} valeur {{ ... }` avec des branches `{casu}` à l'intérieur."
+
+[diagnostics.PARSE001.issues.elige_body_end]
+message = "accolade fermante attendue après les cas de {elige}"
+help = "Fermez le corps de `{elige}` après ses branches `{casu}` et son éventuelle branche `{ceterum}`."
+
+[diagnostics.PARSE001.issues.discerne_body_start]
+message = "accolade ouvrante attendue pour le corps de {discerne}"
+help = "Écrivez `{discerne} valeur {{ ... }` avec des branches de motif `{casu}` à l'intérieur."
+
+[diagnostics.PARSE001.issues.discerne_body_end]
+message = "accolade fermante attendue après les branches de {discerne}"
+help = "Fermez le corps de `{discerne}` après ses branches `{casu}` et son éventuelle branche `{ceterum}`."
+
+[diagnostics.PARSE001.issues.custodi_body_start]
+message = "accolade ouvrante attendue pour le corps de {custodi}"
+help = "Ouvrez le corps avec `{custodi} {{` et ajoutez une ou plusieurs clauses `{si}`."
+
+[diagnostics.PARSE001.issues.custodi_body_end]
+message = "accolade fermante attendue après les clauses de {custodi}"
+help = "Fermez le corps de `{custodi}` après ses clauses `{si}`."
+
+[diagnostics.PARSE001.issues.expected_identifier]
+message = "identifiant attendu"
+help = "placez un nom d'identifiant ici"
+
+[diagnostics.PARSE001.issues.expected_string_literal]
+message = "littéral de chaîne attendu"
+help = "placez un littéral de chaîne entre guillemets ici"
+
+[diagnostics.PARSE001.issues.expected_mutability_keyword]
+message = "'{fixum}' ou '{varia}' attendu"
+help = "Utilisez `{fixum}` pour une constante de compilation ou `{varia}` pour une liaison mutable."
+
+[diagnostics.PARSE001.issues.await_binding_requires_name]
+message = "liaison nommée attendue avant '↢'"
+help = "liez '↢' à un seul nom ; la déstructuration utilise '←'"
+
+[diagnostics.PARSE001.issues.expected_method_declaration]
+message = "déclaration de méthode attendue"
+help = "écrivez la méthode comme une déclaration '{functio}'"
+
+[diagnostics.PARSE001.issues.expected_praepara_hook]
+message = "crochet '{praepara}' attendu"
+help = "écrivez '{praepara}', '{praeparabit}', '{postpara}' ou '{postparabit}'"
+
+[diagnostics.PARSE001.issues.expected_lane_value]
+message = "littéral de chaîne ou identifiant attendu"
+help = "écrivez la valeur de voie comme une chaîne entre guillemets ou un nom nu"
+
+[diagnostics.PARSE001.issues.expected_scribe_keyword]
+message = "mot-clé '{scribe}' attendu"
+help = "écrivez '{scribe}', '{vide}', '{mone}' ou '{nota}'"
+
+[diagnostics.PARSE001.issues.expected_incipit_keyword]
+message = "`principal` attendu"
+help = "commencez le point d'entrée par `principal` ; écrivez `principal asynchrone` pour une entrée asynchrone"
+
+[diagnostics.PARSE001.issues.enum_member_value_number]
+message = "nombre attendu après '='"
+help = "écrivez un entier après '=' ou supprimez le '='"
+
+[diagnostics.PARSE001.issues.enum_member_value]
+message = "valeur de membre d'énumération attendue"
+help = "écrivez un entier ou une chaîne après '='"
+
+[diagnostics.PARSE002]
+message = "jeton inattendu"
+help = "supprimez ou déplacez le jeton inattendu"
+
+[diagnostics.PARSE002.issues.enum_value_out_of_range]
+message = "la valeur du membre d'énumération sort de l'intervalle entier signé 64 bits"
+help = "choisissez une valeur comprise entre −2^63 et 2^63−1"
+
+[diagnostics.PARSE002.issues.exitus_value_out_of_range]
+message = "le code {exitus} sort de l'intervalle entier signé 64 bits"
+help = "choisissez une valeur comprise entre −2^63 et 2^63−1"
+
+[diagnostics.PARSE002.issues.json_integer_overflow]
+message = "un entier dans un littéral JSON sort de l'intervalle entier signé 64 bits"
+help = "pour conserver un grand entier exact, analysez plutôt le texte JSON avec `json.parse`"
+
+[diagnostics.PARSE002.issues.test_modifier_integer_out_of_range]
+message = "l'entier du modificateur `{modifier}` sort de l'intervalle entier signé 64 bits"
+help = "utilisez un entier positif ou nul inférieur ou égal à 2^63−1"
+
+[diagnostics.PARSE002.issues.declaration_block_comma]
+message = "les virgules ne séparent pas les membres d'un bloc de déclaration"
+help = "supprimez la virgule ; les membres d'une déclaration sont séparés par des sauts de ligne"
+
+[diagnostics.PARSE002.issues.construction_spread_removed]
+message = "'{sparge}' n'est pas valide dans un littéral de construction"
+help = "nommez chaque champ ; la copie avec modifications s'écrit '{genus} {{ champ = valeur } {ex} source'"
+
+[diagnostics.PARSE010]
+message = "déclaration invalide"
+help = "vérifiez les mots-clés de déclaration et les parties requises"
+
+[diagnostics.PARSE010.issues.schema_inheritance]
+message = "un schéma ne peut pas attacher sub, {implet} ou une interface"
+help = "supprimez cette clause ; les schémas ne définissent que des colonnes"
+
+[diagnostics.PARSE010.issues.schema_method]
+message = "un schéma ne peut pas déclarer de méthode"
+help = "déclarez plutôt la méthode sur une classe"
+
+[diagnostics.PARSE011]
+message = "nom de fonction attendu après '{functio}'"
+help = "ajoutez un nom de fonction après '{functio}'"
+
+[diagnostics.PARSE012]
+message = "corps de fonction attendu pour la déclaration '{functio}'"
+help = "ajoutez un bloc '{block}' à la déclaration de fonction"
+
+[diagnostics.PARSE013]
+message = "nom de classe attendu après '{genus}'"
+help = "ajoutez un nom de classe après '{genus}'"
+
+[diagnostics.PARSE014]
+message = "corps de classe attendu après la déclaration '{genus}'"
+help = "ajoutez un bloc après l'en-tête de la déclaration '{genus}'"
+
+[diagnostics.PARSE015]
+message = "paramètre invalide"
+help = "vérifiez la syntaxe et l'ordre des paramètres"
+
+[diagnostics.PARSE016]
+message = "paramètre de type invalide"
+help = "vérifiez les virgules et les identifiants dans la liste des paramètres de type"
+
+[diagnostics.PARSE017]
+message = "modificateur invalide"
+help = "déplacez ou supprimez le modificateur"
+
+[diagnostics.PARSE018]
+message = "annotation invalide"
+help = "ajoutez un nom d'annotation après '@'"
+
+[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
+message = "les routes à motif après `@ {responsum}` sont différées"
+help = "servez une seule route exacte : `@ {responsum} 'préfixe:nom'`"
+
+[diagnostics.PARSE018.issues.duplicate_nucleum]
+message = "une déclaration porte plus d'une annotation `@ {nucleum}`"
+help = "ne conservez qu'une seule annotation `@ {nucleum}`"
+
+[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
+message = "le mode noyau {keyword} et ses formes d'annotation sont retirés"
+help = "utilisez `{nucleum}` pour un point d'entrée distribuable ou `{functio}` pour un auxiliaire partagé"
+
+[diagnostics.PARSE019]
+message = "modificateur en double"
+help = "supprimez le modificateur en double"
+
+[diagnostics.PARSE020]
+message = "instruction invalide"
+help = "utilisez une forme d'instruction valide"
+
+[diagnostics.PARSE020.issues.fac_cape_after_dum]
+message = "'{cape}' doit précéder '{dum}' dans une boucle '{fac}'"
+help = "écrivez le gestionnaire avant la condition : {fac} ... {cape} ... {dum} ..."
+
+[diagnostics.PARSE020.issues.fac_modifier_redundant]
+message = "un bloc '{fac}' n'accepte qu'un seul modificateur ; '{gregatim}' et l'ancien '{omnia}' occupent le même emplacement"
+help = "n'utilisez qu'un seul modificateur : '{gregatim}' est le modificateur de lot canonique, et l'ancien '{omnia}' reste accepté au même endroit"
+
+[diagnostics.PARSE020.issues.discerne_subject_comma_retired]
+message = "la virgule ne sépare plus les sujets de '{discerne}'"
+help = "séparez les sujets par '{cum}'"
+
+[diagnostics.PARSE020.issues.discerne_subject_not_path]
+message = "un sujet de '{discerne}' doit être un nom ou un chemin de membre"
+help = "liez d'abord la valeur à un nom, puis utilisez '{discerne}' sur ce nom"
+
+[diagnostics.PARSE020.issues.nesting_too_deep]
+message = "l'imbrication du code source dépasse la limite de {limit} de l'analyseur"
+help = "découpez la construction en liaisons nommées"
+
+[diagnostics.PARSE021]
+message = "condition manquante"
+help = "ajoutez une expression de condition"
+
+[diagnostics.PARSE022]
+message = "bloc '{block}' ou corps '{ergo}' attendu"
+help = "ajoutez '{block}' ou introduisez une instruction unique avec '{ergo}'"
+
+[diagnostics.PARSE026]
+message = "∴ est réservé aux fermetures compactes ; utilisez {ergo} pour un corps d'instruction unique"
+help = "utilisez '{ergo}' pour un corps d'instruction unique, ou entourez le corps d'accolades"
+
+[diagnostics.PARSE027]
+message = "{ergo} est réservé aux corps d'instruction unique ; utilisez ∴ pour un {clausura} compact"
+help = "utilisez '∴' entre la signature d'une fermeture et son corps"
+
+[diagnostics.PARSE023]
+message = "motif attendu tel que '{wildcard}' ou {identifier}"
+help = "utilisez '{wildcard}', un littéral ou un motif {identifier}"
+
+[diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
+message = "la virgule ne sépare plus les motifs '{casu}'"
+help = "séparez les motifs par '{cum}'"
+
+[diagnostics.PARSE024]
+message = "branche '{casu}' ou branche par défaut '{ceterum}' attendue"
+help = "commencez la branche par '{casu}' ou terminez par '{ceterum}'"
+
+[diagnostics.PARSE025]
+message = "valeur de cas invalide"
+help = "utilisez une expression de cas valide"
+
+[diagnostics.PARSE030]
+message = "expression invalide"
+help = "vérifiez la syntaxe de l'expression"
+
+[diagnostics.PARSE030.issues.extrema_glyph_retired]
+message = "`{glyph}` est un opérateur d'extrema retiré ; utilisez `{replacement}`"
+help = "écrivez `{replacement}` à la place de `{glyph}`"
+
+[diagnostics.PARSE030.issues.dot_glyph_retired]
+message = "`{glyph}` est un opérateur de produit scalaire retiré ; utilisez `{replacement}`"
+help = "écrivez `{replacement}` (U+22C5 OPÉRATEUR POINT) au lieu de `{glyph}` (U+00B7 POINT MÉDIAN)"
+
+[diagnostics.PARSE030.issues.ordering_glyph_retired]
+message = "`{glyph}` est un opérateur d'ordre retiré ; utilisez `{replacement}`"
+help = "écrivez `{replacement}` au lieu de `{glyph}`"
+
+[diagnostics.PARSE030.issues.conversio_via_missing_hint]
+message = "`via` nécessite une indication de conversion à sa suite"
+help = "ajoutez une indication valide après `via`, par exemple `x ↦ u32 via hex`"
+
+[diagnostics.PARSE030.issues.conversio_hint_type_argument]
+message = "une indication de conversion n'est pas un argument de type"
+help = "écrivez l'indication en clause via après la cible : `u32 via le`, `ascii<{magnitudo} 8> via hex`, `{littera} via code`"
+
+[diagnostics.PARSE030.issues.conversio_hint_tail_argument]
+message = "une indication de conversion ne suit pas la cible entre chevrons"
+help = "écrivez l'indication en clause via après la cible : `{lista}<b8, {magnitudo} 16> via le`"
+
+[diagnostics.PARSE030.issues.expected_expression]
+message = "expression attendue"
+help = "fournissez une expression valide à cet endroit"
+
+[diagnostics.PARSE030.issues.expression_too_long]
+message = "l'expression dépasse la limite de {limit} opérateurs de l'analyseur"
+help = "découpez l'expression en liaisons nommées"
+
+[diagnostics.PARSE030.issues.nesting_too_deep]
+message = "l'imbrication du code source dépasse la limite de {limit} de l'analyseur"
+help = "découpez l'expression en liaisons nommées"
+
+[diagnostics.PARSE031]
+message = "littéral invalide"
+help = "vérifiez la forme du littéral"
+
+[diagnostics.PARSE032]
+message = "opérateur invalide"
+help = "vérifiez le placement de l'opérateur et ses opérandes"
+
+[diagnostics.PARSE033]
+message = "groupe non terminé"
+help = "fermez le délimiteur de regroupement"
+
+[diagnostics.PARSE034]
+message = "argument d'appel invalide"
+help = "vérifiez la syntaxe des arguments d'appel"
+
+[diagnostics.PARSE035]
+message = "accès membre invalide"
+help = "vérifiez la syntaxe d'accès au membre"
+
+[diagnostics.PARSE036]
+message = "cible d'affectation invalide"
+help = "n'affectez qu'à des valeurs gauches valides"
+
+[diagnostics.PARSE040]
+message = "type invalide"
+help = "vérifiez la syntaxe du type"
+
+[diagnostics.PARSE040.issues.promissum_alternate_uses_exit_arrow]
+message = "une branche alternative de {promissum} doit utiliser la flèche d'erreur `⇥`, et non la flèche de retour `→`"
+help = "écrivez la branche alternative avec `⇥`"
+
+[diagnostics.PARSE040.issues.nesting_too_deep]
+message = "l'imbrication du code source dépasse la limite de {limit} de l'analyseur"
+help = "factorisez les types imbriqués dans des alias de type nommés"
+
+[diagnostics.PARSE040.issues.unexpected_cap_after_union_hole]
+message = "`∩` ne peut pas suivre un trou `∪` dans un type"
+help = "un `∪` nu est un trou de type ; utilisez des types concrets avant `∩`, tels que `A ∩ B`"
+
+[diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
+message = "`∪` ne peut pas suivre un trou `∪` dans un type"
+help = "utilisez un `∪` nu seul comme trou de type, ou écrivez un membre après une union binaire : `A ∪ B`"
+
+[diagnostics.PARSE041]
+message = "annotation de type invalide"
+help = "vérifiez la forme de l'annotation de type"
+
+[diagnostics.PARSE042]
+message = "paramètres de type non terminés"
+help = "fermez la liste des paramètres de type par '>'"
+
+[diagnostics.PARSE050]
+message = "importation invalide"
+help = "vérifiez la syntaxe d'importation"
+
+[diagnostics.PARSE050.issues.unknown_import_field]
+message = "champ d'importation inconnu"
+help = "utilisez {ex}, {visibilitas}, {nomen}, {ut} ou {omnia}"
+
+[diagnostics.PARSE050.issues.wrong_locale_import_field]
+message = "le champ d'importation `{field}` n'est pas déclaré sur cette surface de lecture"
+help = "utilisez `{expected}` pour la locale de lecture de ce fichier"
+
+[diagnostics.PARSE050.issues.missing_import_source]
+message = "l'enregistrement d'importation requiert une source {ex}"
+help = "ajoutez {ex} = \"chemin\" à l'enregistrement d'importation"
+
+[diagnostics.PARSE050.issues.mixed_wildcard_and_named_import]
+message = "une importation générique ne peut pas aussi nommer une liaison"
+help = "utilisez {omnia} seul, ou utilisez {nomen}/{ut} pour une importation nommée"
+
+[diagnostics.PARSE050.issues.invalid_import_visibility]
+message = "visibilité d'importation invalide"
+help = "utilisez {publica}"
+
+[diagnostics.PARSE050.issues.import_privata_removed]
+message = "`{privata}` sur les importations a été supprimé ; les importations ne réexportent pas par défaut"
+help = "retirez le marqueur, ou utilisez {publica} pour réexporter"
+
+[diagnostics.PARSE050.issues.import_name_inference_failed]
+message = "impossible d'inférer le nom d'importation depuis {path}"
+help = "fournissez un chemin source non vide ; si son nom ne peut être inféré, ajoutez une liaison explicite après le chemin"
+
+[diagnostics.PARSE060]
+message = "le commentaire ne se trouve pas à une position d'attachement autorisée"
+help = "placez les commentaires avant une instruction, une déclaration ou un membre, ou immédiatement avant l'accolade fermante '}' d'un bloc ou la fin du fichier"
+
+[diagnostics.SEM001]
+message = "variable non définie"
+help = "déclarez la variable avant son utilisation{?suggestion| ; vouliez-vous dire | ?}"
+
+[diagnostics.SEM001.issues.unknown_identifier]
+message = "identifiant inconnu"
+help = "déclarez ou importez le nom avant son utilisation{?suggestion| ; vouliez-vous dire | ?}"
+
+[diagnostics.SEM001.issues.scribe_callee]
+message = "identifiant inconnu"
+help = "`{spelling}` est une instruction de sortie, pas une fonction : importez l'espace de noms console (`{importa} {ex} \"norma:console\"`, puis écrivez `console.print(...)`), ou liez d'abord la valeur (`{sit} _ x ← ...`, puis `{spelling} x`)"
+
+[diagnostics.SEM002]
+message = "type non défini"
+help = "déclarez le type ou importez-le"
+
+[diagnostics.SEM002.issues.schema_unknown_type]
+message = "le type de colonne nomme un type inconnu"
+help = "utilisez un type déclaré ou importé pour cette {columna}"
+
+[diagnostics.SEM002.issues.unknown_type]
+message = "type inconnu"
+help = "déclarez le type ou importez-le"
+
+[diagnostics.SEM003]
+message = "fonction non définie"
+help = "déclarez la fonction ou importez-la"
+
+[diagnostics.SEM004]
+message = "membre non défini"
+help = "vérifiez le nom du membre et son type"
+
+[diagnostics.SEM005]
+message = "définition en double"
+help = "renommez l'une des définitions"
+
+[diagnostics.SEM005.issues.schema_duplicate_source]
+message = "deux colonnes visibles se résolvent vers le même nom source"
+help = "donnez un nom source distinct à l'une des colonnes"
+
+[diagnostics.SEM005.issues.schema_duplicate_visible]
+message = "deux colonnes de schéma déclarent le même nom public"
+help = "renommez l'une des colonnes"
+
+[diagnostics.SEM006]
+message = "importation introuvable"
+help = "vérifiez le chemin d'importation"
+
+[diagnostics.SEM006.issues.kernel_invalid_path]
+message = "{reason}"
+help = "Utilisez une importation actuelle `norma:<module>` ; la surface d'importation noyau `faber:` est retirée"
+
+[diagnostics.SEM007]
+message = "dépendance circulaire"
+help = "rompez le cycle entre les modules"
+
+[diagnostics.SEM008]
+message = "erreur d'abaissement"
+help = "corrigez la construction syntaxique pour l'abaissement"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
+message = "une borne d'intervalle doit être un littéral entier, ∞ ou une taille statique"
+help = "utilisez un entier, un marqueur d'infini (`-∞` uniquement pour la borne inférieure), une taille statique telle que `constante taille N = 8`, ou un témoin d'exécution tel que `soit taille N ← n`"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "une borne d'intervalle ne peut pas nommer une valeur ordinaire"
+help = "déclarez un témoin de taille pour cette valeur, tel que `soit taille N ← n`, puis bornez l'intervalle par N"
+
+[diagnostics.SEM008.issues.policy_hole_requires_via]
+message = "un trou de politique inférée requiert le marqueur `via`"
+help = "écrivez `via _` pour une politique inférée"
+
+[diagnostics.SEM008.issues.policy_hole_in_signature]
+message = "un trou d'inférence de politique n'est pas autorisé dans une signature de fonction"
+help = "déclarez un paramètre de politique tel que `<via P>` et utilisez `via P` dans la signature"
+
+[diagnostics.SEM008.issues.policy_hole_unsolved]
+message = "le trou d'inférence de politique n'a pas pu être résolu"
+help = "écrivez une politique explicite ; un trou de politique non résolu n'utilise pas de valeur par défaut"
+
+[diagnostics.SEM008.issues.callable_posture_conflict]
+message = "la posture d'annotation appelable '{annotation_posture}' entre en conflit avec la posture écrite '{written_posture}'"
+help = "corrigez la construction syntaxique pour l'abaissement"
+
+[diagnostics.SEM008.issues.comment_without_owner]
+message = "le commentaire n'a aucune instruction ou élément abaissé auquel s'attacher"
+help = "corrigez la construction syntaxique pour l'abaissement"
+
+[diagnostics.SEM008.issues.conversio_signature]
+message = "une fonction `@ conversion` doit prendre exactement un paramètre et déclarer exactement un type de retour"
+help = "écrivez `{functio} nom(Source) → Destination` pour la paire de conversion"
+
+[diagnostics.SEM008.issues.labeled_actual_non_template_call]
+message = "l'argument étiqueté '{label}' n'est valide que sur un site d'appel de modèle"
+help = "N'utilisez d'arguments étiquetés que lors de l'application d'une chaîne ou d'un littéral de modèle."
+
+[diagnostics.SEM008.issues.schema_nested_column]
+message = "une colonne ne peut pas être une déclaration de schéma imbriquée"
+help = "utilisez un type non-schéma pour chaque colonne ; les schémas décrivent des colonnes de résultat plates"
+
+[diagnostics.SEM008.issues.undefined_name]
+message = "nom non défini lors de l'abaissement"
+help = "Déclarez ou importez le nom avant de l'utiliser, et vérifiez son orthographe"
+
+[diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
+message = "une plage {filum} requiert zéro littéral comme origine et aucun pas"
+help = "Commencez la plage au littéral 0 et omettez son pas"
+
+[diagnostics.SEM009]
+message = "erreur de validation CLI"
+help = "corrigez le contrat d'annotation CLI avant d'émettre du code CLI exécutable"
+
+[diagnostics.SEM009.issues.unsupported_type]
+message = "type CLI non pris en charge '{type}'"
+help = "Utilisez `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` ou un type `{lista}` pris en charge."
+
+[diagnostics.SEM010]
+message = "incompatibilité de types"
+help = "faites correspondre le type de l'expression au type attendu"
+
+[diagnostics.SEM010.issues.implet_missing_assoc_size]
+message = "{genus} ne déclare pas la taille associée {size} de {contract}"
+help = "déclarez constante taille {size} sur {genus}"
+
+[diagnostics.SEM010.issues.implet_missing_method]
+message = "{genus} ne déclare pas {method} de {contract}"
+help = "déclarez {method} sur {genus} avec la signature définie par {contract}"
+
+[diagnostics.SEM010.issues.initializer_annotation_mismatch]
+message = "l'initialiseur ne correspond pas à l'annotation"
+help = "modifiez l'annotation ou l'initialiseur pour que la valeur ait le type déclaré ; utilisez `↦` pour une conversion intentionnelle"
+
+[diagnostics.SEM010.issues.itera_apud_head_arity_mismatch]
+message = "le nombre de coordonnées {apud} ({actual}) ne correspond pas aux axes de l'en-tête de boucle ({expected})"
+help = "Fournissez à {apud} un nom pour chaque axe de chaque clause de l'en-tête de boucle, clause externe en premier"
+
+[diagnostics.SEM010.issues.itera_apud_range_requires_zero_origin]
+message = "une plage {apud} requiert zéro littéral comme origine et aucun pas"
+help = "Commencez la plage au littéral 0 et omettez son pas, ou retirez {apud}"
+
+[diagnostics.SEM010.issues.nominal_ascription_not_provable]
+message = "`∷` énonce un fait que le compilateur peut prouver ; '{found}' n'est pas '{expected}' et aucune relation {implet} n'est déclarée"
+help = "faites correspondre le type source à la cible, déclarez le contrat dans {implet}, ou convertissez explicitement avec `↦`"
+
+[diagnostics.SEM010.issues.break_in_thread_body]
+message = "`{rumpe}` ne peut pas terminer une boucle `{filum}`"
+help = "`{rumpe}` ne peut pas arrêter les autres voies `{filum}`. Utilisez `{perge}` pour ignorer la suite de cette voie ; pour trouver la première correspondance, utilisez `{reducta} {via} {argminima} ...`, ou calculez une borne avant la boucle."
+
+[diagnostics.SEM010.issues.return_in_thread_body]
+message = "`{redde}` ne peut pas quitter une boucle `{filum}`"
+help = "`{redde}` ne peut pas quitter la fonction depuis une voie `{filum}`. Utilisez `{redde} {filum}` pour terminer cette voie à toute profondeur, ou `{perge}` au premier niveau ; utilisez `{reducta}` pour combiner les résultats, ou calculez une borne avant la boucle."
+
+[diagnostics.SEM010.issues.return_thread_outside_lane]
+message = "`{redde} {filum}` n'est valide qu'à l'intérieur d'un corps de boucle sur voie de fil"
+help = "n'utilisez `{redde} {filum}` qu'à l'intérieur d'un corps de boucle `{itera} ... {filum}`"
+
+[diagnostics.SEM010.issues.return_thread_with_value]
+message = "`{redde} {filum}` ne prend aucune valeur"
+help = "supprimez la valeur ; les voies transmettent leurs résultats via leurs écritures"
+
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "`retourner fil` n'est pas encore pris en charge par l'abaissement ; supprimez-le ou restructurez la voie sans sortie anticipée."
+help = "Évitez la sortie anticipée de voie en attendant la prise en charge par l'abaissement."
+
+[diagnostics.SEM010.issues.return_thread_in_nested_body]
+message = "`{redde} {filum}` dans un corps imbriqué ne peut pas terminer la voie englobante"
+help = "utilisez `{redde} {filum}` directement dans le corps de la voie, pas dans une fermeture ou une réduction imbriquée"
+
+[diagnostics.SEM010.issues.readonly_mut_param_forbidden]
+message = "un appelable `{immutata}` ne peut pas avoir de paramètre mutable"
+help = "supprimez le marqueur de paramètre mutable ou retirez `{immutata}`"
+
+[diagnostics.SEM010.issues.readonly_mutation_forbidden]
+message = "un appelable `{immutata}` ne peut pas muter un paramètre, un récepteur ou une liaison capturée"
+help = "mutez plutôt une liaison locale ou retirez `{immutata}`"
+
+[diagnostics.SEM010.issues.reducta_range_source_apud]
+message = "une source de réduction sur plage ne prend pas de coordonnées"
+help = "retirez la clause `{apud}` : le lieur contient déjà la valeur de la plage à chaque étape"
+
+[diagnostics.SEM010.issues.reducta_range_source_grouped]
+message = "une source de réduction sur plage ne peut pas être groupée"
+help = "une plage n'a pas de compartiments ; réduisez sur un tenseur pour grouper, ou repliez la plage en un seul résultat"
+
+[diagnostics.SEM010.issues.reducta_range_source_filum]
+message = "une source de réduction sur plage ne prend pas de clause `{filum}`"
+help = "retirez `{filum}` : la boucle de voie englobante s'exécute en parallèle et chaque voie replie sa plage dans l'ordre"
+
+[diagnostics.SEM010.issues.reducta_range_source_positional]
+message = "argmax et argmin ne sont pas admis sur une plage"
+help = "sur une plage, la position sélectionnée est la valeur même du lieur ; repliez plutôt avec max, min ou compte"
+
+[diagnostics.SEM010.issues.reducta_range_source_requires_body]
+message = "une réduction sur plage nécessite un corps de terme"
+help = "liez la valeur de la plage et retournez le terme : `{reducta} {via} ... {ex} a .. b {sit} k {{ {redde} ... }`"
+
+[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
+message = "les sources tensorielles synchronisées n'ont pas de formes prouvées égales"
+help = "Utilisez des tenseurs sources de même rang connu avec une étendue prouvée égale sur chaque axe ; un nombre total d'éléments égal ne suffit pas."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = "Cette réduction possède un élément neutre et n'accepte donc pas de valeur `{vel}`"
+help = "Retirez `{vel}` ; il n'est accepté que pour les réductions `{maxima}`, `{minima}`, `{argmaxima}` et `{argminima}`."
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_term]
+message = "un prélude de réduction requiert un lieur et un corps"
+help = "fournissez le lieur de réduction et le corps pour le prélude"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_raw_binder]
+message = "un prélude de réduction requiert un lieur source brut"
+help = "fournissez un lieur brut distinct pour l'élément source"
+
+[diagnostics.SEM010.issues.reducta_prelude_raw_binder_aliases_authored]
+message = "le lieur brut et le lieur écrit de la réduction doivent être distincts"
+help = "utilisez un lieur brut distinct pour l'élément source"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_initialized_local]
+message = "un prélude de réduction ne doit contenir que des variables locales initialisées"
+help = "initialisez chaque variable locale du prélude de réduction"
+
+[diagnostics.SEM010.issues.reducta_prelude_requires_authored_final_binder]
+message = "la dernière variable locale du prélude de réduction doit être le lieur écrit"
+help = "terminez le prélude par le lieur de réduction écrit"
+
+[diagnostics.SEM010.issues.reducta_unknown_operator]
+message = "opérateur de réduction inconnu"
+help = "utilisez un opérateur de réduction ou un paramètre de politique via englobant"
+
+[diagnostics.SEM010.issues.scan_unknown_operator]
+message = "opérateur de balayage inconnu"
+help = "utilisez un opérateur de balayage ou un paramètre de politique via englobant"
+
+[diagnostics.SEM010.issues.sort_unknown_direction]
+message = "direction de tri inconnue"
+help = "utilisez une direction de tri ou un paramètre de politique via englobant"
+
+[diagnostics.SEM011]
+message = "types d'opérandes invalides"
+help = "utilisez des types d'opérandes compatibles"
+
+[diagnostics.SEM011.issues.gpu_builtin_device_function_required]
+message = "un appel intrinsèque GPU n'est valide qu'à l'intérieur des fonctions périphérique"
+help = "n'appelez les fonctions intégrées GPU qu'à l'intérieur des fonctions @ {nucleum} ou des étapes @ {fragment} déclarées dans le manifeste"
+
+[diagnostics.SEM011.issues.tensor_bracket_slot_integer_or_range]
+message = "un emplacement entre crochets de tenseur requiert un entier ou une plage"
+help = "placez dans chaque emplacement entre crochets un entier ou une plage d'entiers telle que 0 .. 2"
+
+[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
+message = "un remodelage symbolique de tenseur exige la preuve que les nombres d'éléments sont égaux"
+help = "utilisez des comptes identiques ou une assertion dominante d'égalité de produit des paramètres de taille"
+
+[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
+message = "{formata}<_> requiert un type de tenseur attendu"
+help = "fournissez un argument de type tenseur ou un type de tenseur attendu"
+
+[diagnostics.SEM011.issues.ordina_policy_invalid]
+message = "la politique de direction de tri doit être `croissant` ou `décroissant`"
+help = "utilisez `<via croissant>` ou `<via décroissant>`"
+
+[diagnostics.SEM011.issues.attention_policy_unknown]
+message = "la politique de masque d'attention doit être `{full}` ou `{causal}`"
+help = "écrivez `q.attention<{via} {full}>(k, v, scale)` ou `q.attention<{via} {causal}>(k, v, scale)`"
+
+[diagnostics.SEM011.issues.attention_shape_unsupported]
+message = "attention requiert une forme Q [kv, qpk, rows, D] et une forme K/V [kv, T, D]"
+help = "utilisez des têtes KV, des longueurs de séquence et des dimensions de tête compatibles"
+
+[diagnostics.SEM011.issues.attention_element_unsupported]
+message = "attention requiert des éléments tensoriels f32 et un facteur d'échelle f32"
+help = "utilisez des tenseurs Q, K, V et un facteur d'échelle de type f32"
+
+[diagnostics.SEM011.issues.attention_cached_pending]
+message = "l'attention avec cache n'est pas encore prise en charge"
+help = "utilisez la forme d'attention à trois arguments"
+
+[diagnostics.SEM011.issues.rope_dim_required]
+message = "rope requiert un argument générique `{magnitudo}` pour la dimension rotative ; utilisez `x.rope<{magnitudo} dim>(pos, table)`"
+help = "fournissez la dimension rotative comme argument générique `{magnitudo}` : `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_generic_arity]
+message = "rope n'accepte qu'un seul argument générique `{magnitudo}` pour la dimension rotative"
+help = "passez un unique argument générique `{magnitudo}` : `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM011.issues.rope_value_arity]
+message = "rope requiert deux arguments de valeur : une position et une table rotative"
+help = "passez la position et la table rotative : `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.SEM012]
+message = "non appelable"
+help = "appelez une fonction ou une fermeture"
+
+[diagnostics.SEM013]
+message = "nombre d'arguments incorrect"
+help = "ajustez le nombre d'arguments"
+
+[diagnostics.SEM014]
+message = "annotation de type manquante"
+help = "ajoutez une annotation de type"
+
+[diagnostics.SEM014.issues.cannot_infer_size_param]
+message = "impossible d'inférer le paramètre de taille {param}"
+help = "passez la taille explicitement (`<taille N>`) ou donnez au résultat un type concret"
+
+[diagnostics.SEM014.issues.vacua_requires_declared_type]
+message = "vide requiert un type déclaré explicite"
+help = "ajoutez un type de collection déclaré pour vide"
+
+[diagnostics.SEM015]
+message = "transtypage invalide"
+help = "effectuez un transtypage vers un type compatible"
+
+[diagnostics.SEM016]
+message = "conversion invalide"
+help = "utilisez une conversion valide ou fournissez une valeur par défaut en ligne avec `⊥`"
+
+[diagnostics.SEM016.issues.bits_via_clause_not_allowed]
+message = "une conversion de bits de même largeur n'accepte pas de clause via"
+help = "retirez la clause via ; une conversion bN de même largeur conserve le motif binaire sans indication"
+
+[diagnostics.SEM016.issues.bits_via_clause_required]
+message = "une conversion de liste de bits qui change la largeur binaire exige une clause via le ou via be"
+help = "Écrivez l'ordre des octets avec la conversion, par exemple `{lista}<b8> ↦ {lista}<u16> {via} le` ; une conversion de même largeur ne prend pas de clause"
+
+[diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
+message = "un tenseur d'enregistrements lit ses octets selon la disposition petit-boutiste de l'enregistrement ; écrivez `via le`, pas `via be`"
+help = "écrivez {lista}<b8> ↦ tenseur<Enregistrement, [n]> via le ; un élément d'enregistrement a un unique ordre d'octets fixé par sa disposition"
+
+[diagnostics.SEM016.issues.code_hint_pair_mismatch]
+message = "l'indication code ne convertit que caractère ↦ u32 via code (lire un point de code) et entier ↦ caractère via code (en construire un)"
+help = "utilisez caractère ↦ u32 via code ou entier ↦ caractère via code ; sans code, un nombre se convertit en ses chiffres"
+
+[diagnostics.SEM016.issues.conversio_via_policy_param_mismatch]
+message = "la liaison de paramètre via `{hint}` n'est pas valide pour cette conversion"
+help = "liez le paramètre via à une indication compatible avec cette conversion"
+
+[diagnostics.SEM016.issues.conversio_via_unknown_hint]
+message = "`{hint}` n'est pas une indication de conversion"
+help = "utilisez hex, bin, oct, be, le ou code après via ; plancher, plafond, bancaire et troncature s'appliquent uniquement à la conversion d'un flottant ou décimal vers un entier"
+
+[diagnostics.SEM016.issues.float_to_integer_requires_rounding]
+message = "un flottant ou un décimal ne se convertit pas en entier sans nommer l'arrondi"
+help = "nommez une règle d'arrondi, par exemple `x ↦ {numerus} via plancher` ou `x ↦ {numerus} via bancaire` (aussi `plafond` et `troncature`)"
+
+[diagnostics.SEM016.issues.conversio_via_bits_retired]
+message = "`via Bits` est retiré : un motif binaire est porté par un marqueur bN, non sélectionné par une indication"
+help = "écrivez `x ↦ b32` pour lire un flottant comme son motif binaire (b16, b32 ou b64 selon la largeur) et `b32 ↦ f32` pour en construire un ; un motif dans un nombre passe d'abord par son marqueur, comme `u16 ↦ b16 ↦ f16`"
+
+[diagnostics.SEM016.issues.conversio_failure_channel_value_required]
+message = "propager un échec de matérialisation de {sermo} requiert un canal de sortie alternative `valeur`"
+help = "déclarez le canal comme `{valor}` ou `{ignotum}`, ou enregistrez une fonction `@ {conversio}` de `{valor}` vers le type d'erreur du canal"
+
+[diagnostics.SEM016.issues.record_conversion_requires_reconstruction]
+message = "la conversion d'enregistrement requiert une reconstruction ; écrivez `Type {{ champ = valeur, ... }` au lieu de convertir avec `↦`"
+help = "reconstruisez en écrivant `Type {{ champ = valeur, ... }` au lieu de convertir avec `↦`"
+
+[diagnostics.SEM016.issues.matrix_conversion_requires_shaped_arrow]
+message = "la conversion élément par élément de matrices de même forme requiert une flèche formée"
+help = "utilisez `↠` ou `↞` pour une conversion matricielle élément par élément"
+
+[diagnostics.SEM016.issues.matrix_conversion_shape_mismatch]
+message = "les formes de matrices diffèrent dans la conversion"
+help = "remodelez explicitement avant de convertir"
+
+[diagnostics.SEM016.issues.shaped_conversion_execution_unsupported]
+message = "l'exécution des conversions formées n'est pas encore prise en charge"
+help = "supprimez la conversion formée ; `↠` et `↞` ne sont pas encore exécutables"
+
+[diagnostics.SEM016.issues.conversio_assign_route_unsupported]
+message = "`↤` ne convertit pas encore via une entrée de {ordo}"
+help = "écrivez `cible ← source ↦ T` au lieu de `↤` pour cette conversion"
+
+[diagnostics.SEM016.issues.inferred_constructor_no_expected_type]
+message = "`_ {{ … }` construit le type attendu, mais aucun type n'est attendu ici"
+help = "nommez le type : écrivez `Type {{ … }`, ou donnez un type explicite à la liaison, au paramètre ou au retour"
+
+[diagnostics.SEM016.issues.inferred_constructor_ambiguous_union]
+message = "`_ {{ ... }` construit le type attendu, mais le type attendu est une union de plusieurs types"
+help = "écrivez explicitement `Type {{ ... }` pour le membre souhaité"
+
+[diagnostics.SEM016.issues.inferred_constructor_entries_need_map]
+message = "`_ {{ \"clé\": valeur, ... }` fournit des entrées, mais le type attendu n'est pas une table"
+help = "les entrées `\"clé\": valeur` construisent une table ; pour une {genus}, écrivez des champs `nom = valeur`"
+
+[diagnostics.SEM016.issues.inferred_constructor_fields_for_map]
+message = "`_ {{ nom = valeur, ... }` fournit des champs, mais le type attendu est une table"
+help = "une table attend des entrées `\"clé\": valeur` ; les champs `nom = valeur` construisent une {genus}"
+
+[diagnostics.SEM017]
+message = "déclaration indisponible"
+help = "utilisez une déclaration disponible ou implémentez la surface marquée"
+
+[diagnostics.SEM017.issues.import_target_bound]
+message = "ce programme importe {target} \"{specifier}\" et ne peut être compilé que pour {target} ; la cible de compilation est {build}"
+help = "compilez ce programme pour `{target}`, ou supprimez l'importation liée à cette cible"
+
+[diagnostics.SEM018]
+message = "annotation invalide"
+help = "corrigez le contrat d'annotation avant l'abaissement sémantique"
+
+[diagnostics.SEM018.issues.radix_contract_sinking_shape]
+message = "le contrat de puits doit déclarer exactement `sink(T) → {vacuum} ⇥ E` et `flush() → {vacuum} ⇥ E` sur un seul paramètre de type"
+help = "déclarez `{implendum} Sink<T>` avec `{functio} sink(T res) → {vacuum} ⇥ E` et `{functio} flush() → {vacuum} ⇥ E`"
+
+[diagnostics.PKG001]
+message = "échec de la compilation du paquet"
+
+[diagnostics.PKG001.issues.contract_target_mismatch]
+message = "le contrat requiert la cible `{required}`, mais la cible sélectionnée est `{target}`"
+help = "sélectionnez la cible d'exécution requise par le contrat ; le formatage source et la sérialisation HIR préservent l'annotation"
+
+[diagnostics.PKG001.issues.package_target_unsupported]
+message = "La compilation de paquet n'est pas prise en charge pour la cible `{target}`."
+help = "Cette cible ne dispose d'aucune voie d'assemblage de paquet pour le graphe source. Utilisez une cible de paquet prise en charge ou compilez une unité source unique."
+
+[diagnostics.PKG001.issues.E_INVALID_ARGS]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
+message = "le noyau `{kernel}` n'est pas admis pour {target} : {detail}"
+help = "La largeur indiquée n'a pas de voie native sur cette cible ; le noyau lui-même est du Faber valide. Exécutez-le sur le périphérique CPU avec `--device cpu`, ou sélectionnez le périphérique cpu dans le manifeste."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_INTERNAL]
+message = "erreur interne du compilateur périphérique {code} : {detail}"
+help = "Signalez cet échec interne du compilateur avec les détails du périphérique et du programme."
+
+[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_INTERNAL]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_FORBIDDEN]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.E_TIMEOUT]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.cluster_configuration_invalid]
+message = "la configuration du cluster est invalide : {detail}"
+help = "Vérifiez les identités des travailleurs, les classes de périphériques, les nombres de partitions et les budgets de ressources."
+
+[diagnostics.PKG001.issues.device_run_failed]
+message = "échec de l'opération périphérique {code} : {detail}"
+help = "Vérifiez le périphérique, le travailleur, la ressource ou les budgets indiqués avant de réessayer."
+
+[diagnostics.PKG001.issues.device_dependency_cycle]
+message = "ces noyaux dépendent l'un de l'autre : `{writer}` écrit et `{reader}` lit{?buffer| le même tampon `|`}."
+help = "{?writer_at|L'écriture est à |. }{?reader_at|La lecture est à |. }Donnez à la valeur son propre tenseur entre les deux appels, ou réordonnez les appels pour que la lecture précède l'écriture suivante."
+
+[diagnostics.PKG001.issues.device_buffer_uninitialized]
+message = "un noyau lit `{buffer}` avant qu'aucune valeur n'y ait été stockée"
+help = "passez une valeur en entrée, ou remplissez le tenseur par un appel de noyau antérieur avant de le lire"
+
+[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
+message = "le noyau `{kernel}` utilise une forme que le périphérique {device} ne peut pas lancer"
+help = "vérifiez les paramètres et le corps du noyau par rapport aux formes prises en charge par le périphérique choisi, ou choisissez un autre périphérique"
+
+[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
+message = "le noyau `{kernel}` mélange des opérations que le périphérique {device} ne peut pas lancer séparément"
+help = "scindez le noyau pour que chaque appel couvre une seule opération, ou exécutez le paquet sur un périphérique prenant en charge cette combinaison"
+
+[diagnostics.PKG001.issues.device_target_limit]
+message = "le périphérique {device} refuse ce programme : {reason}"
+help = "la raison précise la limite du périphérique ; modifiez le programme ou choisissez un autre périphérique"
+
+[diagnostics.PKG001.issues.device_runtime_failure]
+message = "le périphérique {device} a échoué pendant l'exécution de ce programme : {reason}"
+help = "la raison précise ce que le périphérique a renvoyé ; vérifiez le périphérique et les entrées du noyau, puis relancez"
+
+[diagnostics.PKG001.issues.c_compiler_unavailable]
+message = "la compilation d'un paquet C requiert un compilateur C (`cc`, `gcc` ou `clang`) dans PATH, et aucun n'a été trouvé"
+help = "installez GCC ou Clang, ou vérifiez que l'un de `cc`, `gcc`, `clang` est dans PATH, puis recompilez"
+
+[diagnostics.PKG001.issues.c_runtime_unavailable]
+message = "l'exécution C intégrée n'a pas pu être matérialisée : {detail}"
+help = "ce binaire faber embarque l'en-tête d'exécution C ; signalez cet échec comme un défaut d'empaquetage"
+
+[diagnostics.PKG001.issues.c_compile_failed]
+message = "échec de {step} avec '{compiler}' : {detail}"
+help = "le compilateur C a rejeté l'unité émise ; le détail correspond à la sortie du compilateur"
+
+[diagnostics.PKG001.issues.c_link_failed]
+message = "échec de {step} avec '{compiler}' : {detail}"
+help = "le compilateur C n'a pas pu lier le binaire ; le détail correspond à la sortie de l'éditeur de liens"
+
+[diagnostics.PKG001.issues.invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness]
+message = "MIR invalide : la forme générique dynamique n'a aucun témoin porteur formel stable"
+help = "passez les tailles dynamiques en arguments de taille explicites à l'appel, tels que `conv<taille A, taille B>(brut)`, ou donnez à l'appelable un paramètre qui porte l'étendue ; l'étendue dans le seul type de retour ne suffit pas"
+
+[diagnostics.PKG001.issues.evm_unsupported]
+message = "le prototype EVM refuse {shape} ({reason})"
+help = "N'utilisez que le sous-ensemble scalaire borné evm_entry ; cette cible expérimentale n'a ni paquet ni surface d'exécution."
+
+[diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
+message = "MIR invalide : limite de matérialisation des champs de classe appliquée dépassée (64)"
+help = "le graphe de champs de classe appliquée ne se ferme pas : un champ d'une classe générique applique sa propre classe à un composé construit à partir des propres paramètres de cette classe, de sorte que chaque passe de substitution interne une application plus grande ; réécrivez le type du champ pour que les applications atteignables restent finies"
+
+[diagnostics.SEM019]
+message = "annotations de visibilité contradictoires"
+help = "utilisez un seul niveau de visibilité par déclaration"
+
+[diagnostics.SEM020]
+message = "affectation à une liaison immuable"
+help = "utilisez une liaison `mutable` pour autoriser la réaffectation, ou supprimez l'affectation supplémentaire"
+
+[diagnostics.SEM021]
+message = "cible d'affectation invalide"
+help = "affectez à une valeur gauche valide"
+
+[diagnostics.SEM030]
+message = "rupture hors d'un contexte interruptible"
+help = "utilisez '{rumpe}' à l'intérieur de {dum}, {itera}, {fac}, {meus} ou {tuus}"
+
+[diagnostics.SEM031]
+message = "continuation hors d'une boucle"
+help = "utilisez '{perge}' à l'intérieur d'une boucle"
+
+[diagnostics.SEM032]
+message = "retour hors d'une fonction"
+help = "utilisez '{redde}' à l'intérieur d'une fonction"
+
+[diagnostics.SEM033]
+message = "retour manquant"
+help = "ajoutez une instruction de retour ou donnez le type de retour '{vacuum}'"
+
+[diagnostics.SEM040]
+message = "filtrage non exhaustif"
+help = "ajoutez les cas manquants ou une branche '{ceterum}'"
+
+[diagnostics.SEM041]
+message = "motif inatteignable"
+help = "supprimez ou réordonnez le motif inatteignable"
+
+[diagnostics.SEM042]
+message = "motif en double"
+help = "supprimez le motif en double"
+
+[diagnostics.SEM043]
+message = "{omnia} requiert un sujet d'énumération"
+help = "n'utilisez `{omnia}` qu'avec un unique sujet d'énumération"
+
+[diagnostics.SEM044]
+message = "{omnia} interdit les branches fourre-tout"
+help = "énumérez chaque variante explicitement au lieu d'utiliser `{casu} _` ou `{ceterum}`"
+
+[diagnostics.SEM050]
+message = "utilisation après déplacement"
+help = "évitez d'utiliser une valeur après qu'elle a été déplacée"
+
+[diagnostics.SEM051]
+message = "emprunt d'une valeur déplacée"
+help = "n'empruntez que des valeurs qui n'ont pas été déplacées"
+
+[diagnostics.SEM052]
+message = "conflit d'emprunt mutable"
+help = "évitez les emprunts mutables qui se chevauchent"
+
+[diagnostics.SEM053]
+message = "déplacement impossible"
+help = "utilisez une référence ou une copie au lieu d'un déplacement"
+
+[diagnostics.SEM054]
+message = "incompatibilité de durée de vie"
+help = "assurez-vous que les valeurs empruntées vivent assez longtemps"
+
+[diagnostics.SEM055]
+message = "variable masquée"
+help = "renommez l'une des variables"
+
+[diagnostics.SEM056]
+message = "affectation à un emprunt immuable"
+help = "déclarez le paramètre comme '{in}' si une mutation est souhaitée"
+
+[diagnostics.SEM057]
+message = "incompatibilité de mode de paramètre"
+help = "alignez les modes de paramètres entre l'appelant et l'appelé"
+
+[diagnostics.SEM058]
+message = "utilisation avant initialisation"
+help = "affectez la liaison avant de la lire, ou déclarez l'emplacement `{sponte}`"
+
+[diagnostics.SEM059]
+message = "violation de pureté AIR"
+help = "maintenez les fonctions `@ radix lane \"air\"` dans le sous-ensemble pur accepté"
+
+[diagnostics.SEM059.issues.cede]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : `produire` est hors du sous-ensemble AIR v1"
+help = "gardez les opérations asynchrones et de flux hors d'AIR ; passez leur valeur résolue dans la fonction AIR"
+
+[diagnostics.SEM059.issues.reducta_first_unbounded_source]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : la source d'une réduction de première correspondance n'a pas d'étendue statiquement connue, ce qu'exige le sous-ensemble AIR v1"
+help = "utilisez une source de forme statique (un tenseur ou une matrice entièrement dimensionné) comme source de `réduire via premier`"
+
+[diagnostics.SEM059.issues.method_call]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : l'appel de méthode `{method}` est hors du sous-ensemble AIR v1"
+help = "remplacez la méthode non prise en charge par une intrinsèque arithmétique tensorielle autorisée en AIR, ou effectuez l'appel hors d'AIR"
+
+[diagnostics.SEM059.issues.recovery_type_mismatch]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : le type de valeur de sortie d'une branche de récupération diffère du type de sortie normale de la région gérée, ce qu'exige le sous-ensemble AIR v1"
+help = "faites en sorte que chaque sortie normale de la branche de récupération produise le même type que la région gérée"
+
+[diagnostics.SEM059.issues.rethrow_in_recovery]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : une relance `lever` dans une branche de récupération est hors du sous-ensemble AIR v1"
+help = "Traitez l'erreur dans la branche de récupération ; n'y utilisez pas `{iace}`"
+
+[diagnostics.SEM059.issues.sort_expression_unsupported]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : les expressions de tri sont hors du sous-ensemble AIR v1"
+help = "Triez les données hors de la voie AIR, puis passez la valeur triée en entrée"
+
+[diagnostics.SEM059.issues.tacet]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : `{tacet}` est hors du sous-ensemble AIR v1"
+help = "Supprimez `{tacet}` ; laissez le bloc vide s'il n'a aucun travail à effectuer"
+
+[diagnostics.SEM059.issues.tensor_method_receiver]
+message = "@ radix lane \"{lane}\" rejette ce corps de fonction : la méthode tensorielle `{method}` sur un récepteur non tensoriel est hors du sous-ensemble AIR v1"
+help = "Appelez cette intrinsèque sur un récepteur tensoriel ; utilisez une opération scalaire lorsque la valeur est scalaire"
+
+[diagnostics.SEM060]
+message = "initialiseur de constante invalide"
+help = "déplacez le calcul dans une fonction, ou utilisez un bloc `{praefixum}`"
+
+[diagnostics.SEM060.issues.constant_initializer_not_constant]
+message = "l'initialiseur de la constante `{name}` n'est pas une constante de compilation"
+help = "`=` exige des littéraux, des expressions arithmétiques ou textuelles prises en charge, des littéraux de collection ou d'autres constantes ; utilisez `{praefixum}` pour un calcul à la compilation ou `{sit} T nom ← valeur` pour une valeur à l'exécution"
+
+[diagnostics.SEM060.issues.constant_arithmetic_overflow]
+message = "l'initialiseur de la constante `{name}` ne tient pas dans son type"
+help = "une constante `=` doit tenir dans son type quelle que soit la politique de débordement ; utilisez un type plus large ou une valeur plus petite"
+
+[diagnostics.SEM060.issues.constant_division_by_zero]
+message = "l'initialiseur de la constante `{name}` divise par zéro"
+help = "corrigez le diviseur"
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "l'initialiseur de constante est différé"
+help = "Cet initialiseur `{praefixum}` est évalué plus tard pendant la compilation ; les constantes dépendantes sont repliées ensuite"
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "l'initialiseur de constante dépend d'une non-constante"
+help = "ne dépendez que d'autres constantes"
+
+[diagnostics.SEM061]
+message = "incorporation à la compilation invalide"
+help = "incorporez un fichier existant relatif au paquet, en `{textus}` (UTF-8) ou en `{lista}<b8>`"
+
+[diagnostics.SEM061.issues.insere_file_missing]
+message = "le fichier incorporé `{path}` n'existe pas"
+help = "Vérifiez l'orthographe et assurez-vous que le fichier existe relativement à la racine du paquet, ou au répertoire de ce fichier source en l'absence de paquet"
+
+[diagnostics.SEM061.issues.insere_file_unreadable]
+message = "le fichier incorporé `{path}` ne peut pas être lu"
+help = "incorporez un fichier ordinaire lisible"
+
+[diagnostics.SEM061.issues.insere_path_absolute]
+message = "le chemin incorporé `{path}` est absolu"
+help = "écrivez le chemin relativement à la racine du paquet"
+
+[diagnostics.SEM061.issues.insere_path_escapes_package]
+message = "le chemin incorporé `{path}` sort du paquet"
+help = "n'incorporez que des fichiers situés dans le paquet ; `..` ne peut pas remonter au-dessus de la racine du paquet"
+
+[diagnostics.SEM061.issues.insere_no_source_root]
+message = "le chemin incorporé `{path}` n'a aucun paquet de référence pour être résolu"
+help = "`{insere}` requiert un fichier source sur disque ; il ne peut pas être utilisé depuis stdin"
+
+[diagnostics.SEM061.issues.insere_invalid_utf8]
+message = "le fichier incorporé `{path}` n'est pas de l'UTF-8 valide"
+help = "déclarez la constante comme `{lista}<b8>` pour incorporer des octets bruts"
+
+[diagnostics.SEM061.issues.insere_type_invalid]
+message = "un initialiseur `{insere}` doit déclarer `{textus}` ou `{lista}<b8>`"
+help = "déclarez `{textus}` pour du texte UTF-8 ou `{lista}<b8>` pour des octets bruts"
+
+[diagnostics.SEM061.issues.insere_type_required]
+message = "un initialiseur `{insere}` n'a aucun emplacement `{textus}` ou `{lista}<b8>` dont tirer son type"
+help = "liez-le à une constante typée : `{fixum} {textus} NOM = {insere} \"chemin\"` pour du texte UTF-8 ou `{fixum} {lista}<b8> NOM = {insere} \"chemin\"` pour des octets bruts"
+
+[diagnostics.SEM061.issues.insere_outside_constant]
+message = "`{insere}` n'est autorisé que dans l'initialiseur d'une constante `=` ou d'une valeur par défaut de champ"
+help = "lisez le fichier dans une constante (`{fixum} {textus} NOM = {insere} \"chemin\"`) et utilisez cette constante ici"
+
+[diagnostics.SEM062]
+message = "liaison au niveau supérieur"
+help = "une valeur de niveau module est une constante de compilation : `{fixum} T X = ...` ; une valeur d'exécution appartient à une fonction"
+
+[diagnostics.SEM062.issues.top_level_binding]
+message = "`{name}` au niveau supérieur : l'état mutable de niveau module n'existe pas"
+help = "une valeur de niveau module est une constante de compilation : `{fixum} T X = ...` ; une valeur d'exécution appartient à une fonction"
+
+[diagnostics.SEM063]
+message = "le membre n'est pas accessible ici"
+help = "accédez au membre via une méthode publique ou une fonction constructeur, ou modifiez sa visibilité"
+
+[diagnostics.SEM063.issues.member_private_read]
+message = "`{member}` est privé au module de définition de `{owner}` et ne peut pas être lu depuis un autre module"
+help = "lisez-le via une méthode publique de `{owner}` ou un auxiliaire dans son module de définition"
+
+[diagnostics.SEM063.issues.member_private_write]
+message = "`{member}` est privé au module de définition de `{owner}` et ne peut pas être écrit depuis un autre module"
+help = "mettez-le à jour via une méthode publique de `{owner}` ou un auxiliaire dans son module de définition"
+
+[diagnostics.SEM063.issues.member_private_call]
+message = "`{member}` est privé au module de définition de `{owner}` et ne peut pas être appelé depuis un autre module"
+help = "appelez plutôt une méthode publique de `{owner}`"
+
+[diagnostics.SEM063.issues.member_private_construct]
+message = "impossible de construire `{owner}` ici car le champ `{member}` est privé à son module de définition"
+help = "construisez ou mettez à jour `{owner}` via une fonction constructeur ou une méthode dans son module de définition"
+
+[diagnostics.SEM063.issues.member_interna_read]
+message = "`{member}` de `{owner}` est interne à son paquet et ne peut pas être lu depuis un autre paquet"
+help = "utilisez un membre public de `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_write]
+message = "`{member}` de `{owner}` est interne à son paquet et ne peut pas être écrit depuis un autre paquet"
+help = "utilisez un membre public ou une méthode de `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_call]
+message = "`{member}` de `{owner}` est interne à son paquet et ne peut pas être appelé depuis un autre paquet"
+help = "appelez plutôt une méthode publique de `{owner}`"
+
+[diagnostics.SEM063.issues.member_interna_construct]
+message = "impossible de construire `{owner}` depuis un autre paquet car le champ `{member}` est interne à son paquet"
+help = "construisez ou mettez à jour `{owner}` via une fonction constructeur publique ou une méthode publique"
+
+[diagnostics.SEM063.issues.union_member_visibility_differs]
+message = "`{member}` est écrit à travers une union dont les membres déclarent des visibilités différentes : {detail}"
+help = "déclarez `{member}` avec la même visibilité sur chaque membre de l'union"
+
+[diagnostics.SEM064]
+message = "initialiseur `{praefixum}` invalide"
+help = "limitez un corps `{praefixum}` à un calcul pur qui renvoie une valeur littérale"
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "`{praefixum}` n'est autorisé que comme initialiseur d'une constante `=` : constante de module, constante de bloc ou valeur par défaut de champ de {genus}"
+help = "déplacez le calcul dans un initialiseur de constante : `{fixum} T NOM = {praefixum}` suivi d'un bloc"
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "l'initialiseur `{praefixum}` de `{name}` lit `{captured}`, un paramètre ou une variable locale du corps englobant"
+help = "Un corps évalué à la compilation ne peut pas lire de variables locales englobantes. Déplacez le travail dépendant des locales hors de `{praefixum}`, ou remontez uniquement les valeurs indépendantes dans une constante de module"
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "l'initialiseur `{praefixum}` de `{name}` dépend du paramètre de type `{param}`"
+help = "un corps évalué à la compilation s'exécute une seule fois, pas par instanciation : gardez `{param}` hors du corps, ou sortez la constante de la déclaration générique"
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "l'initialiseur `{praefixum}` de `{name}` atteint `{effect}` via {chain}"
+help = "un corps évalué à la compilation peut calculer, boucler et appeler des fonctions Faber pures ; il ne peut pas utiliser `{ad}`, l'attente, du code asynchrone, du code externe ni d'entrées/sorties"
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "l'initialiseur `{praefixum}` de `{name}` a échoué à la compilation : {message}"
+help = "Corrigez l'opération ou la condition qui a fait échouer le calcul à la compilation"
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "l'initialiseur `{praefixum}` de `{name}` ne s'est pas terminé dans la limite de {limit}"
+help = "Réduisez le travail et vérifiez l'absence de boucle infinie ou de récursion sans fin"
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "l'initialiseur `{praefixum}` de `{name}` s'est terminé sans valeur"
+help = "terminez chaque chemin du corps par `{redde}` suivi de la valeur"
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "la valeur de l'initialiseur `{praefixum}` `{name}` n'a pas de forme littérale"
+help = "retournez des scalaires, du texte, des collections de ceux-ci, des tuples ou une classe non générique ; jamais de fermetures ni de descripteurs"
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "l'initialiseur `{praefixum}` de `{name}` ne peut pas s'exécuter à la compilation : {detail}"
+help = "Réécrivez le corps avec des constructions prises en charge par l'évaluateur de compilation, telles que des expressions pures, des boucles et des appels Faber purs"
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "l'initialiseur `{praefixum}` de `{name}` atteint `{callee}`, une importation que l'évaluation à la compilation n'exécute pas dans cette analyse"
+help = "l'évaluation suit les appels vers d'autres modules d'un paquet : déplacez le calcul dans ce module, ou analysez le paquet"
+
+[diagnostics.SEM065]
+message = "`{name}` partagerait `{binding}`, une valeur en lecture seule, sous un nom modifiable (`{fixum}` est profond)"
+help = "écrivez `{varia} {name} ← {copy} {binding}` pour une valeur indépendante, ou `{varia} {name} ← {own} {binding}` pour en prendre possession"
+
+[diagnostics.SEM066]
+message = "`copier` est refusé : {head} ne peut pas être dupliqué{?path| — le chemin de membre est `|`}"
+help = "{head} est une ressource dotée d'une identité : partagez la valeur sans `{copy}`, ou prenez-en possession avec `{own}` là où le consommateur peut la posséder"
+
+[diagnostics.SEM067]
+message = "impossible de capturer une valeur de tampon borné depuis l'emplacement nommé `{name}`"
+help = "les tampons bornés ne peuvent pas être capturés depuis un emplacement nommé ; passez plutôt le tampon en paramètre de la fermeture"
+
+[diagnostics.SEM067.issues.bounded_buffer_named_place]
+message = "impossible d'utiliser une valeur de tampon borné depuis l'emplacement nommé `{name}` sans acquisition explicite"
+help = "les tampons bornés sont des valeurs explicites : liez avec `{copy}`, `{own}` ou `{de}`"
+
+[diagnostics.SEM067.issues.explicit_value_needs_marker]
+message = "impossible d'utiliser une valeur de tampon borné depuis l'emplacement nommé `{name}` sans acquisition explicite"
+help = "les tampons bornés sont des valeurs explicites : liez avec `{copy}`, `{own}` ou `{de}`"
+
+[diagnostics.SEM067.issues.bounded_buffer_capture]
+message = "impossible de capturer une valeur de tampon borné depuis l'emplacement nommé `{name}`"
+help = "les tampons bornés ne peuvent pas être capturés depuis un emplacement nommé ; passez plutôt le tampon en paramètre de la fermeture"
+
+[diagnostics.WARN001]
+message = "variable inutilisée"
+help = "supprimez la variable ou préfixez-la par '_'"
+
+[diagnostics.WARN002]
+message = "importation inutilisée"
+help = "supprimez l'importation inutilisée"
+
+[diagnostics.WARN003]
+message = "fonction inutilisée"
+help = "supprimez la fonction ou marquez-la comme utilisée"
+
+[diagnostics.WARN004]
+message = "code inatteignable"
+help = "supprimez le code inatteignable"
+
+[diagnostics.WARN005]
+message = "transtypage inutile"
+help = "supprimez le transtypage redondant"
+
+[diagnostics.WARN007]
+message = "instruction sans effet sur cette cible"
+help = "supprimez la construction ou conditionnez-la selon la cible"
+
+[diagnostics.WARN008]
+message = "paramètre de référence mutable inutilisé"
+help = "remplacez '{in}' par '{de}' si la mutation n'est pas nécessaire"
+
+[diagnostics.WARN009]
+message = "paramètre de déplacement inutilisé"
+help = "remplacez '{ex}' par '{de}' si le transfert de propriété n'est pas nécessaire"
+
+[diagnostics.WARN010]
+message = "annotation explicite {ignotum}"
+help = "préférez une annotation de type concrète pour garder une vérification de types précise"
+
+[diagnostics.WARN011]
+message = "le joker absorbe nul"
+help = "ajoutez une branche explicite `{casu} {nihil}` pour traiter le cas nul délibérément"
+
+[diagnostics.WARN013]
+message = "mutable inutile"
+help = "utilisez `soit` lorsque la liaison n'est jamais réaffectée"
+
+[diagnostics.WARN014]
+message = "l'interface de fichier a ignoré un export non pris en charge"
+help = "utilisez un export pris en charge par le module, ou attendez une couverture plus complète de cette signature"
+
+[diagnostics.WARN016]
+message = "trou monomorphe résolu en une union à plusieurs membres"
+help = "utilisez un type union explicite ou un trou `∪` si une somme était voulue"
+
+[diagnostics.WARN017]
+message = "trou d'union résolu de manière monomorphe"
+help = "utilisez `_` si un seul type est souhaité"
+
+[diagnostics.WARN018]
+message = "longue concaténation de chaînes ; préférez un modèle de chaîne"
+help = "utilisez un modèle de chaîne (\"...§...\"(args)) pour les longues chaînes de concaténation"
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "longue concaténation de chaînes ; préférez un modèle de chaîne"
+help = "utilisez un modèle de chaîne (\"...§...\"(args)) pour les longues chaînes de concaténation"
+
+[diagnostics.WARN019]
+message = "les variables locales `mutable` sont déconseillées ; préférez un paramètre `mutable`"
+help = "déclarez l'emprunt exclusif comme paramètre `mutable` plutôt que comme variable locale"
+
+[diagnostics.WARN019.issues.mut_local]
+message = "les variables locales `mutable` sont déconseillées ; préférez un paramètre `mutable`"
+help = "déclarez l'emprunt exclusif comme paramètre `mutable` plutôt que comme variable locale"
+
+[diagnostics.WARN021]
+message = "la liaison masque le marqueur de collection vide"
+help = "choisissez un autre nom de liaison lorsque le marqueur de collection vide est nécessaire"
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "la liaison masque le marqueur de collection vide"
+help = "choisissez un autre nom de liaison lorsque le marqueur de collection vide est nécessaire"
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "la liaison masque le littéral de valeur `{keyword}`"
+help = "choisissez un autre nom de liaison lorsque le littéral `{keyword}` est nécessaire"
+
+[diagnostics.WARN021.issues.builtin_word_shadowed]
+message = "`{word}` masque le mot intégré"
+help = "{?console|importez l'espace de noms console et appelez la fonction intégrée via `console.|()`}{?method|appelez-la via `x.|()`}"
+
+[diagnostics.WARN022]
+message = "l'indexation scalaire d'un {textus} non borné parcourt l'UTF-8 et piège sur les scalaires non ASCII"
+help = "convertissez vers {textus}<{magnitudo} N> pour une indexation en O(1) ou itérez sur les scalaires"
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "l'indexation scalaire d'un {textus} non borné parcourt l'UTF-8 et piège sur les scalaires non ASCII"
+help = "convertissez vers `chaîne<{magnitudo} N>` pour une indexation en O(1), ou utilisez `{itera} {ex}` pour parcourir les scalaires Unicode"
+
+[diagnostics.WARN023]
+message = "le test de type nomme un membre que son union ne peut pas contenir"
+help = "affinez avec un membre déclaré par l'union, ou corrigez le type testé"
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "le test de type `{type}` est mort : ce n'est pas un membre de `{union}`"
+help = "affinez avec un membre déclaré par l'union, ou corrigez le type testé"
+
+[diagnostics.WARN025]
+message = "l'union ne partage aucun membre ; stockage seul tant qu'elle n'est pas affinée"
+help = "affinez avec `{est}`/`{discerne}` avant tout accès à un membre ; l'union elle-même ne sert qu'au stockage"
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "l'union `{union}` ne partage aucun membre ; stockage seul tant qu'elle n'est pas affinée"
+help = "affinez avec `{est}` ou `{discerne}` avant tout accès à un membre ; l'union elle-même ne sert qu'au stockage"
+
+[diagnostics.WARN026]
+message = "une méthode de même nom aux signatures divergentes n'est pas commune"
+help = "alignez les signatures constituantes ou renommez l'une des méthodes pour la garder commune"
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "la méthode `{method}` n'est pas commune dans `{union}` : les signatures constituantes divergent"
+help = "alignez les signatures constituantes ou renommez l'une des méthodes pour la garder commune"
+
+[diagnostics.WARN027]
+message = "la fonction dépasse le budget de complexité"
+help = "découpez la fonction ou augmentez le budget de complexité pour cette vérification"
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "la fonction dépasse le budget de complexité"
+help = "découpez la fonction ou augmentez le budget"
+
+[diagnostics.WARN028]
+message = "l'annotation de visibilité de membre est redondante"
+help = "supprimez l'annotation ; les membres sont publics par défaut"
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "`{annotation}` sur un membre est redondant ; les membres sont publics par défaut"
+help = "supprimez l'annotation ; les membres sont publics par défaut"
+
+[diagnostics.WARN029]
+message = "couverture du filtrage non vérifiée"
+help = "ajoutez une branche '{ceterum}', ou scindez le filtrage afin que chaque sorte de motif soit vérifiable"
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "la couverture de ce filtrage n'a pas pu être calculée pour ses sortes de motifs ; l'exhaustivité n'a pas été vérifiée"
+help = "ajoutez une branche '{ceterum}', ou scindez le filtrage afin que chaque sorte de motif soit vérifiable"
+
+[diagnostics.WARN030]
+message = "un `_` initial sur un identifiant ne suit pas le style Faber"
+help = "supprimez le `_` initial ; les déclarations de niveau supérieur non marquées sont déjà privées"
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "`{name}` : un `_` initial ne suit pas le style Faber"
+help = "supprimez le `_` initial ; les déclarations de niveau supérieur non marquées sont déjà privées"
+
+[diagnostics.WARN031]
+message = "une valeur fermable peut se trouver dans un cycle de références"
+help = "appelez `close()` explicitement, ou rompez le cycle de références"
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "`{type}.{field}` peut contenir une valeur fermable dans un cycle de références ; un cycle n'atteint jamais sa dernière référence, la valeur ne se ferme donc jamais automatiquement"
+help = "appelez `close()` explicitement, ou rompez le cycle de références"
+
+[diagnostics.WARN032]
+message = "un paramètre de noyau `u32` final est lié comme identifiant de voie ; la forme positionnelle de voie est en cours de retrait"
+help = "liez la coordonnée d'itération avec `{apud}` sur une boucle `{filum}` : `{itera} {ex} t {apud} [i, j] {filum} voie {fixum} v`"
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "`{parameter}` n'est l'identifiant de voie du noyau `{kernel}` que parce qu'il est le `u32` final ; la forme positionnelle de voie est retirée au profit de `{filum}`"
+help = "liez la coordonnée d'itération avec `{apud}` sur une boucle `{filum}` : `{itera} {ex} t {apud} [i, j] {filum} voie {sit} v`"
+
+[diagnostics.WARN033]
+message = "un indice dans un noyau n'a pas pu être prouvé dans les bornes ; il reste vérifié (une comparaison par voie, fatale en cas de dépassement)"
+help = "bornez l'indice avec un type borné (tel que `saturant<entier, 0 .. N>`) ou une garde de bornes, ou lisez avec `obtenir`"
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "un indice dans un noyau n'a pas pu être prouvé dans les bornes ; il reste vérifié (une comparaison par voie, fatale en cas de dépassement)"
+help = "bornez l'indice avec un type borné (tel que `saturant<entier, 0 .. N>`) ou une garde de bornes, ou lisez avec `obtenir`"
+
+[diagnostics.WARN039]
+message = "une variable locale explicite {width} nécessite une garde à l'exécution lorsqu'une valeur prouvée {natural} se rétrécit"
+help = "déclarez la locale dans la largeur propre de la valeur ou omettez l'annotation ; ne rétrécissez que là où l'intervalle prouvé tient"
+
+[diagnostics.WARN039.issues.narrowing_annotation_guard]
+message = "une variable locale explicite {width} nécessite une garde à l'exécution lorsqu'une valeur prouvée {natural} se rétrécit"
+help = "déclarez la locale dans la largeur propre de la valeur ou omettez l'annotation ; ne rétrécissez que là où l'intervalle prouvé tient"
+
+[diagnostics.WARN034]
+message = "cette chaîne échappe `\\\"` ; écrivez-la avec «...», qui ne requiert aucun échappement"
+help = "utilisez «...» pour du texte contenant des guillemets"
+
+[diagnostics.WARN035]
+message = "ce modèle mélange des trous simples et numérotés ; les trous simples lisent {reads}"
+help = "numérotez chaque trou (`§0`, `§1`, ...) afin que chacun lise l'argument voulu"
+
+[diagnostics.WARN036]
+message = "rien à l'intérieur de cette frontière {capta} ne peut échouer : son canal d'erreur est vide"
+help = "supprimez la frontière, ou appelez une opération faillible à l'intérieur"
+
+[diagnostics.WARN037]
+message = "cette importation utilise une forme de liaison retirée"
+help = "liez l'importation avec `{sit}`"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "la forme de liaison d'importation `{form}` est retirée"
+help = "écrivez `{importa} {ex} \"...\" {sit} nom` pour lier un module (le nom peut être omis s'il coïncide avec celui par défaut), ou `{sit} {{ membre [comme alias], ... }` pour lier des membres"
+
+[diagnostics.WARN038]
+message = "cette lecture de `{tensor}` synchronise le lancement de `{kernel}` à l'intérieur du bloc de lot"
+help = "déplacez la lecture après le bloc ou supprimez-la ; le lot diffère déjà le lancement"
+
+[diagnostics.WARN038.issues.batch_host_sync]
+message = "cette lecture de `{tensor}` synchronise le lancement de `{kernel}` à l'intérieur du bloc de lot"
+help = "déplacez la lecture après le bloc ou supprimez-la ; le lot diffère déjà le lancement"
+
+[diagnostics.INFO001]
+message = "le noyau `{kernel}` s'exécute en série sur le périphérique {device}"
+
+[diagnostics.GAS001]
+message = "l'instance AIR générique n'a pas pu être résolue"
+
+[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+message = "le fournisseur analysé d'une instance AIR générique est manquant"
+help = "Conservez l'analyse du module voisin ou de la bibliothèque liée disponible lors de l'édition de liens du paquet."
+
+[diagnostics.GAS001.issues.generic_air_library_import_missing]
+message = "l'importation de bibliothèque liée pour une instance AIR générique est manquante"
+help = "Restaurez la liaison d'importation de bibliothèque avant de planifier les instances AIR génériques."
+
+[diagnostics.ENGINE001]
+message = "refus d'exécution sur l'interpréteur MIR : {detail}"
+
+[diagnostics.ENGINE002]
+message = "refus d'exécution du noyau `{kernel}` sur le moteur de voies interprété : {detail}"
+
+[diagnostics.ERR001]
+message = "fichier introuvable"
+help = "Vérifiez que le chemin existe et est accessible."
+
+[diagnostics.ERR002]
+message = "permission refusée"
+help = "Vérifiez les permissions requises et la politique d'accès."
+
+[diagnostics.ERR003]
+message = "le chemin n'est pas un répertoire"
+help = "Utilisez un chemin de répertoire pour cette opération."
+
+[diagnostics.ERR004]
+message = "le chemin est un répertoire, pas un fichier"
+help = "Utilisez un chemin de fichier plutôt qu'un répertoire."
+
+[diagnostics.ERR005]
+message = "argument invalide"
+help = "Fournissez un argument accepté par l'opération."
+
+[diagnostics.ERR006]
+message = "l'élément existe déjà"
+help = "Choisissez un nouveau nom ou autorisez le remplacement."
+
+[diagnostics.ERR007]
+message = "délai d'opération dépassé"
+help = "Réessayez l'opération ou augmentez son délai d'attente."
+
+[diagnostics.ERR008]
+message = "connexion refusée"
+help = "Vérifiez que le service est démarré et accepte les connexions."
+
+[diagnostics.ERR009]
+message = "connexion réinitialisée"
+help = "Réessayez la connexion ; le pair ou le réseau l'a peut-être fermée."
+
+[diagnostics.ERR010]
+message = "adresse déjà utilisée"
+help = "Choisissez une autre adresse ou libérez celle-ci."
+
+[diagnostics.ERR011]
+message = "échec de l'opération d'entrée/sortie"
+help = "Vérifiez le périphérique, le flux ou le système de fichiers sous-jacent."
+
+[diagnostics.ERR012]
+message = "la ressource est fermée"
+help = "Ouvrez ou créez la ressource avant de l'utiliser."
+
+[diagnostics.ERR013]
+message = "la valeur n'est pas définie"
+help = "Définissez la valeur requise avant de la lire."
+
+[diagnostics.ERR014]
+message = "la ressource est indisponible"
+help = "Vérifiez si la ressource est disponible sur ce système."
+
+[diagnostics.ERR015]
+message = "l'opération a été annulée"
+help = "Ne réessayez que si l'opération peut être répétée sans danger."
+
+[diagnostics.ERR016]
+message = "échec de la conversion"
+help = "Vérifiez la valeur et le type cible de la conversion."
+
+[diagnostics.ERR017]
+message = "valeur de conversion hors limites"
+help = "Vérifiez que la valeur tient dans l'intervalle du type cible."
+
+[diagnostics.ERR018]
+message = "indice entier positif ou nul attendu"
+help = "Utilisez un indice supérieur ou égal à zéro."
+
+[diagnostics.ERR019]
+message = "indice de tableau hors bornes"
+help = "Vérifiez la longueur du tableau avant d'indexer."
+
+[diagnostics.ERR020]
+message = "fenêtre de tableau hors bornes"
+help = "Vérifiez que la fenêtre reste à l'intérieur du tableau."
+
+[diagnostics.ERR021]
+message = "indice de texte hors bornes"
+help = "Vérifiez la longueur du texte avant d'indexer."
+
+[diagnostics.ERR022]
+message = "fenêtre de texte hors bornes"
+help = "Vérifiez que la fenêtre reste à l'intérieur du texte."
+
+[diagnostics.ERR023]
+message = "indice de liste d'octets hors bornes"
+help = "Vérifiez la longueur de la liste d'octets avant d'indexer."
+
+[diagnostics.ERR024]
+message = "écriture dans le tenseur hors bornes"
+help = "Vérifiez les bornes du tenseur avant d'écrire."
+
+[diagnostics.ERR025]
+message = "clé introuvable dans la table"
+help = "Vérifiez que la clé existe avant de la lire."
+
+[diagnostics.ERR026]
+message = "la table a changé de taille pendant l'itération"
+help = "Ne modifiez pas une table pendant que vous itérez dessus."
+
+[diagnostics.ERR027]
+message = "ajout dans une collection bornée à pleine capacité"
+help = "Vérifiez la capacité ou supprimez des éléments avant d'ajouter."
+
+[diagnostics.ERR028]
+message = "le pas de plage doit être positif"
+help = "Utilisez un pas de plage strictement supérieur à zéro."
+
+[diagnostics.ERR029]
+message = "le pas d'intervalle doit être positif"
+help = "Utilisez un pas d'intervalle strictement supérieur à zéro."
+
+[diagnostics.ERR030]
+message = "les bornes d'intervalle doivent être monotones"
+help = "Assurez-vous que le début de l'intervalle est inférieur ou égal à sa fin."
+
+[diagnostics.ERR031]
+message = "le bornage d'intervalle a produit un intervalle vide"
+help = "Vérifiez les bornes de l'intervalle avant de borner."
+
+[diagnostics.ERR032]
+message = "division entière par zéro"
+help = "Protégez le diviseur avant de diviser."
+
+[diagnostics.ERR033]
+message = "débordement entier"
+help = "Vérifiez les opérandes contre le débordement avant l'opération."
+
+[diagnostics.ERR034]
+message = "reste de division par zéro"
+help = "Protégez le diviseur avant de calculer un reste."
+
+[diagnostics.ERR035]
+message = "décalage négatif"
+help = "Utilisez un nombre de décalages positif ou nul."
+
+[diagnostics.ERR036]
+message = "décalage trop grand"
+help = "Utilisez un nombre de décalages dans la largeur du type."
+
+[diagnostics.ERR037]
+message = "échec de puissance entière : exposant négatif"
+help = "Utilisez un exposant positif ou nul pour les puissances entières."
+
+[diagnostics.WARN040]
+message = "typez ceci explicitement dans un noyau"
+help = "écrivez `i32` (ou une autre largeur entière explicite)"
+
+[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
+message = "typez ceci explicitement dans un noyau"
+help = "écrivez `i32` (ou une autre largeur entière explicite)"
+
+[diagnostics.WARN042]
+message = "préférez `≡` lorsque les types des deux opérandes correspondent déjà"
+help = "utilisez `≡` / `≢` lorsque les deux opérandes ont déjà le même type concret"
+
+[diagnostics.WARN041]
+message = "cette forme d'E/S est obsolète"
+help = "utilisez plutôt `console.out`, `console.err` ou `console.read_line()`"
+
+[diagnostics.WARN041.issues.io_form_deprecated]
+message = "cette forme d'E/S est obsolète"
+help = "utilisez plutôt `console.out`, `console.err` ou `console.read_line()`"

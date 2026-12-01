@@ -1,0 +1,6 @@
++++ toml
+locale = "fr"
+
++++ faber
+# Fault: misspelled keyword (LOCALE002 suggestion).
+ffonction saluer() { }

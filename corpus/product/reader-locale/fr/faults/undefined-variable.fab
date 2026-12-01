@@ -1,0 +1,8 @@
++++ toml
+locale = "fr"
+
++++ faber
+# Fault: use of an undeclared name (SEM008 undefined_name).
+principal {
+  afficher inexistant
+}

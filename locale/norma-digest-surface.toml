@@ -14,6 +14,7 @@ surface = [
     { locale = "de", surface = "dateiprüfsumme" },
     { locale = "en", surface = "digest_file" },
     { locale = "es", surface = "resumir_archivo" },
+    { locale = "fr", surface = "empreinte_fichier" },
     { locale = "hi", surface = "फ़ाइल_हैश" },
     { locale = "la", surface = "digerere_archivum" },
     { locale = "pt-BR", surface = "resumo_arquivo" },
