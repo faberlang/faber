@@ -818,17 +818,12 @@ pub(super) unsafe extern "C" fn tensor_store(
         .integer_range()
         .unwrap_or_else(|| trap(arena, "integer tensor store kind"));
     let kind = kind_from_code(arena, code);
+    let source = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let source = source.borrow().clone();
+    let values =
+        super::views::view_logical_values(arena, &source, "tensor logical layout is invalid");
+    let shape = source.shape.clone();
     with_bridge(arena, |state| {
-        let source = lookup_tensor(arena, state, handle);
-        let source = source.borrow();
-        let Some(values) = source.logical_values() else {
-            match source.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor logical layout is invalid"),
-            }
-        };
-        let shape = source.shape.clone();
-        drop(source);
         let data = values
             .into_iter()
             .map(|value| {

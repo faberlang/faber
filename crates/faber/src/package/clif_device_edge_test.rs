@@ -586,6 +586,45 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         unsafe { super::cells::tensor_copy_into(arena, dest, dest) };
         assert_eq!(read(dest, 2), Some(Value::Float(-1.0)));
 
+        // Narrowing a lazy integer view must not hold the bridge while remap reenters it.
+        let integers = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_values::dense::DenseStorage::Values(vec![
+                    Value::Int(4),
+                    Value::Int(5),
+                    Value::Int(6),
+                ]),
+                vec![3],
+            )
+            .expect("integer tensor"),
+        ));
+        let integer_handle = with_bridge(arena, |state| tensor_handle(state, &integers));
+        let offsets = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe { push_cell(arena, offsets, abi::TAG_INT as i32, 1) };
+        let shifted_integer = unsafe { tensor_shift(arena, integer_handle, offsets) };
+        let integer_view = unsafe {
+            tensor_limes_custom(
+                arena,
+                shifted_integer,
+                handle,
+                remap as *const u8,
+                std::ptr::null(),
+            )
+        };
+        let suffix = b" overflow";
+        let stored = unsafe {
+            super::lift::tensor_store(
+                arena,
+                integer_view,
+                device::TENSOR_KIND_I8,
+                suffix.as_ptr(),
+                suffix.len() as i64,
+            )
+        };
+        assert_eq!(read(stored, 0), Some(Value::Int(5)));
+        assert_eq!(read(stored, 1), Some(Value::Int(6)));
+        assert_eq!(read(stored, 2), Some(Value::Int(4)));
+
         // A remap that leaves its axis is a policy-mapping failure, not an optional hole: the
         // bridge's read keeps the runner's identity for it.
         let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
