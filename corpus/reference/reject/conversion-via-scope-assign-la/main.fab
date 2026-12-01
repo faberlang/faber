@@ -1,0 +1,18 @@
++++ toml
+term = "conversion-via-scope-assign-la"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "la"
+diagnostics = ["SEM016:conversio_via_unknown_hint"]
+
+[case.expect]
+check_only = true
+
++++ faber
+functio other<via V>() { }
+functio test(i32 value) {
+    varia i32 result ← 0
+    result ↤ value via V
+}
+incipit { }

@@ -157,3 +157,64 @@ fn conversion_via_rejects_unclaimed_and_non_policy_names() {
         }
     }
 }
+
+#[test]
+fn conversion_via_reference_scope_rejections_name_the_authored_word() {
+    for (case, hint, locale) in [
+        (
+            include_str!(
+                "../../../../../corpus/reference/reject/conversion-via-type-value-en/main.fab"
+            ),
+            "T",
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../../corpus/reference/reject/conversion-via-scope-assign-en/main.fab"
+            ),
+            "V",
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../../corpus/reference/reject/conversion-via-type-value-la/main.fab"
+            ),
+            "T",
+            "la",
+        ),
+        (
+            include_str!(
+                "../../../../../corpus/reference/reject/conversion-via-scope-assign-la/main.fab"
+            ),
+            "V",
+            "la",
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = test_support::analyze_source_with_config(source, config);
+        let diagnostic = fixture
+            .result
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.issue() == Some("conversio_via_unknown_hint"))
+            .unwrap_or_else(|| panic!("{locale} {hint}: {:?}", fixture.result.diagnostics));
+        assert_eq!(diagnostic.kind, crate::SemanticErrorKind::ConversionInvalid);
+        assert_eq!(
+            &source[diagnostic.span.start as usize..diagnostic.span.end as usize],
+            hint
+        );
+        assert!(
+            diagnostic
+                .args
+                .iter()
+                .any(|arg| arg.name == "hint" && arg.value == hint)
+        );
+    }
+}
