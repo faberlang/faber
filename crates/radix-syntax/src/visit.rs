@@ -37,10 +37,10 @@ use super::ast::{
     ClosureExpr, ConversionExpr, ConversionTail, ConversionTarget, CopyIntoExpr, DoStmt,
     ElseClause, Expr, ExprKind, FormatCallExpr, FuncDecl, GenericArgExpr, GenericParamDefault,
     GradientExpr, Ident, IfBody, ImportKind, IndexExpr, LiftExtent, MemberExpr, NonNullExpr,
-    NonNullKind, ObjectExpr, OptionalChainExpr, OptionalChainKind, Pattern, PatternBind, Program,
-    RangeBoundExpr, RangeExpr, ReduceExpr, RouteExpr, ScanExpr, ShapeExpr, ShapedConversionExpr,
-    SortExpr, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr, TypeExpr, TypeExprKind,
-    TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
+    NonNullKind, ObjectExpr, ObjectKey, OptionalChainExpr, OptionalChainKind, Pattern, PatternBind,
+    Program, RangeBoundExpr, RangeExpr, ReduceExpr, RouteExpr, ScanExpr, ShapeExpr,
+    ShapedConversionExpr, SortExpr, Stmt, StmtKind, TernaryExpr, TupleExpr, TypeCheckExpr,
+    TypeExpr, TypeExprKind, TypeParam, TypeParamDomain, UnaryExpr, VariantExpr,
 };
 
 /// Largest zero-based guarded entry depth accepted by the walkers.
@@ -473,8 +473,8 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
 /// Does not call `visit_expr` on `expr` itself. Child lists retain stored order;
 /// binary operands are left then right, and calls visit the callee, generic
 /// arguments, then argument values. This order does not prove runtime evaluation
-/// rules. Object keys (including computed and spread expressions), shorthand
-/// names, closure parameter names, argument labels, and literal payloads are not
+/// rules. Object shorthand names, closure parameter names, argument labels,
+/// and literal payloads are not
 /// visited. `Finge` visits its variant path, field values, and optional cast, but
 /// not the field names.
 ///
@@ -599,11 +599,14 @@ fn walk_gradient_expr<V: Visitor>(visitor: &mut V, gradient: &GradientExpr) {
     }
 }
 
-/// Target then value. Helper of [`walk_expr`].
+/// Target, value, then optional conversion recovery. Helper of [`walk_expr`].
 #[inline(never)]
 fn walk_assign_expr<V: Visitor>(visitor: &mut V, assign: &AssignExpr) {
     visitor.visit_expr(&assign.target);
     visitor.visit_expr(&assign.value);
+    if let Some(recovery) = &assign.recovery {
+        visitor.visit_expr(recovery);
+    }
 }
 
 /// Every element expression in stored order; a written `_` hole carries only a
@@ -620,11 +623,15 @@ fn walk_array_expr<V: Visitor>(visitor: &mut V, arr: &ArrayExpr) {
     }
 }
 
-/// Every present field value in stored order; keys are not visited. Helper of
-/// [`walk_expr`].
+/// Computed keys and copy sources, then present field values, in stored order.
+/// Bare field names and string keys are not visited. Helper of [`walk_expr`].
 #[inline(never)]
 fn walk_object_expr<V: Visitor>(visitor: &mut V, obj: &ObjectExpr) {
     for field in &obj.fields {
+        match &field.key {
+            ObjectKey::Computed(expr) | ObjectKey::Spread(expr) => visitor.visit_expr(expr),
+            ObjectKey::Ident(_) | ObjectKey::String(_) => {}
+        }
         if let Some(value) = &field.value {
             visitor.visit_expr(value);
         }

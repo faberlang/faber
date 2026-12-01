@@ -766,3 +766,54 @@ fn param_int_walker_visits_width_names_for_both_signednesses() {
         assert_eq!(visitor.idents, [42]);
     }
 }
+
+#[test]
+fn visitor_walks_assignment_recovery_and_object_sources() {
+    struct ExprIds(Vec<u32>);
+    impl Visitor for ExprIds {
+        fn visit_expr(&mut self, expr: &Expr) {
+            self.0.push(expr.id);
+            walk_expr(self, expr);
+        }
+    }
+    let object = Expr {
+        id: 4,
+        kind: ExprKind::Object(crate::ObjectExpr {
+            fields: vec![
+                crate::ObjectField {
+                    key: crate::ObjectKey::Computed(Box::new(lit_expr(5))),
+                    value: Some(Box::new(lit_expr(6))),
+                    span: Span::new(0, 1),
+                },
+                crate::ObjectField {
+                    key: crate::ObjectKey::Spread(Box::new(lit_expr(7))),
+                    value: None,
+                    span: Span::new(0, 1),
+                },
+            ],
+        }),
+        span: Span::new(0, 1),
+    };
+    let mut assignment = Expr {
+        id: 1,
+        kind: ExprKind::Assign(crate::AssignExpr {
+            op: crate::AssignOp::ConversionAssign,
+            target: Box::new(lit_expr(2)),
+            value: Box::new(lit_expr(3)),
+            value_marker: None,
+            recovery: Some(Box::new(object)),
+            via: None,
+        }),
+        span: Span::new(0, 1),
+    };
+    let mut ids = ExprIds(Vec::new());
+    ids.visit_expr(&assignment);
+    assert_eq!(ids.0, [1, 2, 3, 4, 5, 6, 7]);
+    let ExprKind::Assign(assign) = &mut assignment.kind else {
+        unreachable!()
+    };
+    assign.recovery = None;
+    let mut ids = ExprIds(Vec::new());
+    ids.visit_expr(&assignment);
+    assert_eq!(ids.0, [1, 2, 3]);
+}
