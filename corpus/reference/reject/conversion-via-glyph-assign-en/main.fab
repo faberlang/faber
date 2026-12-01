@@ -1,0 +1,16 @@
++++ toml
+term = "conversion-via-glyph-assign-en"
+kind = "reject"
+category = "conversion"
+grammar = ["via_clause"]
+locale = "en"
+diagnostics = ["PARSE001:conversio_via_missing_hint"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+fn test<via V>() { mut i32 result ← 0
+    result ↤ 1 via ∑
+}

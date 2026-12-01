@@ -340,3 +340,30 @@ fn scalar_conversion_via_rejects_operator_glyph() {
         assert_parse_error_issue_la(source, "conversio_via_missing_hint");
     }
 }
+
+#[test]
+fn via_glyph_reference_rejections_keep_named_diagnostics() {
+    for (fixture, issue) in [
+        (
+            include_str!("../../../corpus/reference/reject/reduce-via-glyph-la/main.fab"),
+            "reducta_unknown_operator",
+        ),
+        (
+            include_str!("../../../corpus/reference/reject/sort-via-glyph-la/main.fab"),
+            "sort_unknown_direction",
+        ),
+        (
+            include_str!("../../../corpus/reference/reject/conversion-via-glyph-value-la/main.fab"),
+            "conversio_via_missing_hint",
+        ),
+        (
+            include_str!(
+                "../../../corpus/reference/reject/conversion-via-glyph-assign-la/main.fab"
+            ),
+            "conversio_via_missing_hint",
+        ),
+    ] {
+        let (_, source) = fixture.split_once("+++ faber").expect("faber body");
+        assert_parse_error_issue_la(source, issue);
+    }
+}
