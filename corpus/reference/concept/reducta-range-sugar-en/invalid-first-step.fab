@@ -5,8 +5,8 @@ kind = "concept"
 category = "reduction"
 grammar = ["reducta_expr", "implied_range"]
 canonical = false
-summary = "A bodyless first reduction validates its step even on an empty walk."
-syntax = "reduce via first exclusive <end> step <step>"
+summary = "A first reduction validates its step even on an empty walk."
+syntax = "reduce via first exclusive <end> step <step> let <binder> { return <predicate> }"
 related = ["reduce", "exclusive"]
 
 [case.expect]
@@ -25,7 +25,7 @@ fn stride() → int {
 }
 
 main {
-    print reduce via first exclusive bound() step stride()
+    print reduce via first exclusive bound() step stride() let k { return true }
 }
 
 +++ text stdout

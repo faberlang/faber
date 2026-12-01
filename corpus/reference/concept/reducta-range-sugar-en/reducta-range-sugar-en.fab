@@ -61,12 +61,12 @@ main {
     }
     print reduce via max inclusive -1
     print reduce via min exclusive -3
-    print reduce via first exclusive -3
-    print reduce via first exclusive 0
-    print reduce via first inclusive 0
-    print reduce via first inclusive 4
-    print reduce via first from 3 … 0
-    print reduce via first inclusive first_bound() step first_step()
+    print reduce via first exclusive -3 let k { return true }
+    print reduce via first exclusive 0 let k { return true }
+    print reduce via first inclusive 0 let k { return true }
+    print reduce via first inclusive 4 let k { return true }
+    print reduce via first from 3 … 0 let k { return true }
+    print reduce via first inclusive first_bound() step first_step() let k { return true }
     print reduce via first inclusive -1 let k {
         return true
     }

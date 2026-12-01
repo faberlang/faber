@@ -213,8 +213,8 @@ main {
     print reduce via count inclusive -3
     print reduce via max inclusive -3
     print reduce via min exclusive -3
-    print reduce via first inclusive -3
-    print reduce via first inclusive 0
+    print reduce via first inclusive -3 let k { return true }
+    print reduce via first inclusive 0 let k { return true }
 
     print reduce via sum exclusive negative_bound
     print reduce via sum inclusive negative_bound

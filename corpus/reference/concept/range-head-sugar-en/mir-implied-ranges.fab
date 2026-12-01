@@ -49,7 +49,7 @@ main {
     }
     print reduce via max exclusive negative()
     print reduce via min inclusive negative()
-    print reduce via first exclusive negative()
+    print reduce via first exclusive negative() let k { return true }
     print reduce via all inclusive negative() let i {
         return i ≻ 0
     }

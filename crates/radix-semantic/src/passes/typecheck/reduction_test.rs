@@ -327,14 +327,12 @@ fn range_reduction_first_preserves_unsigned_member_type() {
 }
 
 #[test]
-fn range_reduction_first_bodyless_is_optional() {
+fn range_reduction_first_requires_body() {
     use crate::test_support::assert_rejects_with_issue_la;
 
     for source in ["ante 4", "usque 0", "ex 0 ‥ 4", "ex 3 … 0"] {
-        let program = format!("incipit {{ sit numerus ∪ nihil x ← reducta via prima {source} }}");
-        assert_accepts_la(&program);
-        let non_optional = format!("incipit {{ sit numerus x ← reducta via prima {source} }}");
-        assert_rejects_with_issue_la(&non_optional, "reducta_nullable_result_requires_coalesce");
+        let program = format!("incipit {{ nota reducta via prima {source} }}");
+        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
     }
 }
 
