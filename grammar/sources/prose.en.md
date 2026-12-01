@@ -2542,10 +2542,12 @@ en reader spelling is "at": `itera ex grid apud [r, c]` reads as iterating
   (element iteration); `itera ab` range loops and `itera de` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`filum` directive/stores (FLD K2).** The required `filum lane` directive
+- **`filum` directive/stores (FLD K2).** The `filum lane` or `filum group` directive
   follows `apud` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `filum` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `filum` is `thread_mode_unknown`. The parser and named refusals
+  for `filum group` are not implemented yet. For `filum lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

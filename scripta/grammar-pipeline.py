@@ -35,10 +35,10 @@ COMMA_VAR_RE = re.compile(r"','\s*\?")
 LATIN_KW_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # Quoted grammar literals the parser matches by exact spelling in every reader
 # locale, never through the locale keyword table: the `thread`/`filum`
-# directive word and the `@ radix` lane annotation both claim `lane` only in
-# their own slot and leave it an ordinary identifier elsewhere. Locale renders
+# directive words `lane` and `group`, and the `@ radix` lane annotation,
+# claim these words only in their own slots. Locale renders
 # must keep the terminal literal, and the glossaries must not carry it.
-LOCALE_INVARIANT_LITERALS = frozenset({"lane"})
+LOCALE_INVARIANT_LITERALS = frozenset({"lane", "group"})
 # Runtime diagnostic text is part of the host-facing error contract and must
 # remain byte-for-byte stable in every locale render.
 LOCALE_INVARIANT_INLINE_SPANS = frozenset({"tensor copy into shape mismatch"})

@@ -571,7 +571,7 @@ sort_direction ::= 'tăng_dần' | 'giảm_dần'
 # [280] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
 # [281] filum_clause
-filum_clause ::= 'sợi' 'lane'
+filum_clause ::= 'sợi' ('lane' | 'group')
 # [282] capta_expr
 capta_expr ::= 'bẫy' block_stmt
 # [283] object_pattern
@@ -3757,10 +3757,12 @@ en reader spelling is "at": `lặp từ grid tại [r, c]` reads as iterating
   (element iteration); `lặp khoảng` range loops and `lặp ra` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`sợi` directive/stores (FLD K2).** The required `sợi lane` directive
+- **`sợi` directive/stores (FLD K2).** The `sợi lane` or `sợi group` directive
   follows `tại` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `sợi` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `sợi` is `thread_mode_unknown`. The parser and named refusals
+  for `sợi group` are not implemented yet. For `sợi lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

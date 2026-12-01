@@ -571,7 +571,7 @@ sort_direction ::= 'น้อยไปมาก' | 'มากไปน้อย'
 # [280] sort_body
 sort_body ::= ('กำหนด' | 'แปร') IDENTIFIER block_stmt
 # [281] filum_clause
-filum_clause ::= 'เส้นใย' 'lane'
+filum_clause ::= 'เส้นใย' ('lane' | 'group')
 # [282] capta_expr
 capta_expr ::= 'ดัก' block_stmt
 # [283] object_pattern
@@ -3757,10 +3757,12 @@ en reader spelling is "at": `วน ออก grid ที่ [r, c]` reads as it
   (element iteration); `วน ช่วง` range loops and `วน จาก` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`เส้นใย` directive/stores (FLD K2).** The required `เส้นใย lane` directive
+- **`เส้นใย` directive/stores (FLD K2).** The `เส้นใย lane` or `เส้นใย group` directive
   follows `ที่` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `เส้นใย` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `เส้นใย` is `thread_mode_unknown`. The parser and named refusals
+  for `เส้นใย group` are not implemented yet. For `เส้นใย lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

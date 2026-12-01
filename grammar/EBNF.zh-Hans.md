@@ -571,7 +571,7 @@ sort_direction ::= '升序' | '降序'
 # [280] sort_body
 sort_body ::= ('设' | '变量') IDENTIFIER block_stmt
 # [281] filum_clause
-filum_clause ::= '线程' 'lane'
+filum_clause ::= '线程' ('lane' | 'group')
 # [282] capta_expr
 capta_expr ::= '陷阱' block_stmt
 # [283] object_pattern
@@ -3757,10 +3757,12 @@ en reader spelling is "at": `遍历 取自 grid 在 [r, c]` reads as iterating
   (element iteration); `遍历 范围` range loops and `遍历 借自` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`线程` directive/stores (FLD K2).** The required `线程 lane` directive
+- **`线程` directive/stores (FLD K2).** The `线程 lane` or `线程 group` directive
   follows `在` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `线程` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `线程` is `thread_mode_unknown`. The parser and named refusals
+  for `线程 group` are not implemented yet. For `线程 lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

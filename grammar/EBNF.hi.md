@@ -571,7 +571,7 @@ sort_direction ::= 'आरोही' | 'अवरोही'
 # [280] sort_body
 sort_body ::= ('बैठा' | 'चर') IDENTIFIER block_stmt
 # [281] filum_clause
-filum_clause ::= 'धागा' 'lane'
+filum_clause ::= 'धागा' ('lane' | 'group')
 # [282] capta_expr
 capta_expr ::= 'जाल' block_stmt
 # [283] object_pattern
@@ -3757,10 +3757,12 @@ en reader spelling is "at": `दोहराओ सेवन grid पर [r, c]`
   (element iteration); `दोहराओ सीमा` range loops and `दोहराओ से` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`धागा` directive/stores (FLD K2).** The required `धागा lane` directive
+- **`धागा` directive/stores (FLD K2).** The `धागा lane` or `धागा group` directive
   follows `पर` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `धागा` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `धागा` is `thread_mode_unknown`. The parser and named refusals
+  for `धागा group` are not implemented yet. For `धागा lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;

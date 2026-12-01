@@ -1898,11 +1898,11 @@ sort_expr := 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
 sort_direction := 'ascendens' | 'descendens'
 sort_body := ('sit' | 'varia') IDENTIFIER block_stmt
 # `filum` is claimed by exact spelling only inside a reduction production.
-# The word after `filum` is the required `lane` directive, not a binding: it
-# binds no name, and `lane` keeps its ordinary-identifier spelling in every
-# reader locale. Any other word is `thread_mode_unknown`; a missing word is
-# `thread_mode_missing`.
-filum_clause := 'filum' 'lane'
+# The word after `filum` is the required `lane` or `group` directive, not a
+# binding: it binds no name, and both words keep their ordinary-identifier
+# spelling in every reader locale. Any other word is `thread_mode_unknown`;
+# a missing word is `thread_mode_missing`.
+filum_clause := 'filum' ('lane' | 'group')
 # Capture boundary: `capta` claims its spelling only in expression-primary
 # position directly followed by `{`; the block's trailing expression is the
 # success value and the error channel is reified into a value union.

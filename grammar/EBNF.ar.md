@@ -571,7 +571,7 @@ sort_direction ::= 'تصاعدي' | 'تنازلي'
 # [280] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
 # [281] filum_clause
-filum_clause ::= 'خيط' 'lane'
+filum_clause ::= 'خيط' ('lane' | 'group')
 # [282] capta_expr
 capta_expr ::= 'فخ' block_stmt
 # [283] object_pattern
@@ -3757,10 +3757,12 @@ en reader spelling is "at": `كرر من grid عند [r, c]` reads as iterating
   (element iteration); `كرر نطاق` range loops and `كرر عن` reject it.
 - The coordinate names are immutable index bindings scoped to the loop body,
   distinct from the element binder that follows the clause.
-- **`خيط` directive/stores (FLD K2).** The required `خيط lane` directive
+- **`خيط` directive/stores (FLD K2).** The `خيط lane` or `خيط group` directive
   follows `عند` (optional) and precedes mutability; only there is it a
-  clause, and it binds no name (a body reference to `lane` is an unknown
-  identifier; any other word after `خيط` is `thread_mode_unknown`). At
+  clause, and it binds no name. Both directive words are exact spellings in
+  every reader locale and remain ordinary identifiers elsewhere; any other
+  word after `خيط` is `thread_mode_unknown`. The parser and named refusals
+  for `خيط group` are not implemented yet. For `خيط lane`, at
   depth one, stores may permute every bare lane binder exactly once
   (`o[[p, i]]` for `[i, p]`) if destination extents are identical size terms
   under that permutation. All other accesses use it. This proves a bijection;
