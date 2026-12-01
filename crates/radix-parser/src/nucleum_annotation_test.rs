@@ -45,6 +45,29 @@ fn latin_retired_fragment_forms_keep_identity_and_span() {
 }
 
 #[test]
+fn graphics_fragment_before_retired_kernel_fragment_reports_the_second_keyword() {
+    let source = "@ fragment\n@ nucleum fragment\nfunctio shade() { }\n";
+    let result = parse_program_la(source);
+    let error = result.errors.first().expect("retired fragment diagnostic");
+    assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+    );
+    assert!(
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "keyword" && arg.value == "fragment")
+    );
+    let start = source.rfind("fragment").unwrap();
+    assert_eq!(error.span.start as usize, start);
+    assert_eq!(error.span.end as usize, start + "fragment".len());
+}
+
+#[test]
 fn retired_fragment_behavior_fixtures_report_retirement() {
     for fixture in [
         include_str!(
