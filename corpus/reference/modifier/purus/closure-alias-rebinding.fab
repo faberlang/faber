@@ -1,0 +1,31 @@
++++ toml
+term = "purus"
+kind = "modifier"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure may mutate fresh storage after rebinding a captured alias."
+syntax = "alias ← Holder { value = 3 }"
+related = ["purus"]
+locale = "en"
+
++++ faber
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder outer ← Holder { value = 10 }
+    let () pure → int read ← () pure → int ∴ do {
+        mut Holder alias ← outer
+        alias ← Holder { value = 3 }
+        alias.value ↑
+        return alias.value
+    }
+    print read()
+    print outer.value
+}
+
++++ text stdout
+4
+10

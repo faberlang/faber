@@ -122,6 +122,8 @@ pub fn check(
         mutating_methods,
         diagnostics: Vec::new(),
         declared: FxHashMap::default(),
+        capture_aliases: FxHashMap::default(),
+        closure_blocks: Vec::new(),
         closure_depth: 0,
         free_depths: Vec::new(),
         in_pure: false,
@@ -189,6 +191,8 @@ struct PurityChecker<'a> {
     mutating_methods: MutatingMethods,
     diagnostics: Vec<SemanticError>,
     declared: FxHashMap<DefId, u32>,
+    capture_aliases: FxHashMap<DefId, u32>,
+    closure_blocks: Vec<u32>,
     closure_depth: u32,
     free_depths: Vec<u32>,
     in_pure: bool,
@@ -206,6 +210,8 @@ struct PurityChecker<'a> {
 impl PurityChecker<'_> {
     fn reset_body_state(&mut self, in_pure: bool) {
         self.declared.clear();
+        self.capture_aliases.clear();
+        self.closure_blocks.clear();
         self.closure_depth = 0;
         self.free_depths.clear();
         self.in_pure = in_pure;
@@ -395,6 +401,32 @@ impl PurityChecker<'_> {
         }
     }
 
+    fn shares_storage(&self, ty: TypeId) -> bool {
+        if self.types.is_exclusive_value(ty) {
+            return false;
+        }
+        let (_, inner) = self.types.peel_access_marker(ty);
+        if self.types.binds_by_sharing_through_option(inner) {
+            return true;
+        }
+        match self.types.get(inner) {
+            Type::Struct(_) | Type::Interface(_) => true,
+            Type::Option(inner) | Type::Alias(_, inner) => self.shares_storage(*inner),
+            _ => false,
+        }
+    }
+
+    fn capture_origin(&self, expr: &HirExpression) -> Option<u32> {
+        if expr.ty.is_some_and(|ty| self.types.is_exclusive_value(ty)) {
+            return None;
+        }
+        let root = place_root(expr)?;
+        self.capture_aliases
+            .get(&root)
+            .copied()
+            .or_else(|| self.declared.get(&root).copied())
+    }
+
     /// Reject a store through a place rooted at a binding declared outside the
     /// current closure. Only meaningful inside a `pure` closure: an enclosing
     /// callable's own locals stay mutable at depth 0, and the closure's own
@@ -404,8 +436,30 @@ impl PurityChecker<'_> {
             return;
         }
         if let Some(root) = place_root(place)
-            && let Some(&decl_depth) = self.declared.get(&root)
-            && decl_depth < self.closure_depth
+            && (self
+                .declared
+                .get(&root)
+                .is_some_and(|&depth| depth < self.closure_depth)
+                || (!matches!(place.kind, HirExpressionKind::Path(_))
+                    && self
+                        .capture_aliases
+                        .get(&root)
+                        .is_some_and(|&depth| depth < self.closure_depth)))
+        {
+            self.report(ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN, span);
+        }
+    }
+
+    fn check_alias_path_mutation(&mut self, place: &HirExpression, span: Span) {
+        if let HirExpressionKind::Path(id) = place.kind
+            && self
+                .declared
+                .get(&id)
+                .is_some_and(|&depth| depth >= self.closure_depth)
+            && self
+                .capture_aliases
+                .get(&id)
+                .is_some_and(|&depth| depth < self.closure_depth)
         {
             self.report(ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN, span);
         }
@@ -479,6 +533,14 @@ impl HirVisitor for PurityChecker<'_> {
         {
             self.readonly_aliases.insert(local.def_id);
         }
+        if let (Some(ty), Some(init)) = (local.ty, &local.init)
+            && self.shares_storage(ty)
+            && !self.types.is_ref_view(ty)
+            && let Some(depth) = self.capture_origin(init)
+            && depth < self.closure_depth
+        {
+            self.capture_aliases.insert(local.def_id, depth);
+        }
         walk_local(self, local);
     }
 
@@ -511,7 +573,34 @@ impl HirVisitor for PurityChecker<'_> {
             }
             _ => None,
         };
+        let capture_rebind = if let HirStatementKind::Expr(expr) = &stmt.kind
+            && let HirExpressionKind::Assign(target, value) = &expr.kind
+            && let HirExpressionKind::Path(id) = target.kind
+            && target.ty.is_some_and(|ty| self.shares_storage(ty))
+            && self
+                .declared
+                .get(&id)
+                .is_some_and(|&depth| depth == self.closure_depth)
+        {
+            Some((id, self.capture_origin(value)))
+        } else {
+            None
+        };
         walk_stmt(self, stmt);
+        if let Some((id, origin)) = capture_rebind {
+            if let Some(depth) = origin.filter(|&depth| depth < self.closure_depth) {
+                self.capture_aliases
+                    .entry(id)
+                    .and_modify(|old| *old = (*old).min(depth))
+                    .or_insert(depth);
+            } else if self
+                .closure_blocks
+                .last()
+                .is_some_and(|&depth| self.block_depth == depth)
+            {
+                self.capture_aliases.remove(&id);
+            }
+        }
         if let Some(id) = local_rebind {
             self.readonly_aliases.remove(&id);
         }
@@ -562,6 +651,7 @@ impl HirVisitor for PurityChecker<'_> {
             let prev_pure = self.in_pure;
             self.in_pure = qualifiers.is_pure;
             self.closure_depth += 1;
+            self.closure_blocks.push(self.block_depth + 1);
             if qualifiers.is_free {
                 self.free_depths.push(self.closure_depth);
             }
@@ -587,6 +677,7 @@ impl HirVisitor for PurityChecker<'_> {
             if qualifiers.is_free {
                 self.free_depths.pop();
             }
+            self.closure_blocks.pop();
             self.closure_depth -= 1;
             self.in_pure = prev_pure;
             return;
@@ -675,6 +766,7 @@ impl HirVisitor for PurityChecker<'_> {
                     for arg in args {
                         if arg.marker == Some(HirArgMarker::Mut) {
                             self.check_outer_capture_mutation(&arg.expr, arg.span);
+                            self.check_alias_path_mutation(&arg.expr, arg.span);
                         }
                     }
                 }
@@ -683,10 +775,12 @@ impl HirVisitor for PurityChecker<'_> {
                     for arg in args {
                         if arg.marker == Some(HirArgMarker::Mut) {
                             self.check_outer_capture_mutation(&arg.expr, arg.span);
+                            self.check_alias_path_mutation(&arg.expr, arg.span);
                         }
                     }
                     if self.method_mutates_receiver(receiver, *method, args.len()) {
                         self.check_outer_capture_mutation(receiver, expr.span);
+                        self.check_alias_path_mutation(receiver, expr.span);
                     }
                 }
                 _ => {}

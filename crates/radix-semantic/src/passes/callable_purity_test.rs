@@ -1266,3 +1266,70 @@ fn readonly_closure_rejects_captured_reference_rebind_but_allows_local() {
         );
     }
 }
+
+#[test]
+fn pure_capture_storage_alias_and_fresh_rebind() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    let analyze = |source: &str| {
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    let fixture =
+        include_str!("../../../../corpus/reference/reject/callable-purity/pure-outer-alias.fab");
+    let source = fixture.split("+++ faber\n").nth(1).unwrap();
+    let errors = analyze(source);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+
+    let local = source.replace(
+        "mut Holder alias ← outer",
+        "mut Holder alias ← Holder { value = 3 }",
+    );
+    let errors = analyze(&local);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+
+    let method = source
+        .replace(
+            "mut int value\n}",
+            "mut int value\n    fn bump() pure → void { self.value ↑ }\n}",
+        )
+        .replace("alias.value ↑", "alias.bump()");
+    let errors = analyze(&method);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+
+    let fresh = source.replace(
+        "alias.value ↑",
+        "alias ← Holder { value = 3 }\n        alias.value ↑",
+    );
+    let errors = analyze(&fresh);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+
+    let conditional = source.replace(
+        "alias.value ↑",
+        "if true { alias ← Holder { value = 3 } }\n        alias.value ↑",
+    );
+    let errors = analyze(&conditional);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+}
