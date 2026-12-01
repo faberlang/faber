@@ -104,3 +104,57 @@ pub fn complete_tensor_type(ty: TypeId, types: &TypeTable) -> Option<CompleteTen
 pub fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
     matches!(normalized_type(ty, types), Type::Tensor(_, _))
 }
+
+/// A normalized product of literal extents and declared size parameters.
+/// Parameter identities belong to the type table's interner and are sorted by symbol.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountTerm {
+    /// Product of literal axes; one for a rank-zero or all-symbolic shape.
+    pub coefficient: u64,
+    /// Declared size parameters, including repeated factors.
+    pub factors: Vec<radix_lexer::Symbol>,
+}
+
+/// Build a count term from a scalar or tuple shape, without assuming unknown extents.
+///
+/// Only literals and declared size parameters are accepted. Unsupported axes and
+/// literal overflow return `None`; a literal zero makes every otherwise valid
+/// product zero, even if the other literal factors would overflow.
+#[must_use]
+pub fn count_term(shape: super::index::IndexId, types: &TypeTable) -> Option<CountTerm> {
+    use super::index::IndexExpr;
+    let axes = match types.get_index(shape) {
+        IndexExpr::Tuple(axes) => axes.as_slice(),
+        _ => std::slice::from_ref(&shape),
+    };
+    let mut literals = Vec::new();
+    let mut factors = Vec::new();
+    for axis in axes {
+        match types.get_index(*axis) {
+            IndexExpr::Literal(value) => literals.push(*value),
+            IndexExpr::Param(symbol) => factors.push(*symbol),
+            _ => return None,
+        }
+    }
+    if literals.contains(&0) {
+        return Some(CountTerm {
+            coefficient: 0,
+            factors: Vec::new(),
+        });
+    }
+    let coefficient = literals.into_iter().try_fold(1_u64, u64::checked_mul)?;
+    factors.sort_unstable_by_key(|symbol| symbol.0);
+    Some(CountTerm {
+        coefficient,
+        factors,
+    })
+}
+
+/// Origin of a count equality proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountProof {
+    /// Both normalized products are identical.
+    Static,
+    /// A dominating assertion establishes the equality.
+    Fact,
+}

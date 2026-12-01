@@ -115,3 +115,47 @@ fn rejects_tensor_create_element_type_mismatch_at_assignment() {
         "argument_type_mismatch",
     );
 }
+
+#[test]
+fn tensor_type_directed_count_terms_normalize_and_refuse_unknowns() {
+    use crate::index::IndexExpr;
+    use crate::tensor_type_directed::{CountTerm, count_term};
+    use radix_lexer::Symbol;
+    let mut types = crate::TypeTable::new();
+    let h = types.intern_index(IndexExpr::Param(Symbol(2)));
+    let d = types.intern_index(IndexExpr::Param(Symbol(1)));
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![h, one, two, d, three, h]));
+    assert_eq!(
+        count_term(shape, &types),
+        Some(CountTerm {
+            coefficient: 6,
+            factors: vec![Symbol(1), Symbol(2), Symbol(2)]
+        })
+    );
+    let empty = types.intern_index(IndexExpr::Tuple(vec![]));
+    assert_eq!(
+        count_term(empty, &types),
+        Some(CountTerm {
+            coefficient: 1,
+            factors: vec![]
+        })
+    );
+    let huge = types.intern_index(IndexExpr::Literal(u64::MAX));
+    let overflow = types.intern_index(IndexExpr::Tuple(vec![huge, two]));
+    assert_eq!(count_term(overflow, &types), None);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let zero_shape = types.intern_index(IndexExpr::Tuple(vec![huge, two, zero, h]));
+    assert_eq!(
+        count_term(zero_shape, &types),
+        Some(CountTerm {
+            coefficient: 0,
+            factors: vec![]
+        })
+    );
+    let unknown = types.intern_index(IndexExpr::Unspecified);
+    let invalid = types.intern_index(IndexExpr::Tuple(vec![zero, unknown]));
+    assert_eq!(count_term(invalid, &types), None);
+}
