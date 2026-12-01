@@ -225,3 +225,50 @@ fn package_mir_cross_library_call_keeps_callee_and_prunes_unused() {
         "computa(4) = dupla(4) + 1 must match the oracle"
     );
 }
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn package_mir_console_sink_methods_survive_pruning() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
+    let config = Config::default().with_target(radix_module::codegen::Target::MirClif);
+    for case in [
+        "lista/a-list-sum-at-the-cap-is-a-checked-store",
+        "lista/a-list-sum-overflow-at-assignment",
+        "textus/runner-runs-mone-to-stderr-buffer",
+    ] {
+        let path = root.join(case).join("main.fab");
+        with_interpreted_lowered_package_mir(
+            &config,
+            &path,
+            &crate::test_support::test_mir_seams(),
+            |lowered| {
+                let names = library_function_names(lowered);
+                assert!(
+                    names.iter().any(|name| name == "sink"),
+                    "{case}: missing sink body: {names:?}"
+                );
+                let entry = radix_mir::MirNames::new(
+                    lowered.validated.program(),
+                    lowered.validated.validation().types.as_table(),
+                    &lowered.interner,
+                )
+                .explicit_entry_function()
+                .expect("entry")
+                .id;
+                let verdict = radix_mir_clif::capability::classify_clif_reachable(
+                    &lowered.validated,
+                    Some(entry),
+                    &lowered.interner,
+                    None,
+                );
+                if let radix_types::vocabulary::Lowerability::Rejected(gaps) = verdict {
+                    assert!(
+                        gaps.iter().all(|gap| gap.slug() != "missing-abi-fact"),
+                        "{case}: {gaps:?}"
+                    );
+                }
+            },
+        )
+        .unwrap_or_else(|diagnostics| panic!("{case}: {diagnostics:?}"));
+    }
+}

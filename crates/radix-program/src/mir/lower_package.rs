@@ -63,6 +63,7 @@ pub(crate) fn lower_package_units<'a>(
     // references). That set seeds the library-function reachability closure
     // below. Libraries still lower in full; only reachable MIR bodies are retained for merge.
     let mut reachable_seed = collect_package_synthetic_references(package);
+    collect_sink_method_references(package, &links.method_targets, &mut reachable_seed);
     collect_tensor_edge_policy_callback_references(
         package,
         &links.method_targets,

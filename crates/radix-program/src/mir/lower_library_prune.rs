@@ -17,6 +17,58 @@ pub(super) fn collect_package_synthetic_references(package: &AnalyzedProgram) ->
     references
 }
 
+/// Keep linked sinking methods called implicitly by sink-into expressions.
+pub(super) fn collect_sink_method_references(
+    package: &AnalyzedProgram,
+    method_targets: &HashMap<PathBuf, HashMap<(DefId, String), DefId>>,
+    references: &mut HashSet<DefId>,
+) {
+    for unit in package.nodes.values() {
+        let Some(methods) = method_targets.get(&unit.path) else {
+            continue;
+        };
+        struct Collector<'a> {
+            types: &'a TypeTable,
+            methods: &'a HashMap<(DefId, String), DefId>,
+            references: &'a mut HashSet<DefId>,
+        }
+        impl radix_module::hir::visit::HirVisitor for Collector<'_> {
+            fn visit_expr(&mut self, expr: &HirExpression) {
+                if let HirExpressionKind::SinkInto { sink, .. } = &expr.kind
+                    && let Some(ty) = sink.ty
+                {
+                    let payload = self.types.peel_access_marker(ty).1;
+                    let nominal = match self.types.get(payload) {
+                        Type::Struct(def) => Some(*def),
+                        Type::Applied(base, _) => match self.types.get(*base) {
+                            Type::Struct(def) => Some(*def),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(def) = nominal
+                        && let Some(target) = self.methods.get(&(
+                            def,
+                            radix_semantic::radix_contract::SINKING_METHOD.to_owned(),
+                        ))
+                    {
+                        self.references.insert(*target);
+                    }
+                }
+                radix_module::hir::visit::walk_expr(self, expr);
+            }
+        }
+        radix_module::hir::visit::walk_program(
+            &mut Collector {
+                types: &unit.analysis.types,
+                methods,
+                references,
+            },
+            &unit.analysis.hir,
+        );
+    }
+}
+
 /// Collect static custom edge-policy callbacks as package reachability edges.
 /// A generic `limes<P>()` template has only a Deferred policy at this stage,
 /// so the ordinary MIR reference scan cannot see the callback that will be
