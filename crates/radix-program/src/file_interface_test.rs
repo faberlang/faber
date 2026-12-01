@@ -938,6 +938,126 @@ incipit {{
 }
 
 #[test]
+fn imported_receiver_writes_seed_provider_wrappers_across_three_modules() {
+    // Producer B: an imported class whose `grow` mutates its receiver.
+    let producer = analyze(
+        r"@ publica
+genus Capsa {
+    varia numerus valor
+    functio grow() purus → vacuum { ego.valor ↑ }
+}",
+    );
+    let producer_interface =
+        extract_file_interface_with_identity(&producer, &["Capsa".to_owned()], "model.fab", None)
+            .expect("extract producer interface");
+
+    // Provider A: wraps the imported mutator on a receiver field, and calls its own wrapper.
+    let provider = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(radix_module::codegen::Target::HirRust),
+        ),
+        "wrap.fab",
+        r#"importa ex "model:types" model
+@ publica
+genus Custos {
+    varia model.Capsa inner
+    functio poke() purus → vacuum { ego.inner.grow() }
+    functio poke_twice() purus → vacuum { ego.poke() }
+    functio bump_param(model.Capsa other) purus → vacuum { other.grow() }
+    functio via_alias() purus → vacuum { varia model.Capsa alias ← ego.inner alias.grow() }
+    functio noop() purus → vacuum { }
+}"#,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("model".to_owned(), producer_interface.clone())]),
+                ..ModuleImportContract::default()
+            },
+        },
+    )
+    .expect("provider analysis must succeed");
+    let provider_interface =
+        extract_file_interface_with_identity(&provider, &["Custos".to_owned()], "wrap.fab", None)
+            .expect("extract provider interface");
+    let Some(FileExportKind::Struct(strukt)) =
+        provider_interface.exports.get("Custos").map(|e| &e.kind)
+    else {
+        panic!("missing provider class export");
+    };
+    for (method, expected) in [
+        ("poke", Some(true)),
+        ("poke_twice", Some(true)),
+        ("bump_param", None),
+        ("via_alias", None),
+        ("noop", Some(false)),
+    ] {
+        assert_eq!(
+            strukt
+                .methods
+                .iter()
+                .find(|m| m.name == method)
+                .unwrap()
+                .callable
+                .mutates_receiver,
+            expected,
+            "{method}"
+        );
+    }
+
+    // Consumer C: a pure closure on captured storage must be refused for both
+    // wrappers and allowed for the proved non-mutating method.
+    for (method, accepted) in [("poke", false), ("poke_twice", false), ("noop", true)] {
+        let source = format!(
+            r#"importa ex "wrap:types" wrap
+functio outer(wrap.Custos box) → numerus {{
+    sit () purus → numerus f ← () purus → numerus ∴ fac {{
+        box.{method}()
+        redde 1
+    }}
+    redde f()
+}}"#
+        );
+        let result = analyze_source(
+            &Session::new(
+                Config::default()
+                    .with_latin_locale()
+                    .with_target(radix_module::codegen::Target::HirRust),
+            ),
+            "consumer.fab",
+            &source,
+            AnalyzeRequest {
+                cli_program: None,
+                contract: ModuleImportContract {
+                    file_interfaces: BTreeMap::from([
+                        ("model".to_owned(), producer_interface.clone()),
+                        ("wrap".to_owned(), provider_interface.clone()),
+                    ]),
+                    ..ModuleImportContract::default()
+                },
+            },
+        );
+        if accepted {
+            assert!(result.is_ok(), "{method}: {:?}", result.err());
+        } else {
+            let errors = result
+                .err()
+                .expect("mutating captured receiver must be rejected");
+            assert!(
+                errors.iter().any(|d| {
+                    d.code.as_deref() == Some("SEM010")
+                        && d.args.iter().any(|a| {
+                            a.name == "issue" && a.value == "pure_capture_mutation_forbidden"
+                        })
+                }),
+                "{method}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn forwarded_word_policy_params_through_file_interface() {
     use radix_module::hir::WordPolicySlot;
     let producer = analyze_with(

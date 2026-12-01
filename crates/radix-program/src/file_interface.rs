@@ -842,10 +842,24 @@ fn snapshot_struct(
 
     let annotation_contract = annotation_contract_export(analysis, def_id, name, export_identity);
 
-    let receiver_writes = radix_module::semantic::passes::collect_receiver_mutations(
+    // Imported receiver-write evidence seeds the local fixed point: a method that
+    // calls an imported mutator on a receiver field is itself a mutator, and local
+    // siblings calling it inherit that fact in the same scan. An unknown imported
+    // summary seeds as mutating, matching the importer's fail-closed reading.
+    let mut imported_writes = radix_module::semantic::passes::MutatingMethods::default();
+    for (def, _fields, methods, _) in analysis.resolver.imported_file_structs() {
+        for method in methods {
+            if method.mutates_receiver.unwrap_or(true) {
+                imported_writes.insert((def, method.name));
+                imported_writes.insert((def, method.surface_name));
+            }
+        }
+    }
+    let receiver_writes = radix_module::semantic::passes::collect_receiver_mutations_with_seed(
         &analysis.hir,
         &analysis.types,
         &analysis.interner,
+        &imported_writes,
     );
     let methods = strukt
         .methods

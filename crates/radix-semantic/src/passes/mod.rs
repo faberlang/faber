@@ -137,7 +137,8 @@ pub mod local_constants;
 mod method_receiver_mutation;
 
 pub use method_receiver_mutation::{
-    collect as collect_receiver_mutations, proves_no_receiver_mutation,
+    MutatingMethods, collect as collect_receiver_mutations,
+    collect_with_seed as collect_receiver_mutations_with_seed, proves_no_receiver_mutation,
 };
 /// Materialize concrete instances of float-generic host functions before qualification.
 pub mod numeric_specialize;

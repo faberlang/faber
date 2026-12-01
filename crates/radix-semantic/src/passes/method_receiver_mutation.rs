@@ -12,8 +12,11 @@
 //! names; `lint` uses it to avoid advising immutability for mutated locals.
 //! This is not a complete effect or alias analysis: imported method bodies,
 //! writes through local aliases, and mutable free-function arguments are not
-//! followed. Absence from the set is not proof of purity. No HIR or companion
-//! state is changed, no diagnostics are emitted, and no I/O is performed.
+//! followed. Absence from the set is not proof of purity. `collect_with_seed`
+//! accepts caller-supplied pairs, such as imported receiver-write summaries, so
+//! a local body that calls one of them enters the same fixed point without this
+//! module reading another module's HIR. No HIR or companion state is changed, no
+//! diagnostics are emitted, and no I/O is performed.
 
 use crate::{Type, TypeId, TypeTable};
 use handroll::FxHashSet;
@@ -47,7 +50,22 @@ pub type MutatingMethods = FxHashSet<(DefId, Symbol)>;
 ///
 /// Panics if a traversed type ID or resolved method symbol is out of bounds.
 pub fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -> MutatingMethods {
-    let mut known = MutatingMethods::default();
+    collect_with_seed(hir, types, interner, &MutatingMethods::default())
+}
+
+/// Compute the receiver-write summary starting from caller-supplied known pairs.
+///
+/// `seed` carries evidence this module cannot derive from `hir`, such as imported
+/// method summaries keyed by the same consumer-local definition and symbol space.
+/// Seeds are assumed proven and are never removed; every pair `collect` would
+/// report without a seed is still reported. Same panics as `collect`.
+pub fn collect_with_seed(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    seed: &MutatingMethods,
+) -> MutatingMethods {
+    let mut known = seed.clone();
     // Source order may put a caller before its mutating callee. Rescan until
     // every locally provable receiver-call edge has propagated its evidence.
     loop {
