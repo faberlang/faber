@@ -523,3 +523,119 @@ main {}
         "guarded row-major read and fallback join:\n{dump}"
     );
 }
+
+#[test]
+fn shifted_rank_two_read_lowers_through_device_kir() {
+    check_shifted_rank_two_kir(
+        include_str!("../../../../corpus/behavior/kernel-call-default/rank-two-shifted-coordinates/main.fab"),
+        &[[21.0, 22.0, 99.0, 99.0, 99.0, 99.0]],
+    );
+}
+
+#[test]
+fn shifted_rank_two_axes_lower_through_device_kir() {
+    check_shifted_rank_two_kir(
+        include_str!("../../../../corpus/behavior/kernel-call-default/rank-two-shifted-axes/main.fab"),
+        &[
+            [20.0, 21.0, 22.0, 99.0, 99.0, 99.0],
+            [11.0, 12.0, 88.0, 21.0, 22.0, 88.0],
+        ],
+    );
+}
+
+// Exercises the actual corpus kernels through KIR and native code, without the
+// CPU session's dispatch, binding, or output formatting.
+fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
+    let source = case
+        .split_once("+++ faber\n")
+        .expect("faber section")
+        .1
+        .split_once("+++ text stdout")
+        .expect("stdout section")
+        .0;
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("device lowering validates");
+    let (device, _, _, emissions) = radix_kir_lower::device_program::build_device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        None,
+        radix_kir_lower::device_program::DeviceProgramLifetime::SingleRun,
+        0,
+        &lowered.device_function_metadata,
+        &radix_kir_lower::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .expect("device program materializes");
+    let (position, unit) = device
+        .kernels
+        .iter()
+        .enumerate()
+        .find(|(_, unit)| matches!(unit.plan, radix_kir_lower::CollectionKernelPlan::LaneGrid { .. }))
+        .expect("lane grid");
+    let emission = &emissions[position];
+    let context = lowered.validated.validation();
+    let radix_kir_lower::CollectionKernelPlan::LaneGrid { source_resource, rank, nested_workgroup } = &unit.plan else {
+        unreachable!()
+    };
+    let kernel = radix_kir_lower::lane::LaneKernel {
+        name: &unit.entry,
+        function: &emission.function,
+        signature: &emission.signature,
+        context,
+        domain: *source_resource,
+        rank: *rank,
+        nested_workgroup: *nested_workgroup,
+        functions: &lowered.validated.program().functions,
+        recoverable: &[],
+        checked_slots: &[],
+    };
+    let program = radix_kir_lower::lane::lower_lane_kernel(
+        &kernel,
+        &radix_kir::Target::cranelift(),
+        lowered.device_function_metadata[&unit.function].tier,
+        radix_kir::Determinism::Bounded,
+    )
+    .expect("lane KIR lowers");
+    let stage = radix_kir_clif::kir::compile_lane_stage(&program, &radix_kir::Target::cranelift(), 0)
+        .expect("compile lane stage");
+    use radix_kir::param::Param;
+    use radix_kir::printer::BindingSource;
+    use radix_kir_clif::abi::{PackedArgRepr, STATUS_KIND, STATUS_OK};
+    let input = [10.0_f32, 11.0, 12.0, 20.0, 21.0, 22.0];
+    let initial = [0.0_f32; 6];
+    let mut outputs = vec![initial; expected.len()];
+    let rows: Vec<_> = stage
+        .stage
+        .bindings
+        .iter()
+        .map(|binding| match &binding.source {
+            BindingSource::Param(Param::Buffer { name, .. }) if name == "b0" => {
+                PackedArgRepr { read: input.as_ptr().cast(), scratch: std::ptr::null_mut(), len: 24, element: 0 }
+            }
+            BindingSource::Param(Param::Buffer { name, .. }) => {
+                let index: usize = name
+                    .strip_prefix('b')
+                    .expect("buffer name")
+                    .parse()
+                    .expect("buffer index");
+                PackedArgRepr {
+                    read: initial.as_ptr().cast(),
+                    scratch: outputs[index - 1].as_mut_ptr().cast(),
+                    len: 24,
+                    element: 4,
+                }
+            }
+            other => panic!("unexpected binding {other:?}"),
+        })
+        .collect();
+    for (start, end) in [(0, 3), (3, 6)] {
+        let mut status = [u32::MAX; 3];
+        // SAFETY: rows point to live buffers of the indicated length; the
+        // writable scratch buffers are disjoint and live through both calls.
+        unsafe { (stage.entry())(start, end, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+        assert_eq!(status[STATUS_KIND], STATUS_OK, "{status:?}");
+    }
+    assert_eq!(outputs, expected);
+}
