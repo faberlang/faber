@@ -1712,6 +1712,45 @@ fn lockstep_carried_reduction_exemplar_directories_are_their_own_suites() {
 }
 
 #[test]
+fn vector_exemplar_directory_is_its_own_suite() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
+    let dir = root.join("exemplum/vector");
+    assert!(
+        dir.join("corpus.toml").is_file(),
+        "the exemplar directory is its own suite root"
+    );
+    let loaded = super::load_suite(&dir, "clif-jit")
+        .unwrap_or_else(|error| panic!("vector exemplar suite: {error}"));
+    let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["copy-on-assign.fab", "lanes-main.fab", "swizzle-main.fab"],
+        "exactly the three vector exempla, in name order"
+    );
+    for case in &loaded.cases {
+        assert!(
+            case.input.is_file() && case.input.extension().is_some_and(|ext| ext == "fab"),
+            "the case input is the exemplar file, not its directory: {}",
+            case.input.display()
+        );
+        assert!(matches!(case.target.outcome, Outcome::Pass));
+    }
+    // A nested suite manifest must not hide the vector exempla from the parent reference walk.
+    let mut walked = Vec::new();
+    super::find_cases(&root, &mut walked).unwrap_or_else(|error| panic!("reference walk: {error}"));
+    for file in [
+        "exemplum/vector/copy-on-assign.fab",
+        "exemplum/vector/lanes-main.fab",
+        "exemplum/vector/swizzle-main.fab",
+    ] {
+        assert!(
+            walked.iter().any(|path| path.ends_with(file)),
+            "reference walk still discovers {file}"
+        );
+    }
+}
+
+#[test]
 fn lazy_cursor_suite_discovers_generator_cases() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior");
     let suite = super::load_suite(&root.join("lazy-cursor"), "clif-jit")
