@@ -316,6 +316,7 @@ fn range_word_sweep_stale_keep_is_reported() {
         report.drift.is_empty() && report.refused.is_empty(),
         "{report:?}"
     );
+    assert!(std::panic::catch_unwind(|| assert_clean(&report)).is_err());
 }
 
 #[test]
@@ -397,4 +398,5 @@ fn actual_scoped_sweep() {
         report.refused.len(),
         report.stale.len()
     );
+    assert_clean(&report);
 }
