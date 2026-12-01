@@ -51,6 +51,29 @@ fn empty_implied_range_still_checks_its_runtime_step() {
 }
 
 #[test]
+fn bodyless_implied_reduction_entries_run_once_for_empty_and_zero_bounds() {
+    let source = "fn bound(int n) → int { print n\n return n }\nfn stride() → int { print 42\n return 1 }\nmain {\n print reduce via sum exclusive bound(-1) step stride()\n print reduce via count inclusive bound(0) step stride()\n print reduce via sum from 0 ‥ bound(-3) step stride()\n}";
+    assert_eq!(run_c(source), "-1\n42\n0\n0\n42\n1\n-3\n42\n-3\n");
+}
+
+#[test]
+fn bodyless_empty_reductions_validate_written_steps() {
+    for (head, bound, step) in [("exclusive", 0, 0), ("inclusive", -1, -2)] {
+        let source = format!(
+            "fn bound() → int {{ print 11\n return {bound} }}\nfn stride() → int {{ print 22\n return {step} }}\nmain {{\n print reduce via sum {head} bound() step stride()\n print 99\n}}"
+        );
+        let run = crate::test_support::run_c_output(&emitted(&source));
+        assert_eq!(run.status.code(), Some(70));
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "11\n22\n");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("range step must be positive"),
+            "stderr: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
+#[test]
 fn empty_implied_range_evaluates_bounds_and_step_once_at_entry() {
     let source = "fn ending() → int {\n    print \"end\"\n    return -1\n}\nfn stride() → int {\n    print \"step\"\n    return 1\n}\nmain {\n    for exclusive ending() step stride() let i { print i }\n    print reduce via sum exclusive ending() let j { return j }\n}";
     assert_eq!(run_c(source), "end\nstep\nend\n0\n");
