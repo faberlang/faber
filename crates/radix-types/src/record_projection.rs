@@ -708,6 +708,8 @@ fn scalar_metadata(ty: &Type) -> bool {
             Primitive::Ascii
                 | Primitive::String
                 | Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
                 | Primitive::Float
                 | Primitive::Bool
                 | Primitive::None

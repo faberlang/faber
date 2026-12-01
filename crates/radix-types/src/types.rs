@@ -282,7 +282,7 @@ impl TypeTableSnapshot {
 ///
 /// Order is the seeding order; primitive `TypeId`s are assigned by first
 /// intern, so it also fixes their ids in a freshly built table.
-const REQUIRED_PRIMITIVES: [Primitive; 16] = [
+const REQUIRED_PRIMITIVES: [Primitive; 18] = [
     Primitive::String,
     Primitive::Int,
     Primitive::Float,
@@ -299,6 +299,8 @@ const REQUIRED_PRIMITIVES: [Primitive; 16] = [
     Primitive::Ascii,
     Primitive::Char,
     Primitive::Instant,
+    Primitive::Signed,
+    Primitive::Unsigned,
 ];
 
 impl TypeTable {
@@ -845,6 +847,8 @@ impl TypeTable {
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
                 | Type::SymbolicFloat { .. }
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. }
                 | Type::SizedInstant(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
@@ -898,9 +902,13 @@ impl TypeTable {
             resolved = *inner;
         }
         match self.get(resolved) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
                 self.primitive(Primitive::Int)
+            }
+            Type::Primitive(Primitive::Unsigned)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => {
+                self.primitive(Primitive::Unsigned)
             }
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
@@ -1245,6 +1253,8 @@ impl TypeTable {
             Type::Primitive(prim) => matches!(
                 prim,
                 Primitive::Int
+                    | Primitive::Signed
+                    | Primitive::Unsigned
                     | Primitive::Float
                     | Primitive::Bool
                     | Primitive::None
@@ -1263,6 +1273,8 @@ impl TypeTable {
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::Complex(_)
             | Type::SizedInstant(_) => true,
             _ => false,
@@ -1827,6 +1839,26 @@ impl TypeTable {
         self.intern(Type::SymbolicFloat { sign, exp, mant })
     }
 
+    /// Allocate a symbolic parameterized signed integer (`signed[W]` when the width
+    /// depends on a generic `size` parameter). If `width` evaluates to a concrete valid
+    /// signed integer width (`2..=64`), canonicalizes to `Type::SizedNumeric`.
+    pub fn symbolic_signed(&mut self, width: IndexId) -> TypeId {
+        if let Ok(Some(resolved)) = NumericWidth::parameterized_integer_index(width, true, self) {
+            return self.sized_numeric(Primitive::Int, resolved);
+        }
+        self.intern(Type::SymbolicSigned { width })
+    }
+
+    /// Allocate a symbolic parameterized unsigned integer (`unsigned[W]` when the width
+    /// depends on a generic `size` parameter). If `width` evaluates to a concrete valid
+    /// unsigned integer width (`1..=64`), canonicalizes to `Type::SizedNumeric`.
+    pub fn symbolic_unsigned(&mut self, width: IndexId) -> TypeId {
+        if let Ok(Some(resolved)) = NumericWidth::parameterized_integer_index(width, false, self) {
+            return self.sized_numeric(Primitive::Int, resolved);
+        }
+        self.intern(Type::SymbolicUnsigned { width })
+    }
+
     /// Policy, width, rounded endpoint bits and upper-end posture of a ranged float; aliases peeled.
     #[must_use]
     pub fn ranged_float_parts(
@@ -1957,7 +1989,13 @@ impl TypeTable {
             return false;
         }
         match (a, b) {
-            (Type::Primitive(pa), Type::Primitive(pb)) => pa == pb,
+            (Type::Primitive(pa), Type::Primitive(pb)) => {
+                pa == pb
+                    || matches!(
+                        (pa, pb),
+                        (Primitive::Int, Primitive::Signed) | (Primitive::Signed, Primitive::Int)
+                    )
+            }
             (Type::SizedNumeric(pa, aw), Type::SizedNumeric(pb, bw)) => pa == pb && aw == bw,
             (Type::Bits(aw), Type::Bits(bw)) => aw == bw,
             (Type::ModularWord(aw), Type::ModularWord(bw))
@@ -2028,17 +2066,29 @@ impl TypeTable {
                     && self.index_equals(*a_e, *b_e)
                     && self.index_equals(*a_m, *b_m)
             }
+            (Type::SymbolicSigned { width: a }, Type::SymbolicSigned { width: b })
+            | (Type::SymbolicUnsigned { width: a }, Type::SymbolicUnsigned { width: b }) => {
+                self.index_equals(*a, *b)
+            }
             (Type::SizedInstant(ap), Type::SizedInstant(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
             (Type::Primitive(Primitive::Instant), Type::SizedInstant(_))
             | (Type::SizedInstant(_), Type::Primitive(Primitive::Instant)) => false,
             (
-                Type::Primitive(Primitive::Int),
+                Type::Primitive(Primitive::Int | Primitive::Signed),
                 Type::SizedNumeric(Primitive::Int, NumericWidth::I64),
             )
             | (
                 Type::SizedNumeric(Primitive::Int, NumericWidth::I64),
-                Type::Primitive(Primitive::Int),
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+            ) => true,
+            (
+                Type::Primitive(Primitive::Unsigned),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64),
+            )
+            | (
+                Type::SizedNumeric(Primitive::Int, NumericWidth::U64),
+                Type::Primitive(Primitive::Unsigned),
             ) => true,
             (
                 Type::Primitive(Primitive::Float),
@@ -2472,6 +2522,8 @@ impl TypeTable {
                     Primitive::None
                     | Primitive::Bool
                     | Primitive::Int
+                    | Primitive::Signed
+                    | Primitive::Unsigned
                     | Primitive::Float
                     | Primitive::String
                     | Primitive::Ascii,
@@ -2502,7 +2554,16 @@ impl TypeTable {
                     && self.index_equals(*a_e, *b_e)
                     && self.index_equals(*a_m, *b_m)
             }
-            (Type::SymbolicFloat { .. }, Type::Primitive(Primitive::Value)) => true,
+            (Type::SymbolicSigned { width: a }, Type::SymbolicSigned { width: b })
+            | (Type::SymbolicUnsigned { width: a }, Type::SymbolicUnsigned { width: b }) => {
+                self.index_equals(*a, *b)
+            }
+            (
+                Type::SymbolicFloat { .. }
+                | Type::SymbolicSigned { .. }
+                | Type::SymbolicUnsigned { .. },
+                Type::Primitive(Primitive::Value),
+            ) => true,
 
             // Complex value types are invariant in their component float width;
             // explicit `↦` converts between component widths.
@@ -3026,6 +3087,22 @@ pub enum Type {
     /// is a bare signed IEEE binary float (`f16`, `bf16`, `f32`, `f64`, or `float[E, M]`
     /// with `S = 1, M >= 1`), or a generic/symbolic float parameter before specialization.
     Complex(TypeId),
+
+    /// Parameterized signed integer `signed[W]` (`la`: `signatus[W]`) whose width
+    /// extent is a symbolic `size` term (generic `<size W>`). Concrete literal
+    /// extents canonicalize to [`Type::SizedNumeric`] via [`TypeTable::symbolic_signed`].
+    /// Appended to preserve postcard discriminants of preceding `Type` variants.
+    SymbolicSigned {
+        width: IndexId,
+    },
+
+    /// Parameterized unsigned integer `unsigned[W]` (`la`: `insignatus[W]`) whose width
+    /// extent is a symbolic `size` term (generic `<size W>`). Concrete literal
+    /// extents canonicalize to [`Type::SizedNumeric`] via [`TypeTable::symbolic_unsigned`].
+    /// Appended to preserve postcard discriminants of preceding `Type` variants.
+    SymbolicUnsigned {
+        width: IndexId,
+    },
 }
 
 impl Hash for Type {
@@ -3157,6 +3234,7 @@ impl Hash for Type {
                 exp.hash(state);
                 mant.hash(state);
             }
+            Self::SymbolicSigned { width } | Self::SymbolicUnsigned { width } => width.hash(state),
             Self::Complex(component) => component.hash(state),
             Self::Error => {}
         }
@@ -3394,6 +3472,14 @@ pub enum Primitive {
     /// allocates. Element of `textus` / `ascii` iteration and of `ascii[i]`;
     /// `ascii<1> → littera → textus` widen implicitly.
     Char,
+
+    /// Bare host-only signed integer (`signed`, `la`: `signatus`), defaulting to `i64`.
+    /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
+    Signed,
+
+    /// Bare host-only unsigned integer (`unsigned`, `la`: `insignatus`), defaulting to `u64`.
+    /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
+    Unsigned,
 }
 
 impl Primitive {
@@ -3427,6 +3513,8 @@ impl Primitive {
             Self::Value => "valor",
             Self::Instant => "instans",
             Self::Char => "littera",
+            Self::Signed => "signatus",
+            Self::Unsigned => "insignatus",
         }
     }
 }
@@ -3990,6 +4078,8 @@ impl BuiltinTypeHead {
             Self::Primitive(Primitive::Value) => Syntax::DynamicValue,
             Self::Primitive(Primitive::Instant) => Syntax::Instant,
             Self::Primitive(Primitive::Char) => Syntax::Char,
+            Self::Primitive(Primitive::Signed) => Syntax::Signed,
+            Self::Primitive(Primitive::Unsigned) => Syntax::Unsigned,
             Self::Collection(CollectionKind::List) => Syntax::List,
             Self::Collection(CollectionKind::Map) => Syntax::Map,
             Self::Collection(CollectionKind::Ledger) => Syntax::Ledger,
@@ -4091,8 +4181,9 @@ impl BuiltinTypeHead {
 fn is_numeric_carrier(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int | Primitive::Float)
-            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float
+        ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -4110,8 +4201,9 @@ pub const INTERVALLUM_BOUND_MSG: &str = "intervallum bound type must be numerus 
 pub fn is_intervallum_bound_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Int | Primitive::Instant)
-            | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Instant
+        ) | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt {
                 policy: IntPolicy::Trapping,
                 ..
@@ -4311,6 +4403,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         Type::SymbolicFloat { sign, exp, mant } => {
             index_in_bounds(sign) && index_in_bounds(exp) && index_in_bounds(mant)
         }
+        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => index_in_bounds(width),
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
         | Type::SizedNumeric(_, _)

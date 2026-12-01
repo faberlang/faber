@@ -915,8 +915,11 @@ fn layout_kind_for_type(
         Type::Primitive(Primitive::Bool) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::Bool))
         }
-        Type::Primitive(Primitive::Int) => {
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::I64))
+        }
+        Type::Primitive(Primitive::Unsigned) => {
+            LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::U64))
         }
         Type::Primitive(Primitive::Float) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::F64))
@@ -1025,7 +1028,9 @@ fn layout_kind_for_type(
         | Type::Func(_)
         | Type::BoundedQueue { .. }
         | Type::BoundedStack { .. }
-        | Type::SymbolicFloat { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::SymbolicFloat { .. }
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());

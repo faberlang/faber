@@ -567,6 +567,8 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::InferUnion(_)
             | Type::MarkerHole { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::Error => {}
         }
     }

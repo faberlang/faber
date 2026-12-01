@@ -1655,6 +1655,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
             Primitive::Json => "json",
             Primitive::Value => "valor",
             Primitive::Instant => "instans",
+            Primitive::Signed | Primitive::Unsigned => prim.canonical_name(),
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,

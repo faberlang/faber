@@ -105,6 +105,12 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 BitsWidth::B8.faber_marker()
             ),
+            Type::Primitive(Primitive::Signed) => surface
+                .type_surface(TypeBindingKind::ParamSigned)
+                .to_owned(),
+            Type::Primitive(Primitive::Unsigned) => surface
+                .type_surface(TypeBindingKind::ParamUnsigned)
+                .to_owned(),
             Type::Primitive(prim) => surface
                 .type_surface(TypeBindingKind::Primitive(*prim))
                 .to_owned(),
@@ -533,6 +539,16 @@ impl super::FaberCodegen<'_> {
                     let sign_s = self.format_figura(*sign, surface);
                     format!("{head}[{sign_s}, {exp_s}, {mant_s}]")
                 }
+            }
+            Type::SymbolicSigned { width } => {
+                let head = surface.type_surface(TypeBindingKind::ParamSigned);
+                let width_s = self.format_figura(*width, surface);
+                format!("{head}[{width_s}]")
+            }
+            Type::SymbolicUnsigned { width } => {
+                let head = surface.type_surface(TypeBindingKind::ParamUnsigned);
+                let width_s = self.format_figura(*width, surface);
+                format!("{head}[{width_s}]")
             }
         }
     }
@@ -1058,6 +1074,18 @@ impl super::FaberCodegen<'_> {
                     BitsWidth::B8.faber_marker()
                 ))
             }
+            Type::Primitive(Primitive::Signed) => {
+                Self::expect_no_form_args(form)?;
+                Ok(surface
+                    .type_surface(TypeBindingKind::ParamSigned)
+                    .to_owned())
+            }
+            Type::Primitive(Primitive::Unsigned) => {
+                Self::expect_no_form_args(form)?;
+                Ok(surface
+                    .type_surface(TypeBindingKind::ParamUnsigned)
+                    .to_owned())
+            }
             Type::Primitive(prim) => {
                 Self::expect_no_form_args(form)?;
                 Ok(surface
@@ -1095,6 +1123,18 @@ impl super::FaberCodegen<'_> {
                     let sign_s = self.format_figura(*sign, surface);
                     Ok(format!("{head}[{sign_s}, {exp_s}, {mant_s}]"))
                 }
+            }
+            Type::SymbolicSigned { width } => {
+                Self::expect_no_form_args(form)?;
+                let head = surface.type_surface(TypeBindingKind::ParamSigned);
+                let width_s = self.format_figura(*width, surface);
+                Ok(format!("{head}[{width_s}]"))
+            }
+            Type::SymbolicUnsigned { width } => {
+                Self::expect_no_form_args(form)?;
+                let head = surface.type_surface(TypeBindingKind::ParamUnsigned);
+                let width_s = self.format_figura(*width, surface);
+                Ok(format!("{head}[{width_s}]"))
             }
             Type::SizedInstant(precision) => {
                 Self::expect_no_form_args(form)?;

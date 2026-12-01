@@ -997,6 +997,9 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 visit_index(types, *exp, seen_indices, output);
                 visit_index(types, *mant, seen_indices, output);
             }
+            Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+                visit_index(types, *width, seen_indices, output);
+            }
             Type::Map(key, value)
             | Type::Ledger(key, value)
             | Type::PromiseFailable(key, value)

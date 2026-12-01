@@ -870,6 +870,76 @@ impl TypeChecker<'_> {
                 };
                 return self.types.symbolic_float(sign, exp, mant);
             }
+            (Type::SymbolicSigned { width: wa }, Type::SymbolicSigned { width: wb }) => {
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_signed(width);
+            }
+            (Type::SymbolicUnsigned { width: wa }, Type::SymbolicUnsigned { width: wb }) => {
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_unsigned(width);
+            }
+            (Type::SymbolicSigned { width: wa }, Type::SizedNumeric(Primitive::Int, width))
+            | (Type::SizedNumeric(Primitive::Int, width), Type::SymbolicSigned { width: wa }) => {
+                if width.is_signed_int()
+                    && let Some(bits) = width.int_bit_width()
+                {
+                    let wb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(bits)));
+                    let Ok(width) =
+                        super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                    else {
+                        return self.error_type;
+                    };
+                    return self.types.symbolic_signed(width);
+                }
+            }
+            (Type::SymbolicUnsigned { width: wa }, Type::SizedNumeric(Primitive::Int, width))
+            | (Type::SizedNumeric(Primitive::Int, width), Type::SymbolicUnsigned { width: wa }) => {
+                if width.is_unsigned_int()
+                    && let Some(bits) = width.int_bit_width()
+                {
+                    let wb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(bits)));
+                    let Ok(width) =
+                        super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                    else {
+                        return self.error_type;
+                    };
+                    return self.types.symbolic_unsigned(width);
+                }
+            }
+            (
+                Type::SymbolicSigned { width: wa },
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+            )
+            | (
+                Type::Primitive(Primitive::Int | Primitive::Signed),
+                Type::SymbolicSigned { width: wa },
+            ) => {
+                let wb = self.types.intern_index(radix_types::IndexExpr::Literal(64));
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_signed(width);
+            }
+            (Type::SymbolicUnsigned { width: wa }, Type::Primitive(Primitive::Unsigned))
+            | (Type::Primitive(Primitive::Unsigned), Type::SymbolicUnsigned { width: wa }) => {
+                let wb = self.types.intern_index(radix_types::IndexExpr::Literal(64));
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_unsigned(width);
+            }
             (
                 Type::BoundedArray {
                     element: ea,

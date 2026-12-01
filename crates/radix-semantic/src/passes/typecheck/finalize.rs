@@ -294,6 +294,14 @@ impl TypeChecker<'_> {
                 let mant = self.canonicalize_index(mant);
                 self.types.symbolic_float(sign, exp, mant)
             }
+            Type::SymbolicSigned { width } => {
+                let width = self.canonicalize_index(width);
+                self.types.symbolic_signed(width)
+            }
+            Type::SymbolicUnsigned { width } => {
+                let width = self.canonicalize_index(width);
+                self.types.symbolic_unsigned(width)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.canonicalize_type(element);
                 let capacity = self.canonicalize_index(capacity);

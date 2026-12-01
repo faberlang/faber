@@ -342,6 +342,16 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                 format!("{head}[{sign_s}, {exp_s}, {mant_s}]")
             }
         }
+        Type::SymbolicSigned { width } => {
+            let head = type_word(TypeBindingKind::ParamSigned);
+            let width_s = format_capacity(*width, types, interner, locale_pack);
+            format!("{head}[{width_s}]")
+        }
+        Type::SymbolicUnsigned { width } => {
+            let head = type_word(TypeBindingKind::ParamUnsigned);
+            let width_s = format_capacity(*width, types, interner, locale_pack);
+            format!("{head}[{width_s}]")
+        }
 
         Type::Option(inner) => {
             // Optionality is idempotent in this display: repeating `∪ <none>` would obscure the
@@ -530,6 +540,10 @@ fn primitive_to_surface(prim: Primitive, locale_pack: Option<&LocalePack>) -> St
         ),
         // Internal display name only; there is no source spelling.
         Primitive::Match => "match".to_owned(),
+        Primitive::Signed => surface_for_type(locale_pack, TypeBindingKind::ParamSigned).to_owned(),
+        Primitive::Unsigned => {
+            surface_for_type(locale_pack, TypeBindingKind::ParamUnsigned).to_owned()
+        }
         other => surface_for_type(locale_pack, TypeBindingKind::Primitive(other)).to_owned(),
     }
 }

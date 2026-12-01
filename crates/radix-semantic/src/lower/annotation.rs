@@ -1196,6 +1196,8 @@ impl Lowerer<'_> {
             | Type::PolicyFloat(..)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)

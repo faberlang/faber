@@ -144,6 +144,40 @@ fn parameterized_integer_widths_round_trip_through_image_codecs() {
 }
 
 #[test]
+fn symbolic_integer_and_bare_primitive_types_round_trip_through_image_codecs() {
+    use radix_types::{IndexExpr, Primitive, Type};
+
+    let mut table = TypeTable::new();
+    let width_param = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(77)));
+    let sym_signed = table.symbolic_signed(width_param);
+    let sym_unsigned = table.symbolic_unsigned(width_param);
+    let bare_signed = table.primitive(Primitive::Signed);
+    let bare_unsigned = table.primitive(Primitive::Unsigned);
+    let expected = [
+        (sym_signed, Type::SymbolicSigned { width: width_param }),
+        (sym_unsigned, Type::SymbolicUnsigned { width: width_param }),
+        (bare_signed, Type::Primitive(Primitive::Signed)),
+        (bare_unsigned, Type::Primitive(Primitive::Unsigned)),
+    ];
+
+    let snapshot = table.snapshot();
+    let mut text = text_image();
+    text.types.table = snapshot.clone();
+    let encoded = encode_text_image(&text).expect("encode text image");
+    let decoded = decode_text_image(&encoded, "0.79.0").expect("decode text image");
+    let mut binary = binary_image();
+    binary.types.table = snapshot;
+    let bytes = encode_binary_image(&binary).expect("encode binary image");
+    let decoded_binary = decode_binary_image(&bytes, "0.79.0").expect("decode binary image");
+    for snapshot in [decoded.types.table, decoded_binary.types.table] {
+        let restored = TypeTable::from_snapshot(snapshot).expect("restore type table");
+        for (id, ty) in &expected {
+            assert_eq!(restored.get(*id), ty);
+        }
+    }
+}
+
+#[test]
 fn decode_rejects_unsupported_version() {
     // A pre-break version-5 image fails closed under the clean-break
     // ratchet (the image schema now carries the DeviceArtifact packet).

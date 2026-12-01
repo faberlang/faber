@@ -187,7 +187,11 @@ impl TypeChecker<'_> {
             | Type::PolicyFloat(_, _)
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
-            | Type::Primitive(Primitive::Int | Primitive::Float) => {
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
+            | Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+            ) => {
                 self.check_verte_numeric_fact(source, source_resolved, effective_target, span);
             }
             Type::Map(..) => {

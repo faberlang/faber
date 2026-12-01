@@ -33,6 +33,14 @@ pub(super) const FAMILY_INF: &str = "inf";
 /// explicit integer width (`i32`, `i64`, etc.).
 pub(super) const FAMILY_INT: &str = "int";
 
+/// Family label of the bare host-only `signed` (`signatus`) type: kernels
+/// require an explicit integer width (`signed[W]`, `i32`, `i64`, etc.).
+pub(super) const FAMILY_SIGNED: &str = "signed";
+
+/// Family label of the bare host-only `unsigned` (`insignatus`) type: kernels
+/// require an explicit integer width (`unsigned[W]`, `u32`, `u64`, etc.).
+pub(super) const FAMILY_UNSIGNED: &str = "unsigned";
+
 /// Family label of a `saturating<float>` cell: admitted by the language, but
 /// its device lowering is not built; a named refusal until it is.
 pub(super) const FAMILY_SATURATING_FLOAT: &str = "saturating<float>";
@@ -162,6 +170,8 @@ impl Walk<'_> {
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::Complex(_)
             | Type::Bits(_)
             | Type::ModularWord(_)
@@ -215,6 +225,8 @@ fn primitive_family(primitive: Primitive) -> Option<&'static str> {
         | Primitive::Instant
         | Primitive::Char => Some(primitive.canonical_name()),
         Primitive::Int => Some(FAMILY_INT),
+        Primitive::Signed => Some(FAMILY_SIGNED),
+        Primitive::Unsigned => Some(FAMILY_UNSIGNED),
         Primitive::Float
         | Primitive::Bool
         | Primitive::None

@@ -395,6 +395,8 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::PolicyFloat(_, _)
         | Type::RangedFloat { .. }
         | Type::SymbolicFloat { .. }
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. }
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstant(_)
         | Type::Param(_)

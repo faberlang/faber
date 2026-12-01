@@ -2096,7 +2096,8 @@ pub fn float_holds_integer(width: NumericWidth, value: i128) -> bool {
 #[allow(clippy::match_same_arms)]
 pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
         Type::SizedNumeric(Primitive::Int | Primitive::Float, width) => Some(*width),
         Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
@@ -2119,7 +2120,8 @@ pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
 #[must_use]
 pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::SizedNumeric(Primitive::Int, width)
             if width.integer_range().is_some() || width.is_unbounded() =>
         {
@@ -2295,7 +2297,7 @@ pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => true,
         // `u64` and `inf` do not fit the `i64` index boundary.
         Type::SizedNumeric(Primitive::Int, width)
         | Type::RangedInt { width, .. }
@@ -2339,9 +2341,8 @@ pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
 pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidth> {
     match types.get(elem) {
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => None,
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
-            Some(NumericWidth::F64)
-        }
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::SizedNumeric(Primitive::Int, _) => Some(NumericWidth::F64),
         Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
         Type::SizedNumeric(Primitive::Float, width) => Some(*width),
         Type::Alias(_, inner) => tensor_media_width(types, *inner),
@@ -2365,7 +2366,9 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         // Unbounded magnitude has no fixed device element layout, even within a numeric family.
         Type::SizedNumeric(_, width) if width.is_unbounded() => false,
-        Type::Primitive(Primitive::Int | Primitive::Float) => true,
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        ) => true,
         Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => true,
         Type::Alias(_, inner) => is_tensor_numeric_element(types, *inner),
         _ => false,
@@ -2591,7 +2594,8 @@ pub fn tensor_element_conversio_allowed(types: &TypeTable, from: TypeId, to: Typ
     }
     if let (
         Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _),
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::SizedNumeric(Primitive::Int, _),
     ) = (types.get(from), types.get(to))
     {
         true

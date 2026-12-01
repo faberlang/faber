@@ -1367,6 +1367,14 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             crate::semantic::format_figura(*exp, &analysis.types, &analysis.interner),
             crate::semantic::format_figura(*mant, &analysis.types, &analysis.interner)
         ),
+        Type::SymbolicSigned { width } => format!(
+            "symbolic-signed<{}>",
+            crate::semantic::format_figura(*width, &analysis.types, &analysis.interner)
+        ),
+        Type::SymbolicUnsigned { width } => format!(
+            "symbolic-unsigned<{}>",
+            crate::semantic::format_figura(*width, &analysis.types, &analysis.interner)
+        ),
         Type::Map(key, value) => format!(
             "map<{},{}>",
             canonical_type_shape(analysis, *key, active),

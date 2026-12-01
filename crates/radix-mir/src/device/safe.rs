@@ -715,7 +715,9 @@ impl<'a> DeviceSafeClassifier<'a> {
                 | Primitive::Json
                 | Primitive::Value
                 | Primitive::Unknown
-                | Primitive::Instant,
+                | Primitive::Instant
+                | Primitive::Signed
+                | Primitive::Unsigned,
             )
             | Type::SizedInstant(_)
             | Type::PolicyFloat(_, _)
@@ -771,6 +773,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::Struct(_) => {
                 self.machine
                     .record_policy(format!("device aggregate value type {semantic:?}"));

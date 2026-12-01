@@ -127,7 +127,8 @@ mod host_execution_project_test;
 // Version 15 is the current package MIR schema before character classification.
 // Version 16 adds `MirIntrinsic::CharClassification` to the serialized MIR program.
 // Version 17 carries the authored thread-region mode in device function metadata.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 17;
+// Version 18 adds `Type::SymbolicSigned`/`SymbolicUnsigned` and `Primitive::Signed`/`Unsigned`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 18;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

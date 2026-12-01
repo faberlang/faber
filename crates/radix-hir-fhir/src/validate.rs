@@ -3300,6 +3300,10 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_index(*exp)?;
                 checks.check_index(*mant)?;
             }
+            radix_types::Type::SymbolicSigned { width }
+            | radix_types::Type::SymbolicUnsigned { width } => {
+                checks.check_index(*width)?;
+            }
             radix_types::Type::Struct(d)
             | radix_types::Type::Enum(d)
             | radix_types::Type::Interface(d) => {

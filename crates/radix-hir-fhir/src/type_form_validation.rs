@@ -1728,7 +1728,9 @@ fn validate_type_form(
                 radix_types::Type::Bits(_)
                 | radix_types::Type::Words { .. }
                 | radix_types::Type::Pages { .. }
-                | radix_types::Type::SymbolicFloat { .. } => {
+                | radix_types::Type::SymbolicFloat { .. }
+                | radix_types::Type::SymbolicSigned { .. }
+                | radix_types::Type::SymbolicUnsigned { .. } => {
                     // A bare width word (`b8`, `w4`, `p4`) is authored at SHORT level; the
                     // long form remains legal for a spelled-out head (`words<size N>`, `pages<size N>`).
                     if !matches!(level.0, 0 | 1) || !form.args.is_empty() {

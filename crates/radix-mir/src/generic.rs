@@ -401,6 +401,38 @@ fn try_bind_generic_type_witness(
                 && try_bind_index_literal(types, *ee, u64::from(fmt.exp_bits()), shape_bindings)
                 && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), shape_bindings)
         }
+        (Type::SymbolicSigned { width: ew }, Type::SymbolicSigned { width: aw })
+        | (Type::SymbolicUnsigned { width: ew }, Type::SymbolicUnsigned { width: aw }) => {
+            try_bind_index_witness(types, *ew, *aw, shape_bindings)
+        }
+        (
+            Type::SymbolicSigned { width: ew },
+            Type::SizedNumeric(radix_types::Primitive::Int, width),
+        ) => width
+            .is_signed_int()
+            .then(|| width.int_bit_width())
+            .flatten()
+            .is_some_and(|bits| {
+                try_bind_index_literal(types, *ew, u64::from(bits), shape_bindings)
+            }),
+        (
+            Type::SymbolicUnsigned { width: ew },
+            Type::SizedNumeric(radix_types::Primitive::Int, width),
+        ) => width
+            .is_unsigned_int()
+            .then(|| width.int_bit_width())
+            .flatten()
+            .is_some_and(|bits| {
+                try_bind_index_literal(types, *ew, u64::from(bits), shape_bindings)
+            }),
+        (
+            Type::SymbolicSigned { width: ew },
+            Type::Primitive(radix_types::Primitive::Int | radix_types::Primitive::Signed),
+        )
+        | (
+            Type::SymbolicUnsigned { width: ew },
+            Type::Primitive(radix_types::Primitive::Unsigned),
+        ) => try_bind_index_literal(types, *ew, 64, shape_bindings),
         (
             Type::BoundedArray {
                 element: expected_element,
@@ -1693,6 +1725,30 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let target = concrete.unwrap_or(Type::SymbolicFloat { sign, exp, mant });
             resolve_type(types, &target, span, index)
         }
+        Type::SymbolicSigned { width } => {
+            let width = types.substitute_index(width, shape_bindings, span)?;
+            let concrete = match types.get_index(width) {
+                IndexExpr::Literal(bits) => u8::try_from(bits)
+                    .ok()
+                    .and_then(radix_types::NumericWidth::signed_int)
+                    .map(|w| Type::SizedNumeric(radix_types::Primitive::Int, w)),
+                _ => None,
+            };
+            let target = concrete.unwrap_or(Type::SymbolicSigned { width });
+            resolve_type(types, &target, span, index)
+        }
+        Type::SymbolicUnsigned { width } => {
+            let width = types.substitute_index(width, shape_bindings, span)?;
+            let concrete = match types.get_index(width) {
+                IndexExpr::Literal(bits) => u8::try_from(bits)
+                    .ok()
+                    .and_then(radix_types::NumericWidth::unsigned_int)
+                    .map(|w| Type::SizedNumeric(radix_types::Primitive::Int, w)),
+                _ => None,
+            };
+            let target = concrete.unwrap_or(Type::SymbolicUnsigned { width });
+            resolve_type(types, &target, span, index)
+        }
         Type::Atomic(inner) => instantiate_unary_type(
             types,
             inner,
@@ -2359,6 +2415,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
             index_contains_param(types, *sign)
                 || index_contains_param(types, *exp)
                 || index_contains_param(types, *mant)
+        }
+        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+            index_contains_param(types, *width)
         }
         Type::Map(key, value)
         | Type::Ledger(key, value)

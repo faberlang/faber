@@ -358,7 +358,8 @@ pub fn format_subject(types: &TypeTable, ty: TypeId) -> FormatSubject {
     let (_, payload) = types.peel_access_marker(ty);
     match types.get(payload) {
         Type::Alias(_, inner) | Type::Ref(_, inner) => format_subject(types, *inner),
-        Type::Primitive(Primitive::Int) => FormatSubject::Signed,
+        Type::Primitive(Primitive::Int | Primitive::Signed) => FormatSubject::Signed,
+        Type::Primitive(Primitive::Unsigned) => FormatSubject::Unsigned,
         Type::SizedNumeric(Primitive::Int, width) | Type::ModularWord(width) => {
             numerus_subject(*width)
         }

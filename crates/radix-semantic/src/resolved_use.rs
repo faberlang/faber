@@ -542,6 +542,8 @@ impl UseVisitor<'_> {
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. }
             | Type::SizedInstant(_)
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }

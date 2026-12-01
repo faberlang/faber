@@ -1174,6 +1174,14 @@ fn contains_unresolved_type(
                 require_concrete_sizes,
             )
         }
+        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+            !index_is_specializable(
+                *width,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            )
+        }
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromiseFailable(key, value)

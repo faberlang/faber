@@ -387,6 +387,8 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::Pages { .. }
         | Type::Complex(_)
         | Type::SymbolicFloat { .. }
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)

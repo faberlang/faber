@@ -230,6 +230,172 @@ fn parameterized_integer_types_preserve_shorthand_equality_and_hash() {
 }
 
 #[test]
+fn symbolic_signed_unsigned_ctors_canonicalize_and_intern() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    fn hash_type(ty: &Type) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        ty.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    let mut types = TypeTable::new();
+
+    // Concrete valid widths canonicalize identically to shorthand SizedNumeric.
+    for (bits, signed, width) in [
+        (2, true, NumericWidth::SignedBits(2)),
+        (3, true, NumericWidth::SignedBits(3)),
+        (8, true, NumericWidth::I8),
+        (64, true, NumericWidth::I64),
+        (1, false, NumericWidth::UnsignedBits(1)),
+        (8, false, NumericWidth::U8),
+        (64, false, NumericWidth::U64),
+    ] {
+        let index = types.intern_index(IndexExpr::Literal(bits));
+        let constructed = if signed {
+            types.symbolic_signed(index)
+        } else {
+            types.symbolic_unsigned(index)
+        };
+        let shorthand = types.sized_numeric(Primitive::Int, width);
+        assert_eq!(constructed, shorthand, "bits={bits}, signed={signed}");
+    }
+
+    // Static affine/divide expressions that evaluate to valid widths also canonicalize.
+    let sixteen = types.intern_index(IndexExpr::Literal(16));
+    let eight = types.intern_index(IndexExpr::Divide {
+        numerator: sixteen,
+        divisor: 2,
+    });
+    assert_eq!(
+        types.symbolic_signed(eight),
+        types.sized_numeric(Primitive::Int, NumericWidth::I8)
+    );
+    assert_eq!(
+        types.symbolic_unsigned(eight),
+        types.sized_numeric(Primitive::Int, NumericWidth::U8)
+    );
+
+    // Symbolic extents intern as SymbolicSigned / SymbolicUnsigned.
+    let w = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(41)));
+    let w_dup = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(41)));
+    let w_other = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(42)));
+    assert_ne!(w, w_dup);
+    let sym_signed = types.symbolic_signed(w);
+    let sym_signed_equiv = types.symbolic_signed(w_dup);
+    let sym_signed_other = types.symbolic_signed(w_other);
+    let sym_unsigned = types.symbolic_unsigned(w);
+    let sym_unsigned_equiv = types.symbolic_unsigned(w_dup);
+    assert_ne!(sym_signed, sym_signed_equiv);
+    assert_ne!(sym_unsigned, sym_unsigned_equiv);
+
+    assert_eq!(types.get(sym_signed), &Type::SymbolicSigned { width: w });
+    assert_eq!(
+        types.get(sym_unsigned),
+        &Type::SymbolicUnsigned { width: w }
+    );
+    assert!(types.equals(sym_signed, sym_signed));
+    assert!(types.equals(sym_signed, sym_signed_equiv));
+    assert!(!types.equals(sym_signed, sym_signed_other));
+    assert!(types.equals(sym_unsigned, sym_unsigned_equiv));
+    assert!(!types.equals(sym_signed, sym_unsigned));
+
+    // Invalid concrete widths stay interned on the infallible constructor (matching symbolic_float).
+    let one = types.intern_index(IndexExpr::Literal(1));
+    let invalid_signed = types.symbolic_signed(one);
+    assert_eq!(
+        types.get(invalid_signed),
+        &Type::SymbolicSigned { width: one }
+    );
+    let sixty_five = types.intern_index(IndexExpr::Literal(65));
+    let invalid_unsigned = types.symbolic_unsigned(sixty_five);
+    assert_eq!(
+        types.get(invalid_unsigned),
+        &Type::SymbolicUnsigned { width: sixty_five }
+    );
+
+    // Hash distinguishes Signed vs Unsigned and preserves snapshot bounds.
+    assert_ne!(
+        hash_type(types.get(sym_signed)),
+        hash_type(types.get(sym_unsigned))
+    );
+    let restored = TypeTable::from_snapshot(types.snapshot()).expect("snapshot restores");
+    assert_eq!(restored.get(sym_signed), &Type::SymbolicSigned { width: w });
+    assert_eq!(
+        restored.get(sym_unsigned),
+        &Type::SymbolicUnsigned { width: w }
+    );
+
+    // Assignability to Value and self-assignability.
+    let value = types.primitive(Primitive::Value);
+    assert!(types.is_assignable(sym_signed, sym_signed_equiv));
+    assert!(types.is_assignable(sym_unsigned, sym_unsigned_equiv));
+    assert!(!types.is_assignable(sym_signed, sym_unsigned));
+    assert!(types.is_assignable(sym_signed, value));
+    assert!(types.is_assignable(sym_unsigned, value));
+}
+
+#[test]
+fn primitive_signed_unsigned_transitional_equality_and_lattice() {
+    let mut types = TypeTable::new();
+    let bare_int = types.primitive(Primitive::Int);
+    let bare_signed = types.primitive(Primitive::Signed);
+    let bare_unsigned = types.primitive(Primitive::Unsigned);
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let u32_ty = types.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let value = types.primitive(Primitive::Value);
+
+    // Canonical names stay display-only; Primitive::from_name must NOT intercept signatus/insignatus.
+    assert_eq!(Primitive::Signed.canonical_name(), "signatus");
+    assert_eq!(Primitive::Unsigned.canonical_name(), "insignatus");
+    assert_eq!(Primitive::from_name("signatus"), None);
+    assert_eq!(Primitive::from_name("insignatus"), None);
+    assert_eq!(
+        crate::BuiltinTypeHead::from_canonical_name("signatus"),
+        Some(crate::BuiltinTypeHead::Signed)
+    );
+    assert_eq!(
+        crate::BuiltinTypeHead::from_canonical_name("insignatus"),
+        Some(crate::BuiltinTypeHead::Unsigned)
+    );
+
+    // Equivalence classes: {Int, Signed, i64} and {Unsigned, u64}.
+    assert!(types.equals(bare_int, bare_signed));
+    assert!(types.equals(bare_signed, bare_int));
+    assert!(types.equals(bare_signed, i64_ty));
+    assert!(types.equals(i64_ty, bare_signed));
+    assert!(types.equals(bare_unsigned, u64_ty));
+    assert!(types.equals(u64_ty, bare_unsigned));
+    assert!(!types.equals(bare_signed, bare_unsigned));
+    assert!(!types.equals(bare_int, bare_unsigned));
+    assert!(!types.equals(bare_unsigned, i64_ty));
+
+    // Union sort keys agree across each equivalence class.
+    assert_eq!(
+        types.union_member_sort_key(bare_int),
+        types.union_member_sort_key(bare_signed)
+    );
+    assert_eq!(
+        types.union_member_sort_key(bare_signed),
+        types.union_member_sort_key(i64_ty)
+    );
+    assert_eq!(
+        types.union_member_sort_key(bare_unsigned),
+        types.union_member_sort_key(u64_ty)
+    );
+
+    // Widening and dynamic value assignability.
+    assert!(types.is_assignable(i32_ty, bare_signed));
+    assert!(types.is_assignable(u32_ty, bare_unsigned));
+    assert!(!types.is_assignable(bare_signed, bare_unsigned));
+    assert!(!types.is_assignable(bare_unsigned, bare_signed));
+    assert!(types.is_assignable(bare_signed, value));
+    assert!(types.is_assignable(bare_unsigned, value));
+}
+
+#[test]
 fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
     let mut types = TypeTable::new();
     let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));

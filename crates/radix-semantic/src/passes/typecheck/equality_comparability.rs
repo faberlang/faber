@@ -116,7 +116,9 @@ impl TypeChecker<'_> {
             | Type::MarkerHole { .. }
             | Type::Intersection(_)
             | Type::Error
-            | Type::SymbolicFloat { .. } => (false, None),
+            | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. } => (false, None),
         }
     }
     /// Inspect stored fields after substituting an applied nominal's witnesses.

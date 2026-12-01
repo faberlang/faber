@@ -647,6 +647,14 @@ pub(crate) fn import_semantic_type_basic(
             let mant = import_index_expr_basic(source, target, mant);
             target.symbolic_float(sign, exp, mant)
         }
+        Type::SymbolicSigned { width } => {
+            let width = import_index_expr_basic(source, target, width);
+            target.symbolic_signed(width)
+        }
+        Type::SymbolicUnsigned { width } => {
+            let width = import_index_expr_basic(source, target, width);
+            target.symbolic_unsigned(width)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_basic(source, target, key, imported);
             let value = import_semantic_type_basic(source, target, value, imported);
@@ -1025,6 +1033,9 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
             index_contains_symbolic(*sign, types)
                 || index_contains_symbolic(*exp, types)
                 || index_contains_symbolic(*mant, types)
+        }
+        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+            index_contains_symbolic(*width, types)
         }
         Type::WitnessRangedInt { lo, hi, .. } => {
             require_concrete_sizes

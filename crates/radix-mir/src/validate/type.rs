@@ -1108,7 +1108,9 @@ impl Validator<'_, '_> {
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::SymbolicFloat { .. } => {}
+            | Type::SymbolicFloat { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. } => {}
         }
     }
 

@@ -1827,6 +1827,14 @@ pub(super) fn import_semantic_type_with_nominal(
             let mant = import_index_expr_with_nominal(source, target, mant, nominal);
             target.symbolic_float(sign, exp, mant)
         }
+        Type::SymbolicSigned { width } => {
+            let width = import_index_expr_with_nominal(source, target, width, nominal);
+            target.symbolic_signed(width)
+        }
+        Type::SymbolicUnsigned { width } => {
+            let width = import_index_expr_with_nominal(source, target, width, nominal);
+            target.symbolic_unsigned(width)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_with_nominal(source, target, key, imported, nominal);
             let value = import_semantic_type_with_nominal(source, target, value, imported, nominal);

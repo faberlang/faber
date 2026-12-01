@@ -520,7 +520,12 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
         width: None,
     };
     match ty {
-        Type::Primitive(Primitive::Int) => Some(fact(NumericFactFamily::SignedInt { rank: 64 })),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            Some(fact(NumericFactFamily::SignedInt { rank: 64 }))
+        }
+        Type::Primitive(Primitive::Unsigned) => {
+            Some(fact(NumericFactFamily::UnsignedInt { rank: 64 }))
+        }
         Type::Primitive(Primitive::Float) => Some(fact(NumericFactFamily::Float { rank: Some(2) })),
         Type::SizedNumeric(_, width) => {
             let family = if width.is_unbounded() {
@@ -2490,9 +2495,11 @@ impl TypeChecker<'_> {
     /// and everything off the scalar map is `Other`.
     fn primitive_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::SizedNumeric(Primitive::Int, _)
-            | Type::RangedInt { .. } => PrimitiveConversionFamily::Number,
+            | Type::RangedInt { .. }
+            | Type::SymbolicSigned { .. }
+            | Type::SymbolicUnsigned { .. } => PrimitiveConversionFamily::Number,
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)

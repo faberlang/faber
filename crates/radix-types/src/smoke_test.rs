@@ -18,7 +18,10 @@ fn type_table_seeds_primitives() {
         Primitive::Json,
         Primitive::Value,
         Primitive::Ascii,
+        Primitive::Char,
         Primitive::Instant,
+        Primitive::Signed,
+        Primitive::Unsigned,
     ] {
         let id = table.primitive(prim);
         assert!(

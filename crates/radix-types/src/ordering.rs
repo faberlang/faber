@@ -65,7 +65,9 @@ pub fn ordering_kind(
 ) -> Option<OrderingKind> {
     let (_, ty) = types.peel_access_marker(ty);
     match types.get(ty) {
-        Type::Primitive(Primitive::Int) => Some(OrderingKind::Integer),
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => {
+            Some(OrderingKind::Integer)
+        }
         Type::SizedNumeric(Primitive::Int, width) if !width.is_decimal() => {
             Some(OrderingKind::Integer)
         }

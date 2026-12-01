@@ -1470,6 +1470,14 @@ impl TypeChecker<'_> {
                 let mant = self.freshen_anonymous_index_holes(mant, holes);
                 self.types.symbolic_float(sign, exp, mant)
             }
+            Type::SymbolicSigned { width } => {
+                let width = self.freshen_anonymous_index_holes(width, holes);
+                self.types.symbolic_signed(width)
+            }
+            Type::SymbolicUnsigned { width } => {
+                let width = self.freshen_anonymous_index_holes(width, holes);
+                self.types.symbolic_unsigned(width)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
@@ -1858,6 +1866,14 @@ impl TypeChecker<'_> {
                 let exp = self.substitute_index_params(exp, shape_vars.as_deref_mut());
                 let mant = self.substitute_index_params(mant, shape_vars.as_deref_mut());
                 self.types.symbolic_float(sign, exp, mant)
+            }
+            Type::SymbolicSigned { width } => {
+                let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
+                self.types.symbolic_signed(width)
+            }
+            Type::SymbolicUnsigned { width } => {
+                let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
+                self.types.symbolic_unsigned(width)
             }
             Type::BoundedArray { element, capacity } => {
                 let element = self.substitute_type_params_with_policies(
@@ -2894,6 +2910,7 @@ fn type_mentions_size(
         Type::SymbolicFloat { sign, exp, mant } => {
             has_index(*sign) || has_index(*exp) || has_index(*mant)
         }
+        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => has_index(*width),
         Type::WitnessRangedInt { lo, hi, .. } => has_index(*lo) || has_index(*hi),
         Type::Map(a, b)
         | Type::Ledger(a, b)
@@ -2978,6 +2995,8 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::SymbolicFloat { sign, exp, mant } => check_index(*sign, seen_indices)
             .or_else(|| check_index(*exp, seen_indices))
             .or_else(|| check_index(*mant, seen_indices)),
+        radix_types::Type::SymbolicSigned { width }
+        | radix_types::Type::SymbolicUnsigned { width } => check_index(*width, seen_indices),
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)

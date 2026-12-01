@@ -134,6 +134,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         Type::Primitive(
             Primitive::Bool
             | Primitive::Int
+            | Primitive::Signed
+            | Primitive::Unsigned
             | Primitive::Float
             | Primitive::Void
             | Primitive::Never,
@@ -211,7 +213,9 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::Ref(_, _)
         | Type::Interface(_)
         | Type::Func(_)
-        | Type::SymbolicFloat { .. } => Bucket::OpaqueHandle,
+        | Type::SymbolicFloat { .. }
+        | Type::SymbolicSigned { .. }
+        | Type::SymbolicUnsigned { .. } => Bucket::OpaqueHandle,
     }
 }
 
