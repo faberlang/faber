@@ -21,6 +21,9 @@ main {
     print bounded
     let list<inf, size 1> overflow ← values ↦ list<inf, size 1> ⊥ [0]
     print overflow
+    let list<f32> narrow ← [-1.5, 2.5]
+    let list<inf, size 2> narrow_bounded ← narrow ↦ list<inf, size 2>
+    print narrow_bounded
 }
 
 +++ text stdout
@@ -28,3 +31,4 @@ main {
 [-2, 3]
 [-2, 3]
 [0]
+[-1, 2]
