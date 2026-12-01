@@ -336,3 +336,117 @@ fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
         false,
     ));
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_build_dispatch_uses_manifest_and_flag_policy() {
+    let dir = test_temp_dir("rust-worker-build-dispatch");
+    fs::create_dir_all(dir.join("src")).expect("source directory");
+    fs::write(
+        dir.join("src/lib.fab"),
+        r#"+++
+locale = "la"
++++
+@ nucleum
+@ publica
+functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        out[i] ← value
+    }
+}
+"#,
+    )
+    .expect("source");
+    let manifest = "[package]\nname = \"lanes\"\nversion = \"0.1.0\"\n[library]\nprovider = \"lanes\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n";
+    for (manifest_threads, flag, expected, forbidden) in [
+        (None, Some(1), "= 1usize", "available_parallelism()"),
+        (Some(3), None, "= 3usize", "available_parallelism()"),
+        (Some(3), Some(1), "= 1usize", "available_parallelism()"),
+        (None, None, "available_parallelism()", "= 1usize"),
+    ] {
+        let device =
+            manifest_threads.map_or(String::new(), |n| format!("[device]\nthreads = {n}\n"));
+        fs::write(dir.join("faber.toml"), format!("{manifest}{device}")).expect("manifest");
+        let layout = super::discover_build_layout(dir.path(), dir.path()).expect("layout");
+        let mut command = build_command_for(dir.path(), Some(Target::HirRust));
+        command.threads = flag;
+        super::cmd_build(command, false, false, false, false, false);
+        let code = fs::read_to_string(layout.generated_crate_root.join("src/lib.rs"))
+            .expect("generated library");
+        assert!(code.contains("lane_host"), "missing kernel: {code}");
+        assert!(code.contains(expected), "missing {expected}: {code}");
+        assert!(!code.contains(forbidden), "unexpected {forbidden}: {code}");
+    }
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_build_dispatch_no_package_ignores_manifest_threads() {
+    const CHILD: &str = "FABER_WORKER_NO_PACKAGE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let cwd = test_temp_dir("rust-worker-isolated-cwd");
+        let module = module_path!().split_once("::").unwrap().1;
+        let test = format!(
+            "{module}::rust_host_worker_build_dispatch_no_package_ignores_manifest_threads"
+        );
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .current_dir(cwd.path())
+            .env(CHILD, "1")
+            .args(["--exact", &test, "--nocapture"])
+            .output()
+            .expect("run isolated test");
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "child did not run test"
+        );
+        return;
+    }
+    let dir = test_temp_dir("rust-worker-build-no-package");
+    let stem = dir.path().file_name().unwrap().to_str().unwrap();
+    let source = dir.join(format!("{stem}.fab"));
+    let layout = radix::program::discovery::BuildLayout::from_package_root(
+        &std::env::current_dir().expect("current directory"),
+        stem,
+    );
+    fs::write(
+        dir.join("faber.toml"),
+        "[package]\nname = \"lanes\"\nversion = \"0.1.0\"\n[device]\nthreads = 3\n",
+    )
+    .expect("manifest");
+    fs::write(
+        &source,
+        r#"+++
+locale = "la"
++++
+@ nucleum
+@ publica
+functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        out[i] ← value
+    }
+}
+"#,
+    )
+    .expect("source");
+    for (flag, expected, forbidden) in [
+        (Some(1), "= 1usize", "available_parallelism()"),
+        (None, "available_parallelism()", "= 3usize"),
+    ] {
+        let mut command = build_command_for(&source, Some(Target::HirRust));
+        command.out_dir = dir.path().to_path_buf();
+        command.threads = flag;
+        super::cmd_build(command, false, false, false, false, true);
+        let code = fs::read_to_string(layout.generated_crate_root.join("src/lib.rs"))
+            .expect("generated Rust");
+        assert!(code.contains("lane_host"), "missing kernel: {code}");
+        assert!(code.contains(expected), "missing {expected}: {code}");
+        assert!(!code.contains(forbidden), "unexpected {forbidden}: {code}");
+    }
+    fs::remove_dir_all(&layout.generated_crate_root).expect("remove generated crate");
+}
