@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "nota_stmt"]
+canonical = false
+summary = "Failable reduction bounds in print arguments run in order and stop before printing on failure."
+syntax = "print <value>, reduce via sum exclusive <end>"
+related = ["reduce", "exclusive"]
+
++++ faber
+fn bound(int value) → int ⇥ string {
+    print "bound §"(value)
+
+    if value ≺ 0 {
+        throw "stop"
+    }
+
+    return value
+}
+
+main {
+    do {
+        print 42, reduce via sum exclusive bound(3), reduce via sum exclusive bound(2)
+    }
+    catch e {
+        print "unexpected"
+    }
+
+    do {
+        print 99, reduce via sum exclusive bound(2), reduce via sum exclusive bound(-1), reduce via sum exclusive bound(4)
+        print "unreached"
+    }
+    catch e {
+        print "caught"
+    }
+}
+
++++ text stdout
+bound 3
+bound 2
+42 3 1
+bound 2
+bound -1
+caught
