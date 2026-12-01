@@ -145,3 +145,11 @@ fn handled_rounding_still_routes_a_real_fault_to_catch() {
     );
     assert_eq!(stdout, "-4\nfault\n");
 }
+
+#[test]
+fn skipped_inner_rounding_handler_keeps_the_outer_catch_reachable() {
+    let stdout = crate::test_support::run_c(
+        "main {\n    let float value ← -3.75\n    do {\n        let int outer ← value.round()\n        do {\n            let int inner ← value.floor()\n            print outer, inner\n        }\n        catch inner_err { print inner_err }\n        throw \"fault\"\n    }\n    catch err { print err }\n}",
+    );
+    assert_eq!(stdout, "-4 -4\nfault\n");
+}
