@@ -1,0 +1,36 @@
++++ toml
+term = "varia"
+kind = "reject"
+grammar = ["fab_file", "program", "si_stmt", "cape_clause"]
+category = "binding"
+canonical = false
+summary = "A falling-through conditional handler leaves the binding possibly uninitialized."
+syntax = "if condition { x ← 1 } catch err { } else { x ← 2 } / print x — rejected"
+related = ["si", "cape", "varia"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM058:possibly_uninitialized"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn choose(bool condition) → int {
+    mut int value
+
+    if condition {
+        value ← 1
+    }
+    catch err {
+        print err
+    }
+    else {
+        value ← 2
+    }
+
+    return value
+}
+
+main {
+    print choose(true)
+}

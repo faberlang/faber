@@ -46,6 +46,35 @@ fn rethrow(bool fail) → int ⇥ string {
     return value
 }
 
+fn recover(bool fail) → int {
+    mut int value
+
+    do {
+        value ← parse(fail)
+    }
+    catch err {
+        value ← 3
+    }
+
+    return value
+}
+
+fn conditional(bool condition) → int {
+    mut int value
+
+    if condition {
+        value ← 4
+    }
+    catch err {
+        return 0
+    }
+    else {
+        value ← 6
+    }
+
+    return value
+}
+
 fn exit_paths() → int ⇥ string {
     do {
         return 7
@@ -61,6 +90,10 @@ main {
     print rethrow(false) ⊥ 0
     print rethrow(true) ⊥ 9
     print exit_paths() ⊥ 0
+    print recover(false)
+    print recover(true)
+    print conditional(true)
+    print conditional(false)
 }
 
 +++ text stdout
@@ -69,3 +102,7 @@ main {
 5
 9
 7
+5
+3
+4
+6
