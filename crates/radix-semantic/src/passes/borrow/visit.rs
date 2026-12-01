@@ -6,7 +6,7 @@
 //! branch-join, loop, assignment, closure, and mutating-receiver rules readable
 //! and preserves exact traversal order.
 
-use super::state::{BindingFlags, Rebind};
+use super::state::{BindingFlags, BorrowKind, Rebind};
 use super::views::{captured_view, closure_captures_tensor_view};
 use super::{
     BorrowChecker, ISSUE_BOUNDED_BUFFER_CAPTURE, ISSUE_TENSOR_VIEW_ESCAPE,
@@ -208,11 +208,48 @@ impl BorrowChecker<'_> {
         }
     }
 
-    /// Walk a loop body once with entry/exit repeated-move detection.
+    /// Walk a loop body once with entry/exit repeated-move detection and loop-carried
+    /// bounded-ref root propagation.
     fn visit_loop_body(&mut self, block: &HirBlock) {
         let entry = self.loop_entry();
+        let added = super::super::borrow_region::propagate_loop_bounded_view_roots(
+            block,
+            self.types,
+            &mut self.body.aliases.bounded_view_roots,
+        );
+        for (borrower, source, source_path) in added {
+            if self.body.lexical.named_roots.contains(&borrower)
+                && self.body.lexical.named_roots.contains(&source)
+                && !self.has_region_borrow(source, &source_path, borrower, BorrowKind::Shared)
+            {
+                self.body.ledger.record_borrow(
+                    source,
+                    source_path,
+                    Some(borrower),
+                    BorrowKind::Shared,
+                );
+            }
+        }
         self.check_block(block);
         self.finish_loop(&entry, block);
+    }
+
+    /// Whether `source` already carries an identical tracked region borrow for `borrower`.
+    fn has_region_borrow(
+        &self,
+        source: DefId,
+        source_path: &[Symbol],
+        borrower: DefId,
+        kind: BorrowKind,
+    ) -> bool {
+        self.body.ledger.get(source).is_some_and(|state| {
+            state.region_borrows.iter().any(|tracked| {
+                tracked.borrower == borrower
+                    && tracked.source == source
+                    && tracked.source_path == source_path
+                    && tracked.kind == kind
+            })
+        })
     }
 
     /// Check a lockstep `itera` loop, scoping its per-iteration binders cleanly.
@@ -281,7 +318,7 @@ impl BorrowChecker<'_> {
             self.check_mut_tensor_param_rebind(target);
         }
         self.update_assign_provenance(target, value, rebind);
-        self.check_assign_rhs(target, value);
+        self.check_assign_rhs(target, value, rebind);
         self.body.control.exit_nested_flow();
     }
 
@@ -304,8 +341,8 @@ impl BorrowChecker<'_> {
         }
     }
 
-    /// Apply copy/own/mut/plain acquisition rules to the RHS of `target ← value`.
-    fn check_assign_rhs(&mut self, target: &HirExpression, value: &HirExpression) {
+    /// Apply copy/own/mut/bounded-ref/plain acquisition rules to the RHS of `target ← value`.
+    fn check_assign_rhs(&mut self, target: &HirExpression, value: &HirExpression, rebind: Rebind) {
         let root = Self::root_def_id(target);
         if target.ty.is_some_and(|ty| self.types.is_copy_view(ty))
             || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::COPY_ROOT))
@@ -320,8 +357,48 @@ impl BorrowChecker<'_> {
                 || root.is_some_and(|id| self.body.bindings.has_flag(id, BindingFlags::MUT_ROOT)))
         {
             self.bind_mut_from(value, None);
+        } else if let HirExpressionKind::Path(local) = target.kind
+            && target
+                .ty
+                .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+        {
+            self.repoint_bounded_ref_view(local, value, rebind);
         } else {
             self.visit_expr(value);
+        }
+    }
+
+    /// Re-point a bounded-buffer `ref` view binding to `value`: acquire region-tracked shared
+    /// borrows on `value`'s storage roots (inheriting through chained views) and update
+    /// `bounded_view_roots` so later return and closure escape checks observe the new roots.
+    fn repoint_bounded_ref_view(&mut self, local: DefId, value: &HirExpression, rebind: Rebind) {
+        let Some(source) = Self::root_def_id(value) else {
+            self.visit_expr(value);
+            return;
+        };
+        let inherited = self.body.aliases.bounded_view_roots.get(&source).cloned();
+        let roots = inherited
+            .clone()
+            .unwrap_or_else(|| std::iter::once(source).collect());
+        if self.is_must_rebind(local, rebind) {
+            self.body.aliases.bounded_view_roots.insert(local, roots);
+        } else {
+            self.body
+                .aliases
+                .bounded_view_roots
+                .entry(local)
+                .or_default()
+                .extend(roots);
+        }
+        if let Some(roots) = inherited {
+            self.visit_expr(value);
+            let mut sorted: Vec<DefId> = roots.into_iter().collect();
+            sorted.sort_unstable_by_key(|def_id| def_id.0);
+            for root in sorted {
+                self.borrow_shared_with(root, Some(local), value.span);
+            }
+        } else {
+            self.bind_ref_from(value, Some(local));
         }
     }
 

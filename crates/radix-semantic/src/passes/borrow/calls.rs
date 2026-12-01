@@ -1017,7 +1017,8 @@ impl BorrowChecker<'_> {
                 .is_some_and(|state| state.any_mutable() || state.any_shared())
     }
 
-    /// Query the first region matching both borrower and source. Any missing
+    /// Query all regions matching both borrower and source (a re-pointed view
+    /// can contribute multiple regions for the same source). Any missing
     /// companion fact is conservatively live.
     pub(super) fn tracked_region_live(
         &self,
@@ -1028,15 +1029,16 @@ impl BorrowChecker<'_> {
         let Some(facts) = self.regions else {
             return true;
         };
-        let Some(region) = facts
+        let mut matched = facts
             .regions_for(borrower)
-            .find(|region| region.source == source && region.source_path == source_path)
-        else {
+            .filter(|region| region.source == source && region.source_path == source_path)
+            .peekable();
+        if matched.peek().is_none() {
             return true;
-        };
+        }
         match self.body.control.stmt_node {
             None => true,
-            Some(node) => region.is_live_at(node),
+            Some(node) => matched.any(|region| region.is_live_at(node)),
         }
     }
 

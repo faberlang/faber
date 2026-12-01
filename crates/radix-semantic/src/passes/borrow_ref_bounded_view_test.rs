@@ -687,3 +687,429 @@ main {}";
 }";
     assert!(issues(closure).is_empty(), "{:?}", issues(closure));
 }
+
+#[test]
+fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
+    for kind in &KINDS {
+        let write_other = kind.write_a.replacen('a', "other", 1);
+        let read_cur = kind.read_b.replacen('b', "cur", 1);
+        let bind_other = format!("mut {} other ← {}", kind.ty, kind.init);
+        let bind_cur = format!("ref {} cur ← a", kind.ty);
+
+        let while_live = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_cur.clone(),
+                "cur ← other".to_owned(),
+                write_other.clone(),
+                read_cur.clone(),
+            ],
+        );
+        assert_eq!(
+            issues(&while_live),
+            ["SEM052:write_while_borrowed"],
+            "{} write while live",
+            kind.label
+        );
+
+        let after_last_use = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_cur.clone(),
+                "cur ← other".to_owned(),
+                read_cur.clone(),
+                write_other,
+            ],
+        );
+        let found = issues(&after_last_use);
+        assert!(found.is_empty(), "{} after last use: {found:?}", kind.label);
+
+        let own_while_live = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_cur.clone(),
+                "cur ← other".to_owned(),
+                "swallow(own other)".to_owned(),
+                read_cur.clone(),
+            ],
+        );
+        assert_eq!(
+            issues(&own_while_live),
+            ["SEM053:cannot_move_while_borrowed"],
+            "{} own while live",
+            kind.label
+        );
+
+        let own_after_last_use = scenario(
+            kind,
+            &[
+                bind_other,
+                bind_cur,
+                "cur ← other".to_owned(),
+                read_cur,
+                "swallow(own other)".to_owned(),
+            ],
+        );
+        let found = issues(&own_after_last_use);
+        assert!(
+            found.is_empty(),
+            "{} own after last use: {found:?}",
+            kind.label
+        );
+    }
+
+    // Bounded stack uses mutating method `append` like bounded queue.
+    let stack_live = "main {
+    mut stack<int, size 2> a ← empty
+    mut stack<int, size 2> other ← empty
+    ref stack<int, size 2> cur ← a
+    cur ← other
+    other.append(1)
+    print cur.length()
+}
+";
+    assert_eq!(issues(stack_live), ["SEM052:write_while_borrowed"]);
+    let stack_dead = "main {
+    mut stack<int, size 2> a ← empty
+    mut stack<int, size 2> other ← empty
+    ref stack<int, size 2> cur ← a
+    cur ← other
+    print cur.length()
+    other.append(1)
+}
+";
+    assert!(issues(stack_dead).is_empty(), "{:?}", issues(stack_dead));
+}
+
+#[test]
+fn repointing_bounded_ref_view_through_chain_freezes_inherited_root() {
+    for kind in &KINDS {
+        let write_other = kind.write_a.replacen('a', "other", 1);
+        let read_cur = kind.read_b.replacen('b', "cur", 1);
+        let bind_other = format!("mut {} other ← {}", kind.ty, kind.init);
+        let bind_v = format!("ref {} v ← other", kind.ty);
+        let bind_cur = format!("ref {} cur ← a", kind.ty);
+
+        let while_live = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_v.clone(),
+                bind_cur.clone(),
+                "cur ← v".to_owned(),
+                write_other.clone(),
+                read_cur.clone(),
+            ],
+        );
+        assert_eq!(
+            issues(&while_live),
+            ["SEM052:write_while_borrowed"],
+            "{} chained repoint while live",
+            kind.label
+        );
+
+        let after_last_use = scenario(
+            kind,
+            &[
+                bind_other,
+                bind_v,
+                bind_cur,
+                "cur ← v".to_owned(),
+                read_cur,
+                write_other,
+            ],
+        );
+        let found = issues(&after_last_use);
+        assert!(
+            found.is_empty(),
+            "{} chained repoint after last use: {found:?}",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
+    let write_old_after_repoint = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    print cur[0]
+    cur ← b
+    a[0] ← 9
+    print cur[0]
+}
+";
+    assert!(
+        issues(write_old_after_repoint).is_empty(),
+        "{:?}",
+        issues(write_old_after_repoint)
+    );
+
+    let repoint_back_while_live = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    print cur[0]
+    cur ← b
+    print cur[0]
+    cur ← a
+    a[0] ← 10
+    print cur[0]
+}
+";
+    assert_eq!(
+        issues(repoint_back_while_live),
+        ["SEM052:write_while_borrowed"]
+    );
+
+    let repoint_back_after_last_use = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    print cur[0]
+    cur ← b
+    print cur[0]
+    cur ← a
+    print cur[0]
+    a[0] ← 10
+}
+";
+    assert!(
+        issues(repoint_back_after_last_use).is_empty(),
+        "{:?}",
+        issues(repoint_back_after_last_use)
+    );
+}
+
+#[test]
+fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_use() {
+    let write_new_after_branch = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    if true {
+        cur ← b
+    }
+    b[0] ← 9
+    print cur[0]
+}
+";
+    assert_eq!(
+        issues(write_new_after_branch),
+        ["SEM052:write_while_borrowed"]
+    );
+
+    let write_old_after_branch = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    if true {
+        cur ← b
+    }
+    a[0] ← 9
+    print cur[0]
+}
+";
+    assert_eq!(
+        issues(write_old_after_branch),
+        ["SEM052:write_while_borrowed"]
+    );
+
+    let write_both_after_last_use = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> b ← [3, 4]
+    ref list<int, size 4> cur ← a
+    if true {
+        cur ← b
+    }
+    print cur[0]
+    a[0] ← 9
+    b[0] ← 8
+}
+";
+    assert!(
+        issues(write_both_after_last_use).is_empty(),
+        "{:?}",
+        issues(write_both_after_last_use)
+    );
+}
+
+#[test]
+fn returning_bounded_ref_view_repointed_to_local_is_refused() {
+    for kind in &KINDS {
+        let straight = format!(
+            "fn leak(ref {} p) → ref {} {{\n    mut {} local ← {}\n    ref {} cur ← p\n    cur ← local\n    return cur\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty, kind.init, kind.ty
+        );
+        assert_eq!(
+            issues(&straight),
+            ["SEM054:ref_view_escape_return"],
+            "{} straight-line repoint to local",
+            kind.label
+        );
+
+        let conditional = format!(
+            "fn leak(ref {} p, bool flag) → ref {} {{\n    mut {} local ← {}\n    ref {} cur ← p\n    if flag {{\n        cur ← local\n    }}\n    return cur\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty, kind.init, kind.ty
+        );
+        assert_eq!(
+            issues(&conditional),
+            ["SEM054:ref_view_escape_return"],
+            "{} conditional repoint to local",
+            kind.label
+        );
+
+        let param_repoint = format!(
+            "fn pick(ref {} p1, ref {} p2) → ref {} {{\n    ref {} cur ← p1\n    cur ← p2\n    return cur\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty, kind.ty
+        );
+        let found = issues(&param_repoint);
+        assert!(
+            found.is_empty(),
+            "{} repoint to another param: {found:?}",
+            kind.label
+        );
+
+        let repoint_param_directly = format!(
+            "fn leak_param(ref {} p) → ref {} {{\n    mut {} local ← {}\n    p ← local\n    return p\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty, kind.init
+        );
+        assert_eq!(
+            issues(&repoint_param_directly),
+            ["SEM054:ref_view_escape_return"],
+            "{} repoint ref param directly to local",
+            kind.label
+        );
+    }
+}
+
+#[test]
+fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape() {
+    for kind in &KINDS {
+        let write_other = kind.write_a.replacen('a', "other", 1);
+        let read_v = kind.read_b.replacen('b', "v", 1);
+        let bind_other = format!("mut {} other ← {}", kind.ty, kind.init);
+        let bind_cur = format!("ref {} cur ← a", kind.ty);
+        let bind_v = format!("ref {} v ← a", kind.ty);
+
+        let while_live = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_cur.clone(),
+                bind_v.clone(),
+                "mut int i ← 0".to_owned(),
+                "while i ≺ 2 {".to_owned(),
+                "    v ← cur".to_owned(),
+                "    cur ← other".to_owned(),
+                "    i ← i + 1".to_owned(),
+                "}".to_owned(),
+                write_other.clone(),
+                read_v.clone(),
+            ],
+        );
+        assert_eq!(
+            issues(&while_live),
+            ["SEM052:write_while_borrowed"],
+            "{} loop-carried write while live",
+            kind.label
+        );
+
+        let after_last_use = scenario(
+            kind,
+            &[
+                bind_other.clone(),
+                bind_cur.clone(),
+                bind_v.clone(),
+                "mut int i ← 0".to_owned(),
+                "while i ≺ 2 {".to_owned(),
+                "    v ← cur".to_owned(),
+                "    cur ← other".to_owned(),
+                "    i ← i + 1".to_owned(),
+                "}".to_owned(),
+                read_v.clone(),
+                write_other,
+            ],
+        );
+        let found = issues(&after_last_use);
+        assert!(
+            found.is_empty(),
+            "{} loop-carried write after last use: {found:?}",
+            kind.label
+        );
+
+        let own_while_live = scenario(
+            kind,
+            &[
+                bind_other,
+                bind_cur,
+                bind_v,
+                "mut int i ← 0".to_owned(),
+                "while i ≺ 2 {".to_owned(),
+                "    v ← cur".to_owned(),
+                "    cur ← other".to_owned(),
+                "    i ← i + 1".to_owned(),
+                "}".to_owned(),
+                "swallow(own other)".to_owned(),
+                read_v,
+            ],
+        );
+        assert_eq!(
+            issues(&own_while_live),
+            ["SEM053:cannot_move_while_borrowed"],
+            "{} loop-carried own while live",
+            kind.label
+        );
+
+        let escape_return = format!(
+            "fn leak(ref {} p) → ref {} {{\n    mut {} local ← {}\n    ref {} cur ← p\n    ref {} v ← p\n    mut int i ← 0\n    while i ≺ 2 {{\n        v ← cur\n        cur ← local\n        i ← i + 1\n    }}\n    return v\n}}\nmain {{}}\n",
+            kind.ty, kind.ty, kind.ty, kind.init, kind.ty, kind.ty
+        );
+        assert_eq!(
+            issues(&escape_return),
+            ["SEM054:ref_view_escape_return"],
+            "{} loop-carried escape return",
+            kind.label
+        );
+    }
+
+    // Multi-hop loop-carried propagation (`w ← v; v ← cur; cur ← other`).
+    let multi_hop = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> other ← [3, 4]
+    ref list<int, size 4> cur ← a
+    ref list<int, size 4> v ← a
+    ref list<int, size 4> w ← a
+    mut int i ← 0
+    while i ≺ 3 {
+        w ← v
+        v ← cur
+        cur ← other
+        i ← i + 1
+    }
+    other[0] ← 9
+    print w[0]
+}
+";
+    assert_eq!(issues(multi_hop), ["SEM052:write_while_borrowed"]);
+
+    // Loop back-edge write before lexically-later re-point (`other[0] ← 9; print cur[0]; cur ← other`).
+    let back_edge_write = "main {
+    mut list<int, size 4> a ← [1, 2]
+    mut list<int, size 4> other ← [3, 4]
+    ref list<int, size 4> cur ← a
+    mut int i ← 0
+    while i ≺ 2 {
+        other[0] ← 9
+        print cur[0]
+        cur ← other
+        i ← i + 1
+    }
+}
+";
+    assert_eq!(issues(back_edge_write), ["SEM052:write_while_borrowed"]);
+}

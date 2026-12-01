@@ -691,3 +691,54 @@ fn binding_table_nonmut_alias_and_const_flag_transitions() {
     assert_eq!(table.nonmut_agg_origin(local), None);
     assert!(!table.has_flag(local, BindingFlags::CONST_AGG_ALIAS));
 }
+
+#[test]
+fn borrow_ledger_releases_repointed_region_borrow_at_borrower_declaring_scope() {
+    let source_a = DefId(1);
+    let source_b = DefId(2);
+    let borrower = DefId(3);
+    let mut ledger = BorrowLedger::default();
+
+    ledger.push_scope(); // outer scope where `borrower` is declared
+    ledger.ensure_state(source_a);
+    ledger.ensure_state(source_b);
+    ledger.ensure_state(borrower);
+    ledger.record_borrow(source_a, Vec::new(), Some(borrower), BorrowKind::Shared);
+
+    ledger.push_scope(); // inner branch scope that re-points `borrower` to `source_b`
+    ledger.record_borrow(source_b, Vec::new(), Some(borrower), BorrowKind::Shared);
+    ledger.pop_scope(); // exiting inner branch must keep `source_b` borrowed by `borrower`
+
+    assert_eq!(
+        ledger
+            .get(source_b)
+            .expect("source_b state")
+            .region_borrows
+            .len(),
+        1
+    );
+    assert_eq!(
+        ledger
+            .get(source_a)
+            .expect("source_a state")
+            .region_borrows
+            .len(),
+        1
+    );
+
+    ledger.pop_scope(); // exiting outer declaring scope releases both region borrows
+    assert!(
+        ledger
+            .get(source_a)
+            .expect("source_a state")
+            .region_borrows
+            .is_empty()
+    );
+    assert!(
+        ledger
+            .get(source_b)
+            .expect("source_b state")
+            .region_borrows
+            .is_empty()
+    );
+}

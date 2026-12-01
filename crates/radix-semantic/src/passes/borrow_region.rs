@@ -29,7 +29,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLocal, HirModule,
-    HirStatement, HirStatementKind,
+    HirParam, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::lookup_method_for_type_id;
 use radix_lexer::Interner;
@@ -578,6 +578,15 @@ pub fn analyze_with_interner(
     }
 
     let borrows = std::mem::take(&mut collector.borrows);
+    let mut borrower_defs: FxHashMap<DefId, FxHashSet<CfgNodeId>> = FxHashMap::default();
+    for borrow in &borrows {
+        if collector.repointed_borrowers.contains(&borrow.borrower) {
+            borrower_defs
+                .entry(borrow.borrower)
+                .or_default()
+                .insert(borrow.start);
+        }
+    }
     let mut regions = Vec::with_capacity(borrows.len());
     for borrow in borrows {
         let start = cfg
@@ -598,7 +607,11 @@ pub fn analyze_with_interner(
             .get(&borrow.source)
             .cloned()
             .unwrap_or_default();
-        let live_nodes = solve_live_nodes(&cfg, borrow.start, &uses, &source_kills);
+        let live_nodes = if let Some(defs) = borrower_defs.get(&borrow.borrower) {
+            solve_live_nodes_repointed(&cfg, borrow.start, &uses, &source_kills, defs)
+        } else {
+            solve_live_nodes(&cfg, borrow.start, &uses, &source_kills)
+        };
         // Keep source-ordered use locations for deterministic summaries; CFG allocation order is
         // not source order (notably for post-test loops) and there may be several branch-local
         // uses.
@@ -912,6 +925,14 @@ struct EventCollector<'a> {
     tensor_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
     /// Bounded reference views and their original storage roots.
     bounded_view_roots: FxHashMap<DefId, FxHashSet<DefId>>,
+    /// Bounded reference view borrowers that are re-pointed by at least one whole assignment.
+    ///
+    /// Membership selects reaching-definition filtering during liveness solving so a borrower's
+    /// earlier uses do not keep a later re-point alive and a re-point stops earlier regions along
+    /// paths it overwrites.
+    repointed_borrowers: FxHashSet<DefId>,
+    /// Nesting depth inside branching or looping control flow (`0` for straight-line statements).
+    control_depth: u32,
     /// One pending region per local/source pair, including multiple roots for a conditional view.
     borrows: Vec<BorrowCandidate>,
     /// Path references and enclosing-site anchors, not restricted to definitions that borrow.
@@ -955,6 +976,8 @@ impl<'a> EventCollector<'a> {
             interner,
             tensor_view_roots: FxHashMap::default(),
             bounded_view_roots: FxHashMap::default(),
+            repointed_borrowers: FxHashSet::default(),
+            control_depth: 0,
             borrows: Vec::new(),
             uses: FxHashMap::default(),
             source_kills,
@@ -1123,14 +1146,240 @@ impl<'a> EventCollector<'a> {
             });
         }
     }
+
+    /// Recognize a whole-binding target whose type is a bounded-buffer `ref` view.
+    ///
+    /// Gated on bounded buffers so genus and unbounded `ref` cursors keep their existing behavior.
+    fn bounded_ref_assign_target(&self, target: &HirExpression) -> Option<DefId> {
+        let HirExpressionKind::Path(def_id) = &target.kind else {
+            return None;
+        };
+        let ty = target.ty?;
+        (self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty)).then_some(*def_id)
+    }
+
+    /// Record assignment-created shared borrow candidates when re-pointing a bounded `ref` view.
+    ///
+    /// Inherits `bounded_view_roots` when `value` is itself a bounded `ref` view, updates
+    /// `bounded_view_roots` (replacing straight-line or unioning under nested control flow), and
+    /// records `start` as a re-point node for `borrower`.
+    fn collect_bounded_ref_assign(
+        &mut self,
+        expression: &HirExpression,
+        borrower: DefId,
+        value: &HirExpression,
+        node: Option<CfgNodeId>,
+    ) {
+        let Some(source_place) = root_place(value) else {
+            return;
+        };
+        let Some(start) = node else {
+            if self.missing_location.is_none() {
+                self.missing_location = Some(RegionError::MissingLocation {
+                    hir_id: expression.id,
+                    span: expression.span,
+                });
+            }
+            return;
+        };
+        let inherited = self.bounded_view_roots.get(&source_place.0).cloned();
+        let roots = inherited.unwrap_or_else(|| FxHashSet::from_iter([source_place.0]));
+        let direct_bounded_source =
+            (roots.len() == 1 && roots.contains(&source_place.0)).then_some(source_place);
+        if self.control_depth == 0 {
+            self.bounded_view_roots.insert(borrower, roots.clone());
+        } else {
+            self.bounded_view_roots
+                .entry(borrower)
+                .or_default()
+                .extend(roots.iter().copied());
+        }
+        let sources: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
+            if let Some(source) = direct_bounded_source {
+                vec![source]
+            } else {
+                let mut sorted: Vec<DefId> = roots.into_iter().collect();
+                sorted.sort_unstable_by_key(|def_id| def_id.0);
+                sorted.into_iter().map(|root| (root, Vec::new())).collect()
+            };
+        self.repointed_borrowers.insert(borrower);
+        for (source, source_path) in sources {
+            self.borrows.push(BorrowCandidate {
+                borrower,
+                source,
+                source_path,
+                kind: RegionBorrowKind::Shared,
+                start,
+                hir_id: expression.id,
+                span: expression.span,
+            });
+        }
+    }
+
+    /// Seed bounded-buffer `ref` parameters so loop-carried root propagation retains the
+    /// parameter's own root when a loop re-points it alongside another view.
+    fn seed_bounded_ref_param(&mut self, param: &HirParam) {
+        if self.types.is_ref_view(param.ty) && self.types.is_bounded_buffer(param.ty) {
+            self.bounded_view_roots
+                .entry(param.def_id)
+                .or_default()
+                .insert(param.def_id);
+        }
+    }
+}
+
+/// One bounded-view root transfer inside a loop body, from either a local binding or a whole
+/// assignment targeting a bounded `ref` view.
+struct BoundedViewTransfer {
+    dest: DefId,
+    source: DefId,
+    source_path: Vec<radix_lexer::Symbol>,
+    explicit_ref: bool,
+}
+
+/// Collect bounded-view root transfers inside a loop body without descending into separate
+/// closure or comptime components.
+struct BoundedViewTransferCollector<'a> {
+    types: &'a TypeTable,
+    transfers: Vec<BoundedViewTransfer>,
+}
+
+impl HirVisitor for BoundedViewTransferCollector<'_> {
+    fn visit_stmt(&mut self, statement: &HirStatement) {
+        if let HirStatementKind::Local(local) = &statement.kind
+            && let Some(init) = &local.init
+            && let Some(ty) = local.ty.filter(|ty| self.types.is_bounded_buffer(*ty))
+            && let Some((source, source_path)) = root_place(init)
+        {
+            let explicit_ref = self.types.is_ref_view(ty);
+            let unmarked_immutable =
+                !local.mutable && self.types.peel_access_marker(ty).0.is_none();
+            if explicit_ref || unmarked_immutable {
+                self.transfers.push(BoundedViewTransfer {
+                    dest: local.def_id,
+                    source,
+                    source_path,
+                    explicit_ref,
+                });
+            }
+        }
+        walk_stmt(self, statement);
+    }
+
+    fn visit_expr(&mut self, expression: &HirExpression) {
+        if matches!(
+            expression.kind,
+            HirExpressionKind::Closure(..) | HirExpressionKind::Comptime(..)
+        ) {
+            return;
+        }
+        if let HirExpressionKind::Assign(target, value) = &expression.kind
+            && let HirExpressionKind::Path(dest) = &target.kind
+            && target
+                .ty
+                .is_some_and(|ty| self.types.is_ref_view(ty) && self.types.is_bounded_buffer(ty))
+            && let Some((source, source_path)) = root_place(value)
+        {
+            self.transfers.push(BoundedViewTransfer {
+                dest: *dest,
+                source,
+                source_path,
+                explicit_ref: true,
+            });
+        }
+        walk_expr(self, expression);
+    }
+}
+
+/// Propagate `bounded_view_roots` across loop iterations to a monotone fixpoint.
+///
+/// A single source-order walk misses loop-carried re-points such as `v ← cur; cur ← b`: on
+/// iteration 2, `v` can inherit `b` from `cur`. Running this fixpoint before traversing a loop
+/// body ensures both region candidate collection and the borrow checker's mirrored alias table
+/// observe every root reachable across iterations.
+///
+/// Returns the newly added `(borrower, source, source_path)` pairs in deterministic order so the
+/// borrow checker can pre-register loop-carried borrows for outer-scoped bindings.
+pub(super) fn propagate_loop_bounded_view_roots(
+    body: &HirBlock,
+    types: &TypeTable,
+    bounded_view_roots: &mut FxHashMap<DefId, FxHashSet<DefId>>,
+) -> Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> {
+    let mut collector = BoundedViewTransferCollector {
+        types,
+        transfers: Vec::new(),
+    };
+    collector.visit_block(body);
+    if collector.transfers.is_empty() {
+        return Vec::new();
+    }
+
+    let mut added: Vec<(DefId, DefId, Vec<radix_lexer::Symbol>)> = Vec::new();
+    loop {
+        let mut changed = false;
+        for transfer in &collector.transfers {
+            let propagated: Vec<(DefId, Vec<radix_lexer::Symbol>)> =
+                if let Some(inherited) = bounded_view_roots.get(&transfer.source) {
+                    let mut roots: Vec<DefId> = inherited.iter().copied().collect();
+                    roots.sort_unstable_by_key(|def_id| def_id.0);
+                    roots.into_iter().map(|root| (root, Vec::new())).collect()
+                } else if transfer.explicit_ref {
+                    vec![(transfer.source, transfer.source_path.clone())]
+                } else {
+                    continue;
+                };
+            let entry = bounded_view_roots.entry(transfer.dest).or_default();
+            for (root, path) in propagated {
+                if entry.insert(root) {
+                    added.push((transfer.dest, root, path));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    added
+}
+
+/// Whether `kind` introduces conditional or repeated execution where an inner assignment may not
+/// execute on every path.
+fn is_branching_expr(kind: &HirExpressionKind) -> bool {
+    matches!(
+        kind,
+        HirExpressionKind::If { .. }
+            | HirExpressionKind::Match { .. }
+            | HirExpressionKind::While(..)
+            | HirExpressionKind::Loop(..)
+            | HirExpressionKind::For { .. }
+            | HirExpressionKind::ForLockstep { .. }
+            | HirExpressionKind::ForRange { .. }
+            | HirExpressionKind::Handled { .. }
+            | HirExpressionKind::Trap(..)
+            | HirExpressionKind::CallDefault { .. }
+            | HirExpressionKind::ForFields { .. }
+    )
 }
 
 impl HirVisitor for EventCollector<'_> {
+    fn visit_param(&mut self, param: &HirParam) {
+        self.seed_bounded_ref_param(param);
+        self.visit_def(param.def_id, param.name);
+        if let Some(default) = &param.default {
+            self.visit_expr(default);
+        }
+    }
+
     /// Establish candidates before walking initializer uses, then provide the statement as the
     /// ambient location for children whose value evaluation has been coalesced by the CFG.
     fn visit_stmt(&mut self, statement: &HirStatement) {
         if let HirStatementKind::Local(local) = &statement.kind {
             self.collect_local(statement, local);
+        }
+        let nested_guard = matches!(statement.kind, HirStatementKind::Guard(_));
+        if nested_guard {
+            self.control_depth += 1;
         }
         if let Some(node) = self.cfg.node_for_hir_id(statement.id) {
             self.locations.push(node);
@@ -1138,6 +1387,9 @@ impl HirVisitor for EventCollector<'_> {
             self.locations.pop();
         } else {
             walk_stmt(self, statement);
+        }
+        if nested_guard {
+            self.control_depth -= 1;
         }
     }
 
@@ -1148,9 +1400,41 @@ impl HirVisitor for EventCollector<'_> {
             .cfg
             .node_for_hir_id(expression.id)
             .or_else(|| self.locations.last().copied());
+        if let HirExpressionKind::Closure(params, _, _, _) = &expression.kind {
+            for param in params {
+                self.seed_bounded_ref_param(param);
+            }
+        }
         if let Some(component) = separate_component(&expression.kind) {
             self.visit_separate_component(component, node);
             return;
+        }
+        // Whole assignment to a bounded `ref` view re-points the binding without reading its
+        // previous target: skip recording the overwritten LHS path as a read use while walking the
+        // RHS normally (so `cur ← cur` still records the RHS read).
+        if let HirExpressionKind::Assign(target, value) = &expression.kind
+            && let Some(borrower) = self.bounded_ref_assign_target(target)
+        {
+            self.collect_bounded_ref_assign(expression, borrower, value, node);
+            if let Some(node) = node {
+                self.locations.push(node);
+                self.visit_expr(value);
+                self.locations.pop();
+            } else {
+                self.visit_expr(value);
+            }
+            return;
+        }
+        let loop_body = match &expression.kind {
+            HirExpressionKind::While(_, body)
+            | HirExpressionKind::Loop(body)
+            | HirExpressionKind::For { body, .. }
+            | HirExpressionKind::ForLockstep { body, .. }
+            | HirExpressionKind::ForRange { body, .. } => Some(body),
+            _ => None,
+        };
+        if let Some(body) = loop_body {
+            propagate_loop_bounded_view_roots(body, self.types, &mut self.bounded_view_roots);
         }
         // A source loop re-enters its header every iteration to fetch the
         // next element from each source, so a borrower named in a source
@@ -1177,12 +1461,19 @@ impl HirVisitor for EventCollector<'_> {
         {
             self.uses.entry(*def_id).or_default().push(node);
         }
+        let branching = is_branching_expr(&expression.kind);
+        if branching {
+            self.control_depth += 1;
+        }
         if let Some(node) = node {
             self.locations.push(node);
             walk_expr(self, expression);
             self.locations.pop();
         } else {
             walk_expr(self, expression);
+        }
+        if branching {
+            self.control_depth -= 1;
         }
     }
 }
@@ -1221,6 +1512,69 @@ fn solve_live_nodes(
                 continue;
             }
             if kills.contains(&predecessor) || !live.insert(predecessor) {
+                continue;
+            }
+            queue.push_back(predecessor);
+        }
+    }
+
+    let mut nodes: Vec<_> = live.into_iter().collect();
+    nodes.sort_unstable();
+    nodes
+}
+
+/// Reaching-definition-scoped backward may-live fixpoint for a re-pointable borrower.
+///
+/// Intersects forward reachability from `start` (stopping after any other definition in
+/// `borrower_defs` or any dead-source kill) with backward may-liveness from the uses reached by
+/// `start`. Uses evaluated at an overwriting node itself (such as `cur` on the RHS of `cur ← cur`)
+/// remain reachable for the prior definition without leaking past the overwrite.
+fn solve_live_nodes_repointed(
+    cfg: &HirCfg,
+    start: CfgNodeId,
+    uses: &[CfgNodeId],
+    source_kills: &[CfgNodeId],
+    borrower_defs: &FxHashSet<CfgNodeId>,
+) -> Vec<CfgNodeId> {
+    let kills: FxHashSet<CfgNodeId> = source_kills.iter().copied().collect();
+    let mut reachable: FxHashSet<CfgNodeId> = FxHashSet::default();
+    let mut forward = VecDeque::new();
+    reachable.insert(start);
+    forward.push_back(start);
+
+    while let Some(node) = forward.pop_front() {
+        for edge in cfg.successors(node) {
+            let succ = edge.to;
+            if !reachable.insert(succ) {
+                continue;
+            }
+            if (succ != start && borrower_defs.contains(&succ)) || kills.contains(&succ) {
+                continue;
+            }
+            forward.push_back(succ);
+        }
+    }
+
+    let active_uses: Vec<CfgNodeId> = uses
+        .iter()
+        .copied()
+        .filter(|node| reachable.contains(node))
+        .collect();
+    let mut live: FxHashSet<CfgNodeId> = active_uses.iter().copied().collect();
+    let mut queue: VecDeque<_> = active_uses.into_iter().collect();
+
+    while let Some(node) = queue.pop_front() {
+        for edge in cfg.predecessors(node) {
+            let predecessor = edge.from;
+            if predecessor == start {
+                live.insert(start);
+                continue;
+            }
+            if !reachable.contains(&predecessor)
+                || borrower_defs.contains(&predecessor)
+                || kills.contains(&predecessor)
+                || !live.insert(predecessor)
+            {
                 continue;
             }
             queue.push_back(predecessor);

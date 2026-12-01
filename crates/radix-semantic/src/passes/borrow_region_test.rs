@@ -1775,3 +1775,149 @@ incipit {
     assert_eq!(regions.len(), 2, "{regions:?}");
     assert_eq!(regions[1].source, regions[0].borrower);
 }
+
+#[test]
+fn repointing_bounded_ref_view_tracks_new_source_and_cuts_off_prior_region() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    varia lista<numerus, magnitudo 4> b ← [3, 4]
+    de lista<numerus, magnitudo 4> cur ← a
+    nota cur[0]
+    cur ← b
+    nota cur[0]
+}
+",
+    );
+    let regions = facts.regions();
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    assert_eq!(regions[0].borrower, regions[1].borrower);
+    assert_ne!(regions[0].source, regions[1].source);
+    assert_eq!(regions[0].kind, borrow_region::RegionBorrowKind::Shared);
+    assert_eq!(regions[1].kind, borrow_region::RegionBorrowKind::Shared);
+    assert_eq!(regions[0].last_uses.len(), 1, "{:?}", regions[0].last_uses);
+    assert_eq!(regions[1].last_uses.len(), 1, "{:?}", regions[1].last_uses);
+    assert_ne!(regions[0].last_uses[0], regions[1].last_uses[0]);
+    assert!(
+        regions[0].last_uses[0].span.end < regions[1].start.span.start,
+        "first region must end before re-point: first={:?}, second_start={:?}",
+        regions[0].last_uses[0],
+        regions[1].start
+    );
+    assert!(
+        regions[1].start.span.end < regions[1].last_uses[0].span.start,
+        "second region use must follow re-point: second_start={:?}, second_use={:?}",
+        regions[1].start,
+        regions[1].last_uses[0]
+    );
+    let repoint_node = facts
+        .cfg()
+        .node_for_hir_id(regions[1].start.hir_id.expect("repoint hir_id"))
+        .expect("repoint cfg node");
+    assert!(
+        !regions[0].is_live_at(repoint_node),
+        "prior region must not stay live at the overwriting re-point"
+    );
+}
+
+#[test]
+fn repointing_bounded_ref_view_through_chain_inherits_original_root() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    varia lista<numerus, magnitudo 4> b ← [3, 4]
+    de lista<numerus, magnitudo 4> v ← b
+    de lista<numerus, magnitudo 4> cur ← a
+    cur ← v
+    nota cur[0]
+}
+",
+    );
+    let regions = facts.regions();
+    assert_eq!(regions.len(), 3, "{regions:?}");
+    let v_region = &regions[0];
+    let cur_init = &regions[1];
+    let cur_repoint = &regions[2];
+    assert_eq!(cur_init.borrower, cur_repoint.borrower);
+    assert_eq!(cur_repoint.source, v_region.source);
+    assert_ne!(cur_repoint.source, v_region.borrower);
+    assert!(
+        cur_init.live_nodes().is_empty(),
+        "unused initial borrow before straight-line re-point should stay dead: {cur_init:?}"
+    );
+    assert!(!cur_repoint.live_nodes().is_empty());
+}
+
+#[test]
+fn repointing_unbounded_or_genus_ref_cursor_adds_no_assignment_region() {
+    let unbounded = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus> a ← [1, 2]
+    varia lista<numerus> b ← [3, 4]
+    de lista<numerus> cur ← a
+    cur ← b
+    nota cur[0]
+}
+",
+    );
+    assert_eq!(unbounded.regions().len(), 1, "{:?}", unbounded.regions());
+
+    let genus = analyzed_region(
+        r"
+genus Cell {
+    varia numerus value
+}
+incipit {
+    varia Cell a ← Cell { value = 1 }
+    varia Cell b ← Cell { value = 2 }
+    de Cell cur ← a
+    cur ← b
+    nota cur.value
+}
+",
+    );
+    assert_eq!(genus.regions().len(), 1, "{:?}", genus.regions());
+}
+
+#[test]
+fn loop_carried_bounded_ref_repoint_propagates_inherited_roots() {
+    let facts = analyzed_region(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 4> a ← [1, 2]
+    varia lista<numerus, magnitudo 4> b ← [3, 4]
+    de lista<numerus, magnitudo 4> cur ← a
+    de lista<numerus, magnitudo 4> v ← a
+    varia numerus i ← 0
+    dum i ≺ 2 {
+        v ← cur
+        cur ← b
+        i ← i + 1
+    }
+    nota v[0]
+}
+",
+    );
+    let regions = facts.regions();
+    // Initial binds: cur ← a (0), v ← a (1).
+    // Loop re-points: v ← cur inherits {a, b}, cur ← b borrows b.
+    let cur = regions[0].borrower;
+    let v = regions[1].borrower;
+    let b = facts
+        .regions_for(cur)
+        .find(|region| region.source != regions[0].source)
+        .expect("cur must acquire a region on b")
+        .source;
+    let v_on_b = facts
+        .regions_for(v)
+        .find(|region| region.source == b)
+        .expect("v must inherit loop-carried root b from cur");
+    assert_eq!(v_on_b.kind, borrow_region::RegionBorrowKind::Shared);
+    assert!(
+        !v_on_b.live_nodes().is_empty(),
+        "v's loop-carried region on b must remain live into post-loop use"
+    );
+}

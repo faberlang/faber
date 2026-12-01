@@ -293,14 +293,23 @@ pub(super) struct BorrowScope {
 pub(in super::super) struct BorrowLedger {
     /// Root state, created lazily as well as for declarations; absence is unused state.
     states: FxHashMap<DefId, BorrowState>,
+    /// Declaring scope index for each binding introduced via [`Self::ensure_state`]:
+    /// `Some(index)` for a block- or closure-local binding, `None` for a function parameter.
+    /// Re-pointing a binding inside a nested block registers its region release in the
+    /// binding's declaring scope rather than the inner block.
+    decl_scopes: FxHashMap<DefId, Option<usize>>,
     /// Nested release ledgers, innermost last.
     scopes: Vec<BorrowScope>,
 }
 
 impl BorrowLedger {
-    /// Introduce an available, unborrowed root without clearing earlier facts.
+    /// Introduce an available, unborrowed root without clearing earlier facts, recording its
+    /// declaring scope depth if not yet seen.
     pub(super) fn ensure_state(&mut self, def_id: DefId) {
         self.states.entry(def_id).or_default();
+        self.decl_scopes
+            .entry(def_id)
+            .or_insert_with(|| self.scopes.len().checked_sub(1));
     }
 
     /// Borrow state for `def_id`, if any has been recorded.
@@ -424,10 +433,19 @@ impl BorrowLedger {
                 source_path: path,
                 kind,
             });
-            self.record_scope_entry(ScopeBorrow::Region {
-                source: def_id,
-                borrower,
-            });
+            let target_scope = self
+                .decl_scopes
+                .get(&borrower)
+                .copied()
+                .unwrap_or_else(|| self.scopes.len().checked_sub(1));
+            if let Some(scope_idx) = target_scope
+                && let Some(scope) = self.scopes.get_mut(scope_idx)
+            {
+                scope.borrows.push(ScopeBorrow::Region {
+                    source: def_id,
+                    borrower,
+                });
+            }
             return;
         }
         if path.is_empty() {
