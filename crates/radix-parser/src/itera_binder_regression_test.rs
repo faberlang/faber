@@ -1010,4 +1010,12 @@ fn retired_lockstep_and_loop() {
     );
     parse_ok_en("for from (a and b) let x { }");
     parse_ok_en("for from a with b let x with y { }");
+    // Mixed spellings: an `and` binder join is retired in loops too, while an
+    // `and` source with `with` binders stays the nested boolean reading there
+    // (see `source_separator_does_not_leak_into_nested_boolean_expression`).
+    assert_en_issue("for from a with b let x and y { }", "lockstep_and_retired");
+    assert_parse_error_matches_la(
+        "itera ex a cum b sit x et y { }",
+        ParseExpectation::Args(&[("issue", "lockstep_and_retired")]),
+    );
 }

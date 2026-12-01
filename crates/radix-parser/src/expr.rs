@@ -2534,17 +2534,20 @@ impl Parser {
         // a written range with operand bounds. A following operator, including `vel`, applies to
         // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
         if self.check_keyword_ident(TokenKind::Ex)
-            && let Some(error) = self.retired_lockstep_and(1)
+            && let Some(error) = self.retired_lockstep_and(1, true)
         {
             return Err(error);
         }
         let source = self.parse_reduce_source(true)?;
-        // `et` joins lockstep sources, except at a loop-head depth where the
-        // enclosing clause owns it.
+        // `cum` joins lockstep sources; the canonical old `et` spelling is
+        // reported above as retired. A loop-head depth belongs to the enclosing
+        // clause, which owns its own joins.
         let joins_allowed = !body_barred;
         let mut lockstep = Vec::new();
         if joins_allowed {
-            while self.eat_keyword_ident(TokenKind::Et) {
+            while self.eat_identifier_text(radix_lexer::KeywordId::Cum)
+                || self.eat_keyword_ident(TokenKind::Et)
+            {
                 let extra = self.parse_reduce_source(false)?;
                 lockstep.push(extra);
             }
@@ -2634,7 +2637,9 @@ impl Parser {
                     None
                 };
                 conversions.push(conversion);
-                if !self.eat_keyword_ident(TokenKind::Et) {
+                if !self.eat_identifier_text(radix_lexer::KeywordId::Cum)
+                    && !self.eat_keyword_ident(TokenKind::Et)
+                {
                     break;
                 }
             }
@@ -3026,7 +3031,8 @@ impl Parser {
     }
 
     /// Whether a binder-mutability word, one or more `IDENTIFIER` binders joined
-    /// by `et`, and `{` or `∴` start at the cursor.
+    /// by `cum` (the retired `et` still parses here so its own refusal can fire),
+    /// and `{` or `∴` start at the cursor.
     ///
     /// A lockstep reduction body binds one name per source; the caller keeps
     /// the loop-body bar and checks the binder/source arity by name.
@@ -3055,7 +3061,8 @@ impl Parser {
                         {
                             return true;
                         }
-                        if self.keyword_ident_at(offset) == Some(TokenKind::Et)
+                        if (self.keyword_ident_at(offset) == Some(TokenKind::Et)
+                            || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum))
                             && matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
                         {
                             offset += 2;
@@ -3086,7 +3093,8 @@ impl Parser {
                 }
                 continue;
             }
-            if self.keyword_ident_at(offset) != Some(TokenKind::Et)
+            if !(self.keyword_ident_at(offset) == Some(TokenKind::Et)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Cum))
                 || !matches!(self.peek_at(offset + 1).kind, TokenKind::Ident(_))
             {
                 return false;

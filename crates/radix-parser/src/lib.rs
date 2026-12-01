@@ -1123,7 +1123,17 @@ impl Parser {
 
     /// Find an old top-level source conjunction followed by old binder syntax.
     /// Nested boolean expressions are not lockstep separators.
-    fn retired_lockstep_and(&self, offset: usize) -> Option<ParseError> {
+    ///
+    /// `source_join_retired` marks the reduction head, whose tight source
+    /// cannot absorb a boolean conjunction: there a depth-0 `et` before `sit`
+    /// is necessarily the retired lockstep join. A loop head may carry one as
+    /// a nested boolean source, so there a retired `et` binder join must
+    /// corroborate it before the old joined head is diagnosed.
+    fn retired_lockstep_and(
+        &mut self,
+        offset: usize,
+        source_join_retired: bool,
+    ) -> Option<ParseError> {
         let mut i = offset;
         let mut depth = 0usize;
         let mut first_and = None;
@@ -1145,13 +1155,46 @@ impl Parser {
             }
             i += 1;
         }
-        let first_and = first_and?;
-        if !matches!(self.peek_at(i + 1).kind, TokenKind::Ident(_))
-            || self.keyword_ident_at(i + 2) != Some(TokenKind::Et)
-            || !matches!(self.peek_at(i + 3).kind, TokenKind::Ident(_))
-        {
+        // The binder list after `sit` joins names too. Diagnose a retired `et`
+        // from either position, so a mixed head (`ex a cum b sit x et y`) is
+        // not silently admitted through the `cum` join loops.
+        let checkpoint = self.checkpoint();
+        for _ in 0..=i {
+            self.advance();
+        }
+        let mut binder_and = None;
+        let mut binder_joined = false;
+        while matches!(self.peek().kind, TokenKind::Ident(_)) {
+            self.advance();
+            if self.check(&TokenKind::Conversio) {
+                let span = self.current_span();
+                self.advance();
+                if self.parse_conversion_tail(span).is_err() {
+                    break;
+                }
+            }
+            if !(self.check_keyword_ident(TokenKind::Et)
+                || self.is_keyword_key_at(0, KeywordId::Cum))
+                || !matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+            {
+                break;
+            }
+            binder_joined = true;
+            if self.check_keyword_ident(TokenKind::Et) {
+                binder_and.get_or_insert(self.current_span());
+            }
+            self.advance();
+        }
+        self.restore(checkpoint);
+        if !binder_joined {
             return None;
         }
+        if first_and.is_some() && !source_join_retired && binder_and.is_none() {
+            return None;
+        }
+        let Some(first_and) = first_and.or(binder_and) else {
+            return None;
+        };
         Some(
             ParseError::structured(ParseErrorKind::Expected, first_and)
                 .with_arg("issue", "lockstep_and_retired")

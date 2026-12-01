@@ -1867,7 +1867,7 @@ lege_expr      := 'lege' 'lineam'?
 # currently refused until reduction lowering supports them. `reducta` and its
 # operator words stay ordinary identifiers outside their grammar slots.
 reducta_head := 'reducta' 'via' reducta_op | '∑' | '∏' | '∀' | '∃'
-reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight) ('et' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr := reducta_head ('ex' reducta_source | implied_range_tight) ('cum' reducta_source)* apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_source := vel_rhs | implied_range_tight
 # The reduction form follows `vel_range_tail`: unary bounds keep following operators
@@ -1875,7 +1875,7 @@ reducta_source := vel_rhs | implied_range_tight
 implied_range_tight := ('ante' | 'usque') unary_expr ('per' unary_expr)?
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
-reducta_body := ('sit' | 'varia') IDENTIFIER conversio_expr? ('et' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
+reducta_body := ('sit' | 'varia') IDENTIFIER conversio_expr? ('cum' IDENTIFIER conversio_expr?)* ('si' expression)* (block_stmt | '∴' expression)
 # A carried reduction folds each term into an explicit accumulator initialized
 # before the walk. `siste` is a contextual statement only inside its block.
 # `carried_reducta_expr` shares `itera_binding`, so a head binder tail parses
