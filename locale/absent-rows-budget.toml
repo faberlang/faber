@@ -137,10 +137,11 @@
 # 2026-12-01: +6 each to reconcile remaining absent rows measured in the live packs.
 # 2026-12-01: +2 each for SEM014 cannot_infer_size_param message and help.
 # +2 each for SEM008.issues.filum_group_reduction_mode (message and help).
+# +2 each for SEM008.issues.filum_group_lowering_pending (message and help).
 [budget]
-ar = 1083
-hi = 1084
-"th-TH" = 1084
-vi = 1085
-"zh-Hans" = 1090
-"zh-Hant" = 1092
+ar = 1085
+hi = 1086
+"th-TH" = 1086
+vi = 1087
+"zh-Hans" = 1092
+"zh-Hant" = 1094

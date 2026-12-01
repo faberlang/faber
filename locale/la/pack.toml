@@ -1704,6 +1704,10 @@ help = "break the cycle between the constant initializers"
 message = "lowering error"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.filum_group_lowering_pending]
+message = "cycli `filum group` nondum demitti possunt"
+help = "utere `filum lane` dum demissio gregis paratur"
+
 [diagnostics.SEM008.issues.filum_group_reduction_mode]
 message = "`filum group` in reductionibus et scan nondum licet"
 help = "in reductione vel scan utere `filum lane`"
@@ -6175,11 +6179,11 @@ help = "Clausulam `{filum}` e reductione tolle quae fontes `{cum}` iungit."
 
 [diagnostics.PARSE001.issues.thread_mode_unknown]
 message = "`{word}` praeceptum `{filum}` non est"
-help = "Verbum post `{filum}` praeceptum est, non nomen; scribe `{filum} lane`."
+help = "Verbum post `{filum}` praeceptum est, non nomen; scribe `{filum} lane` aut `{filum} group`."
 
 [diagnostics.PARSE001.issues.thread_mode_missing]
 message = "clausula `{filum}` verbum praecepti eget"
-help = "Scribe `{filum} lane`; verbum post `{filum}` praeceptum nominat, non nomen."
+help = "Scribe `{filum} lane` aut `{filum} group`; verbum post `{filum}` praeceptum nominat, non nomen."
 
 [diagnostics.PARSE001.issues.reducta_comma_clause]
 message = "caput reductionis clausulam comma non accipit"

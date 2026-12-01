@@ -2109,6 +2109,10 @@ help = "break the cycle between the constant initializers"
 message = "lowering error"
 help = "fix the AST construct for lowering"
 
+[diagnostics.SEM008.issues.filum_group_lowering_pending]
+message = "`thread group` loops cannot yet be lowered"
+help = "use `thread lane` until group lowering is supported"
+
 [diagnostics.SEM008.issues.filum_group_reduction_mode]
 message = "`thread group` is not supported on reductions or scans"
 help = "use `thread lane` for a reduction or scan"
@@ -6920,11 +6924,11 @@ help = "Remove `{filum}` from a reduction that joins sources with `{cum}`."
 
 [diagnostics.PARSE001.issues.thread_mode_unknown]
 message = "`{word}` is not a thread directive"
-help = "The word after `{filum}` is a directive, not a binding; write `{filum} lane`."
+help = "The word after `{filum}` is a directive, not a binding; write `{filum} lane` or `{filum} group`."
 
 [diagnostics.PARSE001.issues.thread_mode_missing]
 message = "the `{filum}` clause needs its directive word"
-help = "Write `{filum} lane`; the word after `{filum}` names the directive, not a binding."
+help = "Write `{filum} lane` or `{filum} group`; the word after `{filum}` names the directive, not a binding."
 
 [diagnostics.PARSE001.issues.reducta_comma_clause]
 message = "a reduction head takes no comma clause"

@@ -1,6 +1,6 @@
 //! The `filum` clause word is a directive, not a binding.
 //!
-//! `lane` is the only directive and it is required: any other word after
+//! `lane` or `group` is required: any other word after
 //! `filum` is refused `PARSE001:thread_mode_unknown` with the word that was
 //! written, and `filum` followed by a non-word token is refused
 //! `PARSE001:thread_mode_missing`. `lane` itself stays an ordinary
@@ -13,6 +13,14 @@ fn filum_lane_directive_parses() {
     let _ = parse_ok_la("itera ex t apud [i] filum lane sit v { tacet }");
     let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum lane sit s { redde s }");
     let _ = parse_ok_la("redde scan via summa ex t apud [i] filum lane sit k { redde k }");
+}
+
+#[test]
+fn filum_group_directive_parses() {
+    let _ = parse_ok_la("itera ex t apud [i] filum group sit v { tacet }");
+    let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum group sit s { redde s }");
+    let _ = parse_ok_la("redde scan via summa ex t apud [i] filum group sit k { redde k }");
+    let _ = parse_ok_la("varia numerus group ← 5");
 }
 
 #[test]

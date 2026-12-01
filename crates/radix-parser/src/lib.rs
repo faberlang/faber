@@ -1533,11 +1533,11 @@ impl Parser {
         true
     }
 
-    /// Parse the required `lane` directive word after a `filum` clause head.
+    /// Parse the required `lane` or `group` directive word after a `filum` clause head.
     ///
     /// The word after `thread` (la `filum`) is a directive, not a binding:
-    /// `lane` is the only directive, spelled `lane` in every reader locale,
-    /// and it stays an ordinary identifier everywhere else. Any other word is
+    /// `lane` and `group` are spelled the same in every reader locale,
+    /// and both stay ordinary identifiers everywhere else. Any other word is
     /// refused `thread_mode_unknown` with the word that was written; a
     /// non-word token (end of input, a closer, punctuation, a literal) is
     /// `thread_mode_missing`. The clause binds no name.
@@ -1549,7 +1549,7 @@ impl Parser {
             );
         };
         let word = self.interner.resolve(sym);
-        if word != "lane" {
+        if word != "lane" && word != "group" {
             return Err(
                 ParseError::structured(ParseErrorKind::Expected, self.current_span())
                     .with_arg("issue", "thread_mode_unknown")

@@ -431,8 +431,7 @@ fn euler_runtime_keeps_output_call_refusal() {
     );
 }
 
-// The parser still refuses `group`; mutate only the parsed directive to exercise
-// the semantic building block until the complete group front end is connected.
+// Exercise the lowering guard directly in addition to the source-pipeline tests.
 #[test]
 fn filum_group_reduction_mode_lowering_guard() {
     use radix_syntax::{ExprKind, IfBody, StmtKind};
@@ -497,5 +496,95 @@ fn filum_group_reduction_mode_lowering_guard() {
                 assert_eq!(error.span, span);
             }
         }
+    }
+}
+
+#[test]
+fn filum_group_refusals_reach_semantic_pipeline() {
+    for (locale, corpus, issue) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/filum-group/en-loop/main.fab"),
+            "filum_group_lowering_pending",
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/filum-group/la-loop/main.fab"),
+            "filum_group_lowering_pending",
+        ),
+        (
+            "en",
+            include_str!("../../../corpus/behavior/filum-group/en-reduce/main.fab"),
+            "filum_group_reduction_mode",
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/filum-group/la-reduce/main.fab"),
+            "filum_group_reduction_mode",
+        ),
+        (
+            "en",
+            include_str!("../../../corpus/behavior/filum-group/en-scan/main.fab"),
+            "filum_group_reduction_mode",
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/filum-group/la-scan/main.fab"),
+            "filum_group_reduction_mode",
+        ),
+    ] {
+        let source = corpus.split_once("+++ faber\n").unwrap().1;
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                locale,
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(!fixture.result.success());
+        assert_eq!(
+            fixture.result.diagnostics.len(),
+            1,
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == SemanticErrorKind::LoweringError && d.issue() == Some(issue)),
+            "{locale}: {source}: {:?}",
+            fixture.result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn filum_group_loop_guard_covers_multi_source_heads() {
+    for source in [
+        "incipit { itera ex [1, 2], ex [3, 4] filum group sit a, b { tacet } }",
+        "incipit { itera ex [1, 2] cum [3, 4] filum group sit a cum b { tacet } }",
+    ] {
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "la",
+            ))
+            .unwrap(),
+        );
+        let fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(!fixture.result.success());
+        assert!(
+            fixture
+                .result
+                .diagnostics
+                .iter()
+                .any(|d| d.kind == SemanticErrorKind::LoweringError
+                    && d.issue() == Some("filum_group_lowering_pending")),
+            "{source}: {:?}",
+            fixture.result.diagnostics
+        );
     }
 }
