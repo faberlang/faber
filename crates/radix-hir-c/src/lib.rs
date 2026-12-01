@@ -345,9 +345,6 @@ impl<'a> CCodegen<'a> {
         self.word_routes = routes.into_iter().collect();
     }
 
-    /// Retained for callers using presentation data; range direction comes from HIR.
-    pub fn set_implied_range_starts(&mut self, _starts: &[HirId]) {}
-
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
     ///
     /// The caller must resolve imports, translate signature types into the importing arena, and
