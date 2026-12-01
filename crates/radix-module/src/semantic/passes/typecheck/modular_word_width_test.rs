@@ -9,6 +9,9 @@
 use crate::Compiler;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
+use radix_types::{NumericWidth, Primitive, Type, TypeId};
 
 #[cfg(feature = "hir-rust")]
 fn compile(source: &str) -> crate::CompileResult {
@@ -45,6 +48,53 @@ fn analysis_accepts(source: &str) {
             .any(radix_diagnostics::Diagnostic::is_error),
         "diagnostics: {diagnostics:?}"
     );
+}
+
+/// The type slot of every `+` expression in an analyzed program, in visit order.
+#[derive(Default)]
+struct AddTypes {
+    adds: Vec<TypeId>,
+}
+
+impl HirVisitor for AddTypes {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Binary(HirBinOp::Add, ..) = &expr.kind
+            && let Some(ty) = expr.ty
+        {
+            self.adds.push(ty);
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Analyze an accepted program and return every `+` expression's type, in
+/// visit order.
+fn analyzed_add_types(source: &str) -> Vec<Type> {
+    let session = crate::driver::Session::new(
+        Config::default()
+            .with_target(Target::HirRust)
+            .with_latin_locale(),
+    );
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()).expect("analyze");
+    assert!(
+        !unit
+            .diagnostics
+            .iter()
+            .any(radix_diagnostics::Diagnostic::is_error),
+        "diagnostics: {:?}",
+        unit.diagnostics
+    );
+    let mut collector = AddTypes::default();
+    walk_program(&mut collector, &unit.hir);
+    collector
+        .adds
+        .into_iter()
+        .map(|ty| unit.types.get(ty).clone())
+        .collect()
+}
+
+fn is_plain_int(ty: &Type, width: NumericWidth) -> bool {
+    matches!(ty, Type::SizedNumeric(Primitive::Int, w) if *w == width)
 }
 
 fn analysis_rejects_with_issue(source: &str, issue: &str) {
@@ -244,11 +294,15 @@ functio add(modulus<{w}> x, modulus<{w}> y) → modulus<{w}> {{
 }
 
 #[test]
-fn modular_word_cross_width_arithmetic_rejects_in_both_directions() {
-    // Width isolation: same family, different widths still requires an
-    // explicit conversion. u8 rows go red with admission in R3; the u32/u64
-    // direction proves isolation as soon as u64 lands.
-    for (left, right) in [("u8", "u16"), ("u32", "u64"), ("u64", "u32")] {
+fn modular_word_cross_width_arithmetic_joins_at_the_plain_hull_width() {
+    // Ruling 51: reads are values, so same-family words of different widths
+    // join by value at the hull width in both directions; the destination's
+    // wrapping policy reduces the exact sum at the return store.
+    for (left, right, hull) in [
+        ("u8", "u16", NumericWidth::U16),
+        ("u32", "u64", NumericWidth::U64),
+        ("u64", "u32", NumericWidth::U64),
+    ] {
         let source = format!(
             r"
 functio add(modulus<{left}> x, modulus<{right}> y) → modulus<{left}> {{
@@ -256,12 +310,13 @@ functio add(modulus<{left}> x, modulus<{right}> y) → modulus<{left}> {{
 }}
 ",
         );
-        let diagnostics = analyze_diagnostics(&source);
+        analysis_accepts(&source);
+        let adds = analyzed_add_types(&source);
+        assert_eq!(adds.len(), 1, "one add for {left}+{right}");
         assert!(
-            diagnostics
-                .iter()
-                .any(radix_diagnostics::Diagnostic::is_error),
-            "modulus<{left}> + modulus<{right}> must reject: {diagnostics:?}"
+            is_plain_int(&adds[0], hull),
+            "modulus<{left}> + modulus<{right}> joins at the plain hull width, got {:?}",
+            adds[0]
         );
     }
 }
@@ -298,17 +353,14 @@ incipit {
 
 #[test]
 fn signed_modular_word_keeps_family_and_width_isolation() {
-    let diagnostics = analyze_diagnostics(
+    // Ruling 51: a wrapping cell read is a value, so a wrapping word and a
+    // plain integer at the same width join without a family refusal.
+    analysis_accepts(
         r"
-functio bad(modulus<i8> x, i8 y) → modulus<i8> {
+functio ok(modulus<i8> x, i8 y) → modulus<i8> {
     redde x + y
 }
 ",
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(radix_diagnostics::Diagnostic::is_error)
     );
     let diagnostics = analyze_diagnostics(
         r"

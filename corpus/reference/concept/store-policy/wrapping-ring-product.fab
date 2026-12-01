@@ -18,8 +18,22 @@ main {
     # Division must see the exact product, not a prematurely reduced value.
     let wrapping<u8> quotient ← a * b / 100
     print quotient
+    # Operand policies do not reduce arithmetic in a wider destination.
+    mut wrapping<u8> left ← 200
+    mut wrapping<u8> right ← 100
+    let wrapping<u16> wider ← left + right
+    print wider
+    let saturating<u16> saturated ← left + right
+    print saturated
+    mut saturating<u8> sat_left ← 200
+    mut saturating<u8> sat_right ← 100
+    let wrapping<u16> from_saturating ← sat_left + sat_right
+    print from_saturating
 }
 
 +++ text stdout
 88
 6
+300
+300
+300

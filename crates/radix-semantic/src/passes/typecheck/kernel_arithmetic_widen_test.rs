@@ -46,7 +46,7 @@ struct AddTypes {
 
 impl HirVisitor for AddTypes {
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Binary(HirBinOp::Add, ..) = &expr.kind
+        if let HirExpressionKind::Binary(HirBinOp::Add | HirBinOp::BitAnd, ..) = &expr.kind
             && let Some(ty) = expr.ty
         {
             self.typed.push(ty);
@@ -222,16 +222,18 @@ functio k<magnitudo N>(tensor<f64, [N]> src, varia tensor<f64, [N]> out) → vac
 }
 
 #[test]
-fn kernel_modulus_plus_u16_stays_refused() {
-    let source = "@ nucleum
-functio k<magnitudo N>(tensor<u16, [N]> src, varia tensor<i32, [N]> out) → vacuum {
-    sit modulus<u8> m ← 0
-    itera ex src apud [i] filum lane sit v {
-        out[[i]] ← m + v
-    }
-}
-";
-    rejects_sem011(&source, "numeric_arithmetic_operands_identical");
+fn kernel_modulus_plus_u16_joins_at_the_plain_width() {
+    // Ruling 51 in a device body, where range typing is skipped: a modulus
+    // cell read is a value, so the join widens to the plain u16, and the
+    // store into the i32 tensor stays a plain widening store.
+    // A typed probe slot: an inferred `_` slot would acquire the origin word.
+    let source = lane_probe("sit modulus<u8> m ← 0", "sit u16 r ← m + v");
+    assert!(
+        analyze_source_la(&source).is_ok(),
+        "{:?}",
+        analyze_source_la(&source).diagnostics
+    );
+    assert_sized_int(&add_types(&source), NumericWidth::U16);
 }
 
 #[test]
@@ -244,4 +246,62 @@ functio k<magnitudo N>(tensor<f32, [N]> fast, tensor<f64, [N]> slow, varia tenso
 }
 ";
     rejects_sem011(&source, "kernel_float_widening_requires_conversion");
+}
+
+#[test]
+fn kernel_modulus_plus_plain_same_width_types_at_the_word_width() {
+    // Ruling 51 in a device body, where range typing is skipped: a modulus
+    // cell read is a value, so the mixed pair types as the plain value at
+    // their shared width, not as the operand's word.
+    let types = lane_add_types("sit modulus<u8> m ← 0", "sit _ r ← m + v");
+    assert_sized_int(&types, NumericWidth::U8);
+}
+
+#[test]
+fn kernel_modulus_plus_saturating_types_at_the_plain_width() {
+    // Mixed policy words join as plain values on the device too.
+    let types = lane_add_types(
+        "sit modulus<u8> m ← 0\n    sit saturatus<u8> s ← 0",
+        "sit _ r ← m + s",
+    );
+    assert_sized_int(&types, NumericWidth::U8);
+}
+
+#[test]
+fn kernel_modulus_bitwise_with_saturating_types_at_the_plain_width() {
+    // Mixed-policy bitwise: both the arithmetic admission and the bitwise
+    // join see plain integer shapes at their width on the device.
+    let source = lane_probe(
+        "sit modulus<u8> m ← 0\n    sit saturatus<u8> s ← 0",
+        "sit _ r ← m ∧ s",
+    );
+    assert!(
+        analyze_source_la(&source).is_ok(),
+        "{:?}",
+        analyze_source_la(&source).diagnostics
+    );
+    assert_eq!(
+        add_types(&source),
+        vec![Type::SizedNumeric(Primitive::Int, NumericWidth::U8)]
+    );
+}
+
+#[test]
+fn kernel_equal_policy_operands_produce_plain_values() {
+    let types = lane_add_types(
+        "sit modulus<u8> a ← 200\n    sit modulus<u8> b ← 100",
+        "sit modulus<u16> r ← a + b",
+    );
+    assert_sized_int(&types, NumericWidth::U8);
+    assert_sized_int(&types, NumericWidth::U8);
+    let types = lane_add_types(
+        "sit saturatus<u8> a ← 200\n    sit saturatus<u8> b ← 100",
+        "sit modulus<u16> r ← a + b",
+    );
+    assert_sized_int(&types, NumericWidth::U8);
+    let types = lane_add_types(
+        "sit modulus<u8> a ← 200\n    sit modulus<u8> b ← 100",
+        "sit modulus<u16> r ← a ∧ b",
+    );
+    assert_sized_int(&types, NumericWidth::U8);
 }

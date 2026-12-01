@@ -917,15 +917,21 @@ impl TypeChecker<'_> {
     }
 
     /// Whether the operator whose first operand is `first` is a ring operator
-    /// of a `wrapping<W>` store and all its operands are that word: it is then
-    /// typed in the word instead of exactly.
+    /// of a `wrapping<W>` store and every operand is an integer value — an
+    /// integer slot type, an unbounded `inf`, or an inference hole: it is then
+    /// kept out of exact range typing and typed by value, and the destination's
+    /// ring reduces each step. A written constant still joins only when it fits
+    /// the word (`constant_joins_word_ring`).
     pub(super) fn in_word_ring(&self, first: &HirExpression, operand_tys: &[TypeId]) -> bool {
-        let Some(&word) = self.store_state.word_ring.get(&first.id) else {
+        if !self.store_state.word_ring.contains_key(&first.id) {
             return false;
-        };
-        operand_tys
-            .iter()
-            .all(|&ty| self.types.equals(self.resolve_inferred_type(ty), word))
+        }
+        operand_tys.iter().all(|&ty| {
+            let resolved = self.resolve_inferred_type(ty);
+            self.is_infer(resolved)
+                || self.is_inf_type(resolved)
+                || self.store_int_slot(resolved).is_some()
+        })
     }
 
     /// The `wrapping` or `saturating` slot an integer value lands in: a

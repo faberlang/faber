@@ -209,6 +209,15 @@ impl TypeChecker<'_> {
         {
             return result;
         }
+        // Compute in a word carrier only when it is exactly the destination ring.
+        // Otherwise the source width or policy could reduce before the store.
+        if self.in_word_ring(lhs, &[lhs_ty, rhs_ty])
+            && let Some(&word) = self.store_state.word_ring.get(&lhs.id)
+            && self.types.equals(self.resolve_inferred_type(lhs_ty), word)
+            && self.types.equals(self.resolve_inferred_type(rhs_ty), word)
+        {
+            return word;
+        }
         self.numeric_arithmetic_bin(lhs_ty, rhs_ty, lhs.span)
     }
 
@@ -302,10 +311,12 @@ impl TypeChecker<'_> {
     /// forbid implicit integer/decimal/float crossings and permit lossless width
     /// widening for plain peers. A device body additionally refuses implicit
     /// widening into `f64` and the `u64`/signed pair that host typing refuses
-    /// through the range path, which device typing skips. Otherwise primitive,
-    /// width, and overflow family must agree; result selection preserves an
-    /// explicit representation or returns the value type underlying a
-    /// ranged/trapping cell.
+    /// through the range path, which device typing skips. Integer store policies
+    /// do not classify operands (ruling 51): every integer shape joins at its
+    /// plain width and yield the plain integer of the joined width, except when
+    /// equal word operands are proven to match the destination wrapping ring.
+    /// Float cells keep their family, and result selection preserves an explicit
+    /// representation or returns the value type underlying a ranged/trapping cell.
     ///
     /// May bind inference and intern types; operand HIR is neither checked nor converted.
     ///
@@ -331,11 +342,19 @@ impl TypeChecker<'_> {
             return bound;
         }
 
-        let Some(lhs_shape) = self.numeric_shape(lhs_resolved) else {
+        // Ruling 51: a read is a value — an integer cell's store policy does not
+        // govern its operands, so every integer shape joins at its plain width.
+        let Some(lhs_shape) = self
+            .numeric_shape(lhs_resolved)
+            .map(NumericShape::without_integer_policy)
+        else {
             self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
             return self.error_type;
         };
-        let Some(rhs_shape) = self.numeric_shape(rhs_resolved) else {
+        let Some(rhs_shape) = self
+            .numeric_shape(rhs_resolved)
+            .map(NumericShape::without_integer_policy)
+        else {
             self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
             return self.error_type;
         };
@@ -361,13 +380,42 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
-        if lhs_shape.without_integer_policy().family != rhs_shape.without_integer_policy().family {
+        // Generic float parameters unify only with themselves, and an explicit
+        // policy-float cell never mixes with a bare float at its own width.
+        if lhs_shape.family != rhs_shape.family {
             let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
 
-        self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
+        // A destination may have a different policy or width from both operands.
+        // Integer arithmetic therefore produces a plain value even for equal carriers.
+        self.plain_joined_integer_ty(lhs_shape).unwrap_or_else(|| {
+            self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
+        })
+    }
+
+    /// The plain integer value type at a classified integer shape's width: a
+    /// policy word or ranged cell participates in arithmetic as this value
+    /// (ruling 51). `None` keeps operator-specific result selection.
+    fn plain_joined_integer_ty(&mut self, shape: NumericShape) -> Option<TypeId> {
+        let width =
+            (shape.prim == Primitive::Int && !shape.is_decimal()).then_some(shape.width?)?;
+        Some(self.types.intern(Type::SizedNumeric(Primitive::Int, width)))
+    }
+
+    /// Whether either resolved operand is a policy word carrier (`wrapping<W>`
+    /// or `saturating<W>` cell, or a ranged integer with such a policy): its
+    /// joins yield plain values, never the carrier.
+    fn int_word_carrier_joins(&self, lhs: TypeId, rhs: TypeId) -> bool {
+        self.is_int_word_carrier(lhs) || self.is_int_word_carrier(rhs)
+    }
+
+    fn is_int_word_carrier(&self, ty: TypeId) -> bool {
+        matches!(
+            self.types.get(self.resolve_inferred_type(ty)),
+            Type::ModularWord(_) | Type::SaturatingWord(_)
+        ) || self.is_ranged_int_carrier(ty)
     }
 
     /// Bind monomorphic inference holes in `numeric_arithmetic_bin`.
@@ -466,6 +514,12 @@ impl TypeChecker<'_> {
             return None;
         };
         if !self.body.posture.is_device_function() {
+            // A policy word joins as the plain value at the wider width (ruling 51).
+            if self.int_word_carrier_joins(lhs_resolved, rhs_resolved) {
+                return self
+                    .plain_joined_integer_ty(joined_shape)
+                    .map_or(Some(joined_ty), Some);
+            }
             return Some(joined_ty);
         }
         // A kernel rounds floats at their written width, so joining
@@ -479,7 +533,17 @@ impl TypeChecker<'_> {
         }
         // An unbounded join stays on the identical-width refusal:
         // a kernel never silently computes in `inf`.
-        (joined_shape.width != Some(NumericWidth::Inf)).then_some(joined_ty)
+        if joined_shape.width == Some(NumericWidth::Inf) {
+            return None;
+        }
+        // A policy word joins as the plain value at the wider width (ruling 51).
+        if self.int_word_carrier_joins(lhs_resolved, rhs_resolved) {
+            return Some(
+                self.plain_joined_integer_ty(joined_shape)
+                    .unwrap_or(joined_ty),
+            );
+        }
+        Some(joined_ty)
     }
 
     /// Classify scalar representation and overflow family without inferring a type.
@@ -684,11 +748,19 @@ impl TypeChecker<'_> {
             return bound;
         }
 
-        let Some(lhs_shape) = self.integer_shape(lhs_resolved) else {
+        // Ruling 51: a read is a value — an integer cell's store policy does not
+        // govern its operands, so every integer shape compares at its plain width.
+        let Some(lhs_shape) = self
+            .integer_shape(lhs_resolved)
+            .map(NumericShape::without_integer_policy)
+        else {
             self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
             return self.error_type;
         };
-        let Some(rhs_shape) = self.integer_shape(rhs_resolved) else {
+        let Some(rhs_shape) = self
+            .integer_shape(rhs_resolved)
+            .map(NumericShape::without_integer_policy)
+        else {
             self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
             return self.error_type;
         };
@@ -697,13 +769,17 @@ impl TypeChecker<'_> {
             self.invalid_operand_types(SAME_WIDTH_INTEGER_OPERANDS_REQUIRED, span);
             return self.error_type;
         }
-        if lhs_shape.without_integer_policy().family != rhs_shape.without_integer_policy().family {
+        if lhs_shape.family != rhs_shape.family {
             let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
 
-        self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
+        // A destination may have a different policy or width from both operands.
+        // Integer arithmetic therefore produces a plain value even for equal carriers.
+        self.plain_joined_integer_ty(lhs_shape).unwrap_or_else(|| {
+            self.preferred_numeric_result_ty(lhs_resolved, rhs_resolved, lhs_shape)
+        })
     }
 
     /// Bind monomorphic inference holes in `integer_bin`.

@@ -77,6 +77,55 @@ fn is_modular_u8(ty: &Type) -> bool {
     matches!(ty, Type::ModularWord(radix_types::NumericWidth::U8))
 }
 
+fn is_plain_uint(ty: &Type, width: radix_types::NumericWidth) -> bool {
+    matches!(ty, Type::SizedNumeric(Primitive::Int, w) if *w == width)
+}
+
+/// The typed `+`, `∧`, and `^` scalar expressions of a program in visit order.
+#[derive(Default)]
+struct BinOps {
+    ops: Vec<(radix_hir::HirBinOp, TypeId)>,
+}
+
+impl HirVisitor for BinOps {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if let HirExpressionKind::Binary(op, ..) = &expr.kind
+            && matches!(
+                op,
+                radix_hir::HirBinOp::Add
+                    | radix_hir::HirBinOp::BitAnd
+                    | radix_hir::HirBinOp::BitXor
+            )
+            && let Some(ty) = expr.ty
+        {
+            self.ops.push((*op, ty));
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Analyze `source` (which must be accepted) and return its typed ring and
+/// scalar-mixed binary expressions with the analyzed table.
+fn bin_ops_of(
+    source: &str,
+) -> (
+    Vec<(radix_hir::HirBinOp, Type)>,
+    test_support::AnalyzedFixture,
+) {
+    let result = test_support::analyze_ok_la(source);
+    let hir = result.hir.as_ref().expect("hir");
+    let mut collector = BinOps::default();
+    walk_program(&mut collector, hir);
+    (
+        collector
+            .ops
+            .into_iter()
+            .map(|(op, ty)| (op, result.types.get(ty).clone()))
+            .collect(),
+        result,
+    )
+}
+
 fn is_saturating_u8(ty: &Type) -> bool {
     matches!(ty, Type::SaturatingWord(radix_types::NumericWidth::U8))
 }
@@ -288,4 +337,95 @@ fn word_source_destination_corpus_programs_typecheck() {
             .0;
         let _ = test_support::analyze_ok_la(source);
     }
+}
+
+#[test]
+fn mixed_policy_same_width_arithmetic_joins_by_exact_value() {
+    // Ruling 51: reads are values. Host typing runs exact range math over the
+    // two u8 cells, so the mixed-policy add joins at the hull width u16; the
+    // destination's policy applies only at its store.
+    let source = "incipit {\nvaria saturatus<u8> s ← 200\nvaria modulus<u8> m ← 100\nvaria u16 z ← s + m\nnota z\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one scalar add");
+    assert_eq!(ops[0].0, radix_hir::HirBinOp::Add);
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U16),
+        "mixed-policy add joins at the hull width, got {:?}",
+        ops[0].1
+    );
+}
+
+#[test]
+fn word_plus_narrower_plain_joins_by_exact_value() {
+    // A wrapping word and a narrower plain integer are values: host typing
+    // joins them at the hull width u64, never at an operand's word.
+    let source = "incipit {\nvaria modulus<u32> m ← 70000\nvaria u16 v ← 40000\nvaria u64 z ← m + v\nnota z\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one scalar add");
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U64),
+        "word plus narrower plain joins at the hull width, got {:?}",
+        ops[0].1
+    );
+}
+
+#[test]
+fn mixed_policy_bitwise_yields_the_plain_width() {
+    // Ruling 51 covers every operator: a saturating and a wrapping cell
+    // exclusive-or as values; host range typing types the exact-width join.
+    let source = "incipit {\nvaria saturatus<u8> s ← 12\nvaria modulus<u8> m ← 10\nvaria u8 z ← s ⊻ m\nnota z\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one scalar xor");
+    assert_eq!(ops[0].0, radix_hir::HirBinOp::BitXor);
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U8),
+        "mixed-policy xor is the plain width, got {:?}",
+        ops[0].1
+    );
+}
+
+#[test]
+fn wrapping_ring_admits_plain_integer_operands() {
+    // The destination-keyed ring no longer demands operands equal to the
+    // word: a wrapping cell plus a plain u8 enters the ring, the operator is
+    // typed by value at the word's width, and the store reduces into the
+    // destination.
+    let source = "incipit {\nvaria modulus<u8> x ← 200\nvaria u8 y ← 100\nsit modulus<u8> w ← x + y\nnota w\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one ring add");
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U8),
+        "ring add over mixed origins is the plain word width, got {:?}",
+        ops[0].1
+    );
+    assert_one_declaration_store(source, is_modular_u8);
+}
+
+#[test]
+fn wrapping_ring_keeps_word_arithmetic_for_word_operands() {
+    // Equal carriers match the destination, so each step uses that ring.
+    let source = "incipit {\nvaria modulus<u8> x ← 200\nvaria modulus<u8> y ← 100\nsit modulus<u8> w ← x + y\nnota w\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one ring add");
+    assert!(
+        is_modular_u8(&ops[0].1),
+        "matching destination ring keeps the word, got {:?}",
+        ops[0].1
+    );
+    let (stores, _) = stores_of(source);
+    assert!(stores.is_empty(), "matching ring needs no reduction store");
+}
+
+#[test]
+fn equal_word_operands_do_not_choose_a_different_destination_ring() {
+    let source = "incipit {\nvaria modulus<u8> x ← 200\nvaria modulus<u8> y ← 100\nsit modulus<u16> w ← x + y\nnota w\n}\n";
+    let (ops, _) = bin_ops_of(source);
+    assert_eq!(ops.len(), 1, "one ring add");
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U8),
+        "a wider destination must not use the source word, got {:?}",
+        ops[0].1
+    );
+    let (stores, _) = stores_of(source);
+    assert!(!stores.is_empty(), "the destination must apply its policy");
 }

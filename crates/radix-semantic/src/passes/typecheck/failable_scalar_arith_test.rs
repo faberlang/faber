@@ -98,3 +98,16 @@ fn failable_scalar_arith_methods_accept_error_channel_or_default_la() {
         "functio d_cap(modulus<u8> x) → modulus<u8> { fac { redde x.dextrata(8) } cape err { redde 0 } }",
     );
 }
+
+#[test]
+fn addita_mixes_a_word_receiver_with_a_plain_integer_argument_la() {
+    // Ruling 51: a policy cell read and a plain integer are values, so the
+    // method types them without a family refusal; the destination cell applies
+    // its own policy at the store.
+    test_support::assert_accepts_la(
+        "incipit {\n    varia modulus<u32> word ← 20\n    varia u32 checked ← 7\n    sit saturatus<u8> resultatum ← word.addita(checked)\n    nota resultatum\n}",
+    );
+    test_support::assert_accepts_la(
+        "incipit {\n    varia modulus<u32> word ← 20\n    varia u32 checked ← 7\n    sit saturatus<u8> resultatum ← checked.addita(word)\n    varia saturatus<u32> saturated ← 250\n    sit saturatus<u8> clamped ← saturated.addita(word)\n    nota resultatum\n    nota clamped\n}",
+    );
+}
