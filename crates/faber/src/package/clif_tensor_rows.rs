@@ -95,6 +95,17 @@ fn sum_axis(
     }
 }
 
+struct OperandRoots<'a> {
+    arena: &'a Arena,
+    base: *mut i64,
+}
+
+impl Drop for OperandRoots<'_> {
+    fn drop(&mut self) {
+        with_bridge(self.arena, |state| state.roots.leave(self.base));
+    }
+}
+
 /// # Safety
 /// `arena` is live and nonzero tensor handles belong to the installed bridge.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
@@ -109,12 +120,21 @@ pub(super) unsafe extern "C" fn tensor_rows(
 ) -> i64 {
     // SAFETY: the generated caller supplies its live root arena.
     let arena = unsafe { &*arena };
+    let roots: &[i64] = match operation {
+        2 | 3 => &[handle, gamma, beta],
+        4 | 6 | 7 | 8 => &[handle, gamma],
+        _ => &[handle],
+    };
+    let _roots = with_bridge(arena, |state| {
+        let base = state
+            .roots
+            .enter(roots.len())
+            .unwrap_or_else(|| trap(arena, "device bridge frame stack"));
+        // SAFETY: the new frame contains exactly roots.len() writable words.
+        unsafe { std::ptr::copy_nonoverlapping(roots.as_ptr(), base, roots.len()) };
+        OperandRoots { arena, base }
+    });
     let source = with_bridge(arena, |state| {
-        let roots: &[i64] = match operation {
-            2 | 3 => &[handle, gamma, beta],
-            4 | 6 | 7 | 8 => &[handle, gamma],
-            _ => &[handle],
-        };
         collect_if_due(arena, state, roots);
         lookup_tensor(arena, state, handle).borrow().clone()
     });

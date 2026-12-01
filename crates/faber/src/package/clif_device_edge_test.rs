@@ -663,3 +663,111 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
     // SAFETY: entry obeys the runtime ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn tensor_rows_roots_peers_during_custom_edge_collection() {
+    unsafe extern "C" fn remap(arena: *const Arena, _env: i64, _receiver: i64, _coord: i64) -> i64 {
+        // Reenter enough times to force a collection after tensor_rows' initial collection.
+        for _ in 0..256 {
+            unsafe { super::cells::tensor_empty(arena) };
+        }
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe { push_cell(&*arena, list, abi::TAG_INT as i32, 0) };
+        list as i64
+    }
+
+    unsafe fn run(pointer: *const std::ffi::c_void, custom_gamma: bool) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-row-root-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let make = |values: [f64; 3]| {
+            Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_values::dense::DenseStorage::Values(
+                        values.map(Value::Float).to_vec(),
+                    ),
+                    vec![3],
+                )
+                .expect("typed tensor"),
+            ))
+        };
+        let source = make([1.0, 2.0, 3.0]);
+        let gamma = make([1.0, 1.0, 1.0]);
+        let beta = make([10.0, 20.0, 30.0]);
+        let source_handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let gamma_handle = with_bridge(arena, |state| tensor_handle(state, &gamma));
+        let beta_handle = with_bridge(arena, |state| tensor_handle(state, &beta));
+        let target = if custom_gamma {
+            gamma_handle
+        } else {
+            source_handle
+        };
+        let shift = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe { push_cell(arena, shift, abi::TAG_INT as i32, 1) };
+        let shifted = unsafe { tensor_shift(arena, target, shift) };
+        let custom = unsafe {
+            tensor_limes_custom(arena, shifted, target, remap as *const u8, std::ptr::null())
+        };
+        let (source_handle, gamma_handle) = if custom_gamma {
+            (source_handle, custom)
+        } else {
+            (custom, gamma_handle)
+        };
+        let before = with_bridge(arena, |state| state.tensors.stats().collections);
+        let result = unsafe {
+            super::tensor_rows::tensor_rows(
+                arena,
+                source_handle,
+                3,
+                0,
+                0.0,
+                gamma_handle,
+                beta_handle,
+            )
+        };
+        let after = with_bridge(arena, |state| {
+            assert_eq!(state.roots.words().count(), 0, "operand frame must close");
+            state.tensors.stats().collections
+        });
+        assert!(after > before, "callback must trigger collection");
+        let result = with_bridge(arena, |state| lookup_tensor(arena, state, result));
+        let snapshot = result.borrow().clone();
+        let expected = if custom_gamma {
+            [10.0 - 1.5_f64.sqrt(), 20.0, 30.0 + 1.5_f64.sqrt()]
+        } else {
+            [10.0, 20.0 + 1.5_f64.sqrt(), 30.0 - 1.5_f64.sqrt()]
+        };
+        for (index, expected) in expected.into_iter().enumerate() {
+            let Some(Value::Float(actual)) = super::cells::bridge_read(arena, &snapshot, index)
+            else {
+                panic!("missing result cell {index}");
+            };
+            assert!(
+                (actual - expected).abs() < 1e-10,
+                "cell {index}: {actual} != {expected}"
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    unsafe extern "C" fn source_entry(pointer: *const std::ffi::c_void) -> i32 {
+        unsafe { run(pointer, false) }
+    }
+    unsafe extern "C" fn gamma_entry(pointer: *const std::ffi::c_void) -> i32 {
+        unsafe { run(pointer, true) }
+    }
+    assert_eq!(
+        unsafe { faber_rt_clif::run_program(Vec::new(), source_entry) },
+        0
+    );
+    assert_eq!(
+        unsafe { faber_rt_clif::run_program(Vec::new(), gamma_entry) },
+        0
+    );
+}
