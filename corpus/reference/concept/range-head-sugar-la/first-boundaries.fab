@@ -1,0 +1,32 @@
++++ toml
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Prima cum praedicato distinguit intervalla vacua et intervalla explicita descendentia."
+syntax = "reducta via prima ante <finis> sit <elementum> { redde <praedicatum> }"
+related = ["reducta", "prima", "ante", "usque"]
+
++++ faber
+incipit {
+    sit numerus negativus ← -2
+    sit numerus zero ← 0
+    nota reducta via prima ante negativus sit k { redde verum }
+    nota reducta via prima usque negativus sit k { redde verum }
+    nota reducta via prima ante zero sit k { redde verum }
+    nota reducta via prima usque zero sit k { redde verum }
+    nota reducta via prima usque zero sit k { redde falsum }
+    nota reducta via prima ante 5 per 2 sit k { redde k ≻ 0 }
+    nota reducta via prima ex 3 … 0 sit k { redde k ≺ 3 }
+}
+
++++ text stdout
+nihil
+nihil
+nihil
+0
+nihil
+2
+2
