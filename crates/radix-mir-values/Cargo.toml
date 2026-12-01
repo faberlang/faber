@@ -1,0 +1,25 @@
+[package]
+name = "radix-mir-values"
+version = "0.84.0"
+edition = "2024"
+description = "Runtime value model and host contract shared by the MIR interpreter and the native device routes"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+faber-leaf = { path = "../faber-leaf" }
+handroll = { path = "../handroll" }
+radix-codegen-shared = { path = "../radix-codegen-shared" }
+radix-hir = { path = "../radix-hir" }
+radix-lexer = { path = "../radix-lexer" }
+radix-mir = { path = "../radix-mir" }
+radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-types = { path = "../radix-types" }
+regex = "1"
+regex-syntax = "0.8"
+
+[features]
+test-support = []
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }

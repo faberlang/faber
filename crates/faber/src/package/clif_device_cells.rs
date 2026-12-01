@@ -1125,16 +1125,22 @@ pub(super) unsafe extern "C" fn tensor_flatten(
 ) -> *mut List {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let tensor = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = tensor.borrow().clone();
+    // Custom edge callbacks may reenter the bridge; keep neither the registry nor the
+    // tensor borrowed while resolving the logical cells.
+    let values = match snapshot.logical_values_checked() {
+        Ok(Some(values)) => values,
+        Ok(None) => with_bridge(arena, |state| match snapshot.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, "tensor logical layout is invalid"),
+        }),
+        Err(error) => with_bridge(arena, |state| {
+            let error = radix_mir_values::tensor_edge::custom_edge_error(error, Span::default());
+            fail_run(arena, state, &error)
+        }),
+    };
     with_bridge(arena, |state| {
-        let tensor = lookup_tensor(arena, state, handle);
-        let borrow = tensor.borrow();
-        let Some(values) = borrow.logical_values() else {
-            match borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor logical layout is invalid"),
-            }
-        };
-        drop(borrow);
         let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
         for value in &values {
             if let Value::Vector(lanes) = value {

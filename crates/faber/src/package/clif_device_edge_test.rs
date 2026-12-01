@@ -519,6 +519,28 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         assert_eq!(REMAPS.load(Ordering::Relaxed), 2);
         assert_eq!(TRANSFORMS.load(Ordering::Relaxed), 1);
 
+        // Flatten must release the bridge before the remap reenters tensor_index.
+        // SAFETY: both views and the returned lists are live for this run.
+        let flattened = unsafe { tensor_flatten(arena, resolved, abi::TAG_FLOAT as i32) };
+        let cells = unsafe { list_cells(arena, flattened) };
+        assert_eq!(
+            cells
+                .iter()
+                .map(|(_, bits)| f64::from_bits(*bits as u64))
+                .collect::<Vec<_>>(),
+            vec![2.0, 3.0, -1.0]
+        );
+        // SAFETY: the remap-only view is also live.
+        let flattened = unsafe { tensor_flatten(arena, remap_only, abi::TAG_FLOAT as i32) };
+        let cells = unsafe { list_cells(arena, flattened) };
+        assert_eq!(
+            cells
+                .iter()
+                .map(|(_, bits)| f64::from_bits(*bits as u64))
+                .collect::<Vec<_>>(),
+            vec![2.0, 3.0, 1.0]
+        );
+
         // A remap that leaves its axis is a policy-mapping failure, not an optional hole: the
         // bridge's read keeps the runner's identity for it.
         let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);

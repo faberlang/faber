@@ -13,6 +13,7 @@ radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir = { path = "../radix-hir" }
 radix-lexer = { path = "../radix-lexer" }
 radix-mir = { path = "../radix-mir" }
+radix-mir-values = { path = "../radix-mir-values" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 radix-types = { path = "../radix-types" }
 regex = "1"
@@ -24,6 +25,7 @@ regex-syntax = "0.8"
 stacker = "0.1"
 
 [dev-dependencies]
+radix-mir-values = { path = "../radix-mir-values", features = ["test-support"] }
 radix-syntax = { path = "../radix-syntax" }
 
 [lints.clippy]
