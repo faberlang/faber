@@ -308,3 +308,74 @@ fn parallel_nested_same_row_shift_rejected() {
         "written_storage_neighbor_read",
     );
 }
+
+#[test]
+fn group_outer_composes_coordinates_and_nested_group_is_refused() {
+    use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
+    use radix_hir::{HirExpression, HirExpressionKind, HirFilumMode};
+    use radix_target::Target;
+
+    struct SetGroups {
+        count: usize,
+        both: bool,
+    }
+    impl HirVisitorMut for SetGroups {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if let HirExpressionKind::For {
+                filum: Some(filum), ..
+            } = &mut expr.kind
+            {
+                if self.count == 0 || self.both {
+                    filum.mode = HirFilumMode::Group;
+                }
+                self.count += 1;
+            }
+            walk_expr_mut(self, expr);
+        }
+    }
+
+    // The current lowering gate rejects group before the pass runs; start with
+    // a fully typed lane nest and change only its authored modes to exercise
+    // the independence pass without opening that gate.
+    for (body, both, expected) in [
+        ("grid[[i, j]] ← row + col", false, None),
+        ("grid[[i, j]] ← row + col", true, Some("filum_group_nested")),
+        ("grid[[i, 0]] ← row + col", false, Some(ISSUE)),
+    ] {
+        let mut fixture = analyze_source_la(&nest(body));
+        if expected != Some(ISSUE) {
+            assert!(fixture.success(), "{:?}", fixture.diagnostics);
+        } else {
+            assert!(fixture.diagnostics.iter().any(|d| d.issue() == Some(ISSUE)));
+        }
+        let hir = fixture.result.hir.as_mut().expect("typed HIR");
+        let mut set = SetGroups { count: 0, both };
+        set.visit_program_mut(hir);
+        assert_eq!(set.count, 2);
+        let findings = super::thread_independence::check(
+            fixture.result.hir.as_ref().unwrap(),
+            &fixture.result.types,
+            &fixture.interner,
+            Target::HirRust,
+        );
+        if let Some(issue) = expected {
+            assert!(
+                findings.iter().any(|f| f.issue() == Some(issue)),
+                "{findings:?}"
+            );
+        } else {
+            assert!(findings.is_empty(), "{findings:?}");
+        }
+        if expected == Some(ISSUE) {
+            assert!(
+                findings.iter().any(|f| {
+                    f.issue() == Some(ISSUE)
+                        && f.args.iter().any(|arg| {
+                            arg.name == "reason" && arg.value == "write_not_own_coordinate"
+                        })
+                }),
+                "{findings:?}"
+            );
+        }
+    }
+}
