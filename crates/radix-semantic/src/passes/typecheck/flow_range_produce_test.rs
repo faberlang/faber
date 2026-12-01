@@ -198,10 +198,7 @@ fn an_ascending_exclusive_loop_is_bounded_by_its_captured_endpoints() {
 #[test]
 fn an_inclusive_loop_includes_its_end() {
     assert_eq!(reads(&range_loop("0…10"), "i"), vec![Some(within(0, 10))]);
-    assert_eq!(
-        reads(&range_loop("0 usque 4"), "i"),
-        vec![Some(within(0, 4))]
-    );
+    assert_eq!(reads(&range_loop("0…4"), "i"), vec![Some(within(0, 4))]);
 }
 
 #[test]

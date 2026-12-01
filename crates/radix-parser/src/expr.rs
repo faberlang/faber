@@ -716,48 +716,6 @@ impl Parser {
         );
     }
 
-    /// Record the migration diagnostic for a retired range word (`before` /
-    /// `until`) sitting in range-operator position: `PARSE001
-    /// range_keyword_retired`, args `keyword` (as written) and `replacement`
-    /// (the pack surface of `ante` / `usque`).
-    ///
-    /// The caller still consumes the word as the range operator so recovery can
-    /// continue; the returned kind is the one the retired word meant. The words
-    /// stay ordinary identifiers elsewhere; only this operator slot claims them.
-    fn record_retired_range_keyword(&mut self) -> RangeKind {
-        let span = self.current_span();
-        let keyword = match self.peek().kind {
-            TokenKind::Ident(sym) => self.interner.resolve(sym).to_owned(),
-            _ => String::new(),
-        };
-        let (replacement_key, kind) = match self.peek().kind {
-            TokenKind::Ident(sym)
-                if self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Until) =>
-            {
-                (radix_lexer::KeywordId::Usque, RangeKind::Inclusive)
-            }
-            _ => (radix_lexer::KeywordId::Ante, RangeKind::Exclusive),
-        };
-        // A speculative sub-parse that is re-run must not report the same word twice.
-        if self.errors.iter().any(|err| {
-            err.span == span
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "range_keyword_retired")
-        }) {
-            return kind;
-        }
-        let replacement = self.keyword_surface(replacement_key);
-        self.errors.push(
-            ParseError::structured(ParseErrorKind::Expected, span)
-                .with_arg("issue", "range_keyword_retired")
-                .with_arg("keyword", keyword)
-                .with_arg("replacement", replacement),
-        );
-        kind
-    }
-
     /// Parse the format tier.
     ///
     /// Grammar sketch:
@@ -869,9 +827,9 @@ impl Parser {
         Ok(left)
     }
 
-    /// Consume the range operator at the cursor, if any: `‥`/`ante` exclusive,
-    /// `…`/`usque` inclusive. Shared by full range literals and the `vel`
-    /// fallback interval so both accept the same spellings. `None` leaves the
+    /// Consume the infix range glyph at the cursor, if any: `‥` exclusive,
+    /// `…` inclusive. Shared by full range literals and the `vel` fallback
+    /// interval so both accept the same glyph spellings. `None` leaves the
     /// cursor untouched; this helper never parses or validates either bound.
     fn parse_range_kind(&mut self) -> Option<RangeKind> {
         if self.check(&TokenKind::DotDot) {
@@ -880,16 +838,20 @@ impl Parser {
         } else if self.check(&TokenKind::Ellipsis) {
             self.advance();
             Some(RangeKind::Inclusive)
-        } else if self.check_keyword_ident(TokenKind::Ante) {
+        } else {
+            None
+        }
+    }
+
+    /// Consume the implied zero-start range word at the cursor, if any:
+    /// `ante` (`exclusive`) or `usque` (`inclusive`).
+    fn parse_implied_range_kind(&mut self) -> Option<RangeKind> {
+        if self.check_keyword_ident(TokenKind::Ante) {
             self.advance();
             Some(RangeKind::Exclusive)
         } else if self.check_keyword_ident(TokenKind::Usque) {
             self.advance();
             Some(RangeKind::Inclusive)
-        } else if self.check_keyword_in_owner(KeywordOwner::RetiredRangeOperator) {
-            let kind = self.record_retired_range_keyword();
-            self.advance();
-            Some(kind)
         } else {
             None
         }
@@ -915,7 +877,7 @@ impl Parser {
     /// `∞` / `-∞` are refused here: unbounded zero-start loops are spelled `for ∞`.
     pub(super) fn parse_implied_range(&mut self, tight: bool) -> Result<Expr, ParseError> {
         let word_span = self.current_span();
-        let Some(kind) = self.parse_range_kind() else {
+        let Some(kind) = self.parse_implied_range_kind() else {
             return Err(self.expected_expression_error("range_start_required"));
         };
         let zero_span = Span::new(word_span.start, word_span.start);

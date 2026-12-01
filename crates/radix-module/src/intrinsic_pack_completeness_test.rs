@@ -90,8 +90,6 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "copy",
     "axis",
     "via",
-    "before",
-    "until",
     "tag",
     "cli",
     "cursor",

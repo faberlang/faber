@@ -2,44 +2,34 @@
 term = "usque"
 explains = ["usque"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_clause", "implied_range", "expression", "literal", "nota_stmt"]
 category = "range"
 canonical = true
-summary = "Creates an inclusive range with the English `inclusive` keyword."
-syntax = "<expression> inclusive <expression>"
+summary = "Creates an implied zero-start inclusive range with the English `inclusive` keyword."
+syntax = "for inclusive <expression> let <name> { … }"
 related = ["ante", "…"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# usque — Creates an inclusive range with the English `inclusive` keyword.
+# usque — Implied zero-start inclusive range (`inclusive`)
 # =============================================================================
 #
 # What this teaches:
-#   • Inclusive range — `for range <initium> inclusive <finis>` iterates
-#     including both endpoints
-#   • Range iteration — combining `for range` with `inclusive` for bounded loops
+#   • Inclusive zero-start iteration — `for inclusive <finis>` iterates
+#     ascending from 0 through and including finis
+#   • Explicit two-bound ranges use the `…` glyph (`for range 0 … 3`)
 #
 # Common mistakes:
-#   • confusing `inclusive` (inclusive range bound) with the loop word or the
-#     range type
+#   • confusing `inclusive` (includes finis) with `exclusive` (stops before
+#     finis)
 #
 # See also: ante, …
 # =============================================================================
 
-# usque — inclusive upper bound for range iteration
-#
-# for range <initium> inclusive <finis> <binder> { … }   -- both endpoints included
-#
-# GRAMMAR:
-#   iterStmt :← 'itera' 'ab' expr 'usque' expr binding block
-#
-# EXPECTED OUTPUT:
-#   0, 1, 2, 3 (inclusive range through finis).
-
 main {
     # i = 0, 1, 2, 3 (includes 3)
-    for range 0 … 3 let i {
+    for inclusive 3 let i {
         print i
     }
 }

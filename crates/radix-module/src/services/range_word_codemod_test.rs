@@ -97,7 +97,6 @@ fn non_zero_and_derived_starts_are_left_alone() {
         "itera ab 0.0 ‥ n sit i {\n    nota i\n}\n",
         "itera ab a ‥ n sit i {\n    nota i\n}\n",
         "itera ab 0x0 ‥ n sit i {\n    nota i\n}\n",
-        "itera ab 0 ante n sit i {\n    nota i\n}\n",
     ] {
         assert_rewrite("la", source, source, 0);
     }

@@ -435,7 +435,7 @@ shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
 # [212] range_expr
 range_expr ::= additive_expr range_tail?
 # [213] range_tail
-range_tail ::= ('‥' | '…' | '之前' | '直到') additive_expr ('每' additive_expr)?
+range_tail ::= ('‥' | '…') additive_expr ('每' additive_expr)?
 # [214] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
 # [215] multiplicative_expr
@@ -445,7 +445,7 @@ vel_expr ::= unary_expr ('或取' '逐項'? vel_rhs)*
 # [217] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [218] vel_range_tail
-vel_range_tail ::= ('‥' | '…' | '之前' | '直到') unary_expr ('每' unary_expr)?
+vel_range_tail ::= ('‥' | '…') unary_expr ('每' unary_expr)?
 # [219] unary_expr
 unary_expr ::= ('-' | '¬' | '非' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [220] rounding_expr
@@ -1047,7 +1047,7 @@ productions. It is not a second keyword authority.
 | Iteration | `範圍` | range iteration |
 | Endpoints | `端點` | capability call |
 | Error | `斷言` | assert |
-| Iteration | `之前` | range bound, exclusive (en `exclusive`) |
+| Iteration | `之前` | zero-start exclusive (en `exclusive`) |
 | Grammar | `在` | keyword literal derived from the production |
 | Expression | `最大值索引` | argmax reduction operator (en `argmax`) |
 | Expression | `最小值索引` | argmin reduction operator (en `argmin`) |
@@ -1192,7 +1192,7 @@ productions. It is not a second keyword authority.
 | Testing | `時限` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `型別` | type alias |
-| Iteration | `直到` | range bound, inclusive (en `inclusive`) |
+| Iteration | `直到` | zero-start inclusive (en `inclusive`) |
 | Params | `作為` | as / alias |
 | Declarations | `變值` | mutable binding |
 | Boolean | `或取` | nullable default |
@@ -3333,7 +3333,7 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "hello".
 "hello world"[0 ‥ 5]
 # Produces "hello world".
-"hello world"[0 usque 10]
+"hello world"[0 … 10]
 # Produces "ace".
 "abcdef"[0 ‥ 6 per 2]
 ```

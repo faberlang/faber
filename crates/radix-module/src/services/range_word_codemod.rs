@@ -8,8 +8,8 @@
 //!
 //! Selection is structural. A clause qualifies only when its first source is a written
 //! `0 ‥|… <end>` interval whose `0` is a plain integer token and whose end is a plain
-//! non-negative integer literal, and neither `ante`/`usque` words, retired operators, nor comment
-//! trivia sit inside the head. A later `cum` source in the same clause qualifies under the same test.
+//! non-negative integer literal, and no comment trivia sits inside the head. A later `cum`
+//! source in the same clause qualifies under the same test.
 //! If a clause's first source does not qualify, the whole clause is left alone so the lockstep
 //! `with` group keeps its authored shape.
 //!

@@ -435,7 +435,7 @@ shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
 # [212] range_expr
 range_expr ::= additive_expr range_tail?
 # [213] range_tail
-range_tail ::= ('‥' | '…' | 'trước' | 'tới') additive_expr ('qua' additive_expr)?
+range_tail ::= ('‥' | '…') additive_expr ('qua' additive_expr)?
 # [214] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
 # [215] multiplicative_expr
@@ -445,7 +445,7 @@ vel_expr ::= unary_expr ('hoặc_nếu_rỗng' 'từng'? vel_rhs)*
 # [217] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [218] vel_range_tail
-vel_range_tail ::= ('‥' | '…' | 'trước' | 'tới') unary_expr ('qua' unary_expr)?
+vel_range_tail ::= ('‥' | '…') unary_expr ('qua' unary_expr)?
 # [219] unary_expr
 unary_expr ::= ('-' | '¬' | 'không' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [220] rounding_expr
@@ -1047,7 +1047,7 @@ productions. It is not a second keyword authority.
 | Iteration | `khoảng` | range iteration |
 | Endpoints | `gọi` | capability call |
 | Error | `khẳng_định` | assert |
-| Iteration | `trước` | range bound, exclusive (en `exclusive`) |
+| Iteration | `trước` | zero-start exclusive (en `exclusive`) |
 | Grammar | `tại` | keyword literal derived from the production |
 | Expression | `argmax` | argmax reduction operator (en `argmax`) |
 | Expression | `argmin` | argmin reduction operator (en `argmin`) |
@@ -1192,7 +1192,7 @@ productions. It is not a second keyword authority.
 | Testing | `thời_gian` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `kiểu_tên` | type alias |
-| Iteration | `tới` | range bound, inclusive (en `inclusive`) |
+| Iteration | `tới` | zero-start inclusive (en `inclusive`) |
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
 | Boolean | `hoặc_nếu_rỗng` | nullable default |
@@ -3333,7 +3333,7 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "hello".
 "hello world"[0 ‥ 5]
 # Produces "hello world".
-"hello world"[0 usque 10]
+"hello world"[0 … 10]
 # Produces "ace".
 "abcdef"[0 ‥ 6 per 2]
 ```

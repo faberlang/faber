@@ -3,9 +3,7 @@
 # tolerates exactly these, and the radix-module completeness tests apply the
 # same list (read from this file), so the gate and the test cannot drift.
 #
-# `before`/`until` are retired English range operators: the parser claims them
-# only to report the `ante`/`usque` migration, so the translated packs carry no
-# row. `conversion` is a registry identity alias of `conversio`: an own row in
+# `conversion` is a registry identity alias of `conversio`: an own row in
 # en or la would collide with the sealed `conversio` row they already own.
 # Latin spells the route opener and the handler annotation with one word (`ad`,
 # ruling 2026-11-01), so it has no `responsum` row.
@@ -14,11 +12,5 @@
 # add a line for a new keyword: it goes into every pack, or its omission is ruled.
 
 [intended_omissions]
-"ar" = { keywords = ["before", "until"] }
 "en" = { keywords = ["conversion"] }
-"hi" = { keywords = ["before", "until"] }
-"la" = { keywords = ["before", "conversion", "responsum", "until"] }
-"th-TH" = { keywords = ["before", "until"] }
-"vi" = { keywords = ["before", "until"] }
-"zh-Hans" = { keywords = ["before", "until"] }
-"zh-Hant" = { keywords = ["before", "until"] }
+"la" = { keywords = ["conversion", "responsum"] }

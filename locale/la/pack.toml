@@ -582,10 +582,6 @@ help = "rewrite with {replacement}"
 message = "`{keyword}` is a retired membership operator; membership is spelled `{glyph}`"
 help = "write `{glyph}` (or `∉` to negate) between the element and the collection or range"
 
-[diagnostics.PARSE001.issues.range_keyword_retired]
-message = "`{keyword}` is a retired range operator; write `{replacement}`"
-help = "write `{replacement}` as the range operator"
-
 [diagnostics.PARSE001.issues.range_start_required]
 message = "`{keyword}` extra caput iterationis initium expressum requirit"
 help = "scribe intervallum plenum ut `0 … terminus`, aut utere verbo post `itera`"

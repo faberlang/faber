@@ -1945,7 +1945,7 @@ fn rust_output_supports_unicode_text_index_and_range_slice() {
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
   sit _ prefix ← "hello world"[0‥5]
-  sit _ whole ← "hello world"[0 usque 10]
+  sit _ whole ← "hello world"[0…10]
   sit _ stepped ← "abcdef"[0‥6 per 2]
   nota ch, prefix, whole, stepped
 }"#;
@@ -2000,7 +2000,7 @@ fn typescript_output_supports_unicode_text_index_and_range_slice() {
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
   sit _ prefix ← "hello world"[0‥5]
-  sit _ whole ← "hello world"[0 usque 10]
+  sit _ whole ← "hello world"[0…10]
   sit _ stepped ← "abcdef"[0‥6 per 2]
   nota ch, prefix, whole, stepped
 }"#;
@@ -2023,7 +2023,7 @@ fn go_output_supports_unicode_text_index_and_range_slice() {
     let source = r#"incipit {
   sit _ ch ← "Salve, §!"[7]
   sit _ prefix ← "hello world"[0‥5]
-  sit _ whole ← "hello world"[0 usque 10]
+  sit _ whole ← "hello world"[0…10]
   sit _ stepped ← "abcdef"[0‥6 per 2]
   nota ch, prefix, whole, stepped
 }"#;

@@ -818,10 +818,10 @@ tree_sitter_missing = []
 # | Type | `nihil` | none (the null type; D23.2) |
 # | Type | `own` | owned |
 # | Iteration | `ab` | range iteration |
-# | Iteration | `ante` | range bound, exclusive (en `exclusive`) |
+# | Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 # | Iteration | `ex` | for-of / import from / reduction source |
 # | Iteration | `per` | range step |
-# | Iteration | `usque` | range bound, inclusive (en `inclusive`) |
+# | Iteration | `usque` | zero-start inclusive (en `inclusive`) |
 # | Params | `argumenta` | CLI arguments modifier |
 # | Params | `axis` | axis marker word: a parameter declares it (`axis int a`), a call echoes it (`t.mean(axis 1)`); shared source spelling; contextual |
 # | Params | `ceteri` | rest |
@@ -1659,7 +1659,7 @@ bitwise_xor_expr := bitwise_and_expr ('⊻' bitwise_and_expr)*
 bitwise_and_expr := shift_expr ('∧' shift_expr)*
 shift_expr      := range_expr (('⇐' | '⇒') range_expr)*
 range_expr      := additive_expr range_tail?
-range_tail  := ('‥' | '…' | 'ante' | 'usque') additive_expr ('per' additive_expr)?
+range_tail  := ('‥' | '…') additive_expr ('per' additive_expr)?
 # `⊔` (maximum) and `⊓` (minimum) are arithmetic extrema at the additive tier,
 # left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.
 additive_expr   := multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
@@ -1680,7 +1680,7 @@ multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '⋅' | '×' | '⊗' 
 # `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.
 vel_expr   := unary_expr ('vel' 'singula'? vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
-vel_range_tail := ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
+vel_range_tail := ('‥' | '…') unary_expr ('per' unary_expr)?
 unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # Paired rounding delimiters: `⌊x⌋` floor (sugar for `.floor()`), `⌈x⌉` ceiling
 # (sugar for `.ceiling()`), `⌊x⌉` nearest with ties to the even neighbour

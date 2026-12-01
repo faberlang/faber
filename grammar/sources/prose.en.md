@@ -2118,7 +2118,7 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "hello".
 "hello world"[0 ‥ 5]
 # Produces "hello world".
-"hello world"[0 usque 10]
+"hello world"[0 … 10]
 # Produces "ace".
 "abcdef"[0 ‥ 6 per 2]
 ```

@@ -435,7 +435,7 @@ shift_expr ::= range_expr (('⇐' | '⇒') range_expr)*
 # [212] range_expr
 range_expr ::= additive_expr range_tail?
 # [213] range_tail
-range_tail ::= ('‥' | '…' | 'ante' | 'usque') additive_expr ('per' additive_expr)?
+range_tail ::= ('‥' | '…') additive_expr ('per' additive_expr)?
 # [214] additive_expr
 additive_expr ::= multiplicative_expr (('+' | '-' | '⊔' | '⊓') multiplicative_expr)*
 # [215] multiplicative_expr
@@ -445,7 +445,7 @@ vel_expr ::= unary_expr ('vel' 'singula'? vel_rhs)*
 # [217] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [218] vel_range_tail
-vel_range_tail ::= ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
+vel_range_tail ::= ('‥' | '…') unary_expr ('per' unary_expr)?
 # [219] unary_expr
 unary_expr ::= ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # [220] rounding_expr
@@ -1047,7 +1047,7 @@ productions. It is not a second keyword authority.
 | Iteration | `ab` | range iteration |
 | Endpoints | `ad` | capability call |
 | Error | `adfirma` | assert |
-| Iteration | `ante` | range bound, exclusive (en `exclusive`) |
+| Iteration | `ante` | zero-start exclusive (en `exclusive`) |
 | Grammar | `apud` | keyword literal derived from the production |
 | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -1192,7 +1192,7 @@ productions. It is not a second keyword authority.
 | Testing | `temporis` | timeout |
 | JSON | `true` | JSON true |
 | Declarations | `typus` | type alias |
-| Iteration | `usque` | range bound, inclusive (en `inclusive`) |
+| Iteration | `usque` | zero-start inclusive (en `inclusive`) |
 | Params | `ut` | as / alias |
 | Declarations | `varia` | mutable binding |
 | Boolean | `vel` | nullable default |
@@ -3333,7 +3333,7 @@ For `textus`, bracket indexing is Unicode-scalar based:
 # Produces "hello".
 "hello world"[0 ‥ 5]
 # Produces "hello world".
-"hello world"[0 usque 10]
+"hello world"[0 … 10]
 # Produces "ace".
 "abcdef"[0 ‥ 6 per 2]
 ```

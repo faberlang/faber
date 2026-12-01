@@ -690,11 +690,12 @@ fn vel_rhs_completes_intervallum_constructor() {
     );
 }
 
-/// Both range positions scan the same operator spellings: the standalone
-/// range tier and the `vel` fallback interval.
+/// Both range positions scan the same glyph operator spellings: the standalone
+/// range tier and the `vel` fallback interval. Infix range words are not
+/// accepted in either position.
 #[test]
 fn range_operator_spellings_match_in_range_and_vel_positions() {
-    for (op, inclusive) in [("‥", false), ("…", true), ("ante", false), ("usque", true)] {
+    for (op, inclusive) in [("‥", false), ("…", true)] {
         let result = parse_ok_la(&format!("sit _ value ← a {op} b"));
         let program = result.program.as_ref().expect("program");
         let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -717,6 +718,19 @@ fn range_operator_spellings_match_in_range_and_vel_positions() {
             panic!("expected fallback interval for `{op}`");
         };
         assert_range_kind(range.kind, inclusive, op);
+    }
+
+    for source in [
+        "sit _ value ← (a ante b)",
+        "sit _ value ← (a usque b)",
+        "sit _ value ← (maybe vel a ante b)",
+        "sit _ value ← (maybe vel a usque b)",
+    ] {
+        let result = parse_program_la(source);
+        assert!(
+            !result.errors.is_empty(),
+            "expected infix word range to fail: `{source}`"
+        );
     }
 }
 
