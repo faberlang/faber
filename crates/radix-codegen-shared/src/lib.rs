@@ -501,6 +501,8 @@ pub use ranged_int_gate::{
     reject_ranged_float_type, reject_ranged_int_type, reject_ranged_list_type,
     reject_unlowered_value_types,
 };
+/// Module-rooted symbolic integer admission, owned by [`symbolic_int_gate`].
+pub use symbolic_int_gate::{reject_symbolic_int_type, symbolic_int_in_hir};
 /// Tensor-operation rejection, owned by [`tensor_lift_gate`].
 pub use tensor_lift_gate::{
     reject_emitter_owned_tensor_lift, reject_tensor_lift, reject_tensor_lift_with_emitter_policy,
