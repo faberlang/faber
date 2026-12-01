@@ -542,10 +542,36 @@ incipit { }
     );
     let mixtum = first_param_type(hir);
 
-    // A collection field has no settled equality, so neither has the genus.
-    assert_eq!(
+    // List equality follows the element law into the containing genus.
+    assert!(
         queries
             .type_capability(mixtum, TypeCapabilityKind::StrictEquality)
+            .proof()
+            .is_some()
+    );
+}
+
+#[test]
+fn collection_equality_distinguishes_float_reflexivity() {
+    let (queries, hir, _types) = source_queries(
+        r"
+genus Mixtum {
+    varia lista<f32> items
+}
+functio clare(Mixtum m) → numerus { redde 1 }
+incipit { }
+",
+    );
+    let mixtum = first_param_type(hir);
+    assert!(
+        queries
+            .type_capability(mixtum, TypeCapabilityKind::StrictEquality)
+            .proof()
+            .is_some()
+    );
+    assert_eq!(
+        queries
+            .type_capability(mixtum, TypeCapabilityKind::ReflexiveEquality)
             .reason(),
         Some(CapabilityReason::UnsupportedRepresentation)
     );

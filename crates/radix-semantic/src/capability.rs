@@ -805,9 +805,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
     /// negative law so a later unclassifiable member can still reject with its specific reason.
     /// Aliases and nominal field descent maintain the active recursion path.
     ///
-    /// Containers and function signatures classify their children without assuming the child
-    /// law is the container law. Applied types cannot prove a law because this walk does not
-    /// substitute their generic arguments. Indexed dimensions are not solved by this operation.
+    /// Collection equality follows element laws; other container laws and function signatures
+    /// classify children without assuming the child law is the container law. Applied types
+    /// cannot prove a law because this walk does not substitute their generic arguments.
+    /// Indexed dimensions are not solved by this operation.
     fn type_law(
         &self,
         ty: TypeId,
@@ -878,6 +879,26 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 });
                 visiting.pop();
                 result
+            }
+            // Collection equality follows its elements; other laws retain the
+            // existing conservative classification below.
+            Type::Array(inner)
+            | Type::BoundedArray { element: inner, .. }
+            | Type::RangedArray { element: inner, .. }
+            | Type::Queue(inner)
+            | Type::BoundedQueue { element: inner, .. }
+            | Type::Stack(inner)
+            | Type::BoundedStack { element: inner, .. }
+                if matches!(law, TypeLaw::StrictEquality | TypeLaw::ReflexiveEquality) =>
+            {
+                self.type_law(*inner, law, visiting)
+            }
+            Type::Map(key, value) | Type::Ledger(key, value)
+                if matches!(law, TypeLaw::StrictEquality | TypeLaw::ReflexiveEquality) =>
+            {
+                let key_holds = self.type_law(*key, law, visiting)?;
+                let value_holds = self.type_law(*value, law, visiting)?;
+                Ok(key_holds && value_holds)
             }
             Type::Interface(_) => Ok(matches!(
                 law,
