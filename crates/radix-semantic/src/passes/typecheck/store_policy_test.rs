@@ -226,6 +226,12 @@ fn plain_source_bare_and_arithmetic_stores_into_policy_destinations_typecheck() 
 fn word_source_destination_corpus_programs_typecheck() {
     for fixture in [
         include_str!(
+            "../../../../../corpus/behavior/store-policy/ranged-source-destinations/main.fab"
+        ),
+        include_str!(
+            "../../../../../corpus/behavior/store-policy/signed-ranged-source-destinations/main.fab"
+        ),
+        include_str!(
             "../../../../../corpus/behavior/store-policy/wrapping-source-destinations/main.fab"
         ),
         include_str!(
