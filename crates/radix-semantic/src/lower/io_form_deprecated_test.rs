@@ -278,3 +278,23 @@ fn io_form_deprecated_output_span_survives_argument_lowering() {
         assert_eq!(actual, arguments);
     }
 }
+
+#[test]
+fn io_form_deprecated_literal_and_multiple_arguments_keep_order() {
+    use radix_hir::{HirExpressionKind, HirStatementKind};
+
+    let source = "incipit { nota \"literal §\", 1 + 2, 3, 4 }";
+    let unit = crate::test_support::analyze_ok_la(source);
+    let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
+    let HirStatementKind::Expr(expr) = &entry.statements[0].kind else {
+        panic!("expected output expression");
+    };
+    let HirExpressionKind::Output(_, args) = &expr.kind else {
+        panic!("expected output");
+    };
+    let actual: Vec<_> = args
+        .iter()
+        .map(|arg| &source[arg.span.start as usize..arg.span.end as usize])
+        .collect();
+    assert_eq!(actual, ["\"literal §\"", "1 + 2", "3", "4"]);
+}
