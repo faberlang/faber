@@ -643,18 +643,22 @@ fn lockstep_range_heads_roundtrip_with_locale_packs() {
     for (locale, source, expected) in [
         (
             "en",
-            "main { for exclusive -3 step 2 with inclusive -1 step 3 let i with j { print i, j } for inclusive 0 with 10 … 10 let i with j { print i, j } }",
+            "main { for exclusive -3 step 2 with inclusive -1 step 3 let i with j { print i, j } for inclusive 0 with 10 … 10 let i with j { print i, j } for range 3 ‥ 1 with exclusive 2 let i with j { print i, j } for exclusive 2 with 10 … 0 step 10 let i with j { print i, j } }",
             [
                 "for exclusive -3 step 2 with inclusive -1 step 3 let i with j",
                 "for inclusive 0 with 10 … 10 let i with j",
+                "for range 3 ‥ 1 with exclusive 2 let i with j",
+                "for exclusive 2 with 10 … 0 step 10 let i with j",
             ],
         ),
         (
             "la",
-            "incipit { itera ante -3 per 2 cum usque -1 per 3 sit i cum j { nota i, j } itera usque 0 cum 10 … 10 sit i cum j { nota i, j } }",
+            "incipit { itera ante -3 per 2 cum usque -1 per 3 sit i cum j { nota i, j } itera usque 0 cum 10 … 10 sit i cum j { nota i, j } itera ab 3 ‥ 1 cum ante 2 sit i cum j { nota i, j } itera ante 2 cum 10 … 0 per 10 sit i cum j { nota i, j } }",
             [
                 "itera ante -3 per 2 cum usque -1 per 3 sit i cum j",
                 "itera usque 0 cum 10 … 10 sit i cum j",
+                "itera ab 3 ‥ 1 cum ante 2 sit i cum j",
+                "itera ante 2 cum 10 … 0 per 10 sit i cum j",
             ],
         ),
     ] {
