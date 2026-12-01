@@ -67,10 +67,11 @@ fn implied_range_direct_step_validation_is_deferred() {
         let _ = analyze_ok_la(&format!(
             "incipit {{ itera ante 2, usque 0 per {step} sit i, j {{ }} }}"
         ));
-        assert_rejects_with_issue_la(
-            &format!("incipit {{ itera ante 2 cum usque 0 per {step} sit i cum j {{ }} }}"),
-            "itera_lockstep_length_unproven",
-        );
+        // A deferred non-positive step leaves the implied lengths unprovable,
+        // so the direct implied head admits and the entry trap guards the walk.
+        let _ = analyze_ok_la(&format!(
+            "incipit {{ itera ante 2 cum usque 0 per {step} sit i cum j {{ }} }}"
+        ));
         assert_rejects_with_issue_la(
             &format!("incipit {{ itera ab 0 ‥ 3 per {step} sit i {{ }} }}"),
             "range_step_not_positive",
@@ -636,31 +637,31 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
 #[test]
 fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
     use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
-    for head in ["ante 4 et a", "ex a et ante 4"] {
+    for head in ["ante 4 cum a", "ex a cum ante 4"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x et y {{ redde x + y }} }}"
+            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         let _ = analyze_ok_la(&source);
         let maximum = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via maxima {head} sit x et y {{ redde x + y }} }}"
+            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via maxima {head} sit x cum y {{ redde x + y }} }}"
         );
         let _ = analyze_ok_la(&maximum);
     }
-    for head in ["ante 3 et a", "ex a et ante 3"] {
+    for head in ["ante 3 cum a", "ex a cum ante 3"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x et y {{ redde x + y }} }}"
+            "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         assert_rejects_with_issue_la(&source, "itera_lockstep_length_mismatch");
     }
-    for head in ["ante 4 et a et b", "ex a et ante 4 et b"] {
+    for head in ["ante 4 cum a cum b", "ex a cum ante 4 cum b"] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> a, tensor<numerus, [2, 2]> b) → numerus {{ redde reducta via summa {head} sit x et y et z {{ redde x + y + z }} }}"
+            "functio t(tensor<numerus, [4]> a, tensor<numerus, [2, 2]> b) → numerus {{ redde reducta via summa {head} sit x cum y cum z {{ redde x + y + z }} }}"
         );
         assert_rejects_with_issue_la(&source, "reducta_lockstep_shape_unproven");
     }
-    for head in ["ante 4 et verum", "ex verum et ante 4"] {
+    for head in ["ante 4 cum verum", "ex verum cum ante 4"] {
         let source = format!(
-            "functio t() → numerus {{ redde reducta via summa {head} sit x et y {{ redde x + y }} }}"
+            "functio t() → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
         assert_rejects_with_issue_la(&source, "reducta_requires_shaped_iterable");
     }

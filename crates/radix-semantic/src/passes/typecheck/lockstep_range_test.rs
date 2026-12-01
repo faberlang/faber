@@ -70,7 +70,10 @@ fn range_lockstep_length_evidence_and_binder_types() {
                 None,
             ),
             range(integer(3), true, HirRangeKind::Exclusive, None),
-            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN),
+            // A dynamic implied bound leaves the length unprovable, but a head
+            // of only implied-zero ranges admits: the walk guards the companion
+            // lengths at entry instead of refusing at compile time.
+            None,
         ),
     ] {
         let resolver = crate::Resolver::new();
