@@ -332,6 +332,7 @@ fn specialized_policy_words_resolve_in_the_reader_locale() {
     assert_eq!(reduction_policy_word(&la, "sum"), None);
     assert_eq!(reduction_policy_word(&en, "asc"), None);
     assert_eq!(sort_policy_word(&en, "sum"), None);
+    assert_eq!(sort_policy_word(&en, "ascendens"), None);
     assert_eq!(reduction_policy_word(&en, "∑"), None);
     assert_eq!(sort_policy_word(&en, "unknown"), None);
 }
@@ -351,6 +352,8 @@ fn specialized_operator_binding_respects_slot_and_reader_locale() {
     let sum = interner.intern("sum");
     let summa = interner.intern("summa");
     let asc = interner.intern("asc");
+    let canonical_asc = interner.intern("ascendens");
+    let canonical_desc = interner.intern("descendens");
     let unknown = interner.intern("unknown");
     let parameter = interner.intern("V");
     let resolve = |pack, binding, slot| specialized_operator_policy(pack, &interner, binding, slot);
@@ -365,6 +368,18 @@ fn specialized_operator_binding_respects_slot_and_reader_locale() {
     assert_eq!(
         resolve(&en, Policy(asc), Slot::Sort),
         Lookup::Resolved(Resolved::Sort(HirSortDirection::Ascending))
+    );
+    assert_eq!(
+        resolve(&en, Policy(canonical_asc), Slot::Sort),
+        Lookup::Resolved(Resolved::Sort(HirSortDirection::Ascending))
+    );
+    assert_eq!(
+        resolve(&en, Policy(canonical_desc), Slot::Sort),
+        Lookup::Resolved(Resolved::Sort(HirSortDirection::Descending))
+    );
+    assert_eq!(
+        resolve(&en, Policy(summa), Slot::Sort),
+        Lookup::IncompatibleWord
     );
     assert_eq!(
         resolve(&en, Policy(sum), Slot::Sort),

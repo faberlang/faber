@@ -176,7 +176,17 @@ pub fn specialized_operator_policy(
             reduction_policy_word(pack, word).map(SpecializedOperatorPolicy::Reduction)
         }
         OperatorPolicySlot::Sort => {
-            sort_policy_word(pack, word).map(SpecializedOperatorPolicy::Sort)
+            use radix_hir::HirSortDirection as Direction;
+            use radix_lexer::KeywordId as Key;
+            // Typechecking stores resolved direction witnesses as canonical keys,
+            // even when the authored word came from a different reader locale.
+            let direction =
+                sort_policy_word(pack, word).or_else(|| match Key::from_canonical_key(word) {
+                    Some(Key::Ascendens) => Some(Direction::Ascending),
+                    Some(Key::Descendens) => Some(Direction::Descending),
+                    _ => None,
+                });
+            direction.map(SpecializedOperatorPolicy::Sort)
         }
     };
     resolved.map_or(
