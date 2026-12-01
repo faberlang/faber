@@ -613,10 +613,8 @@ impl HirVisitor for PurityChecker<'_> {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        // Loop-carried reference aliases may need more than one traversal to
-        // reach a later statement in an earlier iteration.  Compute the
-        // incoming provenance before emitting diagnostics for the loop.
-        if !self.readonly_roots.is_empty()
+        // Compute loop-carried alias provenance before emitting diagnostics.
+        if (!self.readonly_roots.is_empty() || (self.in_pure && self.closure_depth > 0))
             && self.loop_analysis_depth == 0
             && matches!(
                 &expr.kind,
@@ -634,13 +632,20 @@ impl HirVisitor for PurityChecker<'_> {
         {
             loop {
                 let before = self.readonly_aliases.clone();
+                let captured_before = self.capture_aliases.clone();
                 let diagnostic_count = self.diagnostics.len();
                 self.loop_analysis_depth += 1;
                 walk_expr(self, expr);
                 self.loop_analysis_depth -= 1;
                 self.diagnostics.truncate(diagnostic_count);
                 self.readonly_aliases.extend(before.iter().copied());
-                if self.readonly_aliases == before {
+                for (&id, &depth) in &captured_before {
+                    self.capture_aliases
+                        .entry(id)
+                        .and_modify(|old| *old = (*old).min(depth))
+                        .or_insert(depth);
+                }
+                if self.readonly_aliases == before && self.capture_aliases == captured_before {
                     break;
                 }
             }

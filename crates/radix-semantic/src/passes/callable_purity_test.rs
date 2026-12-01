@@ -1333,3 +1333,41 @@ fn pure_capture_storage_alias_and_fresh_rebind() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn pure_capture_loop_carried_aliases() {
+    let fixture = include_str!(
+        "../../../../corpus/reference/reject/callable-purity/pure-loop-carried-alias.fab"
+    );
+    let source = fixture.split("+++ faber\n").nth(1).unwrap();
+    let analyze = |source: &str| {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        crate::test_support::analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    let errors = analyze(source);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+    let nested = source.replace("second.value ↑", "while true { second.value ↑ }");
+    let errors = analyze(&nested);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+    let local = source.replace("first ← outer", "first ← Holder { value = 3 }");
+    let errors = analyze(&local);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+}
