@@ -208,3 +208,21 @@ fn range_lockstep_refuses_overflowing_indexed_offsets() {
         "en",
     );
 }
+
+#[test]
+fn decimal_comparison_integer_literal_uses_scaled_carrier() {
+    let source = r"
+incipit {
+    varia d64 a ← 1.0
+    varia numerus n ← 1
+    nota a ≅ 1
+    nota 1 ≅ a
+    nota a ≅ n
+    si a ≅ 1.0 { nota a }
+}
+";
+    with_lowered_case(source, "la", |mir| {
+        let dump = dump_program(mir.program());
+        assert_eq!(dump.matches("runtime convert runtime").count(), 2, "{dump}");
+    });
+}
