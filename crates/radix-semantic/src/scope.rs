@@ -2398,6 +2398,20 @@ impl Resolver {
         self.lexical.lookup(name)
     }
 
+    /// Record a lowered call whose unbound head was claimed as a type receiver.
+    /// The ID belongs to this analysis and is not part of the resolver snapshot.
+    pub fn record_type_receiver_constructor_call(&mut self, id: radix_hir::HirId) {
+        self.side_tables.type_receiver_constructor_calls.insert(id);
+    }
+
+    /// Whether lowering recorded this call as a type-receiver candidate.
+    #[must_use]
+    pub fn is_type_receiver_constructor_call(&self, id: radix_hir::HirId) -> bool {
+        self.side_tables
+            .type_receiver_constructor_calls
+            .contains(&id)
+    }
+
     /// Record that a builtin-claimed expression is shadowed by a value binding.
     ///
     /// Replaces any previous decision for the parsed node. Both the node and definition must belong
