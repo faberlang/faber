@@ -103,3 +103,145 @@ fn authored_console_without_import_is_rejected() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn authored_console_members_without_import_are_rejected() {
+    for expression in ["console.out", "console.err", "console.read_line()"] {
+        let source = format!("incipit {{ {expression} }}");
+        let diagnostics = analyze_and_get_diagnostics_la(&source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.kind == SemanticErrorKind::VariableUndefined
+                    && issue(d) == Some("unknown_identifier")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn io_form_deprecated_replacements_in_each_locale() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    for (locale, entry, print, write, warn, debug, let_kw, read, line) in [
+        (
+            "en", "main", "print", "write", "warn", "debug", "let", "read", "line",
+        ),
+        (
+            "la", "incipit", "nota", "scribe", "mone", "vide", "sit", "lege", "lineam",
+        ),
+        (
+            "zh-Hans", "入口", "显示", "写入", "警告", "查看", "设", "读取", "行",
+        ),
+        (
+            "zh-Hant", "入口", "註記", "寫出", "警告", "檢視", "設為", "讀取", "行",
+        ),
+        (
+            "vi",
+            "bắt_đầu",
+            "ghi_chú",
+            "viết",
+            "cảnh_báo",
+            "xem",
+            "đặt",
+            "đọc",
+            "dòng",
+        ),
+        (
+            "ar",
+            "بداية",
+            "اعرض",
+            "اكتب",
+            "نبه",
+            "شاهد",
+            "ليكن",
+            "اقرأ",
+            "سطرا",
+        ),
+        (
+            "hi",
+            "आरंभ",
+            "दिखाओ",
+            "लिखो",
+            "चेताओ",
+            "देखो",
+            "बैठा",
+            "पढ़ो",
+            "पंक्ति",
+        ),
+        (
+            "th-TH",
+            "เริ่ม",
+            "บันทึก",
+            "เขียน",
+            "เตือน",
+            "ดู",
+            "กำหนด",
+            "อ่าน",
+            "บรรทัด",
+        ),
+    ] {
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+                .expect("load locale pack"),
+        );
+        let source = format!(
+            "{entry} {{ {print} 1, 2\n {write} 3\n {warn} 4\n {debug} 5\n {let_kw} _ x ← {read} {line} }}"
+        );
+        let fixture = analyze_source_with_config(&source, config);
+        assert!(
+            fixture.success(),
+            "{locale}: {:?}",
+            fixture.result.diagnostics
+        );
+        let warnings: Vec<_> = fixture
+            .result
+            .diagnostics
+            .iter()
+            .filter(|d| issue(d) == Some("io_form_deprecated"))
+            .collect();
+        assert_eq!(warnings.len(), 5, "{locale}");
+        for (warning, expected) in warnings.iter().zip([
+            "console.out",
+            "console.out",
+            "console.err",
+            "console.err",
+            "console.read_line()",
+        ]) {
+            assert_eq!(
+                crate::catalog_semantic::semantic_spec(warning.kind).code,
+                "WARN041"
+            );
+            assert!(
+                warning
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "replacement" && arg.value == expected)
+            );
+        }
+    }
+}
+
+#[test]
+fn io_form_deprecated_warning_with_local_console_binding() {
+    let diagnostics = analyze_and_get_diagnostics_la(
+        "incipit { sit numerus console ← 7\n nota console\n sit _ x ← lege lineam }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
+    let replacements: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| issue(d) == Some("io_form_deprecated"))
+        .map(|d| {
+            d.args
+                .iter()
+                .find(|arg| arg.name == "replacement")
+                .unwrap()
+                .value
+                .as_str()
+        })
+        .collect();
+    assert_eq!(replacements, ["console.out", "console.read_line()"]);
+}
