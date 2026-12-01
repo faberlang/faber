@@ -51,12 +51,12 @@ pub(super) fn resolve_stmt(
         // Relational schema declarations are resolved by `resolve_schema_decls`
         // (after alias lowering so column types may reference aliases): a
         // schema introduces no value bindings or local scopes for this pass,
-        // and its ordered column metadata is type-level only.
-        StmtKind::Schema(_)
-        | StmtKind::Enum(_)
-        | StmtKind::Pass(_)
-        | StmtKind::Stop
-        | StmtKind::Import(_) => {}
+        // and its ordered column metadata is type-level only. The written
+        // column types still pass through this lexical type walk so a column
+        // type is refused here exactly as it would be in any other type
+        // position.
+        StmtKind::Schema(decl) => resolve_schema_column_types(resolver, interner, decl, errors),
+        StmtKind::Enum(_) | StmtKind::Pass(_) | StmtKind::Stop | StmtKind::Import(_) => {}
         StmtKind::Union(decl) => resolve_union_decl(resolver, interner, decl, errors),
         StmtKind::Block(block) => resolve_block(resolver, interner, block, errors),
         StmtKind::Expr(expr) => resolve_expr_stmt(resolver, interner, expr, errors),
@@ -217,6 +217,7 @@ fn resolve_func_decl(
         define_generic_param(resolver, param, errors);
     }
     resolve_generic_bounds(resolver, interner, &decl.type_params, errors);
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
     for param in &decl.params {
         resolve_func_param(resolver, interner, param, true, errors);
     }
@@ -290,6 +291,7 @@ fn resolve_class_decl(
     for param in &decl.type_params {
         define_generic_param(resolver, param, errors);
     }
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
     for contract in &decl.implements {
         resolve_contract_ref(resolver, interner, contract, errors);
     }
@@ -321,6 +323,7 @@ fn resolve_class_method(
         define_generic_param(resolver, param, errors);
     }
     resolve_generic_bounds(resolver, interner, &method.type_params, errors);
+    resolve_generic_type_defaults(resolver, interner, &method.type_params, errors);
     for param in &method.params {
         resolve_func_param(resolver, interner, param, false, errors);
     }
@@ -345,6 +348,7 @@ fn resolve_interface_decl(
     for param in &decl.type_params {
         define_generic_param(resolver, param, errors);
     }
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
     for method in &decl.methods {
         resolve_interface_method(resolver, interner, method, errors);
     }
@@ -392,6 +396,7 @@ fn resolve_type_alias_decl(
     for param in &decl.type_params {
         define_generic_param(resolver, param, errors);
     }
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
     resolve_type_expr(resolver, interner, &decl.ty, errors);
     resolver.exit_scope();
 }
@@ -407,6 +412,7 @@ fn resolve_union_decl(
     for param in &decl.type_params {
         define_generic_param(resolver, param, errors);
     }
+    resolve_generic_type_defaults(resolver, interner, &decl.type_params, errors);
     for variant in &decl.variants {
         for field in &variant.fields {
             resolve_type_expr(resolver, interner, &field.ty, errors);
@@ -1325,8 +1331,8 @@ pub(super) fn define_symbol(
 ///
 /// A parameter starts untyped and follows normal same-frame duplicate checking.
 /// This helper uses only its name and kind: it does not check bounds, defaults, or
-/// sort compatibility. Separate callers walk function/method bounds and prepare
-/// defaults for top-level named declarations.
+/// sort compatibility. Callers walk bounds and defaults once every parameter of
+/// the row is defined.
 pub(super) fn define_generic_param(
     resolver: &mut Resolver,
     param: &radix_syntax::TypeParam,
@@ -1361,6 +1367,38 @@ fn resolve_generic_bounds(
         for bound in &param.bounds {
             resolve_contract_ref(resolver, interner, bound, errors);
         }
+    }
+}
+
+/// Resolve the written type default of each generic parameter in a row.
+///
+/// Runs after every parameter of the row is defined, so a default may name a
+/// later parameter. Size and policy defaults carry no type expression to check.
+fn resolve_generic_type_defaults(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    params: &[radix_syntax::TypeParam],
+    errors: &mut Vec<SemanticError>,
+) {
+    for param in params {
+        if let Some(radix_syntax::GenericParamDefault::Type(ty)) = &param.default {
+            resolve_type_expr(resolver, interner, ty, errors);
+        }
+    }
+}
+
+/// Resolve the written type of every relation-schema column.
+///
+/// Schema column metadata is built later by `resolve_schema_decls`; this helper
+/// only runs the lexical type walk over the written column types.
+fn resolve_schema_column_types(
+    resolver: &mut Resolver,
+    interner: &Interner,
+    decl: &radix_syntax::SchemaDecl,
+    errors: &mut Vec<SemanticError>,
+) {
+    for column in &decl.columns {
+        resolve_type_expr(resolver, interner, &column.ty, errors);
     }
 }
 

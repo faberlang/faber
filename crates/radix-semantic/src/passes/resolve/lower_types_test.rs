@@ -142,6 +142,13 @@ fn param_int_declarations_remain_refused_by_pipeline() {
         "type Small = unsigned[4]",
         "fn use_width(signed[8] value) {}",
         "fn use_width(unsigned[4] value) {}",
+        "class Box<T = signed[8]> { mut T value }",
+        "class Box<T = unsigned[4]> { mut T value }",
+        "type Box<T = signed[8]> = T",
+        "union Box<T = unsigned[4]> { First { T value } }",
+        "interface Box<T = signed[8]> { fn get() → T }",
+        "schema S { column signed[8] id }",
+        "schema S { column unsigned[4] id }",
     ] {
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -152,9 +159,30 @@ fn param_int_declarations_remain_refused_by_pipeline() {
         );
         let result = crate::test_support::analyze_source_with_config(source, config);
         assert!(!result.success());
-        assert!(result.result.diagnostics.iter().any(|diagnostic| {
-            crate::semantic_spec(diagnostic.kind).code == "SEM002"
-                && diagnostic.issue() == Some("unknown_type")
-        }));
+        assert!(
+            result.result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM002"
+                    && diagnostic.issue() == Some("unknown_type")
+            }),
+            "expected SEM002:unknown_type for {source}"
+        );
+    }
+}
+
+#[test]
+fn param_int_refused_in_latin_generic_defaults_and_schema_columns() {
+    for source in [
+        "genus Box<T = signatus[8]> { varia T value }",
+        "schema S { columna signatus[8] id }",
+    ] {
+        let result =
+            crate::test_support::analyze_source_with_config_la(source, crate::PassConfig::base());
+        assert!(
+            result.diagnostics.iter().any(|diagnostic| {
+                crate::semantic_spec(diagnostic.kind).code == "SEM002"
+                    && diagnostic.issue() == Some("unknown_type")
+            }),
+            "expected SEM002:unknown_type for {source}"
+        );
     }
 }
