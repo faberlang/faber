@@ -575,7 +575,7 @@ fn set_to_list_conversion_emits_vec_collect() {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;
     assert!(
-        code.contains(".into_iter().collect::<Vec<_>>()"),
+        code.contains(".iter().cloned().collect::<Vec<_>>()"),
         "expected Vec collect, got:\n{code}"
     );
 }
@@ -603,7 +603,7 @@ fn named_set_to_list_conversion_clones_source_before_consuming() {
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     let code = super::rust_output(result).code;
     assert_eq!(
-        code.matches("s.clone().into_iter().collect::<Vec<_>>()")
+        code.matches("s.iter().cloned().collect::<Vec<_>>()")
             .count(),
         2,
         "a named copia source must be read, not moved, got:\n{code}"
