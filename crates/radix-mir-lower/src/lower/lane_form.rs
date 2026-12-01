@@ -158,6 +158,31 @@ pub(super) struct LaneRegion {
     pub returned_grid_reduction: bool,
 }
 
+/// Find a nested lane site before a group region can be lowered as a uniform body.
+/// The semantic gate currently refuses group loops; this remains a defensive MIR gate.
+fn group_nested_lane_site(body: &HirBlock) -> Option<(Span, &'static str)> {
+    #[derive(Default)]
+    struct Sites(Option<(Span, &'static str)>);
+    impl HirVisitor for Sites {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.0.is_none()
+                && matches!(&expr.kind,
+                    HirExpressionKind::For { filum: Some(filum), .. }
+                        if filum.mode == radix_hir::HirFilumMode::Lane)
+            {
+                self.0 = Some((expr.span, "thread group region containing a nested lane loop"));
+            }
+            if self.0.is_none() && matches!(&expr.kind, HirExpressionKind::Reduction { filum: true, .. }) {
+                self.0 = Some((expr.span, "thread group region containing a nested lane reduction"));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut sites = Sites::default();
+    sites.visit_block(body);
+    sites.0
+}
+
 impl FunctionBuilder<'_> {
     /// Select a body's single top-level lane region and append its compiler-internal parameter.
     ///
@@ -541,8 +566,12 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let region = self.device.lane?;
         if region.mode == radix_hir::HirFilumMode::Group {
-            self.errors
-                .push(MirError::not_yet(expr.span, "thread group loop lowering"));
+            if let Some((site, form)) = group_nested_lane_site(body) {
+                self.errors.push(MirError::not_yet(site, form));
+            } else {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "thread group loop lowering"));
+            }
             return None;
         }
         let span = expr.span;

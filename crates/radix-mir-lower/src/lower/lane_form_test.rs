@@ -938,3 +938,96 @@ fn lane_region_reduction_retains_lane_mode() {
     );
     assert!(builder.errors.is_empty(), "{:?}", builder.errors);
 }
+
+#[test]
+fn group_region_refuses_nested_lane_sites_before_lowering() {
+    let fixture = GridReductionFixture::new();
+    let span = Span::default();
+    let source = HirExpression {
+        id: HirId(30),
+        kind: HirExpressionKind::Path(fixture.source_def),
+        ty: Some(fixture.tensor_ty),
+        span,
+    };
+    let make_loop = |filum, body| HirExpression {
+        id: HirId(31),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: vec![(fixture.coordinate_def, Symbol(3))],
+            filum,
+            binding: DefId(92),
+            binding_name: Symbol(4),
+            binding_ty: Some(fixture.result_ty),
+            iter: Box::new(source.clone()),
+            body,
+            mutable: false,
+        },
+        ty: None,
+        span,
+    };
+    let block = |expr| {
+        HirBlock::simple(
+            vec![HirStatement { id: HirId(32), kind: HirStatementKind::Expr(expr), span }],
+            None,
+            span,
+        )
+    };
+    let lane = radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Lane, domain: 1 };
+    let empty = HirBlock::simple(Vec::new(), None, span);
+    let nested_loop = make_loop(Some(lane), empty.clone());
+    let nested_reduction = fixture.reduction(Vec::new(), None);
+    let mut ordinary_reduction = nested_reduction.clone();
+    if let HirExpressionKind::Reduction { filum, .. } = &mut ordinary_reduction.kind {
+        *filum = false;
+    } else {
+        unreachable!();
+    }
+    // A sequential loop does not hide a lane site, and is not itself one.
+    let hidden = make_loop(None, block(nested_loop.clone()));
+    let ordinary = make_loop(None, empty);
+    for (site, expected) in [
+        (
+            nested_loop,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",
+        ),
+        (
+            nested_reduction,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_reduction_not_yet",
+        ),
+        (
+            hidden,
+            "unsupported_mir_lowering_thread_group_region_containing_a_nested_lane_loop_not_yet",
+        ),
+        (ordinary, "unsupported_mir_lowering_thread_group_loop_lowering_not_yet"),
+        (
+            ordinary_reduction,
+            "unsupported_mir_lowering_thread_group_loop_lowering_not_yet",
+        ),
+    ] {
+        let mut builder = fixture.bound_builder();
+        builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
+        builder.device.lane = Some(LaneRegion {
+            id: HirId(40),
+            mode: radix_hir::HirFilumMode::Group,
+            lane: MirLocalId(0),
+            coordinate_locals: None,
+            source_local: None,
+            source_field: None,
+            returned_grid_reduction: false,
+        });
+        let outer = make_loop(
+            Some(radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Group, domain: 0 }),
+            block(site),
+        );
+        let HirExpressionKind::For { coordinates, binding, binding_name, iter, body, .. } = &outer.kind else {
+            unreachable!()
+        };
+        assert!(
+            builder
+                .lower_lane_form_itera(coordinates, *binding, *binding_name, iter, body, &outer)
+                .is_none()
+        );
+        assert_eq!(builder.errors.len(), 1);
+        assert_eq!(builder.errors[0].issue, expected);
+    }
+}
