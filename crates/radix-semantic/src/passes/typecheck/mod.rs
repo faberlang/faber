@@ -219,6 +219,9 @@ mod duplicability;
 mod duplicability_test;
 /// Expected-type admission for embeds; consuming supplied file contents belongs to `insere_fold`.
 mod embed;
+mod equality_comparability;
+#[cfg(test)]
+mod equality_comparability_test;
 /// Resolution of inferred HIR types and authored type witnesses after checking.
 pub mod finalize;
 /// Element types and access posture for collection iteration.
