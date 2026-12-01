@@ -57,7 +57,7 @@ use crate::{
     MirValidationContext, MirValue, MirValueId, MirValueKind, visit::MirVisitor,
 };
 use radix_lexer::Span;
-use radix_types::{IndexExpr, Type};
+use radix_types::{IndexExpr, Primitive, Type};
 use std::collections::BTreeSet;
 
 /// `edge<P>` boundary that the device lowering cannot express faithfully:
@@ -411,6 +411,7 @@ pub fn resolve_kernel_shift_views(
             .max()
             .unwrap_or(0),
         new_temps: Vec::new(),
+        validation,
     };
     for view in &views {
         rewriter.rewrite_reads(&mut resolved, view)?;
@@ -920,15 +921,17 @@ fn view_read_indexes(function: &MirFunction, view: &ShiftView) -> Vec<MirOperand
 }
 
 /// Mints the index arithmetic that moves a view read onto its base.
-struct Rewriter {
+struct Rewriter<'a> {
     /// Proven coordinates of view reads, by base parameter and flat view index.
     coordinates: Vec<(MirLocalId, MirOperand, Vec<MirOperand>)>,
     next_temp: u32,
     next_value: u32,
     new_temps: Vec<MirTemp>,
+    /// The validated type table, for the index arithmetic type's constant bound.
+    validation: &'a MirValidationContext<'a>,
 }
 
-impl Rewriter {
+impl Rewriter<'_> {
     /// Mint a fresh temp of `ty`; the temp is collected into `new_temps` for
     /// the function's temp table.
     fn temp(&mut self, ty: MirType, span: Span) -> MirTempId {
@@ -1095,6 +1098,31 @@ impl Rewriter {
         flat.unwrap_or_else(|| index.clone())
     }
 
+    /// The largest integer constant the index arithmetic type admits, capped
+    /// at the u32 extent range; `None` when the type bounds nothing smaller
+    /// (a machine-width `int`, an `inf` width, or a 64-bit bits slot).
+    fn index_bound(&self, ty: MirType) -> Option<u64> {
+        let table = self.validation.types.as_table();
+        let mut kind = table.get(ty.semantic_id());
+        while let Type::Alias(_, target) = kind {
+            kind = table.get(*target);
+        }
+        let hi = match kind {
+            Type::SizedNumeric(Primitive::Int, width)
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width) => width.integer_range().map_or(u64::MAX, |(_, hi)| {
+                u64::try_from(hi.max(0)).unwrap_or(u64::MAX)
+            }),
+            Type::RangedInt { hi, .. } => u64::try_from((*hi).max(0)).unwrap_or(u64::MAX),
+            // Bits slots admit any nonnegative pattern of their width.
+            Type::Bits(width) if u32::from(width.bits()) < 64 => {
+                (1u64 << u32::from(width.bits())) - 1
+            }
+            _ => return None,
+        };
+        Some(hi.min(u64::from(u32::MAX)))
+    }
+
     /// Coordinate `c` (in `[0, e)`) moved by offset `s` under the edge policy;
     /// every intermediate is non-negative.
     #[allow(clippy::too_many_arguments)]
@@ -1111,10 +1139,19 @@ impl Rewriter {
         if offset == 0 {
             return coordinate;
         }
-        // Past the edge every clamped offset of magnitude `>= e` reads the same
-        // element, so a clamp offset is capped to the device's 32-bit index
-        // range; a wrap offset beyond it is refused where the views are found.
-        let magnitude = offset.unsigned_abs().min(DEVICE_INDEX_MAX);
+        // A clamp offset keeps its magnitude up to the u32 extent range: the
+        // shapes below saturate against the extent (`min` with the room, or
+        // `max(c, mag) - mag`), so any magnitude at least the room moves onto
+        // the same element. The minted constant must also fit the index
+        // arithmetic type (`integer_constant_fits` range-checks constants),
+        // so the magnitude is capped at the type's upper bound as well: a
+        // machine-width index keeps the full extent range; a narrower one caps
+        // where its representable extents cap, which saturates identically.
+        let magnitude = offset.unsigned_abs().min(u64::from(u32::MAX));
+        let magnitude = match self.index_bound(ty) {
+            Some(hi) => magnitude.min(hi),
+            None => magnitude,
+        };
         let magnitude = self.constant(out, ty, i64::try_from(magnitude).unwrap_or(i64::MAX), span);
         match edge {
             ShiftViewEdge::Clamp if offset > 0 => {
