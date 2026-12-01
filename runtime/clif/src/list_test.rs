@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn prefilled_list_preserves_handles_and_rejects_negative_counts() {
+    let arena = crate::test_arena_ptr();
+    let before = unsafe { &*arena }.allocations();
+    assert!(list_prefilled(arena, -1, (TAG_INT, 7)).is_none());
+    assert!(list_prefilled(arena, i64::MIN, (TAG_INT, 7)).is_none());
+    assert_eq!(unsafe { &*arena }.allocations(), before);
+    let empty = list_prefilled(arena, 0, (TAG_INT, 7)).unwrap();
+    assert!(unsafe { &*empty }.items.is_empty());
+    let scalar = list_prefilled(arena, 3, (TAG_INT, 7)).unwrap();
+    assert_eq!(unsafe { &*scalar }.items.as_slice(), &[(TAG_INT, 7); 3]);
+
+    let inner = list_new_from(arena, &[(TAG_INT, 1)]);
+    let outer = list_prefilled(arena, 2, (TAG_LIST, inner as i64)).unwrap();
+    assert_ne!(outer, inner);
+    assert_eq!(unsafe { &*outer }.items.len(), 2);
+    unsafe { __faber_clif_v1_list_push(arena, inner, TAG_INT, 2) };
+    for &(tag, bits) in unsafe { &*outer }.items.as_slice() {
+        assert_eq!(tag, TAG_LIST);
+        assert_eq!(bits, inner as i64);
+        assert_eq!(
+            unsafe { __faber_clif_v1_list_len(arena, bits as *const List) },
+            2
+        );
+    }
+    // The adjacent capacity-hint API still clamps negatives instead of rejecting them.
+    let hinted = __faber_clif_v1_list_with_capacity(arena, -1);
+    assert!(unsafe { &*hinted }.items.is_empty());
+}
+
+#[test]
 fn tensor_handle_cells_remain_indexable_in_single_and_multiple_result_lists() {
     let arena = crate::test_arena_ptr();
     let list = __faber_clif_v1_list_new(arena);

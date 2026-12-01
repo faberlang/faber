@@ -441,6 +441,21 @@ pub(crate) fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut L
     })
 }
 
+/// Build a fresh list of copies of a tagged value, or reject an invalid count.
+///
+/// Handle-valued cells retain the same handle; they do not copy the referent.
+/// This internal building block is not yet exposed to generated code.
+#[allow(dead_code)]
+pub(crate) fn list_prefilled(
+    arena: *const Arena,
+    count: i64,
+    value: (i32, i64),
+) -> Option<*mut List> {
+    let count = usize::try_from(count).ok()?;
+    let items = ArenaBuf::filled(arena, count, value);
+    Some(arena.put(List { items }))
+}
+
 /// New empty list.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_list_new(arena: *const Arena) -> *mut List {
