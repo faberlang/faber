@@ -9,6 +9,8 @@
 
 mod backward_emit_test;
 mod backward_skip_test;
+#[cfg(feature = "hir-ts")]
+mod bits_list_conversion_test;
 mod conversio_assign_backend_test;
 mod convert_test;
 mod faber_render_trivia;
