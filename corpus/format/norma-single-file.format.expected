@@ -1,0 +1,12 @@
+import from "norma:time" let tempus
+
+test "norma single file resolves" {
+    let int ticks ← 4
+    assert ticks ≽ 0
+}
+
+main {
+    let int ticks ← tempus.monotonic()
+    assert ticks ≽ 0
+    print "norma ok"
+}

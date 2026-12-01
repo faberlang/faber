@@ -1909,6 +1909,44 @@ fn format_resolves_import_locale_through_loader_without_root() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The release smoke's deliberately non-canonical `norma:time` single file must
+/// reach the formatter as a full document. A refused program would take the
+/// header-only route (`format --check` exits 65), not the drift status 1 that
+/// the smoke leg asserts, so this pins the canonical body and its fixed point.
+#[test]
+fn release_smoke_norma_single_file_fixture_formats_as_a_full_document() {
+    let path = example_path("format/norma-single-file.fab");
+    let source = fs::read_to_string(&path).expect("read smoke fixture");
+    let expected = fs::read_to_string(example_path("format/norma-single-file.format.expected"))
+        .expect("read smoke fixture expectation");
+    assert_ne!(
+        source, expected,
+        "the smoke fixture must stay non-canonical so --check reports drift"
+    );
+    let formatted = match super::format::format_single_doc(
+        &path,
+        &source,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    ) {
+        Ok(super::format::FormatDoc::Full(document)) => document,
+        other => panic!("smoke fixture was not formatted as a full document: {other:?}"),
+    };
+    assert_eq!(formatted, expected);
+    let again = match super::format::format_single_doc(
+        &path,
+        &formatted,
+        None,
+        radix::services::DiagnosticMode::Normal,
+        false,
+    ) {
+        Ok(super::format::FormatDoc::Full(document)) => document,
+        other => panic!("canonical smoke fixture was refused: {other:?}"),
+    };
+    assert_eq!(again, expected, "formatting must be a fixed point");
+}
+
 /// `norma:*` is resolved from the product's embedded library home for both a
 /// package-root walk and a direct source-file input. Every in-place mode must
 /// accept the issue's import and keep it in the source after formatting.
