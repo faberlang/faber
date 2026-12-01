@@ -1,0 +1,115 @@
+path	line	ordinal	literal	classification	evidence
+crates/faber/src/commands/doc.rs	356	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	357	1	interna	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	375	1	genus	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	388	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	411	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	429	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	430	1	interna	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	448	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	508	1	publica	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/faber/src/commands/doc.rs	509	1	interna	report-output-locale-leak	fixed kind or visibility output in schema-versioned faber doc
+crates/radix-air-nodes/src/nodes.rs	431	1	addita	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	436	1	addita_bias	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	437	1	subtracta	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	438	1	multiplicata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	439	1	divisa	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	440	1	nega	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	441	1	summa	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	443	1	maxima	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	444	1	minima	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	447	1	reple	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-air-nodes/src/nodes.rs	470	1	cumulata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-faber/src/expr/calls.rs	171	1	maximus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-faber/src/expr/calls.rs	171	1	minimus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-faber/src/expr/calls.rs	174	1	maximus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-faber/src/expr/calls.rs	591	1	summa	locale-projection-boundary	KeywordSurface intrinsic projection; fallback reachability needs proof
+crates/radix-hir-faber/src/expr/calls.rs	593	1	maxima	locale-projection-boundary	KeywordSurface intrinsic projection; fallback reachability needs proof
+crates/radix-hir-faber/src/expr/calls.rs	594	1	minima	locale-projection-boundary	KeywordSurface intrinsic projection; fallback reachability needs proof
+crates/radix-hir-faber/src/expr/calls.rs	595	1	argmaxima	locale-projection-boundary	KeywordSurface intrinsic projection; fallback reachability needs proof
+crates/radix-hir-faber/src/expr/calls.rs	596	1	argminima	locale-projection-boundary	KeywordSurface intrinsic projection; fallback reachability needs proof
+crates/radix-hir-go/src/lib.rs	719	1	interna	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	719	1	publica	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2154	1	meus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2154	1	scrinium	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2154	1	sermo	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2154	1	tuus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2212	1	scrinium	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/lib.rs	2600	1	conversio	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	159	1	ignotum	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	159	1	quidlibet	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	166	1	meus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	167	1	tuus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	228	1	meus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	228	1	sermo	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	228	1	tuus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-go/src/types.rs	339	1	sermo	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-python/src/convert.rs	1414	1	conversio	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1643	1	conversio	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1758	1	sparsa	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1762	1	sparsa	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1767	1	sparsa	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1771	1	sparsa	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	1779	1	sparsa	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/convert.rs	2506	1	conversio	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	37	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	51	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	128	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	132	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	152	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	215	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	227	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-python/src/pattern.rs	257	1	discerne	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-hir-rust/src/decl.rs	2011	1	genus	diagnostic-output-leak	owner_kind appears in field collision diagnostic
+crates/radix-hir-rust/src/decl.rs	4205	1	adde	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4206	1	appende	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4207	1	pone	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4208	1	dele	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4209	1	decapita	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4210	1	detrahe	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-rust/src/decl.rs	4211	1	inverte	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	554	1	maximus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	554	1	minimus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	562	1	pone	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	568	1	dele	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	568	1	habet	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	575	1	adde	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	575	1	habet	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-hir-swift/src/expr/inf.rs	585	1	summa	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	163	1	divisa	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	164	1	divida	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	165	1	modulata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	166	1	modula	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	168	1	sinistrata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	169	1	sinistra	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	170	1	dextrata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-mir-lower/src/lower/runtime/numeric.rs	171	1	dextra	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-program/src/mir/cli_values.rs	302	1	numerus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	310	1	fractus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	318	1	bivalens	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	410	1	numerus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	418	1	fractus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	426	1	bivalens	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	455	1	numerus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	463	1	fractus	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-program/src/mir/cli_values.rs	471	1	bivalens	diagnostic-output-leak	canonical construct or type label in English diagnostic
+crates/radix-semantic/src/passes/lint.rs	60	1	falsum	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	60	1	nihil	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	60	1	nonnumerus	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	60	1	nulla	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	60	1	verum	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	184	1	falsum	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	184	1	nonnumerus	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	184	1	nulla	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	184	1	verum	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	292	1	vacua	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	293	1	vacua	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-semantic/src/passes/lint.rs	295	1	vacua	locale-key-identity-leak	raw keyword keys used by semantic lint locale lookup
+crates/radix-types/src/numeric_width.rs	1587	1	numerus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2361	1	addita	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2362	1	addita_bias	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2363	1	subtracta	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2364	1	multiplicata	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2365	1	maximus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2366	1	minimus	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch
+crates/radix-types/src/numeric_width.rs	2368	1	summa	identity-dispatch-leak	raw canonical type, annotation, intrinsic, or nominal identity dispatch

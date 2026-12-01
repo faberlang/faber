@@ -1,0 +1,137 @@
+path	line	ordinal	literal	classification	evidence
+crates/faber/src/commands/shell.rs	317	1	incipit	locale-projection-boundary	Locale pack lookup key, not emitted spelling.
+crates/faber/src/commands/shell.rs	318	1	incipit	unreachable-embedded-fallback	Fallback only; all currently embedded readers provide nonempty incipit keyword (feature-gated package test). Revisit if readers can be supplied externally or new packs are added.
+crates/faber/src/commands/shell_interactive.rs	317	2	incipit	unreachable-embedded-fallback	Fallback only; all currently embedded readers provide nonempty incipit keyword (feature-gated package test). Revisit if readers can be supplied externally or new packs are added.
+crates/faber/src/commands/shell_interactive.rs	987	1	incipit	unreachable-embedded-fallback	Fallback only; all currently embedded readers provide nonempty incipit keyword (feature-gated package test). Revisit if readers can be supplied externally or new packs are added.
+crates/faber/src/commands/test.rs	212	1	proba	format-boundary	File extension .proba is a product format, not an internal translated name.
+crates/radix-diagnostics/src/diagnostic.rs	944	1	proba	format-boundary	File extension .proba is a product format, not an internal translated name.
+crates/radix-hir-c/src/items.rs	658	1	futura	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/lib.rs	683	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/lib.rs	683	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/map.rs	375	1	apud	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/matrix.rs	447	1	longitudo	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/matrix.rs	478	1	applica	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/matrix.rs	526	1	inversa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/stmt.rs	549	1	reple	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/tensor.rs	2389	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/tensor.rs	2390	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-c/src/textops.rs	208	1	apud	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/annotation.rs	119	1	nucleum	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/decl.rs	1470	1	futura	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/expr/constructors.rs	638	1	crea	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/names.rs	93	1	erratum	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/ops.rs	75	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-faber/src/ops.rs	75	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	335	1	sermo	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/exact.rs	362	1	summa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/inf.rs	311	1	summa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/inf.rs	313	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/inf.rs	313	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/inf.rs	316	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/mod.rs	2841	1	accipe	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-go/src/expr/shape_hole_arg.rs	36	1	expande	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-pascal/src/expr.rs	326	1	longitudo	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-pascal/src/lib.rs	302	1	publica	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-pascal/src/lib.rs	302	1	privata	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-python/src/arith.rs	453	1	summa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-python/src/at_read.rs	88	1	apud	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-python/src/stmt.rs	164	1	reple	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/access.rs	126	1	longitudo	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/call/sparsa.rs	21	1	accipe	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/call/sparsa.rs	34	1	ponde	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/call/sparsa.rs	49	1	longitudo	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/call/sparsa.rs	65	1	densata	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/call/tensor_type_directed.rs	38	1	formata	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/control/iteration.rs	1775	1	appende	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/exact_int.rs	588	1	summa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/exact_int_range.rs	555	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/exact_int_range.rs	556	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/mod.rs	4174	1	accipe	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/expr/ops.rs	582	1	intra	generated-output-risk	Operator string selected by typed HIR operation and passed to Rust writer; check range-specialization reachability before changing generated output.
+crates/radix-hir-rust/src/expr/ops.rs	583	1	inter	generated-output-risk	Operator string selected by typed HIR operation and passed to Rust writer; check range-specialization reachability before changing generated output.
+crates/radix-hir-rust/src/param_borrow.rs	188	1	interna	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/param_borrow.rs	188	1	privata	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/stmt.rs	353	1	appende	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-rust/src/stmt.rs	470	1	appende	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-swift/src/expr/exact.rs	220	1	summa	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-swift/src/expr/mod.rs	108	1	apud	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-swift/src/expr/tensor_lift.rs	174	1	maximus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-swift/src/expr/tensor_lift.rs	175	1	minimus	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-swift/src/stmt.rs	69	1	reple	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/error_conversion.rs	40	1	conversio	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/expr/mod.rs	2234	1	accipe	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/needs.rs	159	1	munita	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/size_binding.rs	422	1	limes	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/stmt.rs	607	1	reple	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/stmt.rs	815	1	appende	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/stmt.rs	882	1	appende	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-hir-ts/src/stmt.rs	883	1	immerge	identity-dispatch-leak	Raw canonical spelling controls semantic or annotation dispatch; migrate through typed identity with target compatibility tests.
+crates/radix-mir/src/device/roles.rs	210	1	publica	annotation-identity-leak	Canonical annotation family constant remains in internal dispatch; migrate through typed identity.
+crates/radix-mir/src/names.rs	35	1	incipit	entry-identity-boundary	Canonical entry function identity shared across MIR; compatibility-sensitive, separate from source locale presentation.
+crates/radix-mir/src/nodes.rs	1827	1	crea	wire-sensitive-name	Canonical operation spelling on MIR type; check consumers and serialized compatibility before changing.
+crates/radix-mir-interpreter/src/lib.rs	3169	1	ConversioFault	runtime-fault-boundary	Fault family discriminator in runtime data contract; preserve backward-compatible family identity.
+crates/radix-mir-interpreter/src/lib.rs	3170	1	ConversioFault	runtime-fault-boundary	Fault family discriminator in runtime data contract; preserve backward-compatible family identity.
+crates/radix-mir-lower/src/lower/context.rs	622	1	sermo	identity-dispatch-leak	Canonical builtin type name controls lowering context identity.
+crates/radix-mir-lower/src/lower/context.rs	627	1	meus	identity-dispatch-leak	Canonical builtin type name controls lowering context identity.
+crates/radix-mir-lower/src/lower/context.rs	632	1	tuus	identity-dispatch-leak	Canonical builtin type name controls lowering context identity.
+crates/radix-mir-lower/src/lower/context.rs	637	1	scrinium	identity-dispatch-leak	Canonical builtin type name controls lowering context identity.
+crates/radix-mir-lower/src/lower/register_lift.rs	260	1	maximus	identity-dispatch-leak	Canonical operation spelling controls typed MIR lane operation.
+crates/radix-mir-lower/src/lower/register_lift.rs	261	1	minimus	identity-dispatch-leak	Canonical operation spelling controls typed MIR lane operation.
+crates/radix-mir-lower/src/lower/runtime/text_methods.rs	30	1	meus	identity-dispatch-leak	Canonical method spelling controls lowering dispatch; use typed method identity.
+crates/radix-mir-lower/src/lower/runtime/text_methods.rs	31	1	tuus	identity-dispatch-leak	Canonical method spelling controls lowering dispatch; use typed method identity.
+crates/radix-mir-lower/src/lower/runtime/text_methods.rs	42	1	fini	identity-dispatch-leak	Canonical method spelling controls lowering dispatch; use typed method identity.
+crates/radix-mir-lower/src/lower/runtime/text_methods.rs	47	1	accipe	identity-dispatch-leak	Canonical method spelling controls lowering dispatch; use typed method identity.
+crates/radix-mir-lower/src/lower/runtime/text_methods.rs	49	1	fini	identity-dispatch-leak	Canonical method spelling controls lowering dispatch; use typed method identity.
+crates/radix-mir-values/src/stats.rs	495	1	cede	measurement-output-boundary	Nonlocalized intrinsic aggregation row key; preserve comparability and migrate explicitly if renamed.
+crates/radix-mir-values/src/stats.rs	517	1	nota	measurement-output-boundary	Nonlocalized intrinsic aggregation row key; preserve comparability and migrate explicitly if renamed.
+crates/radix-mir-values/src/stats.rs	518	1	vide	measurement-output-boundary	Nonlocalized intrinsic aggregation row key; preserve comparability and migrate explicitly if renamed.
+crates/radix-mir-values/src/stats.rs	519	1	mone	measurement-output-boundary	Nonlocalized intrinsic aggregation row key; preserve comparability and migrate explicitly if renamed.
+crates/radix-mir-values/src/stats.rs	520	1	scribe	measurement-output-boundary	Nonlocalized intrinsic aggregation row key; preserve comparability and migrate explicitly if renamed.
+crates/radix-mir-wasm/src/import_names.rs	210	1	nota	runtime-abi-boundary	Wasm import spelling; compatibility-sensitive host/runtime contract.
+crates/radix-mir-wasm/src/import_names.rs	211	1	vide	runtime-abi-boundary	Wasm import spelling; compatibility-sensitive host/runtime contract.
+crates/radix-mir-wasm/src/import_names.rs	212	1	mone	runtime-abi-boundary	Wasm import spelling; compatibility-sensitive host/runtime contract.
+crates/radix-mir-wasm/src/import_names.rs	213	1	scribe	runtime-abi-boundary	Wasm import spelling; compatibility-sensitive host/runtime contract.
+crates/radix-module/src/driver/mod.rs	3574	1	nucleum	annotation-identity-leak	Canonical annotation family constant remains in internal dispatch; migrate through typed identity.
+crates/radix-module/src/hir/package.rs	463	1	publica	annotation-identity-leak	Canonical annotation family constant remains in internal dispatch; migrate through typed identity.
+crates/radix-module/src/runtime_contract/mod.rs	37	1	verum	locale-projection-boundary	Canonical locale-pack key used to obtain runtime display token, with explicit Latin fallback.
+crates/radix-module/src/runtime_contract/mod.rs	38	1	falsum	locale-projection-boundary	Canonical locale-pack key used to obtain runtime display token, with explicit Latin fallback.
+crates/radix-module/src/runtime_contract/mod.rs	43	1	nihil	locale-projection-boundary	Canonical locale-pack key used to obtain runtime display token, with explicit Latin fallback.
+crates/radix-module/src/runtime_contract/mod.rs	45	1	iuncta	locale-projection-boundary	Canonical locale-pack key used to obtain runtime display token, with explicit Latin fallback.
+crates/radix-module/src/services/json.rs	409	1	textus	inspection-output-boundary	Canonical semantic CLI type labels in inspection JSON independent of reader locale; migration requires schema compatibility decision.
+crates/radix-module/src/services/json.rs	410	1	numerus	inspection-output-boundary	Canonical semantic CLI type labels in inspection JSON independent of reader locale; migration requires schema compatibility decision.
+crates/radix-module/src/services/json.rs	411	1	fractus	inspection-output-boundary	Canonical semantic CLI type labels in inspection JSON independent of reader locale; migration requires schema compatibility decision.
+crates/radix-module/src/services/json.rs	412	1	bivalens	inspection-output-boundary	Canonical semantic CLI type labels in inspection JSON independent of reader locale; migration requires schema compatibility decision.
+crates/radix-module/src/services/json.rs	414	1	ignotum	inspection-output-boundary	Canonical semantic CLI type labels in inspection JSON independent of reader locale; migration requires schema compatibility decision.
+crates/radix-program/src/mir/requirements.rs	209	1	argumenta	identity-dispatch-leak	Raw provider/method spelling determines MIR requirement; resolve identity before requirement analysis.
+crates/radix-program/src/mir/requirements.rs	212	1	lege	identity-dispatch-leak	Raw provider/method spelling determines MIR requirement; resolve identity before requirement analysis.
+crates/radix-program/src/mir/requirements.rs	212	1	scribe	identity-dispatch-leak	Raw provider/method spelling determines MIR requirement; resolve identity before requirement analysis.
+crates/radix-program/src/mir/requirements.rs	215	1	muta	identity-dispatch-leak	Raw provider/method spelling determines MIR requirement; resolve identity before requirement analysis.
+crates/radix-program/src/mir/requirements.rs	236	1	mone	identity-dispatch-leak	Raw provider/method spelling determines MIR requirement; resolve identity before requirement analysis.
+crates/radix-program/src/source_files.rs	259	1	proba	format-boundary	File extension .proba is a product format, not an internal translated name.
+crates/radix-program/src/source_files.rs	270	1	proba	format-boundary	File extension .proba is a product format, not an internal translated name.
+crates/radix-program/src/test_sections.rs	117	1	importa	locale-projection-boundary	Canonical keyword key passed to selected locale spelling for synthesized source.
+crates/radix-program/src/test_sections.rs	118	1	ex	locale-projection-boundary	Canonical keyword key passed to selected locale spelling for synthesized source.
+crates/radix-program/src/test_sections.rs	120	1	sit	locale-projection-boundary	Canonical keyword key passed to selected locale spelling for synthesized source.
+crates/radix-runtime-contract/src/display_tokens.rs	34	1	verum	runtime-display-boundary	Explicit Latin display-token defaults; callers may provide locale-specific tokens.
+crates/radix-runtime-contract/src/display_tokens.rs	35	1	falsum	runtime-display-boundary	Explicit Latin display-token defaults; callers may provide locale-specific tokens.
+crates/radix-runtime-contract/src/display_tokens.rs	36	1	nihil	runtime-display-boundary	Explicit Latin display-token defaults; callers may provide locale-specific tokens.
+crates/radix-runtime-contract/src/display_tokens.rs	37	1	iuncta	runtime-display-boundary	Explicit Latin display-token defaults; callers may provide locale-specific tokens.
+crates/radix-semantic/src/lower/expr.rs	700	1	crea	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/lower/expr.rs	701	1	crea	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/lower/expr.rs	768	1	maximus	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/lower/expr.rs	771	1	minimus	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/lower/expr.rs	1175	1	crea	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/lower/stmt.rs	466	1	omissa	intrinsic-identity-leak	Canonical intrinsic spelling passed into lowering/interning; replace with stable typed intrinsic identity while retaining locale projection.
+crates/radix-semantic/src/passes/device_region.rs	259	1	redde	diagnostic-output-leak	Canonical construct string supplied directly as diagnostic argument; evaluate locale-aware projection without changing issue identity.
+crates/radix-semantic/src/passes/device_region.rs	266	1	rumpe	diagnostic-output-leak	Canonical construct string supplied directly as diagnostic argument; evaluate locale-aware projection without changing issue identity.
+crates/radix-semantic/src/passes/device_region.rs	273	1	perge	diagnostic-output-leak	Canonical construct string supplied directly as diagnostic argument; evaluate locale-aware projection without changing issue identity.
+crates/radix-semantic/src/passes/device_region.rs	351	1	filum	diagnostic-output-leak	Canonical construct string supplied directly as diagnostic argument; evaluate locale-aware projection without changing issue identity.
+crates/radix-semantic/src/passes/device_region.rs	357	1	reducta	diagnostic-output-leak	Canonical construct string supplied directly as diagnostic argument; evaluate locale-aware projection without changing issue identity.
+crates/radix-semantic/src/passes/resolve/stmt.rs	524	1	redde	diagnostic-output-leak	Explicit keyword argument takes precedence over translated pack placeholder in diagnostic rendering.
+crates/radix-semantic/src/passes/resolve/stmt.rs	543	1	rumpe	diagnostic-output-leak	Explicit keyword argument takes precedence over translated pack placeholder in diagnostic rendering.
+crates/radix-semantic/src/passes/resolve/stmt.rs	559	1	perge	diagnostic-output-leak	Explicit keyword argument takes precedence over translated pack placeholder in diagnostic rendering.
+crates/radix-semantic/src/passes/typecheck/stmt.rs	133	1	redde	diagnostic-output-leak	Explicit keyword argument takes precedence over translated pack placeholder in diagnostic rendering.
+crates/radix-target/src/leaf.rs	88	1	solum	target-identity-boundary	Stable target leaf spelling and reverse parser; coordinate any vocabulary migration across consumers.
+crates/radix-target/src/leaf.rs	96	1	machina	target-identity-boundary	Stable target leaf spelling and reverse parser; coordinate any vocabulary migration across consumers.
+crates/radix-target/src/leaf.rs	118	1	solum	target-identity-boundary	Stable target leaf spelling and reverse parser; coordinate any vocabulary migration across consumers.
+crates/radix-target/src/leaf.rs	126	1	machina	target-identity-boundary	Stable target leaf spelling and reverse parser; coordinate any vocabulary migration across consumers.

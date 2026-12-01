@@ -1,0 +1,18 @@
+path	line	ordinal	literal	classification	evidence
+crates/radix-hir-python/src/show.rs	259	1	scriptum	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-hir-python/src/tensor.rs	587	1	accipe	generated-runtime-boundary	Key in emitted Python tensor error dictionary; migrate generator and runtime uses together.
+crates/radix-hir-python/src/tensor.rs	616	1	ponde	generated-runtime-boundary	Key in emitted Python tensor error dictionary; migrate generator and runtime uses together.
+crates/radix-hir-python/src/tensor.rs	618	1	sectio	generated-runtime-boundary	Key in emitted Python tensor error dictionary; migrate generator and runtime uses together.
+crates/radix-hir-rust/src/expr/convert/scalar.rs	601	1	bivalens	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-mir-lower/src/fragment_instantiation.rs	906	1	de	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-mir-lower/src/fragment_instantiation.rs	908	1	ex	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-mir-lower/src/lower.rs	1112	1	nihil	interned-surface-boundary	Preinterned synthesized source/format token, not a translated implementation identifier.
+crates/radix-semantic/src/passes/typecheck/call.rs	358	1	genus	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-semantic/src/passes/typecheck/call.rs	1491	1	sermo	identity-dispatch-leak	Raw canonical namespace spelling is used for intrinsic lookup; migrate to typed identity.
+crates/radix-semantic/src/passes/typecheck/ops/aggregate_compare.rs	72	1	sparsa	diagnostic-output-leak	Canonical source spelling supplied to a diagnostic or refusal detail; preserve stable diagnostic identity while projecting the selected locale.
+crates/radix-semantic/src/tensor_element_lattice.rs	53	1	numerus	fixture-catalog-boundary	Explicit Faber source and fixture label in canonical numeric element catalog; keep source examples valid.
+crates/radix-semantic/src/tensor_element_lattice.rs	54	1	numerus	fixture-catalog-boundary	Explicit Faber source and fixture label in canonical numeric element catalog; keep source examples valid.
+crates/radix-semantic/src/tensor_element_lattice.rs	109	1	fractus	fixture-catalog-boundary	Explicit Faber source and fixture label in canonical numeric element catalog; keep source examples valid.
+crates/radix-semantic/src/tensor_element_lattice.rs	110	1	fractus	fixture-catalog-boundary	Explicit Faber source and fixture label in canonical numeric element catalog; keep source examples valid.
+crates/radix-types/src/numeric_width.rs	733	1	fractus	canonical-display-boundary	Canonical marker/display helper; locale-aware faber_spelling accepts a translated head. Audit each caller before changing.
+crates/radix-types/src/numeric_width.rs	759	1	fractus	canonical-display-boundary	Canonical marker/display helper; locale-aware faber_spelling accepts a translated head. Audit each caller before changing.

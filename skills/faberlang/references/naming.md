@@ -191,12 +191,11 @@ boundary; the entirely Latin `ContractFieldType` and `VisibilityTier` enums
 outside it are remaining English-zone work. A short `Ad` stem can denote
 automatic differentiation, so an enum match alone is not a verdict.
 
-The full per-location inventory is reproducible with the command above. It is
-deliberately not presented as a completed classification: the remaining
-candidates and exemption contents need their owning phases reviewed. Follow-up
-work covers emitter dispatch, other literals and boundaries, enum/identifier
-findings, and detector coverage. Those findings must be resolved before the
-migration can be closed.
+The full per-location inventory is reproducible with the command above. The
+dated tables below classify the captured candidates and exempt-file contents.
+Follow-up work covers emitter dispatch, other literals and boundaries,
+enum/identifier findings, and detector coverage. Those findings must be
+resolved before the migration can be closed.
 
 The first classified slice is recorded in
 [`2026-11-30-emitter-literals.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-emitter-literals.tsv).
@@ -230,9 +229,81 @@ key comparison.
 [`2026-11-30-identity-and-loss-output.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-identity-and-loss-output.tsv)
 accounts for another 165: 136 raw identity-dispatch uses and 29 diagnostic-output
 uses. The latter include source-inventory keys passed into `CODEGEN006` loss
-diagnostics and Go lift-error labels. Together the five tables account for
-1,112 of the 1,897 private counted literal candidates; the rest remain to be
-classified.
+diagnostics and Go lift-error labels. The first five tables account for 1,112 of the 1,897 private counted literal
+candidates; the continuation tables below classify the remainder.
+
+The continuation table
+[`2026-11-30-projections-and-dispatch.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-projections-and-dispatch.tsv)
+classifies another 224 occurrences against the same snapshot. It distinguishes
+name and policy dispatch, unlocalized diagnostic or generated-output spellings,
+and the existing runtime, measurement, locale, and portable-interface
+contracts. For example, Swift's canonical union case names are pinned by
+emitter tests and therefore need a compatibility decision as well as a
+localization fix. The remaining shell entry fallbacks are classified below after checking all embedded locale packs. The six
+literal tables now account for 1,336 of 1,897 counted private candidates.
+
+[`2026-11-30-emitter-extensions.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-emitter-extensions.tsv)
+accounts for 79 additional occurrences: method dispatch, diagnostic labels,
+generated Rust union-variant names, projected conversion labels, and two
+TypeScript interval-runtime member spellings. The runtime member names are
+compatibility boundaries; generated union names are user-visible and need a
+localization and compatibility decision. The seven literal tables now account
+for 1,415 of the 1,897 counted private candidates.
+
+[`2026-11-30-reports-and-typecheck.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-reports-and-typecheck.tsv)
+classifies 114 more occurrences in AIR, semantic linting, emitters, CLI
+diagnostics, type checking, and `faber doc`. It records name-dispatch and
+diagnostic/report-output leaks separately from five Faber emitter locale
+projection keys. The latter have a canonical fallback whose reachability on a
+valid non-Latin pack still needs proof. The eight literal tables now account
+for 1,529 of the 1,897 counted private candidates.
+
+[`2026-11-30-targets-and-entry.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-targets-and-entry.tsv)
+classifies another 80 target, MIR, and entry-routing occurrences. It separates
+47 raw identity matches and seven diagnostic/generated-output leaks from
+measurement, MIR-dump, runtime, diagnostic-projection, and preparse entry
+boundaries; two `.proba` extension checks are incidental matches. Two Rust operator spellings are classified separately below, with output reachability still requiring proof. The nine literal tables account for 1,609 of 1,897 counted private
+candidates in the snapshot.
+
+[`2026-11-30-parser-and-exhaustiveness.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-parser-and-exhaustiveness.tsv)
+classifies 36 parser and exhaustiveness occurrences. Twenty pass canonical
+spellings into diagnostic output; the rest are stable diagnostic keys, issue
+identities, or locale-projection inputs. For example, explicit diagnostic
+arguments take precedence over pack words, so passing `"ceteri"` as the
+`keyword` argument can render Latin in English help. Preserve argument names
+and issue IDs when repairing values. The ten literal tables now account for
+1,645 of 1,897 counted private candidates.
+
+The final three literal tables classify the remaining 252 occurrences:
+[`2026-11-30-remaining-dispatch-and-boundaries.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-remaining-dispatch-and-boundaries.tsv)
+(136), [`2026-11-30-diagnostics-and-boundaries.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-diagnostics-and-boundaries.tsv)
+(99), and [`2026-11-30-final-literal-candidates.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-final-literal-candidates.tsv)
+(17). Together the tables cover all 1,897 counted candidates in this snapshot,
+in addition to the 454 exempt-file occurrences below. They distinguish raw
+dispatch, diagnostic and generated-output leaks from locale projection, file
+formats, reports, and runtime/ABI compatibility boundaries. The two Rust range
+operator strings may reach generated output; their exact reachability needs
+proof before a fix. The three shell `incipit` fallback values cannot be reached
+with the current embedded readers: a feature-gated test verifies every embedded
+pack has a nonempty entry keyword. Revisit this if the set of readers changes.
+These classifications record review findings, not authorization to change any
+wire format, runtime symbol, or report contract without compatibility work.
+
+After rebasing on `225a30e1d7`, the private inventory has the same counts.
+The [`rebased location map`](../../../crates/radix-hygiene/audits/2026-11-30-rebased-location-map.tsv)
+records 376 scanner occurrences whose identical source lines moved; each maps
+back to its original classified occurrence. Enum and identifier identities are
+checked separately.
+
+[`2026-11-30-enum-candidates.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-enum-candidates.tsv)
+accounts for all 56 mixed and 10 entirely Latin enum candidates in that private
+snapshot. Three are locale-projection boundary types; 63 retain Latin names in
+compiler enums. Eleven of those 63 require particular care for FHIR, FMIR,
+portable-interface, diagnostic-identity, or runtime contracts. For example,
+`DeviceEffectBoundaryKind::Ad` means automatic differentiation, while its
+`Sermo` variant is the actual Latin holdover. The table records each enum's
+variants and the relevant compatibility caveat; it does not authorize changing
+wire tags, fault IDs, or runtime symbols.
 
 [`2026-11-30-allowlisted-files.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-allowlisted-files.tsv)
 classifies all 454 exact matches hidden by the six file-wide exemptions in this
@@ -250,3 +321,11 @@ records 46 declaration occurrences whose *reported match* is not a violation:
 and 13 uses of the universal mathematical term `signum`. A false positive for
 one matched pair does not certify every other word in that declaration. The
 two parser cases where `non` actually names the Faber token are not included.
+
+[`2026-11-30-identifier-candidates.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-identifier-candidates.tsv)
+accounts for the other 300 mixed-pair or rowless declaration occurrences:
+269 naming leaks and 31 product, file-format, or Latin-zone keyword boundaries.
+Eighteen of the naming leaks occur in runtime production code and require an
+API compatibility audit before changing them. Together the two identifier
+tables account for all 126 mixed-pair and 220 rowless occurrences in the
+private snapshot; a declaration may appear in both categories.

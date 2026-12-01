@@ -2,6 +2,18 @@ use super::*;
 use radix::module::locale::LocalePack;
 use std::fs;
 
+#[test]
+fn every_embedded_reader_has_a_nonempty_entry_keyword() {
+    for locale in EMBEDDED_LOCALE_IDS {
+        let pack = load_embedded_locale_pack(locale).expect("load embedded locale");
+        let entry = pack.keywords.get("incipit").expect("entry keyword");
+        assert!(
+            !entry.canonical.is_empty(),
+            "empty entry keyword in {locale}"
+        );
+    }
+}
+
 /// The live workspace definition of one locale, parsed and validated from
 /// `locale/<id>/pack.toml` — the ground truth the build-time images are cut
 /// from.

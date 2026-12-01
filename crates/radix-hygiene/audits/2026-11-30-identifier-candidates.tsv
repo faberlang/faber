@@ -1,0 +1,301 @@
+category	path	declaration_occurrence	matched	classification	evidence
+identifier-mixed	crates/corpus-matrix/src/exempla_e2e/oracle_test.rs	raw_entry_run_args_names_a_b_for_the_argumenta_raw_fixtures_only#1	argumenta=args	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/faber/src/commands/doc_test.rs	file_without_regio_has_no_module_doc#1	regio=module	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/faber/src/commands/doc_test.rs	module_doc_anchors_on_regio#1	regio=module	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/faber/src/explain_test.rs	explain_is_alias_resolves_and_est_wording#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/faber/src/package/device/imported_fault_delivery_test.rs	do_all_over_imported_failable_kernels_opens_an_omnia_block#1	omnia=all	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/faber/src/package/mod.rs	proba_integration_test#1	proba=test	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-mixed	crates/faber/src/package/mod.rs	proba_runner_test#1	proba=test	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-mixed	crates/faber/src/package/ts_build_test.rs	regio_default_module_binding_builds_and_runs_on_ts#1	regio=module	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/proba/src/mod_test.rs	temporis_overrides_the_default_timeout_and_zero_is_rejected#1	temporis=timeout	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-faber/src/comma_law_test.rs	tuple_without_type_args_derives_iuncta_prefix_from_expression_type#1	iuncta=tuple	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-faber/src/types_test.rs	record_type_renders_as_sorted_ratio#1	ratio=record	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-faber/src/wrap_test.rs	wrap_faber_source_keeps_return_value_on_the_redde_line#1	redde=return	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-haskell/src/commune_emit_test.rs	commune_construction_emits_shared_field_with_variant_payload#1	commune=shared	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-haskell/src/commune_emit_test.rs	commune_match_arm_binds_shared_field#1	commune=shared	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-python/src/target_import_coercion_test.rs	unknown_into_bivalens_cell_emits_bool_coercion#1	bivalens=bool	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-rust/src/expr/call/mod.rs	write_optional_scrinium_from_runtime_frame#1	scrinium=frame	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-rust/src/expr/call/mod.rs	write_scrinium_from_runtime_frame_var#1	scrinium=frame	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-rust/src/module_test.rs	frame_builtin_elision_keeps_local_status_and_scrinium_types#1	scrinium=frame	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-rust/src/show_test.rs	tuple_shows_each_element_under_the_iuncta_head#1	iuncta=tuple	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-rust/src/types_test.rs	ratio_record_type_renders_structurally_in_sorted_label_order#1	ratio=record	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-swift/src/expr/mod.rs	write_optional_scribe_arg#1	scribe=write	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-swift/src/expr/mod.rs	write_scribe_arg_as_string#1	scribe=write	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-swift/src/expr/mod.rs	write_scribe_arg_value#1	scribe=write	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-hir-swift/src/expr/mod.rs	write_scribe_args#1	scribe=write	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-mir-values/src/value.rs	display_tabula_map#1	tabula=map	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-mir/src/layout_test.rs	sparsa_resolves_sparse_storage_device_view_row#1	sparsa=sparse	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/comment_preservation_test.rs	comment_before_secus_else_preserved_as_branch_link_trivia#1	secus=else	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/comment_preservation_test.rs	genus_block_end_comment_attaches_to_class_end_trivia#1	genus=class	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_declared_genus_is_a_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_declared_implendum_ordo_typus_are_type_tests#1	typus=type	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_declared_type_before_its_declaration_is_a_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_nihil_is_a_type_test_on_the_null_type#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_primitive_is_a_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_qualified_imported_name_is_a_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_value_literal_is_an_error#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	est_value_name_is_still_parsed_as_a_type#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/est_type_classification_test.rs	non_est_is_a_negative_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	conversion_followed_by_vel_parses_as_nullish_coalesce#1	vel=coalesce	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	est_non_is_not_the_identity_negation_spelling#1	est=is,non=not	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	intervallum_materialize_conversion_parses_after_range#1	intervallum=range	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	nihil_non_est_is_a_type_test_not_a_prefix_predicate#1	est=is,non=not	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	non_est_with_literal_rhs_is_rejected_as_a_type_test#1	est=is	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/expr_test.rs	qualified_finge_variant_path_and_cast_parse#1	finge=variant	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/fac_omnia_test.rs	english_do_device_parses_as_machina#1	machina=device	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/insere_test.rs	insere_without_a_string_path_is_not_an_embed_anywhere#1	insere=embed	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	modulus_type_and_itera_ab_range_iteration_stay_live#1	ab=range	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_adfirma_assert#1	adfirma=assert	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_bare_redde_return#1	redde=return	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_capta_trap_expression#1	capta=trap	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_cede_as_yield_statement_only#1	cede=yield	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_custodi_guard#1	custodi=guard	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_discerne_match#1	discerne=match	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_discretio_union#1	discretio=union	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_dum_while_loop#1	dum=while	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_elige_switch#1	elige=switch	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_fac_do_while#1	fac=do	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_iace_throw#1	iace=throw	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_implendum_interface_with_type_params#1	implendum=interface	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_itera_apud_clause_on_en_at_surface#1	apud=at	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_mori_panic#1	mori=panic	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_ordo_enum#1	ordo=enum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_perge_continue#1	perge=continue	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_redde_return#1	redde=return	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_rumpe_break#1	rumpe=break	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	parses_tacebit_await_discard#1	tacebit=await	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/mod_test.rs	statement_initial_si_with_paren_condition_stays_if#1	si=if	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/pattern_test.rs	parses_path_patterns_with_binding_lists_and_et_separators#1	et=and	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/reducta_test.rs	prima_parses_as_the_first_reduction_operator_after_via#1	prima=first	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/sum_type_data_only_test.rs	implet_on_sum_type_header_is_sum_type_implements#1	implet=implements	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-parser/src/union_commune_test.rs	parses_shared_alias_as_commune_annotation_marker#1	commune=shared	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-program/src/file_interface_const_test.rs	publica_fixum_constant_exports_as_a_const#1	fixum=const	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-program/src/modules_test.rs	module_segments_map_proba_to_distinct_test_module#1	proba=test	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-mixed	crates/radix-program/src/source_files_test.rs	package_source_files_test_includes_proba#1	proba=test	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-mixed	crates/radix-semantic/src/passes/comptime_test.rs	transitive_ad_names_the_call_chain#1	ad=call	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/convert/channel.rs	check_sermo_failure_channel#1	sermo=channel	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-semantic/src/passes/typecheck/tensor_lift_test.rs	vel_singula_fills_each_nihil_cell#1	singula=each	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-semantic/src/passes/typecheck_test.rs	optional_argument_into_imported_defaulted_non_sponte_param_is_sem010#1	sponte=optional	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	crates/radix-semantic/src/passes/typecheck_test.rs	optional_argument_into_imported_sponte_param_is_accepted#1	sponte=optional	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/clif/src/sermo_test.rs	a_nil_single_value_materializes_the_none_valor#1	valor=value	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/ascii_bounded_test.rs	is_empty_matches_vacua#1	vacua=empty	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/display_test.rs	display_option_bivalens_none_nihil#1	nihil=none	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/display_test.rs	display_option_fractus_none_nihil#1	nihil=none	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/display_test.rs	display_option_vacuum_none_nihil#1	nihil=none	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/frame_test.rs	sermo_materialize_textus_concatenates_string_frames#1	textus=string	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/lista_bounded_test.rs	is_empty_matches_vacua#1	vacua=empty	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/octeti_bounded_test.rs	is_empty_matches_vacua#1	vacua=empty	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/textus_bounded_test.rs	is_empty_matches_vacua#1	vacua=empty	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_aggregate_test.rs	from_valor_tabula_extracts_empty_map#1	tabula=map	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_aggregate_test.rs	from_valor_tabula_extracts_filled_map#1	tabula=map	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_aggregate_test.rs	from_valor_tabula_rejects_mismatched_value_types#1	valor=value	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_from_valor_test.rs	from_option_valor_maps_none_to_nihil#1	nihil=none	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_from_valor_test.rs	from_valor_bool_rejects_non_bivalens#1	bivalens=bool	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-mixed	runtime/rust/src/valor_from_valor_test.rs	from_valor_string_rejects_non_textus#1	textus=string	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/exempla_e2e/common.rs	collect_exempla_files#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/exempla_e2e/common.rs	collect_exempla_files_recursive#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/exempla_e2e/mir_target_matrix_test.rs	target_cell_marks_non_mir_exempla_as_n_a#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/lib.rs	exempla_e2e#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/paths.rs	norma_exempla_dir#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/corpus-matrix/src/paths_test.rs	norma_exempla_resolve_to_the_in_tree_lib#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/build.rs	collect_explaining_exempla#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/explain_example_test.rs	exemplum_dir#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/explain_test.rs	render_json_carries_exemplum_grammar_ids#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/package/mir/mod.rs	cpu_proba#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/mod.rs	is_legacy_proba_file#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/mod.rs	proba_integration_test#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/mod.rs	proba_runner_test#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/proba_runner_test.rs	run_proba_on_analyzed#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/proba_runner_test.rs	run_proba_on_validated_with_function_ids#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/proba_runner_test.rs	run_proba_source#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/package/test_route.rs	merge_explicit_proba_filter#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/faber/src/reference_parse.rs	ExemplaFrontmatter#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_parse.rs	entry_from_exempla#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_parse.rs	parse_exempla_kind#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_parse.rs	validate_exempla_entry#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_parse_test.rs	en_locale_exemplum_keeps_bare_fab_block#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_parse_test.rs	non_en_locale_exemplum_prefixes_fab_block_with_source_frontmatter#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/faber/src/reference_test.rs	exemplum#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/mir-emit-harness/src/coverage_test.rs	coverage_kernel_exemplum_is_capable_for_metal#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/mir-emit-harness/src/coverage_test.rs	coverage_kernel_exemplum_is_capable_for_wgsl#1	exemplum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/proba/src/lib.rs	ProbaModifierView#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/proba/src/lib.rs	ProbaReport#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/proba/src/lib.rs	proba_case_from_metadata#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/proba/src/lib.rs	run_proba_cases#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-air-bridge/src/gradient_check_admission.rs	Forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-air-nodes/src/nodes.rs	Forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-air-nodes/src/nodes.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-codegen-shared/src/cli_ir.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/decl.rs	generate_proba_function#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/expr/constructors.rs	write_forma_capture#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/figura.rs	format_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/figura.rs	format_figura_term#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/figura_test.rs	figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/figura_test.rs	format_figura_affine_and_exact_division_without_changing_precedence#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/figura_test.rs	format_figura_parameter_axis_preserves_a_wildcard_extent#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/lib.rs	figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/types.rs	figura_tensor_head#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-faber/src/types.rs	same_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/artifact.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/type_form_validation.rs	is_octeti_byte_element#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/validate_test.rs	assert_bounded_octeti_rejected#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/validate_test.rs	bounded_octeti_artifact#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/validate_test.rs	bounded_octeti_authored_list_form_validates#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-fhir/src/validate_test.rs	bounded_octeti_malformed_forms_fail_closed#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/access.rs	generate_octeti_window_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	generate_octeti_endian_fractus_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	generate_octeti_endian_numerus_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	generate_scalar_octeti_write#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	generate_vector_octeti_write#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	octeti_endian_width_unsupported#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	scalar_octeti_conversio_unsupported#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	tensor_octeti_conversio_unsupported#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/bytes_endian.rs	vector_octeti_conversio_unsupported#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	generate_octeti_conversio_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	generate_octeti_numerus_conversio_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	generate_octeti_numerus_parse_call#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	generate_textus_from_octeti_expr#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/convert/dynamic_numeric.rs	source_is_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-go/src/expr/literal.rs	generate_octeti_literal#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/expr/call/tensor_type_directed.rs	generate_tensor_structa#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/expr/convert/aggregate.rs	TensorStructaShape#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/expr/convert/aggregate.rs	generate_tensor_structa_call#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/expr/trap_form.rs	OctetiIndex#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/figura.rs	format_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/lib.rs	figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/src/stmt.rs	record_figura_reads#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-rust/tests/runtime_contract_crosscheck.rs	err_forma_constants_match_codegen_copy#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-swift/src/at_read_test.rs	at_read_on_octeti_is_refused_by_name#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-swift/src/expr/bytes_tensor_emit_test.rs	octeti_to_tensor_is_declined_by_name#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-swift/src/expr/control.rs	generate_octeti_target_conversio#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-swift/src/expr/literal.rs	octeti_error_args#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-hir-swift/src/expr/literal.rs	write_octeti_data_literal#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-lexer/src/byte_literal.rs	OctetiLiteralError#1	octeti	rowless-name-leak	rowless Latin is excluded even in lexer identifiers
+identifier-rowless	crates/radix-lexer/src/keywords.rs	Proba#1	proba	latin-zone-keyword-boundary	lexer keyword/token identity
+identifier-rowless	crates/radix-lexer/src/token.rs	Proba#1	proba	latin-zone-keyword-boundary	lexer keyword/token identity
+identifier-rowless	crates/radix-mir-interpreter/src/conversio.rs	octeti_into_bits_list#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio.rs	octeti_tensor#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio.rs	scalar_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/aggregate.rs	convert_octeti_to_lista_u8#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/inf.rs	convert_to_octeti_from#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/octeti_tensor.rs	convert_octeti_to_record_tensor#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/octeti_tensor.rs	convert_octeti_to_tensor#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/octeti_tensor.rs	convert_tensor_to_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/octeti_tensor.rs	octeti_tensor_element#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	convert_octeti_endian_fractus#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	convert_octeti_endian_numerus#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	convert_to_bounded_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	convert_to_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	decode_textus_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar.rs	octeti_array#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar_octeti.rs	convert_scalar_to_bounded_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/conversio/scalar_octeti.rs	scalar_octeti_width_bytes#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/lib.rs	octeti_endian_test#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-interpreter/src/lib.rs	octeti_tensor_test#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-lower/src/lower/literal.rs	lower_octeti_literal#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-lower/src/lower/place.rs	is_handler_error_nuntius_projection#1	nuntius	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-lower/src/lower/runtime.rs	octeti_tensor_size_param_test#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-lower/src/lower/runtime/tensor_conversion.rs	is_octeti_runtime_extent_tensor#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-lower/src/lower/runtime/tensor_conversion.rs	lower_octeti_tensor_shape#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-values/src/routes.rs	octeti_bytes#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-values/src/value.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-wasm/src/convert.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-wasm/src/import_types.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir-wasm/src/literal_table.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/figura.rs	format_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/figura.rs	format_figura_at_precedence#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/figura.rs	parenthesize_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/layout_test.rs	sparsa_with_non_scalar_element_or_unresolvable_figura_stays_opaque#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/lib.rs	figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/names.rs	octeti_literal_identity#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/validate/type.rs	is_handler_error_nuntius_projection#1	nuntius	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-mir/src/validate/type.rs	project_octeti_index#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/codegen/conversio_coverage.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/codegen/conversio_coverage.rs	octeti_tensor_declined#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/mir/lower.rs	octeti_itera_tests#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/mir/lower.rs	octeti_tensor_run_tests#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/program/compile.rs	interface_figura_affine_base#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-module/src/semantic/passes/typecheck/mod.rs	bounded_octeti_test#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-parser/src/expr_test.rs	template_call_carries_labeled_actual_on_forma_literal_callee#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-parser/src/mod_test.rs	proba_fragilis_modifier_requires_number#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-parser/src/mod_test.rs	proba_repete_modifier_requires_number#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-parser/src/mod_test.rs	proba_temporis_modifier_requires_integer#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-parser/src/mod_test.rs	proba_temporis_modifier_requires_number#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-program/src/analyze.rs	explicit_proba_path_filter#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/analyze_test.rs	analyze_package_for_tests_named_proba_skips_sibling#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/import_graph.rs	proba_import_forbidden_diagnostic#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/import_graph_test.rs	resolve_import_proba_local_target_is_forbidden#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/import_graph_test.rs	resolve_import_proba_specifier_is_forbidden#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/modules_test.rs	module_segments_map_proba_to_distinct_test_module#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/source_files.rs	is_proba_source_path#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/source_files_test.rs	is_package_source_path_respects_proba_flag#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/source_files_test.rs	package_source_files_production_skips_proba#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/source_files_test.rs	package_source_files_test_includes_proba#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/test_source_filter.rs	restricting_explicit_proba#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/test_source_filter_test.rs	bare_stem_matches_proba_file_name#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-program/src/test_source_filter_test.rs	restricting_explicit_proba_replaces_include#1	proba	product-or-format-name-boundary	proba product runner or .proba file format
+identifier-rowless	crates/radix-runtime-contract/src/tensor_test.rs	err_forma_constants_have_correct_text#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/builtins/mod.rs	forma_def_id#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/builtins/mod.rs	program_uses_forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/builtins/template.rs	FormaUsageVisitor#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/builtins/template.rs	forma_usage_budget_test#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/builtins/template.rs	program_uses_forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/cli.rs	Octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/embed.rs	octeti_literal_payload#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lib.rs	figura_literal_test#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lib.rs	figura_test#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/expr.rs	lower_forma_capture#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/expr.rs	lower_membrum#1	membrum	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/mod.rs	lower_proba_item#1	proba	internal-name-leak	test construct name in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/types.rs	lower_figura_affine_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/types.rs	lower_figura_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/lower/types.rs	lower_figura_lift#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/passes/resolve/type_expr.rs	generic_figura_span#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/passes/resolve/type_expr.rs	resolve_figura_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/passes/typecheck/access.rs	nuntius_field_type#1	nuntius	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/passes/typecheck/collect.rs	collect_builtin_forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/passes/typecheck/tensor_type_directed.rs	check_tensor_module_structa_data#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/scope.rs	builtin_forma_def_id#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/scope.rs	builtin_forma_params_field#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/scope.rs	builtin_forma_template_field#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/scope.rs	register_builtin_forma#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	figura_arithmetic_error_message#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	figura_arithmetic_reason#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	flatten_figura_affine#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	format_figura#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	format_figura_at_precedence#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	lower_figura_affine_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-semantic/src/shape.rs	lower_figura_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-syntax/src/visit.rs	walk_figura_expr#1	figura	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-types/src/types.rs	bounded_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix-types/src/types.rs	octeti_list#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	crates/radix/examples/compat_measure.rs	collect_exempla#1	exempla	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/frame.rs	sermo_materialize_octeti#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/frame.rs	sermo_materialize_octeti_async#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/frame.rs	try_sermo_materialize_octeti#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/frame.rs	try_sermo_materialize_octeti_async#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/frame_test.rs	octeti_async_mirrors_sync_materializer#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/frame_test.rs	sermo_materialize_octeti_accepts_dense_byte_payload#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/frame_test.rs	sermo_materialize_octeti_concatenates_bytes#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/frame_test.rs	try_sermo_materialize_octeti_empty_lista_returns_empty_bytes#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/frame_test.rs	try_sermo_materialize_octeti_rejects_out_of_range_bytes#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/lib.rs	octeti_bounded#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/octeti_bounded.rs	OctetiN#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/octeti_bounded.rs	OctetiNOverflow#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/octeti_bounded.rs	to_octeti#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/octeti_bounded.rs	try_from_octeti#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/octeti_bounded_test.rs	conversions_to_from_bare_octeti#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/or_recovery.rs	octeti_get_ascii_or#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/or_recovery.rs	octeti_get_text_or#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/or_recovery.rs	valor_get_octeti_or#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/or_recovery_test.rs	octeti_recovers_text_and_ascii_decode#1	octeti	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/tensor.rs	forma#1	forma	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/tensor.rs	forma_with_holes#1	forma	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/tensor.rs	structa#1	structa	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/tensor.rs	structa_with_holes#1	structa	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/tensor_test.rs	forma_reshapes_as_a_shared_view_and_rejects_unrepresentable_order#1	forma	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/tensor_test.rs	structa_and_forma_infer_one_exact_shape_hole#1	forma,structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/tensor_test.rs	structa_and_planata_round_trip#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/tensor_test.rs	structa_rejects_negative_shape_dimension#1	structa	internal-name-leak	matched Faber or rowless spelling in English-zone declaration
+identifier-rowless	runtime/rust/src/trap.rs	OctetiIndex#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
+identifier-rowless	runtime/rust/src/valor.rs	Octeti#1	octeti	runtime-contract-sensitive-name-leak	rowless or mixed identifier; preserve runtime API when renaming
