@@ -205,8 +205,9 @@ fn resident_candidate(function: &MirFunction, statement: &MirStatement) -> Optio
         })
         .count();
     if writes != 1 || function.blocks.iter().any(|block| {
-        matches!(&block.terminator.kind, crate::MirTerminatorKind::TryCall { destination: Some(place), .. }
-            if place.base == MirPlaceBase::Temp(temp))
+        matches!(&block.terminator.kind, crate::MirTerminatorKind::TryCall { destination, error_place, .. }
+            if destination.as_ref().is_some_and(|place| place.base == MirPlaceBase::Temp(temp))
+                || error_place.base == MirPlaceBase::Temp(temp))
     }) {
         return None;
     }
@@ -266,8 +267,9 @@ fn writes_local(
         || function.blocks.iter().any(|block| {
             matches!(
                 &block.terminator.kind,
-                crate::MirTerminatorKind::TryCall { destination: Some(place), .. }
-                    if place.base == MirPlaceBase::Local(local)
+                crate::MirTerminatorKind::TryCall { destination, error_place, .. }
+                    if destination.as_ref().is_some_and(|place| place.base == MirPlaceBase::Local(local))
+                        || error_place.base == MirPlaceBase::Local(local)
             )
         })
 }

@@ -124,6 +124,35 @@ fn resident_view_rejects_temp_redefinition_and_direct_plus_forward() {
 }
 
 #[test]
+fn resident_view_rejects_try_call_writes() {
+    let try_call = |destination, error_place| MirTerminatorKind::TryCall {
+        destination,
+        callee: crate::MirCallee::Function(MirFunctionId(1)),
+        args: vec![],
+        ok_block: MirBlockId(1),
+        error_place,
+        error_block: MirBlockId(1),
+    };
+    for place in [
+        MirPlace::temp(MirTempId(0)),
+        MirPlace::local(MirLocalId(1)),
+        MirPlace::local(MirLocalId(0)),
+    ] {
+        let mut function = fixture();
+        function.blocks[0].terminator.kind = try_call(None, place);
+        assert!(resident_views(&function).is_empty());
+    }
+    let mut unrelated = fixture();
+    unrelated.blocks[0].terminator.kind = try_call(None, MirPlace::local(MirLocalId(9)));
+    assert_eq!(resident_views(&unrelated).len(), 1);
+    unrelated.blocks[0].terminator.kind = try_call(
+        Some(MirPlace::temp(MirTempId(0))),
+        MirPlace::local(MirLocalId(9)),
+    );
+    assert!(resident_views(&unrelated).is_empty());
+}
+
+#[test]
 fn static_resident_view_requires_equal_concrete_counts() {
     use crate::resident_view::static_resident_views;
     use radix_types::{IndexExpr, NumericWidth, Type};
