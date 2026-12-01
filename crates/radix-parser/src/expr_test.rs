@@ -36,6 +36,83 @@ fn shaped_conversion_arrows_are_not_yet_admitted() {
 }
 
 #[test]
+fn shaped_conversion_shared_type_tail_preserves_policy_and_default() {
+    let source = "sit _ result ← value ↦ f32 via trunc ⊥ 0";
+    let result = parse_ok_la(source);
+    let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let expr = var.init.as_deref().unwrap();
+    let ExprKind::Conversion(conversion) = &expr.kind else {
+        panic!("expected conversion");
+    };
+    let ConversionTarget::Explicit(target) = &conversion.target;
+    let TypeExprKind::Named(name, _) = &target.kind else {
+        panic!("expected named target type");
+    };
+    assert_eq!(result.interner.resolve(name.name), "f32");
+    assert_eq!(
+        result
+            .interner
+            .resolve(conversion.via.as_ref().unwrap().word.name),
+        "trunc"
+    );
+    assert!(matches!(
+        conversion.recovery.as_deref().unwrap().kind,
+        ExprKind::Literal(Literal::Int(0))
+    ));
+    assert_eq!(expr.span, span_for(source, "value ↦ f32 via trunc ⊥ 0"));
+}
+
+#[test]
+fn shaped_conversion_shared_type_tail_preserves_wrapped_target_and_recovery() {
+    let source = "sit _ result ← value ↦ saturating<i8> via trunc ⊥ fallback";
+    let result = parse_ok_la(source);
+    let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let expr = var.init.as_deref().unwrap();
+    let ExprKind::Conversion(conversion) = &expr.kind else {
+        panic!("expected conversion");
+    };
+    let ConversionTarget::Explicit(target) = &conversion.target;
+    let TypeExprKind::Named(name, args) = &target.kind else {
+        panic!("expected wrapped target type");
+    };
+    assert_eq!(result.interner.resolve(name.name), "saturating");
+    assert_eq!(args.len(), 1);
+    let TypeExprKind::Named(element, _) = &generic_arg_type(&args[0]).kind else {
+        panic!("expected scalar element type");
+    };
+    assert_eq!(result.interner.resolve(element.name), "i8");
+    assert_eq!(
+        result
+            .interner
+            .resolve(conversion.via.as_ref().unwrap().word.name),
+        "trunc"
+    );
+    let ExprKind::Ident(recovery) = &conversion.recovery.as_deref().unwrap().kind else {
+        panic!("expected recovery identifier");
+    };
+    assert_eq!(result.interner.resolve(recovery.name), "fallback");
+    assert_eq!(
+        expr.span,
+        span_for(source, "value ↦ saturating<i8> via trunc ⊥ fallback")
+    );
+}
+
+#[test]
+fn shaped_conversion_shared_type_tail_rejects_exit_arrow_recovery() {
+    let result = parse_program_la("sit _ result ← value ↦ f32 ⇥ 0");
+    assert!(result.errors.iter().any(|error| {
+        error
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue" && arg.value == "recovery_uses_exit_arrow")
+    }));
+}
+
+#[test]
 fn conversion_with_up_tack_default_parses() {
     // D17.7: `↦ T ⊥ value` populates the conversion's `recovery` slot.
     let result = parse_ok_la(r#"sit _ n ← "bad" ↦ numerus ⊥ 0"#);

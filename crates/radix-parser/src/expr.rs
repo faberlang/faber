@@ -2102,13 +2102,27 @@ impl Parser {
         &mut self,
         span_start: Span,
     ) -> Result<ConversionTail, ParseError> {
+        let (target, via, recovery, span) = self.parse_conversion_type_tail(span_start)?;
+        Ok(ConversionTail {
+            target: ConversionTarget::Explicit(target),
+            via,
+            recovery,
+            span,
+        })
+    }
+
+    /// Parse a type-only conversion tail for reuse by the shaped form.
+    /// The shaped operator is not admitted until its execution gate is in place.
+    fn parse_conversion_type_tail(
+        &mut self,
+        span_start: Span,
+    ) -> Result<(TypeExpr, Option<PolicyClause>, Option<Box<Expr>>, Span), ParseError> {
         let previous_allows_via = self.conversion_rhs_allows_via_at;
         self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
         let target_result = self.parse_type();
         self.conversion_rhs_allows_via_at = previous_allows_via;
         let target_ty = target_result?;
         self.reject_retired_conversion_hint(&target_ty)?;
-        let target = ConversionTarget::Explicit(target_ty);
         let via = self.parse_policy_clause()?;
         if self.check(&TokenKind::ExitArrow) {
             return Err(self.invalid_expression_error("recovery_uses_exit_arrow"));
@@ -2118,12 +2132,7 @@ impl Parser {
             return Err(self.invalid_expression_error("conversio_recovery_uses_vel"));
         }
         let span = span_start.merge(self.previous_span());
-        Ok(ConversionTail {
-            target,
-            via,
-            recovery,
-            span,
-        })
+        Ok((target_ty, via, recovery, span))
     }
 
     /// Reject retired hint spellings on an explicit `↦` target.
