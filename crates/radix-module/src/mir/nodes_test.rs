@@ -56,6 +56,7 @@ fn synthetic_device_metadata_attaches_to_source_less_functions() {
             origin: MirFunctionOrigin::SyntheticKernelClosure,
             lane_domain_local: None,
             lane_domain_field: None,
+            lane_region_mode: Default::default(),
             refused_backends: Default::default(),
             width_refusal: None,
             tier: radix_mir::device::KernelTier::Default,

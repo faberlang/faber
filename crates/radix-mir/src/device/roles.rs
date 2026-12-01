@@ -28,6 +28,16 @@ use radix_lexer::{Interner, Span, Symbol};
 use radix_types::NumericWidth;
 use serde::{Deserialize, Serialize};
 
+/// Authored mode of a selected thread region.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MirThreadRegionMode {
+    /// One logical invocation per element.
+    #[default]
+    Lane,
+    /// One workgroup per outer coordinate.
+    Group,
+}
+
 /// Explicit device facts for a source-derived or source-less function.
 ///
 /// Consumers must use this carrier instead of inferring private status from a
@@ -58,6 +68,9 @@ pub struct MirDeviceFunctionMetadata {
     /// (`for from view.dst at [i] thread lane`); `None` for whole-tensor parameters.
     #[serde(default)]
     pub lane_domain_field: Option<Symbol>,
+    /// Authored region mode; functions without a selected region use lane mode.
+    #[serde(default)]
+    pub lane_region_mode: MirThreadRegionMode,
     /// Backends whose carried semantic requirement rows refuse this body. Empty means no recorded
     /// refusal, not proof of target-specific emit support. Lowering also leaves this empty for a
     /// source-less function whose parent is not a kernel.

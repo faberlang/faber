@@ -1804,8 +1804,18 @@ struct CallableLoweringParts {
     device_function_metadata: MirDeviceFunctionMetadataMap,
     lane_domain_local: Option<MirLocalId>,
     lane_domain_field: Option<Symbol>,
+    lane_region_mode: radix_mir::device::MirThreadRegionMode,
     /// Whether the selected lane region is the whole-grid reduction this body returns.
     returned_grid_reduction: bool,
+}
+
+/// Translate a selected region's authored mode into the device metadata carrier.
+fn thread_region_mode(region: Option<lane_form::LaneRegion>) -> radix_mir::device::MirThreadRegionMode {
+    match region.map(|region| region.mode) {
+        Some(radix_hir::HirFilumMode::Group) => radix_mir::device::MirThreadRegionMode::Group,
+        Some(radix_hir::HirFilumMode::Lane) => radix_mir::device::MirThreadRegionMode::Lane,
+        None => radix_mir::device::MirThreadRegionMode::Lane,
+    }
 }
 
 /// Signature/error/device inputs for one callable; methods add a receiver before declared
@@ -2176,6 +2186,7 @@ impl<'a> MirLowerer<'a> {
             device_function_metadata,
             lane_domain_local,
             lane_domain_field,
+            lane_region_mode,
             returned_grid_reduction,
         } = self.lower_callable_body(
             body_ctx,
@@ -2239,6 +2250,7 @@ impl<'a> MirLowerer<'a> {
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local,
                     lane_domain_field,
+                    lane_region_mode,
                     prelaunch,
                     refused_backends: radix_mir::device::MirRefusedBackends::default(),
                     width_refusal: None,
@@ -2619,6 +2631,7 @@ impl<'a> MirLowerer<'a> {
         let device_function_metadata = builder.take_device_function_metadata();
         let lane_domain_local = builder.device.lane.and_then(|region| region.source_local);
         let lane_domain_field = builder.device.lane.and_then(|region| region.source_field);
+        let lane_region_mode = thread_region_mode(builder.device.lane);
         let returned_grid_reduction = builder
             .device
             .lane
@@ -2634,6 +2647,7 @@ impl<'a> MirLowerer<'a> {
             device_function_metadata,
             lane_domain_local,
             lane_domain_field,
+            lane_region_mode,
             returned_grid_reduction,
         }
     }

@@ -349,6 +349,7 @@ fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
             origin: MirFunctionOrigin::KernelCallBody,
             lane_domain_local: None,
             lane_domain_field: None,
+            lane_region_mode: Default::default(),
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,
@@ -356,13 +357,34 @@ fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
         },
     }];
 
-    let bytes = encode_binary_image(&image).expect("encode image with a call body");
-    let decoded = decode_binary_image(&bytes, "0.79.0").expect("decode admits the call body");
+    // Missing fields in older text layouts use the non-cooperative lane mode.
+    let mut text = serde_json::to_value(image.device_function_metadata[0].metadata).unwrap();
+    text.as_object_mut().unwrap().remove("lane_region_mode");
+    let decoded: MirDeviceFunctionMetadata = serde_json::from_value(text).unwrap();
     assert_eq!(
-        decoded.device_function_metadata[0].metadata.origin,
-        MirFunctionOrigin::KernelCallBody
+        decoded.lane_region_mode,
+        radix_mir::device::MirThreadRegionMode::Lane
     );
-    assert_eq!(decoded.program, image.program);
+
+    for mode in [
+        radix_mir::device::MirThreadRegionMode::Lane,
+        radix_mir::device::MirThreadRegionMode::Group,
+    ] {
+        image.device_function_metadata[0].metadata.lane_region_mode = mode;
+        let bytes = encode_binary_image(&image).expect("encode image with a call body");
+        let decoded = decode_binary_image(&bytes, "0.79.0").expect("decode admits the call body");
+        assert_eq!(
+            decoded.device_function_metadata[0].metadata.origin,
+            MirFunctionOrigin::KernelCallBody
+        );
+        assert_eq!(
+            decoded.device_function_metadata[0]
+                .metadata
+                .lane_region_mode,
+            mode
+        );
+        assert_eq!(decoded.program, image.program);
+    }
 }
 
 #[test]
@@ -423,6 +445,7 @@ fn a_prelaunch_function_id_round_trips_through_the_binary_image() {
             origin: MirFunctionOrigin::KernelCallBody,
             lane_domain_local: None,
             lane_domain_field: None,
+            lane_region_mode: Default::default(),
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,
@@ -496,6 +519,7 @@ fn inferred_provenance_admits_every_mode_and_keeps_structure_strict() {
             origin: MirFunctionOrigin::KernelCallBody,
             lane_domain_local: None,
             lane_domain_field: None,
+            lane_region_mode: Default::default(),
             refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: KernelTier::Default,

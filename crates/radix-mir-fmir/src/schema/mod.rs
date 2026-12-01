@@ -126,7 +126,8 @@ mod host_execution_project_test;
 // `MirCollectionOp::Ldexp` / `TensorLdexp`, and `MirVectorOp::Ldexp`.
 // Version 15 is the current package MIR schema before character classification.
 // Version 16 adds `MirIntrinsic::CharClassification` to the serialized MIR program.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 16;
+// Version 17 carries the authored thread-region mode in device function metadata.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 17;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.
@@ -207,11 +208,12 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// and cannot read the new field. The current clean break is `17 → 18`
 /// (count-free repeating lifetime): `RepeatingStep` is a unit variant and
 /// repetition count remains consumer execution policy, not wire identity.
+/// Version `18 → 19` accompanies the thread-region mode metadata carrier.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 18;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 19;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

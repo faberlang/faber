@@ -882,6 +882,17 @@ fn lane_region_preserves_authored_mode_and_refuses_group_lowering() {
         builder.device.role = Some(radix_mir::MirDeviceRole::Kernel);
         builder.prepare_lane_region(&block, LaneFormRole::Launch);
         assert_eq!(builder.device.lane.expect("selected region").mode, mode);
+        assert_eq!(
+            super::super::thread_region_mode(builder.device.lane),
+            match mode {
+                radix_hir::HirFilumMode::Lane => radix_mir::device::MirThreadRegionMode::Lane,
+                radix_hir::HirFilumMode::Group => radix_mir::device::MirThreadRegionMode::Group,
+            }
+        );
+        assert_eq!(
+            super::super::thread_region_mode(None),
+            radix_mir::device::MirThreadRegionMode::Lane
+        );
         if mode == radix_hir::HirFilumMode::Group {
             let HirExpressionKind::For { coordinates, binding, binding_name, iter, body, .. } = &loop_expr.kind else {
                 unreachable!()
