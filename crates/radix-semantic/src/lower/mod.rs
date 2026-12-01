@@ -1730,6 +1730,9 @@ mod generic_alias_test;
 #[path = "generic_float_param_test.rs"]
 mod generic_float_param_test;
 #[cfg(test)]
+#[path = "policy_word_list_test.rs"]
+mod policy_word_list_test;
+#[cfg(test)]
 #[path = "ranged_size_bound_test.rs"]
 mod ranged_size_bound_test;
 #[cfg(test)]

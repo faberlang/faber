@@ -1866,9 +1866,17 @@ pub fn lower_trapping_word(
     }
 }
 
-/// Whether a type expression is a `lista<…>` application: a list takes the
-/// trapping length range only, never a store policy word around it.
+/// Whether a type expression is a list application (`list<…>` / `lista<…>`): a
+/// list takes the trapping length range only, never a store policy word around it.
+///
+/// The parser classifies the built-in head from the active reader pack, so an
+/// authored spelling such as English `list` is matched through `builtin_head`;
+/// the identifier check keeps the canonical Latin spelling recognized when no
+/// head was classified.
 fn type_expr_names_list(ty: &radix_syntax::TypeExpr, interner: &radix_lexer::Interner) -> bool {
+    if ty.builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::List) {
+        return true;
+    }
     matches!(
         &ty.kind,
         radix_syntax::TypeExprKind::Named(ident, _)
