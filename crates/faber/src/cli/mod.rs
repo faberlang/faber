@@ -368,6 +368,7 @@ Source & Reference:
   emit       Compile to target for stdout
   doc        Render exported declarations with their signatures and doc comments
   explain    Explain a Faber glyph, keyword, or grammar term
+  skill      List, read, or install embedded skills
   cost       Report static runtime-cost classes over lowered MIR
 
 Library & Verification:
