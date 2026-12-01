@@ -341,7 +341,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let value = self.eval_operand(value, span)?;
                 match value {
                     Value::Nil => match mode {
-                        MirOptionUnwrapMode::Assert => self.host.abort(UNWRAP_OF_NIHIL),
+                        MirOptionUnwrapMode::Assert => {
+                            let line = radix_runtime_contract::trap::trap_line(UNWRAP_OF_NIHIL);
+                            self.host
+                                .scribe(radix_mir::MirDiagnosticKind::Warn, &line)?;
+                            self.host.exit(radix_runtime_contract::trap::exit_status(
+                                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+                            ))
+                        }
                         MirOptionUnwrapMode::Assume => {
                             Err(RunnerError::internal(span, "unwrap assume on nihil"))
                         }
@@ -465,3 +472,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "construct_test.rs"]
+mod construct_test;

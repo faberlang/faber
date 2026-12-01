@@ -21,8 +21,9 @@
 //! Local failures carry `RunnerError` and the supplied span; host/callback errors propagate.
 //! Malformed arity/carriers/layouts generally produce internal errors; unsupported operations fail
 //! closed. The statement executor routes selected shape/conversion failures. Effects do not roll
-//! back. Assert, panic, and asserted nil unwrap call `Host::abort`, which may panic or exit;
-//! numeric kernels also retain direct-index assumptions and debug assertions.
+//! back. Assert and panic call `Host::abort`, while an asserted nil unwrap emits the contract's
+//! `error: unwrap of none` line and exits with the program-logic class; numeric kernels also
+//! retain direct-index assumptions and debug assertions.
 //!
 //! Operations allocate or mutate values. The Host/router handles diagnostics, input, providers,
 //! and conversations, and may access files, networks, or processes. Tensor reads may download data
@@ -171,8 +172,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
     ///
     /// # Panics
     ///
-    /// Assert/panic/nil-unwrap paths call `Host::abort`: `BufferHost` panics, `StdioHost` exits. Tensor
-    /// helpers retain direct-index assumptions and debug assertions noted below.
+    /// Assert/panic paths call `Host::abort`, and an asserted nil unwrap exits through `Host::exit`
+    /// after the contract line: `BufferHost` panics, `StdioHost` exits. Tensor helpers retain
+    /// direct-index assumptions and debug assertions noted below.
     pub(crate) fn eval_runtime_call(
         &mut self,
         call: &MirRuntimeCall,
