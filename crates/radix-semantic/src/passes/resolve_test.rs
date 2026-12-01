@@ -3485,3 +3485,41 @@ fn user_declared_send_type_shadows_the_directional_view_head() {
         "user class `send` must take precedence over built-in `send` (`meus`) head"
     );
 }
+
+/// Read one corpus case's Faber body, without its TOML header or oracle sections.
+fn corpus_case_source(relative: &str) -> String {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let mut body = String::new();
+    let mut in_faber = false;
+    for line in raw.lines() {
+        if let Some(tag) = line.strip_prefix("+++ ") {
+            in_faber = tag.trim() == "faber";
+            continue;
+        }
+        if in_faber {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    assert!(!body.is_empty(), "{} has no faber section", path.display());
+    body
+}
+
+#[test]
+fn english_conversation_reference_cases_analyze_clean() {
+    // Regression: after the localized built-in type-head work landed, the
+    // English spellings of the conversation family (`send<T>`, `receive<T>`,
+    // `frame<T>`, and `value` as a generic argument) were looked up as
+    // declarations and both English reference exemplars failed analysis with
+    // SEM002:unknown_type. Analyze the committed programs themselves, so the
+    // exact cases the corpus runs are pinned at the analysis layer.
+    for case in [
+        "../../corpus/reference/method/meus/sermo-live-directional.fab",
+        "../../corpus/reference/type/sermo/sermo-channel.fab",
+    ] {
+        let fixture = analyze_english(&corpus_case_source(case));
+        assert!(fixture.is_ok(), "{case}: {:?}", fixture.diagnostics);
+    }
+}
