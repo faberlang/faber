@@ -76,6 +76,44 @@ pub fn lookup_localized_constructor_intrinsic(
     lookup_constructor(receiver, canonical)
 }
 
+/// Resolve a reader-written reduction policy to its HIR operator.
+///
+/// This only resolves the word; the caller must check slot and operand compatibility.
+/// The input is NFKC-normalized, as for [`LocalePack::keyword_latin_key`].
+#[must_use]
+pub fn reduction_policy_word(pack: &LocalePack, word: &str) -> Option<radix_hir::HirReductionOp> {
+    use radix_hir::HirReductionOp as Op;
+    use radix_lexer::KeywordId as Key;
+    let id = lookup_keyword_spec(pack.keyword_latin_key(word)?)?.id;
+    Some(match id {
+        Key::Summa => Op::Sum,
+        Key::Factum => Op::Product,
+        Key::Maxima => Op::Max,
+        Key::Minima => Op::Min,
+        Key::Argmaxima => Op::ArgMax,
+        Key::Argminima => Op::ArgMin,
+        Key::Omnia => Op::All,
+        Key::Quilibet => Op::Any,
+        Key::Numeratio => Op::Count,
+        Key::Prima => Op::First,
+        _ => return None,
+    })
+}
+
+/// Resolve a reader-written sort policy; this does not validate its operand.
+/// Input must already be NFKC-normalized.
+#[must_use]
+pub fn sort_policy_word(pack: &LocalePack, word: &str) -> Option<radix_hir::HirSortDirection> {
+    use radix_hir::HirSortDirection as Direction;
+    use radix_lexer::KeywordId as Key;
+    let id = lookup_keyword_spec(pack.keyword_latin_key(word)?)?.id;
+    Some(match id {
+        Key::Ascendens => Direction::Ascending,
+        Key::Descendens => Direction::Descending,
+        _ => return None,
+    })
+}
+
 /// Reader-pack schema version required by metadata validation.
 ///
 /// Omitted TOML `schema_version` fields default to this value; other values

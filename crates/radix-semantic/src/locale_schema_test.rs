@@ -254,3 +254,40 @@ render_ebnf = false
 "#;
     assert!(super::load_locale_registry_from_str(bad_version).is_err());
 }
+
+#[test]
+fn specialized_policy_words_resolve_in_the_reader_locale() {
+    use super::{reduction_policy_word, sort_policy_word};
+    use radix_hir::{HirReductionOp as Op, HirSortDirection as Direction};
+
+    let en = LocalePack::from_toml_str(include_str!("../../../locale/en/pack.toml")).unwrap();
+    let la = LocalePack::from_toml_str(include_str!("../../../locale/la/pack.toml")).unwrap();
+    for (english, latin, op) in [
+        ("sum", "summa", Op::Sum),
+        ("product", "factum", Op::Product),
+        ("max", "maxima", Op::Max),
+        ("min", "minima", Op::Min),
+        ("argmax", "argmaxima", Op::ArgMax),
+        ("argmin", "argminima", Op::ArgMin),
+        ("all", "omnia", Op::All),
+        ("any", "quilibet", Op::Any),
+        ("count", "numeratio", Op::Count),
+        ("first", "prima", Op::First),
+    ] {
+        assert_eq!(reduction_policy_word(&en, english), Some(op));
+        assert_eq!(reduction_policy_word(&la, latin), Some(op));
+    }
+    for (english, latin, direction) in [
+        ("asc", "ascendens", Direction::Ascending),
+        ("desc", "descendens", Direction::Descending),
+    ] {
+        assert_eq!(sort_policy_word(&en, english), Some(direction));
+        assert_eq!(sort_policy_word(&la, latin), Some(direction));
+    }
+    assert_eq!(reduction_policy_word(&en, "summa"), None);
+    assert_eq!(reduction_policy_word(&la, "sum"), None);
+    assert_eq!(reduction_policy_word(&en, "asc"), None);
+    assert_eq!(sort_policy_word(&en, "sum"), None);
+    assert_eq!(reduction_policy_word(&en, "∑"), None);
+    assert_eq!(sort_policy_word(&en, "unknown"), None);
+}
