@@ -3394,10 +3394,6 @@ help = "convert operands explicitly before applying this numeric operator"
 message = "u64 and a signed integer have no lossless join in arithmetic"
 help = "convert one side with `↦` so both operands are u64 or both are signed (`a ↦ i64`), or join them exactly with `a ↦ inf`"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "numeri saturatus cum aliis generibus integrorum in arithmetica misceri non possunt"
-help = "muta alterum operandum ad eandem latitudinem saturati per `↦`; integri saturatus, modulus et numerus numquam tacite miscentur"
-
 [diagnostics.SEM011.issues.policy_float_family_mismatch]
 message = "fracta exacta et saturata cum aliis fractis in arithmetica misceri non possunt"
 help = "muta alterum operandum ad eandem cellam fractionis per `↦`; fractum exactum vel saturatum numquam tacite miscetur cum fracto nudo, alia cella, vel alia latitudine"
@@ -3489,10 +3485,6 @@ help = "write _ for a monomorphic hole, or a concrete type"
 [diagnostics.SEM011.issues.intervallum_helper_bound_unsupported]
 message = "range expansion helpers support only bare {numerus} bounds"
 help = "use bare {numerus} {intervallum} bounds for expansion helpers today"
-
-[diagnostics.SEM011.issues.modular_word_family_mismatch]
-message = "{modulus} integers cannot mix with other integer families in arithmetic"
-help = "convert both operands to the same {modulus} width, or keep both operands in the {numerus} family"
 
 [diagnostics.SEM011.issues.textus_literal_too_long]
 message = "{textus} literal exceeds its declared capacity of {capacity}"

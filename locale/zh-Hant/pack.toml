@@ -2570,10 +2570,6 @@ help = "套用此數值運算子前，先明確轉換運算元"
 message = "u64 與有號整數在算術中沒有無損的共同型別"
 help = "使用 `↦` 轉換其中一側，使兩個運算元都是 u64 或都是有號（`a ↦ i64`），或以 `a ↦ inf` 精確合併兩者"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "saturating 整數在算術中不能與其他整數族混用"
-help = "用 `↦` 把另一個運算元轉換為同一 saturating 寬度；saturating、wrapping 與 trapping 整數從不隱式混用"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "整數、十進位與浮點運算元不能隱式混用"
 help = "使用 `↦` 明確轉換一個運算元；寫出的常數可以與任何數字並存"

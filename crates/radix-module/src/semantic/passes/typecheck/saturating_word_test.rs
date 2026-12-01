@@ -200,14 +200,13 @@ incipit {
 }
 ",
     );
-    // A `saturating` operand never meets a trapping integer variable.
-    analysis_rejects_with_issue(
+    // Integer bitwise operations accept operands from different store policies.
+    analysis_accepts(
         r"
 functio bits(saturatus<u8> x, numerus n) → numerus {
     redde x ∧ n
 }
 ",
-        "saturating_word_family_mismatch",
     );
 }
 

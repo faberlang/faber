@@ -3854,10 +3854,6 @@ help = "Convert one operand with `↦` so both have the same numeric type"
 message = "u64 and a signed integer have no lossless join in arithmetic"
 help = "convert one side with `↦` so both operands are u64 or both are signed (`a ↦ i64`), or join them exactly with `a ↦ inf`"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "saturating integers cannot mix with other integer families in arithmetic"
-help = "convert the other operand to the same saturating width with `↦`; saturating, wrapping, and trapping integers never mix implicitly"
-
 [diagnostics.SEM011.issues.policy_float_family_mismatch]
 message = "trapping and saturating floats cannot mix with other floats in arithmetic"
 help = "convert the other operand to the same float cell with `↦`; a trapping or saturating float never mixes with a bare float, another cell, or another width implicitly"
@@ -3949,10 +3945,6 @@ help = "write _ for a monomorphic hole, or a concrete type"
 [diagnostics.SEM011.issues.intervallum_helper_bound_unsupported]
 message = "range expansion helpers support only bare {numerus} bounds"
 help = "use bare {numerus} {intervallum} bounds for expansion helpers today"
-
-[diagnostics.SEM011.issues.modular_word_family_mismatch]
-message = "{modulus} integers cannot mix with other integer families in arithmetic"
-help = "convert both operands to the same {modulus} width, or keep both operands in the {numerus} family"
 
 [diagnostics.SEM011.issues.textus_literal_too_long]
 message = "{textus} literal exceeds its declared capacity of {capacity}"

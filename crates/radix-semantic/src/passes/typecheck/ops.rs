@@ -82,13 +82,9 @@ pub(super) const NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL: &str =
 /// Diagnostic issue for a device body refusing implicit float widening into `f64`.
 pub(super) const KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION: &str =
     "kernel_float_widening_requires_conversion";
-/// Diagnostic issue for an incompatible modular-word peer when no higher-priority family applies.
-pub(super) const MODULAR_WORD_FAMILY_MISMATCH: &str = "modular_word_family_mismatch";
-/// Diagnostic issue selected for incompatible peers involving a saturating integer word.
-pub(super) const SATURATING_WORD_FAMILY_MISMATCH: &str = "saturating_word_family_mismatch";
 /// Diagnostic issue for incompatible policy-float widths, families, or value origins.
 ///
-/// Policy-float involvement takes precedence over integer-family mismatch issues.
+/// Policy-float involvement takes precedence over general family mismatch issues.
 pub(super) const POLICY_FLOAT_FAMILY_MISMATCH: &str = "policy_float_family_mismatch";
 
 // Glyph admission issues carry `op` so diagnostics identify the rejected product

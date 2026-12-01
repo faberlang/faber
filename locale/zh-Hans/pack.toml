@@ -2578,10 +2578,6 @@ help = "在应用此 numeric 运算符之前显式转换 operands"
 message = "u64 与有符号 integer 在算术中没有无损 join"
 help = "用 `↦` 转换一侧，使两个 operands 都是 u64 或都是有符号数（`a ↦ i64`），或用 `a ↦ inf` 精确合并它们"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "saturating 整数在算术中不能与其他整数族混用"
-help = "用 `↦` 把另一个操作数转换为同一 saturating 宽度；saturating、wrapping 与 trapping 整数从不隐式混用"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "整数、十进制和浮点操作数不能隐式混用"
 help = "用 `↦` 显式转换一个操作数；写出的常量可以与任何数字并列"

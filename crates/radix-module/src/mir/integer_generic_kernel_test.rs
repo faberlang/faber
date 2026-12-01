@@ -582,7 +582,7 @@ main {
         ),
         (
             "mix_generic.fab",
-            "modular_word_family_mismatch",
+            "numeric_arithmetic_operands_identical",
             r"
 @ public
 kernel mix_ij<signed I, signed J, size N>(J other, tensor<I, [N]> x, mut tensor<I, [N]> out) → void {

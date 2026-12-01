@@ -2530,10 +2530,6 @@ help = "حول operands صراحة قبل تطبيق هذا العامل الع�
 message = "لا يوجد جمع بلا فقدان بين u64 وعدد صحيح موقّع في الحساب"
 help = "حوّل أحد الجانبين بـ `↦` ليكون المعاملان u64 أو كليهما موقّعا (`a ↦ i64`)، أو اجمعهما بدقة تامة بـ `a ↦ inf`"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "أعداد saturating لا يمكن أن تختلط مع عائلات الأعداد الصحيحة الأخرى في الحساب"
-help = "حوّل المعامل الآخر إلى عرض saturating نفسه بـ `↦`؛ فأعداد saturating وwrapping وtrapping لا تختلط تلقائيا أبدا"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "معاملات الصحيح والعشري والعائم لا يمكن أن تختلط تلقائيا"
 help = "حوّل أحد المعاملين صراحة بـ `↦`؛ فالثابت المكتوب يمكن أن يقف بجانب أي عدد"

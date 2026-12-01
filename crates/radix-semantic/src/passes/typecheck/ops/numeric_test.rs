@@ -5,8 +5,7 @@ use super::{
     numeric_bin_shapes_conflict, u64_signed_width_pair,
 };
 use crate::passes::typecheck::ops::{
-    MODULAR_WORD_FAMILY_MISMATCH, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL,
-    POLICY_FLOAT_FAMILY_MISMATCH, SATURATING_WORD_FAMILY_MISMATCH,
+    NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, POLICY_FLOAT_FAMILY_MISMATCH,
 };
 use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
 use crate::{NumericWidth, Primitive};
@@ -73,11 +72,11 @@ fn family_mismatch_issue_preserves_diagnostic_precedence() {
     );
     assert_eq!(
         family_mismatch_issue(Some(saturating), Some(modular)),
-        SATURATING_WORD_FAMILY_MISMATCH
+        NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
     );
     assert_eq!(
         family_mismatch_issue(Some(modular), Some(plain)),
-        MODULAR_WORD_FAMILY_MISMATCH
+        NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
     );
 }
 

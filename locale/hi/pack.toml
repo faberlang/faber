@@ -2545,10 +2545,6 @@ help = "इस संख्यात्मक ऑपरेटर को ला�
 message = "u64 और signed integer का arithmetic में lossless join नहीं है"
 help = "एक side को `↦` से convert करें ताकि दोनों operands u64 हों या दोनों signed हों (`a ↦ i64`), या उन्हें `a ↦ inf` से बिल्कुल जोड़ें"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "saturating integers arithmetic में दूसरे integer families के साथ मिश्रित नहीं हो सकते"
-help = "दूसरे operand को `↦` से उसी saturating width में convert करें; saturating, wrapping और trapping integers कभी अंतर्निहित रूप से मिश्रित नहीं होते"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "integer, decimal और float operands अंतर्निहित रूप से मिश्रित नहीं हो सकते"
 help = "एक operand को `↦` से स्पष्ट रूप से convert करें; लिखा हुआ constant किसी भी number के साथ रह सकता है"

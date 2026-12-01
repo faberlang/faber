@@ -2566,10 +2566,6 @@ help = "chuyển đổi rõ ràng các toán hạng trước khi áp dụng toá
 message = "u64 và một số nguyên có dấu không có phép hợp nhất không mất mát trong số học"
 help = "chuyển đổi một vế bằng `↦` để cả hai toán hạng đều là u64 hoặc đều có dấu (`a ↦ i64`), hoặc hợp nhất chúng một cách chính xác bằng `a ↦ inf`"
 
-[diagnostics.SEM011.issues.saturating_word_family_mismatch]
-message = "số nguyên saturating không thể trộn với các họ số nguyên khác trong phép toán số học"
-help = "chuyển đổi toán hạng còn lại sang cùng độ rộng saturating bằng `↦`; số nguyên saturating, wrapping và trapping không bao giờ trộn lẫn một cách ngầm định"
-
 [diagnostics.SEM011.issues.numeric_family_crossing_requires_conversio]
 message = "các toán hạng số nguyên, thập phân và fractus không thể trộn lẫn một cách ngầm định"
 help = "chuyển đổi một toán hạng một cách rõ ràng bằng `↦`; một hằng số được viết có thể đứng cạnh mọi số"

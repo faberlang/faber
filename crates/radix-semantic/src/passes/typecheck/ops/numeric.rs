@@ -12,9 +12,8 @@
 
 use super::{
     BOOLEAN_OPERANDS_REQUIRED, COMMON_TYPE_MISMATCH, INTEGER_OPERANDS_REQUIRED,
-    KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, MODULAR_WORD_FAMILY_MISMATCH,
-    NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, NUMERIC_OPERANDS_REQUIRED, POLICY_FLOAT_FAMILY_MISMATCH,
-    SAME_WIDTH_INTEGER_OPERANDS_REQUIRED, SATURATING_WORD_FAMILY_MISMATCH,
+    KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL,
+    NUMERIC_OPERANDS_REQUIRED, POLICY_FLOAT_FAMILY_MISMATCH, SAME_WIDTH_INTEGER_OPERANDS_REQUIRED,
 };
 use crate::passes::typecheck::{TypeChecker, integer_range};
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
@@ -850,10 +849,7 @@ pub(super) fn either_policy(lhs: NumericShape, rhs: NumericShape) -> bool {
         .any(|shape| matches!(shape.family, IntFamily::Policy(_)))
 }
 
-/// Choose a family-mismatch catalog key, preferring policy floats, then saturating words.
-///
-/// Missing shapes contribute no family. With no recognized priority family this
-/// returns the modular issue, so callers must already have established a mismatch.
+/// Choose the remaining family-mismatch key, preserving float-parameter precedence.
 pub(super) fn family_mismatch_issue(
     lhs: Option<NumericShape>,
     rhs: Option<NumericShape>,
@@ -872,15 +868,7 @@ pub(super) fn family_mismatch_issue(
     {
         return POLICY_FLOAT_FAMILY_MISMATCH;
     }
-    let saturating = [lhs, rhs]
-        .into_iter()
-        .flatten()
-        .any(|shape| shape.family == IntFamily::Saturating);
-    if saturating {
-        SATURATING_WORD_FAMILY_MISMATCH
-    } else {
-        MODULAR_WORD_FAMILY_MISMATCH
-    }
+    NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
 }
 
 #[cfg(test)]

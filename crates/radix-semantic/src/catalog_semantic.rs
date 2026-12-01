@@ -949,12 +949,6 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "policy_float_family_mismatch" => Some(
             "convert the other operand to the same float cell with `↦`; a trapping or saturating float never mixes with a bare float, another cell, or another width implicitly".to_owned(),
         ),
-        "saturating_word_family_mismatch" => Some(
-            "convert the other operand to the same saturatus width with `↦`; saturating, wrapping, and trapping integers never mix implicitly".to_owned(),
-        ),
-        "modular_word_family_mismatch" => Some(
-            "convert both operands to the same modulus width, or keep both operands in the numerus family".to_owned(),
-        ),
         "ascii_literal_invalid_escape" => Some("use supported ASCII literal escape sequences".to_owned()),
         "ascii_literal_non_ascii_scalar" => {
             Some("use textus for Unicode text or keep ascii payloads ASCII-only".to_owned())
