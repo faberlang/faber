@@ -949,3 +949,51 @@ fn corpus_return_shapes_check_through_package_lowering() {
         .unwrap_or_else(|errors| panic!("{case}: {errors:?}"));
     }
 }
+
+/// The `grid-reduction-tail` behavior case lowers its reduce-then-tail kernels:
+/// each kernel carries one grid-form `ThreadReduce` for the operator it names.
+/// The case also proves the scribe-paren rule at the statement level — a
+/// statement-initial `print (…)` is a user call and would refuse here as
+/// `SEM001:scribe_callee` instead of reaching this lowering.
+#[test]
+fn grid_reduction_tail_case_lowers_reduce_then_tail_kernels() {
+    use radix_mir::{MirFilumForm, MirIntrinsic, MirReduceOp, MirStatementKind};
+
+    let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/behavior/reduction-thread/grid-reduction-tail/main.fab");
+    let config = Config::default().with_target(radix_module::codegen::Target::MirClif);
+    with_check_lowered_package_mir(
+        &config,
+        &source,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            let mut seen = Vec::new();
+            for function in &lowered.validated.program().functions {
+                let Some(symbol) = function.name else {
+                    continue;
+                };
+                let name = lowered.interner.resolve(symbol);
+                let expected = match name {
+                    "sum_tail" => MirReduceOp::Sum,
+                    "max_tail" => MirReduceOp::Max,
+                    _ => continue,
+                };
+                let mut ops = Vec::new();
+                for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+                    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                        continue;
+                    };
+                    let MirIntrinsic::ThreadReduce(op) = &call.intrinsic else {
+                        continue;
+                    };
+                    assert_eq!(op.form, MirFilumForm::Grid, "{name}: grid reduction");
+                    ops.push(op.op);
+                }
+                assert_eq!(ops, vec![expected], "{name}: one grid reduction");
+                seen.push(name);
+            }
+            assert_eq!(seen.len(), 2, "{seen:?}");
+        },
+    )
+    .unwrap_or_else(|errors| panic!("grid-reduction-tail must lower: {errors:?}"));
+}
