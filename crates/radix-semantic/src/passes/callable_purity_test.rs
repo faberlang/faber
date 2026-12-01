@@ -1426,3 +1426,94 @@ fn pure_capture_loop_carried_aliases() {
     let errors = analyze(&local);
     assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
 }
+
+#[test]
+fn pure_allows_loop_local_alias_reinitialization() {
+    let fixture = include_str!(
+        "../../../../corpus/reference/modifier/purus/closure-loop-local-rebinding.fab"
+    );
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let analyze = |source: &str| {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        crate::test_support::analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    let errors = analyze(source);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+
+    // A nested loop re-declares the same iteration-local binding, so its
+    // provenance must reset on every analysis round exactly as the outer one.
+    let nested = source.replace(
+        concat!(
+            "            mut Holder v ← Holder { value = 1 }\n",
+            "            v.value ↑\n",
+            "            total ← total + v.value\n",
+            "            v ← outer\n",
+        ),
+        concat!(
+            "            while n ≺ 3 {\n",
+            "                mut Holder v ← Holder { value = 1 }\n",
+            "                v.value ↑\n",
+            "                total ← total + v.value\n",
+            "                v ← outer\n",
+            "            }\n",
+        ),
+    );
+    assert_ne!(nested, source);
+    let errors = analyze(&nested);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+}
+
+#[test]
+fn pure_rejects_loop_local_alias_declared_from_capture() {
+    let fixture = include_str!(
+        "../../../../corpus/reference/modifier/purus/closure-loop-local-rebinding.fab"
+    );
+    let source = fixture
+        .split("+++ faber\n")
+        .nth(1)
+        .unwrap()
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    // Resetting iteration-local provenance must not launder an alias that the
+    // declaration itself introduces from a captured binding.
+    let aliased = source.replace(
+        concat!(
+            "            mut Holder v ← Holder { value = 1 }\n",
+            "            v.value ↑\n",
+        ),
+        concat!(
+            "            mut Holder v ← outer\n",
+            "            v.value ↑\n"
+        ),
+    );
+    assert_ne!(aliased, source);
+    let errors = crate::test_support::analyze_source_with_config(&aliased, config)
+        .diagnostics
+        .clone();
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+        "{errors:?}"
+    );
+}

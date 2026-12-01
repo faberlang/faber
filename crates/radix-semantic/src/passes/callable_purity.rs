@@ -519,6 +519,12 @@ impl HirVisitor for PurityChecker<'_> {
     }
 
     fn visit_local(&mut self, local: &HirLocal) {
+        // A declaration initializes a fresh binding. Loop fixed-point rounds
+        // re-walk the same bodies, so provenance recorded for this binding in
+        // an earlier round describes a previous iteration and must not leak
+        // into this one; the initializer below re-records whatever it aliases.
+        self.capture_aliases.remove(&local.def_id);
+        self.readonly_aliases.remove(&local.def_id);
         if self.in_pure && local.is_await {
             let span = local
                 .init

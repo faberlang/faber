@@ -1,0 +1,39 @@
++++ toml
+term = "purus"
+kind = "modifier"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A pure closure may mutate iteration-local storage reinitialized inside a loop."
+syntax = "mut Holder v ← Holder { value = 1 }"
+related = ["purus"]
+locale = "en"
+
++++ faber
+class Holder {
+    mut int value
+}
+
+main {
+    mut Holder outer ← Holder { value = 10 }
+    let () pure → int read ← () pure → int ∴ do {
+        mut int total ← 0
+        mut int n ← 0
+
+        while n ≺ 3 {
+            mut Holder v ← Holder { value = 1 }
+            v.value ↑
+            total ← total + v.value
+            v ← outer
+            n ← n + 1
+        }
+
+        return total
+    }
+    print read()
+    print outer.value
+}
+
++++ text stdout
+6
+10
