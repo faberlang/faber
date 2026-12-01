@@ -16,6 +16,21 @@ pub(super) fn duplicate_tensor_value(
     Ok(copied)
 }
 
+// Resolve outside the bridge borrow: custom policies can call back into the bridge.
+fn view_logical_values(arena: &Arena, tensor: &TensorValue, layout_error: &str) -> Vec<Value> {
+    match tensor.logical_values_checked() {
+        Ok(Some(values)) => values,
+        Ok(None) => with_bridge(arena, |state| match tensor.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, layout_error),
+        }),
+        Err(error) => with_bridge(arena, |state| {
+            let error = radix_mir_values::tensor_edge::custom_edge_error(error, Span::default());
+            fail_run(arena, state, &error)
+        }),
+    }
+}
+
 /// Compare tensor shape and all logical cells with value equality.
 ///
 /// # Safety
@@ -25,28 +40,20 @@ pub(super) fn duplicate_tensor_value(
 pub(super) unsafe extern "C" fn tensor_whole_eq(arena: *const Arena, left: i64, right: i64) -> i8 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
-        let left = lookup_tensor(arena, state, left);
-        let right = lookup_tensor(arena, state, right);
-        let left_borrow = left.borrow();
-        let right_borrow = right.borrow();
-        if left_borrow.shape != right_borrow.shape {
-            return 0;
-        }
-        let Some(left_values) = left_borrow.logical_values() else {
-            match left_borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor equality layout is invalid"),
-            }
-        };
-        let Some(right_values) = right_borrow.logical_values() else {
-            match right_borrow.take_residency_error() {
-                Some(error) => fail_run(arena, state, &error),
-                None => trap(arena, "tensor equality layout is invalid"),
-            }
-        };
-        i8::from(left_values == right_values)
-    })
+    let (left, right) = with_bridge(arena, |state| {
+        (
+            lookup_tensor(arena, state, left),
+            lookup_tensor(arena, state, right),
+        )
+    });
+    let left = left.borrow().clone();
+    let right = right.borrow().clone();
+    if left.shape != right.shape {
+        return 0;
+    }
+    let left_values = view_logical_values(arena, &left, "tensor equality layout is invalid");
+    let right_values = view_logical_values(arena, &right, "tensor equality layout is invalid");
+    i8::from(left_values == right_values)
 }
 
 /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
@@ -377,24 +384,14 @@ pub(super) unsafe extern "C" fn tensor_transpose(arena: *const Arena, handle: i6
 pub(super) unsafe extern "C" fn tensor_mean(arena: *const Arena, handle: i64) -> f64 {
     // SAFETY: generated code passes its live root arena.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
-        let source = lookup_tensor(arena, state, handle);
-        let source = source.borrow();
-        // Bulk logical reads synchronize once and avoid revalidating the layout per cell.
-        // Noncontiguous views still follow their logical order, not backing order.
-        let values =
-            source
-                .logical_values()
-                .unwrap_or_else(|| match source.take_residency_error() {
-                    Some(error) => fail_run(arena, state, &error),
-                    None => trap(arena, "tensor logical layout is invalid"),
-                });
-        let mut sum = 0.0;
-        for value in &values {
-            sum += value_as_float(arena, value);
-        }
-        sum / values.len() as f64
-    })
+    let source = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
+    let snapshot = source.borrow().clone();
+    let values = view_logical_values(arena, &snapshot, "tensor logical layout is invalid");
+    let mut sum = 0.0;
+    for value in &values {
+        sum += value_as_float(arena, value);
+    }
+    sum / values.len() as f64
 }
 
 /// Materialize a view using the shared typed deep-copy path, not a boxed cell walk.

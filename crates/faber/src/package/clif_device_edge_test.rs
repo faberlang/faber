@@ -541,6 +541,12 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
             vec![2.0, 3.0, 1.0]
         );
 
+        // Both consumers must release the bridge before invoking the reentrant policy.
+        // SAFETY: these view handles remain live for the duration of the run.
+        assert_eq!(unsafe { tensor_mean(arena, resolved) }, 4.0 / 3.0);
+        assert_eq!(unsafe { tensor_whole_eq(arena, resolved, resolved) }, 1);
+        assert_eq!(unsafe { tensor_whole_eq(arena, resolved, remap_only) }, 0);
+
         // A remap that leaves its axis is a policy-mapping failure, not an optional hole: the
         // bridge's read keeps the runner's identity for it.
         let shift_list = faber_rt_clif::__faber_clif_v1_list_new(arena);
