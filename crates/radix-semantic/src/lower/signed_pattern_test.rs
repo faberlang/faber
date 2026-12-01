@@ -60,6 +60,23 @@ fn match_accepts_parenthesized_literal_case_values() {
 }
 
 #[test]
+fn elige_parenthesized_boolean_comma_patterns() {
+    let patterns =
+        entry_match_patterns("incipit { elige verum { casu ((verum)), (falsum) { tacet } } }");
+    let HirPattern::Or(alternatives) = &patterns[0] else {
+        panic!("expected comma alternatives");
+    };
+    assert!(matches!(
+        alternatives[0],
+        HirPattern::Literal(HirLiteral::Bool(true))
+    ));
+    assert!(matches!(
+        alternatives[1],
+        HirPattern::Literal(HirLiteral::Bool(false))
+    ));
+}
+
+#[test]
 fn elige_parenthesized_variants_lower_as_comma_patterns() {
     let patterns = entry_match_patterns(
         "discretio C { a, b, c } incipit { elige C.a { casu (C.a), ((C.b)) { tacet } ceterum { tacet } } }",

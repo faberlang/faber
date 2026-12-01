@@ -2696,43 +2696,7 @@ impl Lowerer<'_> {
                 while let radix_syntax::ExprKind::Paren(nested) = &unwrapped.kind {
                     unwrapped = nested;
                 }
-                let pattern_like = match &unwrapped.kind {
-                    radix_syntax::ExprKind::Literal(_) | radix_syntax::ExprKind::Ident(_) => true,
-                    radix_syntax::ExprKind::Member(member) => {
-                        member_segments(member).is_some_and(|segments| match segments.as_slice() {
-                            [namespace, variant] => {
-                                self.resolver
-                                    .namespace_file_variant(*namespace, *variant)
-                                    .is_some()
-                                    || self.lookup_name(*namespace).is_some_and(|def| {
-                                        self.resolver.get_symbol(def).is_some_and(|symbol| {
-                                            symbol.kind == crate::SymbolKind::Enum
-                                        })
-                                    })
-                            }
-                            [_, _, _, ..] => matches!(
-                                self.resolver.qualified_variant_path(&segments),
-                                crate::QualifiedVariantPathLookup::Variant(_)
-                            ),
-                            _ => false,
-                        })
-                    }
-                    radix_syntax::ExprKind::KeywordLiteral(_) => {
-                        self.resolver.shadowed_builtin(unwrapped.id).is_none()
-                    }
-                    radix_syntax::ExprKind::Unary(unary) => {
-                        unary.op == radix_syntax::UnOp::Neg
-                            && match &unary.operand.kind {
-                                radix_syntax::ExprKind::Literal(_) => true,
-                                radix_syntax::ExprKind::KeywordLiteral(_) => {
-                                    self.resolver.shadowed_builtin(unary.operand.id).is_none()
-                                }
-                                _ => false,
-                            }
-                    }
-                    _ => false,
-                };
-                if pattern_like {
+                if self.is_elige_pattern_value(value) {
                     self.lower_elige_case_pattern(unwrapped, span)
                 } else {
                     self.current_span = span;
@@ -2815,6 +2779,67 @@ impl Lowerer<'_> {
                 self.error("elige_case_value_shape");
                 HirPattern::Wildcard
             }
+        }
+    }
+
+    /// Identify values routed through the existing switch-pattern lowering.
+    /// A true result does not imply that variant resolution or typing succeeds.
+    /// Grouped members and keyword literals require the same resolution checks
+    /// as the grouped-pattern path, rather than guessing from their spelling.
+    fn is_elige_pattern_value(&self, value: &radix_syntax::Expr) -> bool {
+        let mut unwrapped = value;
+        let mut grouped = false;
+        while let radix_syntax::ExprKind::Paren(inner) = &unwrapped.kind {
+            grouped = true;
+            unwrapped = inner;
+        }
+        if !grouped {
+            return match &unwrapped.kind {
+                radix_syntax::ExprKind::Literal(_)
+                | radix_syntax::ExprKind::KeywordLiteral(_)
+                | radix_syntax::ExprKind::Ident(_)
+                | radix_syntax::ExprKind::Member(_) => true,
+                radix_syntax::ExprKind::Unary(unary) => {
+                    unary.op == radix_syntax::UnOp::Neg && unary.operand.kind.literal().is_some()
+                }
+                _ => false,
+            };
+        }
+        match &unwrapped.kind {
+            radix_syntax::ExprKind::Literal(_) | radix_syntax::ExprKind::Ident(_) => true,
+            radix_syntax::ExprKind::Member(member) => {
+                member_segments(member).is_some_and(|segments| match segments.as_slice() {
+                    [namespace, variant] => {
+                        self.resolver
+                            .namespace_file_variant(*namespace, *variant)
+                            .is_some()
+                            || self.lookup_name(*namespace).is_some_and(|def| {
+                                self.resolver
+                                    .get_symbol(def)
+                                    .is_some_and(|symbol| symbol.kind == crate::SymbolKind::Enum)
+                            })
+                    }
+                    [_, _, _, ..] => matches!(
+                        self.resolver.qualified_variant_path(&segments),
+                        crate::QualifiedVariantPathLookup::Variant(_)
+                    ),
+                    _ => false,
+                })
+            }
+            radix_syntax::ExprKind::KeywordLiteral(_) => {
+                self.resolver.shadowed_builtin(unwrapped.id).is_none()
+            }
+            radix_syntax::ExprKind::Unary(unary) => {
+                unary.op == radix_syntax::UnOp::Neg
+                    && match &unary.operand.kind {
+                        radix_syntax::ExprKind::Literal(_) => true,
+                        radix_syntax::ExprKind::KeywordLiteral(_) => {
+                            self.resolver.shadowed_builtin(unary.operand.id).is_none()
+                        }
+                        _ => false,
+                    }
+            }
+            _ => false,
         }
     }
 
