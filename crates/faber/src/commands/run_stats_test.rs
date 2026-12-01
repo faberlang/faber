@@ -272,11 +272,18 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         cluster: None,
         kir: Some(run_stats::DeviceKirMetadata {
             launches: vec![],
-            not_yet: vec![run_stats::DeviceKirNotYetMetadata {
-                entry: "k0".into(),
-                form: "lane".into(),
-                class: Some("internal".into()),
-            }],
+            not_yet: vec![
+                run_stats::DeviceKirNotYetMetadata {
+                    entry: "k0".into(),
+                    form: "lane".into(),
+                    class: Some("internal".into()),
+                },
+                run_stats::DeviceKirNotYetMetadata {
+                    entry: "k1".into(),
+                    form: "lane".into(),
+                    class: Some("impossible".into()),
+                },
+            ],
             stage_launches: 0,
             old_path: vec![
                 run_stats::DeviceOldPathMetadata {
@@ -294,6 +301,14 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
                     launches: 1,
                     reason: "other".into(),
                     class: None,
+                },
+                run_stats::DeviceOldPathMetadata {
+                    entry: "k2".into(),
+                    target: "cpu".into(),
+                    calls: 1,
+                    launches: 1,
+                    reason: "lane".into(),
+                    class: Some("not_yet".into()),
                 },
             ],
         }),
@@ -380,8 +395,10 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     let mut value: Value = serde_json::from_str(&encoded).expect("device artifact JSON");
     assert!(value["device"].is_object());
     assert_eq!(value["device"]["kir"]["not_yet"][0]["class"], "internal");
+    assert_eq!(value["device"]["kir"]["not_yet"][1]["class"], "impossible");
     assert_eq!(value["device"]["kir"]["old_path"][0]["class"], "internal");
     assert!(value["device"]["kir"]["old_path"][1].get("class").is_none());
+    assert_eq!(value["device"]["kir"]["old_path"][2]["class"], "not_yet");
     assert_eq!(value["device"]["entries"][0]["entry"], "quadratum");
     assert_eq!(value["device"]["gpu_busy_ns"], 18);
     assert_eq!(value["device"]["host_encode_ns"], 16);
