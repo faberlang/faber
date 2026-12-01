@@ -1506,6 +1506,39 @@ fn shaped_conversion_arrows_are_distinct_tokens() {
 }
 
 #[test]
+fn shaped_conversion_arrows_in_literals_and_comments_are_not_operators() {
+    let source = "\"↠ ↞\" # ↠ ↞\nx ↠ f32 # ↞\ny ↞ x";
+    let result = lex(source);
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    let arrows: Vec<_> = result
+        .tokens
+        .iter()
+        .filter(|token| {
+            matches!(
+                token.kind,
+                TokenKind::ConversioShaped | TokenKind::ConversioShapedAssign
+            )
+        })
+        .map(|token| (token.kind.clone(), token.span))
+        .collect();
+    let expression = source.find("x ↠").unwrap() + "x ".len();
+    let assignment = source.find("y ↞").unwrap() + "y ".len();
+    assert_eq!(
+        arrows,
+        vec![
+            (
+                TokenKind::ConversioShaped,
+                crate::Span::new(expression as u32, (expression + '↠'.len_utf8()) as u32)
+            ),
+            (
+                TokenKind::ConversioShapedAssign,
+                crate::Span::new(assignment as u32, (assignment + '↞'.len_utf8()) as u32)
+            ),
+        ]
+    );
+}
+
+#[test]
 fn conversion_assign_does_not_normalize_neighbor_glyphs() {
     // The confusion cluster above pins scalar distinctness; this test proves
     // the dedicated token does not absorb or normalize any neighbor glyph.
