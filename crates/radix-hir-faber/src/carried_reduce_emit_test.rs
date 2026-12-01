@@ -625,3 +625,77 @@ fn lockstep_reduction_roundtrips_with_locale_packs() {
         );
     }
 }
+
+#[test]
+fn lockstep_range_heads_roundtrip_with_locale_packs() {
+    struct PackSurface<'a>(radix_semantic::locale::KeywordSurface<'a>);
+    impl KeywordSurface for PackSurface<'_> {
+        fn keyword(&self, kind: TokenKind) -> &str {
+            self.0.keyword(kind)
+        }
+        fn contextual_keyword(&self, id: radix_lexer::KeywordId) -> &str {
+            self.0.contextual_keyword(id)
+        }
+        fn type_surface(&self, kind: TypeBindingKind) -> &str {
+            self.0.type_surface(kind)
+        }
+    }
+    for (locale, source, expected) in [
+        (
+            "en",
+            "main { for exclusive -3 step 2 with inclusive -1 step 3 let i with j { print i, j } for inclusive 0 with 10 … 10 let i with j { print i, j } }",
+            [
+                "for exclusive -3 step 2 with inclusive -1 step 3 let i with j",
+                "for inclusive 0 with 10 … 10 let i with j",
+            ],
+        ),
+        (
+            "la",
+            "incipit { itera ante -3 per 2 cum usque -1 per 3 sit i cum j { nota i, j } itera usque 0 cum 10 … 10 sit i cum j { nota i, j } }",
+            [
+                "itera ante -3 per 2 cum usque -1 per 3 sit i cum j",
+                "itera usque 0 cum 10 … 10 sit i cum j",
+            ],
+        ),
+    ] {
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut interner = parsed.interner;
+        let mut config = radix_semantic::PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+        assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+        let pack = config.locale_pack.as_ref().unwrap();
+        let surface = PackSurface(radix_semantic::locale::KeywordSurface::locale(pack));
+        let output = FaberCodegen::new(&analysis.types, &interner)
+            .generate(
+                analysis.hir.as_ref().unwrap(),
+                &analysis.presentation,
+                &surface,
+            )
+            .unwrap()
+            .code;
+        for keyword in expected {
+            assert!(output.contains(keyword), "{locale}: {output}");
+        }
+        let mut reparsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&output, pack));
+        assert!(
+            reparsed.success(),
+            "{locale}: {:?}\n{output}",
+            reparsed.errors
+        );
+        let mut interner = reparsed.interner;
+        let checked =
+            radix_semantic::analyze(&reparsed.program.take().unwrap(), &config, &mut interner);
+        assert!(
+            checked.success(),
+            "{locale}: {:?}\n{output}",
+            checked.diagnostics
+        );
+    }
+}
