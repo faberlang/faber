@@ -1,0 +1,144 @@
+#![cfg(feature = "hir-go")]
+
+use radix_module::codegen::Target;
+use radix_module::program::compile_cli_source;
+
+#[test]
+fn lockstep_written_ranges_run_through_pipeline() {
+    let source = r#"+++
+locale = "en"
++++
+main {
+    for exclusive 3 with 10 … 0 step 5 let i with j { print i, j }
+    for exclusive -3 with exclusive 0 let i with j { print i, j }
+    for inclusive 0 with inclusive 0 let i with j { print i, j }
+    for exclusive 3 with [7, 8, 9] let i with j { print i, j }
+}
+"#;
+    let result = compile_cli_source("go-lockstep-ranges.fab", source, Target::HirGo);
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let Some(radix_module::Output::Go(output)) = result.output else {
+        panic!("expected Go")
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/go-lockstep-pipeline-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/go")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        dir.join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("main.go"), &output.code).unwrap();
+    let run = std::process::Command::new("go")
+        .args(["run", "."])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        output.code
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "0 10\n1 5\n2 0\n0 0\n0 7\n1 8\n2 9\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lockstep_dynamic_step_pipeline_preserves_entry_effects() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../target/go-lockstep-step-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/go")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(
+        dir.join("go.mod"),
+        format!(
+            "module test\n\ngo 1.22\n\nrequire faber/rt v0.0.0\nreplace faber/rt => {}\n",
+            runtime.display()
+        ),
+    )
+    .unwrap();
+    for (bound, stride, expected_out, trap) in [
+        (-1, 2, "bound\nfirst\nsecond\n", None),
+        (0, 0, "bound\nfirst\n", Some("range step must be positive")),
+        (-1, -2, "bound\nfirst\n", Some("range step must be positive")),
+        (2, 2, "bound\nfirst\nsecond\n", Some("iteration sources must have equal length")),
+    ] {
+        let source = format!(
+            r#"+++
+locale = "en"
++++
+fn bound() → int {{ print "bound" return {bound} }}
+fn first() → int {{ print "first" return {stride} }}
+fn second() → int {{ print "second" return 1 }}
+main {{
+    for exclusive bound() step first() with exclusive 0 step second() let i with j {{ print i, j }}
+}}
+"#
+        );
+        let result = compile_cli_source("go-lockstep-step.fab", &source, Target::HirGo);
+        assert!(result.success(), "{:?}", result.diagnostics);
+        let Some(radix_module::Output::Go(output)) = result.output else {
+            panic!("expected Go")
+        };
+        std::fs::write(dir.join("main.go"), &output.code).unwrap();
+        let run = std::process::Command::new("go")
+            .args(["run", "."])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(run.status.success(), trap.is_none(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(String::from_utf8_lossy(&run.stdout), expected_out);
+        if let Some(trap) = trap {
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains(trap),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lockstep_list_head_with_range_keeps_semantic_refusal() {
+    let source = "+++\nlocale = \"en\"\n+++\nmain { for from [7, 8, 9] with 0 ‥ 3 let i with j { print i, j } }\n";
+    let result = compile_cli_source("go-lockstep-mixed.fab", source, Target::HirGo);
+    assert!(!result.success());
+    assert!(
+        result.diagnostics.iter().any(|d| d
+            .args
+            .iter()
+            .any(|a| a.name == "issue" && a.value == "itera_lockstep_mixed_source_modes")),
+        "{:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn lockstep_mismatch_guard_is_emitted_for_real_fixture_sources() {
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/reference/keyword/itera/lockstep-n2.fab"
+    ));
+    let result = compile_cli_source("go-lockstep-n2.fab", source, Target::HirGo);
+    assert!(result.success(), "{:?}", result.diagnostics);
+    let code = match result.output {
+        Some(radix_module::Output::Go(output)) => output.code,
+        _ => panic!("expected Go output"),
+    };
+    assert!(
+        code.contains("iteration sources must have equal length"),
+        "Go must trap before a mismatched lockstep walk: {code}"
+    );
+}
