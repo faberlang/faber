@@ -126,7 +126,7 @@ kernel flip_rate(params.Params p, f32 t) → f32 {
 
     if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
 
-    return p.flip_k * (PI * s / p.flip_duration).sin().power(2.0 * p.flip_power)
+    return p.flip_k * ((PI * s / p.flip_duration).sin().power(2.0 * p.flip_power) ⊥ nan)
 }
 
 kernel flip_accel(params.Params p, f32 t) → f32 {
@@ -135,7 +135,7 @@ kernel flip_accel(params.Params p, f32 t) → f32 {
     if s ≼ 0.0 or s ≽ p.flip_duration then return 0.0
 
     let f32 x ← PI * s / p.flip_duration
-    return p.flip_k * 2.0 * p.flip_power * x.sin().power(2.0 * p.flip_power - 1.0) * x.cos() * PI / p.flip_duration
+    return p.flip_k * 2.0 * p.flip_power * (x.sin().power(2.0 * p.flip_power - 1.0) ⊥ nan) * x.cos() * PI / p.flip_duration
 }
 
 kernel rotate_about(vector<f32, size 3> v, vector<f32, size 3> a, f32 angle) → vector<f32, size 3> {
@@ -501,7 +501,7 @@ kernel finish(params.Params p, tensor<f32, [24]> clock, Geo g, vector<f32, size 
 
     if s[0] ≽ p.h_dry {
         let vector<f32, size 2> v ← vec2(s[1] / s[0], s[2] / s[0])
-        let f32 sf ← p.g * p.manning * p.manning * v.dot(v).sqrt() / s[0].power(4.0 ÷ 3.0)
+        let f32 sf ← p.g * p.manning * p.manning * v.dot(v).sqrt() / (s[0].power(4.0 ÷ 3.0) ⊥ nan)
         let vector<f32, size 2> q0 ← vec2(s[1] / (1.0 + dt * sf), s[2] / (1.0 + dt * sf))
         let f32 u_east ← v[0] * g.east_x + v[1] * g.east_y
         # f > 0 turns flow clockwise; with y southward that is this rotation.
