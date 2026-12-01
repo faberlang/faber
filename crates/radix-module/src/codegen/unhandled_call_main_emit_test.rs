@@ -73,10 +73,10 @@ fn main_body(code: &str, marker: &str) -> String {
 fn rust_aborts_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirRust, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "fn main()");
-    // An unhandled failable call in main takes the abort path (abort-class wording).
-    assert!(main.contains("faber::trap::abort_result(check(1))"), "{main}");
-    assert!(main.contains("faber::trap::abort_result(risky(2))"), "{main}");
-    assert!(main.contains("faber::trap::abort_result(l_k.nimm(1))"), "{main}");
+    // An unhandled failable call preserves the payload and its selected exit class.
+    assert!(main.contains("faber::trap::fail_result(check(1))"), "{main}");
+    assert!(main.contains("faber::trap::fail_result(risky(2))"), "{main}");
+    assert!(main.contains("faber::trap::fail_result(l_k.nimm(1))"), "{main}");
 }
 
 #[test]
@@ -103,18 +103,18 @@ fn go_panics_on_an_unhandled_failable_call_in_main() {
     let code = emit(Target::HirGo, &format!("{DECLS}{MAIN}"));
     let main = main_body(&code, "func main()");
     assert!(
-        main.contains("func() { err := check(1); if err != nil { panic(rt.TrapAbort(err.Error())) } }()"),
+        main.contains("func() { err := check(1); if err != nil { panic(rt.TrapFailUnhandled(err.Error())) } }()"),
         "{main}"
     );
     assert!(
         main.contains(
-            "l_x := func() int { v, err := risky(2); if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"
+            "l_x := func() int { v, err := risky(2); if err != nil { panic(rt.TrapFailUnhandled(err.Error())) }; return v }()"
         ),
         "{main}"
     );
     assert!(
         main.contains(
-            "func() int { v, err := l_k.Nimm(1); if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"
+            "func() int { v, err := l_k.Nimm(1); if err != nil { panic(rt.TrapFailUnhandled(err.Error())) }; return v }()"
         ),
         "{main}"
     );
@@ -146,7 +146,7 @@ fn a_handled_call_in_main_keeps_its_handler_on_every_backend() {
     assert!(!ts.contains("throw __faberRaise(t, __faberAbortClass(t)"), "{ts}");
     assert!(ts.contains("const t"), "{ts}");
     let go = emit(Target::HirGo, &source);
-    assert!(!go.contains("panic(rt.TrapAbort(err.Error()))"), "{go}");
+    assert!(!go.contains("panic(rt.TrapFailUnhandled(err.Error()))"), "{go}");
     assert!(go.contains("x, err := risky(int(-1))"), "{go}");
     let swift = emit(Target::HirSwift, &source);
     assert!(!swift.contains("try!"), "{swift}");

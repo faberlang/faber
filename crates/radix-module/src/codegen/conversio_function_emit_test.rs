@@ -108,7 +108,7 @@ incipit {{
     // must still panic on error, not inherit the route's local failure frame.
     assert!(code.contains("v, err := adMensuram("), "{code}");
     assert!(
-        code.contains("; if err != nil { panic(rt.TrapAbort(err.Error())) }; return v }()"),
+        code.contains("; if err != nil { panic(rt.TrapFailUnhandled(err.Error())) }; return v }()"),
         "{code}"
     );
 }

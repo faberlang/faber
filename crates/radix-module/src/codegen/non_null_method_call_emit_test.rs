@@ -98,7 +98,7 @@ fn go_emits_method_calls_through_the_pointer_storage() {
     // `unwrap of none` line, then dereferences the checked pointer.
     let unwrap = |name: &str, ty: &str| {
         format!(
-            r#"(*func() *{ty} {{ p := {name}; if p == nil {{ panic(rt.TrapAbort("unwrap of none")) }}; return p }}())"#
+            r#"(*func() *{ty} {{ p := {name}; if p == nil {{ panic(rt.TrapFail("unwrap of none")) }}; return p }}())"#
         )
     };
     let xs = unwrap("l_xs", "[]int");
