@@ -2411,9 +2411,11 @@ fn part_f2<size N, size P, size K>(
         let i32 kn ← K
         mut f32 acc ← 0.0
         for range p ‥ kn step stride let k {
-            acc ← acc + gpw[[i, k]] * gpx[[k]]
-            let i32 extended ← k + P + P
-            let i32 remainder ← (k + P) % P
+            if k ≺ kn {
+                acc ← acc + gpw[[i, k]] * gpx[[k]]
+                let i32 extended ← k + P + P
+                let i32 remainder ← (k + P) % P
+            }
         }
         gpo[[i, p]] ← acc
     }
@@ -2441,6 +2443,45 @@ main {}
             "generic-to-i32 fits and symbolic address/intermediate fits are launch conditions for {target:?}: {report:?}"
         );
     }
+}
+
+#[test]
+fn stepped_size_generic_range_with_unordered_endpoints_keeps_index_warning() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn part_f2<size N, size P, size K>(
+    tensor<f32, [K]> gpx,
+    tensor<f32, [N, K]> gpw,
+    mut tensor<f32, [N, P]> gpo
+) → void {
+    for from gpo at [i, p] thread lane let e {
+        let i32 stride ← P
+        let i32 kn ← K
+        mut f32 acc ← 0.0
+        for range p ‥ kn step stride let k {
+            acc ← acc + gpw[[i, k]] * gpx[[k]]
+            let i32 extended ← k + P + P
+            let i32 remainder ← (k + P) % P
+        }
+        gpo[[i, p]] ← acc
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert_eq!(
+        fixture
+            .diagnostics
+            .iter()
+            .filter(|error| error.issue() == Some("unproven_kernel_index"))
+            .count(),
+        2,
+        "the descending walk can start beyond K: {:?}",
+        fixture.diagnostics
+    );
 }
 
 #[test]

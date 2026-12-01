@@ -370,6 +370,34 @@ fn explicit_descending_range_with_positive_step_keeps_descending_interval() {
 }
 
 #[test]
+fn a_lane_positive_step_keeps_both_directions_of_symbolic_endpoints() {
+    // P may exceed Q: the first value is P, not less than Q.
+    let source = "functio f<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) → vacuum {\n    itera ex src apud [i] filum lane sit e {\n        itera ab P‥Q per P sit k { sit f32 v ← lim[[k]] }\n    }\n}\n";
+    let seen = reads(source, "k");
+    assert_eq!(
+        upper_key(&seen[0]),
+        None,
+        "both endpoint orders must be retained: {seen:?}"
+    );
+}
+
+#[test]
+fn a_stepped_range_with_an_unproven_step_keeps_both_directions() {
+    // A run-time stride may be negative, so the walk can start at either
+    // endpoint; neither one bounds the binder.
+    let source = int_fn(
+        "numerus m, numerus x, numerus s",
+        "    itera ab m‥x per s sit i { n ← i }",
+    );
+    let seen = reads(&source, "i");
+    assert_eq!(
+        upper_key(&seen[0]),
+        None,
+        "an unproven step keeps the sign-split hull: {seen:?}"
+    );
+}
+
+#[test]
 fn a_loop_to_an_unsigned_endpoint_is_bounded_by_it() {
     let source = int_fn("u32 len", "    itera ab 0‥len sit i { n ← i }");
     let seen = reads(&source, "i");

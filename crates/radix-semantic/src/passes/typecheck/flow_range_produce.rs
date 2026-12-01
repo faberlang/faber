@@ -830,7 +830,8 @@ impl TypeChecker<'_> {
     /// absolute ordering; otherwise both possible directions contribute to a hull. Inclusive
     /// ranges include the end in either direction. An implied-zero range (`ante`/`usque`)
     /// ascends unconditionally, so only its ascending interval survives and a
-    /// proven-empty bound leaves no fact behind.
+    /// proven-empty bound leaves no fact behind. Explicit ranges choose direction
+    /// from endpoint order regardless of the sign of an authored step.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Range {
             start,

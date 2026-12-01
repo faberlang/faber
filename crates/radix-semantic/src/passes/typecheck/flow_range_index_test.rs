@@ -79,6 +79,19 @@ functio matmul<magnitudo M, magnitudo K, magnitudo N>(tensor<f32, [M, K]> left, 
 }
 
 #[test]
+fn positive_generic_stride_does_not_prove_symbolic_descending_indexes() {
+    let source = r"
+@ nucleum
+functio k<magnitudo P, magnitudo Q>(tensor<f32, [P]> src, tensor<f32, [Q]> lim) → vacuum {
+    itera ex src apud [i] filum lane sit e {
+        itera ab P‥Q per P sit k { sit f32 value ← lim[[k]] }
+    }
+}
+";
+    assert_eq!(proofs(source), vec![false]);
+}
+
+#[test]
 fn a_kernel_keeps_mismatched_or_mutated_generic_range_indexes_checked() {
     let different_extent = r"
 @ nucleum
