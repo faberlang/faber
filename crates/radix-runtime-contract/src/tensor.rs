@@ -175,6 +175,23 @@ pub fn tensor_shape_element_count(shape: &[i64]) -> Option<usize> {
     })
 }
 
+/// Compute the row-major element offset of a leading-axis window. Returns
+/// `None` for an invalid shape, negative bounds, an out-of-range window, or
+/// arithmetic overflow. An empty window at the end of the axis is allowed.
+#[must_use]
+pub fn tensor_window_offset(shape: &[i64], start: i64, length: i64) -> Option<usize> {
+    let (&axis, tail) = shape.split_first()?;
+    let axis = usize::try_from(axis).ok()?;
+    let start = usize::try_from(start).ok()?;
+    let length = usize::try_from(length).ok()?;
+    if start > axis || length > axis - start {
+        return None;
+    }
+    let stride = tensor_shape_element_count(tail)?;
+    axis.checked_mul(stride)?;
+    start.checked_mul(stride)
+}
+
 /// Row-major flat offset for `index` into a tensor of `shape`, or `None` if
 /// the ranks disagree, a dimension or index is negative, or an index is out
 /// of bounds (an index equal to its dimension is already out of bounds).

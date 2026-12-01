@@ -13,6 +13,20 @@ fn tensor_shape_helpers_cover_valid_and_invalid_shapes() {
 }
 
 #[test]
+fn tensor_window_offset_checks_bounds_and_overflow() {
+    assert_eq!(tensor_window_offset(&[4, 2, 3], 1, 2), Some(6));
+    assert_eq!(tensor_window_offset(&[4, 2, 3], 4, 0), Some(24));
+    assert_eq!(tensor_window_offset(&[4, 0, 3], 3, 1), Some(0));
+    assert_eq!(tensor_window_offset(&[], 0, 0), None);
+    assert_eq!(tensor_window_offset(&[4, 2], -1, 1), None);
+    assert_eq!(tensor_window_offset(&[4, 2], 0, -1), None);
+    assert_eq!(tensor_window_offset(&[4, 2], 3, 2), None);
+    assert_eq!(tensor_window_offset(&[4, 2], i64::MAX, i64::MAX), None);
+    assert_eq!(tensor_window_offset(&[4, -1], 0, 1), None);
+    assert_eq!(tensor_window_offset(&[i64::MAX, i64::MAX], 0, 1), None);
+}
+
+#[test]
 fn tensor_flat_offset_checks_rank_bounds_and_row_major_order() {
     assert_eq!(tensor_flat_offset(&[], &[]), Some(0));
     assert_eq!(tensor_flat_offset(&[2, 3], &[1, 2]), Some(5));
