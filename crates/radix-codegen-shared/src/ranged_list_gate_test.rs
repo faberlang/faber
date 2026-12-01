@@ -16,7 +16,7 @@ fn clif_admits_the_range_carrier_for_ranged_lists() {
 }
 
 #[test]
-fn ranged_float_policy_is_admitted_for_faber_and_clif() {
+fn ranged_float_policy_is_admitted_for_faber_rust_and_clif() {
     let mut types = TypeTable::new();
     types.ranged_float(
         radix_types::FloatPolicy::Trapping,
@@ -26,21 +26,19 @@ fn ranged_float_policy_is_admitted_for_faber_and_clif() {
         false,
     );
 
-    for target in [Target::HirFaber, Target::MirClif] {
+    for target in [Target::HirFaber, Target::HirRust, Target::MirClif] {
         assert!(
             reject_ranged_float_type(&types, target).is_ok(),
             "{target:?} admits ranged floats"
         );
     }
-    for target in [Target::HirRust, Target::MirStepper] {
-        let error = reject_ranged_float_type(&types, target)
-            .expect_err("targets without ranged float lowering must refuse ranged floats");
-        assert_eq!(
-            radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
-            Some("ranged_policy_target_unsupported_not_yet"),
-            "{target:?}"
-        );
-    }
+    let error = reject_ranged_float_type(&types, Target::MirStepper)
+        .expect_err("the interpreter has no ranged float lowering");
+    assert_eq!(
+        radix_diagnostics::parse_arg_value(&error.args, "issue").as_deref(),
+        Some("ranged_policy_target_unsupported_not_yet"),
+        "MirStepper"
+    );
 }
 
 /// The interpreter, Rust and Cranelift apply witness-ended range stores; Wasm still refuses them.
