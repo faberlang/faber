@@ -762,9 +762,8 @@ impl Diagnostic {
         let legacy = id.legacy_identity();
         self.diagnostic_id = Some(id);
         self.code = Some(legacy.code);
-        if let Some(issue) = legacy.issue
-            && self.issue().is_none()
-        {
+        self.args.retain(|arg| arg.name != "issue");
+        if let Some(issue) = legacy.issue {
             self.args.push(DiagnosticArg::new("issue", issue));
         }
         self

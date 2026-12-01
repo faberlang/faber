@@ -443,1740 +443,1499 @@ upper = "großbuchstabe"
 vacua = "istleer"
 valores = "werte"
 
-[diagnostics.LOCALE002]
-message = "Das Sprachpaket '{pack}' hat eine schlüsselwortähnliche Schreibweise '{spelling}' erkannt"
-help = "Verwende '{suggestion}', falls dieses Schlüsselwort gemeint war; '{spelling}' ist so wie geschrieben ein gültiger Bezeichner"
-
-[diagnostics.LOCALE002.issues.source_reads_as_other_locale]
-message = "Der Quelltext hat kein deklariertes Sprachpaket und seine Schlüsselwörter entsprechen '{detected}'"
-help = "Deklariere das Sprachpaket im Frontmatter mit `+++ locale = \"{detected}\" +++` oder übergib `--locale {detected}`; dieser Hinweis wählt das Sprachpaket nicht aus"
-
-[diagnostics.LOCALE003]
-message = "Unbekanntes oder ungültiges Sprachpaket '{locale_id}' im Frontmatter"
-help = "Prüfe, ob die Sprachpaket-ID ein gültiger Verzeichnisname im Sprachpaket-Pfad der Standardbibliothek ist"
-
-[diagnostics.LOCALE003.issues.invalid_id]
-message = "Das Frontmatter-Sprachpaket '{locale_id}' ist keine gültige Sprachpaket-ID; IDs müssen einfache Verzeichnisnamen sein"
-help = "Verwende einen einzelnen Verzeichnisnamen statt eines Pfads für ein Sprachpaket im konfigurierten Sprachpaket-Stammverzeichnis."
-
-[diagnostics.LOCALE003.issues.no_root]
-message = "Das Frontmatter deklariert das Sprachpaket '{locale_id}', aber es ist kein Sprachpaket-Stammverzeichnis konfiguriert"
-help = "Konfiguriere das Sprachpaket-Stammverzeichnis und wähle dann ein Sprachpaket-Verzeichnis darunter aus."
-
-[diagnostics.LOCALE003.issues.outside_root]
-message = "Das Frontmatter-Sprachpaket '{locale_id}' verweist außerhalb des Sprachpaket-Stammverzeichnisses"
-help = "Prüfe das Sprachpaket-Verzeichnis und seine symbolischen Links; das Paket muss innerhalb des konfigurierten Sprachpaket-Stammverzeichnisses liegen."
-
-[diagnostics.LOCALE003.issues.load_failed]
-message = "Unbekanntes Sprachpaket '{locale_id}' im Frontmatter: {detail}"
-help = "Prüfe, ob das Sprachpaket-Verzeichnis eine lesbare, gültige `pack.toml` enthält."
-
-[diagnostics.LOCALE003.issues.not_a_string]
-message = "Der Frontmatter-Schlüssel 'locale' muss eine Zeichenkette sein"
-help = "Schreibe `locale` als Zeichenkette in Anführungszeichen, zum Beispiel `locale = \"de\"`."
-
-[diagnostics.LOCALE003.issues.unresolved]
-message = "Das Sprachpaket konnte für diesen Quelltext nicht aufgelöst werden"
-help = "Prüfe, ob die Sprachpaket-ID ein gültiger Verzeichnisname im Sprachpaket-Pfad der Standardbibliothek ist"
-
-[diagnostics.LOCALE004]
-message = "Der Bezeichner '{identifier}' mischt Schriftsysteme: {scripts}"
-help = "Prüfe auf verwechselbare Zeichen aus einem anderen Alphabet; der Name wird so wie geschrieben akzeptiert"
-
-[diagnostics.LEX001]
-message = "Nicht geschlossenes Zeichenkettenliteral"
-help = "Schließe das Zeichenkettenliteral vor dem Ende der Zeile oder Datei"
-
-[diagnostics.LEX001.issues.unterminated_regex_literal]
-message = "Nicht geschlossenes Regex-Literal"
-help = "Schließe das Rohmuster vor dem Zeilenende mit `/`; maskiere einen Schrägstrich darin als `\\/`."
-
-[diagnostics.LEX001.issues.empty_regex_literal]
-message = "Leeres Regex-Literal; schreibe ein Muster zwischen die Schrägstriche"
-help = "Schreibe ein Muster zwischen die Schrägstriche"
-
-[diagnostics.LEX002]
-message = "Ungültiges Zahlenliteral"
-help = "Prüfe Zifferntrennzeichen und Basispräfixe"
-
-[diagnostics.LEX002.issues.float_overflow]
-message = "Das Gleitkommaliteral ist zu groß; es läuft nach Unendlich über"
-help = "Wähle einen endlichen Wert innerhalb des Gleitkommabereichs; verringere den Betrag oder verkleinere einen positiven Exponenten."
-
-[diagnostics.LEX002.issues.float_underflow]
-message = "Das Gleitkommaliteral ist zu klein; es läuft auf Null unter"
-help = "Erhöhe den von Null verschiedenen Wert oder wähle einen weniger negativen Exponenten innerhalb des Gleitkommabereichs."
-
-[diagnostics.LEX003]
-message = "Ungültige Escape-Sequenz"
-help = "Verwende eine unterstützte Escape-Sequenz oder maskiere den umgekehrten Schrägstrich"
-
-[diagnostics.LEX003.issues.unknown_escape]
-message = "Unbekannte Escape-Sequenz `\\{escape}`; ein Literal unterstützt nur das eigene Begrenzungszeichen, Backslash, n, t, r und u{{...}"
-help = "Entferne den Backslash oder schreibe `\\\\` für einen literalen Backslash"
-
-[diagnostics.LEX004]
-message = "Unerwartetes Zeichen"
-help = "Entferne das Zeichen oder maskiere es, falls es literal gemeint ist"
-
-[diagnostics.LEX004.issues.unexpected_character]
-message = "Unerwartetes Zeichen: {char}"
-help = "Falls es Text sein soll, setze es in ein Zeichenkettenliteral; entferne es andernfalls oder verwende die vorgesehene Faber-Schreibweise."
-
-[diagnostics.LEX004.issues.homoglyph_did_you_mean]
-message = "Unerwartetes Zeichen: '{char}'; war '{suggestion}' gemeint?"
-help = "Ersetze '{char}' durch die kanonische Schreibweise '{suggestion}'"
-
-[diagnostics.LEX006]
-message = "Ungültige Kommentarsyntax"
-help = "Leite Kommentare mit # statt mit // oder /* */ ein"
-
-[diagnostics.LEX007]
-message = "#-Kommentare dürfen eine Zeile nur nach einer vollständigen Anweisung oder einem Blockanfang beenden"
-help = "Setze # nach einer vollständigen Anweisung oder öffnenden geschweiften Klammer; niemals innerhalb eines unvollständigen Ausdrucks."
-
-[diagnostics.CODEGEN001]
+[diagnostics.E0002]
 message = "Rückausgabe des Quelltextes fehlgeschlagen"
 help = "Behebe das Problem bei der Quelltext-Rückausgabe vor dem Formatieren oder Konvertieren"
 
-[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+[diagnostics.E0003]
 message = "Zyklus bei der Initialisierung von C-Konstanten: {cycle}"
 help = "Brich den Zyklus auf, sodass jede Konstante erst nach den von ihr gelesenen Konstanten initialisiert wird"
 
-[diagnostics.PARSE000]
-message = "Lexer-Fehler beim Parsen"
-help = "Behebe zuerst den Lexer-Fehler; das Parsen wird mit gültigen Tokens fortgesetzt"
-
-[diagnostics.PARSE001]
-message = "Token erwartet"
-help = "Stelle sicher, dass das erwartete Token an dieser Position steht"
-
-[diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
-message = "Ein `...`-Platzhalter in einer `{ratio}`-Feldliste muss das einzige Element sein"
-help = "Verwende `{ratio}<*>`, um die gesamte Feldliste herzuleiten; kombiniere `*` nicht mit benannten Feldern."
-
-[diagnostics.PARSE001.issues.ratio_type_arg_label_required]
-message = "Ein `{ratio}`-Typargument muss benannt sein"
-help = "Schreibe jedes `{ratio}`-Typargument als `feld: typ`, zum Beispiel `name: ganzzahl`."
-
-[diagnostics.PARSE001.issues.annotation_field_name]
-message = "Ein Anmerkungsfeld muss ein Bezeichner sein"
-help = "Schreibe einen einfachen Feldnamen in die geschweiften Klammern der Anmerkung"
-
-[diagnostics.PARSE001.issues.label_bind_distinction]
-message = "Die Benennungssyntax verwendet `{label_operator}`, nicht den Bindungsoperator `{binding_operator}`"
-help = "Schreibe `{label}{label_operator} wert` für ein benanntes Argument oder übergib es über die Position"
-
-[diagnostics.PARSE001.issues.labeled_actual_non_template_call]
-message = "Dieser Aufruf akzeptiert keine benannten Argumente; Bezeichner gehören zu Vorlagenaufrufen"
-help = "Entferne die Bezeichnung `{label}` und übergib den Wert über die Position oder rufe ein Vorlagenliteral auf"
-
-[diagnostics.PARSE001.issues.labeled_actual_spread_unsupported]
-message = "Ein Entpackungsargument darf keine Bezeichnung tragen"
-help = "Entferne die Bezeichnung vom Entpackungsargument"
-
-[diagnostics.PARSE001.issues.copy_into_value_expected]
-message = "Nach dem Kopieroperator `{operator}` ist ein Wert erforderlich"
-help = "Schreibe den Quellausdruck nach `{operator}`."
-
-[diagnostics.PARSE001.issues.duplicate_tuple_element_label]
-message = "Die Tupelelement-Bezeichnung `{label}` wird mehrfach verwendet"
-help = "Gib jedem Element eine eindeutige Bezeichnung oder lass die Bezeichnungen weg"
-
-[diagnostics.PARSE001.issues.implements_slot_requires_name]
-message = "Eine Implementierungsklausel muss eine Schnittstelle benennen; `_` ist keine Konformitätsdeklaration"
-help = "Schreibe den Namen der Schnittstelle in die Implementierungsklausel"
-
-[diagnostics.PARSE001.issues.import_field_name]
-message = "Ein Importfeld muss ein Bezeichner sein"
-help = "Verwende einen unterstützten Feldnamen: {ex}, {visibilitas}, {nomen}, {ut} oder {omnia}"
-
-[diagnostics.PARSE001.issues.item_list_missing_separator]
-message = "Elemente in einer Liste müssen getrennt sein; vor diesem Element fehlt ein Trennzeichen"
-help = "Füge ein Komma zwischen Elementen (oder `{cum}` zwischen Mustern) ein"
-
-[diagnostics.PARSE001.issues.item_list_trailing_comma]
-message = "Eine Liste darf nicht mit einem Komma vor dem schließenden Begrenzungszeichen enden"
-help = "Entferne das Komma vor dem schließenden Begrenzungszeichen"
-
-[diagnostics.PARSE001.issues.type_arguments_end]
-message = "'>' nach Typargumenten erwartet"
-help = "Füge das schließende `>` nach den Typargumenten hinzu"
-
-[diagnostics.PARSE001.issues.function_type_start]
-message = "'(' vor den Parametern des Funktionstyps erwartet"
-help = "Beginne den Funktionstyp mit `(` vor seinen Parametertypen"
-
-[diagnostics.PARSE001.issues.function_type_parameters_end]
-message = "')' nach den Parametern des Funktionstyps erwartet"
-help = "Schließe die Parameterliste mit `)` vor dem Rückgabepfeil `→`"
-
-[diagnostics.PARSE001.issues.function_type_return_arrow]
-message = "'→' vor dem Rückgabetyp der Funktion erwartet"
-help = "Schreibe `→` zwischen der Parameterliste und dem Rückgabetyp"
-
-[diagnostics.PARSE001.issues.numeric_wrapper_start]
-message = "'<' nach dem Namen des numerischen Wrappers erwartet"
-help = "Verwende einen direkten Breitentyp wie `i32` oder `f32`; numerische Typen nehmen kein `<...>` mehr an"
-
-[diagnostics.PARSE001.issues.tuple_type_label_separator]
-message = "':' nach der Bezeichnung des Tupelelements erwartet"
-help = "Trenne eine Tupeltyp-Bezeichnung mit `:` von ihrem Typ, wie in `tupel<name: text>`."
-
-[diagnostics.PARSE001.issues.ratio_type_label_separator]
-message = "':' nach der {ratio}-Elementbezeichnung erwartet"
-help = "Trenne eine Datensatz-Feldbezeichnung mit `:` von ihrem Typ, wie in `datensatz<name: text>`."
-
-[diagnostics.PARSE001.issues.shape_dimensions_end]
-message = "']' nach den Formdimensionen erwartet"
-help = "Schließe die Formdimensionen mit `]`, wie in `tf32[2, 3]`."
-
-[diagnostics.PARSE001.issues.shape_parenthesis_end]
-message = "')' nach der geklammerten Form erwartet"
-help = "Schließe den geklammerten Größenausdruck mit `)`, wie in `{magnitudo} (n + 1)`."
-
-[diagnostics.PARSE001.issues.awaited_binding_assignment]
-message = "'←' nach der erwarteten Bindung erwartet"
-help = "Schreibe eine `sei`- oder `änderbar`-Deklaration mit `↢` für eine erwartete Bindung"
-
-[diagnostics.PARSE001.issues.array_binding_pattern_start]
-message = "'[' zum Beginn des Array-Bindungsmusters erwartet"
-help = "Beginne eine Array-Bindung mit `[`, wie in `{sit} [erstes, zweites] ← werte`."
-
-[diagnostics.PARSE001.issues.array_binding_pattern_end]
-message = "']' zum Abschluss des Array-Bindungsmusters erwartet"
-help = "Schließe die Array-Bindung mit `]`, wie in `{sit} [erstes, zweites] ← werte`."
-
-[diagnostics.PARSE001.issues.object_binding_pattern_start]
-message = "Öffnende geschweifte Klammer für das Objekt-Bindungsmuster erwartet"
-help = "Beginne eine Objektbindung mit `{{`, wie in `{sit} {{ name } ← wert`."
-
-[diagnostics.PARSE001.issues.object_binding_pattern_end]
-message = "Schließende geschweifte Klammer für das Objekt-Bindungsmuster erwartet"
-help = "Schließe die Objektbindung mit `}`, wie in `{sit} {{ name } ← wert`."
-
-[diagnostics.PARSE001.issues.function_declaration_parameters_start]
-message = "'(' vor den Parametern der Funktionsdeklaration erwartet"
-help = "Schreibe Funktionsparameter in Klammern nach dem Namen: `{functio} grüßen(text name)`."
-
-[diagnostics.PARSE001.issues.function_declaration_parameters_end]
-message = "')' nach den Parametern der Funktionsdeklaration erwartet"
-help = "Schließe die Parameterliste nach dem letzten Parameter, wie in `{functio} grüßen(text name)`."
-
-[diagnostics.PARSE001.issues.class_body_end]
-message = "Schließende geschweifte Klammer nach dem Klassenrumpf erwartet"
-help = "Schließe die Klasse nach ihren Mitgliedern, wie in `{genus} Name {{ {sit} ganzzahl wert }`."
-
-[diagnostics.PARSE001.issues.interface_body_start]
-message = "Öffnende geschweifte Klammer für den Schnittstellenrumpf erwartet"
-help = "Beginne den Schnittstellenrumpf mit `{{`, wie in `{implendum} Name {{ {functio} methode() }`."
-
-[diagnostics.PARSE001.issues.interface_method_parameters_start]
-message = "'(' vor den Parametern der Schnittstellenmethode erwartet"
-help = "Schreibe Parameter einer Schnittstellenmethode in Klammern: `{functio} methode(text name)`."
-
-[diagnostics.PARSE001.issues.interface_method_parameters_end]
-message = "')' nach den Parametern der Schnittstellenmethode erwartet"
-help = "Schließe die Methoden-Parameterliste nach dem letzten Parameter: `{functio} methode(text name)`."
-
-[diagnostics.PARSE001.issues.interface_body_end]
-message = "Schließende geschweifte Klammer nach dem Schnittstellenrumpf erwartet"
-help = "Schließe die Schnittstelle nach ihren Methodensignaturen, wie in `{implendum} Name {{ {functio} methode() }`."
-
-[diagnostics.PARSE001.issues.type_alias_value_separator]
-message = "'=' vor dem Wert des Typenalias erwartet"
-help = "Schreibe einen Typenalias mit `=`, wie in `{typus} Name = text`."
-
-[diagnostics.PARSE001.issues.schema_body_start]
-message = "Öffnende geschweifte Klammer für den Schemarumpf erwartet"
-help = "Beginne den Schemarumpf mit `{{`, wie in `{schema} Name {{ {columna} ganzzahl id }`."
-
-[diagnostics.PARSE001.issues.schema_body_end]
-message = "Schließende geschweifte Klammer nach dem Schemarumpf erwartet"
-help = "Schließe das Schema nach seinen Spalten, wie in `{schema} Name {{ {columna} ganzzahl id }`."
-
-[diagnostics.PARSE001.issues.enum_body_start]
-message = "Öffnende geschweifte Klammer für den Aufzählungsrumpf erwartet"
-help = "Beginne den Aufzählungsrumpf mit `{{`, wie in `{ordo} Name {{ Eins, Zwei }`."
-
-[diagnostics.PARSE001.issues.enum_body_end]
-message = "Schließende geschweifte Klammer nach dem Aufzählungsrumpf erwartet"
-help = "Schließe die Aufzählung nach ihren Einträgen, wie in `{ordo} Name {{ Eins, Zwei }`."
-
-[diagnostics.PARSE001.issues.union_body_start]
-message = "Öffnende geschweifte Klammer für den Vereinigungsrumpf erwartet"
-help = "Beginne den Vereinigungsrumpf mit `{{`, wie in `{discretio} Name {{ Eins, Zwei }`."
-
-[diagnostics.PARSE001.issues.union_variant_fields_end]
-message = "Schließende geschweifte Klammer nach den Feldern der Vereinigungsvariante erwartet"
-help = "Schließe die Nutzdaten einer Variante nach ihren Feldern, wie in `Kreis {{ ganzzahl radius }`."
-
-[diagnostics.PARSE001.issues.union_body_end]
-message = "Schließende geschweifte Klammer nach dem Vereinigungsrumpf erwartet"
-help = "Schließe die Vereinigung nach ihren Varianten, wie in `{discretio} Name {{ Eins, Zwei }`."
-
-[diagnostics.PARSE001.issues.import_record_start]
-message = "Öffnende geschweifte Klammer für den Import-Datensatz erwartet"
-help = "Beginne einen Import-Datensatz mit `{{`, wie in `{importa} {{ {ex} = \"norma:console\" }`."
-
-[diagnostics.PARSE001.issues.import_field_value_separator]
-message = "'=' nach dem Namen des Importfelds erwartet"
-help = "Trenne ein Importfeld mit `=` von seinem Wert, wie in `{ex} = \"norma:console\"`."
-
-[diagnostics.PARSE001.issues.import_record_end]
-message = "Schließende geschweifte Klammer nach den Feldern des Import-Datensatzes erwartet"
-help = "Schließe den Import-Datensatz nach seinen Feldern, wie in `{importa} {{ {ex} = \"norma:console\" }`."
-
-[diagnostics.PARSE001.issues.probandum_body_start]
-message = "Öffnende geschweifte Klammer für den {probandum}-Rumpf erwartet"
-help = "Beginne den Rumpf einer Testreihe mit `{{`, wie in `{probandum} \"reihe\" {{`."
-
-[diagnostics.PARSE001.issues.probandum_body_end]
-message = "Schließende geschweifte Klammer nach dem {probandum}-Rumpf erwartet"
-help = "Schließe die Testreihe mit `}` nach ihren Tests und Aufbau-Hooks."
-
-[diagnostics.PARSE001.issues.annotation_fields_start]
-message = "Öffnende geschweifte Klammer für die Anmerkungsfelder erwartet"
-help = "Verwende geschweifte Klammern für Anmerkungsfelder, wie `@{cli} {{ name = \"starter\" }`."
-
-[diagnostics.PARSE001.issues.annotation_field_value_separator]
-message = "'=' nach dem Namen des Anmerkungsfelds erwartet"
-help = "Trenne ein Anmerkungsfeld mit `=` von seinem Wert, wie in `@{cli} {{ name = \"starter\" }`."
-
-[diagnostics.PARSE001.issues.annotation_fields_end]
-message = "Schließende geschweifte Klammer nach den Anmerkungsfeldern erwartet"
-help = "Schließe eine geklammerte Anmerkung nach ihren Feldern, wie in `@{cli} {{ name = \"starter\" }`."
-
-[diagnostics.PARSE001.issues.nucleum_annotation_fields_start]
-message = "Öffnende geschweifte Klammer für die {nucleum}-Anmerkungsfelder erwartet"
-help = "Verwende geklammerte Kern-Optionen, wie `@{nucleum} {{ {fragment} = {verum} }`."
-
-[diagnostics.PARSE001.issues.nucleum_annotation_field_value_separator]
-message = "'=' nach dem Namen des {nucleum}-Anmerkungsfelds erwartet"
-help = "Trenne die Kern-Option mit `=` von ihrem Wert, wie in `@{nucleum} {{ {fragment} = {verum} }`."
-
-[diagnostics.PARSE001.issues.nucleum_annotation_fields_end]
-message = "Schließende geschweifte Klammer nach den {nucleum}-Anmerkungsfeldern erwartet"
-help = "Schließe die geklammerten Kern-Optionen nach ihren Feldern, wie in `@{nucleum} {{ {fragment} = {verum} }`."
-
-[diagnostics.PARSE001.issues.block_start]
-message = "Öffnende geschweifte Klammer für den Block erwartet"
-help = "Beginne den Block nach seinem Kopf, wie in `{si} bereit {{ {tacet} }`."
-
-[diagnostics.PARSE001.issues.block_end]
-message = "Schließende geschweifte Klammer zum Beenden des Blocks erwartet"
-help = "Schließe den Block mit `}` nach seinen Anweisungen."
-
-[diagnostics.PARSE001.issues.generic_parameters_end]
-message = "'>' nach generischen Parametern erwartet"
-help = "Schließe die generische Parameterliste mit `>`, wie in `{functio} identität<T>(T wert)`."
-
-[diagnostics.PARSE001.issues.contract_type_arguments_end]
-message = "'>' nach den Typargumenten der Schnittstelle erwartet"
-help = "Schließe die Typargumente einer Schnittstelle mit `>`, wie in `Vertrag<Typ>`."
-
-[diagnostics.PARSE001.issues.elige_body_start]
-message = "Öffnende geschweifte Klammer für den {elige}-Rumpf erwartet"
-help = "Schreibe `{elige} wert {{ ... }` mit `{casu}`-Fällen darin."
-
-[diagnostics.PARSE001.issues.elige_body_end]
-message = "Schließende geschweifte Klammer nach den {elige}-Fällen erwartet"
-help = "Schließe den `{elige}`-Rumpf nach seinen `{casu}`-Fällen und dem optionalen `{ceterum}`-Zweig."
-
-[diagnostics.PARSE001.issues.discerne_body_start]
-message = "Öffnende geschweifte Klammer für den {discerne}-Rumpf erwartet"
-help = "Schreibe `{discerne} wert {{ ... }` mit `{casu}`-Musterzweigen darin."
-
-[diagnostics.PARSE001.issues.discerne_body_end]
-message = "Schließende geschweifte Klammer nach den {discerne}-Zweigen erwartet"
-help = "Schließe den `{discerne}`-Rumpf nach seinen `{casu}`-Zweigen und dem optionalen `{ceterum}`-Zweig."
-
-[diagnostics.PARSE001.issues.custodi_body_start]
-message = "Öffnende geschweifte Klammer für den {custodi}-Rumpf erwartet"
-help = "Beginne den Rumpf mit `{custodi} {{` und füge eine oder mehrere `{si}`-Klauseln hinzu."
-
-[diagnostics.PARSE001.issues.custodi_body_end]
-message = "Schließende geschweifte Klammer nach den {custodi}-Klauseln erwartet"
-help = "Schließe den `{custodi}`-Rumpf nach seinen `{si}`-Klauseln."
-
-[diagnostics.PARSE001.issues.expected_identifier]
-message = "Bezeichner erwartet"
-help = "Füge hier einen Bezeichnernamen ein"
-
-[diagnostics.PARSE001.issues.expected_string_literal]
-message = "Zeichenkettenliteral erwartet"
-help = "Füge hier eine Zeichenkette in Anführungszeichen ein"
-
-[diagnostics.PARSE001.issues.expected_mutability_keyword]
-message = "'{fixum}' oder '{varia}' erwartet"
-help = "Verwende `{fixum}` für eine Kompilierzeitkonstante oder `{varia}` für eine veränderliche Bindung."
-
-[diagnostics.PARSE001.issues.await_binding_requires_name]
-message = "Benannte Bindung vor '↢' erwartet"
-help = "Binde '↢' an einen einzelnen Namen; Destrukturierung verwendet '←'"
-
-[diagnostics.PARSE001.issues.expected_method_declaration]
-message = "Methodendeklaration erwartet"
-help = "Schreibe die Methode als '{functio}'-Deklaration"
-
-[diagnostics.PARSE001.issues.expected_praepara_hook]
-message = "'{praepara}'-Hook erwartet"
-help = "Schreibe '{praepara}', '{praeparabit}', '{postpara}' oder '{postparabit}'"
-
-[diagnostics.PARSE001.issues.expected_lane_value]
-message = "Zeichenkettenliteral oder Bezeichner erwartet"
-help = "Schreibe den Spurwert als Zeichenkette in Anführungszeichen oder als einfachen Namen"
-
-[diagnostics.PARSE001.issues.expected_scribe_keyword]
-message = "'{scribe}'-Schlüsselwort erwartet"
-help = "Schreibe '{scribe}', '{vide}', '{mone}' oder '{nota}'"
-
-[diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "`start` erwartet"
-help = "Beginne den Einstiegspunkt mit `start`; schreibe `start asynchron` für einen asynchronen Einstieg"
-
-[diagnostics.PARSE001.issues.enum_member_value_number]
-message = "Zahl nach '=' erwartet"
-help = "Schreibe eine Ganzzahl nach '=' oder entferne das '='"
-
-[diagnostics.PARSE001.issues.enum_member_value]
-message = "Wert für Aufzählungseintrag erwartet"
-help = "Schreibe eine Ganzzahl oder Zeichenkette nach '='"
-
-[diagnostics.PARSE002]
-message = "Unerwartetes Token"
-help = "Entferne oder verschiebe das unerwartete Token"
-
-[diagnostics.PARSE002.issues.enum_value_out_of_range]
-message = "Der Wert des Aufzählungseintrags liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
-help = "Wähle einen Wert zwischen −2^63 und 2^63−1"
-
-[diagnostics.PARSE002.issues.exitus_value_out_of_range]
-message = "Der {exitus}-Code liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
-help = "Wähle einen Wert zwischen −2^63 und 2^63−1"
-
-[diagnostics.PARSE002.issues.json_integer_overflow]
-message = "Eine Ganzzahl in einem JSON-Literal liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
-help = "Um eine große Ganzzahl exakt zu bewahren, parse den JSON-Text stattdessen mit `json.parse`"
-
-[diagnostics.PARSE002.issues.test_modifier_integer_out_of_range]
-message = "Die Ganzzahl des `{modifier}`-Modifizierers liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
-help = "Verwende eine nicht-negative Ganzzahl von höchstens 2^63−1"
-
-[diagnostics.PARSE002.issues.declaration_block_comma]
-message = "Kommas trennen keine Mitglieder eines Deklarationsblocks"
-help = "Entferne das Komma; Deklarationsmitglieder werden durch Zeilenumbrüche getrennt"
-
-[diagnostics.PARSE002.issues.construction_spread_removed]
-message = "'{sparge}' ist in einem Konstruktionsliteral nicht zulässig"
-help = "Benenne jedes Feld einzeln; Kopieren mit Änderungen lautet '{genus} {{ feld = wert } {ex} quelle'"
-
-[diagnostics.PARSE010]
-message = "Ungültige Deklaration"
-help = "Prüfe Deklarationsschlüsselwörter und erforderliche Bestandteile"
-
-[diagnostics.PARSE010.issues.schema_inheritance]
-message = "Ein Schema darf kein sub, {implet} oder eine Schnittstelle anhängen"
-help = "Entferne diese Klausel; Schemata definieren ausschließlich Spalten"
-
-[diagnostics.PARSE010.issues.schema_method]
-message = "Ein Schema darf keine Methode deklarieren"
-help = "Deklariere die Methode stattdessen auf einer Klasse"
-
-[diagnostics.PARSE011]
-message = "Funktionsname nach '{functio}' erwartet"
-help = "Füge einen Funktionsnamen nach '{functio}' hinzu"
-
-[diagnostics.PARSE012]
-message = "Funktionsrumpf für '{functio}'-Deklaration erwartet"
-help = "Füge der Funktionsdeklaration einen '{block}'-Block hinzu"
-
-[diagnostics.PARSE013]
-message = "Klassenname nach '{genus}' erwartet"
-help = "Füge einen Klassennamen nach '{genus}' hinzu"
-
-[diagnostics.PARSE014]
-message = "Klassenrumpf nach '{genus}'-Deklaration erwartet"
-help = "Füge einen Block nach dem Kopf der '{genus}'-Deklaration hinzu"
-
-[diagnostics.PARSE015]
-message = "Ungültiger Parameter"
-help = "Prüfe Parametersyntax und Reihenfolge"
-
-[diagnostics.PARSE016]
-message = "Ungültiger Typparameter"
-help = "Prüfe die Typparameterliste auf Kommas und Bezeichner"
-
-[diagnostics.PARSE017]
-message = "Ungültiger Modifizierer"
-help = "Verschiebe oder entferne den Modifizierer"
-
-[diagnostics.PARSE018]
-message = "Ungültige Anmerkung"
-help = "Füge einen Anmerkungsnamen nach '@' hinzu"
-
-[diagnostics.PARSE018.issues.answer_pattern_route_deferred]
-message = "Musterrouten nach `@ {responsum}` sind zurückgestellt"
-help = "Bediene genau eine exakte Route: `@ {responsum} 'präfix:name'`"
-
-[diagnostics.PARSE018.issues.duplicate_nucleum]
-message = "Eine Deklaration trägt mehr als eine `@ {nucleum}`-Anmerkung"
-help = "Behalte nur eine einzelne `@ {nucleum}`-Anmerkung"
-
-[diagnostics.PARSE018.issues.nucleum_fragment_mode_retired]
-message = "Der Kern-Modus {keyword} und zugehörige Anmerkungsformen wurden eingestellt"
-help = "Verwende `{nucleum}` für einen ausführbaren Einstieg oder `{functio}` für eine gemeinsame Hilfsfunktion"
-
-[diagnostics.PARSE019]
-message = "Doppelter Modifizierer"
-help = "Entferne den doppelten Modifizierer"
-
-[diagnostics.PARSE020]
-message = "Ungültige Anweisung"
-help = "Verwende eine gültige Anweisungsform"
-
-[diagnostics.PARSE020.issues.fac_cape_after_dum]
-message = "'{cape}' muss in einer '{fac}'-Schleife vor '{dum}' stehen"
-help = "Schreibe die Fehlerbehandlung vor die Bedingung: {fac} ... {cape} ... {dum} ..."
-
-[diagnostics.PARSE020.issues.fac_modifier_redundant]
-message = "Ein '{fac}'-Block akzeptiert nur einen Modifizierer; '{gregatim}' und das ältere '{omnia}' belegen denselben Platz"
-help = "Verwende nur einen Modifizierer: '{gregatim}' ist der kanonische Stapelmodifizierer, und das ältere '{omnia}' bleibt an derselben Stelle zulässig"
-
-[diagnostics.PARSE020.issues.discerne_subject_comma_retired]
-message = "Ein Komma trennt keine '{discerne}'-Subjekte mehr"
-help = "Trenne die Subjekte mit '{cum}'"
-
-[diagnostics.PARSE020.issues.discerne_subject_not_path]
-message = "Ein '{discerne}'-Subjekt muss ein Name oder Mitgliedspfad sein"
-help = "Binde den Wert zuerst an einen Namen und wende dann '{discerne}' auf diesen Namen an"
-
-[diagnostics.PARSE020.issues.nesting_too_deep]
-message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
-help = "Teile das Konstrukt in benannte Bindungen auf"
-
-[diagnostics.PARSE021]
-message = "Fehlende Bedingung"
-help = "Füge einen Bedingungsausdruck hinzu"
-
-[diagnostics.PARSE022]
-message = "'{block}'-Block oder '{ergo}'-Rumpf erwartet"
-help = "Füge '{block}' hinzu oder leite eine einzelne Anweisung mit '{ergo}' ein"
-
-[diagnostics.PARSE026]
-message = "∴ ist nur für kompakte Lambdas; verwende {ergo} für einen Einzelanweisungs-Rumpf"
-help = "Verwende '{ergo}' für einen Einzelanweisungs-Rumpf oder umschließe den Rumpf mit geschweiften Klammern"
-
-[diagnostics.PARSE027]
-message = "{ergo} ist nur für Einzelanweisungs-Rümpfe; verwende ∴ für ein kompaktes {clausura}"
-help = "Verwende '∴' zwischen einer Lambda-Signatur und ihrem Rumpf"
-
-[diagnostics.PARSE023]
-message = "Muster wie '{wildcard}' oder {identifier} erwartet"
-help = "Verwende '{wildcard}', ein Literal oder ein {identifier}-Muster"
-
-[diagnostics.PARSE023.issues.discerne_pattern_comma_retired]
-message = "Ein Komma trennt keine '{casu}'-Muster mehr"
-help = "Trenne die Muster mit '{cum}'"
-
-[diagnostics.PARSE024]
-message = "'{casu}'-Zweig oder '{ceterum}'-Standardzweig erwartet"
-help = "Beginne den Zweig mit '{casu}' oder schließe mit '{ceterum}' ab"
-
-[diagnostics.PARSE025]
-message = "Ungültiger Fallwert"
-help = "Verwende einen gültigen Fallausdruck"
-
-[diagnostics.PARSE030]
-message = "Ungültiger Ausdruck"
-help = "Prüfe die Ausdruckssyntax"
-
-[diagnostics.PARSE030.issues.extrema_glyph_retired]
-message = "`{glyph}` ist ein eingestellter Extremwert-Operator; verwende `{replacement}`"
-help = "Schreibe `{replacement}` statt `{glyph}`"
-
-[diagnostics.PARSE030.issues.dot_glyph_retired]
-message = "`{glyph}` ist ein eingestellter Skalarprodukt-Operator; verwende `{replacement}`"
-help = "Schreibe `{replacement}` (U+22C5 DOT OPERATOR) statt `{glyph}` (U+00B7 MIDDLE DOT)"
-
-[diagnostics.PARSE030.issues.ordering_glyph_retired]
-message = "`{glyph}` ist ein eingestellter Ordnungsoperator; verwende `{replacement}`"
-help = "Schreibe `{replacement}` statt `{glyph}`"
-
-[diagnostics.PARSE030.issues.conversio_via_missing_hint]
-message = "`über` benötigt danach einen Umwandlungshinweis"
-help = "Füge einen gültigen Hinweis nach `über` hinzu, zum Beispiel `x ↦ u32 über hex`"
-
-[diagnostics.PARSE030.issues.conversio_hint_type_argument]
-message = "Ein Umwandlungshinweis ist kein Typargument"
-help = "Schreibe den Hinweis als `über`-Klausel nach dem Zieltyp: `u32 über le`, `ascii<{magnitudo} 8> über hex`, `{littera} über codepunkt`"
-
-[diagnostics.PARSE030.issues.conversio_hint_tail_argument]
-message = "Ein Umwandlungshinweis folgt dem Zieltyp nicht in spitzen Klammern"
-help = "Schreibe den Hinweis als `über`-Klausel nach dem Zieltyp: `{lista}<b8, {magnitudo} 16> über le`"
-
-[diagnostics.PARSE030.issues.expected_expression]
-message = "Ausdruck erwartet"
-help = "Gib an dieser Position einen gültigen Ausdruck an"
-
-[diagnostics.PARSE030.issues.expression_too_long]
-message = "Der Ausdruck überschreitet das Parser-Limit von {limit} Operatoren"
-help = "Teile den Ausdruck in benannte Bindungen auf"
-
-[diagnostics.PARSE030.issues.nesting_too_deep]
-message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
-help = "Teile den Ausdruck in benannte Bindungen auf"
-
-[diagnostics.PARSE031]
-message = "Ungültiges Literal"
-help = "Prüfe die Literalform"
-
-[diagnostics.PARSE032]
-message = "Ungültiger Operator"
-help = "Prüfe Operatorposition und Operanden"
-
-[diagnostics.PARSE033]
-message = "Nicht geschlossene Gruppierung"
-help = "Schließe das Gruppierungszeichen"
-
-[diagnostics.PARSE034]
-message = "Ungültiges Aufrufargument"
-help = "Prüfe die Syntax der Aufrufargumente"
-
-[diagnostics.PARSE035]
-message = "Ungültiger Mitgliederzugriff"
-help = "Prüfe die Syntax des Mitgliederzugriffs"
-
-[diagnostics.PARSE036]
-message = "Ungültiges Zuweisungsziel"
-help = "Weise nur gültigen L-Werten zu"
-
-[diagnostics.PARSE040]
-message = "Ungültiger Typ"
-help = "Prüfe die Typsyntax"
-
-[diagnostics.PARSE040.issues.promissum_alternate_uses_exit_arrow]
-message = "Eine {promissum}-Alternative muss den Fehlerpfeil `⇥` verwenden, nicht den Rückgabepfeil `→`"
-help = "Schreibe den alternativen Zweig mit `⇥`"
-
-[diagnostics.PARSE040.issues.nesting_too_deep]
-message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
-help = "Lagere verschachtelte Typen in benannte Typenaliase aus"
-
-[diagnostics.PARSE040.issues.unexpected_cap_after_union_hole]
-message = "`∩` darf nicht auf einen `∪`-Platzhalter in einem Typ folgen"
-help = "Ein bloßes `∪` ist ein Typ-Platzhalter; verwende konkrete Typen vor `∩`, wie `A ∩ B`"
-
-[diagnostics.PARSE040.issues.unexpected_cup_after_union_hole]
-message = "`∪` darf nicht auf einen `∪`-Platzhalter in einem Typ folgen"
-help = "Verwende bloßes `∪` allein als Typ-Platzhalter oder schreibe ein Mitglied nach einer binären Vereinigung: `A ∪ B`"
-
-[diagnostics.PARSE041]
-message = "Ungültige Typannotation"
-help = "Prüfe die Form der Typannotation"
-
-[diagnostics.PARSE042]
-message = "Nicht geschlossene Typparameter"
-help = "Schließe die Typparameterliste mit '>'"
-
-[diagnostics.PARSE050]
-message = "Ungültiger Import"
-help = "Prüfe die Importsyntax"
-
-[diagnostics.PARSE050.issues.unknown_import_field]
-message = "Unbekanntes Importfeld"
-help = "Verwende {ex}, {visibilitas}, {nomen}, {ut} oder {omnia}"
-
-[diagnostics.PARSE050.issues.wrong_locale_import_field]
-message = "Das Importfeld `{field}` ist in dieser Sprachoberfläche nicht deklariert"
-help = "Verwende `{expected}` für das Sprachpaket dieser Datei"
-
-[diagnostics.PARSE050.issues.missing_import_source]
-message = "Der Import-Datensatz erfordert eine {ex}-Quelle"
-help = "Füge {ex} = \"pfad\" zum Import-Datensatz hinzu"
-
-[diagnostics.PARSE050.issues.mixed_wildcard_and_named_import]
-message = "Ein Platzhalter-Import kann nicht gleichzeitig eine Bindung benennen"
-help = "Verwende {omnia} allein oder {nomen}/{ut} für einen benannten Import"
-
-[diagnostics.PARSE050.issues.invalid_import_visibility]
-message = "Ungültige Importsichtbarkeit"
-help = "Verwende {publica}"
-
-[diagnostics.PARSE050.issues.import_privata_removed]
-message = "`{privata}` bei Importen wurde entfernt; Importe re-exportieren standardmäßig nicht"
-help = "Lass die Markierung weg oder verwende {publica} zum Re-Exportieren"
-
-[diagnostics.PARSE050.issues.import_name_inference_failed]
-message = "Importname konnte nicht aus {path} hergeleitet werden"
-help = "Gib einen nicht-leeren Quellpfad an; falls sein Name nicht hergeleitet werden kann, füge nach dem Pfad eine explizite Bindung hinzu"
-
-[diagnostics.PARSE060]
-message = "Der Kommentar steht nicht an einer zulässigen Position"
-help = "Platziere Kommentare vor einer Anweisung, Deklaration oder einem Mitglied, oder unmittelbar vor der schließenden '}' eines Blocks bzw. dem Dateiende"
-
-[diagnostics.SEM001]
-message = "Undefinierte Variable"
-help = "Deklariere die Variable vor ihrer Verwendung{?suggestion|; war | gemeint?}"
-
-[diagnostics.SEM001.issues.unknown_identifier]
-message = "Unbekannter Bezeichner"
-help = "Deklariere oder importiere den Namen vor der Verwendung{?suggestion|; war | gemeint?}"
-
-[diagnostics.SEM001.issues.scribe_callee]
-message = "Unbekannter Bezeichner"
-help = "`{spelling}` ist die Ausgabeanweisung, keine Funktion: Importiere den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"`, dann `console.print(...)`) oder binde den Wert zuerst (`{sit} _ x ← ...`, dann `{spelling} x`)"
-
-[diagnostics.SEM002]
-message = "Undefinierter Typ"
-help = "Deklariere den Typ oder importiere ihn"
-
-[diagnostics.SEM002.issues.schema_unknown_type]
-message = "Der Spaltentyp nennt einen unbekannten Typ"
-help = "Verwende einen deklarierten oder importierten Typ für diese {columna}"
-
-[diagnostics.SEM002.issues.unknown_type]
-message = "Unbekannter Typ"
-help = "Deklariere den Typ oder importiere ihn"
-
-[diagnostics.SEM003]
-message = "Undefinierte Funktion"
-help = "Deklariere die Funktion oder importiere sie"
-
-[diagnostics.SEM004]
-message = "Undefiniertes Mitglied"
-help = "Prüfe den Namen und Typ des Mitglieds"
-
-[diagnostics.SEM005]
-message = "Doppelte Definition"
-help = "Benenne eine der Definitionen um"
-
-[diagnostics.SEM005.issues.schema_duplicate_source]
-message = "Zwei sichtbare Spalten verweisen auf denselben Quellnamen"
-help = "Gib einer der Spalten einen eindeutigen Quellnamen"
-
-[diagnostics.SEM005.issues.schema_duplicate_visible]
-message = "Zwei Schemaspalten deklarieren denselben öffentlichen Namen"
-help = "Benenne eine der Spalten um"
-
-[diagnostics.SEM006]
-message = "Import nicht gefunden"
-help = "Prüfe den Importpfad"
-
-[diagnostics.SEM006.issues.kernel_invalid_path]
-message = "{reason}"
-help = "Verwende einen aktuellen `norma:<modul>`-Import; die `faber:`-Kernimportoberfläche wurde eingestellt"
-
-[diagnostics.SEM007]
-message = "Zirkuläre Abhängigkeit"
-help = "Brich den Zyklus zwischen den Modulen auf"
-
-[diagnostics.SEM008]
-message = "Lowering-Fehler"
-help = "Korrigiere das AST-Konstrukt für das Lowering"
-
-[diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
-message = "Eine Bereichsgrenze muss ein Ganzzahlliteral, ∞ oder eine statische Größe sein"
-help = "Verwende einen Ganzzahlwert, eine Unendlichkeitsmarkierung (`-∞` nur am unteren Ende), eine statische Größe wie `konstante größe N = 8` oder einen Laufzeitzeugen wie `sei größe N ← n`"
-
-[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
-message = "Eine Bereichsgrenze kann keinen gewöhnlichen Wert benennen"
-help = "Deklariere einen Größenzeugen für den Wert, wie `sei größe N ← n`, und beende den Bereich mit N"
-
-[diagnostics.SEM008.issues.policy_hole_requires_via]
-message = "Ein hergeleiteter Richtlinien-Platzhalter erfordert die Markierung `über`"
-help = "Schreibe `über _` für eine hergeleitete Richtlinie"
-
-[diagnostics.SEM008.issues.policy_hole_in_signature]
-message = "Ein Platzhalter für Richtlinienherleitung ist in einer Funktionssignatur nicht zulässig"
-help = "Deklariere einen Richtlinienparameter wie `<über P>` und verwende `über P` in der Signatur"
-
-[diagnostics.SEM008.issues.policy_hole_unsolved]
-message = "Der Platzhalter für die Richtlinienherleitung konnte nicht aufgelöst werden"
-help = "Gib eine explizite Richtlinie an; ein ungelöster Richtlinien-Platzhalter nutzt nicht den Standardwert"
-
-[diagnostics.SEM008.issues.callable_posture_conflict]
-message = "Die Anmerkungshaltung '{annotation_posture}' der aufrufbaren Deklaration widerspricht der geschriebenen Haltung '{written_posture}'"
-help = "Korrigiere das AST-Konstrukt für das Lowering"
-
-[diagnostics.SEM008.issues.comment_without_owner]
-message = "Der Kommentar hat keine abgesenkte Anweisung oder Deklaration, an die er angehängt werden kann"
-help = "Korrigiere das AST-Konstrukt für das Lowering"
-
-[diagnostics.SEM008.issues.conversio_signature]
-message = "Eine `@ umwandlung`-Funktion muss genau einen Parameter annehmen und genau einen Rückgabetyp deklarieren"
-help = "Schreibe `{functio} name(Quelle) → Ziel` für das Umwandlungspaar"
-
-[diagnostics.SEM008.issues.labeled_actual_non_template_call]
-message = "Das benannte Argument '{label}' ist nur an einer Vorlagenaufruf-Stelle zulässig"
-help = "Verwende benannte Argumente nur beim Anwenden eines Zeichenketten- oder Vorlagenliterals."
-
-[diagnostics.SEM008.issues.schema_nested_column]
-message = "Eine Spalte darf keine verschachtelte Schemadeklaration sein"
-help = "Verwende für jede Spalte einen Nicht-Schema-Typ; Schemata beschreiben flache Ergebnisspalten"
-
-[diagnostics.SEM008.issues.undefined_name]
-message = "Undefinierter Name beim Lowering"
-help = "Deklariere oder importiere den Namen vor der Verwendung und prüfe seine Schreibweise"
-
-[diagnostics.SEM008.issues.itera_filum_range_requires_zero_origin]
-message = "Ein {filum}-Bereich erfordert das Literal Null als Startwert und keine Schrittweite"
-help = "Beginne den Bereich beim Literal 0 und lass die Schrittweite weg"
-
-[diagnostics.SEM009]
-message = "CLI-Validierungsfehler"
-help = "Korrigiere den CLI-Anmerkungsvertrag, bevor ausführbarer CLI-Code erzeugt wird"
-
-[diagnostics.SEM009.issues.unsupported_type]
-message = "Nicht unterstützter CLI-Typ '{type}'"
-help = "Verwende `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` oder einen unterstützten `{lista}`-Typ."
-
-[diagnostics.SEM010]
-message = "Typkonflikt"
-help = "Passe den Typ des Ausdrucks an den erwarteten Typ an"
-
-[diagnostics.SEM010.issues.implet_missing_assoc_size]
-message = "{genus} deklariert nicht die assoziierte Größe {size} von {contract}"
-help = "Deklariere `konstante größe {size}` auf {genus}"
-
-[diagnostics.SEM010.issues.implet_missing_method]
-message = "{genus} deklariert nicht {method} aus {contract}"
-help = "Deklariere {method} auf {genus} mit der von {contract} vorgegebenen Signatur"
-
-[diagnostics.SEM010.issues.initializer_annotation_mismatch]
-message = "Der Initialisierer passt nicht zur Typannotation"
-help = "Ändere die Annotation oder den Initialisierer, sodass der Wert den deklarierten Typ hat; verwende `↦` für eine bewusste Umwandlung"
-
-[diagnostics.SEM010.issues.itera_apud_head_arity_mismatch]
-message = "Die Anzahl der {apud}-Koordinaten ({actual}) stimmt nicht mit den Achsen des Schleifenkopfs ({expected}) überein"
-help = "Gib {apud} genau einen Namen pro Achse jeder Klausel im Schleifenkopf, beginnend mit der äußeren Klausel"
-
-[diagnostics.SEM010.issues.itera_apud_range_requires_zero_origin]
-message = "Ein {apud}-Bereich erfordert das Literal Null als Startwert und keine Schrittweite"
-help = "Beginne den Bereich beim Literal 0 und lass die Schrittweite weg, oder entferne {apud}"
-
-[diagnostics.SEM010.issues.nominal_ascription_not_provable]
-message = "`∷` behauptet eine vom Compiler beweisbare Tatsache; '{found}' ist nicht '{expected}' und es ist keine {implet}-Beziehung deklariert"
-help = "Gleiche den Quelltyp an den Zieltyp an, deklariere den Vertrag in {implet} oder wandle explizit mit `↦` um"
-
-[diagnostics.SEM010.issues.break_in_thread_body]
-message = "`{rumpe}` kann eine `{filum}`-Schleife nicht beenden"
-help = "`{rumpe}` kann andere `{filum}`-Spuren nicht anhalten. Verwende `{perge}`, um den Rest dieser Spur zu überspringen; für den ersten Treffer verwende `{reducta} {via} {argminima} ...` oder berechne vor der Schleife eine Grenze."
-
-[diagnostics.SEM010.issues.return_in_thread_body]
-message = "`{redde}` kann eine `{filum}`-Schleife nicht verlassen"
-help = "`{redde}` kann die Funktion nicht aus einer `{filum}`-Spur heraus verlassen. Verwende `{redde} {filum}`, um diese Spur aus beliebiger Tiefe zu beenden, oder `{perge}` auf oberster Ebene; verwende `{reducta}`, um Spurergebnisse zusammenzuführen, oder berechne vor der Schleife eine Grenze."
-
-[diagnostics.SEM010.issues.return_thread_outside_lane]
-message = "`{redde} {filum}` ist nur innerhalb des Rumpfs einer Strangspur-Schleife gültig"
-help = "Verwende `{redde} {filum}` nur innerhalb eines `{itera} ... {filum}`-Schleifenrumpfs"
-
-[diagnostics.SEM010.issues.return_thread_with_value]
-message = "`{redde} {filum}` nimmt keinen Wert an"
-help = "Entferne den Wert; Spuren liefern Ergebnisse über ihre Speicherzugriffe"
-
-[diagnostics.SEM010.issues.return_thread_lowering_pending]
-message = "`rückgabe strang` wird beim Lowering noch nicht unterstützt; entferne es oder strukturiere die Spur ohne vorzeitigen Ausstieg um."
-help = "Vermeide den vorzeitigen Spurausstieg, bis Lowering-Unterstützung verfügbar ist."
-
-[diagnostics.SEM010.issues.return_thread_in_nested_body]
-message = "`{redde} {filum}` in einem verschachtelten Rumpf kann die umschließende Spur nicht beenden"
-help = "Verwende `{redde} {filum}` direkt im Spurrumpf selbst, nicht in einem verschachtelten Lambda- oder Reduktionsrumpf"
-
-[diagnostics.SEM010.issues.readonly_mut_param_forbidden]
-message = "Eine `{immutata}`-Funktion darf keinen veränderlichen Parameter haben"
-help = "Entferne die Markierung für den veränderlichen Parameter oder entferne `{immutata}`"
-
-[diagnostics.SEM010.issues.readonly_mutation_forbidden]
-message = "Eine `{immutata}`-Funktion darf weder Parameter noch Empfänger oder erfasste Bindungen verändern"
-help = "Verändere stattdessen eine lokale Bindung oder entferne `{immutata}`"
-
-[diagnostics.SEM010.issues.reducta_range_source_apud]
-message = "Eine Bereichs-Reduktionsquelle nimmt keine Koordinaten an"
-help = "Entferne die `{apud}`-Klausel: die Bindung enthält bereits den Bereichswert in jedem Schritt"
-
-[diagnostics.SEM010.issues.reducta_range_source_grouped]
-message = "Eine Bereichs-Reduktionsquelle kann nicht gruppiert werden"
-help = "Ein Bereich hat keine Gruppen; reduziere zum Gruppieren über einen Tensor oder falte den Bereich zu einem einzelnen Ergebnis"
-
-[diagnostics.SEM010.issues.reducta_range_source_filum]
-message = "Eine Bereichs-Reduktionsquelle nimmt keine `{filum}`-Klausel an"
-help = "Entferne `{filum}`: die umschließende Spurenschleife läuft parallel und jede Spur faltet ihren Bereich der Reihe nach"
-
-[diagnostics.SEM010.issues.reducta_range_source_positional]
-message = "argmax und argmin sind über einem Bereich nicht zulässig"
-help = "Über einem Bereich ist die gewählte Position der Wert der Bindung selbst; falte stattdessen mit max, min oder anzahl"
-
-[diagnostics.SEM010.issues.reducta_range_source_requires_body]
-message = "Eine Bereichsreduktion benötigt einen Termrumpf"
-help = "Binde den Bereichswert und gib den Term zurück: `{reducta} {via} ... {ex} a .. b {sit} k {{ {redde} ... }`"
-
-[diagnostics.SEM010.issues.itera_lockstep_tensor_shape_unproven]
-message = "Für parallel durchlaufene Tensorquellen sind gleiche Formen nicht bewiesen"
-help = "Verwende Tensorquellen mit demselben bekannten Rang und bewiesenermaßen gleicher Ausdehnung auf jeder Achse; gleiche Elementanzahlen reichen nicht aus."
-
-[diagnostics.SEM010.issues.reducta_identity_not_applicable]
-message = "Diese Reduktion besitzt ein neutrales Element und nimmt daher keinen `{vel}`-Wert an"
-help = "Entferne `{vel}`; dieser Wert wird nur von `{maxima}`-, `{minima}`-, `{argmaxima}`- und `{argminima}`-Reduktionen akzeptiert."
-
-[diagnostics.SEM010.issues.reducta_prelude_requires_term]
-message = "Ein Reduktionsvorspann erfordert eine Bindung und einen Rumpf"
-help = "Gib die Reduktionsbindung und den Rumpf für den Vorspann an"
-
-[diagnostics.SEM010.issues.reducta_prelude_requires_raw_binder]
-message = "Ein Reduktionsvorspann erfordert eine rohe Quellbindung"
-help = "Gib eine eigene rohe Bindung für das Quellelement an"
-
-[diagnostics.SEM010.issues.reducta_prelude_raw_binder_aliases_authored]
-message = "Die rohe und die geschriebene Reduktionsbindung müssen unterschiedlich sein"
-help = "Verwende eine separate rohe Bindung für das Quellelement"
-
-[diagnostics.SEM010.issues.reducta_prelude_requires_initialized_local]
-message = "Ein Reduktionsvorspann darf nur initialisierte lokale Bindungen enthalten"
-help = "Initialisiere jede lokale Bindung im Reduktionsvorspann"
-
-[diagnostics.SEM010.issues.reducta_prelude_requires_authored_final_binder]
-message = "Die letzte lokale Bindung im Reduktionsvorspann muss die geschriebene Reduktionsbindung sein"
-help = "Beende den Vorspann mit der geschriebenen Reduktionsbindung"
-
-[diagnostics.SEM010.issues.reducta_unknown_operator]
-message = "Unbekannter Reduktionsoperator"
-help = "Verwende einen Reduktionsoperator oder einen umschließenden `über`-Richtlinienparameter"
-
-[diagnostics.SEM010.issues.scan_unknown_operator]
-message = "Unbekannter Scan-Operator"
-help = "Verwende einen Scan-Operator oder einen umschließenden `über`-Richtlinienparameter"
-
-[diagnostics.SEM010.issues.sort_unknown_direction]
-message = "Unbekannte Sortierrichtung"
-help = "Verwende eine Sortierrichtung oder einen umschließenden `über`-Richtlinienparameter"
-
-[diagnostics.SEM011]
-message = "Ungültige Operandentypen"
-help = "Verwende kompatible Operandentypen"
-
-[diagnostics.SEM011.issues.gpu_builtin_device_function_required]
-message = "Ein GPU-Builtin-Aufruf ist nur innerhalb von Gerätefunktionen zulässig"
-help = "Rufe GPU-Builtins nur innerhalb von `@ {nucleum}`-Funktionen oder im Manifest deklarierten `@ {fragment}`-Stufen auf"
-
-[diagnostics.SEM011.issues.tensor_bracket_slot_integer_or_range]
-message = "Ein Tensor-Klammerplatz erfordert eine Ganzzahl oder einen Bereich"
-help = "Verwende in jedem Klammerplatz eine Ganzzahl oder einen Ganzzahlbereich wie 0 .. 2"
-
-[diagnostics.SEM011.issues.tensor_formata_unproven_symbolic_reshape]
-message = "Eine symbolische Tensor-Umformung erfordert einen Beweis gleicher Elementanzahlen"
-help = "Verwende übereinstimmende Anzahlen oder eine dominierende Zusicherung über die Produktgleichheit der Größenparameter"
-
-[diagnostics.SEM011.issues.tensor_formata_hole_requires_expected_type]
-message = "{formata}<_> erfordert einen erwarteten Tensortyp"
-help = "Gib ein Tensortyp-Argument oder einen erwarteten Tensortyp an"
-
-[diagnostics.SEM011.issues.ordina_policy_invalid]
-message = "Die Sortierrichtungs-Richtlinie muss `aufsteigend` oder `absteigend` sein"
-help = "Verwende `<über aufsteigend>` oder `<über absteigend>`"
-
-[diagnostics.SEM011.issues.attention_policy_unknown]
-message = "Die Attention-Maskenrichtlinie muss `{full}` oder `{causal}` sein"
-help = "Schreibe `q.attention<{via} {full}>(k, v, scale)` oder `q.attention<{via} {causal}>(k, v, scale)`"
-
-[diagnostics.SEM011.issues.attention_shape_unsupported]
-message = "Attention erfordert Q-Form [kv, qpk, rows, D] und K/V-Form [kv, T, D]"
-help = "Verwende übereinstimmende KV-Köpfe, Sequenzlängen und Kopfdimensionen"
-
-[diagnostics.SEM011.issues.attention_element_unsupported]
-message = "Attention erfordert f32-Tensorelemente und einen f32-Skalierungsfaktor"
-help = "Verwende f32 für Q, K, V und den Skalierungsfaktor"
-
-[diagnostics.SEM011.issues.attention_cached_pending]
-message = "Zwischengespeicherte Attention wird noch nicht unterstützt"
-help = "Verwende die Attention-Form mit drei Argumenten"
-
-[diagnostics.SEM011.issues.rope_dim_required]
-message = "rope erfordert ein generisches `{magnitudo}`-Argument für die Rotationsdimension; verwende `x.rope<{magnitudo} dim>(pos, table)`"
-help = "Gib die Rotationsdimension als generisches `{magnitudo}`-Argument an: `x.rope<{magnitudo} dim>(pos, table)`"
-
-[diagnostics.SEM011.issues.rope_generic_arity]
-message = "rope akzeptiert nur ein einziges generisches `{magnitudo}`-Argument für die Rotationsdimension"
-help = "Übergib ein einzelnes generisches `{magnitudo}`-Argument: `x.rope<{magnitudo} dim>(pos, table)`"
-
-[diagnostics.SEM011.issues.rope_value_arity]
-message = "rope erfordert zwei Wertargumente: eine Position und eine Rotationstabelle"
-help = "Übergib Position und Rotationstabelle: `x.rope<{magnitudo} dim>(pos, table)`"
-
-[diagnostics.SEM012]
-message = "Nicht aufrufbar"
-help = "Rufe eine Funktion oder ein Lambda auf"
-
-[diagnostics.SEM013]
-message = "Falsche Argumentanzahl"
-help = "Passe die Anzahl der Argumente an"
-
-[diagnostics.SEM014]
-message = "Fehlende Typannotation"
-help = "Füge eine Typannotation hinzu"
-
-[diagnostics.SEM014.issues.cannot_infer_size_param]
-message = "Der Größenparameter {param} kann nicht hergeleitet werden"
-help = "Übergib die Größe explizit (`<größe N>`) oder gib dem Ergebnis einen konkreten Typ"
-
-[diagnostics.SEM014.issues.vacua_requires_declared_type]
-message = "`leer` erfordert einen explizit deklarierten Typ"
-help = "Füge für `leer` einen deklarierten Sammlungstyp hinzu"
-
-[diagnostics.SEM015]
-message = "Ungültige Typumwandlung"
-help = "Wandle in einen kompatiblen Typ um"
-
-[diagnostics.SEM016]
-message = "Ungültige Konvertierung"
-help = "Verwende eine gültige Konvertierung oder gib mit `⊥` einen Standardwert an"
-
-[diagnostics.SEM016.issues.bits_via_clause_not_allowed]
-message = "Eine Bit-Konvertierung bei gleicher Breite nimmt keine `über`-Klausel an"
-help = "Entferne die `über`-Klausel; eine bN-Konvertierung gleicher Breite behält das Bitmuster bei und benötigt keinen Hinweis"
-
-[diagnostics.SEM016.issues.bits_via_clause_required]
-message = "Eine Bitlisten-Konvertierung mit geänderter Bitbreite erfordert `über le` oder `über be`"
-help = "Gib die Byte-Reihenfolge bei der Konvertierung an, etwa `{lista}<b8> ↦ {lista}<u16> {via} le`; bei gleicher Breite entfällt die Klausel"
-
-[diagnostics.SEM016.issues.list_b8_to_tensor_record_big_endian]
-message = "Ein Datensatz-Tensor liest seine Bytes im Little-Endian-Layout des Datensatzes; schreibe `über le`, nicht `über be`"
-help = "Schreibe `{lista}<b8> ↦ tensor<Datensatz, [n]> über le`; ein Datensatzelement hat genau eine durch sein Layout festgelegte Byte-Reihenfolge"
-
-[diagnostics.SEM016.issues.code_hint_pair_mismatch]
-message = "Der `codepunkt`-Hinweis wandelt nur `zeichen ↦ u32 über codepunkt` (Codepunkt lesen) und `ganzzahl ↦ zeichen über codepunkt` (Zeichen bilden) um"
-help = "Verwende `zeichen ↦ u32 über codepunkt` oder `ganzzahl ↦ zeichen über codepunkt`; ohne `codepunkt` wird eine Zahl in ihre Ziffern umgewandelt"
-
-[diagnostics.SEM016.issues.conversio_via_policy_param_mismatch]
-message = "Die `über`-Parameterbindung `{hint}` ist für diese Konvertierung nicht gültig"
-help = "Binde den `über`-Parameter an einen mit dieser Konvertierung kompatiblen Hinweis"
-
-[diagnostics.SEM016.issues.conversio_via_unknown_hint]
-message = "`{hint}` ist kein gültiger Konvertierungshinweis"
-help = "Verwende hex, bin, okt, be, le oder codepunkt nach `über`; abrunden, aufrunden, geraderunden und abschneiden gelten nur für Gleitkomma- oder Dezimalzahlen zu Ganzzahlen"
-
-[diagnostics.SEM016.issues.float_to_integer_requires_rounding]
-message = "Eine Gleitkomma- oder Dezimalzahl lässt sich nicht ohne Rundungsregel in eine Ganzzahl umwandeln"
-help = "Benenne eine Rundungsregel, zum Beispiel `x ↦ {numerus} über abrunden` oder `x ↦ {numerus} über geraderunden` (auch `aufrunden` und `abschneiden`)"
-
-[diagnostics.SEM016.issues.conversio_via_bits_retired]
-message = "`über Bits` wurde eingestellt: ein Bitmuster wird in einem bN-Typ gehalten, nicht über einen Hinweis gewählt"
-help = "Schreibe `x ↦ b32`, um eine Gleitkommazahl als Bitmuster zu lesen (b16, b32 oder b64 je nach Breite), und `b32 ↦ f32`, um eine zu erzeugen; ein Bitmuster in einer Zahl geht zuerst über seine Markierung, wie in `u16 ↦ b16 ↦ f16`"
-
-[diagnostics.SEM016.issues.conversio_failure_channel_value_required]
-message = "Das Weiterleiten eines Fehlers bei der {sermo}-Materialisierung erfordert einen alternativen Fehlerkanal vom Typ `wert`"
-help = "Deklariere den Kanal als `{valor}` oder `{ignotum}` oder registriere eine `@ {conversio}`-Funktion von `{valor}` zum Fehlertyp des Kanals"
-
-[diagnostics.SEM016.issues.record_conversion_requires_reconstruction]
-message = "Eine Datensatz-Umwandlung erfordert eine Neukonstruktion; schreibe `Typ {{ feld = wert, ... }` statt mit `↦` umzuwandeln"
-help = "Konstruiere neu mit `Typ {{ feld = wert, ... }` statt mit `↦` umzuwandeln"
-
-[diagnostics.SEM016.issues.matrix_conversion_requires_shaped_arrow]
-message = "Eine elementweise Matrix-Umwandlung gleicher Form erfordert einen Formpfeil"
-help = "Verwende `↠` oder `↞` für eine elementweise Matrix-Umwandlung"
-
-[diagnostics.SEM016.issues.matrix_conversion_shape_mismatch]
-message = "Die Matrixformen weichen bei der Umwandlung voneinander ab"
-help = "Forme die Matrix vor der Umwandlung explizit um"
-
-[diagnostics.SEM016.issues.shaped_conversion_execution_unsupported]
-message = "Die Ausführung geformter Umwandlungen wird noch nicht unterstützt"
-help = "Entferne die geformte Umwandlung; `↠` und `↞` sind noch nicht ausführbar"
-
-[diagnostics.SEM016.issues.conversio_assign_route_unsupported]
-message = "`↤` wandelt noch nicht über einen {ordo}-Eintrag um"
-help = "Schreibe `ziel ← quelle ↦ T` statt `↤` für diese Umwandlung"
-
-[diagnostics.SEM016.issues.inferred_constructor_no_expected_type]
-message = "`_ {{ … }` konstruiert den erwarteten Typ, aber hier ist keiner vorhanden"
-help = "Benenne den Typ explizit: schreibe `Typ {{ … }` oder gib der Bindung, dem Parameter oder der Rückgabe einen expliziten Typ"
-
-[diagnostics.SEM016.issues.inferred_constructor_ambiguous_union]
-message = "`_ {{ ... }` konstruiert den erwarteten Typ, aber dieser ist eine Vereinigung mehrerer Typen"
-help = "Schreibe explizit `Typ {{ ... }` für das gemeinte Mitglied"
-
-[diagnostics.SEM016.issues.inferred_constructor_entries_need_map]
-message = "`_ {{ \"schlüssel\": wert, ... }` enthält Einträge, aber der erwartete Typ ist keine Zuordnung"
-help = "Einträge `\"schlüssel\": wert` erstellen eine Zuordnung; für eine {genus} schreibe Felder `name = wert`"
-
-[diagnostics.SEM016.issues.inferred_constructor_fields_for_map]
-message = "`_ {{ name = wert, ... }` enthält Felder, aber der erwartete Typ ist eine Zuordnung"
-help = "Eine Zuordnung erwartet Einträge `\"schlüssel\": wert`; Felder `name = wert` erstellen eine {genus}"
-
-[diagnostics.SEM017]
-message = "Nicht verfügbare Deklaration"
-help = "Verwende eine verfügbare Deklaration oder implementiere die markierte Schnittstelle"
-
-[diagnostics.SEM017.issues.import_target_bound]
-message = "Dieses Programm importiert {target} \"{specifier}\" und kann nur für {target} gebaut werden; das gewählte Bauziel ist {build}"
-help = "Baue dieses Programm für `{target}` oder entferne den zielgebundenen Import"
-
-[diagnostics.SEM018]
-message = "Ungültige Anmerkung"
-help = "Korrigiere den Anmerkungsvertrag vor dem semantischen Lowering"
-
-[diagnostics.SEM018.issues.radix_contract_sinking_shape]
-message = "Der Senken-Vertrag muss genau `sink(T) → {vacuum} ⇥ E` und `flush() → {vacuum} ⇥ E` über einen Typparameter deklarieren"
-help = "Deklariere `{implendum} Sink<T>` mit `{functio} sink(T res) → {vacuum} ⇥ E` und `{functio} flush() → {vacuum} ⇥ E`"
-
-[diagnostics.PKG001]
-message = "Paketbau fehlgeschlagen"
-
-[diagnostics.PKG001.issues.contract_target_mismatch]
-message = "Der Vertrag erfordert das Ziel `{required}`, aber das gewählte Ziel ist `{target}`"
-help = "Wähle das vom Vertrag geforderte Ausführungsziel; Quelltextformatierung und HIR-Serialisierung bewahren die Anmerkung"
-
-[diagnostics.PKG001.issues.package_target_unsupported]
-message = "Die Paketkompilierung wird für das Ziel `{target}` nicht unterstützt."
-help = "Dieses Ziel bietet keinen Paketzusammenbau für den Paket-Quellgraphen. Verwende ein unterstütztes Paketziel oder kompiliere eine einzelne Quelleinheit."
-
-[diagnostics.PKG001.issues.E_INVALID_ARGS]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_NONE_ADMITTED]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.kernel_target_requirements_not_met]
-message = "Der Kern `{kernel}` ist für {target} nicht zugelassen: {detail}"
-help = "Die genannte Bitbreite hat auf diesem Ziel keine native Spur; der Kern selbst ist gültiges Faber. Führe ihn mit `--device cpu` auf der CPU aus oder wähle das CPU-Gerät im Manifest."
-
-[diagnostics.PKG001.issues.E_DEVICE_UNAVAILABLE]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_BUDGET_EXCEEDED]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_OUT_OF_MEMORY]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_UNSUPPORTED_not_yet]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_INTERNAL]
-message = "Interner Gerätecompiler-Fehler {code}: {detail}"
-help = "Melde diesen internen Compilerfehler zusammen mit den Geräte- und Programmdetails."
-
-[diagnostics.PKG001.issues.E_DEVICE_INVALID_HANDLE]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_DEVICE_KERNEL_FAULT]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_INTERNAL]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_FORBIDDEN]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.E_TIMEOUT]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.cluster_configuration_invalid]
-message = "Die Cluster-Konfiguration ist ungültig: {detail}"
-help = "Prüfe Worker-Identitäten, Geräteklassen, Partitionsanzahlen und Ressourcenbudgets."
-
-[diagnostics.PKG001.issues.device_run_failed]
-message = "Geräteoperation {code} fehlgeschlagen: {detail}"
-help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
-
-[diagnostics.PKG001.issues.device_dependency_cycle]
-message = "Diese Kerne hängen voneinander ab: `{writer}` schreibt und `{reader}` liest{?buffer| denselben Puffer `|`}."
-help = "{?writer_at|Der Schreibvorgang ist bei |. }{?reader_at|Der Lesevorgang ist bei |. }Gib dem Wert zwischen den beiden Aufrufen einen eigenen Tensor oder ordne die Aufrufe so um, dass das Lesen vor dem nachfolgenden Schreiben stattfindet."
-
-[diagnostics.PKG001.issues.device_buffer_uninitialized]
-message = "Ein Kern liest `{buffer}`, bevor ein Wert darin gespeichert wurde"
-help = "Übergib einen Wert oder fülle den Tensor zuvor durch einen früheren Kernaufruf, bevor daraus gelesen wird"
-
-[diagnostics.PKG001.issues.device_kernel_abi_unsupported]
-message = "Der Kern `{kernel}` verwendet eine Form, die das Gerät {device} nicht starten kann"
-help = "Prüfe Parameter und Rumpf des Kerns gegen die vom gewählten Gerät unterstützten Formen oder wähle ein anderes Gerät"
-
-[diagnostics.PKG001.issues.device_kernel_decomposition_unsupported]
-message = "Der Kern `{kernel}` mischt Operationen, die das Gerät {device} nicht getrennt starten kann"
-help = "Teile den Kern auf, sodass jeder Aufruf eine Operation abdeckt, oder führe das Paket auf einem Gerät aus, das diese Kombination unterstützt"
-
-[diagnostics.PKG001.issues.device_target_limit]
-message = "Das Gerät {device} lehnt dieses Programm ab: {reason}"
-help = "Die Begründung nennt die Gerätegrenze; ändere das Programm oder wähle ein anderes Gerät"
-
-[diagnostics.PKG001.issues.device_runtime_failure]
-message = "Das Gerät {device} ist beim Ausführen dieses Programms fehlgeschlagen: {reason}"
-help = "Die Begründung nennt die Rückmeldung des Geräts; prüfe Gerät und Kerneingaben und starte erneut"
-
-[diagnostics.PKG001.issues.c_compiler_unavailable]
-message = "Für den Bau eines C-Pakets wird ein C-Compiler (`cc`, `gcc` oder `clang`) im PATH benötigt, es wurde jedoch keiner gefunden"
-help = "Installiere GCC oder Clang oder stelle sicher, dass `cc`, `gcc` oder `clang` im PATH liegt, und baue dann erneut"
-
-[diagnostics.PKG001.issues.c_runtime_unavailable]
-message = "Die eingebettete C-Laufzeit konnte nicht materialisiert werden: {detail}"
-help = "Diese faber-Binärdatei bettet den C-Laufzeit-Header ein; melde den Fehler als Paketierungsdefekt"
-
-[diagnostics.PKG001.issues.c_compile_failed]
-message = "{step} mit '{compiler}' fehlgeschlagen: {detail}"
-help = "Der C-Compiler hat die erzeugte Einheit abgelehnt; das Detail enthält die eigene Ausgabe des Compilers"
-
-[diagnostics.PKG001.issues.c_link_failed]
-message = "{step} mit '{compiler}' fehlgeschlagen: {detail}"
-help = "Der C-Compiler konnte die Binärdatei nicht linken; das Detail enthält die eigene Ausgabe des Linkers"
-
-[diagnostics.PKG001.issues.invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness]
-message = "Ungültige MIR: generische Laufzeitform besitzt keinen stabilen formalen Trägerzeugen"
-help = "Übergib die Laufzeitgrößen als explizite Größenargumente beim Aufruf, etwa `conv<größe A, größe B>(raw)`, oder gib der Funktion einen Parameter, der die Ausdehnung trägt; die Ausdehnung allein im Ergebnistyp ist kein Träger"
-
-[diagnostics.PKG001.issues.evm_unsupported]
-message = "Der EVM-Prototyp lehnt {shape} ab ({reason})"
-help = "Verwende nur die begrenzte skalare evm_entry-Teilmenge; dieses experimentelle Ziel bietet keine Paket- oder Ausführungsoberfläche."
-
-[diagnostics.PKG001.issues.invalid_mir_applied_class_field_materialization_limit_exceeded]
-message = "Ungültige MIR: Materialisierungslimit für angewandte Klassenfelder überschritten (64)"
-help = "Der Feldgraph der angewandten Klasse schließt sich nicht: ein generisches Klassenfeld wendet die eigene Klasse auf einen aus ihren eigenen Parametern gebauten Verbundtyp an, sodass jeder Substitutionsschritt eine größere Anwendung erzeugt; formuliere den Feldtyp so um, dass die erreichbaren Anwendungen endlich bleiben"
-
-[diagnostics.SEM019]
-message = "Widersprüchliche Sichtbarkeitsanmerkungen"
-help = "Verwende nur eine einzelne Sichtbarkeitsstufe pro Deklaration"
-
-[diagnostics.SEM020]
-message = "Zuweisung an unveränderliche Bindung"
-help = "Verwende eine `änderbar`-Bindung für Neuzuweisungen oder entferne die zusätzliche Zuweisung"
-
-[diagnostics.SEM021]
-message = "Ungültiges Zuweisungsziel"
-help = "Weise einem gültigen L-Wert zu"
-
-[diagnostics.SEM030]
-message = "Abbruch außerhalb eines abbrechbaren Kontexts"
-help = "Verwende '{rumpe}' innerhalb von {dum}, {itera}, {fac}, {meus} oder {tuus}"
-
-[diagnostics.SEM031]
-message = "Fortsetzen außerhalb einer Schleife"
-help = "Verwende '{perge}' innerhalb einer Schleife"
-
-[diagnostics.SEM032]
-message = "Rückgabe außerhalb einer Funktion"
-help = "Verwende '{redde}' innerhalb einer Funktion"
-
-[diagnostics.SEM033]
-message = "Fehlende Rückgabe"
-help = "Füge eine Rückgabeanweisung hinzu oder wähle '{vacuum}' als Rückgabetyp"
-
-[diagnostics.SEM040]
-message = "Nicht erschöpfender Musterabgleich"
-help = "Füge fehlende Fälle oder einen '{ceterum}'-Zweig hinzu"
-
-[diagnostics.SEM041]
-message = "Unerreichbares Muster"
-help = "Entferne das unerreichbare Muster oder ändere die Reihenfolge"
-
-[diagnostics.SEM042]
-message = "Doppeltes Muster"
-help = "Entferne das doppelte Muster"
-
-[diagnostics.SEM043]
-message = "{omnia} erfordert eine Aufzählung als Prüfausdruck"
-help = "Verwende `{omnia}` nur mit einer einzelnen Aufzählung als Prüfausdruck"
-
-[diagnostics.SEM044]
-message = "{omnia} verbietet Auffangzweige"
-help = "Liste jede Variante explizit auf, statt `{casu} _` oder `{ceterum}` zu verwenden"
-
-[diagnostics.SEM050]
-message = "Verwendung nach Verschiebung"
-help = "Verwende einen Wert nicht mehr, nachdem er verschoben wurde"
-
-[diagnostics.SEM051]
-message = "Ausleihe eines verschobenen Werts"
-help = "Leihe nur von Werten aus, die nicht verschoben wurden"
-
-[diagnostics.SEM052]
-message = "Konflikt bei veränderlicher Ausleihe"
-help = "Vermeide überlappende veränderliche Ausleihen"
-
-[diagnostics.SEM053]
-message = "Herausverschieben nicht möglich"
-help = "Verwende einen Verweis oder eine Kopie statt zu verschieben"
-
-[diagnostics.SEM054]
-message = "Lebensdauer-Konflikt"
-help = "Stelle sicher, dass ausgeliehene Werte lange genug leben"
-
-[diagnostics.SEM055]
-message = "Verdeckte Variable"
-help = "Benenne eine der Variablen um"
-
-[diagnostics.SEM056]
-message = "Zuweisung an unveränderliche Ausleihe"
-help = "Deklariere den Parameter als '{in}', falls eine Veränderung beabsichtigt ist"
-
-[diagnostics.SEM057]
-message = "Parametermodus stimmt nicht überein"
-help = "Gleiche die Parametermodi zwischen Aufrufer und aufgerufener Funktion ab"
-
-[diagnostics.SEM058]
-message = "Verwendung vor Initialisierung"
-help = "Weise der Bindung vor dem Lesen einen Wert zu oder deklariere den Platz als `{sponte}`"
-
-[diagnostics.SEM059]
-message = "AIR-Reinheitsverletzung"
-help = "Halte `@ radix spur \"air\"`-Funktionen innerhalb der zulässigen reinen Teilmenge"
-
-[diagnostics.SEM059.issues.cede]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `liefere` liegt außerhalb der v1-AIR-Teilmenge"
-help = "Halte asynchrone und Stream-Operationen außerhalb von AIR und übergib ihren fertigen Wert in die AIR-Funktion"
-
-[diagnostics.SEM059.issues.reducta_first_unbounded_source]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: die Quelle einer Ersttreffer-Reduktion hat keine statisch bekannte Ausdehnung, wie es die v1-AIR-Teilmenge erfordert"
-help = "Verwende eine Quelle mit statischer Form (einen vollständig geformten Tensor oder eine Matrix) als Quelle für `reduziere über erstes`"
-
-[diagnostics.SEM059.issues.method_call]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: der Methodenaufruf `{method}` liegt außerhalb der v1-AIR-Teilmenge"
-help = "Ersetze die nicht unterstützte Methode durch ein in AIR erlaubtes Tensor-Arithmetik-Intrinsic oder führe den Aufruf außerhalb von AIR aus"
-
-[diagnostics.SEM059.issues.recovery_type_mismatch]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: der Ausgangstyp eines Fehlerbehandlungszweigs weicht vom normalen Ausgangstyp des behandelten Bereichs ab, was die v1-AIR-Teilmenge verlangt"
-help = "Sorge dafür, dass jeder normale Ausgang im Fehlerbehandlungszweig denselben Typ wie der behandelte Bereich liefert"
-
-[diagnostics.SEM059.issues.rethrow_in_recovery]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `wirf` in einem Fehlerbehandlungszweig (Weiterwerfen) liegt außerhalb der v1-AIR-Teilmenge"
-help = "Behandle den Fehler im Fehlerbehandlungszweig; verwende dort kein `{iace}`"
-
-[diagnostics.SEM059.issues.sort_expression_unsupported]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: Sortierausdrücke liegen außerhalb der v1-AIR-Teilmenge"
-help = "Sortiere die Daten außerhalb der AIR-Spur und übergib den geordneten Wert hinein"
-
-[diagnostics.SEM059.issues.tacet]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `{tacet}` liegt außerhalb der v1-AIR-Teilmenge"
-help = "Entferne `{tacet}`; lass den Block leer, wenn er keine Arbeit ausführt"
-
-[diagnostics.SEM059.issues.tensor_method_receiver]
-message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: die Tensormethode `{method}` auf einem Nicht-Tensor-Empfänger liegt außerhalb der v1-AIR-Teilmenge"
-help = "Rufe dieses Intrinsic auf einem Tensor-Empfänger auf; verwende bei einem Skalarwert eine Skalaroperation"
-
-[diagnostics.SEM060]
-message = "Ungültiger Konstanten-Initialisierer"
-help = "Verschiebe die Berechnung in eine Funktion oder verwende einen `{praefixum}`-Block"
-
-[diagnostics.SEM060.issues.constant_initializer_not_constant]
-message = "Der Initialisierer der Konstante `{name}` ist keine Kompilierzeitkonstante"
-help = "`=` erfordert Literale, unterstützte Arithmetik- oder Textausdrücke, Sammlungsliterale oder andere Konstanten; verwende `{praefixum}` für Bauzeitberechnungen oder `{sit} T name ← wert` für einen Laufzeitwert"
-
-[diagnostics.SEM060.issues.constant_arithmetic_overflow]
-message = "Der Initialisierer der Konstante `{name}` passt nicht in ihren Typ"
-help = "Eine `=`-Konstante muss unabhängig von der Überlaufrichtlinie in ihren Typ passen; verwende einen breiteren Typ oder einen kleineren Wert"
-
-[diagnostics.SEM060.issues.constant_division_by_zero]
-message = "Der Initialisierer der Konstante `{name}` teilt durch Null"
-help = "Korrigiere den Divisor"
-
-[diagnostics.SEM060.issues.constant_deferred]
-message = "Konstanten-Initialisierer ist zurückgestellt"
-help = "Dieser `{praefixum}`-Initialisierer wird später im Bauvorgang ausgewertet; abhängige Konstanten werden danach gefaltet"
-
-[diagnostics.SEM060.issues.constant_dependency]
-message = "Der Konstanten-Initialisierer hängt von einer Nicht-Konstante ab"
-help = "Beziehe dich nur auf andere Konstanten"
-
-[diagnostics.SEM061]
-message = "Ungültige Einbettung zur Bauzeit"
-help = "Bette eine existierende paketrelative Datei als `{textus}` (UTF-8) oder `{lista}<b8>` ein"
-
-[diagnostics.SEM061.issues.insere_file_missing]
-message = "Die eingebettete Datei `{path}` existiert nicht"
-help = "Prüfe die Schreibweise und stelle sicher, dass die Datei relativ zum Paketstamm existiert, oder relativ zum Verzeichnis dieser Quelldatei, wenn kein Paket vorliegt"
-
-[diagnostics.SEM061.issues.insere_file_unreadable]
-message = "Die eingebettete Datei `{path}` kann nicht gelesen werden"
-help = "Bette eine reguläre, lesbare Datei ein"
-
-[diagnostics.SEM061.issues.insere_path_absolute]
-message = "Der eingebettete Pfad `{path}` ist absolut"
-help = "Gib den Pfad relativ zum Paketstamm an"
-
-[diagnostics.SEM061.issues.insere_path_escapes_package]
-message = "Der eingebettete Pfad `{path}` verlässt das Paket"
-help = "Bette nur Dateien innerhalb des Pakets ein; `..` darf nicht über den Paketstamm hinausgehen"
-
-[diagnostics.SEM061.issues.insere_no_source_root]
-message = "Der eingebettete Pfad `{path}` hat kein Paket, gegen das er aufgelöst werden kann"
-help = "`{insere}` benötigt eine Quelldatei auf dem Datenträger und kann nicht über stdin verwendet werden"
-
-[diagnostics.SEM061.issues.insere_invalid_utf8]
-message = "Die eingebettete Datei `{path}` ist kein gültiges UTF-8"
-help = "Deklariere die Konstante als `{lista}<b8>`, um Rohbytes einzubetten"
-
-[diagnostics.SEM061.issues.insere_type_invalid]
-message = "Ein `{insere}`-Initialisierer muss `{textus}` oder `{lista}<b8>` deklarieren"
-help = "Deklariere `{textus}` für UTF-8-Text oder `{lista}<b8>` für Rohbytes"
-
-[diagnostics.SEM061.issues.insere_type_required]
-message = "Ein `{insere}`-Initialisierer hat keinen `{textus}`- oder `{lista}<b8>`-Zielplatz für seinen Typ"
-help = "Binde ihn an eine typisierte Konstante: `{fixum} {textus} NAME = {insere} \"pfad\"` für UTF-8-Text oder `{fixum} {lista}<b8> NAME = {insere} \"pfad\"` für Rohbytes"
-
-[diagnostics.SEM061.issues.insere_outside_constant]
-message = "`{insere}` ist nur im Initialisierer einer `=`-Konstante oder eines Feld-Standardwerts zulässig"
-help = "Lies die Datei in eine Konstante ein (`{fixum} {textus} NAME = {insere} \"pfad\"`) und verwende diese Konstante hier"
-
-[diagnostics.SEM062]
-message = "Bindung auf oberster Ebene"
-help = "Ein Wert auf Modulebene ist eine Kompilierzeitkonstante: `{fixum} T X = ...`; ein Laufzeitwert gehört in eine Funktion"
-
-[diagnostics.SEM062.issues.top_level_binding]
-message = "`{name}` auf oberster Ebene: veränderlicher Zustand auf Modulebene existiert nicht"
-help = "Ein Wert auf Modulebene ist eine Kompilierzeitkonstante: `{fixum} T X = ...`; ein Laufzeitwert gehört in eine Funktion"
-
-[diagnostics.SEM063]
-message = "Das Mitglied ist hier nicht zugänglich"
-help = "Greife über eine öffentliche Methode oder Konstruktorfunktion auf das Mitglied zu oder ändere seine Sichtbarkeit"
-
-[diagnostics.SEM063.issues.member_private_read]
-message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul gelesen werden"
-help = "Lies es über eine öffentliche Methode von `{owner}` oder eine Hilfsfunktion in seinem Definitionsmodul"
-
-[diagnostics.SEM063.issues.member_private_write]
-message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul beschrieben werden"
-help = "Aktualisiere es über eine öffentliche Methode von `{owner}` oder eine Hilfsfunktion in seinem Definitionsmodul"
-
-[diagnostics.SEM063.issues.member_private_call]
-message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul aufgerufen werden"
-help = "Rufe stattdessen eine öffentliche Methode von `{owner}` auf"
-
-[diagnostics.SEM063.issues.member_private_construct]
-message = "`{owner}` kann hier nicht konstruiert werden, weil das Feld `{member}` im Definitionsmodul privat ist"
-help = "Konstruiere oder aktualisiere `{owner}` über eine Konstruktorfunktion oder Methode in seinem Definitionsmodul"
-
-[diagnostics.SEM063.issues.member_interna_read]
-message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket gelesen werden"
-help = "Verwende ein öffentliches Mitglied von `{owner}`"
-
-[diagnostics.SEM063.issues.member_interna_write]
-message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket beschrieben werden"
-help = "Verwende ein öffentliches Mitglied oder eine öffentliche Methode von `{owner}`"
-
-[diagnostics.SEM063.issues.member_interna_call]
-message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket aufgerufen werden"
-help = "Rufe stattdessen eine öffentliche Methode von `{owner}` auf"
-
-[diagnostics.SEM063.issues.member_interna_construct]
-message = "`{owner}` kann nicht aus einem anderen Paket konstruiert werden, weil das Feld `{member}` paketintern ist"
-help = "Konstruiere oder aktualisiere `{owner}` über eine öffentliche Konstruktorfunktion oder Methode"
-
-[diagnostics.SEM063.issues.union_member_visibility_differs]
-message = "`{member}` wird über eine Vereinigung beschrieben, deren Mitglieder unterschiedliche Sichtbarkeiten deklarieren: {detail}"
-help = "Deklariere `{member}` auf jedem Mitglied der Vereinigung mit derselben Sichtbarkeit"
-
-[diagnostics.SEM064]
-message = "Ungültiger `{praefixum}`-Initialisierer"
-help = "Beschränke einen `{praefixum}`-Rumpf auf reine Berechnungen, die einen Literalwert liefern"
-
-[diagnostics.SEM064.issues.praefixum_outside_constant]
-message = "`{praefixum}` ist nur als Initialisierer einer `=`-Konstante zulässig: einer Modulkonstante, einer Blockkonstante oder eines {genus}-Feld-Standardwerts"
-help = "Verschiebe die Berechnung in einen Konstanten-Initialisierer: `{fixum} T NAME = {praefixum}` gefolgt von einem Block"
-
-[diagnostics.SEM064.issues.praefixum_captures_local]
-message = "Der `{praefixum}`-Initialisierer von `{name}` liest `{captured}`, einen Parameter oder eine lokale Bindung des umschließenden Rumpfs"
-help = "Ein Bauzeit-Rumpf kann keine umschließenden lokalen Bindungen lesen. Verschiebe lokal abhängige Arbeit aus `{praefixum}` heraus oder lagere nur unabhängige Werte in eine Modulkonstante aus"
-
-[diagnostics.SEM064.issues.praefixum_type_parameter]
-message = "Der `{praefixum}`-Initialisierer von `{name}` hängt vom Typparameter `{param}` ab"
-help = "Ein Bauzeit-Rumpf läuft einmalig, nicht pro Instanziierung: halte `{param}` aus dem Rumpf fern oder verschiebe die Konstante aus der generischen Deklaration"
-
-[diagnostics.SEM064.issues.praefixum_forbidden]
-message = "Der `{praefixum}`-Initialisierer von `{name}` erreicht `{effect}` über {chain}"
-help = "Ein Bauzeit-Rumpf darf rechnen, Schleifen ausführen und reine Faber-Funktionen aufrufen; `{ad}`, Warten, asynchroner Code, externer Code sowie Ein- und Ausgabe sind unzulässig"
-
-[diagnostics.SEM064.issues.praefixum_failed]
-message = "Der `{praefixum}`-Initialisierer von `{name}` ist zur Bauzeit fehlgeschlagen: {message}"
-help = "Behebe die Operation oder Bedingung, die das Scheitern der Bauzeitberechnung verursacht hat"
-
-[diagnostics.SEM064.issues.praefixum_step_limit]
-message = "Der `{praefixum}`-Initialisierer von `{name}` wurde nicht innerhalb von {limit} beendet"
-help = "Verringere den Rechenaufwand und prüfe auf eine Endlosschleife oder unbegrenzte Rekursion"
-
-[diagnostics.SEM064.issues.praefixum_no_result]
-message = "Der `{praefixum}`-Initialisierer von `{name}` endete ohne Ergebniswert"
-help = "Beende jeden Pfad des Rumpfs mit `{redde}` und dem Ergebniswert"
-
-[diagnostics.SEM064.issues.praefixum_result_not_literal]
-message = "Der Wert des `{praefixum}`-Initialisierers `{name}` besitzt keine Literalform"
-help = "Gib Skalare, Text, Sammlungen daraus, Tupel oder eine nicht-generische Klasse zurück; niemals Lambdas oder Handles"
-
-[diagnostics.SEM064.issues.praefixum_unsupported]
-message = "Der `{praefixum}`-Initialisierer von `{name}` kann zur Bauzeit nicht ausgeführt werden: {detail}"
-help = "Formuliere den Rumpf mit Konstrukten um, die der Bauzeit-Ausführer unterstützt, wie reinen Ausdrücken, Schleifen und reinen Faber-Aufrufen"
-
-[diagnostics.SEM064.issues.praefixum_import_unavailable]
-message = "Der `{praefixum}`-Initialisierer von `{name}` erreicht `{callee}`, einen Import, den die Bauzeitauswertung in dieser Analyse nicht ausführt"
-help = "Die Auswertung folgt Aufrufen in andere Module eines Pakets: verschiebe die Berechnung in dieses Modul oder analysiere das Paket"
-
-[diagnostics.SEM065]
-message = "`{name}` würde `{binding}`, einen schreibgeschützten Wert, als beschreibbaren Namen teilen (`{fixum}` wirkt tief)"
-help = "Schreibe `{varia} {name} ← {copy} {binding}` für einen unabhängigen Wert oder `{varia} {name} ← {own} {binding}`, um den Besitz zu übernehmen"
-
-[diagnostics.SEM066]
-message = "`kopie` abgelehnt: {head} kann nicht dupliziert werden{?path| — der Mitgliedspfad ist `|`}"
-help = "{head} ist eine Ressource mit Identität: teile den Wert ohne `{copy}` oder übernimm die Ressource mit `{own}`, wo der Empfänger sie besitzen darf"
-
-[diagnostics.SEM067]
-message = "Ein begrenzter Pufferwert vom benannten Ort `{name}` kann nicht erfasst werden"
-help = "Begrenzte Puffer können nicht von einem benannten Ort erfasst werden; übergib den Puffer stattdessen als Lambda-Parameter"
-
-[diagnostics.SEM067.issues.bounded_buffer_named_place]
-message = "Der begrenzte Pufferwert vom benannten Ort `{name}` kann nicht ohne explizite Übernahme verwendet werden"
-help = "Begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder `{de}`"
-
-[diagnostics.SEM067.issues.explicit_value_needs_marker]
-message = "Der begrenzte Pufferwert vom benannten Ort `{name}` kann nicht ohne explizite Übernahme verwendet werden"
-help = "Begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder `{de}`"
-
-[diagnostics.SEM067.issues.bounded_buffer_capture]
-message = "Ein begrenzter Pufferwert vom benannten Ort `{name}` kann nicht erfasst werden"
-help = "Begrenzte Puffer können nicht von einem benannten Ort erfasst werden; übergib den Puffer stattdessen als Lambda-Parameter"
-
-[diagnostics.WARN001]
-message = "Ungenutzte Variable"
-help = "Entferne die Variable oder stelle ihr '_' voran"
-
-[diagnostics.WARN002]
-message = "Ungenutzter Import"
-help = "Entferne den ungenutzten Import"
-
-[diagnostics.WARN003]
-message = "Ungenutzte Funktion"
-help = "Entferne die Funktion oder markiere sie als verwendet"
-
-[diagnostics.WARN004]
-message = "Unerreichbarer Code"
-help = "Entferne den unerreichbaren Code"
-
-[diagnostics.WARN005]
-message = "Unnötige Typumwandlung"
-help = "Entferne die überflüssige Typumwandlung"
-
-[diagnostics.WARN007]
-message = "Wirkungslos auf diesem Ziel"
-help = "Entferne das Konstrukt oder schränke es auf das passende Ziel ein"
-
-[diagnostics.WARN008]
-message = "Ungenutzter veränderlicher Verweisparameter"
-help = "Ändere '{in}' zu '{de}', falls keine Veränderung nötig ist"
-
-[diagnostics.WARN009]
-message = "Ungenutzter Verschiebungsparameter"
-help = "Ändere '{ex}' zu '{de}', falls keine Besitzübertragung nötig ist"
-
-[diagnostics.WARN010]
-message = "Explizite {ignotum}-Annotation"
-help = "Bevorzuge eine konkrete Typannotation, damit die Typprüfung präzise bleibt"
-
-[diagnostics.WARN011]
-message = "Platzhalter schluckt `null`"
-help = "Füge einen expliziten `{casu} {nihil}`-Zweig hinzu, damit der Nullfall bewusst behandelt wird"
-
-[diagnostics.WARN013]
-message = "Unnötiges `änderbar`"
-help = "Verwende `sei`, wenn die Bindung nie neu zugewiesen wird"
-
-[diagnostics.WARN014]
-message = "Die Dateischnittstelle hat einen nicht unterstützten Export übersprungen"
-help = "Verwende einen unterstützten Export des Moduls oder warte auf erweiterte Unterstützung dieser Signatur"
-
-[diagnostics.WARN016]
-message = "Monomorpher Platzhalter wurde zu einer mehrgliedrigen Vereinigung aufgelöst"
-help = "Verwende einen expliziten Vereinigungstyp oder einen `∪`-Platzhalter, falls eine Summe gemeint war"
-
-[diagnostics.WARN017]
-message = "Vereinigungs-Platzhalter wurde monomorph aufgelöst"
-help = "Verwende `_`, falls nur ein einzelner Typ gemeint ist"
-
-[diagnostics.WARN018]
-message = "Lange Zeichenkettenverkettung; eine Zeichenkettenvorlage ist vorzuziehen"
-help = "Verwende für lange Verkettungen eine Zeichenkettenvorlage (\"...§...\"(argumente))"
-
-[diagnostics.WARN018.issues.prefer_string_template]
-message = "Lange Zeichenkettenverkettung; eine Zeichenkettenvorlage ist vorzuziehen"
-help = "Verwende für lange Verkettungen eine Zeichenkettenvorlage (\"...§...\"(argumente))"
-
-[diagnostics.WARN019]
-message = "Lokale `änderbar`-Bindungen sind unüblich; ein `änderbar`-Parameter ist vorzuziehen"
-help = "Deklariere die exklusive Ausleihe als `änderbar`-Parameter statt als lokale Bindung"
-
-[diagnostics.WARN019.issues.mut_local]
-message = "Lokale `änderbar`-Bindungen sind unüblich; ein `änderbar`-Parameter ist vorzuziehen"
-help = "Deklariere die exklusive Ausleihe als `änderbar`-Parameter statt als lokale Bindung"
-
-[diagnostics.WARN021]
-message = "Die Bindung verdeckt die Markierung für leere Sammlungen"
-help = "Wähle einen anderen Bindungsnamen, wenn die Markierung für leere Sammlungen benötigt wird"
-
-[diagnostics.WARN021.issues.empty_marker_shadowing]
-message = "Die Bindung verdeckt die Markierung für leere Sammlungen"
-help = "Wähle einen anderen Bindungsnamen, wenn die Markierung für leere Sammlungen benötigt wird"
-
-[diagnostics.WARN021.issues.value_literal_shadowing]
-message = "Die Bindung verdeckt das Wertliteral `{keyword}`"
-help = "Wähle einen anderen Bindungsnamen, wenn das Literal `{keyword}` benötigt wird"
-
-[diagnostics.WARN021.issues.builtin_word_shadowed]
-message = "`{word}` verdeckt das eingebaute Wort"
-help = "{?console|Importiere den Konsolen-Namensraum und rufe die eingebaute Funktion als `console.|()` auf}{?method|Rufe es als `x.|()` auf}"
-
-[diagnostics.WARN022]
-message = "Unbegrenzte {textus}-Skalarindizierung durchläuft UTF-8 und bricht bei Nicht-ASCII-Skalaren ab"
-help = "Wandle für O(1)-Indizierung in {textus}<{magnitudo} N> um oder iteriere über Skalare"
-
-[diagnostics.WARN022.issues.unbounded_textus_index]
-message = "Unbegrenzte {textus}-Skalarindizierung durchläuft UTF-8 und bricht bei Nicht-ASCII-Skalaren ab"
-help = "Wandle für O(1)-Indizierung in `text<{magnitudo} N>` um oder verwende `{itera} {ex}`, um Unicode-Skalare zu durchlaufen"
-
-[diagnostics.WARN023]
-message = "Der Typtest nennt ein Mitglied, das diese Vereinigung nicht enthalten kann"
-help = "Grenze mit einem von der Vereinigung deklarierten Mitglied ein oder korrigiere den geprüften Typ"
-
-[diagnostics.WARN023.issues.type_test_member_absent]
-message = "Der Typtest `{type}` ist wirkungslos: kein Mitglied von `{union}`"
-help = "Grenze mit einem von der Vereinigung deklarierten Mitglied ein oder korrigiere den geprüften Typ"
-
-[diagnostics.WARN025]
-message = "Die Vereinigung hat keine gemeinsamen Mitglieder; bis zur Eingrenzung nur speicherbar"
-help = "Grenze vor jedem Mitgliederzugriff mit `{est}`/`{discerne}` ein; die Vereinigung selbst ist nur speicherbar"
-
-[diagnostics.WARN025.issues.union_no_common_members]
-message = "Die Vereinigung `{union}` hat keine gemeinsamen Mitglieder; sie ist bis zur Eingrenzung nur speicherbar"
-help = "Grenze vor jedem Mitgliederzugriff mit `{est}` oder `{discerne}` ein; die Vereinigung selbst ist nur speicherbar"
-
-[diagnostics.WARN026]
-message = "Eine gleichnamige Methode mit abweichenden Signaturen ist nicht gemeinsam nutzbar"
-help = "Gleiche die Signaturen der Bestandteile an oder benenne eine Methode um, um sie gemeinsam nutzbar zu halten"
-
-[diagnostics.WARN026.issues.union_method_signature_shadowed]
-message = "Die Methode `{method}` ist in `{union}` nicht gemeinsam nutzbar: die Signaturen der Bestandteile weichen ab"
-help = "Gleiche die Signaturen der Bestandteile an oder benenne eine Methode um, um sie gemeinsam nutzbar zu halten"
-
-[diagnostics.WARN027]
-message = "Die Funktion überschreitet das Komplexitätsbudget"
-help = "Teile die Funktion auf oder erhöhe das Komplexitätsbudget für diese Prüfung"
-
-[diagnostics.WARN027.issues.complexity_budget_exceeded]
-message = "Die Funktion überschreitet das Komplexitätsbudget"
-help = "Teile die Funktion auf oder erhöhe das Budget"
-
-[diagnostics.WARN028]
-message = "Die Sichtbarkeitsanmerkung am Mitglied ist überflüssig"
-help = "Entferne die Anmerkung; Mitglieder sind standardmäßig öffentlich"
-
-[diagnostics.WARN028.issues.redundant_member_publica]
-message = "`{annotation}` an einem Mitglied ist überflüssig; Mitglieder sind standardmäßig öffentlich"
-help = "Entferne die Anmerkung; Mitglieder sind standardmäßig öffentlich"
-
-[diagnostics.WARN029]
-message = "Abdeckung des Musterabgleichs nicht geprüft"
-help = "Füge einen '{ceterum}'-Zweig hinzu oder teile den Abgleich auf, sodass jede Musterart prüfbar ist"
-
-[diagnostics.WARN029.issues.coverage_unchecked]
-message = "Die Abdeckung dieses Musterabgleichs konnte für seine Musterarten nicht berechnet werden; Vollständigkeit wurde nicht geprüft"
-help = "Füge einen '{ceterum}'-Zweig hinzu oder teile den Abgleich auf, sodass jede Musterart prüfbar ist"
-
-[diagnostics.WARN030]
-message = "Ein führender `_` bei einem Bezeichner entspricht nicht dem Faber-Stil"
-help = "Entferne den führenden `_`; unmarkierte Deklarationen auf oberster Ebene sind bereits privat"
-
-[diagnostics.WARN030.issues.leading_underscore]
-message = "`{name}`: ein führender `_` entspricht nicht dem Faber-Stil"
-help = "Entferne den führenden `_`; unmarkierte Deklarationen auf oberster Ebene sind bereits privat"
-
-[diagnostics.WARN031]
-message = "Ein schließbarer Wert kann in einem Referenzzyklus liegen"
-help = "Rufe `close()` explizit auf oder brich den Referenzzyklus auf"
-
-[diagnostics.WARN031.issues.closable_in_cycle]
-message = "`{type}.{field}` kann einen schließbaren Wert in einem Referenzzyklus halten; ein Zyklus erreicht nie seine letzte Referenz, sodass der Wert nicht automatisch geschlossen wird"
-help = "Rufe `close()` explizit auf oder brich den Referenzzyklus auf"
-
-[diagnostics.WARN032]
-message = "Ein nachgestellter `u32`-Kernparameter wird als Spur-ID gebunden; die positionelle Spurform läuft aus"
-help = "Binde die Iterationskoordinate mit `{apud}` an einer `{filum}`-Schleife: `{itera} {ex} t {apud} [i, j] {filum} spur {fixum} v`"
-
-[diagnostics.WARN032.issues.positional_lane_param]
-message = "`{parameter}` ist nur deshalb die Spur-ID des Kerns `{kernel}`, weil es der nachgestellte `u32`-Parameter ist; die positionelle Spurform läuft zugunsten von `{filum}` aus"
-help = "Binde die Iterationskoordinate mit `{apud}` an einer `{filum}`-Schleife: `{itera} {ex} t {apud} [i, j] {filum} spur {sit} v`"
-
-[diagnostics.WARN033]
-message = "Ein Index innerhalb eines Kerns konnte nicht als bereichssicher bewiesen werden; er bleibt geprüft (ein Vergleich pro Spur, fatal bei Fehlschlag)"
-help = "Begrenze den Index mit einem Bereichstyp (wie `sättigend<ganzzahl, 0 .. N>`) oder einer Grenzwache, oder lies mit `hole`"
-
-[diagnostics.WARN033.issues.unproven_kernel_index]
-message = "Ein Index innerhalb eines Kerns konnte nicht als bereichssicher bewiesen werden; er bleibt geprüft (ein Vergleich pro Spur, fatal bei Fehlschlag)"
-help = "Begrenze den Index mit einem Bereichstyp (wie `sättigend<ganzzahl, 0 .. N>`) oder einer Grenzwache, oder lies mit `hole`"
-
-[diagnostics.WARN039]
-message = "Eine explizite {width}-Bindung benötigt eine Laufzeitprüfung, wenn ein bewiesener {natural}-Wert verengt wird"
-help = "Deklariere die Bindung in der eigenen Breite des Werts oder lass die Annotation weg; verenge nur dort, wo das bewiesene Intervall passt"
-
-[diagnostics.WARN039.issues.narrowing_annotation_guard]
-message = "Eine explizite {width}-Bindung benötigt eine Laufzeitprüfung, wenn ein bewiesener {natural}-Wert verengt wird"
-help = "Deklariere die Bindung in der eigenen Breite des Werts oder lass die Annotation weg; verenge nur dort, wo das bewiesene Intervall passt"
-
-[diagnostics.WARN034]
-message = "Diese Zeichenkette maskiert `\\\"`; schreibe sie mit «...», was ohne Maskierung auskommt"
-help = "Verwende «...» für Text, der Anführungszeichen enthält"
-
-[diagnostics.WARN035]
-message = "Diese Vorlage mischt einfache und nummerierte Platzhalter; die einfachen Platzhalter lesen {reads}"
-help = "Nummeriere jeden Platzhalter (`§0`, `§1`, ...), damit jeder das beabsichtigte Argument liest"
-
-[diagnostics.WARN036]
-message = "Nichts innerhalb dieser {capta}-Grenze kann fehlschlagen: ihr Fehlerkanal ist leer"
-help = "Entferne die Grenze oder rufe darin etwas Fehlschlagbares auf"
-
-[diagnostics.WARN037]
-message = "Dieser Import verwendet eine eingestellte Bindungsform"
-help = "Binde den Import mit `{sit}`"
-
-[diagnostics.WARN037.issues.import_binding_retired]
-message = "Die Import-Bindungsform `{form}` wurde eingestellt"
-help = "Schreibe `{importa} {ex} \"...\" {sit} name`, um ein Modul zu binden (der Name kann entfallen, wenn er dem Standard entspricht), oder `{sit} {{ mitglied [als alias], ... }`, um Mitglieder zu binden"
-
-[diagnostics.WARN038]
-message = "Dieses Lesen von `{tensor}` synchronisiert den Start von `{kernel}` innerhalb des Stapelblocks"
-help = "Verschiebe das Lesen hinter den Block oder entferne es; der Stapelblock verzögert den Start bereits"
-
-[diagnostics.WARN038.issues.batch_host_sync]
-message = "Dieses Lesen von `{tensor}` synchronisiert den Start von `{kernel}` innerhalb des Stapelblocks"
-help = "Verschiebe das Lesen hinter den Block oder entferne es; der Stapelblock verzögert den Start bereits"
-
-[diagnostics.INFO001]
-message = "Der Kern `{kernel}` läuft serialisiert auf dem Gerät {device}"
-
-[diagnostics.GAS001]
-message = "Generische AIR-Instanz konnte nicht aufgelöst werden"
-
-[diagnostics.GAS001.issues.generic_air_instance_provider_missing]
+[diagnostics.E0053]
 message = "Der analysierte Anbieter für eine generische AIR-Instanz fehlt"
 help = "Halte die Analyse des Geschwistermoduls oder der verknüpften Bibliothek über das Paket-Linking verfügbar."
 
-[diagnostics.GAS001.issues.generic_air_library_import_missing]
+[diagnostics.E0054]
 message = "Der verknüpfte Bibliotheksimport für eine generische AIR-Instanz fehlt"
 help = "Stelle die Bibliotheksimport-Bindung wieder her, bevor generische AIR-Instanzen geplant werden."
 
-[diagnostics.ENGINE001]
-message = "Ausführung auf dem MIR-Interpreter verweigert: {detail}"
+[diagnostics.E0062]
+message = "Leeres Regex-Literal; schreibe ein Muster zwischen die Schrägstriche"
+help = "Schreibe ein Muster zwischen die Schrägstriche"
 
-[diagnostics.ENGINE002]
-message = "Ausführung des Kerns `{kernel}` auf der interpretierten Spur-Engine verweigert: {detail}"
+[diagnostics.E0069]
+message = "Nicht geschlossenes Regex-Literal"
+help = "Schließe das Rohmuster vor dem Zeilenende mit `/`; maskiere einen Schrägstrich darin als `\\/`."
+
+[diagnostics.E0071]
+message = "Das Gleitkommaliteral ist zu groß; es läuft nach Unendlich über"
+help = "Wähle einen endlichen Wert innerhalb des Gleitkommabereichs; verringere den Betrag oder verkleinere einen positiven Exponenten."
+
+[diagnostics.E0072]
+message = "Das Gleitkommaliteral ist zu klein; es läuft auf Null unter"
+help = "Erhöhe den von Null verschiedenen Wert oder wähle einen weniger negativen Exponenten innerhalb des Gleitkommabereichs."
+
+[diagnostics.E0078]
+message = "Unbekannte Escape-Sequenz `\\{escape}`; ein Literal unterstützt nur das eigene Begrenzungszeichen, Backslash, n, t, r und u{{...}"
+help = "Entferne den Backslash oder schreibe `\\\\` für einen literalen Backslash"
+
+[diagnostics.E0079]
+message = "Unerwartetes Zeichen: '{char}'; war '{suggestion}' gemeint?"
+help = "Ersetze '{char}' durch die kanonische Schreibweise '{suggestion}'"
+
+[diagnostics.E0080]
+message = "Unerwartetes Zeichen: {char}"
+help = "Falls es Text sein soll, setze es in ein Zeichenkettenliteral; entferne es andernfalls oder verwende die vorgesehene Faber-Schreibweise."
+
+[diagnostics.E0084]
+message = "#-Kommentare dürfen eine Zeile nur nach einer vollständigen Anweisung oder einem Blockanfang beenden"
+help = "Setze # nach einer vollständigen Anweisung oder öffnenden geschweiften Klammer; niemals innerhalb eines unvollständigen Ausdrucks."
+
+[diagnostics.E0087]
+message = "Das Frontmatter-Sprachpaket '{locale_id}' ist keine gültige Sprachpaket-ID; IDs müssen einfache Verzeichnisnamen sein"
+help = "Verwende einen einzelnen Verzeichnisnamen statt eines Pfads für ein Sprachpaket im konfigurierten Sprachpaket-Stammverzeichnis."
+
+[diagnostics.E0088]
+message = "Unbekanntes Sprachpaket '{locale_id}' im Frontmatter: {detail}"
+help = "Prüfe, ob das Sprachpaket-Verzeichnis eine lesbare, gültige `pack.toml` enthält."
+
+[diagnostics.E0089]
+message = "Das Frontmatter deklariert das Sprachpaket '{locale_id}', aber es ist kein Sprachpaket-Stammverzeichnis konfiguriert"
+help = "Konfiguriere das Sprachpaket-Stammverzeichnis und wähle dann ein Sprachpaket-Verzeichnis darunter aus."
+
+[diagnostics.E0090]
+message = "Der Frontmatter-Schlüssel 'locale' muss eine Zeichenkette sein"
+help = "Schreibe `locale` als Zeichenkette in Anführungszeichen, zum Beispiel `locale = \"de\"`."
+
+[diagnostics.E0091]
+message = "Das Frontmatter-Sprachpaket '{locale_id}' verweist außerhalb des Sprachpaket-Stammverzeichnisses"
+help = "Prüfe das Sprachpaket-Verzeichnis und seine symbolischen Links; das Paket muss innerhalb des konfigurierten Sprachpaket-Stammverzeichnisses liegen."
+
+[diagnostics.E0092]
+message = "Das Sprachpaket konnte für diesen Quelltext nicht aufgelöst werden"
+help = "Prüfe, ob die Sprachpaket-ID ein gültiger Verzeichnisname im Sprachpaket-Pfad der Standardbibliothek ist"
+
+[diagnostics.E0093]
+message = "Lexer-Fehler beim Parsen"
+help = "Behebe zuerst den Lexer-Fehler; das Parsen wird mit gültigen Tokens fortgesetzt"
+
+[diagnostics.E0098]
+message = "Ein Anmerkungsfeld muss ein Bezeichner sein"
+help = "Schreibe einen einfachen Feldnamen in die geschweiften Klammern der Anmerkung"
+
+[diagnostics.E0099]
+message = "'=' nach dem Namen des Anmerkungsfelds erwartet"
+help = "Trenne ein Anmerkungsfeld mit `=` von seinem Wert, wie in `@{cli} {{ name = \"starter\" }`."
+
+[diagnostics.E0100]
+message = "Schließende geschweifte Klammer nach den Anmerkungsfeldern erwartet"
+help = "Schließe eine geklammerte Anmerkung nach ihren Feldern, wie in `@{cli} {{ name = \"starter\" }`."
+
+[diagnostics.E0101]
+message = "Öffnende geschweifte Klammer für die Anmerkungsfelder erwartet"
+help = "Verwende geschweifte Klammern für Anmerkungsfelder, wie `@{cli} {{ name = \"starter\" }`."
+
+[diagnostics.E0106]
+message = "']' zum Abschluss des Array-Bindungsmusters erwartet"
+help = "Schließe die Array-Bindung mit `]`, wie in `{sit} [erstes, zweites] ← werte`."
+
+[diagnostics.E0107]
+message = "'[' zum Beginn des Array-Bindungsmusters erwartet"
+help = "Beginne eine Array-Bindung mit `[`, wie in `{sit} [erstes, zweites] ← werte`."
+
+[diagnostics.E0110]
+message = "Benannte Bindung vor '↢' erwartet"
+help = "Binde '↢' an einen einzelnen Namen; Destrukturierung verwendet '←'"
+
+[diagnostics.E0111]
+message = "'←' nach der erwarteten Bindung erwartet"
+help = "Schreibe eine `sei`- oder `änderbar`-Deklaration mit `↢` für eine erwartete Bindung"
+
+[diagnostics.E0112]
+message = "Schließende geschweifte Klammer zum Beenden des Blocks erwartet"
+help = "Schließe den Block mit `}` nach seinen Anweisungen."
+
+[diagnostics.E0113]
+message = "Öffnende geschweifte Klammer für den Block erwartet"
+help = "Beginne den Block nach seinem Kopf, wie in `{si} bereit {{ {tacet} }`."
+
+[diagnostics.E0117]
+message = "Schließende geschweifte Klammer nach dem Klassenrumpf erwartet"
+help = "Schließe die Klasse nach ihren Mitgliedern, wie in `{genus} Name {{ {sit} ganzzahl wert }`."
+
+[diagnostics.E0125]
+message = "'>' nach den Typargumenten der Schnittstelle erwartet"
+help = "Schließe die Typargumente einer Schnittstelle mit `>`, wie in `Vertrag<Typ>`."
+
+[diagnostics.E0126]
+message = "Nach dem Kopieroperator `{operator}` ist ein Wert erforderlich"
+help = "Schreibe den Quellausdruck nach `{operator}`."
+
+[diagnostics.E0127]
+message = "Schließende geschweifte Klammer nach den {custodi}-Klauseln erwartet"
+help = "Schließe den `{custodi}`-Rumpf nach seinen `{si}`-Klauseln."
+
+[diagnostics.E0128]
+message = "Öffnende geschweifte Klammer für den {custodi}-Rumpf erwartet"
+help = "Beginne den Rumpf mit `{custodi} {{` und füge eine oder mehrere `{si}`-Klauseln hinzu."
+
+[diagnostics.E0129]
+message = "Schließende geschweifte Klammer nach den {discerne}-Zweigen erwartet"
+help = "Schließe den `{discerne}`-Rumpf nach seinen `{casu}`-Zweigen und dem optionalen `{ceterum}`-Zweig."
+
+[diagnostics.E0130]
+message = "Öffnende geschweifte Klammer für den {discerne}-Rumpf erwartet"
+help = "Schreibe `{discerne} wert {{ ... }` mit `{casu}`-Musterzweigen darin."
+
+[diagnostics.E0132]
+message = "Die Tupelelement-Bezeichnung `{label}` wird mehrfach verwendet"
+help = "Gib jedem Element eine eindeutige Bezeichnung oder lass die Bezeichnungen weg"
+
+[diagnostics.E0133]
+message = "Schließende geschweifte Klammer nach den {elige}-Fällen erwartet"
+help = "Schließe den `{elige}`-Rumpf nach seinen `{casu}`-Fällen und dem optionalen `{ceterum}`-Zweig."
+
+[diagnostics.E0134]
+message = "Öffnende geschweifte Klammer für den {elige}-Rumpf erwartet"
+help = "Schreibe `{elige} wert {{ ... }` mit `{casu}`-Fällen darin."
+
+[diagnostics.E0135]
+message = "Schließende geschweifte Klammer nach dem Aufzählungsrumpf erwartet"
+help = "Schließe die Aufzählung nach ihren Einträgen, wie in `{ordo} Name {{ Eins, Zwei }`."
+
+[diagnostics.E0136]
+message = "Öffnende geschweifte Klammer für den Aufzählungsrumpf erwartet"
+help = "Beginne den Aufzählungsrumpf mit `{{`, wie in `{ordo} Name {{ Eins, Zwei }`."
+
+[diagnostics.E0137]
+message = "Wert für Aufzählungseintrag erwartet"
+help = "Schreibe eine Ganzzahl oder Zeichenkette nach '='"
+
+[diagnostics.E0138]
+message = "Zahl nach '=' erwartet"
+help = "Schreibe eine Ganzzahl nach '=' oder entferne das '='"
+
+[diagnostics.E0141]
+message = "Bezeichner erwartet"
+help = "Füge hier einen Bezeichnernamen ein"
+
+[diagnostics.E0142]
+message = "`start` erwartet"
+help = "Beginne den Einstiegspunkt mit `start`; schreibe `start asynchron` für einen asynchronen Einstieg"
+
+[diagnostics.E0144]
+message = "Zeichenkettenliteral oder Bezeichner erwartet"
+help = "Schreibe den Spurwert als Zeichenkette in Anführungszeichen oder als einfachen Namen"
+
+[diagnostics.E0145]
+message = "Methodendeklaration erwartet"
+help = "Schreibe die Methode als '{functio}'-Deklaration"
+
+[diagnostics.E0146]
+message = "'{fixum}' oder '{varia}' erwartet"
+help = "Verwende `{fixum}` für eine Kompilierzeitkonstante oder `{varia}` für eine veränderliche Bindung."
+
+[diagnostics.E0147]
+message = "'{praepara}'-Hook erwartet"
+help = "Schreibe '{praepara}', '{praeparabit}', '{postpara}' oder '{postparabit}'"
+
+[diagnostics.E0148]
+message = "'{scribe}'-Schlüsselwort erwartet"
+help = "Schreibe '{scribe}', '{vide}', '{mone}' oder '{nota}'"
+
+[diagnostics.E0149]
+message = "Zeichenkettenliteral erwartet"
+help = "Füge hier eine Zeichenkette in Anführungszeichen ein"
+
+[diagnostics.E0152]
+message = "')' nach den Parametern der Funktionsdeklaration erwartet"
+help = "Schließe die Parameterliste nach dem letzten Parameter, wie in `{functio} grüßen(text name)`."
+
+[diagnostics.E0153]
+message = "'(' vor den Parametern der Funktionsdeklaration erwartet"
+help = "Schreibe Funktionsparameter in Klammern nach dem Namen: `{functio} grüßen(text name)`."
+
+[diagnostics.E0154]
+message = "')' nach den Parametern des Funktionstyps erwartet"
+help = "Schließe die Parameterliste mit `)` vor dem Rückgabepfeil `→`"
+
+[diagnostics.E0155]
+message = "'→' vor dem Rückgabetyp der Funktion erwartet"
+help = "Schreibe `→` zwischen der Parameterliste und dem Rückgabetyp"
+
+[diagnostics.E0156]
+message = "'(' vor den Parametern des Funktionstyps erwartet"
+help = "Beginne den Funktionstyp mit `(` vor seinen Parametertypen"
+
+[diagnostics.E0157]
+message = "'>' nach generischen Parametern erwartet"
+help = "Schließe die generische Parameterliste mit `>`, wie in `{functio} identität<T>(T wert)`."
+
+[diagnostics.E0160]
+message = "Eine Implementierungsklausel muss eine Schnittstelle benennen; `_` ist keine Konformitätsdeklaration"
+help = "Schreibe den Namen der Schnittstelle in die Implementierungsklausel"
+
+[diagnostics.E0162]
+message = "Ein Importfeld muss ein Bezeichner sein"
+help = "Verwende einen unterstützten Feldnamen: {ex}, {visibilitas}, {nomen}, {ut} oder {omnia}"
+
+[diagnostics.E0163]
+message = "'=' nach dem Namen des Importfelds erwartet"
+help = "Trenne ein Importfeld mit `=` von seinem Wert, wie in `{ex} = \"norma:console\"`."
+
+[diagnostics.E0164]
+message = "Schließende geschweifte Klammer nach den Feldern des Import-Datensatzes erwartet"
+help = "Schließe den Import-Datensatz nach seinen Feldern, wie in `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.E0165]
+message = "Öffnende geschweifte Klammer für den Import-Datensatz erwartet"
+help = "Beginne einen Import-Datensatz mit `{{`, wie in `{importa} {{ {ex} = \"norma:console\" }`."
+
+[diagnostics.E0170]
+message = "Schließende geschweifte Klammer nach dem Schnittstellenrumpf erwartet"
+help = "Schließe die Schnittstelle nach ihren Methodensignaturen, wie in `{implendum} Name {{ {functio} methode() }`."
+
+[diagnostics.E0171]
+message = "Öffnende geschweifte Klammer für den Schnittstellenrumpf erwartet"
+help = "Beginne den Schnittstellenrumpf mit `{{`, wie in `{implendum} Name {{ {functio} methode() }`."
+
+[diagnostics.E0172]
+message = "')' nach den Parametern der Schnittstellenmethode erwartet"
+help = "Schließe die Methoden-Parameterliste nach dem letzten Parameter: `{functio} methode(text name)`."
+
+[diagnostics.E0173]
+message = "'(' vor den Parametern der Schnittstellenmethode erwartet"
+help = "Schreibe Parameter einer Schnittstellenmethode in Klammern: `{functio} methode(text name)`."
+
+[diagnostics.E0174]
+message = "Elemente in einer Liste müssen getrennt sein; vor diesem Element fehlt ein Trennzeichen"
+help = "Füge ein Komma zwischen Elementen (oder `{cum}` zwischen Mustern) ein"
+
+[diagnostics.E0175]
+message = "Eine Liste darf nicht mit einem Komma vor dem schließenden Begrenzungszeichen enden"
+help = "Entferne das Komma vor dem schließenden Begrenzungszeichen"
+
+[diagnostics.E0190]
+message = "Die Benennungssyntax verwendet `{label_operator}`, nicht den Bindungsoperator `{binding_operator}`"
+help = "Schreibe `{label}{label_operator} wert` für ein benanntes Argument oder übergib es über die Position"
+
+[diagnostics.E0191]
+message = "Dieser Aufruf akzeptiert keine benannten Argumente; Bezeichner gehören zu Vorlagenaufrufen"
+help = "Entferne die Bezeichnung `{label}` und übergib den Wert über die Position oder rufe ein Vorlagenliteral auf"
+
+[diagnostics.E0192]
+message = "Ein Entpackungsargument darf keine Bezeichnung tragen"
+help = "Entferne die Bezeichnung vom Entpackungsargument"
+
+[diagnostics.E0200]
+message = "'=' nach dem Namen des {nucleum}-Anmerkungsfelds erwartet"
+help = "Trenne die Kern-Option mit `=` von ihrem Wert, wie in `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.E0201]
+message = "Schließende geschweifte Klammer nach den {nucleum}-Anmerkungsfeldern erwartet"
+help = "Schließe die geklammerten Kern-Optionen nach ihren Feldern, wie in `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.E0202]
+message = "Öffnende geschweifte Klammer für die {nucleum}-Anmerkungsfelder erwartet"
+help = "Verwende geklammerte Kern-Optionen, wie `@{nucleum} {{ {fragment} = {verum} }`."
+
+[diagnostics.E0203]
+message = "'<' nach dem Namen des numerischen Wrappers erwartet"
+help = "Verwende einen direkten Breitentyp wie `i32` oder `f32`; numerische Typen nehmen kein `<...>` mehr an"
+
+[diagnostics.E0204]
+message = "Schließende geschweifte Klammer für das Objekt-Bindungsmuster erwartet"
+help = "Schließe die Objektbindung mit `}`, wie in `{sit} {{ name } ← wert`."
+
+[diagnostics.E0205]
+message = "Öffnende geschweifte Klammer für das Objekt-Bindungsmuster erwartet"
+help = "Beginne eine Objektbindung mit `{{`, wie in `{sit} {{ name } ← wert`."
+
+[diagnostics.E0209]
+message = "Schließende geschweifte Klammer nach dem {probandum}-Rumpf erwartet"
+help = "Schließe die Testreihe mit `}` nach ihren Tests und Aufbau-Hooks."
+
+[diagnostics.E0210]
+message = "Öffnende geschweifte Klammer für den {probandum}-Rumpf erwartet"
+help = "Beginne den Rumpf einer Testreihe mit `{{`, wie in `{probandum} \"reihe\" {{`."
+
+[diagnostics.E0212]
+message = "Ein `...`-Platzhalter in einer `{ratio}`-Feldliste muss das einzige Element sein"
+help = "Verwende `{ratio}<*>`, um die gesamte Feldliste herzuleiten; kombiniere `*` nicht mit benannten Feldern."
+
+[diagnostics.E0215]
+message = "Ein `{ratio}`-Typargument muss benannt sein"
+help = "Schreibe jedes `{ratio}`-Typargument als `feld: typ`, zum Beispiel `name: ganzzahl`."
+
+[diagnostics.E0218]
+message = "':' nach der {ratio}-Elementbezeichnung erwartet"
+help = "Trenne eine Datensatz-Feldbezeichnung mit `:` von ihrem Typ, wie in `datensatz<name: text>`."
+
+[diagnostics.E0239]
+message = "Schließende geschweifte Klammer nach dem Schemarumpf erwartet"
+help = "Schließe das Schema nach seinen Spalten, wie in `{schema} Name {{ {columna} ganzzahl id }`."
+
+[diagnostics.E0240]
+message = "Öffnende geschweifte Klammer für den Schemarumpf erwartet"
+help = "Beginne den Schemarumpf mit `{{`, wie in `{schema} Name {{ {columna} ganzzahl id }`."
+
+[diagnostics.E0244]
+message = "']' nach den Formdimensionen erwartet"
+help = "Schließe die Formdimensionen mit `]`, wie in `tf32[2, 3]`."
+
+[diagnostics.E0245]
+message = "')' nach der geklammerten Form erwartet"
+help = "Schließe den geklammerten Größenausdruck mit `)`, wie in `{magnitudo} (n + 1)`."
+
+[diagnostics.E0254]
+message = "':' nach der Bezeichnung des Tupelelements erwartet"
+help = "Trenne eine Tupeltyp-Bezeichnung mit `:` von ihrem Typ, wie in `tupel<name: text>`."
+
+[diagnostics.E0255]
+message = "'=' vor dem Wert des Typenalias erwartet"
+help = "Schreibe einen Typenalias mit `=`, wie in `{typus} Name = text`."
+
+[diagnostics.E0256]
+message = "'>' nach Typargumenten erwartet"
+help = "Füge das schließende `>` nach den Typargumenten hinzu"
+
+[diagnostics.E0260]
+message = "Schließende geschweifte Klammer nach dem Vereinigungsrumpf erwartet"
+help = "Schließe die Vereinigung nach ihren Varianten, wie in `{discretio} Name {{ Eins, Zwei }`."
+
+[diagnostics.E0261]
+message = "Öffnende geschweifte Klammer für den Vereinigungsrumpf erwartet"
+help = "Beginne den Vereinigungsrumpf mit `{{`, wie in `{discretio} Name {{ Eins, Zwei }`."
+
+[diagnostics.E0262]
+message = "Schließende geschweifte Klammer nach den Feldern der Vereinigungsvariante erwartet"
+help = "Schließe die Nutzdaten einer Variante nach ihren Feldern, wie in `Kreis {{ ganzzahl radius }`."
+
+[diagnostics.E0266]
+message = "'{sparge}' ist in einem Konstruktionsliteral nicht zulässig"
+help = "Benenne jedes Feld einzeln; Kopieren mit Änderungen lautet '{genus} {{ feld = wert } {ex} quelle'"
+
+[diagnostics.E0269]
+message = "Kommas trennen keine Mitglieder eines Deklarationsblocks"
+help = "Entferne das Komma; Deklarationsmitglieder werden durch Zeilenumbrüche getrennt"
+
+[diagnostics.E0270]
+message = "Der Wert des Aufzählungseintrags liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
+help = "Wähle einen Wert zwischen −2^63 und 2^63−1"
+
+[diagnostics.E0271]
+message = "Der {exitus}-Code liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
+help = "Wähle einen Wert zwischen −2^63 und 2^63−1"
+
+[diagnostics.E0276]
+message = "Eine Ganzzahl in einem JSON-Literal liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
+help = "Um eine große Ganzzahl exakt zu bewahren, parse den JSON-Text stattdessen mit `json.parse`"
+
+[diagnostics.E0280]
+message = "Die Ganzzahl des `{modifier}`-Modifizierers liegt außerhalb des vorzeichenbehafteten 64-Bit-Bereichs"
+help = "Verwende eine nicht-negative Ganzzahl von höchstens 2^63−1"
+
+[diagnostics.E0281]
+message = "Ungültige Deklaration"
+help = "Prüfe Deklarationsschlüsselwörter und erforderliche Bestandteile"
+
+[diagnostics.E0311]
+message = "Ein Schema darf kein sub, {implet} oder eine Schnittstelle anhängen"
+help = "Entferne diese Klausel; Schemata definieren ausschließlich Spalten"
+
+[diagnostics.E0312]
+message = "Ein Schema darf keine Methode deklarieren"
+help = "Deklariere die Methode stattdessen auf einer Klasse"
+
+[diagnostics.E0326]
+message = "Funktionsname nach '{functio}' erwartet"
+help = "Füge einen Funktionsnamen nach '{functio}' hinzu"
+
+[diagnostics.E0327]
+message = "Funktionsrumpf für '{functio}'-Deklaration erwartet"
+help = "Füge der Funktionsdeklaration einen '{block}'-Block hinzu"
+
+[diagnostics.E0328]
+message = "Klassenname nach '{genus}' erwartet"
+help = "Füge einen Klassennamen nach '{genus}' hinzu"
+
+[diagnostics.E0329]
+message = "Klassenrumpf nach '{genus}'-Deklaration erwartet"
+help = "Füge einen Block nach dem Kopf der '{genus}'-Deklaration hinzu"
+
+[diagnostics.E0330]
+message = "Ungültiger Parameter"
+help = "Prüfe Parametersyntax und Reihenfolge"
+
+[diagnostics.E0338]
+message = "Ungültiger Modifizierer"
+help = "Verschiebe oder entferne den Modifizierer"
+
+[diagnostics.E0342]
+message = "Musterrouten nach `@ {responsum}` sind zurückgestellt"
+help = "Bediene genau eine exakte Route: `@ {responsum} 'präfix:name'`"
+
+[diagnostics.E0344]
+message = "Eine Deklaration trägt mehr als eine `@ {nucleum}`-Anmerkung"
+help = "Behalte nur eine einzelne `@ {nucleum}`-Anmerkung"
+
+[diagnostics.E0350]
+message = "Der Kern-Modus {keyword} und zugehörige Anmerkungsformen wurden eingestellt"
+help = "Verwende `{nucleum}` für einen ausführbaren Einstieg oder `{functio}` für eine gemeinsame Hilfsfunktion"
+
+[diagnostics.E0356]
+message = "Doppelter Modifizierer"
+help = "Entferne den doppelten Modifizierer"
+
+[diagnostics.E0357]
+message = "Ungültige Anweisung"
+help = "Verwende eine gültige Anweisungsform"
+
+[diagnostics.E0359]
+message = "Ein Komma trennt keine '{discerne}'-Subjekte mehr"
+help = "Trenne die Subjekte mit '{cum}'"
+
+[diagnostics.E0360]
+message = "Ein '{discerne}'-Subjekt muss ein Name oder Mitgliedspfad sein"
+help = "Binde den Wert zuerst an einen Namen und wende dann '{discerne}' auf diesen Namen an"
+
+[diagnostics.E0362]
+message = "'{cape}' muss in einer '{fac}'-Schleife vor '{dum}' stehen"
+help = "Schreibe die Fehlerbehandlung vor die Bedingung: {fac} ... {cape} ... {dum} ..."
+
+[diagnostics.E0363]
+message = "Ein '{fac}'-Block akzeptiert nur einen Modifizierer; '{gregatim}' und das ältere '{omnia}' belegen denselben Platz"
+help = "Verwende nur einen Modifizierer: '{gregatim}' ist der kanonische Stapelmodifizierer, und das ältere '{omnia}' bleibt an derselben Stelle zulässig"
+
+[diagnostics.E0364]
+message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
+help = "Teile das Konstrukt in benannte Bindungen auf"
+
+[diagnostics.E0365]
+message = "Fehlende Bedingung"
+help = "Füge einen Bedingungsausdruck hinzu"
+
+[diagnostics.E0370]
+message = "Muster wie '{wildcard}' oder {identifier} erwartet"
+help = "Verwende '{wildcard}', ein Literal oder ein {identifier}-Muster"
+
+[diagnostics.E0371]
+message = "Ein Komma trennt keine '{casu}'-Muster mehr"
+help = "Trenne die Muster mit '{cum}'"
+
+[diagnostics.E0372]
+message = "'{casu}'-Zweig oder '{ceterum}'-Standardzweig erwartet"
+help = "Beginne den Zweig mit '{casu}' oder schließe mit '{ceterum}' ab"
+
+[diagnostics.E0373]
+message = "Ungültiger Fallwert"
+help = "Verwende einen gültigen Fallausdruck"
+
+[diagnostics.E0374]
+message = "∴ ist nur für kompakte Lambdas; verwende {ergo} für einen Einzelanweisungs-Rumpf"
+help = "Verwende '{ergo}' für einen Einzelanweisungs-Rumpf oder umschließe den Rumpf mit geschweiften Klammern"
+
+[diagnostics.E0375]
+message = "{ergo} ist nur für Einzelanweisungs-Rümpfe; verwende ∴ für ein kompaktes {clausura}"
+help = "Verwende '∴' zwischen einer Lambda-Signatur und ihrem Rumpf"
+
+[diagnostics.E0376]
+message = "Ungültiger Ausdruck"
+help = "Prüfe die Ausdruckssyntax"
+
+[diagnostics.E0389]
+message = "Ein Umwandlungshinweis folgt dem Zieltyp nicht in spitzen Klammern"
+help = "Schreibe den Hinweis als `über`-Klausel nach dem Zieltyp: `{lista}<b8, {magnitudo} 16> über le`"
+
+[diagnostics.E0390]
+message = "Ein Umwandlungshinweis ist kein Typargument"
+help = "Schreibe den Hinweis als `über`-Klausel nach dem Zieltyp: `u32 über le`, `ascii<{magnitudo} 8> über hex`, `{littera} über codepunkt`"
+
+[diagnostics.E0392]
+message = "`über` benötigt danach einen Umwandlungshinweis"
+help = "Füge einen gültigen Hinweis nach `über` hinzu, zum Beispiel `x ↦ u32 über hex`"
+
+[diagnostics.E0396]
+message = "`{glyph}` ist ein eingestellter Skalarprodukt-Operator; verwende `{replacement}`"
+help = "Schreibe `{replacement}` (U+22C5 DOT OPERATOR) statt `{glyph}` (U+00B7 MIDDLE DOT)"
+
+[diagnostics.E0397]
+message = "Ausdruck erwartet"
+help = "Gib an dieser Position einen gültigen Ausdruck an"
+
+[diagnostics.E0399]
+message = "Der Ausdruck überschreitet das Parser-Limit von {limit} Operatoren"
+help = "Teile den Ausdruck in benannte Bindungen auf"
+
+[diagnostics.E0400]
+message = "`{glyph}` ist ein eingestellter Extremwert-Operator; verwende `{replacement}`"
+help = "Schreibe `{replacement}` statt `{glyph}`"
+
+[diagnostics.E0405]
+message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
+help = "Teile den Ausdruck in benannte Bindungen auf"
+
+[diagnostics.E0406]
+message = "`{glyph}` ist ein eingestellter Ordnungsoperator; verwende `{replacement}`"
+help = "Schreibe `{replacement}` statt `{glyph}`"
+
+[diagnostics.E0412]
+message = "Ungültiges Literal"
+help = "Prüfe die Literalform"
+
+[diagnostics.E0413]
+message = "Ungültiger Operator"
+help = "Prüfe Operatorposition und Operanden"
+
+[diagnostics.E0414]
+message = "Nicht geschlossene Gruppierung"
+help = "Schließe das Gruppierungszeichen"
+
+[diagnostics.E0415]
+message = "Ungültiges Aufrufargument"
+help = "Prüfe die Syntax der Aufrufargumente"
+
+[diagnostics.E0416]
+message = "Ungültiger Mitgliederzugriff"
+help = "Prüfe die Syntax des Mitgliederzugriffs"
+
+[diagnostics.E0417]
+message = "Ungültiges Zuweisungsziel"
+help = "Weise nur gültigen L-Werten zu"
+
+[diagnostics.E0418]
+message = "Ungültiger Typ"
+help = "Prüfe die Typsyntax"
+
+[diagnostics.E0426]
+message = "Der Quelltext ist tiefer verschachtelt als das Parser-Limit von {limit}"
+help = "Lagere verschachtelte Typen in benannte Typenaliase aus"
+
+[diagnostics.E0432]
+message = "Eine {promissum}-Alternative muss den Fehlerpfeil `⇥` verwenden, nicht den Rückgabepfeil `→`"
+help = "Schreibe den alternativen Zweig mit `⇥`"
+
+[diagnostics.E0435]
+message = "`∩` darf nicht auf einen `∪`-Platzhalter in einem Typ folgen"
+help = "Ein bloßes `∪` ist ein Typ-Platzhalter; verwende konkrete Typen vor `∩`, wie `A ∩ B`"
+
+[diagnostics.E0436]
+message = "`∪` darf nicht auf einen `∪`-Platzhalter in einem Typ folgen"
+help = "Verwende bloßes `∪` allein als Typ-Platzhalter oder schreibe ein Mitglied nach einer binären Vereinigung: `A ∪ B`"
+
+[diagnostics.E0439]
+message = "Ungültige Typannotation"
+help = "Prüfe die Form der Typannotation"
+
+[diagnostics.E0440]
+message = "Nicht geschlossene Typparameter"
+help = "Schließe die Typparameterliste mit '>'"
+
+[diagnostics.E0442]
+message = "Importname konnte nicht aus {path} hergeleitet werden"
+help = "Gib einen nicht-leeren Quellpfad an; falls sein Name nicht hergeleitet werden kann, füge nach dem Pfad eine explizite Bindung hinzu"
+
+[diagnostics.E0443]
+message = "`{privata}` bei Importen wurde entfernt; Importe re-exportieren standardmäßig nicht"
+help = "Lass die Markierung weg oder verwende {publica} zum Re-Exportieren"
+
+[diagnostics.E0446]
+message = "Ungültige Importsichtbarkeit"
+help = "Verwende {publica}"
+
+[diagnostics.E0447]
+message = "Der Import-Datensatz erfordert eine {ex}-Quelle"
+help = "Füge {ex} = \"pfad\" zum Import-Datensatz hinzu"
+
+[diagnostics.E0448]
+message = "Ein Platzhalter-Import kann nicht gleichzeitig eine Bindung benennen"
+help = "Verwende {omnia} allein oder {nomen}/{ut} für einen benannten Import"
+
+[diagnostics.E0449]
+message = "Unbekanntes Importfeld"
+help = "Verwende {ex}, {visibilitas}, {nomen}, {ut} oder {omnia}"
+
+[diagnostics.E0450]
+message = "Das Importfeld `{field}` ist in dieser Sprachoberfläche nicht deklariert"
+help = "Verwende `{expected}` für das Sprachpaket dieser Datei"
+
+[diagnostics.E0469]
+message = "Der Kommentar steht nicht an einer zulässigen Position"
+help = "Platziere Kommentare vor einer Anweisung, Deklaration oder einem Mitglied, oder unmittelbar vor der schließenden '}' eines Blocks bzw. dem Dateiende"
+
+[diagnostics.E0470]
+message = "Paketbau fehlgeschlagen"
+
+[diagnostics.E0471]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0472]
+message = "Interner Gerätecompiler-Fehler {code}: {detail}"
+help = "Melde diesen internen Compilerfehler zusammen mit den Geräte- und Programmdetails."
+
+[diagnostics.E0473]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0474]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0475]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0476]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0477]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0478]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0479]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0480]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0481]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0482]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0483]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0484]
+message = "{step} mit '{compiler}' fehlgeschlagen: {detail}"
+help = "Der C-Compiler hat die erzeugte Einheit abgelehnt; das Detail enthält die eigene Ausgabe des Compilers"
+
+[diagnostics.E0485]
+message = "Für den Bau eines C-Pakets wird ein C-Compiler (`cc`, `gcc` oder `clang`) im PATH benötigt, es wurde jedoch keiner gefunden"
+help = "Installiere GCC oder Clang oder stelle sicher, dass `cc`, `gcc` oder `clang` im PATH liegt, und baue dann erneut"
+
+[diagnostics.E0486]
+message = "{step} mit '{compiler}' fehlgeschlagen: {detail}"
+help = "Der C-Compiler konnte die Binärdatei nicht linken; das Detail enthält die eigene Ausgabe des Linkers"
+
+[diagnostics.E0487]
+message = "Die eingebettete C-Laufzeit konnte nicht materialisiert werden: {detail}"
+help = "Diese faber-Binärdatei bettet den C-Laufzeit-Header ein; melde den Fehler als Paketierungsdefekt"
+
+[diagnostics.E0488]
+message = "Die Cluster-Konfiguration ist ungültig: {detail}"
+help = "Prüfe Worker-Identitäten, Geräteklassen, Partitionsanzahlen und Ressourcenbudgets."
+
+[diagnostics.E0489]
+message = "Der Vertrag erfordert das Ziel `{required}`, aber das gewählte Ziel ist `{target}`"
+help = "Wähle das vom Vertrag geforderte Ausführungsziel; Quelltextformatierung und HIR-Serialisierung bewahren die Anmerkung"
+
+[diagnostics.E0490]
+message = "Ein Kern liest `{buffer}`, bevor ein Wert darin gespeichert wurde"
+help = "Übergib einen Wert oder fülle den Tensor zuvor durch einen früheren Kernaufruf, bevor daraus gelesen wird"
+
+[diagnostics.E0491]
+message = "Diese Kerne hängen voneinander ab: `{writer}` schreibt und `{reader}` liest{?buffer| denselben Puffer `|`}."
+help = "{?writer_at|Der Schreibvorgang ist bei |. }{?reader_at|Der Lesevorgang ist bei |. }Gib dem Wert zwischen den beiden Aufrufen einen eigenen Tensor oder ordne die Aufrufe so um, dass das Lesen vor dem nachfolgenden Schreiben stattfindet."
+
+[diagnostics.E0492]
+message = "Der Kern `{kernel}` verwendet eine Form, die das Gerät {device} nicht starten kann"
+help = "Prüfe Parameter und Rumpf des Kerns gegen die vom gewählten Gerät unterstützten Formen oder wähle ein anderes Gerät"
+
+[diagnostics.E0493]
+message = "Der Kern `{kernel}` mischt Operationen, die das Gerät {device} nicht getrennt starten kann"
+help = "Teile den Kern auf, sodass jeder Aufruf eine Operation abdeckt, oder führe das Paket auf einem Gerät aus, das diese Kombination unterstützt"
+
+[diagnostics.E0494]
+message = "Geräteoperation {code} fehlgeschlagen: {detail}"
+help = "Prüfe die angegebenen Geräte-, Worker-, Ressourcen- oder Budgetangaben vor einem erneuten Versuch."
+
+[diagnostics.E0495]
+message = "Das Gerät {device} ist beim Ausführen dieses Programms fehlgeschlagen: {reason}"
+help = "Die Begründung nennt die Rückmeldung des Geräts; prüfe Gerät und Kerneingaben und starte erneut"
+
+[diagnostics.E0496]
+message = "Das Gerät {device} lehnt dieses Programm ab: {reason}"
+help = "Die Begründung nennt die Gerätegrenze; ändere das Programm oder wähle ein anderes Gerät"
+
+[diagnostics.E0497]
+message = "Der EVM-Prototyp lehnt {shape} ab ({reason})"
+help = "Verwende nur die begrenzte skalare evm_entry-Teilmenge; dieses experimentelle Ziel bietet keine Paket- oder Ausführungsoberfläche."
+
+[diagnostics.E0498]
+message = "Ungültige MIR: Materialisierungslimit für angewandte Klassenfelder überschritten (64)"
+help = "Der Feldgraph der angewandten Klasse schließt sich nicht: ein generisches Klassenfeld wendet die eigene Klasse auf einen aus ihren eigenen Parametern gebauten Verbundtyp an, sodass jeder Substitutionsschritt eine größere Anwendung erzeugt; formuliere den Feldtyp so um, dass die erreichbaren Anwendungen endlich bleiben"
+
+[diagnostics.E0499]
+message = "Ungültige MIR: generische Laufzeitform besitzt keinen stabilen formalen Trägerzeugen"
+help = "Übergib die Laufzeitgrößen als explizite Größenargumente beim Aufruf, etwa `conv<größe A, größe B>(raw)`, oder gib der Funktion einen Parameter, der die Ausdehnung trägt; die Ausdehnung allein im Ergebnistyp ist kein Träger"
+
+[diagnostics.E0500]
+message = "Der Kern `{kernel}` ist für {target} nicht zugelassen: {detail}"
+help = "Die genannte Bitbreite hat auf diesem Ziel keine native Spur; der Kern selbst ist gültiges Faber. Führe ihn mit `--device cpu` auf der CPU aus oder wähle das CPU-Gerät im Manifest."
+
+[diagnostics.E0501]
+message = "Die Paketkompilierung wird für das Ziel `{target}` nicht unterstützt."
+help = "Dieses Ziel bietet keinen Paketzusammenbau für den Paket-Quellgraphen. Verwende ein unterstütztes Paketziel oder kompiliere eine einzelne Quelleinheit."
+
+[diagnostics.E0503]
+message = "Undefinierte Variable"
+help = "Deklariere die Variable vor ihrer Verwendung{?suggestion|; war | gemeint?}"
+
+[diagnostics.E0508]
+message = "Unbekannter Bezeichner"
+help = "`{spelling}` ist die Ausgabeanweisung, keine Funktion: Importiere den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"`, dann `console.print(...)`) oder binde den Wert zuerst (`{sit} _ x ← ...`, dann `{spelling} x`)"
+
+[diagnostics.E0510]
+message = "Unbekannter Bezeichner"
+help = "Deklariere oder importiere den Namen vor der Verwendung{?suggestion|; war | gemeint?}"
+
+[diagnostics.E0524]
+message = "Der Spaltentyp nennt einen unbekannten Typ"
+help = "Verwende einen deklarierten oder importierten Typ für diese {columna}"
+
+[diagnostics.E0528]
+message = "Unbekannter Typ"
+help = "Deklariere den Typ oder importiere ihn"
+
+[diagnostics.E0530]
+message = "Undefinierte Funktion"
+help = "Deklariere die Funktion oder importiere sie"
+
+[diagnostics.E0561]
+message = "Zwei sichtbare Spalten verweisen auf denselben Quellnamen"
+help = "Gib einer der Spalten einen eindeutigen Quellnamen"
+
+[diagnostics.E0562]
+message = "Zwei Schemaspalten deklarieren denselben öffentlichen Namen"
+help = "Benenne eine der Spalten um"
+
+[diagnostics.E0576]
+message = "{reason}"
+help = "Verwende einen aktuellen `norma:<modul>`-Import; die `faber:`-Kernimportoberfläche wurde eingestellt"
+
+[diagnostics.E0579]
+message = "Zirkuläre Abhängigkeit"
+help = "Brich den Zyklus zwischen den Modulen auf"
+
+[diagnostics.E0582]
+message = "Lowering-Fehler"
+help = "Korrigiere das AST-Konstrukt für das Lowering"
+
+[diagnostics.E0592]
+message = "Die Anmerkungshaltung '{annotation_posture}' der aufrufbaren Deklaration widerspricht der geschriebenen Haltung '{written_posture}'"
+help = "Korrigiere das AST-Konstrukt für das Lowering"
+
+[diagnostics.E0595]
+message = "Der Kommentar hat keine abgesenkte Anweisung oder Deklaration, an die er angehängt werden kann"
+help = "Korrigiere das AST-Konstrukt für das Lowering"
+
+[diagnostics.E0609]
+message = "Eine `@ umwandlung`-Funktion muss genau einen Parameter annehmen und genau einen Rückgabetyp deklarieren"
+help = "Schreibe `{functio} name(Quelle) → Ziel` für das Umwandlungspaar"
+
+[diagnostics.E0647]
+message = "Ein {filum}-Bereich erfordert das Literal Null als Startwert und keine Schrittweite"
+help = "Beginne den Bereich beim Literal 0 und lass die Schrittweite weg"
+
+[diagnostics.E0656]
+message = "Das benannte Argument '{label}' ist nur an einer Vorlagenaufruf-Stelle zulässig"
+help = "Verwende benannte Argumente nur beim Anwenden eines Zeichenketten- oder Vorlagenliterals."
+
+[diagnostics.E0704]
+message = "Ein Platzhalter für Richtlinienherleitung ist in einer Funktionssignatur nicht zulässig"
+help = "Deklariere einen Richtlinienparameter wie `<über P>` und verwende `über P` in der Signatur"
+
+[diagnostics.E0705]
+message = "Ein hergeleiteter Richtlinien-Platzhalter erfordert die Markierung `über`"
+help = "Schreibe `über _` für eine hergeleitete Richtlinie"
+
+[diagnostics.E0706]
+message = "Der Platzhalter für die Richtlinienherleitung konnte nicht aufgelöst werden"
+help = "Gib eine explizite Richtlinie an; ein ungelöster Richtlinien-Platzhalter nutzt nicht den Standardwert"
+
+[diagnostics.E0723]
+message = "Eine Bereichsgrenze muss ein Ganzzahlliteral, ∞ oder eine statische Größe sein"
+help = "Verwende einen Ganzzahlwert, eine Unendlichkeitsmarkierung (`-∞` nur am unteren Ende), eine statische Größe wie `konstante größe N = 8` oder einen Laufzeitzeugen wie `sei größe N ← n`"
+
+[diagnostics.E0724]
+message = "Eine Bereichsgrenze kann keinen gewöhnlichen Wert benennen"
+help = "Deklariere einen Größenzeugen für den Wert, wie `sei größe N ← n`, und beende den Bereich mit N"
+
+[diagnostics.E0740]
+message = "Eine Spalte darf keine verschachtelte Schemadeklaration sein"
+help = "Verwende für jede Spalte einen Nicht-Schema-Typ; Schemata beschreiben flache Ergebnisspalten"
+
+[diagnostics.E0768]
+message = "Undefinierter Name beim Lowering"
+help = "Deklariere oder importiere den Namen vor der Verwendung und prüfe seine Schreibweise"
+
+[diagnostics.E0818]
+message = "Nicht unterstützter CLI-Typ '{type}'"
+help = "Verwende `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` oder einen unterstützten `{lista}`-Typ."
+
+[diagnostics.E0820]
+message = "Typkonflikt"
+help = "Passe den Typ des Ausdrucks an den erwarteten Typ an"
+
+[diagnostics.E0847]
+message = "`{rumpe}` kann eine `{filum}`-Schleife nicht beenden"
+help = "`{rumpe}` kann andere `{filum}`-Spuren nicht anhalten. Verwende `{perge}`, um den Rest dieser Spur zu überspringen; für den ersten Treffer verwende `{reducta} {via} {argminima} ...` oder berechne vor der Schleife eine Grenze."
+
+[diagnostics.E0894]
+message = "{genus} deklariert nicht die assoziierte Größe {size} von {contract}"
+help = "Deklariere `konstante größe {size}` auf {genus}"
+
+[diagnostics.E0895]
+message = "{genus} deklariert nicht {method} aus {contract}"
+help = "Deklariere {method} auf {genus} mit der von {contract} vorgegebenen Signatur"
+
+[diagnostics.E0900]
+message = "Der Initialisierer passt nicht zur Typannotation"
+help = "Ändere die Annotation oder den Initialisierer, sodass der Wert den deklarierten Typ hat; verwende `↦` für eine bewusste Umwandlung"
+
+[diagnostics.E0911]
+message = "Die Anzahl der {apud}-Koordinaten ({actual}) stimmt nicht mit den Achsen des Schleifenkopfs ({expected}) überein"
+help = "Gib {apud} genau einen Namen pro Achse jeder Klausel im Schleifenkopf, beginnend mit der äußeren Klausel"
+
+[diagnostics.E0912]
+message = "Ein {apud}-Bereich erfordert das Literal Null als Startwert und keine Schrittweite"
+help = "Beginne den Bereich beim Literal 0 und lass die Schrittweite weg, oder entferne {apud}"
+
+[diagnostics.E0929]
+message = "Für parallel durchlaufene Tensorquellen sind gleiche Formen nicht bewiesen"
+help = "Verwende Tensorquellen mit demselben bekannten Rang und bewiesenermaßen gleicher Ausdehnung auf jeder Achse; gleiche Elementanzahlen reichen nicht aus."
+
+[diagnostics.E0968]
+message = "`∷` behauptet eine vom Compiler beweisbare Tatsache; '{found}' ist nicht '{expected}' und es ist keine {implet}-Beziehung deklariert"
+help = "Gleiche den Quelltyp an den Zieltyp an, deklariere den Vertrag in {implet} oder wandle explizit mit `↦` um"
+
+[diagnostics.E0987]
+message = "Eine `{immutata}`-Funktion darf keinen veränderlichen Parameter haben"
+help = "Entferne die Markierung für den veränderlichen Parameter oder entferne `{immutata}`"
+
+[diagnostics.E0988]
+message = "Eine `{immutata}`-Funktion darf weder Parameter noch Empfänger oder erfasste Bindungen verändern"
+help = "Verändere stattdessen eine lokale Bindung oder entferne `{immutata}`"
+
+[diagnostics.E1013]
+message = "Diese Reduktion besitzt ein neutrales Element und nimmt daher keinen `{vel}`-Wert an"
+help = "Entferne `{vel}`; dieser Wert wird nur von `{maxima}`-, `{minima}`-, `{argmaxima}`- und `{argminima}`-Reduktionen akzeptiert."
+
+[diagnostics.E1017]
+message = "Die rohe und die geschriebene Reduktionsbindung müssen unterschiedlich sein"
+help = "Verwende eine separate rohe Bindung für das Quellelement"
+
+[diagnostics.E1018]
+message = "Die letzte lokale Bindung im Reduktionsvorspann muss die geschriebene Reduktionsbindung sein"
+help = "Beende den Vorspann mit der geschriebenen Reduktionsbindung"
+
+[diagnostics.E1019]
+message = "Ein Reduktionsvorspann darf nur initialisierte lokale Bindungen enthalten"
+help = "Initialisiere jede lokale Bindung im Reduktionsvorspann"
+
+[diagnostics.E1020]
+message = "Ein Reduktionsvorspann erfordert eine rohe Quellbindung"
+help = "Gib eine eigene rohe Bindung für das Quellelement an"
+
+[diagnostics.E1021]
+message = "Ein Reduktionsvorspann erfordert eine Bindung und einen Rumpf"
+help = "Gib die Reduktionsbindung und den Rumpf für den Vorspann an"
+
+[diagnostics.E1022]
+message = "Eine Bereichs-Reduktionsquelle nimmt keine Koordinaten an"
+help = "Entferne die `{apud}`-Klausel: die Bindung enthält bereits den Bereichswert in jedem Schritt"
+
+[diagnostics.E1023]
+message = "Eine Bereichs-Reduktionsquelle nimmt keine `{filum}`-Klausel an"
+help = "Entferne `{filum}`: die umschließende Spurenschleife läuft parallel und jede Spur faltet ihren Bereich der Reihe nach"
+
+[diagnostics.E1024]
+message = "Eine Bereichs-Reduktionsquelle kann nicht gruppiert werden"
+help = "Ein Bereich hat keine Gruppen; reduziere zum Gruppieren über einen Tensor oder falte den Bereich zu einem einzelnen Ergebnis"
+
+[diagnostics.E1025]
+message = "argmax und argmin sind über einem Bereich nicht zulässig"
+help = "Über einem Bereich ist die gewählte Position der Wert der Bindung selbst; falte stattdessen mit max, min oder anzahl"
+
+[diagnostics.E1026]
+message = "Eine Bereichsreduktion benötigt einen Termrumpf"
+help = "Binde den Bereichswert und gib den Term zurück: `{reducta} {via} ... {ex} a .. b {sit} k {{ {redde} ... }`"
+
+[diagnostics.E1033]
+message = "Unbekannter Reduktionsoperator"
+help = "Verwende einen Reduktionsoperator oder einen umschließenden `über`-Richtlinienparameter"
+
+[diagnostics.E1035]
+message = "`{redde}` kann eine `{filum}`-Schleife nicht verlassen"
+help = "`{redde}` kann die Funktion nicht aus einer `{filum}`-Spur heraus verlassen. Verwende `{redde} {filum}`, um diese Spur aus beliebiger Tiefe zu beenden, oder `{perge}` auf oberster Ebene; verwende `{reducta}`, um Spurergebnisse zusammenzuführen, oder berechne vor der Schleife eine Grenze."
+
+[diagnostics.E1036]
+message = "`{redde} {filum}` in einem verschachtelten Rumpf kann die umschließende Spur nicht beenden"
+help = "Verwende `{redde} {filum}` direkt im Spurrumpf selbst, nicht in einem verschachtelten Lambda- oder Reduktionsrumpf"
+
+[diagnostics.E1037]
+message = "`rückgabe strang` wird beim Lowering noch nicht unterstützt; entferne es oder strukturiere die Spur ohne vorzeitigen Ausstieg um."
+help = "Vermeide den vorzeitigen Spurausstieg, bis Lowering-Unterstützung verfügbar ist."
+
+[diagnostics.E1038]
+message = "`{redde} {filum}` ist nur innerhalb des Rumpfs einer Strangspur-Schleife gültig"
+help = "Verwende `{redde} {filum}` nur innerhalb eines `{itera} ... {filum}`-Schleifenrumpfs"
+
+[diagnostics.E1039]
+message = "`{redde} {filum}` nimmt keinen Wert an"
+help = "Entferne den Wert; Spuren liefern Ergebnisse über ihre Speicherzugriffe"
+
+[diagnostics.E1052]
+message = "Unbekannter Scan-Operator"
+help = "Verwende einen Scan-Operator oder einen umschließenden `über`-Richtlinienparameter"
+
+[diagnostics.E1066]
+message = "Unbekannte Sortierrichtung"
+help = "Verwende eine Sortierrichtung oder einen umschließenden `über`-Richtlinienparameter"
+
+[diagnostics.E1103]
+message = "Zwischengespeicherte Attention wird noch nicht unterstützt"
+help = "Verwende die Attention-Form mit drei Argumenten"
+
+[diagnostics.E1104]
+message = "Attention erfordert f32-Tensorelemente und einen f32-Skalierungsfaktor"
+help = "Verwende f32 für Q, K, V und den Skalierungsfaktor"
+
+[diagnostics.E1105]
+message = "Die Attention-Maskenrichtlinie muss `{full}` oder `{causal}` sein"
+help = "Schreibe `q.attention<{via} {full}>(k, v, scale)` oder `q.attention<{via} {causal}>(k, v, scale)`"
+
+[diagnostics.E1106]
+message = "Attention erfordert Q-Form [kv, qpk, rows, D] und K/V-Form [kv, T, D]"
+help = "Verwende übereinstimmende KV-Köpfe, Sequenzlängen und Kopfdimensionen"
+
+[diagnostics.E1165]
+message = "Ein GPU-Builtin-Aufruf ist nur innerhalb von Gerätefunktionen zulässig"
+help = "Rufe GPU-Builtins nur innerhalb von `@ {nucleum}`-Funktionen oder im Manifest deklarierten `@ {fragment}`-Stufen auf"
+
+[diagnostics.E1220]
+message = "Die Sortierrichtungs-Richtlinie muss `aufsteigend` oder `absteigend` sein"
+help = "Verwende `<über aufsteigend>` oder `<über absteigend>`"
+
+[diagnostics.E1239]
+message = "rope erfordert ein generisches `{magnitudo}`-Argument für die Rotationsdimension; verwende `x.rope<{magnitudo} dim>(pos, table)`"
+help = "Gib die Rotationsdimension als generisches `{magnitudo}`-Argument an: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.E1240]
+message = "rope akzeptiert nur ein einziges generisches `{magnitudo}`-Argument für die Rotationsdimension"
+help = "Übergib ein einzelnes generisches `{magnitudo}`-Argument: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.E1244]
+message = "rope erfordert zwei Wertargumente: eine Position und eine Rotationstabelle"
+help = "Übergib Position und Rotationstabelle: `x.rope<{magnitudo} dim>(pos, table)`"
+
+[diagnostics.E1267]
+message = "Ein Tensor-Klammerplatz erfordert eine Ganzzahl oder einen Bereich"
+help = "Verwende in jedem Klammerplatz eine Ganzzahl oder einen Ganzzahlbereich wie 0 .. 2"
+
+[diagnostics.E1273]
+message = "{formata}<_> erfordert einen erwarteten Tensortyp"
+help = "Gib ein Tensortyp-Argument oder einen erwarteten Tensortyp an"
+
+[diagnostics.E1274]
+message = "Eine symbolische Tensor-Umformung erfordert einen Beweis gleicher Elementanzahlen"
+help = "Verwende übereinstimmende Anzahlen oder eine dominierende Zusicherung über die Produktgleichheit der Größenparameter"
+
+[diagnostics.E1332]
+message = "Der Größenparameter {param} kann nicht hergeleitet werden"
+help = "Übergib die Größe explizit (`<größe N>`) oder gib dem Ergebnis einen konkreten Typ"
+
+[diagnostics.E1339]
+message = "`leer` erfordert einen explizit deklarierten Typ"
+help = "Füge für `leer` einen deklarierten Sammlungstyp hinzu"
+
+[diagnostics.E1340]
+message = "Ungültige Typumwandlung"
+help = "Wandle in einen kompatiblen Typ um"
+
+[diagnostics.E1341]
+message = "Ungültige Konvertierung"
+help = "Verwende eine gültige Konvertierung oder gib mit `⊥` einen Standardwert an"
+
+[diagnostics.E1348]
+message = "Eine Bit-Konvertierung bei gleicher Breite nimmt keine `über`-Klausel an"
+help = "Entferne die `über`-Klausel; eine bN-Konvertierung gleicher Breite behält das Bitmuster bei und benötigt keinen Hinweis"
+
+[diagnostics.E1349]
+message = "Eine Bitlisten-Konvertierung mit geänderter Bitbreite erfordert `über le` oder `über be`"
+help = "Gib die Byte-Reihenfolge bei der Konvertierung an, etwa `{lista}<b8> ↦ {lista}<u16> {via} le`; bei gleicher Breite entfällt die Klausel"
+
+[diagnostics.E1351]
+message = "Der `codepunkt`-Hinweis wandelt nur `zeichen ↦ u32 über codepunkt` (Codepunkt lesen) und `ganzzahl ↦ zeichen über codepunkt` (Zeichen bilden) um"
+help = "Verwende `zeichen ↦ u32 über codepunkt` oder `ganzzahl ↦ zeichen über codepunkt`; ohne `codepunkt` wird eine Zahl in ihre Ziffern umgewandelt"
+
+[diagnostics.E1355]
+message = "`↤` wandelt noch nicht über einen {ordo}-Eintrag um"
+help = "Schreibe `ziel ← quelle ↦ T` statt `↤` für diese Umwandlung"
+
+[diagnostics.E1357]
+message = "Das Weiterleiten eines Fehlers bei der {sermo}-Materialisierung erfordert einen alternativen Fehlerkanal vom Typ `wert`"
+help = "Deklariere den Kanal als `{valor}` oder `{ignotum}` oder registriere eine `@ {conversio}`-Funktion von `{valor}` zum Fehlertyp des Kanals"
+
+[diagnostics.E1359]
+message = "`über Bits` wurde eingestellt: ein Bitmuster wird in einem bN-Typ gehalten, nicht über einen Hinweis gewählt"
+help = "Schreibe `x ↦ b32`, um eine Gleitkommazahl als Bitmuster zu lesen (b16, b32 oder b64 je nach Breite), und `b32 ↦ f32`, um eine zu erzeugen; ein Bitmuster in einer Zahl geht zuerst über seine Markierung, wie in `u16 ↦ b16 ↦ f16`"
+
+[diagnostics.E1360]
+message = "Die `über`-Parameterbindung `{hint}` ist für diese Konvertierung nicht gültig"
+help = "Binde den `über`-Parameter an einen mit dieser Konvertierung kompatiblen Hinweis"
+
+[diagnostics.E1362]
+message = "`{hint}` ist kein gültiger Konvertierungshinweis"
+help = "Verwende hex, bin, okt, be, le oder codepunkt nach `über`; abrunden, aufrunden, geraderunden und abschneiden gelten nur für Gleitkomma- oder Dezimalzahlen zu Ganzzahlen"
+
+[diagnostics.E1367]
+message = "Eine Gleitkomma- oder Dezimalzahl lässt sich nicht ohne Rundungsregel in eine Ganzzahl umwandeln"
+help = "Benenne eine Rundungsregel, zum Beispiel `x ↦ {numerus} über abrunden` oder `x ↦ {numerus} über geraderunden` (auch `aufrunden` und `abschneiden`)"
+
+[diagnostics.E1368]
+message = "`_ {{ ... }` konstruiert den erwarteten Typ, aber dieser ist eine Vereinigung mehrerer Typen"
+help = "Schreibe explizit `Typ {{ ... }` für das gemeinte Mitglied"
+
+[diagnostics.E1369]
+message = "`_ {{ \"schlüssel\": wert, ... }` enthält Einträge, aber der erwartete Typ ist keine Zuordnung"
+help = "Einträge `\"schlüssel\": wert` erstellen eine Zuordnung; für eine {genus} schreibe Felder `name = wert`"
+
+[diagnostics.E1370]
+message = "`_ {{ name = wert, ... }` enthält Felder, aber der erwartete Typ ist eine Zuordnung"
+help = "Eine Zuordnung erwartet Einträge `\"schlüssel\": wert`; Felder `name = wert` erstellen eine {genus}"
+
+[diagnostics.E1371]
+message = "`_ {{ … }` konstruiert den erwarteten Typ, aber hier ist keiner vorhanden"
+help = "Benenne den Typ explizit: schreibe `Typ {{ … }` oder gib der Bindung, dem Parameter oder der Rückgabe einen expliziten Typ"
+
+[diagnostics.E1378]
+message = "Ein Datensatz-Tensor liest seine Bytes im Little-Endian-Layout des Datensatzes; schreibe `über le`, nicht `über be`"
+help = "Schreibe `{lista}<b8> ↦ tensor<Datensatz, [n]> über le`; ein Datensatzelement hat genau eine durch sein Layout festgelegte Byte-Reihenfolge"
+
+[diagnostics.E1389]
+message = "Eine elementweise Matrix-Umwandlung gleicher Form erfordert einen Formpfeil"
+help = "Verwende `↠` oder `↞` für eine elementweise Matrix-Umwandlung"
+
+[diagnostics.E1390]
+message = "Die Matrixformen weichen bei der Umwandlung voneinander ab"
+help = "Forme die Matrix vor der Umwandlung explizit um"
+
+[diagnostics.E1404]
+message = "Eine Datensatz-Umwandlung erfordert eine Neukonstruktion; schreibe `Typ {{ feld = wert, ... }` statt mit `↦` umzuwandeln"
+help = "Konstruiere neu mit `Typ {{ feld = wert, ... }` statt mit `↦` umzuwandeln"
+
+[diagnostics.E1419]
+message = "Die Ausführung geformter Umwandlungen wird noch nicht unterstützt"
+help = "Entferne die geformte Umwandlung; `↠` und `↞` sind noch nicht ausführbar"
+
+[diagnostics.E1438]
+message = "Dieses Programm importiert {target} \"{specifier}\" und kann nur für {target} gebaut werden; das gewählte Bauziel ist {build}"
+help = "Baue dieses Programm für `{target}` oder entferne den zielgebundenen Import"
+
+[diagnostics.E1489]
+message = "Der Senken-Vertrag muss genau `sink(T) → {vacuum} ⇥ E` und `flush() → {vacuum} ⇥ E` über einen Typparameter deklarieren"
+help = "Deklariere `{implendum} Sink<T>` mit `{functio} sink(T res) → {vacuum} ⇥ E` und `{functio} flush() → {vacuum} ⇥ E`"
+
+[diagnostics.E1496]
+message = "Zuweisung an unveränderliche Bindung"
+help = "Verwende eine `änderbar`-Bindung für Neuzuweisungen oder entferne die zusätzliche Zuweisung"
+
+[diagnostics.E1525]
+message = "Verwendung nach Verschiebung"
+help = "Verwende einen Wert nicht mehr, nachdem er verschoben wurde"
+
+[diagnostics.E1530]
+message = "Ausleihe eines verschobenen Werts"
+help = "Leihe nur von Werten aus, die nicht verschoben wurden"
+
+[diagnostics.E1536]
+message = "Herausverschieben nicht möglich"
+help = "Verwende einen Verweis oder eine Kopie statt zu verschieben"
+
+[diagnostics.E1541]
+message = "Zuweisung an unveränderliche Ausleihe"
+help = "Deklariere den Parameter als '{in}', falls eine Veränderung beabsichtigt ist"
+
+[diagnostics.E1546]
+message = "Parametermodus stimmt nicht überein"
+help = "Gleiche die Parametermodi zwischen Aufrufer und aufgerufener Funktion ab"
+
+[diagnostics.E1577]
+message = "Verwendung vor Initialisierung"
+help = "Weise der Bindung vor dem Lesen einen Wert zu oder deklariere den Platz als `{sponte}`"
+
+[diagnostics.E1586]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `liefere` liegt außerhalb der v1-AIR-Teilmenge"
+help = "Halte asynchrone und Stream-Operationen außerhalb von AIR und übergib ihren fertigen Wert in die AIR-Funktion"
+
+[diagnostics.E1605]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: der Methodenaufruf `{method}` liegt außerhalb der v1-AIR-Teilmenge"
+help = "Ersetze die nicht unterstützte Methode durch ein in AIR erlaubtes Tensor-Arithmetik-Intrinsic oder führe den Aufruf außerhalb von AIR aus"
+
+[diagnostics.E1613]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: der Ausgangstyp eines Fehlerbehandlungszweigs weicht vom normalen Ausgangstyp des behandelten Bereichs ab, was die v1-AIR-Teilmenge verlangt"
+help = "Sorge dafür, dass jeder normale Ausgang im Fehlerbehandlungszweig denselben Typ wie der behandelte Bereich liefert"
+
+[diagnostics.E1615]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: die Quelle einer Ersttreffer-Reduktion hat keine statisch bekannte Ausdehnung, wie es die v1-AIR-Teilmenge erfordert"
+help = "Verwende eine Quelle mit statischer Form (einen vollständig geformten Tensor oder eine Matrix) als Quelle für `reduziere über erstes`"
+
+[diagnostics.E1617]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `wirf` in einem Fehlerbehandlungszweig (Weiterwerfen) liegt außerhalb der v1-AIR-Teilmenge"
+help = "Behandle den Fehler im Fehlerbehandlungszweig; verwende dort kein `{iace}`"
+
+[diagnostics.E1622]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: Sortierausdrücke liegen außerhalb der v1-AIR-Teilmenge"
+help = "Sortiere die Daten außerhalb der AIR-Spur und übergib den geordneten Wert hinein"
+
+[diagnostics.E1624]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: `{tacet}` liegt außerhalb der v1-AIR-Teilmenge"
+help = "Entferne `{tacet}`; lass den Block leer, wenn er keine Arbeit ausführt"
+
+[diagnostics.E1625]
+message = "@ radix spur \"{lane}\" lehnt diesen Funktionsrumpf ab: die Tensormethode `{method}` auf einem Nicht-Tensor-Empfänger liegt außerhalb der v1-AIR-Teilmenge"
+help = "Rufe dieses Intrinsic auf einem Tensor-Empfänger auf; verwende bei einem Skalarwert eine Skalaroperation"
+
+[diagnostics.E1627]
+message = "Ungültiger Konstanten-Initialisierer"
+help = "Verschiebe die Berechnung in eine Funktion oder verwende einen `{praefixum}`-Block"
+
+[diagnostics.E1628]
+message = "Der Initialisierer der Konstante `{name}` passt nicht in ihren Typ"
+help = "Eine `=`-Konstante muss unabhängig von der Überlaufrichtlinie in ihren Typ passen; verwende einen breiteren Typ oder einen kleineren Wert"
+
+[diagnostics.E1629]
+message = "Konstanten-Initialisierer ist zurückgestellt"
+help = "Dieser `{praefixum}`-Initialisierer wird später im Bauvorgang ausgewertet; abhängige Konstanten werden danach gefaltet"
+
+[diagnostics.E1630]
+message = "Der Konstanten-Initialisierer hängt von einer Nicht-Konstante ab"
+help = "Beziehe dich nur auf andere Konstanten"
+
+[diagnostics.E1631]
+message = "Der Initialisierer der Konstante `{name}` teilt durch Null"
+help = "Korrigiere den Divisor"
+
+[diagnostics.E1632]
+message = "Der Initialisierer der Konstante `{name}` ist keine Kompilierzeitkonstante"
+help = "`=` erfordert Literale, unterstützte Arithmetik- oder Textausdrücke, Sammlungsliterale oder andere Konstanten; verwende `{praefixum}` für Bauzeitberechnungen oder `{sit} T name ← wert` für einen Laufzeitwert"
+
+[diagnostics.E1633]
+message = "Die eingebettete Datei `{path}` existiert nicht"
+help = "Prüfe die Schreibweise und stelle sicher, dass die Datei relativ zum Paketstamm existiert, oder relativ zum Verzeichnis dieser Quelldatei, wenn kein Paket vorliegt"
+
+[diagnostics.E1634]
+message = "Die eingebettete Datei `{path}` kann nicht gelesen werden"
+help = "Bette eine reguläre, lesbare Datei ein"
+
+[diagnostics.E1635]
+message = "Die eingebettete Datei `{path}` ist kein gültiges UTF-8"
+help = "Deklariere die Konstante als `{lista}<b8>`, um Rohbytes einzubetten"
+
+[diagnostics.E1636]
+message = "Der eingebettete Pfad `{path}` hat kein Paket, gegen das er aufgelöst werden kann"
+help = "`{insere}` benötigt eine Quelldatei auf dem Datenträger und kann nicht über stdin verwendet werden"
+
+[diagnostics.E1637]
+message = "`{insere}` ist nur im Initialisierer einer `=`-Konstante oder eines Feld-Standardwerts zulässig"
+help = "Lies die Datei in eine Konstante ein (`{fixum} {textus} NAME = {insere} \"pfad\"`) und verwende diese Konstante hier"
+
+[diagnostics.E1638]
+message = "Der eingebettete Pfad `{path}` ist absolut"
+help = "Gib den Pfad relativ zum Paketstamm an"
+
+[diagnostics.E1639]
+message = "Der eingebettete Pfad `{path}` verlässt das Paket"
+help = "Bette nur Dateien innerhalb des Pakets ein; `..` darf nicht über den Paketstamm hinausgehen"
+
+[diagnostics.E1640]
+message = "Ein `{insere}`-Initialisierer muss `{textus}` oder `{lista}<b8>` deklarieren"
+help = "Deklariere `{textus}` für UTF-8-Text oder `{lista}<b8>` für Rohbytes"
+
+[diagnostics.E1641]
+message = "Ein `{insere}`-Initialisierer hat keinen `{textus}`- oder `{lista}<b8>`-Zielplatz für seinen Typ"
+help = "Binde ihn an eine typisierte Konstante: `{fixum} {textus} NAME = {insere} \"pfad\"` für UTF-8-Text oder `{fixum} {lista}<b8> NAME = {insere} \"pfad\"` für Rohbytes"
+
+[diagnostics.E1642]
+message = "`{name}` auf oberster Ebene: veränderlicher Zustand auf Modulebene existiert nicht"
+help = "Ein Wert auf Modulebene ist eine Kompilierzeitkonstante: `{fixum} T X = ...`; ein Laufzeitwert gehört in eine Funktion"
+
+[diagnostics.E1643]
+message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket aufgerufen werden"
+help = "Rufe stattdessen eine öffentliche Methode von `{owner}` auf"
+
+[diagnostics.E1644]
+message = "`{owner}` kann nicht aus einem anderen Paket konstruiert werden, weil das Feld `{member}` paketintern ist"
+help = "Konstruiere oder aktualisiere `{owner}` über eine öffentliche Konstruktorfunktion oder Methode"
+
+[diagnostics.E1645]
+message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket gelesen werden"
+help = "Verwende ein öffentliches Mitglied von `{owner}`"
+
+[diagnostics.E1646]
+message = "`{member}` von `{owner}` ist paketintern und kann nicht aus einem anderen Paket beschrieben werden"
+help = "Verwende ein öffentliches Mitglied oder eine öffentliche Methode von `{owner}`"
+
+[diagnostics.E1647]
+message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul aufgerufen werden"
+help = "Rufe stattdessen eine öffentliche Methode von `{owner}` auf"
+
+[diagnostics.E1648]
+message = "`{owner}` kann hier nicht konstruiert werden, weil das Feld `{member}` im Definitionsmodul privat ist"
+help = "Konstruiere oder aktualisiere `{owner}` über eine Konstruktorfunktion oder Methode in seinem Definitionsmodul"
+
+[diagnostics.E1649]
+message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul gelesen werden"
+help = "Lies es über eine öffentliche Methode von `{owner}` oder eine Hilfsfunktion in seinem Definitionsmodul"
+
+[diagnostics.E1650]
+message = "`{member}` ist privat im Definitionsmodul von `{owner}` und kann nicht aus einem anderen Modul beschrieben werden"
+help = "Aktualisiere es über eine öffentliche Methode von `{owner}` oder eine Hilfsfunktion in seinem Definitionsmodul"
+
+[diagnostics.E1651]
+message = "`{member}` wird über eine Vereinigung beschrieben, deren Mitglieder unterschiedliche Sichtbarkeiten deklarieren: {detail}"
+help = "Deklariere `{member}` auf jedem Mitglied der Vereinigung mit derselben Sichtbarkeit"
+
+[diagnostics.E1652]
+message = "Der `{praefixum}`-Initialisierer von `{name}` liest `{captured}`, einen Parameter oder eine lokale Bindung des umschließenden Rumpfs"
+help = "Ein Bauzeit-Rumpf kann keine umschließenden lokalen Bindungen lesen. Verschiebe lokal abhängige Arbeit aus `{praefixum}` heraus oder lagere nur unabhängige Werte in eine Modulkonstante aus"
+
+[diagnostics.E1653]
+message = "Der `{praefixum}`-Initialisierer von `{name}` ist zur Bauzeit fehlgeschlagen: {message}"
+help = "Behebe die Operation oder Bedingung, die das Scheitern der Bauzeitberechnung verursacht hat"
+
+[diagnostics.E1654]
+message = "Der `{praefixum}`-Initialisierer von `{name}` erreicht `{effect}` über {chain}"
+help = "Ein Bauzeit-Rumpf darf rechnen, Schleifen ausführen und reine Faber-Funktionen aufrufen; `{ad}`, Warten, asynchroner Code, externer Code sowie Ein- und Ausgabe sind unzulässig"
+
+[diagnostics.E1655]
+message = "Der `{praefixum}`-Initialisierer von `{name}` erreicht `{callee}`, einen Import, den die Bauzeitauswertung in dieser Analyse nicht ausführt"
+help = "Die Auswertung folgt Aufrufen in andere Module eines Pakets: verschiebe die Berechnung in dieses Modul oder analysiere das Paket"
+
+[diagnostics.E1656]
+message = "Der `{praefixum}`-Initialisierer von `{name}` endete ohne Ergebniswert"
+help = "Beende jeden Pfad des Rumpfs mit `{redde}` und dem Ergebniswert"
+
+[diagnostics.E1657]
+message = "`{praefixum}` ist nur als Initialisierer einer `=`-Konstante zulässig: einer Modulkonstante, einer Blockkonstante oder eines {genus}-Feld-Standardwerts"
+help = "Verschiebe die Berechnung in einen Konstanten-Initialisierer: `{fixum} T NAME = {praefixum}` gefolgt von einem Block"
+
+[diagnostics.E1658]
+message = "Der Wert des `{praefixum}`-Initialisierers `{name}` besitzt keine Literalform"
+help = "Gib Skalare, Text, Sammlungen daraus, Tupel oder eine nicht-generische Klasse zurück; niemals Lambdas oder Handles"
+
+[diagnostics.E1659]
+message = "Der `{praefixum}`-Initialisierer von `{name}` wurde nicht innerhalb von {limit} beendet"
+help = "Verringere den Rechenaufwand und prüfe auf eine Endlosschleife oder unbegrenzte Rekursion"
+
+[diagnostics.E1660]
+message = "Der `{praefixum}`-Initialisierer von `{name}` hängt vom Typparameter `{param}` ab"
+help = "Ein Bauzeit-Rumpf läuft einmalig, nicht pro Instanziierung: halte `{param}` aus dem Rumpf fern oder verschiebe die Konstante aus der generischen Deklaration"
+
+[diagnostics.E1661]
+message = "Der `{praefixum}`-Initialisierer von `{name}` kann zur Bauzeit nicht ausgeführt werden: {detail}"
+help = "Formuliere den Rumpf mit Konstrukten um, die der Bauzeit-Ausführer unterstützt, wie reinen Ausdrücken, Schleifen und reinen Faber-Aufrufen"
+
+[diagnostics.E1664]
+message = "Ein begrenzter Pufferwert vom benannten Ort `{name}` kann nicht erfasst werden"
+help = "Begrenzte Puffer können nicht von einem benannten Ort erfasst werden; übergib den Puffer stattdessen als Lambda-Parameter"
+
+[diagnostics.E1665]
+message = "Der begrenzte Pufferwert vom benannten Ort `{name}` kann nicht ohne explizite Übernahme verwendet werden"
+help = "Begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder `{de}`"
+
+[diagnostics.E1666]
+message = "Der begrenzte Pufferwert vom benannten Ort `{name}` kann nicht ohne explizite Übernahme verwendet werden"
+help = "Begrenzte Puffer sind explizite Werte: binde mit `{copy}`, `{own}` oder `{de}`"
+
+[diagnostics.I0001]
+message = "Der Kern `{kernel}` läuft serialisiert auf dem Gerät {device}"
+
+[diagnostics.W0001]
+message = "Das Sprachpaket '{pack}' hat eine schlüsselwortähnliche Schreibweise '{spelling}' erkannt"
+help = "Verwende '{suggestion}', falls dieses Schlüsselwort gemeint war; '{spelling}' ist so wie geschrieben ein gültiger Bezeichner"
+
+[diagnostics.W0002]
+message = "Der Quelltext hat kein deklariertes Sprachpaket und seine Schlüsselwörter entsprechen '{detected}'"
+help = "Deklariere das Sprachpaket im Frontmatter mit `+++ locale = \"{detected}\" +++` oder übergib `--locale {detected}`; dieser Hinweis wählt das Sprachpaket nicht aus"
+
+[diagnostics.W0003]
+message = "Der Bezeichner '{identifier}' mischt Schriftsysteme: {scripts}"
+help = "Prüfe auf verwechselbare Zeichen aus einem anderen Alphabet; der Name wird so wie geschrieben akzeptiert"
+
+[diagnostics.W0008]
+message = "Ungenutzte Variable"
+help = "Entferne die Variable oder stelle ihr '_' voran"
+
+[diagnostics.W0011]
+message = "Ungenutzter Import"
+help = "Entferne den ungenutzten Import"
+
+[diagnostics.W0013]
+message = "Ungenutzte Funktion"
+help = "Entferne die Funktion oder markiere sie als verwendet"
+
+[diagnostics.W0015]
+message = "Unerreichbarer Code"
+help = "Entferne den unerreichbaren Code"
+
+[diagnostics.W0017]
+message = "Unnötige Typumwandlung"
+help = "Entferne die überflüssige Typumwandlung"
+
+[diagnostics.W0019]
+message = "Wirkungslos auf diesem Ziel"
+help = "Entferne das Konstrukt oder schränke es auf das passende Ziel ein"
+
+[diagnostics.W0022]
+message = "Explizite {ignotum}-Annotation"
+help = "Bevorzuge eine konkrete Typannotation, damit die Typprüfung präzise bleibt"
+
+[diagnostics.W0025]
+message = "Unnötiges `änderbar`"
+help = "Verwende `sei`, wenn die Bindung nie neu zugewiesen wird"
+
+[diagnostics.W0028]
+message = "Monomorpher Platzhalter wurde zu einer mehrgliedrigen Vereinigung aufgelöst"
+help = "Verwende einen expliziten Vereinigungstyp oder einen `∪`-Platzhalter, falls eine Summe gemeint war"
+
+[diagnostics.W0030]
+message = "Vereinigungs-Platzhalter wurde monomorph aufgelöst"
+help = "Verwende `_`, falls nur ein einzelner Typ gemeint ist"
+
+[diagnostics.W0032]
+message = "Lange Zeichenkettenverkettung; eine Zeichenkettenvorlage ist vorzuziehen"
+help = "Verwende für lange Verkettungen eine Zeichenkettenvorlage (\"...§...\"(argumente))"
+
+[diagnostics.W0033]
+message = "Lange Zeichenkettenverkettung; eine Zeichenkettenvorlage ist vorzuziehen"
+help = "Verwende für lange Verkettungen eine Zeichenkettenvorlage (\"...§...\"(argumente))"
+
+[diagnostics.W0034]
+message = "Lokale `änderbar`-Bindungen sind unüblich; ein `änderbar`-Parameter ist vorzuziehen"
+help = "Deklariere die exklusive Ausleihe als `änderbar`-Parameter statt als lokale Bindung"
+
+[diagnostics.W0035]
+message = "Die Bindung verdeckt die Markierung für leere Sammlungen"
+help = "Wähle einen anderen Bindungsnamen, wenn die Markierung für leere Sammlungen benötigt wird"
+
+[diagnostics.W0036]
+message = "`{word}` verdeckt das eingebaute Wort"
+help = "{?console|Importiere den Konsolen-Namensraum und rufe die eingebaute Funktion als `console.|()` auf}{?method|Rufe es als `x.|()` auf}"
+
+[diagnostics.W0037]
+message = "Die Bindung verdeckt die Markierung für leere Sammlungen"
+help = "Wähle einen anderen Bindungsnamen, wenn die Markierung für leere Sammlungen benötigt wird"
+
+[diagnostics.W0038]
+message = "Die Bindung verdeckt das Wertliteral `{keyword}`"
+help = "Wähle einen anderen Bindungsnamen, wenn das Literal `{keyword}` benötigt wird"
+
+[diagnostics.W0039]
+message = "Unbegrenzte {textus}-Skalarindizierung durchläuft UTF-8 und bricht bei Nicht-ASCII-Skalaren ab"
+help = "Wandle für O(1)-Indizierung in `text<{magnitudo} N>` um oder verwende `{itera} {ex}`, um Unicode-Skalare zu durchlaufen"
+
+[diagnostics.W0040]
+message = "Der Typtest nennt ein Mitglied, das diese Vereinigung nicht enthalten kann"
+help = "Grenze mit einem von der Vereinigung deklarierten Mitglied ein oder korrigiere den geprüften Typ"
+
+[diagnostics.W0041]
+message = "Der Typtest `{type}` ist wirkungslos: kein Mitglied von `{union}`"
+help = "Grenze mit einem von der Vereinigung deklarierten Mitglied ein oder korrigiere den geprüften Typ"
+
+[diagnostics.W0042]
+message = "Die Vereinigung hat keine gemeinsamen Mitglieder; bis zur Eingrenzung nur speicherbar"
+help = "Grenze vor jedem Mitgliederzugriff mit `{est}`/`{discerne}` ein; die Vereinigung selbst ist nur speicherbar"
+
+[diagnostics.W0043]
+message = "Die Vereinigung `{union}` hat keine gemeinsamen Mitglieder; sie ist bis zur Eingrenzung nur speicherbar"
+help = "Grenze vor jedem Mitgliederzugriff mit `{est}` oder `{discerne}` ein; die Vereinigung selbst ist nur speicherbar"
+
+[diagnostics.W0044]
+message = "Eine gleichnamige Methode mit abweichenden Signaturen ist nicht gemeinsam nutzbar"
+help = "Gleiche die Signaturen der Bestandteile an oder benenne eine Methode um, um sie gemeinsam nutzbar zu halten"
+
+[diagnostics.W0045]
+message = "Die Methode `{method}` ist in `{union}` nicht gemeinsam nutzbar: die Signaturen der Bestandteile weichen ab"
+help = "Gleiche die Signaturen der Bestandteile an oder benenne eine Methode um, um sie gemeinsam nutzbar zu halten"
+
+[diagnostics.W0046]
+message = "Die Funktion überschreitet das Komplexitätsbudget"
+help = "Teile die Funktion auf oder erhöhe das Budget"
+
+[diagnostics.W0047]
+message = "`{annotation}` an einem Mitglied ist überflüssig; Mitglieder sind standardmäßig öffentlich"
+help = "Entferne die Anmerkung; Mitglieder sind standardmäßig öffentlich"
+
+[diagnostics.W0048]
+message = "Die Abdeckung dieses Musterabgleichs konnte für seine Musterarten nicht berechnet werden; Vollständigkeit wurde nicht geprüft"
+help = "Füge einen '{ceterum}'-Zweig hinzu oder teile den Abgleich auf, sodass jede Musterart prüfbar ist"
+
+[diagnostics.W0049]
+message = "`{name}`: ein führender `_` entspricht nicht dem Faber-Stil"
+help = "Entferne den führenden `_`; unmarkierte Deklarationen auf oberster Ebene sind bereits privat"
+
+[diagnostics.W0050]
+message = "`{type}.{field}` kann einen schließbaren Wert in einem Referenzzyklus halten; ein Zyklus erreicht nie seine letzte Referenz, sodass der Wert nicht automatisch geschlossen wird"
+help = "Rufe `close()` explizit auf oder brich den Referenzzyklus auf"
+
+[diagnostics.W0051]
+message = "Ein nachgestellter `u32`-Kernparameter wird als Spur-ID gebunden; die positionelle Spurform läuft aus"
+help = "Binde die Iterationskoordinate mit `{apud}` an einer `{filum}`-Schleife: `{itera} {ex} t {apud} [i, j] {filum} spur {fixum} v`"
+
+[diagnostics.W0052]
+message = "`{parameter}` ist nur deshalb die Spur-ID des Kerns `{kernel}`, weil es der nachgestellte `u32`-Parameter ist; die positionelle Spurform läuft zugunsten von `{filum}` aus"
+help = "Binde die Iterationskoordinate mit `{apud}` an einer `{filum}`-Schleife: `{itera} {ex} t {apud} [i, j] {filum} spur {sit} v`"
+
+[diagnostics.W0053]
+message = "Ein Index innerhalb eines Kerns konnte nicht als bereichssicher bewiesen werden; er bleibt geprüft (ein Vergleich pro Spur, fatal bei Fehlschlag)"
+help = "Begrenze den Index mit einem Bereichstyp (wie `sättigend<ganzzahl, 0 .. N>`) oder einer Grenzwache, oder lies mit `hole`"
+
+[diagnostics.W0054]
+message = "Diese Zeichenkette maskiert `\\\"`; schreibe sie mit «...», was ohne Maskierung auskommt"
+help = "Verwende «...» für Text, der Anführungszeichen enthält"
+
+[diagnostics.W0057]
+message = "Nichts innerhalb dieser {capta}-Grenze kann fehlschlagen: ihr Fehlerkanal ist leer"
+help = "Entferne die Grenze oder rufe darin etwas Fehlschlagbares auf"
+
+[diagnostics.W0059]
+message = "Die Import-Bindungsform `{form}` wurde eingestellt"
+help = "Schreibe `{importa} {ex} \"...\" {sit} name`, um ein Modul zu binden (der Name kann entfallen, wenn er dem Standard entspricht), oder `{sit} {{ mitglied [als alias], ... }`, um Mitglieder zu binden"
+
+[diagnostics.W0060]
+message = "Dieses Lesen von `{tensor}` synchronisiert den Start von `{kernel}` innerhalb des Stapelblocks"
+help = "Verschiebe das Lesen hinter den Block oder entferne es; der Stapelblock verzögert den Start bereits"
+
+[diagnostics.W0061]
+message = "Dieses Lesen von `{tensor}` synchronisiert den Start von `{kernel}` innerhalb des Stapelblocks"
+help = "Verschiebe das Lesen hinter den Block oder entferne es; der Stapelblock verzögert den Start bereits"
+
+[diagnostics.W0062]
+message = "Eine explizite {width}-Bindung benötigt eine Laufzeitprüfung, wenn ein bewiesener {natural}-Wert verengt wird"
+help = "Deklariere die Bindung in der eigenen Breite des Werts oder lass die Annotation weg; verenge nur dort, wo das bewiesene Intervall passt"
+
+[diagnostics.W0063]
+message = "Typisiere dies in einem Kern explizit"
+help = "Schreibe `i32` (oder eine andere explizite Ganzzahlbreite)"
+
+[diagnostics.W0064]
+message = "Diese Ein-/Ausgabeform ist veraltet"
+help = "Verwende stattdessen `console.out`, `console.err` oder `console.read_line()`"
 
 [diagnostics.ERR001]
 message = "Datei nicht gefunden"
@@ -2325,23 +2084,3 @@ help = "Verwende eine Schiebeanzahl innerhalb der Bitbreite des Typs."
 [diagnostics.ERR037]
 message = "Ganzzahlpotenz fehlgeschlagen: negativer Exponent"
 help = "Verwende bei Ganzzahlpotenzen einen nicht-negativen Exponenten."
-
-[diagnostics.WARN040]
-message = "Typisiere dies in einem Kern explizit"
-help = "Schreibe `i32` (oder eine andere explizite Ganzzahlbreite)"
-
-[diagnostics.WARN040.issues.nucleum_untyped_int_literal]
-message = "Typisiere dies in einem Kern explizit"
-help = "Schreibe `i32` (oder eine andere explizite Ganzzahlbreite)"
-
-[diagnostics.WARN042]
-message = "Bevorzuge `≡`, wenn beide Operandentypen bereits übereinstimmen"
-help = "Verwende `≡` / `≢`, wenn beide Operanden bereits denselben konkreten Typ haben"
-
-[diagnostics.WARN041]
-message = "Diese Ein-/Ausgabeform ist veraltet"
-help = "Verwende stattdessen `console.out`, `console.err` oder `console.read_line()`"
-
-[diagnostics.WARN041.issues.io_form_deprecated]
-message = "Diese Ein-/Ausgabeform ist veraltet"
-help = "Verwende stattdessen `console.out`, `console.err` oder `console.read_line()`"

@@ -57,9 +57,12 @@ fn diagnostic_issue_is_catalogued_in_every_embedded_locale_pack() {
             crate::locale::workspace_locale_pack_path(locale),
         )
         .unwrap_or_else(|error| panic!("{locale} locale pack failed to load: {error}"));
+        let flat_code = radix_diagnostics::lookup_by_legacy("SEM010", Some(ISSUE))
+            .expect("issue must be registered")
+            .code();
         assert!(
-            pack.diagnostics["SEM010"].issues.contains_key(ISSUE),
-            "{locale} pack is missing SEM010:{ISSUE}"
+            pack.diagnostics.contains_key(flat_code),
+            "{locale} pack is missing {flat_code} (SEM010:{ISSUE})"
         );
     }
 }

@@ -6,5 +6,5 @@
 #   tokens, placeholders, or code names.
 
 entry = [
-    { pack = "pt-BR", code = "SEM006", issue = "kernel_invalid_path", field = "message", reason = "language-neutral" },
+    { pack = "pt-BR", code = "E0576", field = "message", reason = "language-neutral" },
 ]

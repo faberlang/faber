@@ -120,13 +120,23 @@ fn owned_installed_pack_toml(locale: &str) -> toml::Value {
 }
 
 fn issue_row_field<'a>(pack: &'a toml::Value, locale: &str, code: &str, issue: &str, field: &str) -> &'a str {
-    pack.get("diagnostics")
-        .and_then(|v| v.get(code))
-        .and_then(|v| v.get("issues"))
-        .and_then(|v| v.get(issue))
-        .and_then(|v| v.get(field))
-        .and_then(toml::Value::as_str)
-        .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}.issues.{issue}].{field}"))
+    let flat = crate::diagnostics::lookup_by_legacy(code, Some(issue))
+        .map(crate::diagnostics::DiagnosticId::code)
+        .and_then(|flat_code| {
+            pack.get("diagnostics")
+                .and_then(|v| v.get(flat_code))
+                .and_then(|v| v.get(field))
+                .and_then(toml::Value::as_str)
+        });
+    flat.or_else(|| {
+        pack.get("diagnostics")
+            .and_then(|v| v.get(code))
+            .and_then(|v| v.get("issues"))
+            .and_then(|v| v.get(issue))
+            .and_then(|v| v.get(field))
+            .and_then(toml::Value::as_str)
+    })
+    .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}.issues.{issue}].{field}"))
 }
 
 #[test]

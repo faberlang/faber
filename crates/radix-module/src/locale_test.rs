@@ -54,12 +54,24 @@ fn diagnostic_with_code(code: &'static str, args: Vec<DiagnosticArg>) -> Diagnos
     Diagnostic::error(code).with_code(code).with_args(args)
 }
 
+fn diagnostic_row<'a>(pack: &'a LocalePack, code: &str, issue: Option<&str>) -> Option<&'a DiagnosticTemplate> {
+    if let Some(id) = crate::diagnostics::lookup_by_legacy(code, issue)
+        && let Some(row) = pack.diagnostics.get(id.code())
+    {
+        return Some(row);
+    }
+    match issue {
+        Some(issue) => pack
+            .diagnostics
+            .get(code)
+            .and_then(|template| template.issues.get(issue)),
+        None => pack.diagnostics.get(code),
+    }
+}
+
 fn assert_issue_template(pack: &LocalePack, code: &str, issue: &str) {
     assert!(
-        pack.diagnostics
-            .get(code)
-            .and_then(|template| template.issues.get(issue))
-            .is_some(),
+        diagnostic_row(pack, code, Some(issue)).is_some(),
         "missing {code}.{issue} issue template in {}",
         pack.metadata.id
     );
@@ -449,8 +461,14 @@ fn latin_pack_projects_existing_registries() {
     assert_eq!(pack.keywords["si"].canonical, "si");
     assert_eq!(pack.types["textus"].canonical, "textus");
     assert_eq!(pack.types["lista"].canonical, "lista");
-    assert!(pack.diagnostics.contains_key("PARSE011"));
-    assert!(pack.diagnostics.contains_key("SEM012"));
+    assert!(
+        pack.diagnostics
+            .contains_key(crate::diagnostics::DiagnosticId::FunctionNameAbsent.code())
+    );
+    assert!(
+        pack.diagnostics
+            .contains_key(crate::diagnostics::DiagnosticId::TypeMismatch.code())
+    );
     assert!(validate_locale_pack(&pack).is_empty());
 }
 
@@ -464,11 +482,8 @@ fn generated_latin_pack_templates_render_as_safe_code_fallbacks() {
         .expect("generated Latin template should render")
         .expect("known catalog code should have a template");
 
-    assert_eq!(rendered.message, "SEM010");
-    assert_eq!(
-        rendered.help.as_deref(),
-        Some("make the expression type match the expected type")
-    );
+    assert_eq!(rendered.message, crate::diagnostics::DiagnosticId::TypeMismatch.code());
+    assert_eq!(rendered.help, None);
 }
 
 #[test]
@@ -1042,9 +1057,12 @@ fn type_issue_templates_render_their_exact_rows_in_all_installed_packs() {
     for locale in &locales {
         let pack = installed_pack(locale);
         for issue in ISSUES {
-            let row = pack.diagnostics["PARSE001"]
-                .issues
-                .get(issue)
+            let flat_code = crate::diagnostics::lookup_by_legacy("PARSE001", Some(issue))
+                .expect("PARSE001 issue must be registered")
+                .code();
+            let row = pack
+                .diagnostics
+                .get(flat_code)
                 .expect("explicit type issue row, not base fallback");
             let diagnostic = diagnostic_with_code("PARSE001", vec![diagnostic_arg("issue", issue)]);
             let rendered = pack
@@ -1109,9 +1127,12 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
     for locale in &locales {
         let pack = installed_pack(locale);
         for issue in ISSUES {
-            let row = pack.diagnostics["PARSE001"]
-                .issues
-                .get(issue)
+            let flat_code = crate::diagnostics::lookup_by_legacy("PARSE001", Some(issue))
+                .expect("PARSE001 issue must be registered")
+                .code();
+            let row = pack
+                .diagnostics
+                .get(flat_code)
                 .expect("explicit declaration issue row");
             let diagnostic = diagnostic_with_code("PARSE001", vec![diagnostic_arg("issue", issue)]);
             let rendered = pack
@@ -1436,7 +1457,7 @@ fn installed_latin_pack_has_structural_templates_for_catalog_codes() {
         parse_diagnostic(ParseErrorKind::FunctionNameAbsent, vec![diagnostic_arg("functio", "functio")]),
         parse_diagnostic(
             ParseErrorKind::ExpressionInvalid,
-            vec![diagnostic_arg("issue", "type_call_constructor")],
+            vec![diagnostic_arg("issue", "constructor_requires_empty_braces")],
         ),
         semantic_diagnostic(
             SemanticErrorKind::TypeMismatch,
@@ -1447,10 +1468,16 @@ fn installed_latin_pack_has_structural_templates_for_catalog_codes() {
             ],
         ),
     ] {
-        assert!(
-            pack.diagnostics
-                .contains_key(diagnostic.code.expect("coded diagnostic"))
-        );
+        let flat_code = diagnostic
+            .diagnostic_id()
+            .or_else(|| {
+                diagnostic
+                    .code
+                    .and_then(|code| crate::diagnostics::lookup_by_legacy(code, diagnostic.issue()))
+            })
+            .expect("coded diagnostic should map to flat code")
+            .code();
+        assert!(pack.diagnostics.contains_key(flat_code));
     }
 }
 
@@ -1500,7 +1527,10 @@ fn installed_nonlatin_packs_keep_required_structural_rows() {
         let pack = installed_pack(locale);
         assert_eq!(pack.metadata.id, locale);
         assert!(validate_locale_pack(&pack).is_empty(), "{locale} pack should validate");
-        assert!(pack.diagnostics.contains_key("LOCALE002"));
+        assert!(
+            pack.diagnostics
+                .contains_key(crate::diagnostics::DiagnosticId::LocaleKeywordSuggestion.code())
+        );
         assert_issue_template(&pack, "LEX004", "unexpected_character");
         assert_issue_template(&pack, "SEM001", "unknown_identifier");
     }
@@ -2446,24 +2476,16 @@ fn installed_packs_carry_census_diagnostic_issue_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for (key, family) in family_by_key {
+            let flat_code = crate::diagnostics::lookup_by_legacy(family, Some(key))
+                .expect("census diagnostic issue must be registered")
+                .code();
             let template = pack
                 .diagnostics
-                .get(*family)
-                .and_then(|fam| fam.issues.get(*key))
-                .unwrap_or_else(|| panic!("{locale} pack is missing {family}.{key}"));
-            assert!(!template.message.is_empty(), "{locale} {family}.{key} needs a message");
-        }
-        // SEM008 carries only schema_nested_column among the six keys: the
-        // other five raise under SEM005/SEM002/PARSE010, so their rows must
-        // not sit under SEM008 (family-scoped lookup would never reach them).
-        let sem008 = pack.diagnostics.get("SEM008").expect("SEM008 family row");
-        for (key, family) in family_by_key {
-            if *family == "SEM008" {
-                continue;
-            }
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} pack is missing {flat_code} ({family}.{key})"));
             assert!(
-                !sem008.issues.contains_key(*key),
-                "{locale} SEM008 must not carry {key}; it raises under {family}"
+                !template.message.is_empty(),
+                "{locale} {flat_code} ({family}.{key}) needs a message"
             );
         }
     }
@@ -2526,11 +2548,7 @@ fn census_diagnostic_rows_render_from_their_raising_families() {
                     panic!("{locale} {family}.{key} raised diagnostic must resolve a pack row (family-scoped lookup)")
                 });
 
-            let row = pack
-                .diagnostics
-                .get(*family)
-                .and_then(|fam| fam.issues.get(*key))
-                .expect("row exists under the raising family");
+            let row = diagnostic_row(&pack, family, Some(key)).expect("row exists under the raising family");
             assert_eq!(
                 rendered.message,
                 pack_row_message(&pack, &diag.args, row),
@@ -2888,9 +2906,14 @@ fn every_installed_pack_renders_do_catch_after_while() {
 fn item_list_separator_issue_rows_exist_in_every_installed_pack() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
-        let issues = &owned.diagnostics["PARSE001"].issues;
         for issue in ["item_list_missing_separator", "item_list_trailing_comma"] {
-            assert!(issues.contains_key(issue), "{locale} must own PARSE001.{issue}");
+            let flat_code = crate::diagnostics::lookup_by_legacy("PARSE001", Some(issue))
+                .expect("PARSE001 separator issue must be registered")
+                .code();
+            assert!(
+                owned.diagnostics.contains_key(flat_code),
+                "{locale} must own {flat_code} (PARSE001.{issue})"
+            );
         }
         let diagnostic = parse_diagnostic(
             ParseErrorKind::Expected,
@@ -2937,11 +2960,8 @@ fn installed_packs_render_frontend_review_issue_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(code, issue) in ROWS {
-            let row = owned
-                .diagnostics
-                .get(code)
-                .and_then(|template| template.issues.get(issue))
-                .unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+            let row =
+                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
                 "{locale} {code}.{issue} message must not be empty"
@@ -2981,11 +3001,8 @@ fn installed_packs_render_lex002_float_and_sem008_conversion_signature_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(code, issue) in ROWS {
-            let row = owned
-                .diagnostics
-                .get(code)
-                .and_then(|template| template.issues.get(issue))
-                .unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+            let row =
+                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
                 "{locale} {code}.{issue} message must not be empty"
@@ -3039,10 +3056,7 @@ fn installed_packs_render_parse001_copy_duplicate_implements_import_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get("PARSE001")
-                .and_then(|template| template.issues.get(issue))
+            let row = diagnostic_row(&owned, "PARSE001", Some(issue))
                 .unwrap_or_else(|| panic!("{locale} must own PARSE001.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
@@ -3106,10 +3120,7 @@ fn installed_packs_render_parse001_annotation_label_spread_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get("PARSE001")
-                .and_then(|template| template.issues.get(issue))
+            let row = diagnostic_row(&owned, "PARSE001", Some(issue))
                 .unwrap_or_else(|| panic!("{locale} must own PARSE001.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
@@ -3327,11 +3338,8 @@ fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_r
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get(code)
-                .and_then(|template| template.issues.get(issue))
-                .unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+            let row =
+                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
                 "{locale} {code}.{issue} message must not be empty"
@@ -3394,10 +3402,7 @@ fn installed_packs_render_parse002_range_and_json_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get("PARSE002")
-                .and_then(|template| template.issues.get(issue))
+            let row = diagnostic_row(&owned, "PARSE002", Some(issue))
                 .unwrap_or_else(|| panic!("{locale} must own PARSE002.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
@@ -3480,11 +3485,8 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get(code)
-                .and_then(|template| template.issues.get(issue))
-                .unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+            let row =
+                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
                 "{locale} {code}.{issue} message must not be empty"
@@ -3556,11 +3558,8 @@ fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
-            let row = owned
-                .diagnostics
-                .get(code)
-                .and_then(|template| template.issues.get(issue))
-                .unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+            let row =
+                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
             assert!(
                 !row.message.trim().is_empty(),
                 "{locale} {code}.{issue} message must not be empty"
@@ -4468,7 +4467,7 @@ fn installed_packs_render_braced_templates_literally() {
             .unwrap_or_else(|err| {
                 panic!("{locale} SEM016.inferred_constructor_no_expected_type should render: {err:?}")
             })
-            .unwrap_or_else(|| panic!("{locale} SEM016 row should exist"));
+            .unwrap_or_else(|| panic!("{locale} SEM016 row should render"));
         assert!(
             !rendered
                 .message
@@ -4476,13 +4475,12 @@ fn installed_packs_render_braced_templates_literally() {
             "{locale} SEM016.inferred_constructor_no_expected_type must not miss a template placeholder: {}",
             rendered.message
         );
-        // The row is `en`/`la` owned; the other packs fall back to the base
-        // SEM016 row, so only the owning templates can prove the literal brace.
+        // The row is owned by en/la and translated packs carrying E1371; other
+        // packs preserve fallback prose with a missing-row marker, so only owning
+        // packs prove the literal brace.
         if pack
             .diagnostics
-            .get("SEM016")
-            .and_then(|template| template.issues.get("inferred_constructor_no_expected_type"))
-            .is_some()
+            .contains_key(crate::diagnostics::DiagnosticId::InferredConstructorNoExpectedType.code())
         {
             assert!(
                 rendered.message.contains("{ … }"),
@@ -4501,7 +4499,7 @@ fn installed_packs_render_braced_templates_literally() {
             let rendered = pack
                 .render_diagnostic_text(&diagnostic)
                 .unwrap_or_else(|err| panic!("{locale} {code}.{issue} should render: {err:?}"))
-                .unwrap_or_else(|| panic!("{locale} {code} row should exist"));
+                .unwrap_or_else(|| panic!("{locale} {code}.{issue} row should render"));
             assert!(
                 !rendered
                     .message
@@ -4529,9 +4527,8 @@ fn evm_refusal_templates_accept_the_structured_backend_facts() {
     for locale in ["en", "la"] {
         let pack = installed_pack(locale);
         assert!(
-            pack.diagnostics["PKG001"]
-                .issues
-                .contains_key("evm_unsupported")
+            pack.diagnostics
+                .contains_key(crate::diagnostics::DiagnosticId::EvmUnsupported.code())
         );
         assert!(
             pack.render_diagnostic_text(&diagnostic)
@@ -4574,7 +4571,10 @@ fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
             .render_diagnostic_text(&diagnostic)
             .expect("shape issue template should render")
             .expect("shape issue row should exist");
-        let row = &pack.diagnostics["SEM010"].issues[issue];
+        let flat_code = crate::diagnostics::lookup_by_legacy("SEM010", Some(issue))
+            .expect("SEM010 shape issue must be registered")
+            .code();
+        let row = &pack.diagnostics[flat_code];
         assert_eq!(rendered.message, row.message, "{locale}.{issue}");
         assert!(rendered.help.is_some(), "{locale}.{issue}");
     }

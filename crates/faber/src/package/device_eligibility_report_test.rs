@@ -94,9 +94,8 @@ fn device_eligibility_report_templates_render_english_and_latin() {
             .expect("template");
         assert!(!text.message.is_empty());
         assert!(
-            pack.diagnostics["INFO001"]
-                .issues
-                .contains_key("device_eligibility")
+            pack.diagnostics
+                .contains_key(radix::module::diagnostics::DiagnosticId::DeviceEligibility.code())
         );
     }
 }

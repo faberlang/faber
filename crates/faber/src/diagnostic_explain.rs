@@ -195,11 +195,17 @@ fn resolve_diagnostic_row(
     pack: &LocalePack,
     key: &DiagnosticLookupKey,
 ) -> Option<DiagnosticExplanation> {
-    let code_template = pack.diagnostics.get(&key.code)?;
-    let selected = match key.issue.as_deref() {
-        Some(issue) => code_template.issues.get(issue)?,
-        None => code_template,
-    };
+    if let Some(code_template) = pack.diagnostics.get(&key.code) {
+        let selected = match key.issue.as_deref() {
+            Some(issue) => code_template.issues.get(issue)?,
+            None => code_template,
+        };
+        return Some(DiagnosticExplanation::from_template(
+            query, key, pack, selected,
+        ));
+    }
+    let id = radix::module::diagnostics::lookup_by_legacy(&key.code, key.issue.as_deref())?;
+    let selected = pack.diagnostics.get(id.code())?;
     Some(DiagnosticExplanation::from_template(
         query, key, pack, selected,
     ))

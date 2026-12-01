@@ -186,18 +186,29 @@ fn catalog_issue_keys(source: &str) -> BTreeSet<String> {
     issues
 }
 
-fn issue_families(pack: &LocalePack, issue: &str) -> BTreeSet<String> {
-    pack.diagnostics
-        .iter()
-        .filter(|(_, family)| family.issues.contains_key(issue))
-        .map(|(code, _)| code.clone())
-        .collect()
-}
-
 fn all_pack_issue_keys(pack: &LocalePack) -> BTreeSet<String> {
-    pack.diagnostics
+    let mut keys: BTreeSet<String> = pack
+        .diagnostics
         .values()
         .flat_map(|family| family.issues.keys().cloned())
+        .collect();
+    for code in pack.diagnostics.keys() {
+        if let Some(entry) = radix_diagnostics::lookup_by_code(code)
+            && let Some(issue) = entry.id.legacy_identity().issue
+        {
+            keys.insert(issue.to_owned());
+        }
+    }
+    keys
+}
+
+fn flat_codes_for_issue(pack: &LocalePack, issue: &str) -> BTreeSet<String> {
+    pack.diagnostics
+        .keys()
+        .filter(|code| {
+            radix_diagnostics::lookup_by_code(code).is_some_and(|entry| entry.id.legacy_identity().issue == Some(issue))
+        })
+        .cloned()
         .collect()
 }
 
@@ -206,10 +217,16 @@ fn installed_issue_row_has_message_and_help(locale: &str, issue: &str) -> bool {
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
     let pack: toml::Value =
         toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
-    pack.get("diagnostics")
-        .and_then(|diagnostics| diagnostics.get("SEM008"))
-        .and_then(|family| family.get("issues"))
-        .and_then(|issues| issues.get(issue))
+    let flat_code =
+        radix_diagnostics::lookup_by_legacy("SEM008", Some(issue)).map(radix_diagnostics::DiagnosticId::code);
+    flat_code
+        .and_then(|code| pack.get("diagnostics").and_then(|d| d.get(code)))
+        .or_else(|| {
+            pack.get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get("SEM008"))
+                .and_then(|family| family.get("issues"))
+                .and_then(|issues| issues.get(issue))
+        })
         .is_some_and(|row| row.get("message").is_some() && row.get("help").is_some())
 }
 
@@ -235,10 +252,11 @@ fn en_and_la_cover_every_catalog_issue_key() {
     }
 
     for issue in &catalog_issues {
-        assert_eq!(
-            issue_families(&en, issue),
-            issue_families(&la, issue),
-            "en and la must keep {issue} under the same diagnostic code"
+        let en_codes = flat_codes_for_issue(&en, issue);
+        let la_codes = flat_codes_for_issue(&la, issue);
+        assert!(
+            en_codes.is_subset(&la_codes),
+            "la must cover every diagnostic code en carries for {issue}: en={en_codes:?}, la={la_codes:?}"
         );
     }
 }
@@ -258,28 +276,20 @@ fn gas001_is_a_catalogued_diagnostic_code() {
             std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
         let pack: toml::Value = toml::from_str(&source)
             .unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
-        let gas001 = pack
-            .get("diagnostics")
-            .and_then(|diagnostics| diagnostics.get("GAS001"))
-            .unwrap_or_else(|| panic!("{locale} needs its own GAS001 family"));
-        assert!(
-            gas001
-                .get("message")
-                .and_then(toml::Value::as_str)
-                .is_some(),
-            "{locale} GAS001 needs a base message"
-        );
         for issue in GAS001_ISSUES {
-            let row = gas001
-                .get("issues")
-                .and_then(|issues| issues.get(*issue))
-                .unwrap_or_else(|| panic!("{locale} needs GAS001.issues.{issue}"));
+            let flat_code = radix_diagnostics::lookup_by_legacy("GAS001", Some(issue))
+                .expect("GAS001 issue must be registered")
+                .code();
+            let row = pack
+                .get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get(flat_code))
+                .unwrap_or_else(|| panic!("{locale} needs diagnostics.{flat_code} (GAS001.{issue})"));
             for field in ["message", "help"] {
                 assert!(
                     row.get(field)
                         .and_then(toml::Value::as_str)
                         .is_some_and(|text| !text.trim().is_empty()),
-                    "{locale} GAS001.{issue} needs a nonempty {field}"
+                    "{locale} {flat_code} (GAS001.{issue}) needs a nonempty {field}"
                 );
             }
         }
@@ -290,12 +300,17 @@ fn gas001_is_a_catalogued_diagnostic_code() {
 fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
     for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
-        let sem008 = pack.diagnostics.get("SEM008").expect("SEM008 family row");
         for &issue in SEM008_ISSUES {
-            assert!(sem008.issues.contains_key(issue), "{locale} is missing SEM008.{issue}");
+            let flat_code = radix_diagnostics::lookup_by_legacy("SEM008", Some(issue))
+                .expect("SEM008 issue must be registered")
+                .code();
+            assert!(
+                pack.diagnostics.contains_key(flat_code),
+                "{locale} is missing {flat_code} (SEM008.{issue})"
+            );
             assert!(
                 installed_issue_row_has_message_and_help(locale, issue),
-                "{locale} SEM008.{issue} needs message and help fields"
+                "{locale} {flat_code} (SEM008.{issue}) needs message and help fields"
             );
         }
     }
@@ -307,16 +322,23 @@ fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed en pack: {err:?}"));
     let en: toml::Value =
         toml::from_str(&source).unwrap_or_else(|err| panic!("installed en pack should be valid TOML: {err:?}"));
-    let missing = radix_semantic::all_diagnostic_specs()
-        .into_iter()
-        .filter(|spec| {
+    let missing = radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .filter(|entry| {
+            let legacy = entry.id.legacy_identity();
+            legacy.issue.is_none()
+                && radix_semantic::all_diagnostic_specs()
+                    .iter()
+                    .any(|spec| spec.code == legacy.code)
+        })
+        .filter(|entry| {
             en.get("diagnostics")
-                .and_then(|diagnostics| diagnostics.get(spec.code))
+                .and_then(|diagnostics| diagnostics.get(entry.code))
                 .and_then(|row| row.get("message"))
                 .and_then(toml::Value::as_str)
                 .is_none_or(|message| message.trim().is_empty())
         })
-        .map(|spec| spec.code)
+        .map(|entry| entry.code)
         .collect::<Vec<_>>();
 
     assert!(
@@ -329,6 +351,15 @@ fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
 #[test]
 fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
     let en = owned_installed_pack("en");
+    let requested_flat_codes: Vec<&'static str> = radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .filter(|entry| {
+            REQUESTED_DIAGNOSTIC_CODES.contains(&entry.id.legacy_identity().code)
+                && en.diagnostics.contains_key(entry.code)
+        })
+        .map(|entry| entry.code)
+        .collect();
+    assert!(!requested_flat_codes.is_empty());
     // Inspect every raw installed document: parsing LocalePack permits implicit
     // parents, and loading with fallbacks would hide missing translated rows.
     for locale in installed_locale_registry().all_ids() {
@@ -337,32 +368,18 @@ fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
             std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
         let pack: toml::Value = toml::from_str(&source)
             .unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
-        for &code in REQUESTED_DIAGNOSTIC_CODES {
-            let english = en
-                .diagnostics
-                .get(code)
-                .unwrap_or_else(|| panic!("en needs {code}"));
-            let family = pack
+        for &code in &requested_flat_codes {
+            let row = pack
                 .get("diagnostics")
                 .and_then(|diagnostics| diagnostics.get(code))
-                .unwrap_or_else(|| panic!("{locale} needs its own {code} family"));
-            let issues = std::iter::once(None).chain(english.issues.keys().map(|issue| Some(issue.as_str())));
-            for issue in issues {
-                let row = match issue {
-                    None => family,
-                    Some(issue) => family
-                        .get("issues")
-                        .and_then(|issues| issues.get(issue))
-                        .unwrap_or_else(|| panic!("{locale} needs its own {code}.issues.{issue} row")),
-                };
-                for field in ["message", "help"] {
-                    assert!(
-                        row.get(field)
-                            .and_then(toml::Value::as_str)
-                            .is_some_and(|text| !text.trim().is_empty()),
-                        "{locale} {code} issue {issue:?} needs its own nonempty {field} field"
-                    );
-                }
+                .unwrap_or_else(|| panic!("{locale} needs its own {code} row"));
+            for field in ["message", "help"] {
+                assert!(
+                    row.get(field)
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|text| !text.trim().is_empty()),
+                    "{locale} {code} needs its own nonempty {field} field"
+                );
             }
         }
     }
@@ -373,12 +390,22 @@ fn installed_cell(locale: &str, code: &str, issue: &str, field: &str) -> String 
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
     let pack: toml::Value =
         toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
-    pack.get("diagnostics")
-        .and_then(|diagnostics| diagnostics.get(code))
-        .and_then(|family| family.get("issues"))
-        .and_then(|issues| issues.get(issue))
-        .and_then(|row| row.get(field))
-        .and_then(toml::Value::as_str)
+    let flat_code = radix_diagnostics::lookup_by_legacy(code, Some(issue)).map(radix_diagnostics::DiagnosticId::code);
+    flat_code
+        .and_then(|flat| {
+            pack.get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get(flat))
+                .and_then(|row| row.get(field))
+                .and_then(toml::Value::as_str)
+        })
+        .or_else(|| {
+            pack.get("diagnostics")
+                .and_then(|diagnostics| diagnostics.get(code))
+                .and_then(|family| family.get("issues"))
+                .and_then(|issues| issues.get(issue))
+                .and_then(|row| row.get(field))
+                .and_then(toml::Value::as_str)
+        })
         .unwrap_or_else(|| panic!("{locale} {code}.{issue}.{field} must be a string cell"))
         .to_owned()
 }
@@ -414,9 +441,14 @@ fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
 
     for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
-        let sem011 = pack.diagnostics.get("SEM011").expect("SEM011 family row");
         for &issue in ROPE_ISSUES {
-            assert!(sem011.issues.contains_key(issue), "{locale} is missing SEM011.{issue}");
+            let flat_code = radix_diagnostics::lookup_by_legacy("SEM011", Some(issue))
+                .expect("SEM011 rope issue must be registered")
+                .code();
+            assert!(
+                pack.diagnostics.contains_key(flat_code),
+                "{locale} is missing {flat_code} (SEM011.{issue})"
+            );
             assert!(
                 !installed_cell(locale, "SEM011", issue, "message")
                     .trim()

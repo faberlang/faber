@@ -26,5 +26,5 @@
 # a translated row deletes its entry here instead of carrying a debt reason.
 
 entry = [
-    { pack = "hi", code = "SEM006", issue = "kernel_invalid_path", field = "message", reason = "language-neutral" },
+    { pack = "hi", code = "E0576", field = "message", reason = "language-neutral" },
 ]

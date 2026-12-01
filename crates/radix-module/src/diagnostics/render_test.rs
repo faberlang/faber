@@ -102,11 +102,24 @@ fn plain_render_keeps_compact_header_for_pkg001_with_issue() {
 #[test]
 fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
     let pack = LocalePack::from_toml_str(include_str!("../../../../locale/en/pack.toml")).expect("English locale pack");
-    let rows = &pack.diagnostics["PKG001"].issues;
-    assert!(!rows.is_empty(), "PKG001 issue rows exist");
+    let pkg_rows: Vec<(&'static str, &'static str)> = radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .filter_map(|entry| {
+            let legacy = entry.id.legacy_identity();
+            if legacy.code == "PKG001"
+                && let Some(issue) = legacy.issue
+                && pack.diagnostics.contains_key(entry.code)
+            {
+                Some((entry.code, issue))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(!pkg_rows.is_empty(), "PKG001 issue rows exist");
 
-    for issue in rows.keys() {
-        let names: &[&str] = match issue.as_str() {
+    for (flat_code, issue) in pkg_rows {
+        let names: &[&str] = match issue {
             "package_target_unsupported" => &["target"],
             "package_edition_unsupported" => &["edition", "accepted"],
             "contract_target_mismatch" => &["required", "target"],
@@ -133,12 +146,16 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             "device_target_limit" | "device_runtime_failure" => &["device", "reason"],
             "c_runtime_unavailable" => &["detail"],
             "c_compile_failed" | "c_link_failed" => &["step", "compiler", "detail"],
+            "wasm_browser_glue_unresolved_import" => &["module", "field"],
+            "package_device_providers_invalid" | "package_device_steps_retired" | "package_swift_merge_collision" => {
+                &["detail"]
+            }
             // These MIR-lowering refusal rows restate the producer message; their
             // raising sites pass only the issue identity.
             "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness"
             | "invalid_mir_applied_class_field_materialization_limit_exceeded" => &[],
             "evm_unsupported" => &["shape", "reason"],
-            other => panic!("add the raising-site arguments for PKG001.{other}"),
+            other => panic!("add the raising-site arguments for {flat_code} (PKG001.{other})"),
         };
         let mut args = vec![DiagnosticArg::new("issue", issue)];
         args.extend(
@@ -151,10 +168,10 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             .with_file("package")
             .with_args(args);
         let rendered = render_plain_with_pack(&diagnostic, &pack)
-            .unwrap_or_else(|error| panic!("PKG001.{issue} failed to render: {error}"));
+            .unwrap_or_else(|error| panic!("{flat_code} (PKG001.{issue}) failed to render: {error}"));
         assert!(
             !contains_template_hole(&rendered),
-            "PKG001.{issue} rendered an unfilled template hole: {rendered}"
+            "{flat_code} (PKG001.{issue}) rendered an unfilled template hole: {rendered}"
         );
     }
 }
@@ -175,7 +192,10 @@ fn reduction_prelude_issue_rows_render_in_english_and_latin() {
     for source in packs {
         let pack = LocalePack::from_toml_str(source).expect("locale pack");
         for issue in issues {
-            assert!(pack.diagnostics["SEM010"].issues.contains_key(issue), "missing SEM010.{issue}");
+            let flat_code = radix_diagnostics::lookup_by_legacy("SEM010", Some(issue))
+                .expect("SEM010 prelude issue must be registered")
+                .code();
+            assert!(pack.diagnostics.contains_key(flat_code), "missing {flat_code} (SEM010.{issue})");
             let diagnostic = Diagnostic::error("fallback")
                 .with_code("SEM010")
                 .with_args(vec![DiagnosticArg::new("issue", issue)]);
@@ -976,9 +996,8 @@ fn extrema_retirement_templates_render_both_glyphs_in_all_locales() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .unwrap_or_else(|err| panic!("{locale}: {err}"));
         assert!(
-            pack.diagnostics["PARSE030"]
-                .issues
-                .contains_key("extrema_glyph_retired")
+            pack.diagnostics
+                .contains_key(radix_diagnostics::DiagnosticId::ExtremaGlyphRetired.code())
         );
         for (glyph, replacement) in [("⤒", "⊔"), ("⤓", "⊓")] {
             let diagnostic = radix_diagnostics::Diagnostic::error("retired operator")
@@ -1176,4 +1195,47 @@ exemplars = ["./exemplars/salve-munde.fab"]
     assert!(super::super::is_known_diagnostic_code("W0001"));
     assert!(super::super::is_known_diagnostic_code("I0001"));
     assert!(!super::super::is_known_diagnostic_code("E9999"));
+}
+
+#[test]
+fn flattened_pack_preserves_diagnostic_prose_when_flat_row_is_absent() {
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "ar-test"
+
+[diagnostics.E0326]
+message = "name absent"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("flattened pack should load");
+
+    let diagnostic = Diagnostic::error("inferred constructor requires an expected type")
+        .with_bridged_id(super::super::DiagnosticId::InferredConstructorNoExpectedType)
+        .with_file("main.fab")
+        .with_help("add a type annotation");
+    let flat_code = super::super::DiagnosticId::InferredConstructorNoExpectedType.code();
+
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("missing flat row should not fail rendering")
+        .expect("flattened pack must preserve diagnostic prose when a flat row is absent");
+    assert_eq!(
+        rendered.message,
+        format!("inferred constructor requires an expected type [locale pack missing row: {flat_code}]")
+    );
+    assert_eq!(rendered.help.as_deref(), Some("add a type annotation"));
+
+    let plain = render_plain_with_pack(&diagnostic, &pack).expect("plain render with missing flat row");
+    assert!(
+        plain.contains(&format!(
+            "inferred constructor requires an expected type [locale pack missing row: {flat_code}]"
+        )),
+        "{plain}"
+    );
+    assert!(plain.contains("add a type annotation"), "{plain}");
 }

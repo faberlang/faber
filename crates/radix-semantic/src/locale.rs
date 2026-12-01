@@ -1088,10 +1088,84 @@ impl LocalePack {
         &self,
         diagnostic: &Diagnostic,
     ) -> Result<Option<RenderedDiagnosticText>, DiagnosticTemplateRenderError> {
+        let issue = issue_arg(&diagnostic.args);
+        let flat_code = diagnostic
+            .diagnostic_id()
+            .map(radix_diagnostics::DiagnosticId::code)
+            .or_else(|| {
+                diagnostic
+                    .code
+                    .filter(|code| radix_diagnostics::is_flat_diagnostic_code(code))
+            })
+            .or_else(|| {
+                diagnostic
+                    .code
+                    .and_then(|code| radix_diagnostics::lookup_by_legacy(code, issue))
+                    .map(radix_diagnostics::DiagnosticId::code)
+            });
+        if let Some(flat_code) = flat_code {
+            // Backend refusal slugs identify uncatalogued backend capability gaps, not
+            // localized diagnostic issues. Preserve the backend's specific explanation when
+            // only the generic CODEGEN001 envelope (`E0002`) matched.
+            if flat_code == radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code()
+                && diagnostic.phase == DiagnosticPhase::Codegen
+                && issue.is_some()
+            {
+                return Ok(Some(RenderedDiagnosticText {
+                    message: diagnostic.message.clone(),
+                    help: diagnostic.help.clone(),
+                }));
+            }
+            // Structured package refusals whose issue has no dedicated flat row must not
+            // silently substitute the generic `PKG001` (`E0470`) envelope prose.
+            let skip_generic_pkg_envelope = flat_code
+                == radix_diagnostics::DiagnosticId::PackageBuildFailed.code()
+                && issue.is_some();
+            if !skip_generic_pkg_envelope && let Some(template) = self.diagnostics.get(flat_code) {
+                let message = self.render_template(
+                    flat_code,
+                    TemplateField::Message,
+                    &template.message,
+                    &diagnostic.args,
+                )?;
+                let help = template
+                    .help
+                    .as_ref()
+                    .map(|help| {
+                        self.render_template(flat_code, TemplateField::Help, help, &diagnostic.args)
+                    })
+                    .transpose()?;
+                return Ok(Some(RenderedDiagnosticText { message, help }));
+            }
+        }
+
         let Some(code) = diagnostic.effective_code() else {
             return Ok(None);
         };
         let Some(template) = self.diagnostics.get(code) else {
+            // Translated flattened packs may not yet own every registered flat row.
+            // Preserve the diagnostic's own prose and help while keeping the missing
+            // row observable, matching the legacy base-row fallback contract.
+            let skip_generic_pkg_envelope = flat_code
+                == Some(radix_diagnostics::DiagnosticId::PackageBuildFailed.code())
+                && issue.is_some();
+            if let Some(flat_code) = flat_code
+                && !skip_generic_pkg_envelope
+                && self
+                    .diagnostics
+                    .keys()
+                    .any(|key| radix_diagnostics::is_flat_diagnostic_code(key))
+            {
+                let base = if diagnostic.message.trim().is_empty() {
+                    flat_code
+                } else {
+                    diagnostic.message.as_str()
+                };
+                return Ok(Some(RenderedDiagnosticText {
+                    message: format!("{base} [locale pack missing row: {flat_code}]"),
+                    help: diagnostic.help.clone(),
+                }));
+            }
             return Ok(None);
         };
         if radix_diagnostics::is_flat_diagnostic_code(code) {
@@ -1113,7 +1187,7 @@ impl LocalePack {
         // no matching issue row instead of replacing it with a generic catalogue message.
         if code == "CODEGEN001"
             && diagnostic.phase == DiagnosticPhase::Codegen
-            && issue_arg(&diagnostic.args).is_some_and(|issue| !template.issues.contains_key(issue))
+            && issue.is_some_and(|issue| !template.issues.contains_key(issue))
         {
             return Ok(Some(RenderedDiagnosticText {
                 message: diagnostic.message.clone(),
@@ -1122,7 +1196,7 @@ impl LocalePack {
         }
         // Keep missing issue-specific wording observable rather than silently
         // substituting a less specific base message that can hide the cause.
-        let (template, missing_issue) = match issue_arg(&diagnostic.args) {
+        let (template, missing_issue) = match issue {
             Some(issue) => match template.issues.get(issue) {
                 Some(row) => (row, None),
                 None => (template, Some(issue)),
@@ -4089,14 +4163,14 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
 ///
 /// Issue overrides remain empty so missing specialized wording stays observable.
 fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
-    let mut templates: BTreeMap<_, _> = all_diagnostic_specs()
-        .into_iter()
-        .map(|spec| {
+    let mut templates: BTreeMap<_, _> = radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .map(|entry| {
             (
-                spec.code.to_string(),
+                entry.code.to_string(),
                 DiagnosticTemplate {
-                    message: spec.code.to_string(),
-                    help: spec.help.map(str::to_string),
+                    message: entry.code.to_string(),
+                    help: None,
                     issues: BTreeMap::new(),
                 },
             )
@@ -4114,17 +4188,6 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
         );
     }
 
-    // CODEGEN001 is an intentionally uncatalogued backend envelope. Include
-    // its stable code-only parent so the scaffold matches the installed Latin
-    // pack without claiming the envelope belongs to the general catalog.
-    templates.insert(
-        "CODEGEN001".to_string(),
-        DiagnosticTemplate {
-            message: "CODEGEN001".to_string(),
-            help: None,
-            issues: BTreeMap::new(),
-        },
-    );
     templates
 }
 

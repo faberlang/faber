@@ -223,9 +223,21 @@ pub(crate) fn package_refusal_without_row(
     };
     diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE)
         && !pack.is_some_and(|pack| {
-            pack.diagnostics
-                .get(crate::PACKAGE_DIAGNOSTIC_CODE)
-                .is_some_and(|package| package.issues.contains_key(issue))
+            let has_flat = diag
+                .diagnostic_id()
+                .filter(|id| *id != radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+                .or_else(|| {
+                    radix::module::diagnostics::lookup_by_legacy(
+                        crate::PACKAGE_DIAGNOSTIC_CODE,
+                        Some(issue),
+                    )
+                })
+                .is_some_and(|id| pack.diagnostics.contains_key(id.code()));
+            has_flat
+                || pack
+                    .diagnostics
+                    .get(crate::PACKAGE_DIAGNOSTIC_CODE)
+                    .is_some_and(|package| package.issues.contains_key(issue))
         })
 }
 

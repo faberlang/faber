@@ -434,13 +434,28 @@ fn diagnostic_display_text(
     Ok(None)
 }
 
-/// True when `pack` carries an issue-specific row for `code` and `diag`.
+/// True when `pack` carries an issue-specific row (flat or legacy) for `code` and `diag`.
 fn pack_has_issue_row(pack: &LocalePack, code: &str, diag: &Diagnostic) -> bool {
-    diag.issue().is_some_and(|issue| {
-        pack.diagnostics
-            .get(code)
-            .is_some_and(|template| template.issues.contains_key(issue))
-    })
+    let Some(issue) = diag.issue() else {
+        return false;
+    };
+    if let Some(id) = diag
+        .diagnostic_id()
+        .filter(|id| {
+            !matches!(
+                id,
+                radix_diagnostics::DiagnosticId::PackageBuildFailed
+                    | radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
+            )
+        })
+        .or_else(|| radix_diagnostics::lookup_by_legacy(code, Some(issue)))
+        && pack.diagnostics.contains_key(id.code())
+    {
+        return true;
+    }
+    pack.diagnostics
+        .get(code)
+        .is_some_and(|template| template.issues.contains_key(issue))
 }
 
 /// Map informational diagnostics to ariadne advice rather than misclassifying them as warnings.

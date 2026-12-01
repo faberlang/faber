@@ -217,9 +217,21 @@ fn pack_has_row(diag: &Diagnostic, pack: Option<&radix::module::locale::LocalePa
     let (Some(pack), Some(issue)) = (pack, diag.issue()) else {
         return false;
     };
-    pack.diagnostics
-        .get(crate::PACKAGE_DIAGNOSTIC_CODE)
-        .is_some_and(|package| package.issues.contains_key(issue))
+    let has_flat = diag
+        .diagnostic_id()
+        .filter(|id| *id != radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+        .or_else(|| {
+            radix::module::diagnostics::lookup_by_legacy(
+                crate::PACKAGE_DIAGNOSTIC_CODE,
+                Some(issue),
+            )
+        })
+        .is_some_and(|id| pack.diagnostics.contains_key(id.code()));
+    has_flat
+        || pack
+            .diagnostics
+            .get(crate::PACKAGE_DIAGNOSTIC_CODE)
+            .is_some_and(|package| package.issues.contains_key(issue))
 }
 
 /// Print the failure of a built-program build or run and terminate. In

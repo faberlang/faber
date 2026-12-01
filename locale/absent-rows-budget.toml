@@ -157,15 +157,18 @@
 # (PARSE001.issues.{itera_donec_after_si,itera_duplicate_donec,itera_duplicate_si,reducta_donec_refused},
 # SEM008.issues.{itera_donec_multi_head_refused,itera_donec_filum_refused}; message + help each);
 # en/la carry them, translated packs budget the absent translations.
+# 2026-12-01: +2 for es, pt-BR, de, fr, ru for E1772 (VerteSourceNotConstructor,
+# SEM011.issues.verte_source_not_constructor, message + help); en/la and the
+# other translated packs carry it.
 [budget]
-ar = 1135
-hi = 1136
-"th-TH" = 1136
-vi = 1137
-"zh-Hans" = 1142
-"zh-Hant" = 1144
-es = 2656
-"pt-BR" = 2656
-de = 2656
-fr = 2656
-ru = 2656
+ar = 1130
+hi = 1129
+"th-TH" = 1129
+vi = 1130
+"zh-Hans" = 1135
+"zh-Hant" = 1137
+es = 2658
+"pt-BR" = 2658
+de = 2658
+fr = 2658
+ru = 2658
