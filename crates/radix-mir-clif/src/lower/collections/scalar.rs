@@ -413,6 +413,7 @@ pub(super) fn is_unsigned_int_type(
     ty: radix_types::TypeId,
 ) -> bool {
     match resolve(table, ty) {
+        Type::Primitive(Primitive::Unsigned) => true,
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)

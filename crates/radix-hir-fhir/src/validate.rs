@@ -611,6 +611,10 @@ fn collect_expr_defs(
                 collect_block_defs(body, registry);
             }
         }
+        HirExpressionKind::ShapedCompare(compare) => {
+            collect_expr_defs(compare.operands.left(), registry);
+            collect_expr_defs(compare.operands.right(), registry);
+        }
         HirExpressionKind::Comptime(inner)
         | HirExpressionKind::Format { value: inner, .. }
         | HirExpressionKind::Unary(_, inner)
@@ -1163,6 +1167,10 @@ fn collect_hir_registry_for_hir<'a>(
                 if let Some(body) = body {
                     collect_block(body, registry);
                 }
+            }
+            HirExpressionKind::ShapedCompare(compare) => {
+                collect_expr(compare.operands.left(), registry);
+                collect_expr(compare.operands.right(), registry);
             }
             HirExpressionKind::Binary(_, lhs, rhs) | HirExpressionKind::Assign(lhs, rhs) => {
                 collect_expr(lhs, registry);
@@ -2552,6 +2560,12 @@ pub(crate) fn validate_referential_integrity(
                 if let Some(body) = body {
                     validate_block(body, checks)?;
                 }
+            }
+            HirExpressionKind::ShapedCompare(compare) => {
+                checks.check_type(compare.ty.element)?;
+                checks.check_index(compare.ty.shape)?;
+                validate_expr(compare.operands.left(), checks)?;
+                validate_expr(compare.operands.right(), checks)?;
             }
             HirExpressionKind::Path(def_id) => checks.check_def(*def_id)?,
             HirExpressionKind::Literal(lit) => match lit {

@@ -1647,6 +1647,32 @@ pub enum MirIntrinsic {
     Abort,
     /// Scalar complex arithmetic, elementary math, or comparison operation.
     Complex(radix_types::MirComplexOp),
+    /// Internal fused whole-shape comparison reduction (`⊏`, `⊑`, `⊐`, `⊒`).
+    ///
+    /// Arguments are `[left, right]` in source evaluation order; reduces
+    /// directly to scalar `bool` without allocating an intermediate boolean
+    /// mask buffer. Appended to keep existing FMIR discriminants stable.
+    ShapedCompare(MirShapedCompare),
+}
+
+/// Typed metadata carried by [`MirIntrinsic::ShapedCompare`].
+///
+/// The two call arguments are always `[left, right]` in source evaluation order.
+/// `broadcast` identifies which side(s) are shaped versus a broadcast scalar,
+/// `family` distinguishes `tensor`, `vector`, and `matrix`, `element` is the
+/// shared numeric element type, and `shape` is the shared shape index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MirShapedCompare {
+    /// Ordered element predicate (`<`, `<=`, `>`, `>=`).
+    pub op: radix_types::shaped_compare::ShapedCompareOp,
+    /// Aggregate family (`tensor`, `vector`, or `matrix`).
+    pub family: radix_types::shaped_compare::ShapedFamily,
+    /// Operand broadcast mode preserving source operand order.
+    pub broadcast: radix_types::shaped_compare::ShapedCompareBroadcast,
+    /// Shared numeric element type.
+    pub element: MirType,
+    /// Shared aggregate shape index in the analysis type table.
+    pub shape: radix_types::IndexId,
 }
 
 /// The scalar operator a lane-wise [`MirVectorOp`] applies per lane.

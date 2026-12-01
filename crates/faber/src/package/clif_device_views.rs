@@ -16,6 +16,28 @@ pub(super) fn duplicate_tensor_value(
     Ok(copied)
 }
 
+// Resolve one logical cell outside the bridge borrow without materializing the tensor:
+// custom policies can call back into the bridge, and short-circuiting consumers avoid
+// touching cells past the first decisive element.
+pub(super) fn view_logical_value(
+    arena: &Arena,
+    tensor: &TensorValue,
+    index: usize,
+    layout_error: &str,
+) -> Value {
+    match tensor.logical_value_checked(index) {
+        Ok(Some(value)) => value,
+        Ok(None) => with_bridge(arena, |state| match tensor.take_residency_error() {
+            Some(error) => fail_run(arena, state, &error),
+            None => trap(arena, layout_error),
+        }),
+        Err(error) => with_bridge(arena, |state| {
+            let error = radix_mir_values::tensor_edge::custom_edge_error(error, Span::default());
+            fail_run(arena, state, &error)
+        }),
+    }
+}
+
 // Resolve outside the bridge borrow: custom policies can call back into the bridge.
 pub(super) fn view_logical_values(
     arena: &Arena,
@@ -58,6 +80,146 @@ pub(super) unsafe extern "C" fn tensor_whole_eq(arena: *const Arena, left: i64, 
     let left_values = view_logical_values(arena, &left, "tensor equality layout is invalid");
     let right_values = view_logical_values(arena, &right, "tensor equality layout is invalid");
     i8::from(left_values == right_values)
+}
+
+fn compare_bridge_values(arena: &Arena, op_code: i64, left: &Value, right: &Value) -> bool {
+    let apply = |ord_ok: bool| ord_ok;
+    match (left, right) {
+        (Value::Float(a), Value::Float(b)) => apply(match op_code {
+            0 => a < b,
+            1 => a <= b,
+            2 => a > b,
+            3 => a >= b,
+            _ => trap(arena, "shaped compare operator code is invalid"),
+        }),
+        (Value::Int(a), Value::Int(b)) => apply(match op_code {
+            0 => a < b,
+            1 => a <= b,
+            2 => a > b,
+            3 => a >= b,
+            _ => trap(arena, "shaped compare operator code is invalid"),
+        }),
+        (Value::UInt(a), Value::UInt(b)) => apply(match op_code {
+            0 => a < b,
+            1 => a <= b,
+            2 => a > b,
+            3 => a >= b,
+            _ => trap(arena, "shaped compare operator code is invalid"),
+        }),
+        (Value::Int(a), Value::UInt(b)) => {
+            let (a, b) = (i128::from(*a), i128::from(*b));
+            match op_code {
+                0 => a < b,
+                1 => a <= b,
+                2 => a > b,
+                3 => a >= b,
+                _ => trap(arena, "shaped compare operator code is invalid"),
+            }
+        }
+        (Value::UInt(a), Value::Int(b)) => {
+            let (a, b) = (i128::from(*a), i128::from(*b));
+            match op_code {
+                0 => a < b,
+                1 => a <= b,
+                2 => a > b,
+                3 => a >= b,
+                _ => trap(arena, "shaped compare operator code is invalid"),
+            }
+        }
+        _ => trap(arena, "shaped compare requires matching numeric operands"),
+    }
+}
+
+fn decode_bridge_scalar(arena: &Arena, tag: i32, bits: i64) -> Value {
+    match i64::from(tag) {
+        abi::TAG_FLOAT | abi::TAG_FLOAT32 => Value::Float(f64::from_bits(bits.cast_unsigned())),
+        abi::TAG_INT => Value::Int(bits),
+        abi::TAG_U64 => Value::UInt(bits.cast_unsigned()),
+        _ => trap(arena, "shaped compare scalar tag is invalid"),
+    }
+}
+
+/// Fused whole-tensor comparison reduction for the CLIF-JIT device bridge.
+///
+/// Short-circuits on the first failing element and never constructs a boolean mask tensor.
+///
+/// # Safety
+///
+/// `arena` is the run's live root arena; any `TAG_TENSOR` cell names a live bridge tensor.
+#[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn tensor_shaped_compare(
+    arena: *const Arena,
+    op_code: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+) -> i8 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    if !(0..=3).contains(&op_code) {
+        trap(arena, "shaped compare operator code is invalid");
+    }
+    let left_is_tensor = i64::from(left_tag) == abi::TAG_TENSOR;
+    let right_is_tensor = i64::from(right_tag) == abi::TAG_TENSOR;
+    const LAYOUT_ERROR: &str = "shaped compare tensor layout is invalid";
+    match (left_is_tensor, right_is_tensor) {
+        (true, true) => {
+            let (left, right) = with_bridge(arena, |state| {
+                (
+                    lookup_tensor(arena, state, left_bits),
+                    lookup_tensor(arena, state, right_bits),
+                )
+            });
+            let left = left.borrow().clone();
+            let right = right.borrow().clone();
+            if left.shape != right.shape {
+                trap(arena, "shaped compare tensor shapes do not match");
+            }
+            let count = left
+                .logical_len()
+                .unwrap_or_else(|| trap(arena, LAYOUT_ERROR));
+            for index in 0..count {
+                let a = view_logical_value(arena, &left, index, LAYOUT_ERROR);
+                let b = view_logical_value(arena, &right, index, LAYOUT_ERROR);
+                if !compare_bridge_values(arena, op_code, &a, &b) {
+                    return 0;
+                }
+            }
+            1
+        }
+        (true, false) => {
+            let left = with_bridge(arena, |state| lookup_tensor(arena, state, left_bits));
+            let left = left.borrow().clone();
+            let scalar = decode_bridge_scalar(arena, right_tag, right_bits);
+            let count = left
+                .logical_len()
+                .unwrap_or_else(|| trap(arena, LAYOUT_ERROR));
+            for index in 0..count {
+                let a = view_logical_value(arena, &left, index, LAYOUT_ERROR);
+                if !compare_bridge_values(arena, op_code, &a, &scalar) {
+                    return 0;
+                }
+            }
+            1
+        }
+        (false, true) => {
+            let right = with_bridge(arena, |state| lookup_tensor(arena, state, right_bits));
+            let right = right.borrow().clone();
+            let scalar = decode_bridge_scalar(arena, left_tag, left_bits);
+            let count = right
+                .logical_len()
+                .unwrap_or_else(|| trap(arena, LAYOUT_ERROR));
+            for index in 0..count {
+                let b = view_logical_value(arena, &right, index, LAYOUT_ERROR);
+                if !compare_bridge_values(arena, op_code, &scalar, &b) {
+                    return 0;
+                }
+            }
+            1
+        }
+        (false, false) => trap(arena, "shaped compare requires at least one shaped operand"),
+    }
 }
 
 /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent

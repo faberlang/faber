@@ -2185,6 +2185,10 @@ impl ReductionBodyState {
             | HirExpressionKind::Sort { .. } => {
                 effect(checker, expr.span, "unapproved_effect");
             }
+            HirExpressionKind::ShapedCompare(compare) => {
+                self.walk_expr(checker, compare.operands.left());
+                self.walk_expr(checker, compare.operands.right());
+            }
             HirExpressionKind::Range {
                 start, end, step, ..
             } => {

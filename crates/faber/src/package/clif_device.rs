@@ -98,8 +98,9 @@ use lift::{
 use views::{
     duplicate_tensor_value, reshape_tensor_view, slice_tensor_view, tensor_duplicate,
     tensor_expand, tensor_extent, tensor_limes_builtin, tensor_limes_custom, tensor_materialize,
-    tensor_mean, tensor_reshape, tensor_shape, tensor_shape_check, tensor_shape_size, tensor_shift,
-    tensor_slice, tensor_slice_nd, tensor_transpose, tensor_whole_eq,
+    tensor_mean, tensor_reshape, tensor_shape, tensor_shape_check, tensor_shape_size,
+    tensor_shaped_compare, tensor_shift, tensor_slice, tensor_slice_nd, tensor_transpose,
+    tensor_whole_eq,
 };
 
 const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
@@ -2161,6 +2162,10 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_rows::tensor_rows as *const u8,
         ),
         (device::TENSOR_WHOLE_EQ.name, tensor_whole_eq as *const u8),
+        (
+            device::TENSOR_SHAPED_COMPARE.name,
+            tensor_shaped_compare as *const u8,
+        ),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),

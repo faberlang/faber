@@ -1542,6 +1542,31 @@ impl TensorValue {
             .collect()
     }
 
+    /// Read one logical cell while retaining custom edge callback failures.
+    ///
+    /// Views without lazy edge history read directly through [`Self::value_at`]
+    /// without materializing the tensor; views with lazy edge history resolve
+    /// only the requested logical cell and return any custom edge failure
+    /// unchanged. Callers must not hold locks needed by a custom callback
+    /// during this read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the original custom edge failure, including the callback stage,
+    /// without replacing it with an absent cell.
+    pub fn logical_value_checked(
+        &self,
+        logical_index: usize,
+    ) -> Result<Option<Value>, CustomEdgeValueError<RunnerError>> {
+        if self.edge_ops.is_empty() {
+            return Ok(self.value_at(logical_index));
+        }
+        let Some(coordinates) = self.logical_coordinates(logical_index) else {
+            return Ok(None);
+        };
+        self.resolve_edge_coordinate(&coordinates)
+    }
+
     /// Materialize logical cells while retaining custom edge callback failures.
     ///
     /// Layout, missing-storage and download failures still return `Ok(None)`; a caller can

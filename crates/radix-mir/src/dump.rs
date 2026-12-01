@@ -537,6 +537,12 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::Panic => "panic".to_owned(),
         MirIntrinsic::Abort => "abort".to_owned(),
         MirIntrinsic::Complex(op) => op.name().to_owned(),
+        MirIntrinsic::ShapedCompare(compare) => format!(
+            "shaped_compare {} {} {}",
+            compare.op.name(),
+            compare.family.name(),
+            compare.broadcast.name()
+        ),
         MirIntrinsic::Provider(provider) => provider_intrinsic(provider),
         MirIntrinsic::ChannelOpen => "sermo_open".to_owned(),
         MirIntrinsic::ChannelSetOpener => "sermo_set_opener".to_owned(),

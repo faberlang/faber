@@ -2810,6 +2810,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             MirIntrinsic::ThreadReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
             MirIntrinsic::Scan(op) => self.lower_sum_scan(destination, op, &call.args),
+            MirIntrinsic::ShapedCompare(compare) => {
+                self.lower_shaped_compare(destination, *compare, &call.args)
+            }
             MirIntrinsic::Panic | MirIntrinsic::Abort if destination.is_none() => {
                 // The panic ends the lane through its site; the rest of the
                 // MIR block (its `Unreachable`) lowers into a dead block.
@@ -5324,8 +5327,12 @@ fn owned_binding(binding: &TensorBinding) -> TensorBinding {
 
 /// Carrier of a scalar semantic type, or an error naming the unsupported slot.
 fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
-    match table.get(ty.semantic_id()) {
-        SemanticType::Primitive(Primitive::Int)
+    let mut id = table.peel_access_marker(ty.semantic_id()).1;
+    while let SemanticType::Alias(_, inner) = table.get(id) {
+        id = *inner;
+    }
+    match table.get(id) {
+        SemanticType::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
         | SemanticType::SizedNumeric(Primitive::Int, _)
         | SemanticType::ModularWord(_)
         | SemanticType::SaturatingWord(_)
@@ -5342,15 +5349,18 @@ fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
     }
 }
 
-fn type_is_unsigned(table: &TypeTable, ty: MirType) -> bool {
-    let mut id = ty.semantic_id();
+pub(super) fn type_is_unsigned(table: &TypeTable, ty: MirType) -> bool {
+    let mut id = table.peel_access_marker(ty.semantic_id()).1;
     while let SemanticType::Alias(_, inner) = table.get(id) {
         id = *inner;
     }
     match table.get(id) {
+        SemanticType::Primitive(Primitive::Unsigned) => true,
         SemanticType::SizedNumeric(Primitive::Int, width)
         | SemanticType::ModularWord(width)
-        | SemanticType::SaturatingWord(width) => width.is_unsigned_int(),
+        | SemanticType::SaturatingWord(width)
+        | SemanticType::RangedInt { width, .. }
+        | SemanticType::WitnessRangedInt { width, .. } => width.is_unsigned_int(),
         _ => false,
     }
 }

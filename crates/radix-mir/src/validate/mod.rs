@@ -69,3 +69,6 @@ mod aggregate_tests;
 #[cfg(test)]
 #[path = "intrinsic_test.rs"]
 mod intrinsic_tests;
+#[cfg(test)]
+#[path = "shaped_compare_test.rs"]
+mod shaped_compare_tests;

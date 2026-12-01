@@ -3385,6 +3385,19 @@ pub mod device {
         ret: Some(I8),
     };
 
+    /// Fused whole-tensor comparison reduction returning one scalar boolean:
+    /// `(op_code, left_tag, left_bits, right_tag, right_bits) -> i8`.
+    ///
+    /// `op_code`: `0` = Below (`<`), `1` = BelowEq (`<=`), `2` = Above (`>`), `3` = AboveEq (`>=`).
+    /// Each operand is either `TAG_TENSOR` (tensor handle) or a numeric scalar cell.
+    /// Short-circuits on the first failing element, evaluates empty shapes vacuously to `1`,
+    /// returns `0` for any float `NaN`, and allocates no intermediate boolean mask buffer.
+    pub const TENSOR_SHAPED_COMPARE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_shaped_compare",
+        params: &[I64, I32, I64, I32, I64],
+        ret: Some(I8),
+    };
+
     /// Store an integer tensor under a new declared element width, checking every final cell:
     /// (source handle, target element kind, contextual trap suffix pointer, suffix length).
     /// The result owns fresh row-major backing. Embedder-only: the object runtime does not
@@ -4059,6 +4072,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SHAPE_CHECK,
     device::TENSOR_SHAPE_SIZE,
     device::TENSOR_LIFT,
+    device::TENSOR_SHAPED_COMPARE,
     device::TENSOR_MAP,
     device::TENSOR_MAP2,
     device::TENSOR_LDEXP_SCALAR,

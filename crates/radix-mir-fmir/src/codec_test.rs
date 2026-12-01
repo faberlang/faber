@@ -178,6 +178,135 @@ fn symbolic_integer_and_bare_primitive_types_round_trip_through_image_codecs() {
 }
 
 #[test]
+fn shaped_compare_intrinsic_round_trips_through_image_codecs() {
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,
+        MirOperand, MirParam, MirParamMode, MirPlace, MirRuntimeCall, MirShapedCompare,
+        MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator, MirTerminatorKind,
+        MirType,
+    };
+    use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
+    use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
+
+    let mut table = TypeTable::new();
+    let f32_id = table.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let bool_id = table.primitive(Primitive::Bool);
+    let shape = table.intern_index(IndexExpr::Literal(4));
+    let tensor_id = table.intern(Type::Tensor(f32_id, shape));
+    let f32_ty = MirType::semantic(f32_id);
+    let bool_ty = MirType::semantic(bool_id);
+    let tensor_ty = MirType::semantic(tensor_id);
+    let span = radix_lexer::Span::new(0, 0);
+
+    let compare = MirShapedCompare {
+        op: ShapedCompareOp::BelowEq,
+        family: ShapedFamily::Tensor,
+        broadcast: ShapedCompareBroadcast::ShapeScalar,
+        element: f32_ty,
+        shape,
+    };
+    let func = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(radix_lexer::Symbol(1)),
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: Some(radix_lexer::Symbol(2)),
+                ty: tensor_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: Some(radix_lexer::Symbol(3)),
+                ty: f32_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(radix_lexer::Symbol(2)),
+                ty: tensor_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(radix_lexer::Symbol(3)),
+                ty: f32_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: bool_ty,
+            span,
+        }],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                span,
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::ShapedCompare(compare.clone()),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        ],
+                        return_ty: bool_ty,
+                    },
+                },
+            }],
+            terminator: MirTerminator {
+                span,
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+            },
+            span,
+        }],
+        return_ty: bool_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![func],
+        ..MirProgram::default()
+    };
+    let snapshot = table.snapshot();
+    let mut text = text_image();
+    text.types.table = snapshot.clone();
+    text.program.json = serde_json::to_string(&program).expect("serialize MIR json");
+    let encoded = encode_text_image(&text).expect("encode text image");
+    let decoded_text = decode_text_image(&encoded, "0.79.0").expect("decode text image");
+    let decoded_text_program: MirProgram =
+        serde_json::from_str(&decoded_text.program.json).expect("deserialize MIR json");
+
+    let mut binary = binary_image();
+    binary.types.table = snapshot;
+    binary.program = program;
+    let bytes = encode_binary_image(&binary).expect("encode binary image");
+    let decoded_binary = decode_binary_image(&bytes, "0.79.0").expect("decode binary image");
+
+    for decoded_program in [decoded_text_program, decoded_binary.program] {
+        assert_eq!(decoded_program.functions.len(), 1);
+        match &decoded_program.functions[0].blocks[0].statements[0].kind {
+            MirStatementKind::RuntimeCall { call, .. } => {
+                assert_eq!(call.intrinsic, MirIntrinsic::ShapedCompare(compare.clone()));
+            }
+            other => panic!("expected RuntimeCall(ShapedCompare), got {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn decode_rejects_unsupported_version() {
     // A pre-break version-5 image fails closed under the clean-break
     // ratchet (the image schema now carries the DeviceArtifact packet).

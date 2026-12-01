@@ -327,6 +327,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
             MirIntrinsic::Complex(op) => self.eval_complex(*op, &call.args, call.return_ty, span),
+            MirIntrinsic::ShapedCompare(compare) => Err(RunnerError::not_yet(
+                span,
+                &format!("intrinsic ShapedCompare({})", compare.op.name()),
+            )),
             MirIntrinsic::Assert => self.eval_assert(&call.args, span),
             MirIntrinsic::Panic | MirIntrinsic::Abort => {
                 // The message is observable output: a pending device fault comes first.

@@ -686,6 +686,7 @@ fn rewrite_template(
                 }
                 HirExpressionKind::Empty
                 | HirExpressionKind::Binary(_, _, _)
+                | HirExpressionKind::ShapedCompare(_)
                 | HirExpressionKind::Unary(_, _)
                 | HirExpressionKind::Gradient { .. }
                 | HirExpressionKind::Index(_, _)

@@ -2794,6 +2794,14 @@ pub enum HirExpressionKind {
         /// Whether the source declared the element binder `varia`.
         mutable: bool,
     },
+    /// Internal fused whole-shape comparison reduction (`⊏`, `⊑`, `⊐`, `⊒` /
+    /// `below`, `beloweq`, `above`, `aboveeq`).
+    ///
+    /// Evaluates operands once in source order (`left`, then `right`) and reduces
+    /// directly to a scalar `bool` without materializing an intermediate boolean
+    /// mask buffer. Appended to keep existing FHIR discriminants stable; not yet
+    /// exposed as a Faber language feature.
+    ShapedCompare(radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>),
 }
 
 /// Sort direction; locale packs own the words.

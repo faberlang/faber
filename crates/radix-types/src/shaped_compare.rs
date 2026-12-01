@@ -1,12 +1,14 @@
-//! Internal reference contract for fused whole-shape comparisons.
+//! Internal typed carrier and reference contract for fused whole-shape comparisons.
 //!
-//! This is a building block, not a source-language operation or a lowering.
-//! Operands borrow their storage; evaluation does not construct a boolean mask.
+//! Operands borrow their storage; evaluation reduces directly to a scalar boolean
+//! without constructing an intermediate boolean mask buffer. This carrier is shared
+//! across HIR, MIR, and KIR; it is not yet exposed as a Faber language surface.
 
 use crate::{IndexId, TypeId};
+use serde::{Deserialize, Serialize};
 
 /// The ordered element predicate used by an all-element comparison.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ShapedCompareOp {
     Below,
     BelowEq,
@@ -14,17 +16,88 @@ pub enum ShapedCompareOp {
     AboveEq,
 }
 
+impl ShapedCompareOp {
+    /// Canonical lowercase operation name for diagnostics, dumps, and stats.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Below => "below",
+            Self::BelowEq => "beloweq",
+            Self::Above => "above",
+            Self::AboveEq => "aboveeq",
+        }
+    }
+
+    /// Stable C-ABI code shared between CLIF codegen and runtime helpers.
+    #[must_use]
+    pub const fn code(self) -> i64 {
+        match self {
+            Self::Below => 0,
+            Self::BelowEq => 1,
+            Self::Above => 2,
+            Self::AboveEq => 3,
+        }
+    }
+
+    /// Decode a C-ABI operation code back to its comparison predicate.
+    #[must_use]
+    pub const fn from_code(code: i64) -> Option<Self> {
+        match code {
+            0 => Some(Self::Below),
+            1 => Some(Self::BelowEq),
+            2 => Some(Self::Above),
+            3 => Some(Self::AboveEq),
+            _ => None,
+        }
+    }
+}
+
 /// Aggregate family, kept distinct even when dimensions happen to agree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ShapedFamily {
     Tensor,
     Vector,
     Matrix,
 }
 
+impl ShapedFamily {
+    /// Canonical lowercase family name for dumps and diagnostics.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Tensor => "tensor",
+            Self::Vector => "vector",
+            Self::Matrix => "matrix",
+        }
+    }
+}
+
+/// Which operand position(s) carry a shaped aggregate versus a broadcast scalar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ShapedCompareBroadcast {
+    /// Both operands are shaped aggregates of the same family and shape.
+    Shapes,
+    /// Left operand is shaped; right operand is a broadcast scalar.
+    ShapeScalar,
+    /// Left operand is a broadcast scalar; right operand is shaped.
+    ScalarShape,
+}
+
+impl ShapedCompareBroadcast {
+    /// Canonical lowercase broadcast mode name for dumps and diagnostics.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shapes => "shapes",
+            Self::ShapeScalar => "shape_scalar",
+            Self::ScalarShape => "scalar_shape",
+        }
+    }
+}
+
 /// Shape and element type in the analysis-local type and index tables.
 /// The producer must establish numeric elements and compatible operand shapes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShapedCompareType {
     pub family: ShapedFamily,
     pub element: TypeId,
@@ -33,16 +106,88 @@ pub struct ShapedCompareType {
 
 /// Ordered operand handles. A scalar pair cannot represent a shaped comparison.
 /// Both shaped operands in `Shapes` must have the type described by the operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ShapedCompareOperands<T> {
     Shapes { left: T, right: T },
     ShapeScalar { left: T, right: T },
     ScalarShape { left: T, right: T },
 }
 
-/// Phase-independent carrier for a fused comparison, before any IR integration.
+impl<T> ShapedCompareOperands<T> {
+    /// Broadcast classification of this operand pair.
+    #[must_use]
+    pub const fn broadcast(&self) -> ShapedCompareBroadcast {
+        match self {
+            Self::Shapes { .. } => ShapedCompareBroadcast::Shapes,
+            Self::ShapeScalar { .. } => ShapedCompareBroadcast::ShapeScalar,
+            Self::ScalarShape { .. } => ShapedCompareBroadcast::ScalarShape,
+        }
+    }
+
+    /// Left operand in source evaluation order.
+    #[must_use]
+    pub const fn left(&self) -> &T {
+        match self {
+            Self::Shapes { left, .. }
+            | Self::ShapeScalar { left, .. }
+            | Self::ScalarShape { left, .. } => left,
+        }
+    }
+
+    /// Right operand in source evaluation order.
+    #[must_use]
+    pub const fn right(&self) -> &T {
+        match self {
+            Self::Shapes { right, .. }
+            | Self::ShapeScalar { right, .. }
+            | Self::ScalarShape { right, .. } => right,
+        }
+    }
+
+    /// Mutable reference to the left operand in source evaluation order.
+    #[must_use]
+    pub const fn left_mut(&mut self) -> &mut T {
+        match self {
+            Self::Shapes { left, .. }
+            | Self::ShapeScalar { left, .. }
+            | Self::ScalarShape { left, .. } => left,
+        }
+    }
+
+    /// Mutable reference to the right operand in source evaluation order.
+    #[must_use]
+    pub const fn right_mut(&mut self) -> &mut T {
+        match self {
+            Self::Shapes { right, .. }
+            | Self::ShapeScalar { right, .. }
+            | Self::ScalarShape { right, .. } => right,
+        }
+    }
+
+    /// Mutable references to both operands in source evaluation order.
+    #[must_use]
+    pub const fn both_mut(&mut self) -> (&mut T, &mut T) {
+        match self {
+            Self::Shapes { left, right }
+            | Self::ShapeScalar { left, right }
+            | Self::ScalarShape { left, right } => (left, right),
+        }
+    }
+
+    /// Consume into `(left, right)` in source evaluation order.
+    #[must_use]
+    pub fn into_pair(self) -> (T, T) {
+        match self {
+            Self::Shapes { left, right }
+            | Self::ShapeScalar { left, right }
+            | Self::ScalarShape { left, right } => (left, right),
+        }
+    }
+}
+
+/// Phase-independent carrier for a fused comparison, shared across IR phases.
 /// Handles belong to the owning phase; the result is a scalar boolean, not a mask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShapedCompare<T> {
     pub op: ShapedCompareOp,
     pub ty: ShapedCompareType,
@@ -50,6 +195,12 @@ pub struct ShapedCompare<T> {
 }
 
 impl<T> ShapedCompare<T> {
+    /// Broadcast classification of this comparison's operands.
+    #[must_use]
+    pub const fn broadcast(&self) -> ShapedCompareBroadcast {
+        self.operands.broadcast()
+    }
+
     /// Translate operands in evaluation order, stopping if lowering either operand fails.
     pub fn try_map_operands<U, E>(
         self,

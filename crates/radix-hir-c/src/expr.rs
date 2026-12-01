@@ -5630,6 +5630,7 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CarriedReduce { .. } => "carried_reduce",
         HirExpressionKind::Scan { .. } => "scan",
         HirExpressionKind::Sort { .. } => "sort expression",
+        HirExpressionKind::ShapedCompare(_) => "shaped_compare_target_unsupported",
         HirExpressionKind::Range { .. } => "range value",
         HirExpressionKind::Assign(..) => "assignment",
         HirExpressionKind::ConversionAssign { .. } => "conversion assignment",

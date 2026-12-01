@@ -27,6 +27,7 @@
 #[allow(clippy::wildcard_imports)]
 // Shared builder operations and HIR/MIR vocabulary are defined by the parent lowering module.
 use super::*;
+use radix_mir::MirShapedCompare;
 
 impl FunctionBuilder<'_> {
     /// Recognize a tensor through access markers and aliases, without checking its shape/element.
@@ -198,4 +199,31 @@ impl FunctionBuilder<'_> {
         self.assign(destination, value, ty, span);
         Some(())
     }
+
+    /// Lower an internal fused shaped-comparison reduction into one
+    /// [`MirIntrinsic::ShapedCompare`] call without allocating a boolean mask.
+    ///
+    /// Evaluates `left` then `right` strictly once in source order and preserves
+    /// the predicate, aggregate family, broadcast direction, element type, and shape.
+    pub(super) fn lower_shaped_compare_expr(
+        &mut self,
+        compare: &radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let left = self.lower_expr_value(compare.operands.left())?;
+        let right = self.lower_expr_value(compare.operands.right())?;
+        let ty = self.expr_ty(expr)?;
+        let mir_compare = MirShapedCompare {
+            op: compare.op,
+            family: compare.ty.family,
+            broadcast: compare.broadcast(),
+            element: MirType::semantic(compare.ty.element),
+            shape: compare.ty.shape,
+        };
+        Some(self.runtime_call_value(MirIntrinsic::ShapedCompare(mir_compare), vec![left, right], ty, expr.span))
+    }
 }
+
+#[cfg(test)]
+#[path = "shaped_compare_test.rs"]
+mod shaped_compare_tests;

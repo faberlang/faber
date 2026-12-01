@@ -2782,3 +2782,183 @@ fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
     };
     assert_eq!(short, 0);
 }
+
+#[test]
+fn tensor_shaped_compare_covers_all_ops_strict_nan_empty_broadcasts_and_zero_allocation() {
+    use super::__faber_clif_v1_tensor_shaped_compare;
+    use crate::{TAG_TENSOR, TAG_U64};
+    let arena = arena();
+
+    let make_f64 = |values: &[f64], shape: &[i64]| -> i64 {
+        let handle = f64_tensor(arena, 0.0, shape);
+        for (i, &v) in values.iter().enumerate() {
+            unsafe {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    handle,
+                    shape_list(arena, &[i as i64]),
+                    TAG_FLOAT,
+                    f64::to_bits(v) as i64,
+                );
+            }
+        }
+        handle
+    };
+
+    let a = make_f64(&[1.0, 2.0, 3.0], &[3]);
+    let b = make_f64(&[2.0, 3.0, 4.0], &[3]);
+    let eq_mid = make_f64(&[2.0, 2.0, 4.0], &[3]);
+    let nan_t = make_f64(&[1.0, f64::NAN, 3.0], &[3]);
+    let empty_1d = f64_tensor(arena, 0.0, &[0]);
+    let empty_2d = f64_tensor(arena, 0.0, &[2, 0]);
+
+    // Record live tensor count before comparisons to prove zero mask tensor allocations!
+    let count_before = unsafe { host(arena) }.entries.len();
+
+    // Strict vs non-strict on same-shape f64
+    // op codes: 0 = Below (<), 1 = BelowEq (<=), 2 = Above (>), 3 = AboveEq (>=)
+    unsafe {
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_TENSOR, a, TAG_TENSOR, b),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 1, TAG_TENSOR, a, TAG_TENSOR, b),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 2, TAG_TENSOR, a, TAG_TENSOR, b),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 3, TAG_TENSOR, a, TAG_TENSOR, b),
+            0
+        );
+
+        // All-strict edge: [1, 2, 3] vs [2, 2, 4] -> Below false, BelowEq true
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_TENSOR, a, TAG_TENSOR, eq_mid),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 1, TAG_TENSOR, a, TAG_TENSOR, eq_mid),
+            1
+        );
+
+        // NaN in left, right, or scalar makes all four return 0
+        for op in 0..=3 {
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(arena, op, TAG_TENSOR, nan_t, TAG_TENSOR, b),
+                0
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(arena, op, TAG_TENSOR, a, TAG_TENSOR, nan_t),
+                0
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena,
+                    op,
+                    TAG_TENSOR,
+                    a,
+                    TAG_FLOAT,
+                    f64::to_bits(f64::NAN) as i64
+                ),
+                0
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena,
+                    op,
+                    TAG_FLOAT,
+                    f64::to_bits(f64::NAN) as i64,
+                    TAG_TENSOR,
+                    a
+                ),
+                0
+            );
+        }
+
+        // Empty shapes evaluate vacuously to 1 for all four ops (even with NaN scalar)
+        for op in 0..=3 {
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena, op, TAG_TENSOR, empty_1d, TAG_TENSOR, empty_1d
+                ),
+                1
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena, op, TAG_TENSOR, empty_2d, TAG_TENSOR, empty_2d
+                ),
+                1
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena,
+                    op,
+                    TAG_TENSOR,
+                    empty_1d,
+                    TAG_FLOAT,
+                    f64::to_bits(f64::NAN) as i64
+                ),
+                1
+            );
+            assert_eq!(
+                __faber_clif_v1_tensor_shaped_compare(
+                    arena,
+                    op,
+                    TAG_FLOAT,
+                    f64::to_bits(f64::NAN) as i64,
+                    TAG_TENSOR,
+                    empty_1d
+                ),
+                1
+            );
+        }
+
+        // Both broadcast directions preserve operand order: [1, 2, 3] vs 0.0 and 0.0 vs [1, 2, 3]
+        let zero_bits = f64::to_bits(0.0) as i64;
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 2, TAG_TENSOR, a, TAG_FLOAT, zero_bits),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_TENSOR, a, TAG_FLOAT, zero_bits),
+            0
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_FLOAT, zero_bits, TAG_TENSOR, a),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 2, TAG_FLOAT, zero_bits, TAG_TENSOR, a),
+            0
+        );
+
+        // Unsigned u64 with high bit set (> i64::MAX)
+        let u64_t = __faber_clif_v1_tensor_create(
+            arena,
+            TAG_U64,
+            (u64::MAX - 1) as i64,
+            shape_list(arena, &[2]),
+            6,
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 2, TAG_TENSOR, u64_t, TAG_U64, 1),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_U64, 1, TAG_TENSOR, u64_t),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_tensor_shaped_compare(arena, 0, TAG_TENSOR, u64_t, TAG_U64, 1),
+            0
+        );
+    }
+
+    // Only the one extra u64_t tensor was created; zero boolean mask tensors were allocated.
+    let count_after = unsafe { host(arena) }.entries.len();
+    assert_eq!(count_after, count_before + 1);
+}

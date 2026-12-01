@@ -927,9 +927,10 @@ pub struct FunctionProvenanceTableWire {
 /// roles carried by file interfaces and selective import bindings,
 /// `Type::SymbolicSigned`/`Type::SymbolicUnsigned` plus `Primitive::Signed`/`Primitive::Unsigned`,
 /// the `GenericPolicyArg::Infer` `via _` policy inference hole,
-/// loop-head converted-binder presentation witnesses, and
-/// compile-time `PolicyDispatch`/`PolicyTest` HIR expression variants.
-pub const SCHEMA_VERSION: u32 = 118;
+/// loop-head converted-binder presentation witnesses, compile-time
+/// `PolicyDispatch`/`PolicyTest` HIR expression variants, and internal
+/// `HirExpressionKind::ShapedCompare`.
+pub const SCHEMA_VERSION: u32 = 119;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

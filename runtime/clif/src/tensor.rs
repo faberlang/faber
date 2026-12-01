@@ -3311,6 +3311,194 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     }
 }
 
+/// Decoded operand for fused whole-tensor comparison reduction.
+enum CompareOperand<'a> {
+    Tensor(&'a Tensor),
+    Float(f64),
+    Int(i128),
+}
+
+/// Decode one operand cell for fused shaped comparison, preserving unsigned 64-bit values.
+///
+/// # Safety
+///
+/// A `TAG_TENSOR` cell must name a live registry tensor in `host`.
+unsafe fn compare_operand(host: &TensorHost, tag: i32, bits: i64) -> CompareOperand<'_> {
+    match tag {
+        TAG_TENSOR => CompareOperand::Tensor(host.get(bits)),
+        TAG_FLOAT | TAG_FLOAT32 => CompareOperand::Float(f64::from_bits(bits.cast_unsigned())),
+        TAG_INT => CompareOperand::Int(i128::from(bits)),
+        TAG_U64 => CompareOperand::Int(i128::from(bits.cast_unsigned())),
+        _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+    }
+}
+
+fn compare_ordered<T: PartialOrd>(op: i64, a: T, b: T) -> bool {
+    match op {
+        0 => a < b,
+        1 => a <= b,
+        2 => a > b,
+        3 => a >= b,
+        _ => exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic),
+    }
+}
+
+fn compare_float_all<L: Read<f64> + ?Sized, R: Read<f64> + ?Sized>(
+    op: i64,
+    left: &L,
+    right: &R,
+    count: usize,
+) -> bool {
+    for index in 0..count {
+        if !compare_ordered(op, left.read(index), right.read(index)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn compare_int_all<L: Read<i128> + ?Sized, R: Read<i128> + ?Sized>(
+    op: i64,
+    left: &L,
+    right: &R,
+    count: usize,
+) -> bool {
+    for index in 0..count {
+        if !compare_ordered(op, left.read(index), right.read(index)) {
+            return false;
+        }
+    }
+    true
+}
+
+fn compare_float_operands(
+    op: i64,
+    left: &CompareOperand<'_>,
+    right: &CompareOperand<'_>,
+    count: usize,
+) -> bool {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                CompareOperand::Float(value) => {
+                    compare_float_all(op, $left, &Repeated(*value), count)
+                }
+                CompareOperand::Tensor(tensor) => match tensor.cells.view() {
+                    CellsView::F32(values) => compare_float_all(op, $left, values, count),
+                    CellsView::F64(values) => compare_float_all(op, $left, values, count),
+                    _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+                },
+                CompareOperand::Int(_) => {
+                    exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+                }
+            }
+        };
+    }
+    match left {
+        CompareOperand::Float(value) => against_right!(&Repeated(*value)),
+        CompareOperand::Tensor(tensor) => match tensor.cells.view() {
+            CellsView::F32(values) => against_right!(values),
+            CellsView::F64(values) => against_right!(values),
+            _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+        },
+        CompareOperand::Int(_) => {
+            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+        }
+    }
+}
+
+fn compare_int_operands(
+    op: i64,
+    left: &CompareOperand<'_>,
+    right: &CompareOperand<'_>,
+    count: usize,
+) -> bool {
+    macro_rules! against_right {
+        ($left:expr) => {
+            match right {
+                CompareOperand::Int(value) => compare_int_all(op, $left, &Repeated(*value), count),
+                CompareOperand::Tensor(tensor) => match tensor.cells.view() {
+                    CellsView::I32(values) => compare_int_all(op, $left, values, count),
+                    CellsView::I64(values) => compare_int_all(op, $left, values, count),
+                    CellsView::U8(values) => compare_int_all(op, $left, values, count),
+                    CellsView::U32(values) => compare_int_all(op, $left, values, count),
+                    CellsView::U64(values) => compare_int_all(op, $left, values, count),
+                    _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+                },
+                CompareOperand::Float(_) => {
+                    exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+                }
+            }
+        };
+    }
+    match left {
+        CompareOperand::Int(value) => against_right!(&Repeated(*value)),
+        CompareOperand::Tensor(tensor) => match tensor.cells.view() {
+            CellsView::I32(values) => against_right!(values),
+            CellsView::I64(values) => against_right!(values),
+            CellsView::U8(values) => against_right!(values),
+            CellsView::U32(values) => against_right!(values),
+            CellsView::U64(values) => against_right!(values),
+            _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
+        },
+        CompareOperand::Float(_) => {
+            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
+        }
+    }
+}
+
+/// Fused whole-tensor comparison reduction returning `1` when every element satisfies
+/// `op_code` (`0`: `<`, `1`: `<=`, `2`: `>`, `3`: `>=`), or `0` otherwise.
+///
+/// Short-circuits on the first failing element without allocating any mask buffer.
+/// Empty shapes evaluate vacuously to `1`; any float `NaN` evaluates to `0`.
+///
+/// # Safety
+///
+/// `arena` is the run's live root arena; any `TAG_TENSOR` cell names a live tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_shaped_compare(
+    arena: *const Arena,
+    op_code: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+) -> i8 {
+    if !(0..=3).contains(&op_code) {
+        exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic);
+    }
+    // SAFETY: live arena; operand cells name live tensors for the call.
+    let host = unsafe { host(arena) };
+    // SAFETY: operand cells name live tensors for the call.
+    let left = unsafe { compare_operand(host, left_tag, left_bits) };
+    // SAFETY: operand cells name live tensors for the call.
+    let right = unsafe { compare_operand(host, right_tag, right_bits) };
+    let (shape, is_float) = match (&left, &right) {
+        (CompareOperand::Tensor(l), CompareOperand::Tensor(r)) => {
+            if l.shape != r.shape {
+                exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
+            }
+            let float = matches!(l.cells.view(), CellsView::F32(_) | CellsView::F64(_));
+            (&l.shape[..], float)
+        }
+        (CompareOperand::Tensor(t), other) | (other, CompareOperand::Tensor(t)) => {
+            let float = matches!(t.cells.view(), CellsView::F32(_) | CellsView::F64(_))
+                || matches!(other, CompareOperand::Float(_));
+            (&t.shape[..], float)
+        }
+        _ => exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic),
+    };
+    let count = tensor_shape_element_count(shape)
+        .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    let verdict = if is_float {
+        compare_float_operands(op_code, &left, &right, count)
+    } else {
+        compare_int_operands(op_code, &left, &right, count)
+    };
+    i8::from(verdict)
+}
+
 /// Multiply a rank-two tensor by a rank-two tensor or a vector, in the
 /// interpreter's accumulation order: for every output cell its contracted terms
 /// are added ascending in `k`.

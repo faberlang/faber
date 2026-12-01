@@ -95,6 +95,7 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
         // Device-only operations and unexpanded vector operations are not host-script work.
         MirRuntimeAbiFamily::RuntimeThreadReduce
         | MirRuntimeAbiFamily::RuntimeVectorOp
+        | MirRuntimeAbiFamily::RuntimeShapedCompare
         | MirRuntimeAbiFamily::RuntimeAtomic
         | MirRuntimeAbiFamily::RuntimeGpuBuiltin => RunnerDispatchStatus::IntentionalReject,
     }

@@ -675,6 +675,10 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
                 visitor.visit_block(body);
             }
         }
+        HirExpressionKind::ShapedCompare(compare) => {
+            visitor.visit_expr(compare.operands.left());
+            visitor.visit_expr(compare.operands.right());
+        }
         HirExpressionKind::Range {
             start, end, step, ..
         } => {
@@ -1510,6 +1514,11 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             if let Some(body) = body {
                 visitor.visit_block_mut(body);
             }
+        }
+        HirExpressionKind::ShapedCompare(compare) => {
+            let (left, right) = compare.operands.both_mut();
+            visitor.visit_expr_mut(left);
+            visitor.visit_expr_mut(right);
         }
         HirExpressionKind::Range {
             start, end, step, ..

@@ -506,6 +506,10 @@ impl AirPurityChecker<'_> {
                     self.check_block(body);
                 }
             }
+            HirExpressionKind::ShapedCompare(compare) => {
+                self.check_expr(compare.operands.left());
+                self.check_expr(compare.operands.right());
+            }
             HirExpressionKind::Range {
                 start, end, step, ..
             } => {

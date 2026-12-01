@@ -849,3 +849,215 @@ fn tensor_rows_roots_peers_during_custom_edge_collection() {
         0
     );
 }
+
+#[test]
+fn tensor_shaped_compare_short_circuits_lazily_without_materializing_views() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REMAP_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn remap_shift_4(
+        arena: *const Arena,
+        _env: i64,
+        _receiver: i64,
+        coord: i64,
+    ) -> i64 {
+        REMAP_CALLS.fetch_add(1, Ordering::Relaxed);
+        let displaced = unsafe {
+            faber_rt_clif::__faber_clif_v1_list_get(arena, coord as *const faber_rt_clif::List, 0)
+        };
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe { push_cell(&*arena, list, abi::TAG_INT as i32, displaced - 4) };
+        list as i64
+    }
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-shaped-compare-lazy-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let make_f64 = |values: &[f64]| {
+            Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_values::dense::DenseStorage::Values(
+                        values.iter().copied().map(Value::Float).collect(),
+                    ),
+                    vec![i64::try_from(values.len()).expect("len fits i64")],
+                )
+                .expect("typed f64 tensor"),
+            ))
+        };
+        let wrap_lazy = |values: &[f64]| {
+            let base = make_f64(values);
+            let handle = with_bridge(arena, |state| tensor_handle(state, &base));
+            let shift = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            unsafe { push_cell(arena, shift, abi::TAG_INT as i32, 4) };
+            let shifted = unsafe { tensor_shift(arena, handle, shift) };
+            unsafe {
+                tensor_limes_custom(
+                    arena,
+                    shifted,
+                    0,
+                    remap_shift_4 as *const u8,
+                    std::ptr::null(),
+                )
+            }
+        };
+
+        let left_fail_0 = wrap_lazy(&[10.0, 1.0, 2.0, 3.0]);
+        let right_dense = with_bridge(arena, |state| {
+            tensor_handle(state, &make_f64(&[5.0, 2.0, 3.0, 4.0]))
+        });
+        let left_nan_1 = wrap_lazy(&[1.0, f64::NAN, 2.0, 3.0]);
+        let right_five = with_bridge(arena, |state| {
+            tensor_handle(state, &make_f64(&[5.0, 5.0, 5.0, 5.0]))
+        });
+        let empty = with_bridge(arena, |state| tensor_handle(state, &make_f64(&[])));
+        let u64_high = with_bridge(arena, |state| {
+            let tensor = Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_values::dense::DenseStorage::Values(vec![
+                        Value::UInt(u64::MAX - 1),
+                        Value::UInt(u64::MAX),
+                    ]),
+                    vec![2],
+                )
+                .expect("typed u64 tensor"),
+            ));
+            tensor_handle(state, &tensor)
+        });
+
+        let handles_before = with_bridge(arena, |state| state.tensors.stats().live);
+
+        // Shapes: fails at index 0 -> must read ONLY index 0 (never materialize all 4 cells).
+        REMAP_CALLS.store(0, Ordering::Relaxed);
+        let res = unsafe {
+            tensor_shaped_compare(
+                arena,
+                0, // Below
+                abi::TAG_TENSOR as i32,
+                left_fail_0,
+                abi::TAG_TENSOR as i32,
+                right_dense,
+            )
+        };
+        assert_eq!(res, 0);
+        assert_eq!(
+            REMAP_CALLS.load(Ordering::Relaxed),
+            1,
+            "Shapes must short-circuit after element 0"
+        );
+
+        // Shapes with NaN at index 1: index 0 passes, index 1 fails -> reads only 2 cells.
+        REMAP_CALLS.store(0, Ordering::Relaxed);
+        let res = unsafe {
+            tensor_shaped_compare(
+                arena,
+                0, // Below
+                abi::TAG_TENSOR as i32,
+                left_nan_1,
+                abi::TAG_TENSOR as i32,
+                right_five,
+            )
+        };
+        assert_eq!(res, 0);
+        assert_eq!(
+            REMAP_CALLS.load(Ordering::Relaxed),
+            2,
+            "NaN at element 1 must short-circuit without touching tail"
+        );
+
+        // ShapeScalar: fails at index 0 -> reads ONLY index 0.
+        REMAP_CALLS.store(0, Ordering::Relaxed);
+        let res = unsafe {
+            tensor_shaped_compare(
+                arena,
+                0, // Below
+                abi::TAG_TENSOR as i32,
+                left_fail_0,
+                abi::TAG_FLOAT as i32,
+                5.0_f64.to_bits().cast_signed(),
+            )
+        };
+        assert_eq!(res, 0);
+        assert_eq!(
+            REMAP_CALLS.load(Ordering::Relaxed),
+            1,
+            "ShapeScalar must short-circuit after element 0"
+        );
+
+        // ScalarShape: fails at index 0 -> reads ONLY index 0.
+        REMAP_CALLS.store(0, Ordering::Relaxed);
+        let res = unsafe {
+            tensor_shaped_compare(
+                arena,
+                2, // Above (5.0 > 10.0 is false)
+                abi::TAG_FLOAT as i32,
+                5.0_f64.to_bits().cast_signed(),
+                abi::TAG_TENSOR as i32,
+                left_fail_0,
+            )
+        };
+        assert_eq!(res, 0);
+        assert_eq!(
+            REMAP_CALLS.load(Ordering::Relaxed),
+            1,
+            "ScalarShape must short-circuit after element 0"
+        );
+
+        // Empty tensor is vacuously true for all 4 ops, even with a NaN scalar.
+        for op_code in 0..=3 {
+            let res = unsafe {
+                tensor_shaped_compare(
+                    arena,
+                    op_code,
+                    abi::TAG_TENSOR as i32,
+                    empty,
+                    abi::TAG_FLOAT as i32,
+                    f64::NAN.to_bits().cast_signed(),
+                )
+            };
+            assert_eq!(res, 1, "empty tensor op {op_code} must be vacuously true");
+        }
+
+        // High-bit unsigned u64 comparison stays unsigned across the bridge.
+        let res_above = unsafe {
+            tensor_shaped_compare(
+                arena,
+                2, // Above
+                abi::TAG_TENSOR as i32,
+                u64_high,
+                abi::TAG_U64 as i32,
+                1,
+            )
+        };
+        assert_eq!(res_above, 1);
+        let res_below = unsafe {
+            tensor_shaped_compare(
+                arena,
+                0, // Below
+                abi::TAG_TENSOR as i32,
+                u64_high,
+                abi::TAG_U64 as i32,
+                1,
+            )
+        };
+        assert_eq!(res_below, 0);
+
+        // Zero boolean mask tensors were allocated during any comparison.
+        let handles_after = with_bridge(arena, |state| state.tensors.stats().live);
+        assert_eq!(handles_after, handles_before);
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

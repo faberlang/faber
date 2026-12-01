@@ -2263,6 +2263,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Panic
                     | MirIntrinsic::Abort
                     | MirIntrinsic::Complex(_)
+                    | MirIntrinsic::ShapedCompare(_)
                     | MirIntrinsic::Suspend
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine

@@ -8,10 +8,11 @@
 use super::super::{FunctionScope, Validator};
 use crate::{
     MirConstant, MirEdgePolicy, MirFunction, MirFunctionId, MirLiftOp, MirOperand, MirRuntimeCall,
-    MirShapeCheck, MirShapeExpr, MirType,
+    MirShapeCheck, MirShapeExpr, MirShapedCompare, MirType,
 };
 use radix_hir::DefId;
 use radix_lexer::Span;
+use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedFamily};
 use radix_types::{IndexExpr, Primitive, Type};
 
 /// Selects normalization-specific rules and wording without scattered boolean flags.
@@ -406,6 +407,126 @@ impl Validator<'_, '_> {
             self.error(
                 span,
                 "tensor equality runtime call does not return bivalens",
+            );
+        }
+    }
+
+    fn resolve_shaped_compare_type(&self, ty: MirType) -> &Type {
+        let mut id = self.context.types.peel_access_marker(ty.semantic_id()).1;
+        while let Type::Alias(_, target) = self.context.types.get(id) {
+            id = *target;
+        }
+        self.context.types.get(id)
+    }
+
+    pub(super) fn validate_shaped_compare_call(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        compare: MirShapedCompare,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        self.require_arg_count(call.args.len(), 2, span, "shaped compare runtime call");
+        if !matches!(
+            self.resolve_shaped_compare_type(call.return_ty),
+            Type::Primitive(Primitive::Bool)
+        ) {
+            self.error(span, "shaped compare runtime call does not return bivalens");
+        }
+        if !matches!(
+            self.resolve_shaped_compare_type(compare.element),
+            Type::Primitive(
+                Primitive::Int | Primitive::Float | Primitive::Signed | Primitive::Unsigned
+            ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+                | Type::ModularWord(_)
+                | Type::SaturatingWord(_)
+        ) {
+            self.error(span, "shaped compare element type must be numeric");
+        }
+        let arg_tys: Vec<Option<MirType>> = call
+            .args
+            .iter()
+            .map(|arg| self.validate_operand(scope, arg, span))
+            .collect();
+        let [Some(left_ty), Some(right_ty)] = arg_tys.as_slice() else {
+            return;
+        };
+        let (expect_left_shaped, expect_right_shaped) = match compare.broadcast {
+            ShapedCompareBroadcast::Shapes => (true, true),
+            ShapedCompareBroadcast::ShapeScalar => (true, false),
+            ShapedCompareBroadcast::ScalarShape => (false, true),
+        };
+        self.validate_shaped_compare_operand(*left_ty, expect_left_shaped, compare, "left", span);
+        self.validate_shaped_compare_operand(
+            *right_ty,
+            expect_right_shaped,
+            compare,
+            "right",
+            span,
+        );
+    }
+
+    fn validate_shaped_compare_operand(
+        &mut self,
+        operand_ty: MirType,
+        expect_shaped: bool,
+        compare: MirShapedCompare,
+        side: &str,
+        span: Span,
+    ) {
+        let peeled = self
+            .context
+            .types
+            .peel_access_marker(operand_ty.semantic_id())
+            .1;
+        if !expect_shaped {
+            if !self
+                .context
+                .types
+                .equals(peeled, compare.element.semantic_id())
+            {
+                self.error(
+                    span,
+                    format!(
+                        "shaped compare {side} scalar operand does not match declared element type"
+                    ),
+                );
+            }
+            return;
+        }
+        let resolved = self.resolve_shaped_compare_type(MirType::semantic(peeled));
+        let matched = match (compare.family, resolved) {
+            (ShapedFamily::Tensor, Type::Tensor(elem, shape))
+            | (ShapedFamily::Vector, Type::Vector(elem, shape))
+            | (ShapedFamily::Matrix, Type::Matrix(elem, shape)) => Some((*elem, *shape)),
+            _ => None,
+        };
+        let Some((elem, shape)) = matched else {
+            self.error(
+                span,
+                format!(
+                    "shaped compare {side} operand does not match declared {} family",
+                    compare.family.name()
+                ),
+            );
+            return;
+        };
+        if !self
+            .context
+            .types
+            .equals(elem, compare.element.semantic_id())
+        {
+            self.error(
+                span,
+                format!(
+                    "shaped compare {side} operand element type does not match declared element type"
+                ),
+            );
+        }
+        if !self.context.types.index_equals(shape, compare.shape) {
+            self.error(
+                span,
+                format!("shaped compare {side} operand shape does not match declared shape"),
             );
         }
     }

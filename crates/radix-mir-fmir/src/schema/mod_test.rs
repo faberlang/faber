@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn artifact_version_is_13_for_lane_math() {
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 18);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 19);
     for operation in [
         radix_mir::MirEligibilityScopeOp::Enter,
         radix_mir::MirEligibilityScopeOp::Exit,
@@ -112,7 +112,7 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
     assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 18);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 18);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 19);
 }
 
 #[test]

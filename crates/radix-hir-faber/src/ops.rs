@@ -90,7 +90,8 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
-            | HirExpressionKind::Sort { .. } => 2,
+            | HirExpressionKind::Sort { .. }
+            | HirExpressionKind::ShapedCompare(_) => 2,
             // A reduction's source is one operand or a written range, and a braced
             // body or its clauses end it (ruling 2026-11-16), so an operator after it
             // applies to its result: it is a bare operand. A compact `∴ expr` body

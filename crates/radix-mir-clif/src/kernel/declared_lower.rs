@@ -3,9 +3,13 @@
 //! no interpreter frame, tensor allocation, or per-element host dispatch is involved.
 
 use super::{
-    AbiParam, Carrier, CellCodec, InstBuilder, IntCC, KernelLowerer, MemFlagsData, MirOperand,
-    MirPlace, TensorBinding, carrier_of, cell_carrier, owned_binding, types,
+    AbiParam, Carrier, CellCodec, FloatCC, InstBuilder, IntCC, KernelLowerer, MemFlagsData,
+    MirOperand, MirPlace, TensorBinding, carrier_of, cell_carrier, owned_binding, type_is_unsigned,
+    types,
 };
+use cranelift_codegen::ir::BlockArg;
+use radix_mir::MirShapedCompare;
+use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp};
 
 impl KernelLowerer<'_, '_> {
     pub(super) fn lower_declared_sum(
@@ -249,6 +253,150 @@ impl KernelLowerer<'_, '_> {
             .ins()
             .load(types::F64, MemFlagsData::new(), out, 0);
         self.store_slot(destination, result, Carrier::Float)
+    }
+
+    /// Lower a fused whole-shape comparison reduction directly to a short-circuiting
+    /// CPU Cranelift loop over dense tensor bindings with broadcast scalars held in
+    /// SSA registers and zero boolean mask allocation.
+    pub(super) fn lower_shaped_compare(
+        &mut self,
+        destination: Option<&MirPlace>,
+        compare: MirShapedCompare,
+        args: &[MirOperand],
+    ) -> Result<(), String> {
+        let destination = destination.ok_or("kernel shaped compare without destination")?;
+        let [left_arg, right_arg] = args else {
+            return Err("kernel shaped compare arity".to_owned());
+        };
+        enum OperandSource {
+            Binding(TensorBinding),
+            Scalar((cranelift_codegen::ir::Value, Carrier)),
+        }
+        let load_binding =
+            |this: &Self, arg: &MirOperand, side: &str| -> Result<TensorBinding, String> {
+                let MirOperand::Place(place) = arg else {
+                    return Err(format!(
+                        "kernel shaped compare {side} operand is not a place"
+                    ));
+                };
+                let binding = this
+                    .tensor_binding_of(place)
+                    .map(owned_binding)
+                    .ok_or_else(|| {
+                        format!("kernel shaped compare {side} operand is not a dense tensor")
+                    })?;
+                this.require_unchanged_snapshot(&binding)?;
+                Ok(binding)
+            };
+        let (left_src, right_src) = match compare.broadcast {
+            ShapedCompareBroadcast::Shapes => (
+                OperandSource::Binding(load_binding(self, left_arg, "left")?),
+                OperandSource::Binding(load_binding(self, right_arg, "right")?),
+            ),
+            ShapedCompareBroadcast::ShapeScalar => (
+                OperandSource::Binding(load_binding(self, left_arg, "left")?),
+                OperandSource::Scalar(self.eval_operand(right_arg)?),
+            ),
+            ShapedCompareBroadcast::ScalarShape => (
+                OperandSource::Scalar(self.eval_operand(left_arg)?),
+                OperandSource::Binding(load_binding(self, right_arg, "right")?),
+            ),
+        };
+
+        let total = match (&left_src, &right_src) {
+            (OperandSource::Binding(left), OperandSource::Binding(right)) => {
+                let left_total = self.total_elements(left);
+                let right_total = self.total_elements(right);
+                let differ = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::NotEqual, left_total, right_total);
+                self.branch_if(differ, self.fatal_arithmetic);
+                left_total
+            }
+            (OperandSource::Binding(binding), OperandSource::Scalar(_))
+            | (OperandSource::Scalar(_), OperandSource::Binding(binding)) => {
+                self.total_elements(binding)
+            }
+            (OperandSource::Scalar(_), OperandSource::Scalar(_)) => {
+                return Err("kernel shaped compare has no tensor operand".to_owned());
+            }
+        };
+
+        let unsigned_int = type_is_unsigned(self.types, compare.element);
+
+        let head = self.builder.create_block();
+        let body = self.builder.create_block();
+        let step = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.append_block_param(head, types::I64);
+        self.builder.append_block_param(exit, types::I8);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(head, &[BlockArg::Value(zero)]);
+
+        self.builder.switch_to_block(head);
+        let index = self.builder.block_params(head)[0];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, total);
+        let true_val = self.builder.ins().iconst(types::I8, 1);
+        self.builder
+            .ins()
+            .brif(more, body, &[], exit, &[BlockArg::Value(true_val)]);
+
+        self.builder.switch_to_block(body);
+        let (lhs_val, lhs_carrier) = match &left_src {
+            OperandSource::Binding(binding) => self.load_tensor_cell(binding, index),
+            OperandSource::Scalar(scalar) => *scalar,
+        };
+        let (rhs_val, rhs_carrier) = match &right_src {
+            OperandSource::Binding(binding) => self.load_tensor_cell(binding, index),
+            OperandSource::Scalar(scalar) => *scalar,
+        };
+        let passed = if lhs_carrier.is_float() || rhs_carrier.is_float() {
+            let (lhs, rhs) = if lhs_carrier == Carrier::F32 && rhs_carrier == Carrier::F32 {
+                (lhs_val, rhs_val)
+            } else {
+                (
+                    self.widen_to_f64(lhs_val, lhs_carrier)?,
+                    self.widen_to_f64(rhs_val, rhs_carrier)?,
+                )
+            };
+            let cc = match compare.op {
+                ShapedCompareOp::Below => FloatCC::LessThan,
+                ShapedCompareOp::BelowEq => FloatCC::LessThanOrEqual,
+                ShapedCompareOp::Above => FloatCC::GreaterThan,
+                ShapedCompareOp::AboveEq => FloatCC::GreaterThanOrEqual,
+            };
+            self.builder.ins().fcmp(cc, lhs, rhs)
+        } else if lhs_carrier == Carrier::Int && rhs_carrier == Carrier::Int {
+            let cc = match (compare.op, unsigned_int) {
+                (ShapedCompareOp::Below, false) => IntCC::SignedLessThan,
+                (ShapedCompareOp::BelowEq, false) => IntCC::SignedLessThanOrEqual,
+                (ShapedCompareOp::Above, false) => IntCC::SignedGreaterThan,
+                (ShapedCompareOp::AboveEq, false) => IntCC::SignedGreaterThanOrEqual,
+                (ShapedCompareOp::Below, true) => IntCC::UnsignedLessThan,
+                (ShapedCompareOp::BelowEq, true) => IntCC::UnsignedLessThanOrEqual,
+                (ShapedCompareOp::Above, true) => IntCC::UnsignedGreaterThan,
+                (ShapedCompareOp::AboveEq, true) => IntCC::UnsignedGreaterThanOrEqual,
+            };
+            self.builder.ins().icmp(cc, lhs_val, rhs_val)
+        } else {
+            return Err("kernel shaped compare requires numeric element carriers".to_owned());
+        };
+        let false_val = self.builder.ins().iconst(types::I8, 0);
+        self.builder
+            .ins()
+            .brif(passed, step, &[], exit, &[BlockArg::Value(false_val)]);
+
+        self.builder.switch_to_block(step);
+        let next = self.builder.ins().iadd_imm_u(index, 1);
+        self.builder.ins().jump(head, &[BlockArg::Value(next)]);
+
+        self.builder.switch_to_block(exit);
+        let verdict = self.builder.block_params(exit)[0];
+        self.store_slot(destination, verdict, Carrier::Bool)
     }
 }
 

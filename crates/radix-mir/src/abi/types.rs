@@ -167,6 +167,8 @@ pub enum MirRuntimeAbiFamily {
     RuntimePow,
     /// Deferred vector operations that must be expanded before execution.
     RuntimeVectorOp,
+    /// Fused whole-shape comparison reductions returning a scalar boolean.
+    RuntimeShapedCompare,
 }
 
 /// Coarse ABI classification of an intrinsic, without inspecting its operands.
@@ -342,6 +344,11 @@ impl MirRuntimeAbi {
             // operation still has an ABI family, but validation rejects a survivor.
             MirIntrinsic::VectorOp(_) => (
                 MirRuntimeAbiFamily::RuntimeVectorOp,
+                MirRuntimeAbiKind::CoreSemantics,
+                false,
+            ),
+            MirIntrinsic::ShapedCompare(_) => (
+                MirRuntimeAbiFamily::RuntimeShapedCompare,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),

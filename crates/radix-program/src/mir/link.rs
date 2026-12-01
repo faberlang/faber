@@ -2573,6 +2573,27 @@ pub(super) fn rewrite_expr(
                 );
             }
         }
+        HirExpressionKind::ShapedCompare(compare) => {
+            let (left, right) = compare.operands.both_mut();
+            rewrite_expr(
+                unit_path,
+                left,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+            rewrite_expr(
+                unit_path,
+                right,
+                interner,
+                targets,
+                data_member_targets,
+                namespaces,
+                diagnostics,
+            );
+        }
         HirExpressionKind::Range {
             start, end, step, ..
         } => {

@@ -46,6 +46,21 @@ pub fn carried_reduce_target_unsupported_named(target: &str) -> CodegenError {
     )
 }
 
+/// Build the named refusal for an internal fused shaped comparison on an unsupported source target.
+#[must_use]
+pub fn shaped_compare_target_unsupported_named(target: &str) -> CodegenError {
+    CodegenError::not_yet(
+        format!(
+            "fused shaped comparison is not supported on the {target} target: \
+             this target has no shaped comparison emitter"
+        ),
+        vec![
+            DiagnosticArg::new("issue", "shaped_compare_target_unsupported"),
+            DiagnosticArg::new("target", target.to_owned()),
+        ],
+    )
+}
+
 /// Reject carried-state reduction nodes on source emitters that do not support them.
 ///
 /// # Errors

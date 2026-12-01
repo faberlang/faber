@@ -2066,6 +2066,9 @@ pub(super) fn rewrite_statement_type_id(
                     // A source-local id can name a different carrier after linking.
                     rewrite_type_id(&mut check.ty, rewrites);
                 }
+                MirIntrinsic::ShapedCompare(compare) => {
+                    rewrite_type_id(&mut compare.element, rewrites);
+                }
                 MirIntrinsic::ThreadReduce(reduction) => {
                     // A reduction declares its term, grouped result element and
                     // key types beside the call, and carries its term body inline.

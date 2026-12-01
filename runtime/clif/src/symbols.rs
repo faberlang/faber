@@ -391,6 +391,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_shape_check),
         sym!(tensor, __faber_clif_v1_tensor_shape_size),
         sym!(tensor, __faber_clif_v1_tensor_lift),
+        sym!(tensor, __faber_clif_v1_tensor_shaped_compare),
         sym!(tensor, __faber_clif_v1_tensor_map),
         sym!(tensor, __faber_clif_v1_tensor_map2),
         sym!(tensor, __faber_clif_v1_tensor_ldexp_scalar),

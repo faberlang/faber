@@ -721,6 +721,12 @@ impl TypeChecker<'_> {
                 body.as_mut(),
                 expr.span,
             ),
+            HirExpressionKind::ShapedCompare(compare) => {
+                let (left, right) = compare.operands.both_mut();
+                self.check_expr(left);
+                self.check_expr(right);
+                self.types.primitive(Primitive::Bool)
+            }
             HirExpressionKind::Error => {
                 if self.errored_exprs.insert(expr.id) {
                     self.error_issue(

@@ -198,6 +198,9 @@ impl Validator<'_, '_> {
             MirIntrinsic::Pow => self.validate_pow_call(scope, call, span),
             MirIntrinsic::TensorLift(op) => self.validate_tensor_lift_call(scope, *op, call, span),
             MirIntrinsic::VectorOp(op) => self.validate_vector_op_call(scope, op, call, span),
+            MirIntrinsic::ShapedCompare(compare) => {
+                self.validate_shaped_compare_call(scope, *compare, call, span);
+            }
         }
     }
 

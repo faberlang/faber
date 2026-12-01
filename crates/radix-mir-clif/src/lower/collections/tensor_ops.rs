@@ -2,11 +2,14 @@
 
 use crate::abi::{self, RuntimeSymbol};
 use crate::lower::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirBinaryMathFunction,
-    MirBuiltinEdgePolicy, MirCollectionOp, MirFunctionId, MirLiftOp, MirMathFunction, MirOperand,
-    MirPlace, MirRuntimeCall, NumericWidth, Primitive, Rep, Type, Value, packed_tensor_kind_code,
-    rep_of, resolve, tensor_kind_code, tensor_store_kind_code, types,
+    BlockArg, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
+    MirBinaryMathFunction, MirBuiltinEdgePolicy, MirCollectionOp, MirFunctionId, MirLiftOp,
+    MirMathFunction, MirOperand, MirPlace, MirRuntimeCall, NumericWidth, Primitive, Rep, Type,
+    Value, packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
+    types,
 };
+use radix_mir::MirShapedCompare;
+use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
 
 use super::scalar::is_unsigned_int_type;
 
@@ -407,6 +410,206 @@ impl FunctionLower<'_, '_> {
             equal
         };
         self.define_result(destination, Some(result), Rep::Bool)
+    }
+
+    /// Lower a fused whole-shape comparison reduction (`MirIntrinsic::ShapedCompare`)
+    /// directly to scalar `bool` without allocating a boolean mask buffer.
+    ///
+    /// Operands are evaluated strictly once in source order (`left`, then `right`).
+    /// Tensors dispatch to `TENSOR_SHAPED_COMPARE` (zero-allocation short-circuiting slice
+    /// reduction); register vectors and matrices emit an inline short-circuiting Cranelift
+    /// loop over their flat row-major cell list with broadcast scalars held in SSA registers.
+    pub(in crate::lower) fn shaped_compare(
+        &mut self,
+        destination: Option<&MirPlace>,
+        compare: MirShapedCompare,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [left_arg, right_arg] = args else {
+            return Err(Decline::new("shaped compare arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("shaped compare without destination"));
+        };
+        match compare.family {
+            ShapedFamily::Tensor => {
+                let unsigned =
+                    is_unsigned_int_type(self.state.input.types, compare.element.semantic_id());
+                let (left_tag, left_bits) = self.shaped_compare_tensor_cell(left_arg, unsigned)?;
+                let (right_tag, right_bits) =
+                    self.shaped_compare_tensor_cell(right_arg, unsigned)?;
+                let op_code = self.builder.ins().iconst(types::I64, compare.op.code());
+                let result = self
+                    .call_runtime(
+                        &abi::device::TENSOR_SHAPED_COMPARE,
+                        &[op_code, left_tag, left_bits, right_tag, right_bits],
+                    )?
+                    .ok_or_else(|| Decline::new("shaped compare result"))?;
+                self.define_result(destination, Some(result), Rep::Bool)
+            }
+            ShapedFamily::Vector | ShapedFamily::Matrix => {
+                self.shaped_compare_list(destination, compare, left_arg, right_arg)
+            }
+        }
+    }
+
+    fn shaped_compare_tensor_cell(
+        &mut self,
+        operand: &MirOperand,
+        unsigned: bool,
+    ) -> Lowered<(Value, Value)> {
+        let (value, rep) = self.scalar(operand)?;
+        let tag_code = match rep {
+            Rep::Tensor => abi::TAG_TENSOR,
+            Rep::Float => abi::TAG_FLOAT,
+            Rep::Int if unsigned => abi::TAG_U64,
+            Rep::Int => abi::TAG_INT,
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "shaped_compare_operand",
+                    "shaped compare operand"
+                ));
+            }
+        };
+        let tag = self.builder.ins().iconst(types::I32, tag_code);
+        let bits = self.element_bits_unpinned(value, rep);
+        Ok((tag, bits))
+    }
+
+    /// Inline short-circuiting Cranelift loop for `vector` and `matrix` shaped comparisons.
+    ///
+    /// Broadcast scalars stay in Cranelift SSA registers; zero mask buffers are allocated.
+    fn shaped_compare_list(
+        &mut self,
+        destination: &MirPlace,
+        compare: MirShapedCompare,
+        left_arg: &MirOperand,
+        right_arg: &MirOperand,
+    ) -> Lowered<()> {
+        let (left_val, left_rep) = self.scalar(left_arg)?;
+        let (right_val, right_rep) = self.scalar(right_arg)?;
+        let elem_rep = rep_of(self.state.input.types, compare.element)?;
+        if !matches!(elem_rep, Rep::Int | Rep::Float) {
+            return Err(crate::lower::decline_not_yet!(
+                "shaped_compare_element",
+                "shaped compare element type"
+            ));
+        }
+        let unsigned = is_unsigned_int_type(self.state.input.types, compare.element.semantic_id());
+        let (left_shaped, right_shaped) = match compare.broadcast {
+            ShapedCompareBroadcast::Shapes => (true, true),
+            ShapedCompareBroadcast::ShapeScalar => (true, false),
+            ShapedCompareBroadcast::ScalarShape => (false, true),
+        };
+        if (left_shaped && left_rep != Rep::List) || (!left_shaped && left_rep != elem_rep) {
+            return Err(Decline::new("shaped compare left operand representation"));
+        }
+        if (right_shaped && right_rep != Rep::List) || (!right_shaped && right_rep != elem_rep) {
+            return Err(Decline::new("shaped compare right operand representation"));
+        }
+        let length = match (left_shaped, right_shaped) {
+            (true, true) => {
+                let left_len = self
+                    .call_runtime(&abi::LIST_LEN, &[left_val])?
+                    .ok_or_else(|| Decline::new("list length result"))?;
+                let right_len = self
+                    .call_runtime(&abi::LIST_LEN, &[right_val])?
+                    .ok_or_else(|| Decline::new("list length result"))?;
+                let differ = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::NotEqual, left_len, right_len);
+                self.trap_if(differ, "shaped compare operand shapes differ")?;
+                left_len
+            }
+            (true, false) => self
+                .call_runtime(&abi::LIST_LEN, &[left_val])?
+                .ok_or_else(|| Decline::new("list length result"))?,
+            (false, true) => self
+                .call_runtime(&abi::LIST_LEN, &[right_val])?
+                .ok_or_else(|| Decline::new("list length result"))?,
+            (false, false) => return Err(Decline::new("shaped compare without shaped operand")),
+        };
+
+        let head = self.builder.create_block();
+        let body = self.builder.create_block();
+        let step = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.append_block_param(head, types::I64);
+        self.builder.append_block_param(exit, types::I8);
+        let start = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(head, &[BlockArg::Value(start)]);
+
+        self.builder.switch_to_block(head);
+        let index = self.builder.block_params(head)[0];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, index, length);
+        let true_val = self.builder.ins().iconst(types::I8, 1);
+        self.builder
+            .ins()
+            .brif(more, body, &[], exit, &[BlockArg::Value(true_val)]);
+
+        self.builder.switch_to_block(body);
+        let lhs = if left_shaped {
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[left_val, index])?
+                .ok_or_else(|| Decline::new("list get result"))?;
+            self.element_value(bits, elem_rep)
+        } else {
+            left_val
+        };
+        let rhs = if right_shaped {
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[right_val, index])?
+                .ok_or_else(|| Decline::new("list get result"))?;
+            self.element_value(bits, elem_rep)
+        } else {
+            right_val
+        };
+        let passed = match elem_rep {
+            Rep::Float => {
+                let cc = match compare.op {
+                    ShapedCompareOp::Below => FloatCC::LessThan,
+                    ShapedCompareOp::BelowEq => FloatCC::LessThanOrEqual,
+                    ShapedCompareOp::Above => FloatCC::GreaterThan,
+                    ShapedCompareOp::AboveEq => FloatCC::GreaterThanOrEqual,
+                };
+                self.builder.ins().fcmp(cc, lhs, rhs)
+            }
+            Rep::Int => {
+                let cc = match (compare.op, unsigned) {
+                    (ShapedCompareOp::Below, false) => IntCC::SignedLessThan,
+                    (ShapedCompareOp::BelowEq, false) => IntCC::SignedLessThanOrEqual,
+                    (ShapedCompareOp::Above, false) => IntCC::SignedGreaterThan,
+                    (ShapedCompareOp::AboveEq, false) => IntCC::SignedGreaterThanOrEqual,
+                    (ShapedCompareOp::Below, true) => IntCC::UnsignedLessThan,
+                    (ShapedCompareOp::BelowEq, true) => IntCC::UnsignedLessThanOrEqual,
+                    (ShapedCompareOp::Above, true) => IntCC::UnsignedGreaterThan,
+                    (ShapedCompareOp::AboveEq, true) => IntCC::UnsignedGreaterThanOrEqual,
+                };
+                self.builder.ins().icmp(cc, lhs, rhs)
+            }
+            _ => {
+                return Err(crate::lower::decline_not_yet!(
+                    "shaped_compare_element",
+                    "shaped compare element type"
+                ));
+            }
+        };
+        let false_val = self.builder.ins().iconst(types::I8, 0);
+        self.builder
+            .ins()
+            .brif(passed, step, &[], exit, &[BlockArg::Value(false_val)]);
+
+        self.builder.switch_to_block(step);
+        let next = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(head, &[BlockArg::Value(next)]);
+
+        self.builder.switch_to_block(exit);
+        let verdict = self.builder.block_params(exit)[0];
+        self.define_result(destination, Some(verdict), Rep::Bool)
     }
 
     /// Resolve a pending shifted view under one built-in edge policy.

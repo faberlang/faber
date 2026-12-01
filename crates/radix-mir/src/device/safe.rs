@@ -308,7 +308,8 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         | MirIntrinsic::VectorOp(_)
         | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::Abort
-        | MirIntrinsic::Complex(_) => String::new(),
+        | MirIntrinsic::Complex(_)
+        | MirIntrinsic::ShapedCompare(_) => String::new(),
     }
 }
 
@@ -1712,6 +1713,7 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                 | MirCollectionOp::TensorLdexp,
         ) | MirIntrinsic::ThreadReduce(_)
             | MirIntrinsic::Scan(_)
+            | MirIntrinsic::ShapedCompare(_)
             // Pointwise lifts share the tensor-expression path. Operators outside this closed
             // set keep the runtime-call refusal instead of being approximated.
             | MirIntrinsic::TensorLift(

@@ -197,6 +197,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::Sort { direction, source_mode, source, binding, body, .. } => {
                 self.visit_sort_expr(*direction, *source_mode, source, binding.as_ref(), body.as_ref(), expr)
             }
+            HirExpressionKind::ShapedCompare(compare) => self.visit_shaped_compare_expr(compare, expr),
             HirExpressionKind::Handled { body, catch } => self.visit_handled_expr(body, catch, expr),
             HirExpressionKind::Trap(body) => self.visit_trap_expr(body, expr),
             HirExpressionKind::CallDefault { body, default, err_ty } => {
@@ -626,6 +627,15 @@ pub trait HirExpressionLoweringVisitor {
         source: &HirExpression,
         binding: Option<&(DefId, Symbol)>,
         body: Option<&HirBlock>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand>;
+
+    /// Lower an internal fused whole-shape comparison reduction into `MirIntrinsic::ShapedCompare`.
+    ///
+    /// Evaluates operands once in source order and yields scalar `bool` without a mask buffer.
+    fn visit_shaped_compare_expr(
+        &mut self,
+        compare: &radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>,
         expr: &HirExpression,
     ) -> Option<MirOperand>;
 
@@ -1286,6 +1296,14 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         self.lower_sort_expr(direction, source_mode, source, binding, body, expr)
+    }
+
+    fn visit_shaped_compare_expr(
+        &mut self,
+        compare: &radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        self.lower_shaped_compare_expr(compare, expr)
     }
 
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand> {

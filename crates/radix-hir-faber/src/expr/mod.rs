@@ -589,6 +589,11 @@ impl super::FaberCodegen<'_> {
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
             }
+            HirExpressionKind::ShapedCompare(_) => {
+                self.record_type_emission_error(
+                    radix_codegen_shared::shaped_compare_target_unsupported_named("HirFaber"),
+                );
+            }
             HirExpressionKind::Error => writer.write(
                 env.surface
                     .contextual_keyword(radix_lexer::KeywordId::Nulla),

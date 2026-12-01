@@ -151,3 +151,6 @@ mod matmul_tests;
 #[cfg(test)]
 #[path = "collective_test.rs"]
 mod collective_tests;
+#[cfg(test)]
+#[path = "shaped_compare_test.rs"]
+mod shaped_compare_tests;

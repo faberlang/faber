@@ -1775,6 +1775,9 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Complex(op) => {
                 self.complex_op(destination, *op, call.return_ty, &call.args)
             }
+            MirIntrinsic::ShapedCompare(compare) => {
+                self.shaped_compare(destination, *compare, &call.args)
+            }
             MirIntrinsic::TypeCheck(op) => {
                 let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("type check shape"));
