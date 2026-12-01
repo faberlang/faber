@@ -613,6 +613,106 @@ fn lexer_interns_equivalent_unicode_forms_as_one_symbol() {
     assert_eq!(idents[1], idents[3]);
 }
 
+#[test]
+fn german_eszett_stays_distinct_from_ss_and_umlauts_normalize() {
+    let result = lex("größe gro\u{308}ße grösse äöü a\u{308}o\u{308}u\u{308}");
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    assert!(
+        result.mixed_script_advisories.is_empty(),
+        "unexpected mixed-script advisories: {:?}",
+        result.mixed_script_advisories
+    );
+    let idents: Vec<_> = result
+        .tokens
+        .iter()
+        .filter_map(|token| match token.kind {
+            TokenKind::Ident(sym) => Some(sym),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(idents.len(), 5);
+    assert_eq!(
+        idents[0], idents[1],
+        "NFC and NFD `größe` must intern identically"
+    );
+    assert_ne!(
+        idents[0], idents[2],
+        "German `ß` must stay distinct from `ss` under NFKC"
+    );
+    assert_eq!(
+        idents[3], idents[4],
+        "NFC and NFD umlauts must intern identically"
+    );
+}
+
+#[test]
+fn romance_diacritics_and_ligatures_normalize_under_nfkc() {
+    let result = lex(
+        "tamaño taman\u{303}o función funcio\u{301}n função func\u{327}a\u{303}o \
+         ações ac\u{327}o\u{303}es façade fac\u{327}ade chaîne chai\u{302}ne \
+         énumération e\u{301}nume\u{301}ration règle re\u{300}gle cœur coeur",
+    );
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    assert!(
+        result.mixed_script_advisories.is_empty(),
+        "unexpected mixed-script advisories: {:?}",
+        result.mixed_script_advisories
+    );
+    let idents: Vec<_> = result
+        .tokens
+        .iter()
+        .filter_map(|token| match token.kind {
+            TokenKind::Ident(sym) => Some(sym),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(idents.len(), 18);
+    assert_eq!(idents[0], idents[1], "Spanish ñ NFC/NFD must match");
+    assert_eq!(idents[2], idents[3], "Spanish ó NFC/NFD must match");
+    assert_eq!(idents[4], idents[5], "Portuguese çã NFC/NFD must match");
+    assert_eq!(idents[6], idents[7], "Portuguese çõ NFC/NFD must match");
+    assert_eq!(idents[8], idents[9], "French ç NFC/NFD must match");
+    assert_eq!(idents[10], idents[11], "French î NFC/NFD must match");
+    assert_eq!(idents[12], idents[13], "French é NFC/NFD must match");
+    assert_eq!(idents[14], idents[15], "French è NFC/NFD must match");
+    assert_ne!(
+        idents[16], idents[17],
+        "French `œ` ligature must stay distinct from `oe`"
+    );
+}
+
+#[test]
+fn russian_cyrillic_identifiers_are_clean_and_distinguish_yo() {
+    let pure = lex("функция размер ещё еще norma:fs");
+    assert!(pure.errors.is_empty(), "errors: {:?}", pure.errors);
+    assert!(
+        pure.mixed_script_advisories.is_empty(),
+        "pure Cyrillic identifiers alongside ASCII `norma:fs` must not warn: {:?}",
+        pure.mixed_script_advisories
+    );
+    let idents: Vec<_> = pure
+        .tokens
+        .iter()
+        .filter_map(|token| match token.kind {
+            TokenKind::Ident(sym) => Some(sym),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(
+        idents[2], idents[3],
+        "Russian `ё` and `е` must remain distinct"
+    );
+
+    // Cyrillic stem with a trailing Latin `a` (U+0061) must still trigger a mixed-script advisory.
+    let mixed = lex("функциa");
+    assert!(mixed.errors.is_empty());
+    assert_eq!(mixed.mixed_script_advisories.len(), 1);
+    assert_eq!(
+        mixed.mixed_script_advisories[0].scripts,
+        vec!["Cyrillic".to_string(), "Latin".to_string()]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Operator glyph groups (split from one mega-test for fast diagnostics)
 // ---------------------------------------------------------------------------

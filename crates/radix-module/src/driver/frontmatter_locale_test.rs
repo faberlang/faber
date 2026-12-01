@@ -356,3 +356,161 @@ fn root_pack_loads_refresh_when_the_pack_file_changes() {
 
     std::fs::remove_dir_all(&temp_root).ok();
 }
+
+#[test]
+fn select_detected_locale_prefers_highest_hits_and_breaks_ties_deterministically() {
+    use crate::driver::select_detected_locale;
+
+    // Strictly higher hit count wins regardless of candidate order.
+    assert_eq!(select_detected_locale(1, &[(2, "la"), (4, "es"), (3, "pt-BR")]), Some("es"));
+    // Exact tie strictly above baseline keeps the earlier-priority locale (first-wins),
+    // never the last candidate in iteration order.
+    assert_eq!(select_detected_locale(1, &[(3, "la"), (3, "es"), (3, "fr")]), Some("la"));
+    assert_eq!(select_detected_locale(1, &[(2, "de"), (3, "es"), (3, "pt-BR")]), Some("es"));
+    // Candidates at or below baseline never trigger a LOCALE002 advisory.
+    assert_eq!(select_detected_locale(3, &[(3, "es"), (2, "de"), (0, "ru")]), None);
+    assert_eq!(select_detected_locale(0, &[]), None);
+}
+
+#[test]
+fn detect_other_locale_scores_real_packs_and_resolves_cognate_ties() {
+    use crate::driver::detect_other_locale_in;
+    use crate::locale::{LocalePack, workspace_locale_pack_path};
+
+    fn mini_pack(
+        id: &str,
+        fn_kw: &str,
+        ret_kw: &str,
+        if_kw: &str,
+        elif_kw: &str,
+        else_kw: &str,
+        int_ty: &str,
+    ) -> LocalePack {
+        let toml = format!(
+            r#"
+[pack]
+id = "{id}"
+schema_version = 1
+
+[keywords]
+functio = "{fn_kw}"
+redde = "{ret_kw}"
+si = "{if_kw}"
+sin = "{elif_kw}"
+secus = "{else_kw}"
+
+[types]
+numerus = "{int_ty}"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#
+        );
+        LocalePack::from_toml_str(&toml).expect("valid synthetic locale pack")
+    }
+
+    let en = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en pack");
+    let la = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("la pack");
+    let es = mini_pack("es", "función", "retornar", "si", "sino_si", "sino", "entero");
+    let fr = mini_pack("fr", "fonction", "retourner", "si", "sinon_si", "sinon", "entier");
+    let de = mini_pack("de", "funktion", "zurück", "wenn", "sonstwenn", "sonst", "ganz");
+    let ru = mini_pack("ru", "функция", "вернуть", "если", "иначеесли", "иначе", "целое");
+
+    let loader = LocalePackLoader::new(move |locale_id| match locale_id {
+        "en" => Ok(en.clone()),
+        "la" => Ok(la.clone()),
+        "es" => Ok(es.clone()),
+        "fr" => Ok(fr.clone()),
+        "de" => Ok(de.clone()),
+        "ru" => Ok(ru.clone()),
+        other => Err(format!("unknown locale {other}")),
+    });
+    let mut config = Config::default();
+    config.locale_root = None;
+    let config = config.with_locale_pack_loader(loader);
+    let priority = ["en", "la", "de", "es", "fr", "ru"];
+
+    // Distinct language detections across Germanic, Romance, Cyrillic, and Latin sources.
+    assert_eq!(
+        detect_other_locale_in(&config, "funktion f(ganz x) { zurück x }", None, &priority),
+        Some("de")
+    );
+    assert_eq!(
+        detect_other_locale_in(&config, "función f(entero x) { retornar x }", None, &priority),
+        Some("es")
+    );
+    assert_eq!(
+        detect_other_locale_in(&config, "fonction f(entier x) { retourner x }", None, &priority),
+        Some("fr")
+    );
+    assert_eq!(
+        detect_other_locale_in(&config, "функция f(целое x) { вернуть x }", None, &priority),
+        Some("ru")
+    );
+    assert_eq!(
+        detect_other_locale_in(&config, "functio f(numerus x) { redde x }", None, &priority),
+        Some("la")
+    );
+
+    // Real cognate tie: `si` hits 1 keyword in `la`, `es`, and `fr` equally (baseline `en` hits 0).
+    // First-wins priority must pick `la` (core pack) over `es`/`fr`, never last-wins `fr`.
+    assert_eq!(detect_other_locale_in(&config, "si x { }", None, &priority), Some("la"));
+    // Without `la`, tie between `es` and `fr` picks `es` deterministically in priority order.
+    assert_eq!(
+        detect_other_locale_in(&config, "si x { }", None, &["en", "es", "fr"]),
+        Some("es")
+    );
+    // End-to-end LOCALE002 emission on untagged Latin source analyzed under default `en` baseline.
+    let en_baseline = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("en pack");
+    let session = crate::driver::Session::new(Config::default().with_locale_pack(en_baseline));
+    let diagnostics = match crate::driver::analyze_source(
+        &session,
+        "untagged_la.fab",
+        "functio salve(numerus x) → numerus { redde x }",
+        crate::driver::AnalyzeRequest::default(),
+    ) {
+        Ok(_) => panic!("untagged Latin source should fail analysis under en baseline"),
+        Err(diagnostics) => diagnostics,
+    };
+    let locale002 = diagnostics
+        .iter()
+        .find(|d| d.code == Some("LOCALE002") && d.issue() == Some("source_reads_as_other_locale"))
+        .expect("untagged Latin source should emit LOCALE002");
+    assert_eq!(
+        locale002
+            .args
+            .iter()
+            .find(|a| a.name == "detected")
+            .map(|a| a.value.as_str()),
+        Some("la")
+    );
+
+    // Production `detect_other_locale` path using live `installed_locale_registry().detectable_ids()`
+    // on a real installed-pack tie: `在` / `或` / `陷阱` hit identically in `zh-Hans` and `zh-Hant`
+    // (0 hits in `en`, `la`, `ar`, `hi`, `th-TH`, `vi`). First-wins priority picks `zh-Hans`
+    // over `zh-Hant` (whereas `max_by_key` previously picked last-wins `zh-Hant`).
+    let zh_tie_source = "在 或 陷阱";
+    let zh_tie_diags = match crate::driver::analyze_source(
+        &session,
+        "zh_tie.fab",
+        zh_tie_source,
+        crate::driver::AnalyzeRequest::default(),
+    ) {
+        Ok(_) => panic!("untagged Chinese tie source should fail analysis under en baseline"),
+        Err(diagnostics) => diagnostics,
+    };
+    let zh_locale002 = zh_tie_diags
+        .iter()
+        .find(|d| d.code == Some("LOCALE002") && d.issue() == Some("source_reads_as_other_locale"))
+        .expect("untagged Chinese tie source should emit LOCALE002");
+    assert_eq!(
+        zh_locale002
+            .args
+            .iter()
+            .find(|a| a.name == "detected")
+            .map(|a| a.value.as_str()),
+        Some("zh-Hans"),
+        "production registry priority must break zh-Hans/zh-Hant tie in favor of zh-Hans"
+    );
+}

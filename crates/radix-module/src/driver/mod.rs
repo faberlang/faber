@@ -2634,10 +2634,32 @@ fn declared_surface_hits(lex_result: &lexer::LexResult) -> usize {
     lex_result.reader_keyword_latin_keys.len() + lex_result.reader_type_latin_keys.len()
 }
 
-/// The built-in locale whose keywords match `source` better than `baseline`,
-/// the pack the source was read with. A missing baseline falls back to the
-/// configured no-locale default ([`default_code_pack`]).
-fn detect_other_locale(config: &Config, source: &str, baseline: Option<&LocalePack>) -> Option<&'static str> {
+/// Choose the highest-scoring candidate strictly above `baseline_hits`, breaking
+/// ties deterministically in favor of the earliest candidate in priority order.
+pub(crate) fn select_detected_locale(
+    baseline_hits: usize,
+    candidates: &[(usize, &'static str)],
+) -> Option<&'static str> {
+    let mut best: Option<(usize, &'static str)> = None;
+    for &(hits, id) in candidates {
+        if hits <= baseline_hits {
+            continue;
+        }
+        if best.is_none_or(|(best_hits, _)| hits > best_hits) {
+            best = Some((hits, id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Score `candidate_ids` against `source` via `config`'s pack loader and pick
+/// the best candidate strictly exceeding `baseline`'s surface hits.
+pub(crate) fn detect_other_locale_in(
+    config: &Config,
+    source: &str,
+    baseline: Option<&LocalePack>,
+    candidate_ids: &[&'static str],
+) -> Option<&'static str> {
     // Advisory only: when the default pack cannot load, the load error itself
     // is reported by the read path, so no second-locale hint is offered.
     let baseline_pack = match baseline {
@@ -2645,16 +2667,23 @@ fn detect_other_locale(config: &Config, source: &str, baseline: Option<&LocalePa
         None => default_code_pack(config).ok()?,
     };
     let baseline_hits = declared_surface_hits(&lexer::lex_with_locale_pack(source, &baseline_pack));
-    crate::locale::installed_locale_registry()
-        .detectable_ids()
-        .into_iter()
-        .filter_map(|id| {
+    let candidates: Vec<(usize, &'static str)> = candidate_ids
+        .iter()
+        .filter_map(|&id| {
             let pack = resolve_frontmatter_locale_pack(config, id).ok()?;
             let hits = declared_surface_hits(&lexer::lex_with_locale_pack(source, &pack));
-            (hits > baseline_hits).then_some((hits, id))
+            Some((hits, id))
         })
-        .max_by_key(|(hits, _)| *hits)
-        .map(|(_, id)| id)
+        .collect();
+    select_detected_locale(baseline_hits, &candidates)
+}
+
+/// The built-in locale whose keywords match `source` better than `baseline`,
+/// the pack the source was read with. A missing baseline falls back to the
+/// configured no-locale default ([`default_code_pack`]).
+fn detect_other_locale(config: &Config, source: &str, baseline: Option<&LocalePack>) -> Option<&'static str> {
+    let ids = crate::locale::installed_locale_registry().detectable_ids();
+    detect_other_locale_in(config, source, baseline, &ids)
 }
 
 /// Wrap a better keyword-hit reading in an advisory; no candidate means no diagnostic.
