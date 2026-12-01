@@ -448,6 +448,28 @@ fn an_imported_failable_method_builds_and_runs_on_ts() {
 
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn imported_generic_edge_policy_builds_and_runs_on_ts() {
+    let name = "imported-generic-edge-policy";
+    let stdout = build_and_run_corpus_product(name);
+    assert_eq!(
+        stdout,
+        stdout_section(&corpus_product(name).join("main.fab"))
+    );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn local_name_shadowing_an_import_binding_builds_and_runs_on_ts() {
+    let name = "local-name-shadowing-an-import-binding";
+    let stdout = build_and_run_corpus_product(name);
+    assert_eq!(
+        stdout,
+        stdout_section(&corpus_product(name).join("main.fab"))
+    );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn nested_method_calls_across_modules_build_and_run_on_ts() {
     // Method calls chain through three units: the entry holds a cache from one
     // module, whose key method returns a tensor from another, whose shape and
