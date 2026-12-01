@@ -238,3 +238,37 @@ fn retired_latin_loop_lockstep_is_refused() {
     let source = "itera ab 0 ‥ 4 et 0 ‥ 5 sit i et j {\n    nota i, j\n}\n";
     assert!(rewrite_zero_start_range_heads(&pack("la"), source).is_err());
 }
+
+#[test]
+fn written_and_implied_corpus_cases_rewrite_the_written_heads_only() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (path, locale, heads) in [
+        (
+            "corpus/behavior/implied-range/written-and-implied-heads-agree/main.fab",
+            "en",
+            7usize,
+        ),
+        (
+            "corpus/behavior/implied-range/written-and-implied-heads-agree-la/main.fab",
+            "la",
+            3,
+        ),
+    ] {
+        let source = std::fs::read_to_string(root.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let result = rewrite_zero_start_range_heads(&pack(locale), &source)
+            .unwrap_or_else(|message| panic!("{path}: {message}"));
+        assert_eq!(result.rewritten, heads, "{path}");
+        for long in [
+            "range 0 ‥",
+            "range 0 …",
+            "ab 0 ‥",
+            "ab 0 …",
+            "from 0 ‥",
+            "from 0 …",
+            "ex 0 ‥",
+            "ex 0 …",
+        ] {
+            assert!(!result.source.contains(long), "{path} still holds {long}");
+        }
+    }
+}
