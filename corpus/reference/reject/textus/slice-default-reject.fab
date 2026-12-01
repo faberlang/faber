@@ -9,7 +9,7 @@ syntax = "fn f(string s) → string { return s.slice(0, 1) ⊥ \"\" }  — rejec
 related = ["textus", "slice-window", "⊥"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:call_default_on_infallible_call"
+diagnostic = "E1115"
 
 [case.expect]
 check_only = true

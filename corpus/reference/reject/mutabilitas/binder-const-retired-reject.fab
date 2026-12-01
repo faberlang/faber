@@ -8,7 +8,7 @@ syntax = "for from xs const x { ... }"
 related = ["sit", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:binder_fixum_retired"
+diagnostic = "E0286"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "Copy-into rejects a target that is not writable storage."
 syntax = "non-mut parameter target"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM020:copy_into_target_immutable"]
+diagnostics = ["E1501"]
 
 [case.expect]
 check_only = true

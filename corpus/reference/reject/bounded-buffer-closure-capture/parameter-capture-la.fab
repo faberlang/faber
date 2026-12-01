@@ -8,8 +8,8 @@ summary = "A closure cannot capture a bounded function parameter; pass it as a c
 syntax = "sit () → numerus read ← () → numerus ∴ values[0] — rejected"
 related = ["clausura", "copy", "own", "ref"]
 locale = "la"
-diagnostic = "SEM067:bounded_buffer_capture"
-diagnostics = ["SEM067:bounded_buffer_capture"]
+diagnostic = "E1664"
+diagnostics = ["E1664"]
 
 [case.expect]
 check_only = true

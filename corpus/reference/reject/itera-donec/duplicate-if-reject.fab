@@ -7,8 +7,8 @@ grammar = ["itera_stmt"]
 canonical = false
 summary = "Duplicate `if` filters on a `for` loop head are refused."
 no_expected = "rejects"
-diagnostic = "PARSE001:itera_duplicate_si"
-diagnostics = ["PARSE001:itera_duplicate_si"]
+diagnostic = "E1768"
+diagnostics = ["E1768"]
 
 [case.expect]
 check_only = true

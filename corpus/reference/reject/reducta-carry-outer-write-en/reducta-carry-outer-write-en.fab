@@ -7,7 +7,7 @@ canonical = false
 summary = "A carried reduction body forbids writes to bindings outside its own locals."
 syntax = "reduce from xs carry 0 as acc let x { outer ← x; return acc + x }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_body_effect"]
+diagnostics = ["E0992"]
 locale = "en"
 
 [case.expect]

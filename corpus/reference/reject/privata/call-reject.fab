@@ -9,7 +9,7 @@ syntax = "v.secret()"
 related = ["privata", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM063:member_private_call"
+diagnostic = "E1647"
 
 [case.expect]
 check_only = true

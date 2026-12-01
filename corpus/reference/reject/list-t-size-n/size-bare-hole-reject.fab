@@ -9,7 +9,7 @@ syntax = "list<int, _> — rejected; write list<int, size _>"
 related = ["list<T, size _>", "size"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:capacity_hole_requires_size"
+diagnostic = "E0593"
 
 [case.expect]
 check_only = true

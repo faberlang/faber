@@ -8,8 +8,8 @@ summary = "Spreading a projected list of bounded values requires an explicit acq
 syntax = "[spread h.values] — rejected"
 related = ["copy", "own", "ref"]
 locale = "en"
-diagnostic = "SEM067:explicit_value_needs_marker"
-diagnostics = ["SEM067:explicit_value_needs_marker"]
+diagnostic = "E1666"
+diagnostics = ["E1666"]
 
 [case.expect]
 check_only = true

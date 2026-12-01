@@ -7,7 +7,7 @@ grammar = ["fixum_decl", "expression", "implied_range"]
 canonical = false
 summary = "A range word in a binding initializer requires an explicit start."
 no_expected = "rejects"
-diagnostic = "PARSE001:range_start_required"
+diagnostic = "E0211"
 
 [case.expect]
 check_only = true

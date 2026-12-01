@@ -8,7 +8,7 @@ canonical = false
 summary = "A two-member implied range does not match an explicit descending range of length three."
 syntax = "for exclusive <end> with <start> ‥ <end> let <i> with <j> { ... }"
 related = ["for", "exclusive", "range"]
-diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true

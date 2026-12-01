@@ -8,7 +8,7 @@ syntax = "mut mut list<int> b ← a; a.append(4)"
 related = ["mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM052:write_while_borrowed"
+diagnostic = "E1535"
 
 [case.expect]
 check_only = true

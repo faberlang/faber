@@ -8,7 +8,7 @@ summary = "The retired postfix nullable type spelling is rejected with the canon
 syntax = "T? — rejected; write T ∪ none"
 related = ["∪", "none"]
 locale = "en"
-diagnostics = ["PARSE040:nullable_type_suffix_retired"]
+diagnostics = ["E0428"]
 
 [case.expect]
 check_only = true

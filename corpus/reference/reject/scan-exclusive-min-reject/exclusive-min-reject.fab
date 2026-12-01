@@ -6,7 +6,7 @@ grammar = ["scan_expr", "scan_op", "apud_clause", "filum_clause", "functio_decl"
 canonical = false
 summary = "Exclusive scans refuse min and max; use an inclusive extrema scan instead."
 no_expected = "rejects"
-diagnostic = "SEM010:scan_exclusive_extremum_unsupported"
+diagnostic = "E1043"
 
 [case.expect]
 check_only = true

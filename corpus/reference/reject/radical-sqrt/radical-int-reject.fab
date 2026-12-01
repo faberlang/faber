@@ -9,7 +9,7 @@ syntax = "√ <int expression>"
 related = ["radical-scalar", "radical-tensor"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM004:unknown_method"
+diagnostic = "E0547"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "const int x ← 5"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:runtime_const_retired"
+diagnostic = "E0310"
 
 [case.expect]
 check_only = true

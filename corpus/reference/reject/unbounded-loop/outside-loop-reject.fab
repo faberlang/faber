@@ -7,7 +7,7 @@ grammar = ["range_expr", "range_tail"]
 canonical = false
 summary = "Unbounded `0 ‥ ∞` ranges are refused outside direct host `for` loop heads."
 no_expected = "rejects"
-diagnostics = ["SEM010:unbounded_range_outside_loop"]
+diagnostics = ["E1084"]
 
 [case.expect]
 check_only = true

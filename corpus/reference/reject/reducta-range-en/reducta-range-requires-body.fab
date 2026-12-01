@@ -5,7 +5,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
 summary = "`all` over a written two-bound range needs a predicate body: `all` and `any` never fold bodyless."
-diagnostics = ["SEM010:reducta_range_source_requires_body"]
+diagnostics = ["E1026"]
 
 [case.expect]
 check_only = true

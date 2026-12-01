@@ -4,7 +4,7 @@ kind = "reject"
 category = "sort"
 grammar = ["sort_expr"]
 locale = "la"
-diagnostics = ["PARSE001:sort_unknown_direction"]
+diagnostics = ["E1680"]
 
 [case.expect]
 check_only = true

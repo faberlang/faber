@@ -8,7 +8,7 @@ summary = "Copy-into rejects a view as the target."
 syntax = "view target"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM057:copy_into_target_view"]
+diagnostics = ["E1554"]
 
 [case.expect]
 check_only = true

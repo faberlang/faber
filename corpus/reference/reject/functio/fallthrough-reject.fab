@@ -9,7 +9,7 @@ syntax = "fn f(int a) → int { if a ≻ 0 { return 1 } } — rejected"
 related = ["redde", "si"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM033:control_flow_fallthrough"
+diagnostic = "E1512"
 
 [case.expect]
 check_only = true

@@ -9,8 +9,8 @@ syntax = "@ annotation { target = fn } class Tag { }"
 related = ["annotatio", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:annotatio_invalid_attachment"
-diagnostics = ["SEM018:annotatio_invalid_attachment"]
+diagnostic = "E1443"
+diagnostics = ["E1443"]
 
 [case.expect]
 check_only = true

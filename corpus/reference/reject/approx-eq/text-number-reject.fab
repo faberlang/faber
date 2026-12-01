@@ -9,7 +9,7 @@ syntax = "<string> ≅ <int> — rejected"
 related = ["≡", "≅", "string"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:numeric_value_equality_operands_required"
+diagnostic = "E1211"
 
 [case.expect]
 check_only = true

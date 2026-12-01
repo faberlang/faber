@@ -8,7 +8,7 @@ syntax = "bump(a) where bump takes mut"
 related = ["mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:call_marker_missing"
+diagnostic = "E1550"
 
 [case.expect]
 check_only = true

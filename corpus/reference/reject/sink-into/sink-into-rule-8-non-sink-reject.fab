@@ -9,7 +9,7 @@ syntax = "non-sink ⇇ item"
 related = ["⇇"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:into_pair_undefined"
+diagnostic = "E1180"
 
 [case.expect]
 check_only = true

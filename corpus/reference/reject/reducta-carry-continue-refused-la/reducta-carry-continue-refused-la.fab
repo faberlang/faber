@@ -7,7 +7,7 @@ canonical = false
 summary = "Sententia perge reductionem translatam petere non potest."
 syntax = "reducta ex xs fer 0 ut acc sit x { perge }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_continue_refused"]
+diagnostics = ["E1000"]
 locale = "la"
 
 [case.expect]

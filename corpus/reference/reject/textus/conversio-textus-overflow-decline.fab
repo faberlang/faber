@@ -8,7 +8,7 @@ summary = "Decline: a textus literal longer than the target capacity rejects wit
 syntax = "\"<text>\" ↦ textus<magnitudo N>"
 related = ["↦", "textus"]
 locale = "en"
-diagnostics = ["SEM011:textus_literal_too_long"]
+diagnostics = ["E1294"]
 
 [case.expect]
 check_only = true

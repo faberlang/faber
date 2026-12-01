@@ -9,7 +9,7 @@ syntax = "sit numerus value ← 1 + # unfinished — rejected"
 related = ["functio", "fixum", "+"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["LEX007:inline_hash_after_code"]
+diagnostics = ["E0085"]
 
 [case.expect]
 check_only = true

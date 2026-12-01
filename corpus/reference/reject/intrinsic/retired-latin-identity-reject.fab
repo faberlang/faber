@@ -9,7 +9,7 @@ syntax = "x.exponentia() — refused; write x.exp()"
 related = ["standard-names-la", "math-word-la", "fractus"]
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM004:unknown_method"
+diagnostic = "E0547"
 
 [case.expect]
 check_only = true

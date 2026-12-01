@@ -8,7 +8,7 @@ syntax = "fn poke(mut list<int> xs); poke(ref_value)"
 related = ["ref", "mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:ref_to_mut_or_own_position"
+diagnostic = "E1568"
 
 [case.expect]
 check_only = true

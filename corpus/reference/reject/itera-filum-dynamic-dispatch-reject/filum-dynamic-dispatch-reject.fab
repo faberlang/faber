@@ -7,7 +7,7 @@ grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expressio
 canonical = false
 summary = "The method target is selected dynamically; dispatch before the lane loop or use a statically known helper."
 no_expected = "rejects"
-diagnostics = ["SEM010:filum_independence_unproven"]
+diagnostics = ["E0884"]
 
 [case.expect]
 check_only = true

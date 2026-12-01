@@ -4,7 +4,7 @@ kind = "reject"
 category = "sort"
 grammar = ["sort_expr", "sort_direction"]
 locale = "la"
-diagnostics = ["SEM010:sort_unknown_direction"]
+diagnostics = ["E1066"]
 
 [case.expect]
 check_only = true

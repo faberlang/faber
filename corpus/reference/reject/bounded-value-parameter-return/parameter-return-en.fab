@@ -8,8 +8,8 @@ summary = "Returning a borrowed bounded parameter requires an explicit acquisiti
 syntax = "fn take(list<int, size 4> a) → list<int, size 4> { return a } — rejected"
 related = ["copy", "own", "ref"]
 locale = "en"
-diagnostic = "SEM067:bounded_buffer_named_place"
-diagnostics = ["SEM067:bounded_buffer_named_place"]
+diagnostic = "E1665"
+diagnostics = ["E1665"]
 
 [case.expect]
 check_only = true

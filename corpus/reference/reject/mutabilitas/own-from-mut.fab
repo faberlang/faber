@@ -8,7 +8,7 @@ syntax = "let list<int> b ← own mut_a"
 related = ["own", "mut", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:mut_into_own"
+diagnostic = "E1560"
 
 [case.expect]
 check_only = true

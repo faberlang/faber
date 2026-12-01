@@ -7,7 +7,7 @@ canonical = false
 summary = "Caput reductionis translatae clausulam cum requirit."
 syntax = "reducta ex fons"
 no_expected = "rejects"
-diagnostic = "PARSE001:reducta_requires_via"
+diagnostic = "E0232"
 locale = "la"
 
 [case.expect]

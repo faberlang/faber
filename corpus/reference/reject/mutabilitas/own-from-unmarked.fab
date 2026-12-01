@@ -8,7 +8,7 @@ syntax = "let list<int> b ← own unmarked_a"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:unmarked_into_own"
+diagnostic = "E1574"
 
 [case.expect]
 check_only = true

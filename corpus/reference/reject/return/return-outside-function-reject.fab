@@ -8,7 +8,7 @@ syntax = "return 1 — rejected"
 related = ["functio"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM032:return_outside_function"
+diagnostic = "E1511"
 
 [case.expect]
 check_only = true

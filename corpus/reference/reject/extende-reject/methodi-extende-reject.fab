@@ -7,7 +7,7 @@ grammar = ["fab_file", "program", "statement", "block_stmt", "incipit_stmt", "ex
 canonical = false
 summary = "extend grows its receiver in place, so a bounded list receiver is refused at check time."
 no_expected = "rejects"
-diagnostic = "SEM011:extend_requires_plain_list"
+diagnostic = "E1135"
 
 [case.expect]
 check_only = true

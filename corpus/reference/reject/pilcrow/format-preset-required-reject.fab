@@ -10,7 +10,7 @@ related = ["scriptum", "textus", "instans"]
 locale = "en"
 canonical = false
 no_expected = "rejects"
-diagnostic = "SEM011:format_spec_preset_required"
+diagnostic = "E1144"
 
 [case.expect]
 check_only = true

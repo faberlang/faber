@@ -9,7 +9,7 @@ syntax = "<tensor> + <tensor of another shape>"
 related = ["tensor", "⊙", "⊘", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["SEM010:incompatible_tensor_index"]
+diagnostics = ["E0899"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "An own transfer of the view's source while the view is live is refuse
 syntax = "de lista<numerus, magnitudo 4> b ← a; sit lista<numerus, magnitudo 4> c ← penes a"
 related = ["de", "penes", "lista<T, magnitudo lo ‥ hi>", "ref", "sit"]
 no_expected = "rejects"
-diagnostic = "SEM053:cannot_move_while_borrowed"
+diagnostic = "E1537"
 
 [case.expect]
 check_only = true

@@ -7,8 +7,8 @@ grammar = ["itera_stmt"]
 canonical = false
 summary = "`if` before `until` on a `for` loop head is refused."
 no_expected = "rejects"
-diagnostic = "PARSE001:itera_donec_after_si"
-diagnostics = ["PARSE001:itera_donec_after_si"]
+diagnostic = "E1766"
+diagnostics = ["E1766"]
 
 [case.expect]
 check_only = true

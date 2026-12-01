@@ -7,7 +7,7 @@ grammar = ["itera_stmt", "range_expr", "range_tail"]
 canonical = false
 summary = "Unbounded ranges cannot use inclusive `…` with `∞`."
 no_expected = "rejects"
-diagnostics = ["SEM010:unbounded_range_inclusive_refused"]
+diagnostics = ["E1083"]
 
 [case.expect]
 check_only = true

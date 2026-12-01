@@ -9,7 +9,7 @@ syntax = "switch level { case 1 { } case \"high\" { } default { } }"
 related = ["elige", "casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:pattern_type_mismatch"
+diagnostic = "E0977"
 
 [case.expect]
 check_only = true

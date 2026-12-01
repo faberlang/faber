@@ -7,7 +7,7 @@ grammar = ["call_expr", "compact_clausura_expr"]
 canonical = false
 summary = "The keyed copy-sort method is retired in Latin as well."
 no_expected = "rejects"
-diagnostic = "SEM011:sorted_key_retired"
+diagnostic = "E1259"
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ summary = "A lockstep reduction takes no thread clause."
 syntax = "reducta via <op> ex <tensor> cum <tensor> filum lane sit x cum y { redde term }"
 related = ["reducta", "cum", "filum"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_lockstep_filum_refused"]
+diagnostics = ["E0228"]
 
 [case.expect]
 check_only = true

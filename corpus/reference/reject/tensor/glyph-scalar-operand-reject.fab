@@ -9,7 +9,7 @@ syntax = "<tensor expression> ⊙ <scalar expression>"
 related = ["tensor", "⊙", "⊘", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:glyph_scalar_operand"
+diagnostic = "E1159"
 
 [case.expect]
 check_only = true

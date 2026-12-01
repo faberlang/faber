@@ -7,7 +7,7 @@ summary = "Membership reject harness: a scalar, nullable, unresolved empty list,
 syntax = "1 ∈ 5"
 related = ["‥", "…"]
 locale = "en"
-diagnostics = ["SEM010:membership_requires_collection", "SEM010:membership_operand_unresolved", "SEM010:common_type_mismatch", "SEM010:membership_over_text"]
+diagnostics = ["E0965", "E0963", "E0856", "E0964"]
 
 [case.expect]
 check_only = true

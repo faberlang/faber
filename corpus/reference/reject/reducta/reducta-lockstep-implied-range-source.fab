@@ -7,7 +7,7 @@ summary = "Implied exclusive range lockstep reductions are refused at target qua
 syntax = "reduce via sum exclusive 3 with exclusive 3 let i with j { return i + j }"
 related = ["reducta", "cum", "itera"]
 locale = "en"
-diagnostics = ["SEM008:reducta_lockstep_unsupported"]
+diagnostics = ["E0734"]
 
 [build]
 target = "clif"

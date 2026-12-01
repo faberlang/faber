@@ -8,8 +8,8 @@ summary = "Range inclusion glyphs reject ranges with mismatched bound types."
 syntax = "range<i32> ⊆ range<i64> — rejected"
 related = ["⊆", "intervallum"]
 locale = "en"
-diagnostic = "SEM010:inclusion_operand_type_mismatch"
-diagnostics = ["SEM010:inclusion_operand_type_mismatch"]
+diagnostic = "E1774"
+diagnostics = ["E1774"]
 
 [case.expect]
 check_only = true

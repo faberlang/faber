@@ -8,7 +8,7 @@ syntax = "@ kernel relaxed class P { … }"
 related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE018:nucleum_tier_non_kernel"
+diagnostic = "E0352"
 
 [case.expect]
 check_only = true

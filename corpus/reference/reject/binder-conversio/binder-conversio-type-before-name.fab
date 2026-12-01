@@ -9,7 +9,7 @@ syntax = "for exclusive 3 let j ↦ f32 { ... }"
 related = ["itera", "conversio"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["PARSE022:itera_binder_type_before_name"]
+diagnostics = ["E0367"]
 
 [case.expect]
 check_only = true

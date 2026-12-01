@@ -7,7 +7,7 @@ canonical = false
 summary = "Sententia siste intra clausuram interiorem reductionem translatam claudere non potest."
 syntax = "reducta ex xs fer 0 ut acc sit x { sit (numerus) → numerus f ← clausura numerus v → numerus { siste; redde v }; redde f(acc) }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_stop_in_closure"]
+diagnostics = ["E1028"]
 locale = "la"
 
 [case.expect]

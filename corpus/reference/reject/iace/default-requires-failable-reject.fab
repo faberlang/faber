@@ -8,7 +8,7 @@ syntax = "print x ⊥ 0"
 related = ["iace", "⊥", "↦"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE030:default_requires_failable"
+diagnostic = "E0394"
 
 [case.expect]
 check_only = true

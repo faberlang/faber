@@ -9,7 +9,7 @@ syntax = "trapping<u8, 0 ‥ 300> — rejected"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:ranged_policy_range_outside_width"
+diagnostic = "E0727"
 
 [case.expect]
 check_only = true

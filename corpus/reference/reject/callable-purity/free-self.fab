@@ -9,7 +9,7 @@ syntax = "() free → int ∴ self.value"
 related = ["liber"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:free_closure_capture_forbidden"
+diagnostic = "E0887"
 
 [case.expect]
 check_only = true

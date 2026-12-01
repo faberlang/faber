@@ -7,7 +7,7 @@ canonical = false
 summary = "An unresolved stop statement outside a carried reduction is refused by name."
 syntax = "stop"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_stop_outside_carried"]
+diagnostics = ["E1030"]
 locale = "en"
 
 [case.expect]

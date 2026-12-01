@@ -8,7 +8,7 @@ summary = "Copy-into is a statement, not a value."
 syntax = "copy-into used as a value"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM010:copy_into_value_used"]
+diagnostics = ["E0864"]
 
 [case.expect]
 check_only = true

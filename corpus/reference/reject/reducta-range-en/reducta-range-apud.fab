@@ -5,7 +5,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
 summary = "A range source takes no `at` coordinates: the binder is already the position."
-diagnostics = ["SEM010:reducta_range_source_apud"]
+diagnostics = ["E1022"]
 
 [case.expect]
 check_only = true

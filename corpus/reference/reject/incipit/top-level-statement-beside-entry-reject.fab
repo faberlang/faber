@@ -8,7 +8,7 @@ syntax = "print(1) beside main — rejected"
 related = ["main"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:top_level_statement_beside_entry"
+diagnostic = "E0764"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "The callable-sink form of ⇇ is retired."
 syntax = "retired callable sink"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM012:transfer_sink_retired"]
+diagnostics = ["E1316"]
 
 [case.expect]
 check_only = true

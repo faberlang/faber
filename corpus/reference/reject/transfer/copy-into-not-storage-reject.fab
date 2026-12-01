@@ -8,7 +8,7 @@ summary = "Copy-into rejects a target that is not writable storage."
 syntax = "call result target"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM057:copy_into_target_not_storage"]
+diagnostics = ["E1553"]
 
 [case.expect]
 check_only = true

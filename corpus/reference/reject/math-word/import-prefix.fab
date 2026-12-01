@@ -8,7 +8,7 @@ summary = "An imported name spelled like a math word refuses the prefix form."
 syntax = "import from \"norma:math\" / let { cos } / cos <operand> — rejected"
 related = ["math-word"]
 no_expected = "rejects"
-diagnostics = ["SEM001:math_word_shadowed"]
+diagnostics = ["E0504"]
 
 [case.expect]
 check_only = true

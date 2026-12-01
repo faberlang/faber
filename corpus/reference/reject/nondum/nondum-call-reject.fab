@@ -8,7 +8,7 @@ syntax = "@ unstable \"pending\" then a signature-only fn; calling it is refused
 related = ["nondum", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM017:nondum_function_for_target"
+diagnostic = "E1439"
 
 [case.expect]
 check_only = true

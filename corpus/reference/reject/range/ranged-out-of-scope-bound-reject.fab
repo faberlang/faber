@@ -9,7 +9,7 @@ syntax = "fn pick<size A>() → trapping<i32, 0 ‥ B> — rejected"
 related = ["trapping<W, lo ‥ hi>", "let size N ← n"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:ranged_policy_bound_not_constant"
+diagnostic = "E0723"
 
 [case.expect]
 check_only = true

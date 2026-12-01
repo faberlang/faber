@@ -8,7 +8,7 @@ summary = "A comptime body runs once, so inside a generic function or genus it m
 syntax = "fn f<T>() { const int n = comptime { mut list<T> xs ← empty … } } — rejected"
 related = ["praefixum", "fixum"]
 locale = "en"
-diagnostics = ["SEM064:praefixum_type_parameter"]
+diagnostics = ["E1660"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "`inf` is a host-only type: a kernel parameter of type `inf` is a name
 syntax = "@ kernel fn launch(inf lane) → void {} — rejected; narrow on the host first"
 related = ["inf", "nucleum", "publica"]
 locale = "en"
-diagnostics = ["SEM008:nucleum_host_type"]
+diagnostics = ["E0679"]
 
 [case.expect]
 check_only = true

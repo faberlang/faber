@@ -8,7 +8,7 @@ summary = "A lockstep source the body writes may be read only at the head's own 
 syntax = "for from <xs> with <ys> at [i] let <x> with <y>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:filum_independence_unproven"]
+diagnostics = ["E0884"]
 
 [case.expect]
 check_only = true

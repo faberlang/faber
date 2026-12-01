@@ -9,7 +9,7 @@ syntax = "target ⇜ item — rejected; write target ⇇ item"
 related = ["⇇"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:sink_into_glyph_retired"
+diagnostic = "E0246"
 
 [case.expect]
 check_only = true

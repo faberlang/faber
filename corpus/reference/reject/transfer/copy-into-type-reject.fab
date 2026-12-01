@@ -8,7 +8,7 @@ summary = "Copy-into rejects a source whose element type differs from the target
 syntax = "tensor<f32> into tensor<f64>"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM010:copy_into_type_mismatch"]
+diagnostics = ["E0863"]
 
 [case.expect]
 check_only = true

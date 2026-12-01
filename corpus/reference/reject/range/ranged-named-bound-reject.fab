@@ -9,7 +9,7 @@ syntax = "saturating<u32, 0 ‥ n> — rejected"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:ranged_policy_bound_value_name"
+diagnostic = "E0724"
 
 [case.expect]
 check_only = true

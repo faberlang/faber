@@ -8,7 +8,7 @@ summary = "A write through a ref view over a bounded buffer is refused once: ass
 syntax = "de lista<numerus, magnitudo 4> b ← a; b[0] ← 9"
 related = ["de", "lista<T, magnitudo lo ‥ hi>", "ref", "varia"]
 no_expected = "rejects"
-diagnostic = "SEM056:assign_through_ref"
+diagnostic = "E1542"
 
 [case.expect]
 check_only = true

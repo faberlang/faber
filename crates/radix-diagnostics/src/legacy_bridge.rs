@@ -1833,6 +1833,8 @@ define_legacy_bridge! {
     (KernelLaneConflicting, "SEM018", Some("nucleum_lane_conflicting")),
     (KernelLaneInvalidIdentifier, "SEM018", Some("nucleum_lane_invalid_identifier")),
     (ConversionViaPolicyParamInferredSink, "SEM016", Some("conversio_via_policy_param_inferred_sink")),
+    (AssignmentToSizeParam, "SEM020", Some("assignment_to_size_param")),
+    (ModularWordLiteralOutOfRange, "SEM010", Some("modular_word_literal_out_of_range")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

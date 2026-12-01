@@ -9,7 +9,7 @@ syntax = "n[0] on int — rejected"
 related = ["lista", "tabula"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:indexing_requires_array_or_map"
+diagnostic = "E1169"
 
 [case.expect]
 check_only = true

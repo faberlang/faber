@@ -8,7 +8,7 @@ summary = "A call-site dimension term needs a natural number after its operator:
 syntax = "take<2 +>(grid)"
 related = ["tensor", "size", "generic"]
 locale = "en"
-diagnostics = ["PARSE030:expected_expression"]
+diagnostics = ["E0397"]
 
 [case.expect]
 check_only = true

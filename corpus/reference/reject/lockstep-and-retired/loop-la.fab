@@ -4,7 +4,7 @@ kind = "reject"
 category = "loop"
 grammar = ["itera_stmt"]
 locale = "la"
-diagnostics = ["PARSE001:lockstep_and_retired"]
+diagnostics = ["E0194"]
 
 [case.expect]
 check_only = true

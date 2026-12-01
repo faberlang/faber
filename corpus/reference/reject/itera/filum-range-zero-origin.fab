@@ -8,7 +8,7 @@ summary = "A thread range must start at literal zero and cannot have a step."
 syntax = "for range 1 ‥ n thread lane let i { }"
 related = ["itera", "filum", "thread"]
 locale = "en"
-diagnostics = ["SEM008:itera_filum_range_requires_zero_origin"]
+diagnostics = ["E0647"]
 
 [case.expect]
 check_only = true

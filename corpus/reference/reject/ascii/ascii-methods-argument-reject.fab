@@ -9,7 +9,7 @@ syntax = "a.starts_with(p) with ascii<size 4> p — rejected; convert with p ↦
 related = ["ascii", "textus", "↦"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:bounded_ascii_requires_explicit_text_conversion"
+diagnostic = "E0846"
 
 [case.expect]
 check_only = true

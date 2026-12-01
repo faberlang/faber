@@ -8,7 +8,7 @@ summary = "Lockstep tensor sources must name distinct storage: the same path twi
 syntax = "for from <xs> with <xs> let <x> with <y>"
 related = ["ex", "itera", "et"]
 locale = "en"
-diagnostics = ["SEM010:filum_independence_unproven"]
+diagnostics = ["E0884"]
 
 [case.expect]
 check_only = true

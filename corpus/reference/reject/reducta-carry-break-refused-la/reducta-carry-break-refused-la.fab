@@ -7,7 +7,7 @@ canonical = false
 summary = "Sententia rumpe reductionem translatam petere non potest."
 syntax = "reducta ex xs fer 0 ut acc sit x { rumpe }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_break_refused"]
+diagnostics = ["E0999"]
 locale = "la"
 
 [case.expect]

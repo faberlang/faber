@@ -8,7 +8,7 @@ summary = "Decline: discerne matches a closed set, so a length-shaped collection
 syntax = "discerne <list<T>> { case list<T, size N> ... } — rejected; ask a length with .length() in an if, a width with is"
 related = ["discerne", "casu", "est"]
 locale = "en"
-diagnostics = ["SEM010:discerne_pattern_not_in_closed_set"]
+diagnostics = ["E0870"]
 
 [case.expect]
 check_only = true

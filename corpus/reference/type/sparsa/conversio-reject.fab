@@ -9,7 +9,7 @@ syntax = "tensor<T, F> ↦ sparse<T, G> — rejected when F != G"
 related = ["sparsa", "tensor", "↦"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:sparsa_tensor_shape_mismatch"
+diagnostic = "E1423"
 
 [case.expect]
 check_only = true

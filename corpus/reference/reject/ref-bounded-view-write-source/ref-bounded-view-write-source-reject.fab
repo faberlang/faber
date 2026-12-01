@@ -8,7 +8,7 @@ summary = "A write to the view's source while the view is live is refused once: 
 syntax = "de lista<numerus, magnitudo 4> b ← a; a[0] ← 9 before b's last use"
 related = ["de", "lista<T, magnitudo lo ‥ hi>", "ref", "varia"]
 no_expected = "rejects"
-diagnostic = "SEM052:write_while_borrowed"
+diagnostic = "E1535"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "varia Capsa duplex ← copy fasciculum"
 related = ["sermo", "genus"]
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM066:copy_nonduplicable_member"
+diagnostic = "E1663"
 
 [case.expect]
 check_only = true

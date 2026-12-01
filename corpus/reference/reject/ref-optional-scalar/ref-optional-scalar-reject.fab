@@ -8,7 +8,7 @@ syntax = "ref int ∪ none cur ← maybe"
 related = ["ref", "optional", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:scalar_access_marker"
+diagnostic = "E0739"
 
 [case.expect]
 check_only = true

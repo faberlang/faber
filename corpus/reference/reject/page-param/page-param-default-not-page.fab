@@ -6,7 +6,7 @@ category = "page-param"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:page_param_default_not_page"
+diagnostic = "E1221"
 
 [case.expect]
 check_only = true

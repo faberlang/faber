@@ -7,7 +7,7 @@ summary = "Retired middle dot is diagnosed and recovered as the inner-product op
 syntax = "a · b — rejected; write a ⋅ b"
 related = ["vector", "matrix", "tensor"]
 locale = "en"
-diagnostics = ["PARSE030:dot_glyph_retired"]
+diagnostics = ["E0396"]
 
 [case.expect]
 check_only = true

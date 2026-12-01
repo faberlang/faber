@@ -7,8 +7,8 @@ grammar = ["itera_stmt", "apud_clause", "filum_clause", "expression"]
 canonical = false
 summary = "A host print directly inside a `thread` lane is refused; store lane results and print after the loop."
 no_expected = "rejects"
-diagnostic = "SEM010:filum_independence_unproven"
-diagnostics = ["SEM010:filum_independence_unproven"]
+diagnostic = "E0884"
+diagnostics = ["E0884"]
 
 [case.expect]
 check_only = true

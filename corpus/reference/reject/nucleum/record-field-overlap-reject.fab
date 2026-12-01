@@ -9,7 +9,7 @@ syntax = "add_two(src, mut p.a, mut p.b)"
 related = ["nucleum", "mutabilitas", "tensor"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:kernel_argument_overlap"
+diagnostic = "E1559"
 
 [case.expect]
 check_only = true

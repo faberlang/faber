@@ -9,7 +9,7 @@ syntax = "<int> ⊏ <int> — rejected"
 related = ["⊏", "≺"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:shaped_compare_requires_shaped"
+diagnostic = "E1726"
 
 [case.expect]
 check_only = true

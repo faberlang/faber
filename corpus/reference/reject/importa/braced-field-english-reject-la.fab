@@ -9,7 +9,7 @@ syntax = "importa { from = \"norma:text\" } — rejected in a la file; write ex"
 related = ["importa", "ex"]
 locale = "la"
 no_expected = "rejects"
-diagnostic = "PARSE050:unknown_import_field"
+diagnostic = "E0449"
 
 [case.expect]
 check_only = true

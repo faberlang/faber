@@ -8,7 +8,7 @@ summary = "cape AIR decline rows: whole-loop dum/itera cape stays out under the 
 syntax = "dum <cond> { … } cape <err> { … }"
 related = ["cape", "dum", "itera", "iace", "receptio-air"]
 locale = "la"
-diagnostics = ["SEM059:dum_loop", "SEM059:itera_loop", "SEM059:recovery_type_mismatch", "SEM059:rethrow_in_recovery"]
+diagnostics = ["E1593", "E1601", "E1613", "E1617"]
 
 [case.expect]
 check_only = true

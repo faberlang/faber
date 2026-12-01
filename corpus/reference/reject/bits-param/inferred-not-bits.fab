@@ -8,7 +8,7 @@ summary = "Decline: a bits generic parameter rejects an inferred float witness w
 syntax = "keep(x)"
 related = ["bits-param"]
 locale = "en"
-diagnostics = ["SEM011:bits_param_type_arg_not_bits"]
+diagnostics = ["E1110"]
 
 [case.expect]
 check_only = true

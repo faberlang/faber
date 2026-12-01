@@ -9,7 +9,7 @@ syntax = "fn tag<via P ∈ [par, impar, par] = par>(int x) → int — rejected;
 related = ["policy-param", "generic"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:policy_domain_duplicate_member"
+diagnostic = "E1229"
 
 [case.expect]
 check_only = true

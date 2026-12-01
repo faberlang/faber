@@ -8,7 +8,7 @@ summary = "Lockstep clauses only accept name binders, not destructuring patterns
 syntax = "for from <a> with <b> let [<x>, <y>] with <z>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_lockstep_binder_pattern_unsupported"]
+diagnostics = ["E0649"]
 
 [case.expect]
 check_only = true

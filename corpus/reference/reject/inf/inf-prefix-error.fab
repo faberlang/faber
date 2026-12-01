@@ -8,7 +8,7 @@ summary = "`inf` takes no width-prefix sugar: `linf` is an ordinary name, so as 
 syntax = "let linf x ← 1 — rejected; write `inf`"
 related = ["inf", "numerus"]
 locale = "en"
-diagnostics = ["SEM002:unknown_type"]
+diagnostics = ["E0528"]
 
 [case.expect]
 check_only = true

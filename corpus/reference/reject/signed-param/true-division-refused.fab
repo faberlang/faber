@@ -8,7 +8,7 @@ summary = "Decline: a generic integer body refuses ÷ on an integer parameter va
 syntax = "a ÷ b"
 related = ["signed-param", "integer-param-body"]
 locale = "en"
-diagnostics = ["SEM011:integer_param_true_division_refused"]
+diagnostics = ["E1175"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "fn invoke(util.Widget w) pure → int { return w.impure_method(1) }"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:pure_impure_call_forbidden"
+diagnostic = "E0982"
 
 [case.expect]
 check_only = true

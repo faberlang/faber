@@ -8,7 +8,7 @@ summary = "Decline: an unsigned generic parameter rejects an explicit signed typ
 syntax = "keep<i32>(x)"
 related = ["unsigned-param"]
 locale = "en"
-diagnostics = ["SEM011:unsigned_param_type_arg_not_unsigned"]
+diagnostics = ["E1299"]
 
 [case.expect]
 check_only = true

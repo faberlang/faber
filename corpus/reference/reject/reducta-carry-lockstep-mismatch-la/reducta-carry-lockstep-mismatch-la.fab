@@ -8,7 +8,7 @@ summary = "Caput reductionis cum statu fontes aequalis longitudinis non probatos
 syntax = "reducta ex <lista> cum <lista> fer <init> ut <status> sit <x> cum <y> { redde <terminus> }"
 related = ["reducta", "et", "itera"]
 locale = "la"
-diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "for from xs let [a, b] ↦ f32 { ... }"
 related = ["itera", "conversio"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["PARSE001:itera_binder_conversio_requires_name"]
+diagnostics = ["E0177"]
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ grammar = ["itera_stmt", "itera_clause", "implied_range"]
 canonical = false
 summary = "`for exclusive ∞` is refused; write `for ∞`."
 no_expected = "rejects"
-diagnostics = ["PARSE001:implied_range_infinity_refused"]
+diagnostics = ["E0161"]
 
 [case.expect]
 check_only = true

@@ -7,8 +7,8 @@ canonical = false
 summary = "An integer is not a list constructor."
 syntax = "1 ∷ lista<numerus>"
 locale = "la"
-diagnostic = "SEM011:verte_source_not_constructor"
-diagnostics = ["SEM011:verte_source_not_constructor"]
+diagnostic = "E1772"
+diagnostics = ["E1772"]
 
 [case.expect]
 check_only = true

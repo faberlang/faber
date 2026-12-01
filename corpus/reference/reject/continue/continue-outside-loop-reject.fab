@@ -8,7 +8,7 @@ syntax = "continue — rejected"
 related = ["loop"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM031:continue_outside_loop"
+diagnostic = "E1510"
 
 [case.expect]
 check_only = true

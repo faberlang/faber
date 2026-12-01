@@ -8,7 +8,7 @@ summary = "Decline: a bits B body refuses a constant that does not fit one insta
 syntax = "let B m ← 0x1ff"
 related = ["bits-param", "bits-param-body"]
 locale = "en"
-diagnostics = ["SEM010:bits_literal_out_of_range"]
+diagnostics = ["E0843"]
 
 [case.expect]
 check_only = true

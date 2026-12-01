@@ -8,7 +8,7 @@ syntax = "Tab.LIMIT ← 9"
 related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM020:assignment_to_const_member"
+diagnostic = "E1498"
 
 [case.expect]
 check_only = true

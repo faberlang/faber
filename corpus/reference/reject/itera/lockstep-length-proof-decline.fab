@@ -8,7 +8,7 @@ summary = "Lists without equal-length evidence and tensors without an admissible
 syntax = "for from <xs> with <ys> let <x> with <y>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_unproven", "SEM010:itera_lockstep_source_requires_lista", "SEM010:itera_lockstep_length_mismatch", "SEM010:itera_lockstep_tensor_shape_unproven"]
+diagnostics = ["E0925", "E0928", "E0924", "E0929"]
 
 [case.expect]
 check_only = true

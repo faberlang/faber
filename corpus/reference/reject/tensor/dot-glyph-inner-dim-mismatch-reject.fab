@@ -8,7 +8,7 @@ summary = "Glyph ⋅ contracts the inner dimension; vector widths 3 and 4 are a 
 syntax = "<vector expression> ⋅ <vector expression>"
 related = ["vector", "⋅", "glyph-dot"]
 locale = "en"
-diagnostics = ["SEM011:glyph_inner_dim_mismatch"]
+diagnostics = ["E1155"]
 
 [case.expect]
 check_only = true

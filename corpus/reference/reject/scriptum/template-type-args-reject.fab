@@ -9,7 +9,7 @@ syntax = "\"§\"<string>(\"x\")"
 related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:template_type_args"
+diagnostic = "E0758"
 
 [case.expect]
 check_only = true

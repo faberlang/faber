@@ -9,7 +9,7 @@ syntax = "discerne omnia <enum> { casu … ceterum { … } }"
 related = ["casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM044:catchall_arm"
+diagnostic = "E1524"
 
 [case.expect]
 check_only = true

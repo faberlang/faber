@@ -8,7 +8,7 @@ syntax = "let ref Person p; p.friends.append(3)"
 related = ["ref", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM056:mutating_receiver_through_ref"
+diagnostic = "E1545"
 
 [case.expect]
 check_only = true

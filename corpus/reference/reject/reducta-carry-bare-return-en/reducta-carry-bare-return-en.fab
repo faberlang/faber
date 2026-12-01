@@ -7,7 +7,7 @@ canonical = false
 summary = "A bare return without a value is refused inside a carried reduction body."
 syntax = "reduce from xs carry 0 as acc let x { return }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_bare_return"]
+diagnostics = ["E0998"]
 locale = "en"
 
 [case.expect]

@@ -8,7 +8,7 @@ syntax = "probandum <name> { <statement> }"
 related = ["probandum", "proba", "praepara"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:test_case_or_setup"
+diagnostic = "E0250"
 
 [case.expect]
 check_only = true

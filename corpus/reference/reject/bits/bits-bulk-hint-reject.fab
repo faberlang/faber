@@ -9,7 +9,7 @@ syntax = "list<b16> ↦ list<u16> via be — rejected"
 related = ["bits", "↦"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:bits_via_clause_not_allowed"
+diagnostic = "E1348"
 
 [case.expect]
 check_only = true

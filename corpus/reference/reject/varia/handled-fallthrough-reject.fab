@@ -9,7 +9,7 @@ syntax = "do { x ← 1 } catch err { } / print x — rejected"
 related = ["fac", "cape", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM058:possibly_uninitialized"
+diagnostic = "E1578"
 
 [case.expect]
 check_only = true

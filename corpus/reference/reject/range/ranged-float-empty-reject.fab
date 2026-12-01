@@ -9,7 +9,7 @@ syntax = "trapping<f32, 1.0 ‥ 1.0> — rejected"
 related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:ranged_policy_range_empty"
+diagnostic = "E0726"
 
 [case.expect]
 check_only = true

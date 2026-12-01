@@ -9,7 +9,7 @@ syntax = "tensor.view<figura>() — rejected when the target element count diffe
 related = ["tensor", "fractus", "lista"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:tensor_formata_element_count_mismatch"
+diagnostic = "E1077"
 
 [case.expect]
 check_only = true

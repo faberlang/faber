@@ -8,7 +8,7 @@ syntax = "fn h() → int { throw <text> }"
 related = ["iace", "⇥", "cape"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:iace_requires_alternate_exit"
+diagnostic = "E0889"
 
 [case.expect]
 check_only = true

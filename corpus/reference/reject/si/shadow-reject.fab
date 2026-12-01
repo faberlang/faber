@@ -9,7 +9,7 @@ syntax = "let T x in a nested block with an existing x — rejected"
 related = ["si", "let", "mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM055:shadowed_variable"
+diagnostic = "E1540"
 
 [case.expect]
 check_only = true

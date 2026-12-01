@@ -7,7 +7,7 @@ summary = "A comma clause belongs to a loop head, not a reduction head."
 syntax = "reducta via <op> ex <tensor>, ex <tensor> sit x { redde term }"
 related = ["reducta", "ex", "et"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_comma_clause"]
+diagnostics = ["E0226"]
 
 [case.expect]
 check_only = true

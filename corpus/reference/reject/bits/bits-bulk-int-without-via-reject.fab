@@ -9,7 +9,7 @@ syntax = "raw ↦ list<int> — rejected"
 related = ["bits", "↦", "list<b8>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:bits_conversion_width_mismatch"
+diagnostic = "E1347"
 
 [case.expect]
 check_only = true

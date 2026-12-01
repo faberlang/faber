@@ -9,7 +9,7 @@ syntax = "sink ⇇ item of a different type"
 related = ["⇇"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:sink_into_item_type_mismatch"
+diagnostic = "E1058"
 
 [case.expect]
 check_only = true

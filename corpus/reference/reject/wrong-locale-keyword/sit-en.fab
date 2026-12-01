@@ -5,7 +5,7 @@ term = "wrong-locale-sit"
 kind = "reject"
 category = "locale"
 summary = "A Latin local-binding keyword in an en statement names the required en keyword."
-diagnostics = ["PARSE030:wrong_locale_keyword"]
+diagnostics = ["E0411"]
 
 [case.expect]
 check_only = true

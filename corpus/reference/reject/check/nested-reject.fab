@@ -9,7 +9,7 @@ syntax = "c ✓ a ✗ d ✓ b ✗ e — rejected"
 related = ["si", "sin", "discerne"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE030:conditional_nested"
+diagnostic = "E0382"
 
 [case.expect]
 check_only = true

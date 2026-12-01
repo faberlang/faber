@@ -8,7 +8,7 @@ summary = "A shadowed output word refuses statement syntax."
 syntax = "output word followed by an argument"
 related = ["nota"]
 no_expected = "rejects"
-diagnostics = ["SEM001:output_word_shadowed"]
+diagnostics = ["E0507"]
 
 [case.expect]
 check_only = true

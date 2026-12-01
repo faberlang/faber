@@ -6,7 +6,7 @@ category = "page-param"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM065:const_shared_into_var"
+diagnostic = "E1662"
 
 [case.expect]
 check_only = true

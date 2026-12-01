@@ -9,7 +9,7 @@ syntax = "vector<f32, 4> — rejected; write vector<f32, size 4> (the vf32[4] sh
 related = ["vector<T, size N>", "vf32[N]", "size"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:vector_width_needs_size"
+diagnostic = "E0783"
 
 [case.expect]
 check_only = true

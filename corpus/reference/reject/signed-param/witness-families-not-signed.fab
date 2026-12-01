@@ -8,7 +8,7 @@ summary = "Decline: a signed generic parameter refuses float, decimal, unbounded
 syntax = "id<f32>(x) ⋅ id<d64>(x) ⋅ id<inf>(x) ⋅ id<b32>(x) ⋅ id<trapping<i32, 0 ‥ 9>>(x) ⋅ id<T>(x)"
 related = ["signed-param"]
 locale = "en"
-diagnostics = ["SEM011:signed_param_type_arg_not_signed"]
+diagnostics = ["E1252"]
 
 [case.expect]
 check_only = true

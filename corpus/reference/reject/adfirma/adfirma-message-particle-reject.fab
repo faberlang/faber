@@ -8,7 +8,7 @@ syntax = "assert 1 ≡ 1 \"m\""
 related = ["proba", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:adfirma_message_particle"
+diagnostic = "E0097"
 
 [case.expect]
 check_only = true

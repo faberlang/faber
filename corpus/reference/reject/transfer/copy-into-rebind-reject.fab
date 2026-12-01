@@ -8,7 +8,7 @@ summary = "A whole-tensor ← into a mut tensor parameter of a kernel is rejecte
 syntax = "rebind of a mut tensor parameter in a kernel"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM057:mut_tensor_param_rebind"]
+diagnostics = ["E1561"]
 
 [case.expect]
 check_only = true

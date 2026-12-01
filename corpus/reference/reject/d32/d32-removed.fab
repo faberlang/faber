@@ -8,7 +8,7 @@ summary = "Decline: d32 was removed as a type (D11.7); bare d32 rejects with SEM
 syntax = "d32"
 related = ["numerus", "d64"]
 locale = "en"
-diagnostics = ["SEM008:removed_decimal_width_d32"]
+diagnostics = ["E0736"]
 
 [case.expect]
 check_only = true

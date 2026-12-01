@@ -9,7 +9,7 @@ syntax = "x(2) where x is an int — rejected"
 related = ["vocatio", "call_expr"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM012:callee_not_callable"
+diagnostic = "E1314"
 
 [case.expect]
 check_only = true

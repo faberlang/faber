@@ -8,7 +8,7 @@ syntax = "var int x ← 5"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:var_retired"
+diagnostic = "E0324"
 
 [case.expect]
 check_only = true

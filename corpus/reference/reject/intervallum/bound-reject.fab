@@ -9,7 +9,7 @@ syntax = "range<string> — rejected"
 related = ["intervallum", "range"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:intervallum_bound"
+diagnostic = "E0640"
 
 [case.expect]
 check_only = true

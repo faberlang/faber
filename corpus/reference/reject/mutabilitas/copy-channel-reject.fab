@@ -8,7 +8,7 @@ syntax = "mut Envelope duplicate ← copy packet"
 related = ["channel", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM066:copy_nonduplicable_member"
+diagnostic = "E1663"
 
 [case.expect]
 check_only = true

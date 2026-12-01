@@ -8,7 +8,7 @@ syntax = "fn take(own list<int> xs); take(ref_value)"
 related = ["ref", "own"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:ref_to_mut_or_own_position"
+diagnostic = "E1568"
 
 [case.expect]
 check_only = true

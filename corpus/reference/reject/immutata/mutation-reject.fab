@@ -8,7 +8,7 @@ summary = "Readonly callable constraint violation."
 syntax = "fn inspect(int x) readonly → int { x ↑ return x }"
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:readonly_mutation_forbidden"
+diagnostic = "E0988"
 
 [case.expect]
 check_only = true

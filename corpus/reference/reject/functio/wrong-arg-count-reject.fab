@@ -9,7 +9,7 @@ syntax = "fn f(int a) → int, called as f(1, 2) — rejected"
 related = ["functio", "argumentum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM013:wrong_number_of_arguments"
+diagnostic = "E1323"
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "n ↦ f16 via Bits — rejected; write n ↦ b16 ↦ f16"
 related = ["↦", "via", "bits"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:conversio_via_bits_retired"
+diagnostic = "E1359"
 
 [case.expect]
 check_only = true

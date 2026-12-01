@@ -5,7 +5,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr", "filum_clause"]
 summary = "A range source carries no lanes, so `thread` is refused; the enclosing lane loop is what runs in parallel."
-diagnostics = ["SEM010:reducta_range_source_filum"]
+diagnostics = ["E1023"]
 
 [case.expect]
 check_only = true

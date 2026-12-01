@@ -7,7 +7,7 @@ canonical = false
 summary = "Every path through a carried reduction body must end in return <value> or stop."
 syntax = "reduce from xs carry 0 as acc let x { if x > 0 { return acc + x } }"
 no_expected = "rejects"
-diagnostics = ["SEM033:reducta_carry_fallthrough"]
+diagnostics = ["E1514"]
 locale = "en"
 
 [case.expect]

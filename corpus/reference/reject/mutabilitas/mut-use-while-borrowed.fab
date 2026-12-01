@@ -8,7 +8,7 @@ syntax = "mut mut list<int> b ← a; print a"
 related = ["mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM052:use_while_mutably_borrowed"
+diagnostic = "E1534"
 
 [case.expect]
 check_only = true

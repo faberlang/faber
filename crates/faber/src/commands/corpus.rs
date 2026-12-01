@@ -2550,11 +2550,9 @@ fn judge_output_expectations(
         .is_some_and(|fragment| !String::from_utf8_lossy(&output.stdout).contains(fragment))
     {
         Some("stdout diagnostic mismatch".to_owned())
-    } else if expected
-        .stderr_contains
-        .iter()
-        .any(|fragment| !String::from_utf8_lossy(&output.stderr).contains(fragment))
-    {
+    } else if expected.stderr_contains.iter().any(|fragment| {
+        !diagnostics_contain_token(&String::from_utf8_lossy(&output.stderr), fragment)
+    }) {
         Some("stderr diagnostic mismatch".to_owned())
     } else {
         None
@@ -2630,15 +2628,12 @@ fn judge_reject_tokens(case: &Case, output: &Output) -> Option<Verdict> {
     )
 }
 
-fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
-    if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
-        return diagnostics.contains(token);
-    }
-    let bytes = diagnostics.as_bytes();
+fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
     let mut offset = 0;
-    while let Some(pos) = diagnostics[offset..].find(token) {
+    while let Some(pos) = haystack[offset..].find(needle) {
         let start = offset + pos;
-        let end = start + token.len();
+        let end = start + needle.len();
         let left_ok = start == 0 || {
             let b = bytes[start - 1];
             !(b.is_ascii_alphanumeric() || b == b'_')
@@ -2651,6 +2646,44 @@ fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
             return true;
         }
         offset = start + 1;
+    }
+    false
+}
+
+fn token_diagnostic_id(token: &str) -> Option<radix::module::diagnostics::DiagnosticId> {
+    if radix::module::diagnostics::is_flat_diagnostic_code(token) {
+        return radix::module::diagnostics::DiagnosticId::from_code(token);
+    }
+    if let Some((code, issue)) = token.split_once(':') {
+        return radix::module::diagnostics::lookup_by_legacy(code, Some(issue));
+    }
+    radix::module::diagnostics::lookup_by_legacy(token, None)
+}
+
+pub(super) fn diagnostic_tokens_match(expected: &str, observed: &str) -> bool {
+    expected == observed
+        || token_diagnostic_id(expected)
+            .zip(token_diagnostic_id(observed))
+            .is_some_and(|(a, b)| a == b)
+}
+
+fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
+    if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
+        return diagnostics.contains(token);
+    }
+    if contains_word_bounded(diagnostics, token) {
+        return true;
+    }
+    if let Some(id) = radix::module::diagnostics::DiagnosticId::from_code(token) {
+        let legacy = id.legacy_identity();
+        if let Some(issue) = legacy.issue {
+            let legacy_pair = format!("{}:{issue}", legacy.code);
+            if diagnostics.contains(&legacy_pair) {
+                return true;
+            }
+        } else if contains_word_bounded(diagnostics, legacy.code) {
+            return true;
+        }
     }
     false
 }
@@ -2706,7 +2739,7 @@ fn judge_reject_diagnostics(
         && let Some(fragment) = expected
             .stderr_contains
             .iter()
-            .find(|fragment| !stderr.contains(fragment.as_str()))
+            .find(|fragment| !diagnostics_contain_token(stderr, fragment.as_str()))
     {
         return Some((
             "fail",
@@ -2735,6 +2768,38 @@ impl RefusalClass {
         } else {
             Self::Never
         }
+    }
+
+    fn from_diagnostic_id(id: radix::module::diagnostics::DiagnosticId) -> Option<Self> {
+        use radix::module::diagnostics::DiagnosticId;
+        let name = id.name();
+        if name.ends_with("NotYet") || id == DiagnosticId::RustMutablePayloadBindingNotBuilt {
+            return Some(Self::NotYet);
+        }
+        if matches!(
+            id,
+            DiagnosticId::CliCodegenRustOnly
+                | DiagnosticId::EngineRefused
+                | DiagnosticId::EngineRefused002
+                | DiagnosticId::DeviceUnsupported
+                | DiagnosticId::PackageTargetUnsupported
+                | DiagnosticId::ImportTargetBound
+                | DiagnosticId::NondumFunctionForTarget
+                | DiagnosticId::LaneRequiresMirBackedTarget
+                | DiagnosticId::TargetNotInThisBuild
+                | DiagnosticId::GoBareConversionInFailableContext
+                | DiagnosticId::GoSizeValueUnbound
+                | DiagnosticId::EmittedKernelParallelLoweringUnavailable
+                | DiagnosticId::CodegenTargetUnavailable
+        ) || name.ends_with("TargetUnsupported")
+            || name.ends_with("UnsupportedOnTarget")
+            || name.ends_with("GenusCollectionKeyUnsupported")
+            || (name.starts_with("Swift")
+                && (name.ends_with("Unsupported") || name.ends_with("NotImplemented")))
+        {
+            return Some(Self::Never);
+        }
+        None
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -2821,15 +2886,18 @@ pub(super) fn stamp_refusal(row: &mut Value, class: Option<RefusalClass>) {
 pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, RefusalClass)> {
     diagnostics
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')))
-        .find(|token| {
-            let Some((code, issue)) = token.trim_end_matches(':').split_once(':') else {
-                return false;
-            };
+        .find_map(|raw_token| {
+            let token = raw_token.trim_end_matches(':');
+            if radix::module::diagnostics::is_flat_diagnostic_code(token) {
+                let id = radix::module::diagnostics::DiagnosticId::from_code(token)?;
+                return RefusalClass::from_diagnostic_id(id).map(|class| (token.to_owned(), class));
+            }
+            let (code, issue) = token.split_once(':')?;
             let uppercase_alphanumeric = !code.is_empty()
                 && code
                     .chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
-            matches!(
+            let matched = matches!(
                 (code, issue),
                 ("ENGINE001" | "ENGINE002", "refused")
                     | ("CODEGEN001", "emitted_kernel_parallel_lowering_unavailable")
@@ -2859,12 +2927,8 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<(String, Ref
                     || issue == "cli_codegen_rust_only"
                     || issue == "clif-subset"
                     || issue == "clif-policy"))
-                || (uppercase_alphanumeric && issue.ends_with("_not_yet"))
-        })
-        .map(|token| {
-            let token = token.trim_end_matches(':');
-            let issue = token.split_once(':').map_or(token, |(_, issue)| issue);
-            (token.to_owned(), RefusalClass::from_issue(issue))
+                || (uppercase_alphanumeric && issue.ends_with("_not_yet"));
+            matched.then(|| (token.to_owned(), RefusalClass::from_issue(issue)))
         })
 }
 
@@ -2901,7 +2965,7 @@ fn judge_compile_reject_expectation(case: &Case, diagnostics: &str) -> Option<Ve
     expected
         .stderr_contains
         .iter()
-        .all(|fragment| diagnostics.contains(fragment.as_str()))
+        .all(|fragment| diagnostics_contain_token(diagnostics, fragment.as_str()))
         .then(|| {
             (
                 "pass",

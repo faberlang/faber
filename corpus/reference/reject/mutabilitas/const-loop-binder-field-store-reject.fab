@@ -8,7 +8,7 @@ syntax = "for from ps let q { q.x ← 7 }"
 related = ["sit", "varia", "itera"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM020:immutable_second_assignment"
+diagnostic = "E1502"
 
 [case.expect]
 check_only = true

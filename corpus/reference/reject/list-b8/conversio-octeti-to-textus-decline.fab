@@ -7,7 +7,7 @@ summary = "Decline: bounded list<b8, size N> cannot convert directly to unbounde
 syntax = "list<b8, size N> ↦ textus"
 related = ["↦", "list<b8>", "textus"]
 locale = "en"
-diagnostics = ["SEM016:unsupported_conversio"]
+diagnostics = ["E1430"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "fast[[i]] + slow[[i]] in @ kernel"
 related = ["nucleum", "fractus", "f64"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:kernel_float_widening_requires_conversion"
+diagnostic = "E1183"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "lista<T, magnitudo N> ↦ textus<magnitudo M> — rejected for every T
 related = ["↦", "lista", "textus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:lista_to_textus_unsupported"
+diagnostic = "E1385"
 ruling = "05ac0534"
 
 [case.expect]

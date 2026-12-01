@@ -8,7 +8,7 @@ syntax = "let list<int> b ← own a; print a"
 related = ["own"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM050:use_after_move"
+diagnostic = "E1528"
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ grammar = ["itera_stmt", "apud_clause", "filum_clause", "assignment", "expressio
 canonical = false
 summary = "The helper performs an effect for each lane; move it outside the loop or replace it with a pure helper."
 no_expected = "rejects"
-diagnostics = ["SEM010:filum_independence_unproven"]
+diagnostics = ["E0884"]
 
 [case.expect]
 check_only = true

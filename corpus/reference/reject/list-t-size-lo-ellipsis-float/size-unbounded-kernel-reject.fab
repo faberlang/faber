@@ -9,7 +9,7 @@ syntax = "@ kernel fn k(list<int, size 1 … ∞> xs) — rejected"
 related = ["list<T, size lo ‥ hi>", "size", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:nucleum_unbounded_list_size"
+diagnostic = "E0694"
 
 [case.expect]
 check_only = true

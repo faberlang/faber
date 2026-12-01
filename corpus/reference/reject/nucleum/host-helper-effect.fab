@@ -8,7 +8,7 @@ summary = "A host-effect helper remains callable on the host but is not device-l
 syntax = "return wrapper(x)"
 related = ["nucleum", "nota"]
 locale = "en"
-diagnostics = ["SEM008:nucleum_host_call"]
+diagnostics = ["E0677"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "@ kernel fast"
 related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE018:unknown_nucleum_tier"
+diagnostic = "E0354"
 
 [case.expect]
 check_only = true

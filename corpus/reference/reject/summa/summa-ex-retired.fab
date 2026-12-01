@@ -7,7 +7,7 @@ summary = "The retired `summa ex` form gives a named migration diagnostic."
 syntax = "summa ex <tensor>"
 related = ["reducta", "via", "summa", "tensor"]
 locale = "la"
-diagnostics = ["PARSE010:reducta_legacy_head"]
+diagnostics = ["E0303"]
 
 [case.expect]
 check_only = true

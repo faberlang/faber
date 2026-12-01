@@ -8,7 +8,7 @@ syntax = "class C { @ answer 'prefix:name' fn g(O o) → R { … } }"
 related = ["ad", "call", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:answer_handler_not_top_level_functio"
+diagnostic = "E1460"
 
 [case.expect]
 check_only = true

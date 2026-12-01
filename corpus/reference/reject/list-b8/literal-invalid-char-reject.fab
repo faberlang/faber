@@ -9,7 +9,7 @@ syntax = "|zz|"
 related = ["list<b8>", "b8"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:octeti_literal_invalid_character"
+diagnostic = "E1215"
 
 [case.expect]
 check_only = true

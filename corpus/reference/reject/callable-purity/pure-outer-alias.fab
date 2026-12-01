@@ -9,7 +9,7 @@ syntax = "mut Holder alias ← outer"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:pure_capture_mutation_forbidden"
+diagnostic = "E0980"
 
 [case.expect]
 check_only = true

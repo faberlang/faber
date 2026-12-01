@@ -7,7 +7,7 @@ summary = "Reduction type laws reject unsupported filum placement and terms; par
 syntax = "reducta via <op> ex <tensor> [filum lane] [sit x { redde term }]"
 related = ["reducta", "filum", "nucleum", "tensor"]
 locale = "la"
-diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body"]
+diagnostics = ["E1004", "E1031", "E1032", "E1003"]
 
 [case.expect]
 check_only = true

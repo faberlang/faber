@@ -7,8 +7,8 @@ grammar = ["itera_stmt"]
 canonical = false
 summary = "`until` is refused on a `thread` loop."
 no_expected = "rejects"
-diagnostic = "SEM008:itera_donec_filum_refused"
-diagnostics = ["SEM008:itera_donec_filum_refused"]
+diagnostic = "E1771"
+diagnostics = ["E1771"]
 
 [case.expect]
 check_only = true

@@ -8,8 +8,8 @@ summary = "Spreading a named list of bounded values requires an explicit acquisi
 syntax = "[sparge xs] — rejected"
 related = ["copy", "own", "ref"]
 locale = "la"
-diagnostic = "SEM067:explicit_value_needs_marker"
-diagnostics = ["SEM067:explicit_value_needs_marker"]
+diagnostic = "E1666"
+diagnostics = ["E1666"]
 
 [case.expect]
 check_only = true

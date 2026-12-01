@@ -8,7 +8,7 @@ syntax = "fn swap(mut list<int> a, mut list<int> b); swap(xs, xs)"
 related = ["mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM052:mutable_borrow_conflict"
+diagnostic = "E1532"
 
 [case.expect]
 check_only = true

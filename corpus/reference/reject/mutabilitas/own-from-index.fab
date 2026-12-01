@@ -8,7 +8,7 @@ syntax = "let list<int> b ← own xs[0]"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:index_into_own"
+diagnostic = "E1558"
 
 [case.expect]
 check_only = true

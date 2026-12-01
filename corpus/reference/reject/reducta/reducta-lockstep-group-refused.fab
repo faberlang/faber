@@ -7,7 +7,7 @@ summary = "A lockstep reduction takes no grouping clause."
 syntax = "reducta via <op> ex <tensor> cum <tensor> pro key sit x cum y { redde term }"
 related = ["reducta", "cum", "pro"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_lockstep_group_refused"]
+diagnostics = ["E0229"]
 
 [case.expect]
 check_only = true

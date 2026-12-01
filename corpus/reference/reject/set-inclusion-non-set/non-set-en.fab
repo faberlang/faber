@@ -8,8 +8,8 @@ summary = "Set inclusion glyphs reject non-set operands such as lists."
 syntax = "list ⊆ list — rejected"
 related = ["⊆", "∈"]
 locale = "en"
-diagnostic = "SEM010:inclusion_requires_set"
-diagnostics = ["SEM010:inclusion_requires_set"]
+diagnostic = "E1773"
+diagnostics = ["E1773"]
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ summary = "A reduction binder's conversion follows its name."
 syntax = "reducta via summa ante 16 sit j ↦ f32 ∴ j"
 related = ["reducta", "conversio"]
 locale = "la"
-diagnostics = ["PARSE022:reducta_binder_type_before_name"]
+diagnostics = ["E0368"]
 
 [case.expect]
 check_only = true

@@ -9,8 +9,8 @@ syntax = "<expression> until <expression> — rejected; use <expression> ‥ <ex
 related = ["ante", "usque", "…"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE022:block_absent"
-diagnostics = ["PARSE022:block_absent"]
+diagnostic = "E0366"
+diagnostics = ["E0366"]
 
 [case.expect]
 check_only = true

@@ -6,7 +6,7 @@ category = "word-param"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:words_shift_refused"
+diagnostic = "E1313"
 
 [case.expect]
 check_only = true

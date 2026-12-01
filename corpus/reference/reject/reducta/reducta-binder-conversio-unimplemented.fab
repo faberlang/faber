@@ -7,7 +7,7 @@ summary = "A range-led lockstep reduction keeps its native walk, which binds the
 syntax = "reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k"
 related = ["reducta", "cum", "conversio"]
 locale = "la"
-diagnostics = ["SEM008:reducta_lockstep_unsupported"]
+diagnostics = ["E0734"]
 
 [case.expect]
 check_only = true

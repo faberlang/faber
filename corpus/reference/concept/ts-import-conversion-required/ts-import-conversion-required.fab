@@ -7,7 +7,7 @@ canonical = false
 summary = "A target-native import value cannot enter an aggregate cell without an explicit conversion."
 grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl", "importa_sugar", "import_target", "named_import", "incipit_stmt", "block_stmt", "nota_stmt", "member_suffix", "expression"]
 no_expected = "rejects"
-diagnostic = "SEM010:import_conversion_required"
+diagnostic = "E0897"
 
 [case.expect]
 check_only = true

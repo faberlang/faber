@@ -9,7 +9,7 @@ syntax = "<width-3 vector expression> × <width-3 vector expression>"
 related = ["tensor", "×", "glyph-cross"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:glyph_cross_width_mismatch"
+diagnostic = "E1151"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "A function named like a math word refuses the prefix form."
 syntax = "fn cos(…) / cos <operand> — rejected"
 related = ["math-word"]
 no_expected = "rejects"
-diagnostics = ["SEM001:math_word_shadowed"]
+diagnostics = ["E0504"]
 
 [case.expect]
 check_only = true

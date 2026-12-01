@@ -8,7 +8,7 @@ summary = "Copy-into rejects a source whose static shape differs from the target
 syntax = "tensor [3, 2] into tensor [2, 3]"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM010:incompatible_tensor_index"]
+diagnostics = ["E0899"]
 
 [case.expect]
 check_only = true

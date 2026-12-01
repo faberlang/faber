@@ -9,7 +9,7 @@ syntax = "let _ result ← sink ⇇ item"
 related = ["⇇"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:copy_into_value_used"
+diagnostic = "E0864"
 
 [case.expect]
 check_only = true

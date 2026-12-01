@@ -7,7 +7,7 @@ canonical = false
 summary = "Sententia siste intra ciclum filum reductionem translatam claudere non potest."
 syntax = "reducta ex xs fer 0 ut acc sit x { itera ex xs apud [i] filum lane sit y { siste }; redde acc + x }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_stop_in_filum"]
+diagnostics = ["E1029"]
 locale = "la"
 
 [case.expect]

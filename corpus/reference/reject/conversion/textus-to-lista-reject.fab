@@ -9,7 +9,7 @@ syntax = "\"abc\" ↦ list<string> — rejected; encode via ↦ list<b8|b16|b32>
 related = ["↦", "textus", "lista"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:textus_to_lista_unsupported"
+diagnostic = "E1429"
 ruling = "5dccc092"
 
 [case.expect]

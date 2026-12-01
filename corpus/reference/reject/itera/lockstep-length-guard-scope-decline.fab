@@ -8,7 +8,7 @@ summary = "A length guard admits a lockstep walk only over immutable bindings an
 syntax = "require a.length() ≡ b.length() throw error; for from a with b let x with y"
 related = ["ex", "itera", "requirit", "reice"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+diagnostics = ["E0925"]
 
 [case.expect]
 check_only = true

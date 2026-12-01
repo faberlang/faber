@@ -9,7 +9,7 @@ summary = "The condition's equality typo ends at the condition and the compiler 
 syntax = "si <condition> { … } with == — rejected"
 related = ["sin", "secus", "ergo"]
 no_expected = "rejects"
-diagnostics = ["PARSE022:block_absent"]
+diagnostics = ["E0366"]
 
 [case.expect]
 check_only = true

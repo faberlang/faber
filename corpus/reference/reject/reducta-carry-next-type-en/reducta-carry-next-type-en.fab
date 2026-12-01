@@ -7,7 +7,7 @@ canonical = false
 summary = "A carried reduction step return must match the carried state type."
 syntax = "reduce from xs carry 0 as acc let x { return \"bad\" }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_next_type"]
+diagnostics = ["E1001"]
 locale = "en"
 
 [case.expect]

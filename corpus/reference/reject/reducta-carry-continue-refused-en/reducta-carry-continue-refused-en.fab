@@ -7,7 +7,7 @@ canonical = false
 summary = "A continue statement cannot target a carried reduction."
 syntax = "reduce from xs carry 0 as acc let x { continue }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_continue_refused"]
+diagnostics = ["E1000"]
 locale = "en"
 
 [case.expect]

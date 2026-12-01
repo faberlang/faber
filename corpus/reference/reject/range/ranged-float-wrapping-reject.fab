@@ -9,7 +9,7 @@ syntax = "wrapping<f32, 0.0 … 1.0> — rejected"
 related = ["trapping<f32, lo … hi>", "saturating<f32, lo … hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:modular_word_unsigned_width_required"
+diagnostic = "E0666"
 
 [case.expect]
 check_only = true

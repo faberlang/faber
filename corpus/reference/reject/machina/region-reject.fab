@@ -8,7 +8,7 @@ syntax = "do device { print \"x\" }"
 related = ["machina", "fac", "nucleum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:fac_machina_nested"
+diagnostic = "E0622"
 
 [case.expect]
 check_only = true

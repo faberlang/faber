@@ -4,7 +4,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr"]
 locale = "en"
-diagnostics = ["PARSE001:lockstep_and_retired"]
+diagnostics = ["E0194"]
 
 [case.expect]
 check_only = true

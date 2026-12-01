@@ -7,7 +7,7 @@ summary = "Decline: bounded list<b8, size N> cannot resize directly to bounded l
 syntax = "list<b8, size N> ↦ list<b8, size M>"
 related = ["↦", "list<b8>"]
 locale = "en"
-diagnostics = ["SEM016:unsupported_conversio"]
+diagnostics = ["E1430"]
 
 [case.expect]
 check_only = true

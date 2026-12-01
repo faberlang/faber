@@ -8,8 +8,8 @@ summary = "Set inclusion glyphs reject sets with mismatched element types."
 syntax = "set<int> ⊂ set<string> — rejected"
 related = ["⊆", "copia"]
 locale = "en"
-diagnostic = "SEM010:inclusion_operand_type_mismatch"
-diagnostics = ["SEM010:inclusion_operand_type_mismatch"]
+diagnostic = "E1774"
+diagnostics = ["E1774"]
 
 [case.expect]
 check_only = true

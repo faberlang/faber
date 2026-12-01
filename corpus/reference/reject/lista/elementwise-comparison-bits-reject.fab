@@ -9,7 +9,7 @@ syntax = "xs ≺ ys on list<b8> — rejected"
 related = ["bits", "≡"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:lista_bits_whole_equality_only"
+diagnostic = "E1186"
 
 [case.expect]
 check_only = true

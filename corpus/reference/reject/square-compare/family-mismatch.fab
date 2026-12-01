@@ -9,7 +9,7 @@ syntax = "<tensor> ⊏ <vector> — rejected"
 related = ["⊏", "tensor", "vector"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:shaped_compare_family_mismatch"
+diagnostic = "E1727"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ syntax = "class P { static int X = 3 }"
 related = ["fixum", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:static_member_retired"
+diagnostic = "E0320"
 
 [case.expect]
 check_only = true

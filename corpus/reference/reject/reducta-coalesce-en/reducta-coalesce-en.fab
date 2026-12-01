@@ -5,7 +5,7 @@ locale = "en"
 category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause"]
 summary = "Coalesce after a reduction is the general operator; a maximum over a literal non-empty shape is plain, so coalescing it is refused as on any plain value."
-diagnostics = ["SEM010:expression_type_mismatch"]
+diagnostics = ["E0877"]
 
 [case.expect]
 check_only = true

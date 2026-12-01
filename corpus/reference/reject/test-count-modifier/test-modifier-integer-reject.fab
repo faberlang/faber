@@ -8,7 +8,7 @@ syntax = "proba <name> repete { … }"
 related = ["proba", "repete", "temporis", "fragilis"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:test_modifier_integer"
+diagnostic = "E0251"
 
 [case.expect]
 check_only = true

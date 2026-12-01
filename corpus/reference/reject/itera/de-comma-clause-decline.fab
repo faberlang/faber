@@ -8,7 +8,7 @@ summary = "Key iteration remains a single-source head and cannot be combined wit
 syntax = "for de <map>, from <xs> let <key>, <x>"
 related = ["ex", "itera", "apud"]
 locale = "la"
-diagnostics = ["PARSE001:itera_de_comma_clause"]
+diagnostics = ["E0179"]
 
 [case.expect]
 check_only = true

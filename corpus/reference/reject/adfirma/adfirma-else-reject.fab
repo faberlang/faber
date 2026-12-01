@@ -8,7 +8,7 @@ syntax = "assert 1 ≡ 1 else \"m\""
 related = ["proba", "fac", "cape"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:adfirma_else_rejected"
+diagnostic = "E0096"
 
 [case.expect]
 check_only = true

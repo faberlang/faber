@@ -8,7 +8,7 @@ syntax = "let list<int> c ← own if cond { a } else { b }"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:shared_into_own"
+diagnostic = "E1569"
 
 [case.expect]
 check_only = true

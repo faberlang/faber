@@ -8,7 +8,7 @@ summary = "Decline: a generic integer body refuses mixing I with a concrete inte
 syntax = "a + b"
 related = ["signed-param", "integer-param-body"]
 locale = "en"
-diagnostics = ["SEM011:numeric_arithmetic_operands_identical"]
+diagnostics = ["E1203"]
 
 [case.expect]
 check_only = true

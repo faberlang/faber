@@ -7,7 +7,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 canonical = false
 summary = "A class that implements an interface must declare every interface method."
 no_expected = "rejects"
-diagnostic = "SEM010:implet_missing_method"
+diagnostic = "E0895"
 
 [case.expect]
 check_only = true

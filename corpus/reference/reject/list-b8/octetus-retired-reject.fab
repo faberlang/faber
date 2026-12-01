@@ -9,7 +9,7 @@ syntax = "let octetus b ← 1 — rejected; write `b8` for raw bits or `u8` for 
 related = ["b8", "list<b8>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM002:unknown_type"
+diagnostic = "E0528"
 
 [case.expect]
 check_only = true

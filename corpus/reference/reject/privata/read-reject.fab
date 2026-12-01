@@ -9,7 +9,7 @@ syntax = "v.a"
 related = ["privata", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM063:member_private_read"
+diagnostic = "E1649"
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "<tensor expression> * <tensor expression>"
 related = ["tensor", "⊙", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:tensor_multiply_requires_glyph"
+diagnostic = "E1282"
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ canonical = false
 summary = "Borrowed tensor views cannot be returned or stored in a mutable binding."
 related = ["tensor", "materialize"]
 locale = "en"
-diagnostics = ["SEM057:tensor_view_escape"]
+diagnostics = ["E1572"]
 
 [case.expect]
 check_only = true

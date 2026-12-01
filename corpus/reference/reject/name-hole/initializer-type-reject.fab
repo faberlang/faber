@@ -8,7 +8,7 @@ summary = "A name-hole binding still checks the initializer against its declared
 syntax = "let int ? ← true — rejected by type checking"
 related = ["let"]
 locale = "en"
-diagnostics = ["SEM010:initializer_annotation_mismatch"]
+diagnostics = ["E0900"]
 
 [case.expect]
 check_only = true

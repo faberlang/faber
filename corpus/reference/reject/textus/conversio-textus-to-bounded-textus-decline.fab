@@ -7,7 +7,7 @@ summary = "Decline: bounded textus<magnitudo N> cannot resize directly to bounde
 syntax = "textus<magnitudo N> ↦ textus<magnitudo M>"
 related = ["↦", "textus"]
 locale = "en"
-diagnostics = ["SEM016:unsupported_conversio"]
+diagnostics = ["E1430"]
 
 [case.expect]
 check_only = true

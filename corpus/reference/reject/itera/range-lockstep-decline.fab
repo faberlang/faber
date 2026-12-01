@@ -8,7 +8,7 @@ summary = "Joined range sources with unprovable lengths are refused at check."
 syntax = "for range <a>‥<b> with <c>‥<d> let <i> with <j>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+diagnostics = ["E0925"]
 
 [case.expect]
 check_only = true

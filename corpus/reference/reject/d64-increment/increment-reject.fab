@@ -9,7 +9,7 @@ syntax = "d64"
 related = ["numerus", "d64"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:postfix_inc_dec_numerus_operand"
+diagnostic = "E1232"
 
 [case.expect]
 check_only = true

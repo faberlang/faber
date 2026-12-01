@@ -8,7 +8,7 @@ syntax = "@ answer 'prefix:name' … @ answer 'prefix:name' fn f(O o) → R { �
 related = ["ad", "call"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:answer_handler_multiple_routes"
+diagnostic = "E1459"
 
 [case.expect]
 check_only = true

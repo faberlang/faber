@@ -8,7 +8,7 @@ summary = "A leading-axis tensor window index outside the shape is rejected."
 syntax = "tensor[index]"
 related = ["tensor"]
 locale = "en"
-diagnostics = ["SEM011:index_provably_out_of_bounds"]
+diagnostics = ["E1167"]
 
 [case.expect]
 check_only = true

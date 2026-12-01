@@ -9,7 +9,7 @@ syntax = "mut int x  /  if true { x ← 1 }  /  print x — rejected"
 related = ["varia", "si", "←"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM058:possibly_uninitialized"
+diagnostic = "E1578"
 
 [case.expect]
 check_only = true

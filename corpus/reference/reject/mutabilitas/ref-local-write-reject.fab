@@ -8,7 +8,7 @@ syntax = "ref Cell cur ← c; cur.value ← 5"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM056:assign_through_ref"
+diagnostic = "E1542"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "The `thread` clause requires its directive word: `thread` with no wor
 syntax = "for from <xs> thread { … }"
 related = ["ex", "itera", "filum", "lane"]
 locale = "en"
-diagnostics = ["PARSE001:thread_mode_missing"]
+diagnostics = ["E0252"]
 
 [case.expect]
 check_only = true

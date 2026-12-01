@@ -8,7 +8,7 @@ syntax = "atomic<i32> | atomic<u32>"
 related = ["numerus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:atomic_element"
+diagnostic = "E0589"
 
 [case.expect]
 check_only = true

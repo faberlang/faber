@@ -7,7 +7,7 @@ summary = "The reducta via clause accepts only the ten locale-pack reduction ope
 syntax = "reducta via <op> ex <tensor>"
 related = ["reducta", "via", "summa", "tensor"]
 locale = "la"
-diagnostics = ["SEM010:reducta_unknown_operator"]
+diagnostics = ["E1033"]
 
 [case.expect]
 check_only = true

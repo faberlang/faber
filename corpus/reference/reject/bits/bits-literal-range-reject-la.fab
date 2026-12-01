@@ -9,7 +9,7 @@ syntax = "sit b8 x ← 0x1ff — rejected"
 related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM010:bits_literal_out_of_range"
+diagnostic = "E0843"
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "Map keys and set elements must be hashable: floats and mutable collec
 syntax = "tabula<K, V> / copia<T> with hashable K / T"
 related = ["tabula", "copia", "iuncta", "genus"]
 locale = "en"
-diagnostics = ["SEM010:tabula_key_not_hashable", "SEM010:copia_element_not_hashable"]
+diagnostics = ["E1072", "E0862"]
 
 [case.expect]
 check_only = true

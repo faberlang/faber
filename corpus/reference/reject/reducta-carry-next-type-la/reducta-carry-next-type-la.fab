@@ -7,7 +7,7 @@ canonical = false
 summary = "Valor gradus reductionis translatae generi status translati congruere debet."
 syntax = "reducta ex xs fer 0 ut acc sit x { redde \"malum\" }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_next_type"]
+diagnostics = ["E1001"]
 locale = "la"
 
 [case.expect]

@@ -7,7 +7,7 @@ grammar = ["nucleum_annotation", "functio_decl", "itera_stmt", "itera_clause", "
 canonical = false
 summary = "Unbounded `for ∞` loops are host-only and refused inside kernels."
 no_expected = "rejects"
-diagnostics = ["SEM008:nucleum_unbounded_loop"]
+diagnostics = ["E0695"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "A { x = 1, z = 2 }"
 related = ["genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM004:unknown_field"
+diagnostic = "E0546"
 
 [case.expect]
 check_only = true

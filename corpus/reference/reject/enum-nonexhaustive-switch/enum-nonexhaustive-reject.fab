@@ -8,7 +8,7 @@ syntax = "switch c { case red { } case green { } }"
 related = ["elige", "casu", "ordo"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM040:missing_variants"
+diagnostic = "E1517"
 
 [case.expect]
 check_only = true

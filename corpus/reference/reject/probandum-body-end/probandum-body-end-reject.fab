@@ -8,7 +8,7 @@ syntax = "probandum <name> { proba <name> { … }"
 related = ["probandum", "proba"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:probandum_body_end"
+diagnostic = "E0209"
 
 [case.expect]
 check_only = true

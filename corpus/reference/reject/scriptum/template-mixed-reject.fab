@@ -9,7 +9,7 @@ syntax = "\"§{a} §\"(\"x\", a: \"y\")"
 related = ["scriptum", "named-holes", "forma"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:mixed_template_actuals_unsupported"
+diagnostic = "E0665"
 
 [case.expect]
 check_only = true

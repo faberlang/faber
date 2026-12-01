@@ -10,7 +10,7 @@ related = ["scriptum", "textus", "instans"]
 locale = "en"
 canonical = false
 no_expected = "rejects"
-diagnostic = "PARSE030:format_chained"
+diagnostic = "E0401"
 
 [case.expect]
 check_only = true

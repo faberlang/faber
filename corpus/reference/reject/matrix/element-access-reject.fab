@@ -9,7 +9,7 @@ syntax = "matrix[[row, column]] with a literal coordinate outside the shape, rej
 related = ["matrix", "accipe"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:index_provably_out_of_bounds"
+diagnostic = "E1167"
 
 [case.expect]
 check_only = true

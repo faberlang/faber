@@ -9,7 +9,7 @@ syntax = "xs[\"x\"] on list<int> — rejected"
 related = ["lista", "textus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:array_index_must_be_numerus"
+diagnostic = "E1095"
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ summary = "A lockstep body needs one binder per source; a short binder list is r
 syntax = "reducta via <op> ex <tensor> cum <tensor> sit x { redde term }"
 related = ["reducta", "cum", "sit"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_lockstep_binder_arity"]
+diagnostics = ["E0227"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "<tensor expression> ⊙ <tensor expression>"
 related = ["tensor", "⊙", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:glyph_hadamard_shapes_mismatch"
+diagnostic = "E1154"
 
 [case.expect]
 check_only = true

@@ -955,7 +955,8 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
     use std::os::unix::process::ExitStatusExt;
 
     let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
-    let token = "SEM010:gradient_expression_unsupported";
+    let token =
+        radix::module::diagnostics::DiagnosticId::SemanticGradientExpressionUnsupported.code();
     for target in ["c", "clif", "go", "python", "rust", "ts", "interpreter"] {
         let loaded = super::load_suite(&suite, target)
             .unwrap_or_else(|error| panic!("{target}: reference suite loads: {error}"));
@@ -1633,7 +1634,7 @@ fn manifest_backed_euler_suites_discover_named_cases() {
         if case.id.ends_with("-unbound/main.fab") {
             assert_eq!(
                 case.target.reject_tokens,
-                ["SEM001:unknown_identifier"],
+                [radix::module::diagnostics::DiagnosticId::UnknownIdentifier.code()],
                 "{}: unbound ℯ reports the ordinary unknown identifier",
                 case.id
             );
@@ -1989,4 +1990,53 @@ fn a_header_category_counts_only_where_the_suite_declares_domains() {
         .expect("frontmatter category is the case category");
     assert_eq!(tagged.cases[0].category.as_deref(), Some("arithmetic"));
     assert_eq!(tagged.cases[0].domain.as_deref(), Some("numerics"));
+}
+
+#[test]
+fn flat_diagnostic_tokens_match_flat_and_bridged_output_and_classify_refusals() {
+    use radix::module::diagnostics::DiagnosticId;
+
+    let unknown = DiagnosticId::UnknownIdentifier.code();
+    assert!(super::diagnostics_contain_token(
+        &format!("error[{unknown}]: main.fab:0"),
+        unknown
+    ));
+    assert!(super::diagnostics_contain_token(
+        "error[SEM001:unknown_identifier]: main.fab:0",
+        unknown
+    ));
+    assert!(!super::diagnostics_contain_token(
+        "error[SEM002:unknown_type]: main.fab:0",
+        unknown
+    ));
+
+    let import_bound = DiagnosticId::ImportTargetBound.code();
+    assert!(super::diagnostic_tokens_match(
+        import_bound,
+        "SEM017:import_target_bound"
+    ));
+    assert!(!super::diagnostic_tokens_match(
+        import_bound,
+        "SEM001:unknown_identifier"
+    ));
+
+    let not_yet = DiagnosticId::RustMutablePayloadBindingNotBuilt.code();
+    assert_eq!(
+        super::named_capability_refusal(&format!("error[{not_yet}]: main.fab:0")),
+        Some((not_yet.to_owned(), super::RefusalClass::NotYet))
+    );
+    let codegen_not_yet = DiagnosticId::CodegenUnsupportedNotYet.code();
+    assert_eq!(
+        super::named_capability_refusal(&format!("error[{codegen_not_yet}]: main.fab:0")),
+        Some((codegen_not_yet.to_owned(), super::RefusalClass::NotYet))
+    );
+    let never = DiagnosticId::TargetNotInThisBuild.code();
+    assert_eq!(
+        super::named_capability_refusal(&format!("error[{never}]: main.fab:0")),
+        Some((never.to_owned(), super::RefusalClass::Never))
+    );
+    assert_eq!(
+        super::named_capability_refusal(&format!("error[{unknown}]: main.fab:0")),
+        None
+    );
 }

@@ -8,8 +8,8 @@ summary = "Returning a field of a named bounded buffer is refused: bind a local 
 syntax = "functio sumere(Capsa capsa) → lista<numerus, magnitudo 4> { redde capsa.valores } — rejected"
 related = ["copy", "own", "ref", "genus"]
 locale = "la"
-diagnostic = "SEM067:bounded_buffer_named_place"
-diagnostics = ["SEM067:bounded_buffer_named_place"]
+diagnostic = "E1665"
+diagnostics = ["E1665"]
 
 [case.expect]
 check_only = true

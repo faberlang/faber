@@ -8,7 +8,7 @@ syntax = "eat(own a); a.length()"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM050:use_after_own"
+diagnostic = "E1529"
 
 [case.expect]
 check_only = true

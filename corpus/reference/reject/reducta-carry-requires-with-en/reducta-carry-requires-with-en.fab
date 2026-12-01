@@ -7,7 +7,7 @@ canonical = false
 summary = "A carried reduction head requires its with initializer clause."
 syntax = "reduce from source"
 no_expected = "rejects"
-diagnostic = "PARSE001:reducta_requires_via"
+diagnostic = "E0232"
 locale = "en"
 
 [case.expect]

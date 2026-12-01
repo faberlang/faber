@@ -9,7 +9,7 @@ syntax = "vault.V { open = 2 } from v"
 related = ["privata", "genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM063:member_private_construct"
+diagnostic = "E1648"
 
 [case.expect]
 check_only = true

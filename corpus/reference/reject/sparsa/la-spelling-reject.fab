@@ -9,7 +9,7 @@ syntax = "let sparsa<f32, [2, 3]> grid ← empty — rejected in an en file; wri
 related = ["sparsa"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE040:wrong_locale_type"
+diagnostic = "E0438"
 
 [case.expect]
 check_only = true

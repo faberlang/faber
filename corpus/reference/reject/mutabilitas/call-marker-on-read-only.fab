@@ -8,7 +8,7 @@ syntax = "peek(mut a) where peek takes a read parameter"
 related = ["mut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:call_marker_on_read_only"
+diagnostic = "E1551"
 
 [case.expect]
 check_only = true

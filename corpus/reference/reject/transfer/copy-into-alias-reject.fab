@@ -8,7 +8,7 @@ summary = "Copy-into rejects a source that aliases the target."
 syntax = "source is a view of the target"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["SEM057:copy_into_alias"]
+diagnostics = ["E1552"]
 
 [case.expect]
 check_only = true

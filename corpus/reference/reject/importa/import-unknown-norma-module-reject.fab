@@ -8,7 +8,7 @@ syntax = "import from \"norma:<unknown-module>\" <alias>"
 related = ["importa"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PKG001:unknown_library_module"
+diagnostic = "E1739"
 
 [case.expect]
 check_only = true

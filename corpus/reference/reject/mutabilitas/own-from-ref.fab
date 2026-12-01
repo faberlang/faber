@@ -8,7 +8,7 @@ syntax = "let list<int> b ← own ref_a"
 related = ["own", "ref", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:ref_into_own"
+diagnostic = "E1567"
 
 [case.expect]
 check_only = true

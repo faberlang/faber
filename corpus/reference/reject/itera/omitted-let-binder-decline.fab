@@ -8,7 +8,7 @@ summary = "Written loop binders must open with let or mut; bare identifier binde
 syntax = "for from <source> <name> — rejected; write for from <source> let <name>"
 related = ["ex", "itera", "sit"]
 locale = "en"
-diagnostics = ["PARSE001:itera_binder_introducer_required"]
+diagnostics = ["E0178"]
 
 [case.expect]
 check_only = true

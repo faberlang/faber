@@ -9,7 +9,7 @@ syntax = "<float|d64> ↦ <integer> — rejected without via floor|ceil|half_eve
 related = ["↦", "via"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM016:float_to_integer_requires_rounding"
+diagnostic = "E1367"
 ruling = "ea7cfde1"
 
 [case.expect]

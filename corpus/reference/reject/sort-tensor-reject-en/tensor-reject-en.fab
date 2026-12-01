@@ -7,7 +7,7 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = false
 summary = "A tensor cannot be the source of a sort expression."
 no_expected = "rejects"
-diagnostic = "SEM010:sort_tensor_unsupported"
+diagnostic = "E1065"
 
 [case.expect]
 check_only = true

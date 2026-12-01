@@ -2,17 +2,17 @@
 locale = "en"
 term = "itera-filum-return-thread"
 kind = "reject"
-diagnostics = ["SEM010:return_thread_outside_lane"]
+diagnostics = ["E1038"]
 category = "loop"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "redde_stmt", "expression"]
 canonical = false
 summary = "`return thread` ends one lane of a `thread` loop; written anywhere else it is refused."
 no_expected = "rejects"
-diagnostic = "SEM010:return_thread_outside_lane"
+diagnostic = "E1038"
 
 [case.expect]
 check_only = true
-stderr_contains = "SEM010:return_thread_outside_lane"
+stderr_contains = "E1038"
 
 +++ faber
 

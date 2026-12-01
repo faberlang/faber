@@ -8,7 +8,7 @@ syntax = "let ref list<int> xs; xs.append(4)"
 related = ["ref", "lista"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM056:mutating_receiver_through_ref"
+diagnostic = "E1545"
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "let list<int, size 1 … ∞> xs ← empty — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:ranged_list_length_out_of_range"
+diagnostic = "E1238"
 
 [case.expect]
 check_only = true

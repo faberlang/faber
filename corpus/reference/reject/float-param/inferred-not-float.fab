@@ -8,7 +8,7 @@ summary = "Decline: a float-constrained generic parameter rejects an inferred no
 syntax = "id(x)"
 related = ["float-param"]
 locale = "en"
-diagnostics = ["SEM011:float_param_type_arg_not_float"]
+diagnostics = ["E1140"]
 
 [case.expect]
 check_only = true

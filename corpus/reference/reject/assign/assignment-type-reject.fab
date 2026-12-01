@@ -9,7 +9,7 @@ syntax = "<place> ← <expression of another type> — rejected"
 related = ["fixum", "="]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:assignment_type_mismatch"
+diagnostic = "E0829"
 
 [case.expect]
 check_only = true

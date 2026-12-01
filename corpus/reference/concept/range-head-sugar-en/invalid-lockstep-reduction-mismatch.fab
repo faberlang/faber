@@ -8,7 +8,7 @@ canonical = false
 summary = "An empty implied reduction source does not match an explicit descending range."
 syntax = "reduce via sum exclusive <end> and <start> ‥ <end> let <i> and <j> { ... }"
 related = ["reduce", "exclusive", "inclusive"]
-diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true

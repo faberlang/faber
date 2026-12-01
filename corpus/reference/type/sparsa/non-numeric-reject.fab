@@ -9,7 +9,7 @@ syntax = "sparse<textus, [N]> — rejected"
 related = ["sparsa", "tensor"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:sparsa_element_non_numeric"
+diagnostic = "E0749"
 
 [case.expect]
 check_only = true

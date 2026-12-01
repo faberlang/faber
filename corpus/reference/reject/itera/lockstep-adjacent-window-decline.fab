@@ -8,7 +8,7 @@ summary = "Adjacent window lengths are proved only over one immutable list and e
 syntax = "for from <xs>[0 ‥ n - 1] with <xs>[1 ‥ n] let <left> with <right>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+diagnostics = ["E0925"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "Readonly callable constraint violation."
 syntax = "functio inspice(in numerus x) immutata → numerus { redde x }"
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM010:readonly_mut_param_forbidden"
+diagnostic = "E0987"
 
 [case.expect]
 check_only = true

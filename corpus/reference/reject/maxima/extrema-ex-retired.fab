@@ -7,7 +7,7 @@ summary = "The retired `maxima ex` form gives a named migration diagnostic."
 syntax = "maxima ex <tensor>"
 related = ["reducta", "via", "maxima", "tensor"]
 locale = "la"
-diagnostics = ["PARSE010:reducta_legacy_head"]
+diagnostics = ["E0303"]
 
 [case.expect]
 check_only = true

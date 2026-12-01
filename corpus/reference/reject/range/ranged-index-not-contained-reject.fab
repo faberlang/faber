@@ -9,7 +9,7 @@ syntax = "table[row] — rejected when row's range exceeds 0 ‥ E"
 related = ["trapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:index_range_not_contained"
+diagnostic = "E1168"
 
 [case.expect]
 check_only = true

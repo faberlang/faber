@@ -8,7 +8,7 @@ summary = "Decline: an unsigned generic parameter rejects a default type that is
 syntax = "fn keep<unsigned U = i32>()"
 related = ["unsigned-param"]
 locale = "en"
-diagnostics = ["SEM011:unsigned_param_default_not_unsigned"]
+diagnostics = ["E1297"]
 
 [case.expect]
 check_only = true

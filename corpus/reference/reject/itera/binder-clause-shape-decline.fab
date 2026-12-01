@@ -8,7 +8,7 @@ summary = "A single clause cannot be paired with two comma-separated binder grou
 syntax = "for from <xs> let <a>, <b>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_binder_clause_shape_mismatch"]
+diagnostics = ["E0645"]
 
 [case.expect]
 check_only = true

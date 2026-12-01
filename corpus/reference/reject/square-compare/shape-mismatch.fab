@@ -9,7 +9,7 @@ syntax = "<tf32[2]> ⊏ <tf32[3]> — rejected"
 related = ["⊏", "tensor"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:shaped_compare_shape_mismatch"
+diagnostic = "E1729"
 
 [case.expect]
 check_only = true

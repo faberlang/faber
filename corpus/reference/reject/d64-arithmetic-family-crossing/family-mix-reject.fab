@@ -2,7 +2,7 @@
 term = "d64 arithmetic family crossing"
 kind = "reject"
 no_expected = "rejects"
-diagnostic = "SEM011:numeric_family_crossing_requires_conversio"
+diagnostic = "E1204"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "expression", "additive_expr", "multiplicative_expr", "literal", "nota_stmt"]
 category = "arithmetic"
 canonical = false

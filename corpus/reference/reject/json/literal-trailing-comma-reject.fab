@@ -9,7 +9,7 @@ syntax = "{ \"a\": 1, }"
 related = ["json"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:item_list_trailing_comma"
+diagnostic = "E0175"
 
 [case.expect]
 check_only = true

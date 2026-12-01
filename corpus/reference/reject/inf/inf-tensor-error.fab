@@ -8,7 +8,7 @@ summary = "`inf` is not a tensor element: a tensor is device-shaped, and `inf` h
 syntax = "tensor<inf, [2]> — rejected; use lista<inf>"
 related = ["inf", "tensor", "lista"]
 locale = "en"
-diagnostics = ["SEM008:tensor_element_unbounded"]
+diagnostics = ["E0759"]
 
 [case.expect]
 check_only = true

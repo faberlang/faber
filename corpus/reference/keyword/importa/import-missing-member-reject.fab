@@ -8,7 +8,7 @@ syntax = "import from <source> let <name>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM004:namespace_missing_export"
+diagnostic = "E0538"
 
 [case.expect]
 check_only = true

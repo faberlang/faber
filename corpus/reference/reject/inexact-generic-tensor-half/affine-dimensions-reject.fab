@@ -8,7 +8,7 @@ summary = "A generic D/2 tensor parameter cannot pair an odd full extent with it
 syntax = "pair_widths(full_extent, truncated_half)"
 related = ["tensor", "size", "generic"]
 locale = "en"
-diagnostics = ["SEM010:incompatible_tensor_index"]
+diagnostics = ["E0899"]
 
 [case.expect]
 check_only = true

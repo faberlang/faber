@@ -9,7 +9,7 @@ syntax = "A { x = \"text\" }"
 related = ["genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:field_initializer_type_mismatch"
+diagnostic = "E0881"
 
 [case.expect]
 check_only = true

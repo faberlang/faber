@@ -8,7 +8,7 @@ summary = "A failable call in a name-hole initializer still requires a handler."
 syntax = "let int ? ← may_fail() — rejected without a handler"
 related = ["let", "functio", "iace"]
 locale = "en"
-diagnostics = ["SEM011:failable_call_requires_handler"]
+diagnostics = ["E1137"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "numerus<_> — retired marker hole, rejected at parse time (numeric_wr
 related = ["numerus", "fractus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE040:numeric_wrapper_retired"
+diagnostic = "E0429"
 
 [case.expect]
 check_only = true

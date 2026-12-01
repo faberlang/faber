@@ -9,7 +9,7 @@ syntax = "do { … } while <cond> catch <err> { … } — rejected; write catch 
 related = ["fac", "cape", "dum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE020:fac_cape_after_dum"
+diagnostic = "E0362"
 
 [case.expect]
 check_only = true

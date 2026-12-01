@@ -8,7 +8,7 @@ syntax = "for from xs ref x { ... }"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:ref_binder_refused"
+diagnostic = "E0304"
 
 [case.expect]
 check_only = true

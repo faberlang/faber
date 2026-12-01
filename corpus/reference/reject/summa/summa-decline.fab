@@ -7,7 +7,7 @@ summary = "Reducta sum declines misplaced filum and non-scalar terms; partial ta
 syntax = "reducta via summa ex <tensor> apud [coords] filum lane sit s { redde <term> }"
 related = ["summa", "filum", "nucleum", "apud", "tensor"]
 locale = "la"
-diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar"]
+diagnostics = ["E1004", "E1031"]
 
 [case.expect]
 check_only = true

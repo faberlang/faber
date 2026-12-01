@@ -8,7 +8,7 @@ syntax = "fn h() → int { return f(1) }  (f is → int ⇥ string)"
 related = ["functio", "⇥", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["SEM011:failable_call_requires_handler"]
+diagnostics = ["E1137"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "let (int) free → int f ← (int x) free → int ∴ x + outer — re
 related = ["liber"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:free_closure_capture_forbidden"
+diagnostic = "E0887"
 
 [case.expect]
 check_only = true

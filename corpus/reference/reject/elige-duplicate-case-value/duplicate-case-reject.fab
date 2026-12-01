@@ -9,7 +9,7 @@ syntax = "switch d { case 1 { } case 1 { } default { } }"
 related = ["elige", "casu", "ceterum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM042:duplicate_literal"
+diagnostic = "E1519"
 
 [case.expect]
 check_only = true

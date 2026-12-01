@@ -8,7 +8,7 @@ summary = "Go refuses a size parameter read as a value when no tensor parameter 
 syntax = "fn make<size H, size W>() → tf32[H, W]"
 related = ["tensor", "size", "generic", "magnitudo"]
 locale = "en"
-diagnostics = ["CODEGEN001:go_size_value_unbound"]
+diagnostics = ["E1760"]
 
 [build]
 target = "go"

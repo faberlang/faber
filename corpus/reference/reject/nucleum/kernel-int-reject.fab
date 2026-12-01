@@ -7,7 +7,7 @@ summary = "Written `int` is refused in kernels (`SEM008:nucleum_int_not_allowed`
 syntax = "@ kernel fn k(int x) → void {}"
 related = ["nucleum"]
 locale = "en"
-diagnostics = ["SEM008:nucleum_int_not_allowed"]
+diagnostics = ["E0680"]
 
 [case.expect]
 check_only = true

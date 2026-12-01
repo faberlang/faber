@@ -8,7 +8,7 @@ syntax = "for from rows let row { eat(own row) }"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:own_argument_loop_binder"
+diagnostic = "E1562"
 
 [case.expect]
 check_only = true

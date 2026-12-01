@@ -8,7 +8,7 @@ summary = "A carried reduction head refuses lockstep sources whose literal lengt
 syntax = "reduce from <list> with <list> carry <init> as <carry> let <x> with <y> { return <term> }"
 related = ["reduce", "and", "for"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true

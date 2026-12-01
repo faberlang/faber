@@ -10,7 +10,7 @@ aliases = ["format"]
 related = ["scriptum", "textus", "instans"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:format_type_unsupported"
+diagnostic = "E1145"
 
 [case.expect]
 check_only = true

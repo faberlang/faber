@@ -9,7 +9,7 @@ syntax = "a * b on two list<int> — rejected"
 related = ["lista", "⊙"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:lista_multiply_requires_glyph"
+diagnostic = "E1190"
 
 [case.expect]
 check_only = true

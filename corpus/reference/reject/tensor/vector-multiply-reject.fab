@@ -9,7 +9,7 @@ syntax = "<vector expression> * <vector expression>"
 related = ["tensor", "vector", "⊙", "⋅"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:vector_multiply_requires_glyph"
+diagnostic = "E1305"
 
 [case.expect]
 check_only = true

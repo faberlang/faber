@@ -7,7 +7,7 @@ grammar = ["sort_expr", "sort_direction", "sort_body"]
 canonical = false
 summary = "ref sorts map keys and is refused on a set."
 no_expected = "rejects"
-diagnostic = "SEM010:sort_ref_requires_map"
+diagnostic = "E1062"
 
 [case.expect]
 check_only = true

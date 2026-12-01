@@ -8,8 +8,8 @@ summary = "A named bounded buffer cannot be stored in an update construction wit
 syntax = "Capsa { valores = fons } ex basis"
 related = ["copy", "own", "ref", "genus"]
 locale = "la"
-diagnostic = "SEM067:bounded_buffer_named_place"
-diagnostics = ["SEM067:bounded_buffer_named_place"]
+diagnostic = "E1665"
+diagnostics = ["E1665"]
 
 [case.expect]
 check_only = true

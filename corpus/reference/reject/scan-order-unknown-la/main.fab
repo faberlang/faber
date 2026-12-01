@@ -4,7 +4,7 @@ kind = "reject"
 category = "tensor"
 grammar = ["scan_expr", "scan_order_clause"]
 locale = "la"
-diagnostics = ["PARSE001:expected_keyword"]
+diagnostics = ["E0143"]
 
 [case.expect]
 check_only = true

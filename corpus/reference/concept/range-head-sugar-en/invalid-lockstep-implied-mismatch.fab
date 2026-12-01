@@ -8,7 +8,7 @@ canonical = false
 summary = "Lockstep implied ranges with unequal lengths are rejected rather than truncated."
 syntax = "for exclusive <end> with inclusive <end> let <item> with <item> { ... }"
 related = ["for", "exclusive", "inclusive"]
-diagnostics = ["SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0924"]
 
 [case.expect]
 check_only = true

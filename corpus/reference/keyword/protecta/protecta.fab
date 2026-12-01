@@ -11,7 +11,7 @@ aliases = ["protected"]
 related = ["publica", "privata"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:protecta_reserved"
+diagnostic = "E1483"
 
 [case.expect]
 check_only = true

@@ -50,6 +50,16 @@ macro_rules! define_diagnostic_registry {
             )*
         }
 
+        impl DiagnosticId {
+            /// Return the Rust variant name for this diagnostic (e.g. `"KernelOrphanedAnnotation"`).
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant),)*
+                }
+            }
+        }
+
         /// Flat table of all active compiler diagnostic codes, sorted by ASCII `code`.
         ///
         /// Keep active entries sorted strictly by `code` so [`lookup_by_code`]
@@ -1935,6 +1945,8 @@ define_diagnostic_registry! {
     (KernelLaneConflicting, "E1786", Error),
     (KernelLaneInvalidIdentifier, "E1787", Error),
     (ConversionViaPolicyParamInferredSink, "E1788", Error),
+    (AssignmentToSizeParam, "E1789", Error),
+    (ModularWordLiteralOutOfRange, "E1790", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

@@ -8,7 +8,7 @@ summary = "apud coordinate iteration declines arity mismatch and unindexed itera
 syntax = "for from <iterable> at [coords] let cell { }"
 related = ["apud", "itera", "ex", "tensor", "matrix", "lista", "copia"]
 locale = "en"
-diagnostics = ["SEM010:itera_apud_arity_mismatch", "SEM010:itera_apud_requires_indexed_iterable"]
+diagnostics = ["E0910", "E0914"]
 
 [case.expect]
 check_only = true

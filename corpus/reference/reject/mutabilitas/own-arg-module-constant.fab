@@ -8,7 +8,7 @@ syntax = "eat(own K)"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:own_argument_module_constant"
+diagnostic = "E1563"
 
 [case.expect]
 check_only = true

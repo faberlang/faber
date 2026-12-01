@@ -9,7 +9,7 @@ syntax = "both(OnlyA {}) — rejected when `T implements A ∩ B` requires a wit
 related = ["implet", "implendum", "generic"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:generic_type_arg_bound"
+diagnostic = "E1148"
 
 [case.expect]
 check_only = true

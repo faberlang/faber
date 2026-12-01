@@ -7,7 +7,7 @@ canonical = false
 summary = "A break statement cannot target a carried reduction."
 syntax = "reduce from xs carry 0 as acc let x { break }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_break_refused"]
+diagnostics = ["E0999"]
 locale = "en"
 
 [case.expect]

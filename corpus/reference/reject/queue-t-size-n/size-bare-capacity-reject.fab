@@ -9,7 +9,7 @@ syntax = "queue<int, 4> — rejected; write queue<int, size 4>"
 related = ["stack<T, size N>", "string<size N>", "ascii<size N>", "size"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:capacity_needs_size"
+diagnostic = "E0594"
 
 [case.expect]
 check_only = true

@@ -1,7 +1,7 @@
 +++ toml
 kind = "reject"
 no_expected = "rejects"
-diagnostic = "SEM016:word_conversio_recovery_unsupported"
+diagnostic = "E1437"
 term = "↦"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_expr", "range_tail", "conversio_expr", "inline_default", "via_clause", "expression", "literal", "nota_stmt"]
 category = "conversion"

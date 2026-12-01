@@ -9,7 +9,7 @@ syntax = "<tensor<bool, [2]>> ⊏ <tensor<bool, [2]>> — rejected"
 related = ["⊏", "tensor"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:shaped_compare_numeric_element_required"
+diagnostic = "E1728"
 
 [case.expect]
 check_only = true

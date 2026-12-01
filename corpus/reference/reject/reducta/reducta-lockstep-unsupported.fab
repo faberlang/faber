@@ -7,7 +7,7 @@ summary = "A parenthesized range lockstep reduction is refused at target qualifi
 syntax = "reducta via <op> ex (<range>) cum (<range>) sit x cum y { redde term }"
 related = ["reducta", "cum", "sit"]
 locale = "la"
-diagnostics = ["SEM008:reducta_lockstep_unsupported"]
+diagnostics = ["E0734"]
 
 [build]
 target = "clif"

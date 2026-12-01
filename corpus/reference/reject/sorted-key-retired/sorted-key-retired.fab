@@ -9,7 +9,7 @@ syntax = "<lista>.sorted(<T x ∴ key>) — rejected; write sort via asc from <l
 related = ["ordina-clavis"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:sorted_key_retired"
+diagnostic = "E1259"
 
 [case.expect]
 check_only = true

@@ -7,8 +7,8 @@ grammar = ["reducta_expr"]
 canonical = false
 summary = "`until` is refused on a reduction head."
 no_expected = "rejects"
-diagnostic = "PARSE001:reducta_donec_refused"
-diagnostics = ["PARSE001:reducta_donec_refused"]
+diagnostic = "E1769"
+diagnostics = ["E1769"]
 
 [case.expect]
 check_only = true

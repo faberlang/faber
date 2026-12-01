@@ -8,7 +8,7 @@ syntax = "ref list<int, size 4> b ← a; a[0] ← 9 before b's last use"
 related = ["ref", "list<T, size lo ‥ hi>", "de", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM052:write_while_borrowed"
+diagnostic = "E1535"
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "incipit exitus 256 { } — reiectum"
 related = ["main", "exit"]
 locale = "la"
 no_expected = "rejects"
-diagnostics = ["SEM010:main_exit_out_of_range"]
+diagnostics = ["E0948"]
 
 [case.expect]
 check_only = true

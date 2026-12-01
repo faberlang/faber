@@ -8,7 +8,7 @@ syntax = "@ kernel relaxed unsafe"
 related = ["nucleum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE018:duplicate_nucleum_tier"
+diagnostic = "E0345"
 
 [case.expect]
 check_only = true

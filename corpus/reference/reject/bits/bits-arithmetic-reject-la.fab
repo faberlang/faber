@@ -9,7 +9,7 @@ syntax = "a + b on b8 — rejected"
 related = ["bits", "↦"]
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM011:bits_arithmetic_refused"
+diagnostic = "E1107"
 
 [case.expect]
 check_only = true

@@ -4,7 +4,7 @@ kind = "reject"
 category = "conversion"
 grammar = ["via_clause"]
 locale = "la"
-diagnostics = ["SEM016:conversio_via_unknown_hint"]
+diagnostics = ["E1362"]
 
 [case.expect]
 check_only = true

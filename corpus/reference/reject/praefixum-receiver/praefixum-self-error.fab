@@ -8,7 +8,7 @@ summary = "A comptime body runs at build time, so inside a method it may not rea
 syntax = "class C { fn m() { const int k = comptime { return self.n … } } } — rejected"
 related = ["praefixum", "fixum"]
 locale = "en"
-diagnostics = ["SEM064:praefixum_captures_local"]
+diagnostics = ["E1652"]
 
 [case.expect]
 check_only = true

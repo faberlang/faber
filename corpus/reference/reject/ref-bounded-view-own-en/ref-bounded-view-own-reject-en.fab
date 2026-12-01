@@ -8,7 +8,7 @@ syntax = "ref list<int, size 4> b ← a; let list<int, size 4> c ← own a"
 related = ["ref", "own", "list<T, size lo ‥ hi>", "de", "sit"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM053:cannot_move_while_borrowed"
+diagnostic = "E1537"
 
 [case.expect]
 check_only = true

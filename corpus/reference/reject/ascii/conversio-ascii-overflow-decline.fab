@@ -8,7 +8,7 @@ summary = "Decline: an ascii literal longer than the target capacity rejects wit
 syntax = "'<text>' ↦ ascii<size N>"
 related = ["↦", "ascii"]
 locale = "en"
-diagnostics = ["SEM011:ascii_literal_too_long"]
+diagnostics = ["E1100"]
 
 [case.expect]
 check_only = true

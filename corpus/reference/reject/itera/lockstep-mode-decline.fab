@@ -8,7 +8,7 @@ summary = "Mixed range/list lockstep sources have a named refusal."
 syntax = "for from <xs> with <range>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_lockstep_mixed_source_modes"]
+diagnostics = ["E0650"]
 
 [case.expect]
 check_only = true

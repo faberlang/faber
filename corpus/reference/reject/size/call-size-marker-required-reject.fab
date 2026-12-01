@@ -9,7 +9,7 @@ syntax = "make<int, size 4>(xs)"
 related = ["tensor", "size", "generic", "axis"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM057:size_marker_required"
+diagnostic = "E1570"
 
 [case.expect]
 check_only = true

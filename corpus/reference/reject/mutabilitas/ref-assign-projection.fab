@@ -8,7 +8,7 @@ syntax = "let ref list<int> xs; xs[0] ← 9"
 related = ["ref", "lista"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM056:assign_through_ref"
+diagnostic = "E1542"
 
 [case.expect]
 check_only = true

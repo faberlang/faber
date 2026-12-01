@@ -7,7 +7,7 @@ canonical = false
 summary = "A stop statement inside a thread loop cannot end the enclosing carried reduction."
 syntax = "reduce from xs carry 0 as acc let x { for from xs at [i] thread lane let y { stop }; return acc + x }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_stop_in_filum"]
+diagnostics = ["E1029"]
 locale = "en"
 
 [case.expect]

@@ -9,7 +9,7 @@ syntax = "discerne <Shape> { case Circle let r … case Rect let w … } — rej
 related = ["discerne", "casu", "omnia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM040:missing_variants"
+diagnostic = "E1517"
 
 [case.expect]
 check_only = true

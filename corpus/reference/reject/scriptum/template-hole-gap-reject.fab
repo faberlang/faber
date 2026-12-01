@@ -9,7 +9,7 @@ syntax = "\"§0 … §2\"(<three arguments>) — rejected"
 related = ["lege", "lineam"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:template_hole_index_gap"
+diagnostic = "E0757"
 
 [case.expect]
 check_only = true

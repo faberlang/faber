@@ -9,7 +9,7 @@ summary = "`pagina` marks a page-aligned buffer generic type parameter; it canno
 syntax = "functio f<pagina P>(de P x) → w32"
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM008:radix_typus_bounded_param"
+diagnostic = "E0715"
 
 [case.expect]
 check_only = true

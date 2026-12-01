@@ -9,7 +9,7 @@ syntax = "case Shape.Circe let r — rejected; name a declared variant: case Sha
 related = ["discerne", "casu", "union"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM001:unknown_variant"
+diagnostic = "E0512"
 
 [case.expect]
 check_only = true

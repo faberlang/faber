@@ -8,7 +8,7 @@ summary = "Fontes dynamici reductionis cum statu aequalitatem longitudinum proba
 syntax = "reducta ex <lista> cum <lista> fer <init> ut <status> sit <x> cum <y> { redde <terminus> }"
 related = ["reducta", "et", "itera"]
 locale = "la"
-diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+diagnostics = ["E0925"]
 
 [case.expect]
 check_only = true

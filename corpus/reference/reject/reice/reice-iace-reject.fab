@@ -9,7 +9,7 @@ syntax = "reject <cond>"
 related = ["reice", "requirit", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:reice_iace"
+diagnostic = "E0235"
 
 [case.expect]
 check_only = true

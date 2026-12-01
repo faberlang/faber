@@ -4,7 +4,7 @@ kind = "reject"
 category = "tensor"
 grammar = ["scan_expr", "scan_op"]
 locale = "en"
-diagnostics = ["SEM010:scan_operator_unsupported"]
+diagnostics = ["E1047"]
 
 [case.expect]
 check_only = true

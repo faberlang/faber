@@ -7,7 +7,7 @@ canonical = false
 summary = "Redde nudum sine valore in corpore reductionis translatae recusatur."
 syntax = "reducta ex xs fer 0 ut acc sit x { redde }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_carry_bare_return"]
+diagnostics = ["E0998"]
 locale = "la"
 
 [case.expect]

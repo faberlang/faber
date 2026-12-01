@@ -9,7 +9,7 @@ syntax = "do eligible <block> catch <name> <block> while <condition>"
 related = ["fac", "cape", "omnia", "machina"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE020:fac_modifier_redundant"
+diagnostic = "E0363"
 
 [case.expect]
 check_only = true

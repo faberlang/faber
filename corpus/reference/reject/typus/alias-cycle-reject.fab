@@ -9,7 +9,7 @@ syntax = "type A = B"
 related = ["typus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM007:type_alias_cycle"
+diagnostic = "E0581"
 
 [case.expect]
 check_only = true

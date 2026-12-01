@@ -8,7 +8,7 @@ syntax = "while c { eat(own a) }"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM050:moved_in_loop"
+diagnostic = "E1526"
 
 [case.expect]
 check_only = true

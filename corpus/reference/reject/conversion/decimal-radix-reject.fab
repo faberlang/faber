@@ -1,7 +1,7 @@
 +++ toml
 kind = "reject"
 no_expected = "rejects"
-diagnostic = "SEM016:decimal_radix_hint_rejected"
+diagnostic = "E1366"
 term = "↦"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "inline_default", "via_clause", "expression", "literal", "nota_stmt"]
 category = "conversion"

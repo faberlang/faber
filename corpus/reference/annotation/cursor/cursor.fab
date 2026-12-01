@@ -6,7 +6,7 @@ category = "async"
 canonical = false
 summary = "The former generator posture annotation is retired."
 syntax = "@ cursor"
-diagnostics = ["PARSE010:cursor_annotation_retired"]
+diagnostics = ["E0293"]
 related = ["fiunt", "fiet"]
 locale = "en"
 

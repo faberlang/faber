@@ -8,7 +8,7 @@ syntax = "value() ⇥ 0 — rejected"
 related = ["⊥", "recovery"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE030:recovery_uses_exit_arrow"
+diagnostic = "E0408"
 
 [case.expect]
 check_only = true

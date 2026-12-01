@@ -8,7 +8,7 @@ summary = "Maps and sets are not lockstep lists, boolean sources are not iterabl
 syntax = "for from <a> with <b> let <x> with <y>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_map_or_set_unsupported", "SEM010:itera_source_not_iterable"]
+diagnostics = ["E0926", "E0933"]
 
 [case.expect]
 check_only = true

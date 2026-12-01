@@ -8,7 +8,7 @@ summary = "The word after `thread` is a directive, not a binding; any word other
 syntax = "for from <xs> thread <word> { … }"
 related = ["ex", "itera", "filum", "lane"]
 locale = "en"
-diagnostics = ["PARSE001:thread_mode_unknown"]
+diagnostics = ["E0253"]
 
 [case.expect]
 check_only = true

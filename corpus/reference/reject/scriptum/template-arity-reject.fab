@@ -9,7 +9,7 @@ syntax = "\"<template with two slots>\"(<one argument>) — rejected"
 related = ["lege", "lineam"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:template_application_arity_mismatch"
+diagnostic = "E0756"
 
 [case.expect]
 check_only = true

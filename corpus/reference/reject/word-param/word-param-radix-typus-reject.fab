@@ -9,7 +9,7 @@ summary = "`verbum` marks a word-aligned generic type parameter; it cannot be co
 syntax = "functio f<verbum W>(W x) → W"
 locale = "la"
 no_expected = "rejects"
-diagnostic = "SEM008:radix_typus_bounded_param"
+diagnostic = "E0715"
 
 [case.expect]
 check_only = true

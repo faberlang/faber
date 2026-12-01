@@ -8,7 +8,7 @@ summary = "Rust refuses a failable parse in a typed handled channel."
 syntax = "trap { throw variant ConversionFault.Failed { from = \"text\", to = \"int\" }; \"xx\" ↦ int }"
 related = ["↦", "trap"]
 locale = "en"
-diagnostics = ["CODEGEN001:rust_typed_handled_parse_conversion_not_yet"]
+diagnostics = ["E1761"]
 
 [build]
 target = "rust"

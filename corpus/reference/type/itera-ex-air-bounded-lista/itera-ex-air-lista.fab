@@ -9,7 +9,7 @@ syntax = "@ radix lane \"air\"; itera ex lista<T, magnitudo N>"
 related = ["lista", "ex", "itera", "radix"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM059:itera_loop"
+diagnostic = "E1601"
 
 [case.expect]
 check_only = true

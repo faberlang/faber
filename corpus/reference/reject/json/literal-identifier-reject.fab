@@ -9,7 +9,7 @@ syntax = "{ \"flag\": foo }"
 related = ["json"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE002:json_unknown_identifier_value"
+diagnostic = "E0278"
 
 [case.expect]
 check_only = true

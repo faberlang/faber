@@ -8,7 +8,7 @@ syntax = "@ answer 'm:x' fn a() → int { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM005:ad_route_duplicate"
+diagnostic = "E0553"
 
 [case.expect]
 check_only = true

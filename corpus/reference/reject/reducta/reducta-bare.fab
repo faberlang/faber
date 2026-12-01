@@ -7,7 +7,7 @@ summary = "The reducta head requires a via clause that names one of its closed o
 syntax = "reducta via <op> ex <tensor>"
 related = ["reducta", "via", "summa", "tensor"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_requires_via"]
+diagnostics = ["E0232"]
 
 [case.expect]
 check_only = true

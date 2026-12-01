@@ -8,7 +8,7 @@ summary = "A tensor slice view requires an explicit size."
 syntax = "tensor slice view"
 related = ["tensor", "slice"]
 locale = "en"
-diagnostics = ["SEM011:slice_view_size_required"]
+diagnostics = ["E1255"]
 
 [case.expect]
 check_only = true

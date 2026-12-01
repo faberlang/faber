@@ -9,7 +9,7 @@ syntax = "[spread 1] — rejected"
 related = ["lista", "spread"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:array_spread_requires_lista"
+diagnostic = "E1096"
 
 [case.expect]
 check_only = true

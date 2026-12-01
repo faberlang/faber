@@ -8,7 +8,7 @@ syntax = "@ answer 'family:name' fn a() → int { … }"
 related = ["ad", "sermo", "conversio"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:answer_route_reserved"
+diagnostic = "E1461"
 
 [case.expect]
 check_only = true

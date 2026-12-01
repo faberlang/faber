@@ -8,7 +8,7 @@ canonical = false
 summary = "A range reduction body cannot print its terms."
 syntax = "reduce via sum exclusive <end> let <k> { ... }"
 related = ["reduce", "exclusive"]
-diagnostics = ["SEM010:reducta_body_effect"]
+diagnostics = ["E0992"]
 
 [case.expect]
 check_only = true

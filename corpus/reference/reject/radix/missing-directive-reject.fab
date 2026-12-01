@@ -8,7 +8,7 @@ syntax = "@ radix"
 related = ["radix", "annotation-sugar"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM018:missing_directive"
+diagnostic = "E1477"
 
 [case.expect]
 check_only = true

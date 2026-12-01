@@ -8,7 +8,7 @@ summary = "A lone `_` is not a binder; a range loop can omit the binder instead.
 syntax = "for range <a>‥<b> let _ — rejected; write for range <a>‥<b>"
 related = ["ex", "itera", "sit"]
 locale = "en"
-diagnostics = ["PARSE001:underscore_name_refused"]
+diagnostics = ["E0259"]
 
 [case.expect]
 check_only = true

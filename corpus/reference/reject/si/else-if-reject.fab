@@ -9,7 +9,7 @@ syntax = "if <condition> { … } else if … — rejected"
 related = ["sin", "secus", "ergo"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE001:secus_si_else_if"
+diagnostic = "E0243"
 
 [case.expect]
 check_only = true

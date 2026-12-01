@@ -8,7 +8,7 @@ summary = "Decline: a signed generic parameter rejects an explicit type argument
 syntax = "id<int>(x)"
 related = ["signed-param"]
 locale = "en"
-diagnostics = ["SEM011:signed_param_type_arg_not_signed"]
+diagnostics = ["E1252"]
 
 [case.expect]
 check_only = true

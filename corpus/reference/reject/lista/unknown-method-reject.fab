@@ -9,7 +9,7 @@ syntax = "xs.frobnicate() on list<int> — rejected"
 related = ["lista", "methodi"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM004:unknown_method"
+diagnostic = "E0547"
 
 [case.expect]
 check_only = true

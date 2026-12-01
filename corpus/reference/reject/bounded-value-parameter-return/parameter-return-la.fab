@@ -8,8 +8,8 @@ summary = "Returning a borrowed bounded parameter requires an explicit acquisiti
 syntax = "functio take(lista<numerus, magnitudo 4> a) → lista<numerus, magnitudo 4> { redde a } — rejected"
 related = ["copy", "own", "ref"]
 locale = "la"
-diagnostic = "SEM067:bounded_buffer_named_place"
-diagnostics = ["SEM067:bounded_buffer_named_place"]
+diagnostic = "E1665"
+diagnostics = ["E1665"]
 
 [case.expect]
 check_only = true

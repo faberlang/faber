@@ -8,7 +8,7 @@ summary = "Each nested range clause needs its own comma-separated binder group."
 syntax = "for range <a>‥<b>, range <c>‥<d> let <i>"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM008:itera_binder_clause_shape_mismatch"]
+diagnostics = ["E0645"]
 
 [case.expect]
 check_only = true

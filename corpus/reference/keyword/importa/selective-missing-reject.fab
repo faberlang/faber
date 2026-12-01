@@ -8,7 +8,7 @@ syntax = "import from <source> let <member>"
 related = ["importa", "fixum"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM006:selective_import_missing_member"
+diagnostic = "E0578"
 
 [case.expect]
 check_only = true

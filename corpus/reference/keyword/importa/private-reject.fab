@@ -8,7 +8,7 @@ syntax = "lib.hidden()"
 related = ["importa", "publica"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM006:import_module_private"
+diagnostic = "E0568"
 
 [case.expect]
 check_only = true

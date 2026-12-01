@@ -8,8 +8,8 @@ summary = "An axis outside the receiver rank is a named error."
 syntax = "tensor.sum(axis n) | tensor.mean(axis n)"
 related = ["tensor", "fractus", "lista"]
 locale = "en"
-diagnostic = "SEM010:axis_reduction_out_of_range"
-diagnostics = ["SEM010:axis_reduction_out_of_range"]
+diagnostic = "E0840"
+diagnostics = ["E0840"]
 
 [case.expect]
 check_only = true

@@ -8,7 +8,7 @@ summary = "Lockstep declines: source/binder arity, at-coordinate cardinality, an
 syntax = "for from <a> with <b> let <x> { }"
 related = ["ex", "itera", "apud"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_source_binder_arity_mismatch", "SEM010:itera_lockstep_at_coordinate_cardinality", "SEM010:itera_lockstep_length_mismatch"]
+diagnostics = ["E0927", "E0923", "E0924"]
 
 [case.expect]
 check_only = true

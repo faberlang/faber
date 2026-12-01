@@ -7,7 +7,7 @@ canonical = false
 summary = "A stop statement inside a nested closure cannot end the enclosing carried reduction."
 syntax = "reduce from xs carry 0 as acc let x { let (int) → int f ← lambda int v → int { stop; return v }; return f(acc) }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_stop_in_closure"]
+diagnostics = ["E1028"]
 locale = "en"
 
 [case.expect]

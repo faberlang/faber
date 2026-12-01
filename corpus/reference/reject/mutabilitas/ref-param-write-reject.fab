@@ -8,7 +8,7 @@ syntax = "fn poke(Cell c) → none { c.value ← 5 }"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM056:assign_to_de_parameter"
+diagnostic = "E1543"
 
 [case.expect]
 check_only = true

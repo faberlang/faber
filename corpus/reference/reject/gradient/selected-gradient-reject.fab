@@ -9,8 +9,8 @@ summary = "Postfix ∇ parses a gradient request with optional selected places, 
 syntax = "call() ∇ [place, ...] or call() ∇"
 locale = "en"
 no_expected = "rejects"
-diagnostics = ["SEM010:gradient_expression_unsupported"]
-diagnostic = "SEM010:gradient_expression_unsupported"
+diagnostics = ["E0888"]
+diagnostic = "E0888"
 
 [case.expect]
 check_only = true

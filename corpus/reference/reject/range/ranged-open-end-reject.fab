@@ -9,7 +9,7 @@ syntax = "saturating<u32, 0 … > — rejected"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE040:range_bound_required"
+diagnostic = "E0433"
 
 [case.expect]
 check_only = true

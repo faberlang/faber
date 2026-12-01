@@ -8,7 +8,7 @@ summary = "A carried reduction head over dynamic sources refuses until equal loc
 syntax = "reduce from <list> with <list> carry <init> as <carry> let <x> with <y> { return <term> }"
 related = ["reduce", "and", "for"]
 locale = "en"
-diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+diagnostics = ["E0925"]
 
 [case.expect]
 check_only = true

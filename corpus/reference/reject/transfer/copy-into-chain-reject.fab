@@ -8,7 +8,7 @@ summary = "Copy-into does not chain."
 syntax = "chained copy-into"
 related = ["tensor", "⇇"]
 locale = "en"
-diagnostics = ["PARSE030:copy_into_chain"]
+diagnostics = ["E0393"]
 
 [case.expect]
 check_only = true

@@ -4,7 +4,7 @@ term = "sections"
 kind = "case"
 locale = "en"
 grammar = ["fab_file"]
-diagnostics = ["PARSE001:adfirma_else_rejected"]
+diagnostics = ["E0096"]
 
 [case.expect]
 check_only = true

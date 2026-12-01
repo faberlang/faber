@@ -9,7 +9,7 @@ syntax = "a ≠ b — rejected; write a ≢ b"
 related = ["≢", "≡"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE030:neq_glyph_retired"
+diagnostic = "E0404"
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "case Rect let w — rejected; bind every variant field: case Rect let 
 related = ["discerne", "casu", "discretio"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM013:variant_pattern_arity_mismatch"
+diagnostic = "E1321"
 
 [case.expect]
 check_only = true

@@ -5,7 +5,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
 summary = "argmax and argmin over a range would name a position in the walk, which is the binder's own value."
-diagnostics = ["SEM010:reducta_range_source_positional"]
+diagnostics = ["E1025"]
 
 [case.expect]
 check_only = true

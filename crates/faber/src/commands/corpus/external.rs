@@ -1985,7 +1985,12 @@ pub(super) fn judge_phase(case: &Case, phase: &str, output: &Output) -> super::V
     // A case whose own oracle names this refusal still judges the token it asked for; every
     // other case was stopped before its program or expected rejection could be observed.
     if let Some((name, class)) = super::named_capability_refusal(&diagnostics) {
-        if !case.target.reject_tokens.iter().any(|token| token == &name) {
+        if !case
+            .target
+            .reject_tokens
+            .iter()
+            .any(|token| super::diagnostic_tokens_match(token, &name))
+        {
             return (
                 "refused",
                 Some(format!("{phase} failed: {name}: {diagnostics}")),

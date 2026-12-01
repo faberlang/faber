@@ -7,7 +7,7 @@ summary = "GSD-9 reject harness: use after own transfer is rejected."
 syntax = "let list<int> ys ← own xs; print xs.length()"
 related = ["own"]
 locale = "en"
-diagnostics = ["SEM050:use_after_move"]
+diagnostics = ["E1528"]
 
 [case.expect]
 check_only = true

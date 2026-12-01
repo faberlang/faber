@@ -8,7 +8,7 @@ summary = "`∞` is the float infinity, not an `inf` value: it does not initiali
 syntax = "let inf x ← ∞ — rejected; ∞ is a float"
 related = ["inf", "fractus"]
 locale = "en"
-diagnostics = ["SEM010:expression_type_mismatch"]
+diagnostics = ["E0877"]
 
 [case.expect]
 check_only = true

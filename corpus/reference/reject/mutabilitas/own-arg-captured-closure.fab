@@ -8,7 +8,7 @@ syntax = "let _ f ← () → int ∴ a.length(); eat(own a); f()"
 related = ["own", "copy"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM050:moved_name_captured_by_closure"
+diagnostic = "E1527"
 
 [case.expect]
 check_only = true

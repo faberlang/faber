@@ -8,7 +8,7 @@ summary = "Decline: unequal exact bounds on literal elementwise operands reject 
 syntax = "[a, b] + [c]"
 related = ["lista", "+"]
 locale = "en"
-diagnostics = ["SEM011:lista_capacity_mismatch"]
+diagnostics = ["E1187"]
 
 [case.expect]
 check_only = true

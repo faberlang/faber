@@ -5,7 +5,7 @@ kind = "reject"
 category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
 summary = "A range source has no buckets, so `per` is refused."
-diagnostics = ["SEM010:reducta_range_source_grouped"]
+diagnostics = ["E1024"]
 
 [case.expect]
 check_only = true

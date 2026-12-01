@@ -8,7 +8,7 @@ syntax = "let map<string, int> m ← { \"a\": 1 } ; m.put(\"b\", 2)"
 related = ["sit", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM020:imperativus_operator_method_requires_varia_receiver"
+diagnostic = "E1503"
 
 [case.expect]
 check_only = true

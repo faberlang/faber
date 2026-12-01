@@ -7,8 +7,8 @@ grammar = ["itera_stmt"]
 canonical = false
 summary = "Duplicate `until` guards on a `for` loop head are refused."
 no_expected = "rejects"
-diagnostic = "PARSE001:itera_duplicate_donec"
-diagnostics = ["PARSE001:itera_duplicate_donec"]
+diagnostic = "E1767"
+diagnostics = ["E1767"]
 
 [case.expect]
 check_only = true

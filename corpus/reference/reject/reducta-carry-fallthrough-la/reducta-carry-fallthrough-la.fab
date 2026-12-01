@@ -7,7 +7,7 @@ canonical = false
 summary = "Omnis via per corpus reductionis translatae in redde <valor> aut siste desinere debet."
 syntax = "reducta ex xs fer 0 ut acc sit x { si x > 0 { redde acc + x } }"
 no_expected = "rejects"
-diagnostics = ["SEM033:reducta_carry_fallthrough"]
+diagnostics = ["E1514"]
 locale = "la"
 
 [case.expect]

@@ -9,7 +9,7 @@ syntax = "if condition { x ← 1 } catch err { } else { x ← 2 } / print x — 
 related = ["si", "cape", "varia"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM058:possibly_uninitialized"
+diagnostic = "E1578"
 
 [case.expect]
 check_only = true

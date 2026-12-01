@@ -8,7 +8,7 @@ syntax = "let int v ↢ work()"
 related = ["iace", "↢", "async"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM010:await_bind_requires_async_context"
+diagnostic = "E0833"
 
 [case.expect]
 check_only = true

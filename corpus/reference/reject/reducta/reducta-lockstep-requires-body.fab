@@ -7,7 +7,7 @@ summary = "A lockstep reduction requires a body; joined sources without one are 
 syntax = "reducta via <op> ex <tensor> cum <tensor>"
 related = ["reducta", "cum", "sit"]
 locale = "la"
-diagnostics = ["PARSE001:reducta_lockstep_requires_body"]
+diagnostics = ["E0231"]
 
 [case.expect]
 check_only = true

@@ -9,7 +9,7 @@ syntax = "A { x = 1 }"
 related = ["genus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM004:missing_required_struct_field"
+diagnostic = "E0536"
 
 [case.expect]
 check_only = true

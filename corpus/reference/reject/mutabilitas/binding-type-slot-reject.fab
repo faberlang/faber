@@ -8,7 +8,7 @@ syntax = "let x ← 5"
 related = ["sit", "varia", "de"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "PARSE010:binding_type_slot_required"
+diagnostic = "E0288"
 
 [case.expect]
 check_only = true

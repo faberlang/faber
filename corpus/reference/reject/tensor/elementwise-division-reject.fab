@@ -9,7 +9,7 @@ syntax = "<tensor expression> / <tensor expression>"
 related = ["tensor", "⊘", "÷", "glyph-elementwise"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:elementwise_division_requires_glyph"
+diagnostic = "E1128"
 
 [case.expect]
 check_only = true

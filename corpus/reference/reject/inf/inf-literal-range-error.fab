@@ -8,7 +8,7 @@ summary = "A literal too big for its slot is a compile error, however long it is
 syntax = "let numerus x ← 18446744073709551616 — rejected; declare the slot `inf`"
 related = ["inf", "numerus", "u64"]
 locale = "en"
-diagnostics = ["SEM010:numerus_literal_out_of_range"]
+diagnostics = ["E0972"]
 
 [case.expect]
 check_only = true

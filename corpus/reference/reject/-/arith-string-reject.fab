@@ -9,7 +9,7 @@ syntax = "textus - numerus — rejected"
 related = ["numerus", "textus"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM011:numeric_operands_required"
+diagnostic = "E1208"
 
 [case.expect]
 check_only = true

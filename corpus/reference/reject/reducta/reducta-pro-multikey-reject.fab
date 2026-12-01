@@ -7,7 +7,7 @@ summary = "A grouped reduction's key list must have one key per axis of the expe
 syntax = "reducta via <op> ex <tensor> apud [i] pro [key, key] sit x { redde term }"
 related = ["reducta", "pro", "summa", "tensor"]
 locale = "la"
-diagnostics = ["SEM010:reducta_group_rank_mismatch"]
+diagnostics = ["E1011"]
 
 [case.expect]
 check_only = true

@@ -7,7 +7,7 @@ canonical = false
 summary = "Corpus reductionis translatae scriptionem in ligamina exteriora vetat."
 syntax = "reducta ex xs fer 0 ut acc sit x { exterior ← x; redde acc + x }"
 no_expected = "rejects"
-diagnostics = ["SEM010:reducta_body_effect"]
+diagnostics = ["E0992"]
 locale = "la"
 
 [case.expect]
