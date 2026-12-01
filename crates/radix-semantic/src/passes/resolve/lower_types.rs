@@ -492,10 +492,9 @@ fn lower_type_expr_with_context(
         TypeExprKind::Sparse(elem, figura) => {
             lower_sparsa_type_expr(elem, figura, resolver, interner, types)?
         }
-        // Name resolution still refuses this syntax until HIR and symbolic lowering exist.
+        // Name resolution still refuses this syntax until downstream consumers are ready.
         TypeExprKind::ParamInt { signed, width } => {
             lower_param_int_type_expr(width, *signed, resolver, types)?
-                .unwrap_or_else(|| types.intern(Type::Error))
         }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
@@ -866,16 +865,19 @@ pub(crate) fn validate_param_float_indices(
 }
 
 /// Lower and validate an integer extent without admitting the type expression yet.
-/// Symbolic extents remain unresolved until symbolic integer types are available.
 fn lower_param_int_type_expr(
     width: &ShapeExpr,
     signed: bool,
     resolver: &Resolver,
     types: &mut TypeTable,
-) -> Result<Option<TypeId>, TypeLowerError> {
+) -> Result<TypeId, TypeLowerError> {
     let width =
         crate::lower_figura_expr(width, resolver, types).map_err(type_lower_error_from_message)?;
-    validate_param_int_indices(width, signed, types).map_err(TypeLowerError::Issue)
+    match validate_param_int_indices(width, signed, types).map_err(TypeLowerError::Issue)? {
+        Some(ty) => Ok(ty),
+        None if signed => Ok(types.symbolic_signed(width)),
+        None => Ok(types.symbolic_unsigned(width)),
+    }
 }
 
 fn lower_param_float_type_expr(

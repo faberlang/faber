@@ -76,7 +76,6 @@ fn lower_param_int_extent_building_block() {
         let ty =
             lower_param_int_type_expr(&ShapeExpr::Literal(bits), signed, &resolver, &mut types)
                 .ok()
-                .flatten()
                 .expect("concrete integer type");
         assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
     }
@@ -93,7 +92,6 @@ fn lower_param_int_extent_building_block() {
     let arithmetic = ShapeExpr::Add(Box::new(ShapeExpr::Literal(32)), 32);
     let ty = lower_param_int_type_expr(&arithmetic, false, &resolver, &mut types)
         .ok()
-        .flatten()
         .expect("folded integer type");
     assert_eq!(
         types.get(ty),
@@ -136,12 +134,133 @@ fn lower_param_int_declaration_types() {
 }
 
 #[test]
+fn lower_symbolic_param_int_declaration_types() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let name = interner.intern("W");
+    let def_id = resolver.fresh_def_id();
+    resolver
+        .define(crate::Symbol {
+            def_id,
+            name,
+            kind: SymbolKind::IndexParam,
+            ty: None,
+            mutable: false,
+            span: radix_lexer::Span::default(),
+        })
+        .unwrap();
+    let mut types = TypeTable::new();
+    for signed in [true, false] {
+        let expr = TypeExpr {
+            nullable: false,
+            mode: None,
+            kind: TypeExprKind::ParamInt {
+                signed,
+                width: Box::new(ShapeExpr::Add(
+                    Box::new(ShapeExpr::Var(radix_syntax::Ident {
+                        name,
+                        span: radix_lexer::Span::default(),
+                    })),
+                    1,
+                )),
+            },
+            builtin_head: None,
+            span: radix_lexer::Span::default(),
+            form: radix_syntax::TypeFormLevel::LONG,
+            iuncta_label: None,
+        };
+        let ty = lower_type_expr(&expr, &resolver, &interner, &mut types)
+            .ok()
+            .expect("symbolic declaration type");
+        let width = match types.get(ty) {
+            Type::SymbolicSigned { width } if signed => *width,
+            Type::SymbolicUnsigned { width } if !signed => *width,
+            other => panic!("unexpected type: {other:?}"),
+        };
+        let IndexExpr::Affine { base, offset: 1 } = types.get_index(width) else {
+            panic!("expected affine width");
+        };
+        assert_eq!(types.get_index(*base), &IndexExpr::Param(name));
+    }
+}
+
+#[test]
+fn lower_bare_param_int_heads_and_refuse_arguments() {
+    let resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    for (name, head, primitive) in [
+        (
+            "signatus",
+            radix_syntax::SyntaxBuiltinTypeHead::Signed,
+            Primitive::Signed,
+        ),
+        (
+            "insignatus",
+            radix_syntax::SyntaxBuiltinTypeHead::Unsigned,
+            Primitive::Unsigned,
+        ),
+    ] {
+        let name = radix_syntax::Ident {
+            name: interner.intern(name),
+            span: radix_lexer::Span::default(),
+        };
+        let expr = |args| TypeExpr {
+            nullable: false,
+            mode: None,
+            kind: TypeExprKind::Named(name.clone(), args),
+            builtin_head: Some(head),
+            span: radix_lexer::Span::default(),
+            form: radix_syntax::TypeFormLevel::LONG,
+            iuncta_label: None,
+        };
+        let ty = lower_type_expr(&expr(vec![]), &resolver, &interner, &mut types)
+            .ok()
+            .expect("primitive");
+        assert_eq!(types.get(ty), &Type::Primitive(primitive));
+        assert!(matches!(
+            lower_type_expr(
+                &expr(vec![radix_syntax::GenericArgExpr::Size(
+                    ShapeExpr::Literal(4)
+                )]),
+                &resolver,
+                &interner,
+                &mut types
+            ),
+            Err(TypeLowerError::Issue(
+                "generic_size_argument_in_type_position"
+            ))
+        ));
+        let arg = TypeExpr {
+            nullable: false,
+            mode: None,
+            kind: TypeExprKind::Infer,
+            builtin_head: None,
+            span: radix_lexer::Span::default(),
+            form: radix_syntax::TypeFormLevel::LONG,
+            iuncta_label: None,
+        };
+        assert!(matches!(
+            lower_type_expr(
+                &expr(vec![radix_syntax::GenericArgExpr::Type(arg)]),
+                &resolver,
+                &interner,
+                &mut types
+            ),
+            Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS))
+        ));
+    }
+}
+
+#[test]
 fn param_int_declarations_remain_refused_by_pipeline() {
     for source in [
         "type Small = signed[8]",
         "type Small = unsigned[4]",
         "fn use_width(signed[8] value) {}",
         "fn use_width(unsigned[4] value) {}",
+        "fn use_width(signed value) {}",
+        "fn use_width(unsigned value) {}",
         "class Box<T = signed[8]> { mut T value }",
         "class Box<T = unsigned[4]> { mut T value }",
         "type Box<T = signed[8]> = T",

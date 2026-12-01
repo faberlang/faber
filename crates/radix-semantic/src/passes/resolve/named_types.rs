@@ -458,7 +458,14 @@ fn lower_primitive_named_type(
         return lower_bounded_primitive(prim, params, resolver, interner, types);
     }
     let Some(type_params) = generic_type_exprs(params) else {
-        if matches!(prim, Primitive::Int | Primitive::Float | Primitive::Instant) {
+        if matches!(
+            prim,
+            Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Instant
+        ) {
             return Err(TypeLowerError::Issue(
                 "generic_size_argument_in_type_position",
             ));
@@ -929,6 +936,14 @@ pub(super) fn lower_named_type(
             return lower_policy_int_type(policy, params, resolver, interner, types);
         }
         Some(BuiltinTypeHead::Primitive(prim)) => {
+            return lower_primitive_named_type(prim, params, resolver, interner, types);
+        }
+        Some(head @ (BuiltinTypeHead::Signed | BuiltinTypeHead::Unsigned)) => {
+            let prim = if matches!(head, BuiltinTypeHead::Signed) {
+                Primitive::Signed
+            } else {
+                Primitive::Unsigned
+            };
             return lower_primitive_named_type(prim, params, resolver, interner, types);
         }
         Some(BuiltinTypeHead::Collection(collection)) => {
