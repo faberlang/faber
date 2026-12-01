@@ -1,0 +1,9 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+# Fault: text literal bound to a number-typed binding (SEM010).
+principal {
+  seja inteiro tipo_errado ← "olá"
+  imprima tipo_errado
+}

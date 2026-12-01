@@ -1,0 +1,19 @@
++++ toml
+locale = "pt-BR"
+
+[case]
+category = "locale"
+
++++ faber
+função saudar(texto visitante) → texto {
+    seja texto mensagem ← "Olá, §!"(visitante)
+    retorne mensagem
+}
+
+principal {
+    seja texto saudação ← saudar("amigo")
+    imprima saudação
+}
+
++++ text stdout
+Olá, amigo!

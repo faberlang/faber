@@ -41,6 +41,12 @@ detectable = true
 render_ebnf = false
 
 [[locales]]
+id = "pt-BR"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
 id = "th-TH"
 role = "translated"
 detectable = true

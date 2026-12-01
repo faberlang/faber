@@ -1,0 +1,9 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+# Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
+principal {
+  seja texto número ← "Tchau!"
+  imprima numero
+}

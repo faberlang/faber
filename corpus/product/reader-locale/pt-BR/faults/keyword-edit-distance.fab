@@ -1,0 +1,6 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+# Fault: keyword with a doubled letter (LOCALE002 suggestion).
+funçãoo saudar() { }

@@ -1181,6 +1181,40 @@ fn answer_pattern_route_template_names_the_annotation_spelling_each_pack_dispatc
     }
 }
 
+fn expected_gpu_builtin_markers(pack: &LocalePack, locale: &str) -> (String, String) {
+    let raw_help = pack
+        .diagnostics
+        .get("SEM011")
+        .and_then(|d| d.issues.get("gpu_builtin_device_function_required"))
+        .and_then(|i| i.help.as_deref())
+        .unwrap_or_default();
+    let kernel = if raw_help.contains("{nucleum}") {
+        format!(
+            "@ {}",
+            pack.keywords
+                .get("nucleum")
+                .map(|binding| binding.canonical.as_str())
+                .unwrap_or("nucleum")
+        )
+    } else if locale == "en" {
+        "@ kernel".to_owned()
+    } else {
+        "@ nucleum".to_owned()
+    };
+    let fragment = if raw_help.contains("{fragment}") {
+        format!(
+            "@ {}",
+            pack.keywords
+                .get("fragment")
+                .map(|binding| binding.canonical.as_str())
+                .unwrap_or("fragment")
+        )
+    } else {
+        "@ fragment".to_owned()
+    };
+    (kernel, fragment)
+}
+
 #[test]
 fn installed_packs_render_gpu_builtin_device_function_help() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
@@ -1192,9 +1226,9 @@ fn installed_packs_render_gpu_builtin_device_function_help() {
             .unwrap_or_else(|err| panic!("{locale} should render: {err:?}"))
             .unwrap_or_else(|| panic!("{locale} SEM011 row should exist"));
         let help = rendered.help.expect("GPU builtin help should exist");
-        let kernel = if locale == "en" { "@ kernel" } else { "@ nucleum" };
-        assert!(help.contains(kernel), "{locale} missing {kernel}: {help}");
-        assert!(help.contains("@ fragment"), "{locale} missing graphics stage: {help}");
+        let (kernel, fragment) = expected_gpu_builtin_markers(&pack, locale);
+        assert!(help.contains(&kernel), "{locale} missing {kernel}: {help}");
+        assert!(help.contains(&fragment), "{locale} missing graphics stage {fragment}: {help}");
         assert!(!help.contains("nucleum fragment"), "{locale} teaches retired syntax: {help}");
         assert!(!help.contains("kernel fragment"), "{locale} teaches retired syntax: {help}");
     }
@@ -1217,15 +1251,16 @@ fn host_gpu_builtin_rejection_renders_surviving_help() {
             .find(|d| d.code == Some("SEM011") && d.issue() == Some("gpu_builtin_device_function_required"))
             .expect("host GPU builtin must be rejected");
         for locale in crate::locale::installed_locale_registry().all_ids() {
-            let help = installed_pack(locale)
+            let pack = installed_pack(locale);
+            let help = pack
                 .render_diagnostic_text(diagnostic)
                 .expect("help renders")
                 .expect("SEM011 row exists")
                 .help
                 .expect("help exists");
-            let kernel = if locale == "en" { "@ kernel" } else { "@ nucleum" };
-            assert!(help.contains(kernel), "{locale}: {help}");
-            assert!(help.contains("@ fragment"), "{locale}: {help}");
+            let (kernel, fragment) = expected_gpu_builtin_markers(&pack, locale);
+            assert!(help.contains(&kernel), "{locale}: {help}");
+            assert!(help.contains(&fragment), "{locale}: {help}");
             assert!(
                 !help.contains("nucleum fragment") && !help.contains("kernel fragment"),
                 "{locale}: {help}"
@@ -3777,6 +3812,7 @@ const IDENTICAL_TO_EN_PACK_BUDGETS: &[(&str, usize)] = &[
     ("ar", 1),
     ("es", 1),
     ("hi", 1),
+    ("pt-BR", 1),
     ("th-TH", 1),
     ("vi", 1),
     ("zh-Hans", 1),

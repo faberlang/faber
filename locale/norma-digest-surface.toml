@@ -15,6 +15,7 @@ surface = [
     { locale = "es", surface = "resumir_archivo" },
     { locale = "hi", surface = "फ़ाइल_हैश" },
     { locale = "la", surface = "digerere_archivum" },
+    { locale = "pt-BR", surface = "resumo_arquivo" },
     { locale = "th-TH", surface = "แฮชไฟล์" },
     { locale = "vi", surface = "bam_tap_tin" },
     { locale = "zh-Hans", surface = "文件摘要" },

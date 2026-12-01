@@ -607,3 +607,117 @@ fn es_reader_locale_sample_exemplar_and_faults_check_and_render() {
         .expect("expected SEM010 on es type-mismatch fault");
     assert_plain_render_contract(&render_plain(sem010, &pack), "error[SEM010");
 }
+
+#[test]
+fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
+    let sample_dir = locale_examples_root().join("pt-BR");
+    let (config, pack) = config_with_locale(Target::HirRust, &sample_dir, Some("pt-BR"), None)
+        .expect("pt-BR config");
+    let pack = pack.expect("pt-BR reader pack");
+    let sample_diags = check_with_faber_seams(&config, &sample_dir);
+    assert!(
+        !sample_diags.iter().any(radix::module::Diagnostic::is_error),
+        "expected pt-BR sample package to check without errors, got: {sample_diags:?}"
+    );
+
+    // Execute the pt-BR sample package via Cranelift JIT in a child process and verify stdout.
+    #[cfg(feature = "run")]
+    {
+        const CHILD: &str = "FABER_LOCALE_SAMPLE_CHILD_PT_BR";
+        if std::env::var_os(CHILD).is_some() {
+            let analysis = config_with_locale(Target::HirRust, &sample_dir, Some("pt-BR"), None)
+                .expect("pt-BR jit config");
+            super::cmd_run_clif_jit(
+                &sample_dir,
+                None,
+                None,
+                super::KernelPolicy::default(),
+                Some(analysis),
+                radix::program::mir::DeviceSelection::Cpu,
+                super::mir::CpuDeviceShape::default(),
+                false,
+                super::HostRunRouting {
+                    package: true,
+                    no_package: false,
+                },
+                &[],
+                None,
+                radix::services::DiagnosticMode::Normal,
+            );
+            panic!("JIT command returned without exiting");
+        }
+        let output = std::process::Command::new(
+            std::env::current_exe().expect("current test executable"),
+        )
+        .args([
+            "--exact",
+            "package::text_contract_tests::pt_br_reader_locale_sample_exemplar_and_faults_check_and_render",
+            "--nocapture",
+            "--quiet",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("run pt-BR sample child test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "pt-BR sample JIT execution failed: {stdout}\n{stderr}"
+        );
+        let expected_lines =
+            super::test_support::stdout_section_lines(&sample_dir.join("src/main.fab"));
+        for expected in &expected_lines {
+            assert!(
+                stdout.lines().any(|line| line == expected),
+                "expected pt-BR sample stdout to contain `{expected}`, got:\n{stdout}\nstderr:\n{stderr}"
+            );
+        }
+    }
+
+    let exemplar = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../locale/pt-BR/exemplars/salve-munde.pt-BR.fab");
+    let (ex_config, _) = config_with_locale(Target::HirRust, &exemplar, Some("pt-BR"), None)
+        .expect("pt-BR exemplar config");
+    let ex_diags = check_with_faber_seams(&ex_config, &exemplar);
+    assert!(
+        !ex_diags.iter().any(radix::module::Diagnostic::is_error),
+        "expected pt-BR exemplar to check without errors, got: {ex_diags:?}"
+    );
+
+    // Verify all 6 fault fixtures emit their expected diagnostics and render through the pt-BR pack.
+    let fault_expectations: &[(&str, &str, &str)] = &[
+        ("faults/undefined-variable.fab", "SEM008", "error[SEM008"),
+        ("faults/type-mismatch.fab", "SEM010", "error[SEM010"),
+        ("faults/non-ascii-number.fab", "LEX004", "error[LEX004"),
+        (
+            "faults/keyword-edit-distance.fab",
+            "LOCALE002",
+            "warning[LOCALE002",
+        ),
+        (
+            "faults/keyword-suggestion.fab",
+            "LOCALE002",
+            "warning[LOCALE002",
+        ),
+        (
+            "faults/semantic-name-suggestion.fab",
+            "SEM008",
+            "error[SEM008",
+        ),
+    ];
+    for (rel, expected_code, expected_header) in fault_expectations {
+        let fault = locale_fault_path("pt-BR", rel);
+        let (fault_config, _) =
+            config_with_locale(Target::HirRust, &fault, Some("pt-BR"), None).expect("fault config");
+        let diags = check_with_faber_seams(&fault_config, &fault);
+        assert!(
+            diags.iter().any(radix::module::Diagnostic::is_error),
+            "expected fault fixture {rel} to produce at least one error: {diags:?}"
+        );
+        let matched = diags
+            .iter()
+            .find(|d| d.code == Some(*expected_code))
+            .unwrap_or_else(|| panic!("expected {expected_code} on pt-BR {rel}, got: {diags:?}"));
+        assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
+    }
+}

@@ -1,0 +1,8 @@
++++ toml
+locale = "pt-BR"
+
++++ faber
+# Fault: use of an undeclared name (SEM008 undefined_name).
+principal {
+  imprima ausente
+}

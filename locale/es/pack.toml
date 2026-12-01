@@ -1481,8 +1481,8 @@ message = "`↤` aún no convierte a través de una fila de {ordo}"
 help = "escribe `destino ← origen ↦ T` en lugar de `↤` para esta conversión"
 
 [diagnostics.SEM016.issues.inferred_constructor_no_expected_type]
-message = "`_ {{ ... }` construye el tipo esperado, pero aquí no existe ninguno"
-help = "nombra el tipo: escribe `Tipo {{ ... }`, o asigna un tipo explícito al enlace, parámetro o retorno"
+message = "`_ {{ … }` construye el tipo esperado, pero aquí no existe ninguno"
+help = "nombra el tipo: escribe `Tipo {{ … }`, o asigna un tipo explícito al enlace, parámetro o retorno"
 
 [diagnostics.SEM016.issues.inferred_constructor_ambiguous_union]
 message = "`_ {{ ... }` construye el tipo esperado, pero este es una unión de varios tipos"
