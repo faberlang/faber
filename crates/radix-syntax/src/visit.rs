@@ -211,9 +211,8 @@ pub fn walk_program<V: Visitor>(visitor: &mut V, program: &Program) {
 /// type precedes its binding and initializer, and an entry body precedes its
 /// argument binding. This is not an evaluation or lexical-scope traversal.
 ///
-/// Annotations, trivia, and declaration modifiers are omitted. Enum and union
-/// declarations expose only their names. Class, interface, and type-alias generic
-/// parameters and class implemented contracts are skipped. Interface parameters
+/// Annotations, trivia, and declaration modifiers are omitted. Enum declarations
+/// expose only their names. Interface parameters
 /// expose types and names, not aliases or defaults. Test suites include nested
 /// setup and test bodies subject to the depth limit. Consumers needing omitted
 /// fields must inspect them directly rather than infer their absence.
@@ -243,6 +242,15 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         StmtKind::Func(decl) => walk_func_decl(visitor, decl),
         StmtKind::Class(decl) => {
             visitor.visit_ident(&decl.name);
+            for param in &decl.type_params {
+                walk_type_param(visitor, param);
+            }
+            for bound in &decl.implements {
+                visitor.visit_ident(&bound.name);
+                for arg in &bound.args {
+                    visitor.visit_type_expr(arg);
+                }
+            }
             for member in &decl.members {
                 match &member.kind {
                     ClassMemberKind::Field(field) => {
@@ -336,6 +344,9 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         StmtKind::Panic(panic) => visitor.visit_expr(&panic.value),
         StmtKind::Interface(decl) => {
             visitor.visit_ident(&decl.name);
+            for param in &decl.type_params {
+                walk_type_param(visitor, param);
+            }
             for method in &decl.methods {
                 visitor.visit_ident(&method.name);
                 for param in &method.params {
@@ -352,6 +363,9 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         }
         StmtKind::TypeAlias(decl) => {
             visitor.visit_ident(&decl.name);
+            for param in &decl.type_params {
+                walk_type_param(visitor, param);
+            }
             visitor.visit_type_expr(&decl.ty);
         }
         StmtKind::Schema(decl) => {

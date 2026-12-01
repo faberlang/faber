@@ -948,3 +948,62 @@ fn syntax_visitor_visits_union_field_initializers() {
     assert_eq!(probe.type_visits, 2);
     assert!(probe.exceeded_at.is_none());
 }
+
+#[test]
+fn syntax_visitor_visits_generic_declaration_types() {
+    let param = || TypeParam {
+        kind: GenericParamKind::Type,
+        name: test_ident(2),
+        numeric_marker: None,
+        default: Some(GenericParamDefault::Type(Box::new(named_type(3)))),
+        domain: None,
+        bounds: vec![ContractRefExpr {
+            name: test_ident(4),
+            args: vec![named_type(5)],
+            span: Span::new(0, 1),
+        }],
+        span: Span::new(0, 1),
+    };
+    let kinds = [
+        StmtKind::Class(crate::ClassDecl {
+            name: test_ident(1),
+            type_params: vec![param()],
+            implements: vec![ContractRefExpr {
+                name: test_ident(6),
+                args: vec![named_type(7)],
+                span: Span::new(0, 1),
+            }],
+            members: vec![],
+            end_trivia: vec![],
+            opener_comment: None,
+        }),
+        StmtKind::Interface(crate::InterfaceDecl {
+            name: test_ident(1),
+            type_params: vec![param()],
+            methods: vec![],
+        }),
+        StmtKind::TypeAlias(crate::TypeAliasDecl {
+            name: test_ident(1),
+            type_params: vec![param()],
+            ty: named_type(8),
+            annotations: vec![],
+        }),
+    ];
+    for (kind, expected) in kinds.into_iter().zip([
+        vec![1, 2, 3, 4, 5, 6, 7],
+        vec![1, 2, 3, 4, 5],
+        vec![1, 2, 3, 4, 5, 8],
+    ]) {
+        let stmt = Stmt {
+            id: 0,
+            kind,
+            span: Span::new(0, 1),
+            leading_trivia: vec![],
+            annotations: vec![],
+            trailing_comment: None,
+        };
+        let mut visitor = IdentLog::new();
+        walk_stmt(&mut visitor, &stmt);
+        assert_eq!(visitor.idents, expected);
+    }
+}
