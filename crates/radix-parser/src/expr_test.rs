@@ -2416,3 +2416,72 @@ fn extrema_glyph_retired_recovers_nested_expression_and_next_statement() {
     };
     assert_eq!(next_expr.op, BinOp::Minimum);
 }
+
+#[test]
+fn list_type_receiver_claim_is_limited_to_member_calls() {
+    for (source, expected) in [
+        ("sit _ x ← lista.praeimple(3, 7)", true),
+        ("sit _ x ← lista.praeimple<numerus>(3, 7)", true),
+        ("sit _ x ← numerus.praeimple(3, 7)", false),
+        ("sit _ x ← (lista).praeimple(3, 7)", false),
+        ("sit _ x ← lista.praeimple", false),
+        ("sit _ x ← lista.praeimple < 3", false),
+        ("sit _ x ← lista.praeimple < numerus", false),
+    ] {
+        let result = if source.contains(" < ") {
+            parse_recovering_ascii_comparison_la(source)
+        } else {
+            parse_ok_la(source)
+        };
+        let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected binding");
+        };
+        let init = var.init.as_deref().unwrap();
+        let member = match &init.kind {
+            ExprKind::Call(call) => &call.callee,
+            ExprKind::Binary(binary) => &binary.lhs,
+            _ => init,
+        };
+        let ExprKind::Member(member) = &member.kind else {
+            panic!("expected member: {source}");
+        };
+        assert_eq!(member.type_receiver, expected, "{source}");
+    }
+}
+
+#[test]
+fn list_type_receiver_uses_localized_type_identity() {
+    struct EnglishPack;
+    impl radix_lexer::KeywordPack for EnglishPack {
+        fn pack_id(&self) -> &str {
+            "en"
+        }
+        fn keyword_suggestion(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn keyword_token_kind(&self, _: &str) -> Option<radix_lexer::TokenKind> {
+            None
+        }
+        fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+            (text == "let").then_some("sit")
+        }
+        fn type_latin_key(&self, text: &str) -> Option<&str> {
+            (text == "list").then_some("lista")
+        }
+    }
+    let result = crate::parse(radix_lexer::lex_with_locale_pack(
+        "let _ x ← list.prefill(3, 7)",
+        &EnglishPack,
+    ));
+    assert!(result.success(), "{:?}", result.errors);
+    let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected binding")
+    };
+    let ExprKind::Call(call) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected call")
+    };
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected member")
+    };
+    assert!(member.type_receiver);
+}

@@ -1776,7 +1776,7 @@ impl Parser {
     fn parse_call_postfix(
         &mut self,
         start: Span,
-        callee: Expr,
+        mut callee: Expr,
         type_args: Vec<GenericArgExpr>,
     ) -> Result<Expr, ParseError> {
         self.advance();
@@ -1806,6 +1806,21 @@ impl Parser {
             }
             self.restore(checkpoint);
         }
+        if let ExprKind::Member(member) = &mut callee.kind
+            && let ExprKind::Ident(ident) = &member.object.kind
+        {
+            let name = self.interner.resolve(ident.name);
+            let canonical = self
+                .reader_type_latin_keys
+                .get(name)
+                .map_or(name, String::as_str);
+            member.type_receiver = matches!(
+                radix_types::BuiltinTypeHead::from_canonical_name(canonical),
+                Some(radix_types::BuiltinTypeHead::Collection(
+                    radix_types::CollectionKind::List
+                ))
+            );
+        }
         Ok(self.postfix_expr(
             start,
             ExprKind::Call(CallExpr {
@@ -1823,6 +1838,7 @@ impl Parser {
         Ok(self.postfix_expr(
             start,
             ExprKind::Member(MemberExpr {
+                type_receiver: false,
                 object: Box::new(object),
                 member,
             }),
@@ -1895,6 +1911,7 @@ impl Parser {
         let callee = Expr {
             id: self.next_id(),
             kind: ExprKind::Member(MemberExpr {
+                type_receiver: false,
                 object: Box::new(object),
                 member: method,
             }),

@@ -2251,6 +2251,8 @@ pub struct Argument {
 /// A named member access before member lookup.
 #[derive(Debug)]
 pub struct MemberExpr {
+    /// A localized list type head in a potential constructor call.
+    pub type_receiver: bool,
     /// Receiver expression to which this postfix operation applies.
     pub object: Box<Expr>,
     /// Unresolved member name, not a definition ID.
