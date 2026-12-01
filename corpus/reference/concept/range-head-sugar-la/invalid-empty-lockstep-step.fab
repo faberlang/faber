@@ -1,0 +1,28 @@
++++ toml
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A later invalid step traps even when both aligned implied walks are empty."
+syntax = "itera ante <finis> cum usque <finis> per <gradus> sit <i> cum <j> { ... }"
+related = ["itera", "ante", "usque"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+incipit {
+    nota "ante"
+
+    itera ante -1 per 2 cum usque -1 per -3 sit i cum j {
+        nota i, j
+    }
+
+    nota "non"
+}
+
++++ text stdout
+ante

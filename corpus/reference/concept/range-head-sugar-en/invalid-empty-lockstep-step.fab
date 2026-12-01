@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "A written invalid step traps even when both lockstep ranges are empty."
+syntax = "for exclusive <end> step <step> with exclusive <end> let <i> with <j> { ... }"
+related = ["for", "exclusive"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+fn later() → int {
+    print "unreached later step"
+    return 1
+}
+
+main {
+    print "before"
+
+    for exclusive -1 step -2 with exclusive -1 step later() let i with j {
+        print i, j
+    }
+
+    print "unreached"
+}
+
++++ text stdout
+before
