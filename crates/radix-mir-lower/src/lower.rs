@@ -3792,6 +3792,10 @@ mod range_lockstep_pipeline_test;
 mod failable_copy_test;
 
 #[cfg(test)]
+#[path = "lower/list_tensor_distinct_shapes_test.rs"]
+mod list_tensor_distinct_shapes_test;
+
+#[cfg(test)]
 #[path = "lower/optional_test.rs"]
 mod optional_tests;
 
