@@ -71,6 +71,7 @@ pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
 pub mod resident_transpose;
+pub mod resident_view;
 pub mod result_use;
 pub mod shader_contract;
 /// Static-shape rewrite refusal vocabulary; owned by `shape_fold_error.rs`.
@@ -313,3 +314,6 @@ pub const HANDLER_MESSAGE_FIELD: &str = "nuntius";
 
 #[cfg(test)]
 mod shared_gemv_test;
+
+#[cfg(test)]
+mod resident_view_test;
