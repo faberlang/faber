@@ -4581,7 +4581,7 @@ impl Parser {
     /// Parse an optional contextual call-site access request into a `TypeMode`.
     ///
     /// Claims `De`, `Varia`, `Own`, or `Copy` keyword identities; `Varia` maps to
-    /// `TypeMode::In`. The operand lookahead must succeed and must not see a
+    /// `TypeMode::Mut`. The operand lookahead must succeed and must not see a
     /// compact-closure signature/body marker after the candidate parameter name.
     /// `None` consumes nothing; `Some(mode)` consumes only the marker word.
     fn parse_argument_marker(&mut self) -> Option<TypeMode> {
@@ -4917,7 +4917,7 @@ impl Parser {
         match &self.peek().kind {
             TokenKind::LBrace => {
                 self.advance();
-                self.parse_json_object_value()
+                Ok(JsonValue::Object(self.parse_json_object_members()?))
             }
             TokenKind::LBracket => self.parse_json_array_value(),
             TokenKind::String(sym) => {
@@ -4960,13 +4960,6 @@ impl Parser {
             }
             _ => Err(self.json_unexpected_error("expected_json_value")),
         }
-    }
-
-    /// Parse a nested JSON object value `{ ... }` inside an array or another
-    /// object. The opening `{` has already been consumed by `parse_json_value`.
-    fn parse_json_object_value(&mut self) -> Result<JsonValue, ParseError> {
-        let members = self.parse_json_object_members()?;
-        Ok(JsonValue::Object(members))
     }
 
     /// Consume a nested JSON array starting on `[`, including its closing `]`.
