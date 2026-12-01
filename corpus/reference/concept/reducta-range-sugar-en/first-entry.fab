@@ -20,9 +20,22 @@ fn stride() → int {
     return 2
 }
 
+fn start_bound() → int {
+    print "start"
+    return 5
+}
+
+fn end_bound() → int {
+    print "end"
+    return 0
+}
+
 main {
+    print reduce via first exclusive empty_bound() step stride()
+    print reduce via first inclusive 4 step stride()
     print reduce via first exclusive empty_bound() step stride() let k { return true }
     print reduce via first inclusive empty_bound() step stride() let k { return k ≻ 0 }
+    print reduce via first from start_bound() … end_bound() step stride()
     print reduce via first from 5 … 0 step stride() let k { return true }
     print reduce via first from 5 … 0 step stride() let k { return k ≺ 4 }
     print reduce via first from 5 … 0 step stride() let k { return k ≺ 0 }
@@ -32,9 +45,18 @@ main {
 bound
 step
 none
+step
+0
 bound
 step
 none
+bound
+step
+none
+start
+end
+step
+5
 step
 5
 step
