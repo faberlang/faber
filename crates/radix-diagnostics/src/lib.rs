@@ -22,6 +22,7 @@
 
 mod diagnostic;
 mod fix;
+mod registry;
 mod span;
 mod spec;
 
@@ -34,6 +35,11 @@ pub use diagnostic::{
 /// Structured source edits, applicability tiers, and pure edit validation/splicing helpers.
 pub use fix::{
     DiagnosticFix, FixApplicability, FixValidationError, TextEdit, apply_edits, validate_edits,
+};
+/// Central flat `[EWI]nnnn` compiler diagnostic code registry and lookup helpers.
+pub use registry::{
+    DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES, is_retired_code,
+    lookup_by_code,
 };
 /// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;
@@ -51,6 +57,10 @@ mod diagnostic_tests;
 #[cfg(test)]
 #[path = "fix_test.rs"]
 mod fix_tests;
+
+#[cfg(test)]
+#[path = "registry_test.rs"]
+mod registry_tests;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]

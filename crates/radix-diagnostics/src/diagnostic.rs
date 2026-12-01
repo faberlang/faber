@@ -22,7 +22,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DiagnosticFix, Span};
+use super::{DiagnosticFix, DiagnosticId, Span};
 
 /// Named, owned fact for catalog templates and machine-readable diagnostic matching.
 ///
@@ -578,6 +578,13 @@ pub struct Diagnostic {
     /// empty strings, are accepted without catalog validation.
     pub code: Option<&'static str>,
 
+    /// Typed central-registry identity (`[EWI]nnnn`), when attached.
+    ///
+    /// Omitted from serialized JSON when `None` for backward compatibility
+    /// during migration from legacy prefix/issue codes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostic_id: Option<DiagnosticId>,
+
     /// Optional typed phase identity, independent of `code` and `phase`.
     ///
     /// `None` means no kind was attached, as for tooling messages or phases
@@ -646,6 +653,7 @@ impl Diagnostic {
             phase: DiagnosticPhase::Tool,
             message: message.into(),
             code: None,
+            diagnostic_id: None,
             error_kind: None,
             args: Vec::new(),
             file: String::new(),
@@ -655,6 +663,17 @@ impl Diagnostic {
             help: None,
             fixes: Vec::new(),
         }
+    }
+
+    /// Create a diagnostic initialized from a central-registry [`DiagnosticId`].
+    ///
+    /// Sets `severity` to `id.severity()`, `code` to `Some(id.code())`, and
+    /// `diagnostic_id` to `Some(id)`. Phase defaults to `DiagnosticPhase::Tool`.
+    #[must_use]
+    pub fn from_id(id: DiagnosticId, message: impl Into<String>) -> Self {
+        Self::new(id.severity(), message)
+            .with_code(id.code())
+            .with_id(id)
     }
 
     /// Create an error-severity diagnostic with the other defaults of `Self::new`.
@@ -687,6 +706,23 @@ impl Diagnostic {
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
         self
+    }
+
+    /// Attach a typed central-registry identity without altering `severity` or `code`.
+    ///
+    /// Keeping `severity` and `code` intact allows callers to preserve explicit
+    /// severity promotions (such as `--deny-warnings`) and legacy bridge codes
+    /// during migration.
+    #[must_use]
+    pub fn with_id(mut self, id: DiagnosticId) -> Self {
+        self.diagnostic_id = Some(id);
+        self
+    }
+
+    /// Return the attached central-registry [`DiagnosticId`], if any.
+    #[must_use]
+    pub fn diagnostic_id(&self) -> Option<DiagnosticId> {
+        self.diagnostic_id
     }
 
     /// Replace the typed error identity without inferring phase, severity, or catalog code.
