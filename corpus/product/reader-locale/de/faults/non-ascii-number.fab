@@ -1,0 +1,9 @@
++++ toml
+locale = "de"
+
++++ faber
+# Fault: fullwidth digit in a numeric literal (LEX004 unexpected_character).
+start {
+  sei ganzzahl zähler ← ７
+  drucke zähler
+}

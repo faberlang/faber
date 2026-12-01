@@ -1,0 +1,6 @@
++++ toml
+locale = "de"
+
++++ faber
+# Fault: keyword with a doubled letter (LOCALE002 suggestion).
+funktionn grüßen() { }

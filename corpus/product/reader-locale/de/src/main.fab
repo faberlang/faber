@@ -1,0 +1,19 @@
++++ toml
+locale = "de"
+
+[case]
+category = "locale"
+
++++ faber
+funktion grüßen(text gast) → text {
+    sei text nachricht ← "Hallo, §!"(gast)
+    rückgabe nachricht
+}
+
+start {
+    sei text gruß ← grüßen("freund")
+    drucke gruß
+}
+
++++ text stdout
+Hallo, freund!

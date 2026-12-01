@@ -2221,3 +2221,122 @@ fn convert_pt_br_round_trips_between_en_pt_br_and_la() {
             .expect("converted output must reparse under target pack");
     }
 }
+
+#[test]
+fn convert_de_round_trips_between_en_de_and_la() {
+    use super::super::format::{converted_source_for_write, format_session};
+    use radix::module::driver::faber_format::test_gate::assert_canonical_reparses_with;
+    use radix::module::driver::{reemit_faber, split_frontmatter};
+
+    let path = Path::new("roundtrip_de.fab");
+    let source = concat!(
+        "+++\nlocale = \"en\"\n+++\n",
+        "fn classify(int value) → bool {\n",
+        "    if value ≻ 0 {\n",
+        "        return true\n",
+        "    } else {\n",
+        "        return false\n",
+        "    }\n",
+        "}\n\n",
+        "fn countdown(int start) → int {\n",
+        "    mut int current ← start\n",
+        "    while current ≻ 0 {\n",
+        "        current ← current - 1\n",
+        "    }\n",
+        "    return current\n",
+        "}\n\n",
+        "main {\n",
+        "    let bool ok ← classify(3)\n",
+        "    let int done ← countdown(2)\n",
+        "    assert ok\n",
+        "    assert done ≡ 0\n",
+        "}\n",
+    );
+
+    let mut current = source.to_owned();
+    let expected_tokens: &[(&str, &[&str], &[&str])] = &[
+        (
+            "de",
+            &[
+                "funktion classify(ganzzahl value) → boolesch",
+                "wenn value ≻ 0",
+                "rückgabe wahr",
+                "sonst",
+                "rückgabe falsch",
+                "änderbar ganzzahl current ← start",
+                "solange current ≻ 0",
+                "start {",
+                "sei boolesch ok ← classify(3)",
+                "prüfe ok",
+            ],
+            &["fn ", "return ", "main {", "while "],
+        ),
+        (
+            "la",
+            &[
+                "functio classify(numerus value) → bivalens",
+                "redde verum",
+                "secus",
+                "redde falsum",
+                "dum current ≻ 0",
+                "incipit {",
+                "adfirma ok",
+            ],
+            &["funktion ", "rückgabe ", "start {"],
+        ),
+        (
+            "de",
+            &[
+                "funktion classify(ganzzahl value) → boolesch",
+                "rückgabe wahr",
+                "solange current ≻ 0",
+                "start {",
+                "prüfe ok",
+            ],
+            &["functio ", "redde ", "incipit {"],
+        ),
+        (
+            "en",
+            &[
+                "fn classify(int value) → bool",
+                "return true",
+                "else",
+                "return false",
+                "while current ≻ 0",
+                "main {",
+                "assert ok",
+            ],
+            &["funktion ", "rückgabe ", "start {"],
+        ),
+    ];
+
+    for (target, must_contain, must_not_contain) in expected_tokens {
+        let session = format_session(path, None, &current).expect("source session");
+        let pack =
+            faber_cli::package::embedded_conversion_locale_pack(target).expect("target pack");
+        let result = reemit_faber(&session, &pack, "roundtrip_de.fab", &current);
+        assert!(
+            result.success(),
+            "conversion to {target} failed: {:?}",
+            result.diagnostics
+        );
+        let code = result.output.expect("converted output").code;
+        current =
+            converted_source_for_write(path, &current, &code, target).expect("write pipeline");
+        let body = split_frontmatter(&current).expect("split frontmatter").body;
+        for needle in *must_contain {
+            assert!(
+                body.contains(needle),
+                "expected {target} conversion to contain `{needle}`:\n{current}"
+            );
+        }
+        for forbidden in *must_not_contain {
+            assert!(
+                !body.contains(forbidden),
+                "expected {target} conversion not to leak `{forbidden}`:\n{current}"
+            );
+        }
+        assert_canonical_reparses_with(body, "de conversion roundtrip", Some(&pack))
+            .expect("converted output must reparse under target pack");
+    }
+}

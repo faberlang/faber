@@ -17,6 +17,12 @@ detectable = true
 render_ebnf = true
 
 [[locales]]
+id = "de"
+role = "translated"
+detectable = true
+render_ebnf = true
+
+[[locales]]
 id = "en"
 role = "core"
 detectable = true

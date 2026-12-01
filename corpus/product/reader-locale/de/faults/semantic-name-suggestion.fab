@@ -1,0 +1,9 @@
++++ toml
+locale = "de"
+
++++ faber
+# Fault: undeclared spelling of an accented/similar name (LOCALE002 suggestion).
+start {
+  sei text lösung ← "tschüss"
+  drucke losung
+}

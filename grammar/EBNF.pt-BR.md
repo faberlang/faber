@@ -3755,11 +3755,19 @@ surfaces are not Norma declarations.
 
 `primeiro` and `ultima` are ordinary method names, not transform keywords.
 
-`ordina(key)` sorts a `lista` in place by a key selector. The zero-argument
-forms `ordina()` / `ordene()` sort by the element's natural order; `ordene()`
-returns a new list and leaves the receiver untouched. These sorts are **stable**.
-The key selector's result must be a number or `textus`; other key types are
-rejected. `ordene(key)` is retired (`SEM011:sorted_key_retired`); use the
+`ordina[<via crescente | decrescente>](key)` (en `.sort[<via asc | desc>](key)`)
+sorts a `lista` in place by a key selector. The zero-argument forms
+`ordina[<via crescente | decrescente>]()` and `ordene[<via crescente | decrescente>]()`
+(en `.sort()` / `.sorted()`) sort by the element's natural order; `ordene`
+returns a new list and leaves the receiver untouched. The direction policy
+generic defaults to `crescente` (en `asc`), accepts only the active pack's
+direction words (no glyph sugar; invalid words report
+`SEM011:ordina_policy_invalid`), and forwards through an enclosing `<via Dir>`
+policy parameter whose domain is a subset of those direction words. These sorts
+are **stable** in both directions, and coexist with the allocating
+`ordene via crescente | decrescente de xs` expression. The key selector's
+result must be a number or `textus`; other key types are rejected.
+`ordene[<via ...>](key)` is retired (`SEM011:sorted_key_retired`); use the
 keyed `ordene via crescente de xs seja x { retorne key }` expression for a copy.
 
 `de` is used for iteration (`para de items seja x`) and imports (`importe de "path"`).

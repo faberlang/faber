@@ -3810,6 +3810,7 @@ fn translated_packs() -> Vec<&'static str> {
 /// duplicate route into the same budget.
 const IDENTICAL_TO_EN_PACK_BUDGETS: &[(&str, usize)] = &[
     ("ar", 1),
+    ("de", 1),
     ("es", 1),
     ("hi", 1),
     ("pt-BR", 1),
