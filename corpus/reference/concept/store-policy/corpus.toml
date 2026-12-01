@@ -1,0 +1,5 @@
+# The store-policy concept cluster as its own suite root, so
+# `faber corpus corpus/reference/concept/store-policy --target <t>` runs both
+# exempla instead of refusing the directory as one bare package.
+version = 1
+cases_dir = "."
