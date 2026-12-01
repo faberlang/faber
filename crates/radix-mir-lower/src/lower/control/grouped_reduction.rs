@@ -11,7 +11,7 @@ use super::{
     MirTerminatorKind, MirType, NumericWidth, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type,
     grouped_key_tensor_reads_are_proven, i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
 };
-use crate::lower::lane_form::grid_result_form;
+use crate::lower::lane_form::{grid_arg_coordinate_form, grid_result_form, tensor_rank};
 use radix_types::{IndexExpr, IndexId, evaluate_index_dimension};
 
 /// Return the output rank when `index_id` is a non-empty tuple of static or
@@ -77,12 +77,23 @@ pub(in crate::lower) fn finalize_filum_group_dimensions(
 /// Whether a `FilumReduce` result type has a result cell in its lowering form.
 ///
 /// A grid form takes exactly the result cell admitted for a launched whole-grid reduction, so an
-/// optional union, alias, or boolean payload reaches the node rather than being refused after
-/// selection already chose the grid form. Other forms keep their scalar rules, and a tensor result
-/// is admitted only for an explicitly grouped grid reduction.
-fn filum_reduce_result_form(types: &TypeTable, result_ty: TypeId, form: MirFilumForm, grouped_scalar_op: bool) -> bool {
+/// optional union, alias, boolean payload, or rank-matched arg coordinate tuple reaches the node
+/// rather than being refused after selection already chose the grid form. `arg_coordinates` is
+/// the source rank of an ungrouped grid arg extremum; only then may the coordinate-tuple form
+/// admit a result. Other forms keep their scalar rules, and a tensor result is admitted only for
+/// an explicitly grouped grid reduction.
+fn filum_reduce_result_form(
+    types: &TypeTable,
+    result_ty: TypeId,
+    form: MirFilumForm,
+    grouped_scalar_op: bool,
+    arg_coordinates: Option<usize>,
+) -> bool {
     let grid = form == MirFilumForm::Grid;
-    if grid && grid_result_form(types, result_ty) {
+    if grid
+        && (grid_result_form(types, result_ty)
+            || arg_coordinates.is_some_and(|rank| grid_arg_coordinate_form(types, result_ty, rank)))
+    {
         return true;
     }
     match types.get(result_ty) {
@@ -222,7 +233,16 @@ impl FunctionBuilder<'_> {
             None => (None, Vec::new()),
         };
         let grouped_scalar_op = group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
-        if !filum_reduce_result_form(self.types, result_ty, form, grouped_scalar_op) {
+        // The coordinate-tuple result form exists only for an ungrouped grid arg extremum; its
+        // rank comes from the reduction's own source. Any other op, a grouped reduction, or a
+        // non-grid form keeps the scalar/tensor rules, so a tuple result there is refused here
+        // rather than unnamed at the result-layout rules below the recipe.
+        let arg_coordinates = if grid && group.is_none() && matches!(op, Op::ArgMax | Op::ArgMin) {
+            source.ty.and_then(|ty| tensor_rank(self.types, ty))
+        } else {
+            None
+        };
+        if !filum_reduce_result_form(self.types, result_ty, form, grouped_scalar_op, arg_coordinates) {
             self.errors
                 .push(MirError::not_yet(expr.span, "filum reduce before numeric scalar MIR lowering"));
             return None;

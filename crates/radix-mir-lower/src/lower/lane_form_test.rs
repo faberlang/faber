@@ -767,3 +767,76 @@ fn grid_reduction_lockstep_is_not_dropped_by_conversion_routes() {
         );
     }
 }
+
+/// A typed reduction region of the requested operation, source rank, and result type.
+fn typed_reduction(op: HirReductionOp, result_ty: TypeId, tensor_ty: TypeId) -> HirExpression {
+    let span = Span::default();
+    let source = HirExpression { id: HirId(1), kind: HirExpressionKind::Path(DefId(90)), ty: Some(tensor_ty), span };
+    HirExpression {
+        id: HirId(2),
+        ty: Some(result_ty),
+        span,
+        kind: HirExpressionKind::Reduction {
+            op,
+            source: Box::new(source),
+            lockstep: vec![],
+            coordinates: vec![(DefId(91), Symbol(3))],
+            walk_coordinates: vec![],
+            group: None,
+            filum: true,
+            binding: None,
+            filter: None,
+            body: None,
+            identity: None,
+            mutable: false,
+            prelude: vec![],
+            raw_binding: None,
+        },
+    }
+}
+
+#[test]
+fn a_rank2_arg_extremum_takes_the_launch_grid_form_with_its_coordinate_tuple() {
+    let mut types = TypeTable::new();
+    crate::lower::lane_form::ensure_lane_word_type(&mut types);
+    let i32_ty = types.sized_numeric(TypesPrimitive::Int, NumericWidth::I32);
+    let f32_ty = types.sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
+    let none = types.primitive(TypesPrimitive::None);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let axis_pair = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
+    let axis_single = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor2 = types.intern(Type::Tensor(f32_ty, axis_pair));
+    let tensor1 = types.intern(Type::Tensor(f32_ty, axis_single));
+    let coordinates = types.intern(Type::Tuple(vec![i32_ty, i32_ty]));
+    let optional_coordinates = types.intern(Type::Union(vec![coordinates, none]));
+    let optional_index = types.intern(Type::Union(vec![i32_ty, none]));
+    let builder = FunctionBuilder::new(&types);
+
+    // The rank-2 arg extremum's coordinate tuple, optional or plain, is the launch grid's result.
+    for result in [optional_coordinates, coordinates] {
+        let argmax = typed_reduction(HirReductionOp::ArgMax, result, tensor2);
+        assert!(
+            !builder.returned_reduction_has_no_grid_form(&argmax, true, LaneFormRole::Launch),
+            "a rank-2 argmax with a matching coordinate tuple takes the grid form"
+        );
+        assert!(
+            builder.returned_reduction_has_no_grid_form(&argmax, true, LaneFormRole::Call),
+            "a caller's body keeps the sequential fold"
+        );
+    }
+    // The form is tied to the operation and the source rank: a sum with the same tuple result
+    // and a rank-1 argmax (whose flat winner is one cell) keep today's scalar-only admission.
+    let sum = typed_reduction(HirReductionOp::Sum, optional_coordinates, tensor2);
+    assert!(builder.returned_reduction_has_no_grid_form(&sum, true, LaneFormRole::Launch));
+    let rank1 = typed_reduction(HirReductionOp::ArgMax, optional_coordinates, tensor1);
+    assert!(builder.returned_reduction_has_no_grid_form(&rank1, true, LaneFormRole::Launch));
+    // A scalar or optional-scalar result is admitted by the gate's own scalar rule on every
+    // reduction; a rank-2 arg extremum cannot carry one, and the recipe refuses that mismatch
+    // by name (pinned in radix-kir-lower's grid_recipe tests).
+    let scalar = typed_reduction(HirReductionOp::ArgMax, optional_index, tensor2);
+    assert!(!builder.returned_reduction_has_no_grid_form(&scalar, true, LaneFormRole::Launch));
+    // No result type, no grid form.
+    let mut untyped = typed_reduction(HirReductionOp::ArgMax, optional_coordinates, tensor2);
+    untyped.ty = None;
+    assert!(builder.returned_reduction_has_no_grid_form(&untyped, true, LaneFormRole::Launch));
+}

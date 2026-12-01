@@ -25,13 +25,70 @@ fn a_grid_result_form_accepts_the_optional_spellings_lane_selection_accepts() {
         aliased_value,
     ] {
         assert!(
-            filum_reduce_result_form(&types, result, MirFilumForm::Grid, false),
+            filum_reduce_result_form(&types, result, MirFilumForm::Grid, false, None),
             "the grid node takes every result cell lane selection admits"
         );
     }
-    assert!(!filum_reduce_result_form(&types, tuple, MirFilumForm::Grid, false));
-    assert!(!filum_reduce_result_form(&types, optional_value, MirFilumForm::Nested, false));
-    assert!(!filum_reduce_result_form(&types, optional_value, MirFilumForm::Declared, false));
+    assert!(!filum_reduce_result_form(&types, tuple, MirFilumForm::Grid, false, None));
+    assert!(!filum_reduce_result_form(
+        &types,
+        optional_value,
+        MirFilumForm::Nested,
+        false,
+        None
+    ));
+    assert!(!filum_reduce_result_form(
+        &types,
+        optional_value,
+        MirFilumForm::Declared,
+        false,
+        None
+    ));
+}
+
+#[test]
+fn a_grid_node_takes_a_rank_matched_coordinate_tuple_and_no_other_tuple_result() {
+    let mut types = TypeTable::new();
+    let index = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let value = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let none = types.primitive(Primitive::None);
+    let coordinates = types.intern(Type::Tuple(vec![index, index]));
+    let optional_coordinates = types.intern(Type::Union(vec![coordinates, none]));
+    let wrong_arity = types.intern(Type::Tuple(vec![index]));
+    let mixed = types.intern(Type::Tuple(vec![index, value]));
+
+    // A rank-2 arg extremum's coordinate tuple, optional spelling included, reaches the node.
+    for result in [coordinates, optional_coordinates] {
+        assert!(
+            filum_reduce_result_form(&types, result, MirFilumForm::Grid, false, Some(2)),
+            "the grid node takes a rank-2 arg extremum's coordinate tuple"
+        );
+    }
+    // The tuple form is tied to the arg rank: no arg rank, wrong arity, or a mixed tuple stays
+    // refused, and so does every non-grid form.
+    assert!(!filum_reduce_result_form(&types, coordinates, MirFilumForm::Grid, false, None));
+    assert!(!filum_reduce_result_form(
+        &types,
+        coordinates,
+        MirFilumForm::Grid,
+        false,
+        Some(3)
+    ));
+    assert!(!filum_reduce_result_form(
+        &types,
+        wrong_arity,
+        MirFilumForm::Grid,
+        false,
+        Some(2)
+    ));
+    assert!(!filum_reduce_result_form(&types, mixed, MirFilumForm::Grid, false, Some(2)));
+    assert!(!filum_reduce_result_form(
+        &types,
+        optional_coordinates,
+        MirFilumForm::Nested,
+        false,
+        Some(2)
+    ));
 }
 
 #[test]

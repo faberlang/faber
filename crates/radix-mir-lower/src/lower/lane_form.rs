@@ -249,11 +249,12 @@ impl FunctionBuilder<'_> {
     /// Whether `region` is a returned ungrouped reduction the body's role cannot carry as a grid.
     ///
     /// A launched body's grid form returns the reduction's own scalar through the kernel's one
-    /// result cell, so it needs such a scalar: a numeric or boolean scalar, or an optional numeric
-    /// scalar whose presence the host derives from the source extent. A tuple result has no single
-    /// result cell, and the term function has no error channel. A body lowered for device callers
-    /// never takes the grid form, because the caller's invocation has no grid for the reduction to
-    /// be and composing one grid into another kernel's lane clashes.
+    /// result cell, so it needs such a scalar: a numeric or boolean scalar, an optional numeric
+    /// scalar whose presence the host derives from the source extent, or the coordinate tuple of
+    /// a rank-r (r ≥ 2) arg extremum, stored as r cells of the result. A tensor result has no
+    /// single result shape, and the term function has no error channel. A body lowered for device
+    /// callers never takes the grid form, because the caller's invocation has no grid for the
+    /// reduction to be and composing one grid into another kernel's lane clashes.
     fn returned_reduction_has_no_grid_form(
         &self,
         region: &HirExpression,
@@ -265,8 +266,34 @@ impl FunctionBuilder<'_> {
         }
         match role {
             LaneFormRole::Call => true,
-            LaneFormRole::Launch => !region.ty.is_some_and(|ty| grid_result_form(self.types, ty)),
+            LaneFormRole::Launch => !region
+                .ty
+                .is_some_and(|ty| grid_result_form(self.types, ty) || self.arg_coordinate_grid_form(region, ty)),
         }
+    }
+
+    /// Whether `region` is an ungrouped arg extremum whose source has rank `rank ≥ 2` and whose
+    /// result the grid form carries as the winner's row-major coordinate tuple: `rank` cells of
+    /// one sized integer. The reduction operation and source rank are checked here so a tuple
+    /// result on any other reduction never reaches the result-layout rules unnamed.
+    fn arg_coordinate_grid_form(&self, region: &HirExpression, ty: TypeId) -> bool {
+        use radix_hir::HirReductionOp;
+        let Some(reduction) = grid_reduction_from_expr(region) else {
+            return false;
+        };
+        let HirExpressionKind::Reduction {
+            op: HirReductionOp::ArgMax | HirReductionOp::ArgMin,
+            group: None,
+            source,
+            ..
+        } = &reduction.kind
+        else {
+            return false;
+        };
+        let Some(source_rank) = source.ty.and_then(|ty| tensor_rank(self.types, ty)) else {
+            return false;
+        };
+        source_rank >= 2 && grid_arg_coordinate_form(self.types, ty, source_rank)
     }
 
     /// Test exact expression identity against the region selected by `prepare_lane_region`.
@@ -681,10 +708,12 @@ impl FunctionBuilder<'_> {
 /// Whether a launched whole-grid reduction can carry `ty` through the kernel's result cell.
 ///
 /// A scalar is admitted directly. An optional scalar is admitted because presence comes from the
-/// reduction's source extent, not from the value; a tuple or tensor still needs a result shape this
-/// grid form does not have. Type aliases are peeled, matching the result-cell admission beside it.
-/// The `FilumReduce` node lowering for the grid form shares this predicate, so selection and
-/// lowering agree on every optional spelling.
+/// reduction's source extent, not from the value; a tensor result still needs a result shape this
+/// scalar-cell form does not have, and a tuple result takes
+/// [`grid_arg_coordinate_form`] beside this predicate. Type aliases are peeled, matching the
+/// result-cell admission beside it. The `FilumReduce` node lowering for the grid form shares this
+/// scalar rule and adds the same coordinate-tuple form, so selection and lowering agree on every
+/// optional spelling.
 pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool {
     fn scalar(types: &TypeTable, ty: TypeId) -> bool {
         let mut ty = ty;
@@ -705,7 +734,6 @@ pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool 
 
 /// Recognize a rank-matched tuple of identical sized integer coordinates.
 /// This is a building block; grid selection must also check the reduction operation and rank.
-#[allow(dead_code)]
 pub(in crate::lower) fn grid_arg_coordinate_form(types: &TypeTable, ty: TypeId, rank: usize) -> bool {
     fn peel(types: &TypeTable, mut ty: TypeId) -> TypeId {
         while let Type::Alias(_, inner) = types.get(ty) {
@@ -726,6 +754,20 @@ pub(in crate::lower) fn grid_arg_coordinate_form(types: &TypeTable, ty: TypeId, 
         && elements
             .iter()
             .all(|element| peel(types, *element) == first)
+}
+
+/// The rank of the tensor `ty` denotes, peeling aliases and access markers.
+///
+/// `None` when `ty` does not denote a tensor.
+pub(in crate::lower) fn tensor_rank(types: &TypeTable, ty: TypeId) -> Option<usize> {
+    let (_, ty) = types.peel_access_marker(ty);
+    match types.get(ty) {
+        Type::Tensor(_, shape) => Some(match types.get_index(*shape) {
+            radix_types::IndexExpr::Tuple(axes) => axes.len(),
+            _ => 1,
+        }),
+        _ => None,
+    }
 }
 
 /// Recover a tensor local behind a shift-view construction, limes wrapper, or whole-value copy.
