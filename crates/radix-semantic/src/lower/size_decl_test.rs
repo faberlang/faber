@@ -18,8 +18,12 @@ fn interface_assoc_size_rows_lower_into_hir() {
         config,
     );
     assert!(
-        result.is_ok(),
-        "an interface with bodyless associated size rows must analyze: {:?}",
+        !result.is_ok()
+            && result
+                .diagnostics
+                .iter()
+                .any(|d| d.issue() == Some("interface_assoc_size_unsupported_not_yet")),
+        "associated size rows must be refused: {:?}",
         result.diagnostics
     );
     let hir = result.result.hir.as_ref().expect("hir");

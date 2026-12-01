@@ -126,6 +126,9 @@ fn itera_missing_witness_refuses_emission() {
 
 #[test]
 fn range_product_partial_hir_conversion_heads() {
+    // ForRange products arise only for one source and multiple binders, so
+    // typechecking rejects them. Successful range-mode heads are covered by
+    // nested_range_conversions_emit_each_binder_once (ordinary For nodes).
     let mut parsed = parse(lex(
         "incipit { itera ab 0‥2 varia a ↦ numerus ⊥ 3 cum b ↦ fractus { nota a, b } }",
     ));

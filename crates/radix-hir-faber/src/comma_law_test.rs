@@ -727,21 +727,8 @@ fn multi_subject_alternatives_roundtrip_through_hir() {
 }
 
 #[test]
-fn interface_size_trivia_and_annotations_roundtrip() {
-    struct Latin;
-    impl KeywordSurface for Latin {
-        fn keyword(&self, kind: TokenKind) -> &str {
-            match kind {
-                TokenKind::Fixum => "fixum",
-                TokenKind::Magnitudo => "magnitudo",
-                _ => "kw",
-            }
-        }
-        fn type_surface(&self, _: TypeBindingKind) -> &str {
-            "type"
-        }
-    }
-    let source = "implendum Forma {\n    # first size\n    @ Meta\n    fixum magnitudo N\n    # second size\n    fixum magnitudo M\n}\n";
+fn interface_member_trivia_and_availability_roundtrip() {
+    let source = "implendum Forma {\n    # first op\n    functio lege() → numerus\n    # second op\n    @ nondum\n    functio metire() → numerus\n}\n";
     let mut parsed = radix_parser::parse(radix_lexer::lex(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let program = parsed.program.take().unwrap();
@@ -753,18 +740,15 @@ fn interface_size_trivia_and_annotations_roundtrip() {
         .generate(
             analysis.hir.as_ref().unwrap(),
             &analysis.presentation,
-            &Latin,
+            &TestSurface,
         )
         .unwrap()
         .code;
     assert!(
-        output.contains("# first size\n    @ Meta\n    fixum magnitudo N"),
+        output.contains("# first op\n    functio lege() → numerus"),
         "{output}"
     );
-    assert!(
-        output.contains("# second size\n    fixum magnitudo M"),
-        "{output}"
-    );
+    assert!(output.contains("# second op\n    @ nondum"), "{output}");
     let reparsed = radix_parser::parse(radix_lexer::lex(&output));
     assert!(reparsed.success(), "{:?}\n{output}", reparsed.errors);
 }
