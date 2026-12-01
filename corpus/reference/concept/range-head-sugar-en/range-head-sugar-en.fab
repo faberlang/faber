@@ -117,6 +117,9 @@ main {
         print i, j
     }
 
+    for exclusive 0 with exclusive 0 let i with j {
+    }
+
     print "nested implied ranges"
 
     for exclusive 2, inclusive 1 let i, j {
