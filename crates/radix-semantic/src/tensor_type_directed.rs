@@ -107,7 +107,7 @@ pub fn is_tensor_type(ty: TypeId, types: &TypeTable) -> bool {
 
 /// A normalized product of literal extents and declared size parameters.
 /// Parameter identities belong to the type table's interner and are sorted by symbol.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CountTerm {
     /// Product of literal axes; one for a rank-zero or all-symbolic shape.
     pub coefficient: u64,

@@ -609,3 +609,35 @@ fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
         result.diagnostics
     );
 }
+
+#[test]
+fn equal_counts_follow_branch_joins_and_undo() {
+    use crate::tensor_type_directed::CountTerm;
+    let term = |coefficient, factors| CountTerm {
+        coefficient,
+        factors,
+    };
+    let a = term(1, vec![radix_lexer::Symbol(1), radix_lexer::Symbol(2)]);
+    let b = term(1, vec![radix_lexer::Symbol(3)]);
+    let zero = term(0, vec![]);
+    let other = term(2, vec![radix_lexer::Symbol(3)]);
+    let mut flow = RangeFlow::default();
+    let incoming = flow.snapshot();
+    assert!(flow.assume_equal_counts(zero, b.clone()).is_none());
+    let undo = flow.assume_equal_counts(a.clone(), b.clone()).unwrap();
+    assert!(flow.proves_equal_counts(&b, &a));
+    assert!(!flow.proves_equal_counts(&a, &other));
+    assert!(flow.assume_equal_counts(b.clone(), a.clone()).is_none());
+    let proved = flow.snapshot();
+    let joined = flow.join(&incoming, &[&proved, &incoming]);
+    flow.restore(&joined);
+    assert!(!flow.proves_equal_counts(&a, &b));
+    flow.restore(&incoming);
+    flow.assume_equal_counts(b.clone(), a.clone()).unwrap();
+    let reversed = flow.snapshot();
+    let joined = flow.join(&incoming, &[&proved, &reversed]);
+    flow.restore(&joined);
+    assert!(flow.proves_equal_counts(&a, &b));
+    flow.retract_equal_counts(&undo);
+    assert!(!flow.proves_equal_counts(&a, &b));
+}

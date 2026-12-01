@@ -35,6 +35,7 @@ use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
 use radix_lexer::Symbol;
 
+use crate::tensor_type_directed::CountTerm;
 use crate::{IndexExpr, IndexId, IndexInferState, RuntimeExtentId, TypeId, TypeTable};
 
 /// Structural identity of a non-literal tensor-axis extent.
@@ -351,6 +352,8 @@ pub(super) struct RangeSnapshot {
     versions: FxHashMap<DefId, u32>,
     /// Pairwise equalities between live collection lengths at these source versions.
     equal_lengths: FxHashSet<((DefId, u32), (DefId, u32))>,
+    /// Equal products of immutable size parameters, in canonical orientation.
+    equal_counts: FxHashSet<(CountTerm, CountTerm)>,
 }
 
 impl RangeSnapshot {
@@ -462,6 +465,31 @@ impl RangeFlow {
             (right, left)
         };
         self.now.equal_lengths.contains(&pair)
+    }
+
+    /// Record a nonzero normalized count equality; return an undo token only for a new fact.
+    pub(super) fn assume_equal_counts(
+        &mut self,
+        left: CountTerm,
+        right: CountTerm,
+    ) -> Option<(CountTerm, CountTerm)> {
+        if left.coefficient == 0 || right.coefficient == 0 || left == right {
+            return None;
+        }
+        let pair = canonical_counts(left, right);
+        self.now.equal_counts.insert(pair.clone()).then_some(pair)
+    }
+
+    /// Retract exactly one newly inserted count equality.
+    pub(super) fn retract_equal_counts(&mut self, pair: &(CountTerm, CountTerm)) {
+        self.now.equal_counts.remove(pair);
+    }
+
+    /// Query an exact count equality in either orientation.
+    pub(super) fn proves_equal_counts(&self, left: &CountTerm, right: &CountTerm) -> bool {
+        self.now
+            .equal_counts
+            .contains(&canonical_counts(left.clone(), right.clone()))
     }
 
     /// Conjoin an integer constraint and return its undo record for this same subject.
@@ -659,12 +687,31 @@ impl RangeFlow {
             facts,
             versions,
             equal_lengths: first.equal_lengths.clone(),
+            equal_counts: first.equal_counts.clone(),
         };
         joined
             .equal_lengths
             .retain(|pair| rest.iter().all(|edge| edge.equal_lengths.contains(pair)));
+        joined
+            .equal_counts
+            .retain(|pair| rest.iter().all(|edge| edge.equal_counts.contains(pair)));
         joined.prune_stale();
         joined
+    }
+}
+
+/// Keep symmetric count facts in a stable orientation without relying on symbol ordering traits.
+fn canonical_counts(left: CountTerm, right: CountTerm) -> (CountTerm, CountTerm) {
+    let order = left.coefficient.cmp(&right.coefficient).then_with(|| {
+        left.factors
+            .iter()
+            .map(|symbol| symbol.0)
+            .cmp(right.factors.iter().map(|symbol| symbol.0))
+    });
+    if order.is_gt() {
+        (right, left)
+    } else {
+        (left, right)
     }
 }
 
