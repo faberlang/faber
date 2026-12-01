@@ -21,6 +21,7 @@
 //! continue: callers apply severity policy and pass diagnostics to the renderer.
 
 mod diagnostic;
+mod fix;
 mod span;
 mod spec;
 
@@ -29,6 +30,10 @@ pub use diagnostic::{
     Diagnostic, DiagnosticArg, DiagnosticPhase, LexErrorKind, ParseErrorKind, PhaseErrorKind,
     SemanticErrorKind, Severity, WarningKind, diagnostic_identity, get_line_at_offset,
     nearest_char_boundary, offset_to_line, parse_arg_value,
+};
+/// Structured source edits, applicability tiers, and pure edit validation/splicing helpers.
+pub use fix::{
+    DiagnosticFix, FixApplicability, FixValidationError, TextEdit, apply_edits, validate_edits,
 };
 /// Source-buffer byte ranges; see `Span` for caller-maintained bounds and identity.
 pub use span::Span;
@@ -42,6 +47,10 @@ pub use spec::{
 #[cfg(test)]
 #[path = "diagnostic_test.rs"]
 mod diagnostic_tests;
+
+#[cfg(test)]
+#[path = "fix_test.rs"]
+mod fix_tests;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]

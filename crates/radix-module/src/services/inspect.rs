@@ -23,7 +23,8 @@
 //! the driver's override policy instead. These are distinct observation paths.
 
 use super::json::{
-    annotation_json, cli_analysis_json, escape_json, frontmatter_json, leading_trivia_json, presentation_json,
+    annotation_json, cli_analysis_json, diagnostic_error_json, escape_json, frontmatter_json, leading_trivia_json,
+    presentation_json,
 };
 use crate::diagnostics::DiagnosticConvert;
 use std::fmt::Write;
@@ -66,23 +67,32 @@ fn format_optional_location(source_file: &crate::driver::SourceFile, span: Optio
 }
 
 /// Use the shared diagnostic converter rather than lexer debug wording.
-fn lex_error_message(source_file: &crate::driver::SourceFile, err: &crate::lexer::LexError) -> String {
-    crate::diagnostics::Diagnostic::from_lex_error(&source_file.name, &source_file.content, err).message
+/// Normalize a lexer error through the shared diagnostic converter.
+fn lex_error_diagnostic(
+    source_file: &crate::driver::SourceFile,
+    err: &crate::lexer::LexError,
+) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::from_lex_error(&source_file.name, &source_file.content, err)
 }
 
-/// Use the shared diagnostic converter with the parser's peeled-body spans.
-fn parse_error_message(source_file: &crate::driver::SourceFile, err: &crate::parser::ParseError) -> String {
-    crate::diagnostics::Diagnostic::from_parse_error(&source_file.name, &source_file.content, err).message
+/// Normalize a parser error through the shared diagnostic converter with peeled-body spans.
+fn parse_error_diagnostic(
+    source_file: &crate::driver::SourceFile,
+    err: &crate::parser::ParseError,
+) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::from_parse_error(&source_file.name, &source_file.content, err)
 }
 
-/// Bridge lowering's structured arguments through semantic diagnostic rendering.
+/// Bridge lowering's structured arguments through semantic diagnostic normalization.
 /// The inspected error retains its own span; no typecheck result is fabricated.
-fn lower_error_message(source_file: &crate::driver::SourceFile, err: &crate::hir::LowerError) -> String {
+fn lower_error_diagnostic(
+    source_file: &crate::driver::SourceFile,
+    err: &crate::hir::LowerError,
+) -> crate::diagnostics::Diagnostic {
     let mut semantic_error =
         crate::semantic::SemanticError::structured(crate::semantic::SemanticErrorKind::LoweringError, err.span);
     semantic_error.args.extend(err.args.clone());
     crate::diagnostics::Diagnostic::from_semantic_error(&source_file.name, &source_file.content, &semantic_error)
-        .message
 }
 
 /// Render prerequisite semantic failures without exporting resolver-owned objects.
@@ -179,15 +189,8 @@ fn lex_json(source_file: &crate::driver::SourceFile, result: &crate::lexer::LexR
     writeln!(out, "  \"errors\": [").ok();
     for (i, err) in result.errors.iter().enumerate() {
         let comma = if i + 1 < result.errors.len() { "," } else { "" };
-        writeln!(
-            out,
-            "    {{ \"message\": \"{}\", \"span\": [{}, {}] }}{}",
-            escape_json(&lex_error_message(source_file, err)),
-            err.span.start,
-            err.span.end,
-            comma
-        )
-        .ok();
+        let diagnostic = lex_error_diagnostic(source_file, err);
+        writeln!(out, "    {}{}", diagnostic_error_json(&diagnostic, err.span), comma).ok();
     }
     writeln!(out, "  ]").ok();
     writeln!(out, "}}").ok();
@@ -290,15 +293,8 @@ fn parse_json(source_file: &crate::driver::SourceFile, parse_result: &crate::par
     writeln!(out, "  \"errors\": [").ok();
     for (i, err) in parse_result.errors.iter().enumerate() {
         let comma = if i + 1 < parse_result.errors.len() { "," } else { "" };
-        writeln!(
-            out,
-            "    {{ \"message\": \"{}\", \"span\": [{}, {}] }}{}",
-            escape_json(&parse_error_message(source_file, err)),
-            err.span.start,
-            err.span.end,
-            comma
-        )
-        .ok();
+        let diagnostic = parse_error_diagnostic(source_file, err);
+        writeln!(out, "    {}{}", diagnostic_error_json(&diagnostic, err.span), comma).ok();
     }
     writeln!(out, "  ]").ok();
     writeln!(out, "}}").ok();
@@ -468,15 +464,8 @@ pub fn hir_inspection_json(
     writeln!(out, "  \"errors\": [").ok();
     for (i, err) in errors.iter().enumerate() {
         let comma = if i + 1 < errors.len() { "," } else { "" };
-        writeln!(
-            out,
-            "    {{ \"message\": \"{}\", \"span\": [{}, {}] }}{}",
-            escape_json(&lower_error_message(source_file, err)),
-            err.span.start,
-            err.span.end,
-            comma
-        )
-        .ok();
+        let diagnostic = lower_error_diagnostic(source_file, err);
+        writeln!(out, "    {}{}", diagnostic_error_json(&diagnostic, err.span), comma).ok();
     }
     writeln!(out, "  ]").ok();
     writeln!(out, "}}").ok();
@@ -661,7 +650,7 @@ fn lexer_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::l
         lines.push(format!(
             "  {}: {}",
             format_location(source_file, err.span.start),
-            lex_error_message(source_file, err)
+            lex_error_diagnostic(source_file, err).message
         ));
     }
     lines
@@ -674,7 +663,7 @@ fn parser_error_lines(source_file: &crate::driver::SourceFile, errors: &[crate::
         lines.push(format!(
             "  {}: {}",
             format_location(source_file, err.span.start),
-            parse_error_message(source_file, err)
+            parse_error_diagnostic(source_file, err).message
         ));
     }
     lines

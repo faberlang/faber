@@ -25,10 +25,10 @@ pub use convert::{
 };
 /// Shared diagnostic data and source helpers owned by `radix-diagnostics`.
 pub use radix_diagnostics::{
-    Diagnostic, DiagnosticArg, DiagnosticPhase, DiagnosticSpec, LexErrorKind, ParseErrorKind, PhaseErrorKind,
-    SemanticErrorKind, Severity, Span, WarningKind, diagnostic_identity, generic_air_specialization_spec,
-    get_line_at_offset, locale_suggestion_spec, locale_unknown_spec, nearest_char_boundary, offset_to_line,
-    parse_arg_value,
+    Diagnostic, DiagnosticArg, DiagnosticFix, DiagnosticPhase, DiagnosticSpec, FixApplicability, FixValidationError,
+    LexErrorKind, ParseErrorKind, PhaseErrorKind, SemanticErrorKind, Severity, Span, TextEdit, WarningKind,
+    apply_edits, diagnostic_identity, generic_air_specialization_spec, get_line_at_offset, locale_suggestion_spec,
+    locale_unknown_spec, nearest_char_boundary, offset_to_line, parse_arg_value, validate_edits,
 };
 /// Catalog and named-argument queries owned by `radix-semantic`.
 pub use radix_semantic::{

@@ -257,16 +257,72 @@ fn cli_analysis_errors_json(errors: &[crate::semantic::SemanticError]) -> String
     )
 }
 
-/// Render only a diagnostic message and span; synthetic source identity is not exposed.
-/// Location text is not reconstructed from the empty source passed to the converter.
+/// Render one normalized diagnostic into the inspection error JSON shape,
+/// appending `"fixes"` only when structured fixes are present so existing
+/// consumers without fixes keep identical output.
+pub(crate) fn diagnostic_error_json(
+    diagnostic: &crate::diagnostics::Diagnostic,
+    fallback_span: crate::lexer::Span,
+) -> String {
+    let span = diagnostic.span.unwrap_or(fallback_span);
+    if diagnostic.fixes.is_empty() {
+        format!(
+            "{{ \"message\": \"{}\", \"span\": [{}, {}] }}",
+            escape_json(&diagnostic.message),
+            span.start,
+            span.end
+        )
+    } else {
+        format!(
+            "{{ \"message\": \"{}\", \"span\": [{}, {}], \"fixes\": {} }}",
+            escape_json(&diagnostic.message),
+            span.start,
+            span.end,
+            diagnostic_fixes_json(&diagnostic.fixes)
+        )
+    }
+}
+
+/// Serialize structured diagnostic fixes matching `Diagnostic::fixes`'s JSON contract.
+pub(crate) fn diagnostic_fixes_json(fixes: &[crate::diagnostics::DiagnosticFix]) -> String {
+    format!(
+        "[{}]",
+        fixes
+            .iter()
+            .map(diagnostic_fix_json)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// Serialize one `DiagnosticFix` with its applicability variant name and ordered edits.
+fn diagnostic_fix_json(fix: &crate::diagnostics::DiagnosticFix) -> String {
+    let applicability = match fix.applicability {
+        crate::diagnostics::FixApplicability::MachineApplicable => "MachineApplicable",
+        crate::diagnostics::FixApplicability::MaybeIncorrect => "MaybeIncorrect",
+        crate::diagnostics::FixApplicability::HasPlaceholders => "HasPlaceholders",
+    };
+    let edits = fix
+        .edits
+        .iter()
+        .map(|edit| {
+            format!(
+                "{{ \"span\": {{ \"start\": {}, \"end\": {} }}, \"replacement\": \"{}\" }}",
+                edit.span.start,
+                edit.span.end,
+                escape_json(&edit.replacement)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{{ \"applicability\": \"{applicability}\", \"edits\": [{edits}] }}")
+}
+
+/// Render a CLI-analysis diagnostic with its span and any attached fixes; synthetic
+/// source identity is not exposed.
 fn cli_analysis_error_json(err: &crate::semantic::SemanticError) -> String {
     let diagnostic = crate::diagnostics::Diagnostic::from_semantic_error("<cli>", "", err);
-    format!(
-        "{{ \"message\": \"{}\", \"span\": [{}, {}] }}",
-        escape_json(&diagnostic.message),
-        err.span.start,
-        err.span.end
-    )
+    diagnostic_error_json(&diagnostic, err.span)
 }
 
 /// Render the normalized CLI model with cosmetic indentation, preserving list order.

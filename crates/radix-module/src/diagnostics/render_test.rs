@@ -996,3 +996,98 @@ fn extrema_retirement_templates_render_both_glyphs_in_all_locales() {
         }
     }
 }
+
+#[test]
+fn diagnostic_json_omits_empty_fixes_and_roundtrips_populated_fixes() {
+    let without_fixes = Diagnostic::warning("deprecated")
+        .with_phase(DiagnosticPhase::Analysis)
+        .with_file("main.fab")
+        .with_span(Span::new(3, 6));
+    let raw_without = serde_json::to_value(&without_fixes).expect("serialize diagnostic without fixes");
+    assert!(
+        raw_without.get("fixes").is_none(),
+        "empty fixes must be omitted from JSON for backward compatibility: {raw_without}"
+    );
+
+    // `Diagnostic` carries `&'static str` code/arg keys (`Deserialize<'static>`),
+    // so deserialize directly from `'static` JSON payloads to verify both legacy
+    // records (absent `fixes`) and populated records.
+    let legacy_json = r#"{"severity":"Warning","phase":"Analysis","message":"deprecated","code":null,"error_kind":null,"args":[],"file":"main.fab","span":{"start":3,"end":6},"line":null,"source_line":null,"help":null}"#;
+    let decoded_legacy: Diagnostic = serde_json::from_str(legacy_json).expect("deserialize legacy diagnostic JSON");
+    assert!(decoded_legacy.fixes.is_empty());
+
+    let fix = super::super::DiagnosticFix::new(
+        super::super::FixApplicability::MachineApplicable,
+        vec![super::super::TextEdit::new(Span::new(3, 6), "batch")],
+    );
+    let with_fixes = without_fixes.with_fix(fix.clone());
+    let raw_with = serde_json::to_value(&with_fixes).expect("serialize diagnostic with fixes");
+    assert_eq!(raw_with["fixes"][0]["applicability"], "MachineApplicable");
+    assert_eq!(raw_with["fixes"][0]["edits"][0]["span"]["start"], 3);
+    assert_eq!(raw_with["fixes"][0]["edits"][0]["span"]["end"], 6);
+    assert_eq!(raw_with["fixes"][0]["edits"][0]["replacement"], "batch");
+
+    let decoded_fixes: Vec<super::super::DiagnosticFix> =
+        serde_json::from_value(raw_with["fixes"].clone()).expect("deserialize fixes array");
+    assert_eq!(decoded_fixes, vec![fix.clone()]);
+
+    let with_fixes_json = r#"{"severity":"Warning","phase":"Analysis","message":"deprecated","code":null,"error_kind":null,"args":[],"file":"main.fab","span":{"start":3,"end":6},"line":null,"source_line":null,"help":null,"fixes":[{"applicability":"MachineApplicable","edits":[{"span":{"start":3,"end":6},"replacement":"batch"}]}]}"#;
+    let decoded_with_fixes: Diagnostic =
+        serde_json::from_str(with_fixes_json).expect("deserialize diagnostic with fixes");
+    assert_eq!(decoded_with_fixes.fixes, vec![fix]);
+}
+
+#[test]
+fn expanded_render_shows_sanitized_fixes_while_compact_plain_omits_them() {
+    let diag = Diagnostic::warning("deprecated spelling")
+        .with_phase(DiagnosticPhase::Lex)
+        .with_code("WARN041")
+        .with_file("main.fab")
+        .with_span(Span::new(3, 6))
+        .with_source_line("do all { }")
+        .with_fix(super::super::DiagnosticFix::new(
+            super::super::FixApplicability::MachineApplicable,
+            vec![super::super::TextEdit::new(Span::new(3, 6), "batch\u{202E}\x1b")],
+        ))
+        .with_fix(super::super::DiagnosticFix::machine_applicable(Vec::new()));
+
+    let compact = render_plain(&diag);
+    assert!(
+        !compact.contains("fix ("),
+        "compact plain output must stay terse without fix lines: {compact}"
+    );
+
+    let expanded = render_expanded(&diag);
+    assert!(
+        expanded.contains("fix (machine-applicable): 3..6 => `\u{2068}batchU+202EU+001B\u{2069}`"),
+        "expanded output must include sanitized fix preview and skip empty fixes: {expanded}"
+    );
+    assert_eq!(
+        expanded.matches("fix (").count(),
+        1,
+        "empty fix must not emit an empty fix line: {expanded}"
+    );
+
+    let pretty =
+        render_one_text(&diag, &[("main.fab".to_owned(), "do all { }".to_owned())], None).expect("render pretty");
+    assert!(
+        !pretty.contains("fix ("),
+        "compact pack-less coded pretty report omits prose and fix previews: {pretty}"
+    );
+
+    let uncoded = Diagnostic::warning("deprecated spelling")
+        .with_phase(DiagnosticPhase::Tool)
+        .with_file("main.fab")
+        .with_span(Span::new(3, 6))
+        .with_fix(super::super::DiagnosticFix::single(
+            super::super::FixApplicability::MaybeIncorrect,
+            Span::new(3, 6),
+            "batch",
+        ));
+    let pretty_uncoded = render_one_text(&uncoded, &[("main.fab".to_owned(), "do all { }".to_owned())], None)
+        .expect("render pretty uncoded");
+    assert!(
+        pretty_uncoded.contains("fix (maybe-incorrect): 3..6 => `batch`"),
+        "pretty prose report includes fix note: {pretty_uncoded}"
+    );
+}

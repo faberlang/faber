@@ -22,7 +22,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::Span;
+use super::{DiagnosticFix, Span};
 
 /// Named, owned fact for catalog templates and machine-readable diagnostic matching.
 ///
@@ -623,12 +623,21 @@ pub struct Diagnostic {
     /// Locale templates may supply their own help. Empty text is accepted as a
     /// present value; this field does not encode a success or failure condition.
     pub help: Option<String>,
+
+    /// Optional structured source edits proposed for this diagnostic.
+    ///
+    /// Empty means no structured fix was supplied; omitted from serialized JSON
+    /// when empty for backward compatibility. Edit spans share the source buffer
+    /// and coordinate origin of `span`, and producers must keep replacement text
+    /// projected to the file's active reader locale.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes: Vec<DiagnosticFix>,
 }
 
 impl Diagnostic {
     /// Create a source-free, uncoded diagnostic with the given severity and message.
     ///
-    /// Attribution defaults to `DiagnosticPhase::Tool`; arguments and filename
+    /// Attribution defaults to `DiagnosticPhase::Tool`; arguments, fixes, and filename
     /// are empty and all optional fields are `None`. No catalog lookup occurs.
     #[must_use]
     pub fn new(severity: Severity, message: impl Into<String>) -> Self {
@@ -644,6 +653,7 @@ impl Diagnostic {
             line: None,
             source_line: None,
             help: None,
+            fixes: Vec::new(),
         }
     }
 
@@ -851,6 +861,20 @@ impl Diagnostic {
     #[must_use]
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    /// Append one structured source fix without validating spans against a source buffer.
+    #[must_use]
+    pub fn with_fix(mut self, fix: DiagnosticFix) -> Self {
+        self.fixes.push(fix);
+        self
+    }
+
+    /// Replace all structured source fixes with the supplied vector, preserving order.
+    #[must_use]
+    pub fn with_fixes(mut self, fixes: Vec<DiagnosticFix>) -> Self {
+        self.fixes = fixes;
         self
     }
 

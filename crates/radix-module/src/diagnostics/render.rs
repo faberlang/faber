@@ -23,7 +23,7 @@
 //! and may have written earlier reports before a later template error. No source files or
 //! external tools are opened. `super::convert` owns phase normalization, not this module.
 
-use super::{Diagnostic, DiagnosticPhase, Severity};
+use super::{Diagnostic, DiagnosticFix, DiagnosticPhase, Severity};
 use crate::locale::{DiagnosticTemplateRenderError, LocalePack, TemplateField};
 use ariadne::{Color, Label, Report, ReportKind, Source};
 use std::fmt::Write;
@@ -132,6 +132,14 @@ fn render_one_text(
 
     if let Some(help) = safe_text.help() {
         builder = builder.with_help(help);
+    }
+
+    if safe_text.message().is_some() {
+        for fix in &diag.fixes {
+            if let Some(line) = render_fix_summary(fix, false) {
+                builder = builder.with_note(line);
+            }
+        }
     }
 
     let mut rendered = Vec::new();
@@ -273,6 +281,12 @@ fn render_expanded_text(diag: &Diagnostic, pack: Option<&LocalePack>) -> Result<
 
     if let Some(help) = safe_text.help() {
         write!(output, "\nhelp: {help}").ok();
+    }
+
+    for fix in &diag.fixes {
+        if let Some(line) = render_fix_summary(fix, true) {
+            write!(output, "\n{line}").ok();
+        }
     }
 
     Ok(output)
@@ -493,6 +507,27 @@ fn expanded_header(severity: &str, label: &str, phase: impl std::fmt::Display, f
 /// Isolate an already-sanitized plain/expanded snippet so its direction cannot affect the header.
 fn bidi_isolate_code(text: &str) -> String {
     format!("{FIRST_STRONG_ISOLATE}{text}{POP_DIRECTIONAL_ISOLATE}")
+}
+
+/// Format one structured fix as a single sanitized preview line, or `None` when it has no edits.
+///
+/// `isolate` wraps each replacement in Unicode bidi-isolation marks for plain/expanded text;
+/// ariadne reports pass `false` because `sanitize_rendered_output` escapes bidi controls.
+fn render_fix_summary(fix: &DiagnosticFix, isolate: bool) -> Option<String> {
+    if fix.edits.is_empty() {
+        return None;
+    }
+    let edits = fix
+        .edits
+        .iter()
+        .map(|edit| {
+            let clean = sanitize_snippet_text(&edit.replacement);
+            let replacement = if isolate { bidi_isolate_code(&clean) } else { clean };
+            format!("{}..{} => `{replacement}`", edit.span.start, edit.span.end)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("fix ({}): {edits}", fix.applicability.label()))
 }
 
 /// Longest SGR parameter run the rendered-output sanitizer passes intact.

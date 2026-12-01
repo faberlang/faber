@@ -6,7 +6,7 @@
 //! back-reference shapes, ordered trivia, structural ends, and the null
 //! entry-anchor case.
 
-use super::{annotation_json, presentation_json};
+use super::{annotation_json, diagnostic_error_json, presentation_json};
 use crate::lexer::{Interner, Span, Symbol};
 
 fn sample_interner(comment_text: &str) -> (Interner, Symbol) {
@@ -160,4 +160,27 @@ fn annotation_json_reports_internal_kind() {
     let json = annotation_json(&annotations);
     assert!(json.contains("\"Interna\""), "missing Interna kind: {json}");
     assert!(json.contains("[0, 9]"), "missing Interna span: {json}");
+}
+
+#[test]
+fn diagnostic_error_json_omits_empty_fixes_and_serializes_populated_fixes() {
+    use crate::diagnostics::{Diagnostic, DiagnosticFix, FixApplicability, TextEdit};
+
+    let plain = Diagnostic::warning("deprecated spelling").with_span(span(3, 6));
+    let plain_json = diagnostic_error_json(&plain, span(0, 0));
+    let plain_value: serde_json::Value = serde_json::from_str(&plain_json).expect("valid diagnostic JSON");
+    assert_eq!(plain_value["message"], "deprecated spelling");
+    assert_eq!(plain_value["span"], serde_json::json!([3, 6]));
+    assert!(plain_value.get("fixes").is_none(), "empty fixes must be omitted: {plain_json}");
+
+    let fix = DiagnosticFix::new(
+        FixApplicability::MachineApplicable,
+        vec![TextEdit::new(span(3, 6), "batch \"ok\"")],
+    );
+    let with_fix = plain.with_fix(fix.clone());
+    let fix_json = diagnostic_error_json(&with_fix, span(0, 0));
+    let fix_value: serde_json::Value = serde_json::from_str(&fix_json).expect("valid diagnostic JSON with fixes");
+    let decoded: Vec<DiagnosticFix> =
+        serde_json::from_value(fix_value["fixes"].clone()).expect("fixes deserialize cleanly");
+    assert_eq!(decoded, vec![fix]);
 }
