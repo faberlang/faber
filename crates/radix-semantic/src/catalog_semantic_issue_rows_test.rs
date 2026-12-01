@@ -736,3 +736,17 @@ fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
         }
     }
 }
+
+#[test]
+fn gpu_builtin_device_function_help_names_surviving_surfaces() {
+    let args = [DiagnosticArg::new(
+        "issue",
+        "gpu_builtin_device_function_required",
+    )];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::OperandTypesInvalid, &args).as_deref(),
+        Some(
+            "call GPU builtins only inside @ nucleum functions or manifest-declared @ fragment stages"
+        )
+    );
+}

@@ -1178,6 +1178,25 @@ fn answer_pattern_route_template_names_the_annotation_spelling_each_pack_dispatc
 }
 
 #[test]
+fn installed_packs_render_gpu_builtin_device_function_help() {
+    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        let pack = installed_pack(locale);
+        let diagnostic =
+            diagnostic_with_code("SEM011", vec![diagnostic_arg("issue", "gpu_builtin_device_function_required")]);
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .unwrap_or_else(|err| panic!("{locale} should render: {err:?}"))
+            .unwrap_or_else(|| panic!("{locale} SEM011 row should exist"));
+        let help = rendered.help.expect("GPU builtin help should exist");
+        let kernel = if locale == "en" { "@ kernel" } else { "@ nucleum" };
+        assert!(help.contains(kernel), "{locale} missing {kernel}: {help}");
+        assert!(help.contains("@ fragment"), "{locale} missing graphics stage: {help}");
+        assert!(!help.contains("nucleum fragment"), "{locale} teaches retired syntax: {help}");
+        assert!(!help.contains("kernel fragment"), "{locale} teaches retired syntax: {help}");
+    }
+}
+
+#[test]
 fn pack_render_returns_none_when_code_has_no_template_row() {
     let pack = latin_locale_pack();
     let diagnostic = Diagnostic::error("uncoded").with_code("NOPE999");
