@@ -114,6 +114,7 @@ const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
 /// Arguments, the expected result, and defaults can each supply the witness;
 /// failure uses the same missing-shape issue as an uninferred tensor annotation.
 const ISSUE_CANNOT_INFER_TENSOR_SHAPE: &str = "cannot_infer_tensor_shape";
+const ISSUE_CANNOT_INFER_SIZE_PARAM: &str = "cannot_infer_size_param";
 
 /// Issue for a negative size-lift witness, shared with runtime size checks.
 ///
@@ -480,7 +481,7 @@ impl TypeChecker<'_> {
             let axis_key = callee.or(if user_function { None } else { policy_callee });
             axis_key.and_then(|key| self.axis_params.get(&key).cloned())
         });
-        let lifted = self.with_call_declared_params(declared_params, |tc| {
+        let lifted = self.with_call_declared_params(declared_params.clone(), |tc| {
             tc.check_call_args_lifting(&sig, args, span, user_function, markers, axis.as_deref())
         });
         if lifted {
@@ -569,7 +570,7 @@ impl TypeChecker<'_> {
         }
         // A shape param bound by neither arguments nor the expected type is
         // an explicit error, never a silent guess.
-        if self.reject_unbound_shape_params(&shape_vars, span) {
+        if self.reject_unbound_shape_params(&shape_vars, &declared_params, span) {
             return self.error_type;
         }
         // A policy param without an explicit `via` argument or declaration default
@@ -2522,6 +2523,7 @@ impl TypeChecker<'_> {
     fn reject_unbound_shape_params(
         &mut self,
         shape_vars: &FxHashMap<Symbol, IndexId>,
+        declared_params: &[TypeId],
         span: radix_lexer::Span,
     ) -> bool {
         let mut rejected = false;
@@ -2539,8 +2541,16 @@ impl TypeChecker<'_> {
                 || "shape".to_owned(),
                 |interner| interner.resolve(*sym).to_owned(),
             );
+            let mentioned = declared_params
+                .iter()
+                .any(|ty| type_mentions_size(*ty, *sym, self.types, &mut FxHashSet::default()));
+            let issue = if mentioned {
+                ISSUE_CANNOT_INFER_TENSOR_SHAPE
+            } else {
+                ISSUE_CANNOT_INFER_SIZE_PARAM
+            };
             let error = SemanticError::structured(SemanticErrorKind::TypeAnnotationAbsent, span)
-                .with_arg("issue", ISSUE_CANNOT_INFER_TENSOR_SHAPE)
+                .with_arg("issue", issue)
                 .with_arg("param", param_name);
             self.errors.push(error);
             rejected = true;
@@ -2822,6 +2832,98 @@ fn collect_type_param_symbols(
             }
         }
         _ => {}
+    }
+}
+
+/// Whether a declared value parameter contains the given size, including nested types.
+fn type_mentions_size(
+    ty: TypeId,
+    sym: Symbol,
+    types: &TypeTable,
+    seen: &mut FxHashSet<TypeId>,
+) -> bool {
+    if !seen.insert(ty) {
+        return false;
+    }
+    fn index_has(id: IndexId, sym: Symbol, types: &TypeTable) -> bool {
+        match types.get_index(id) {
+            IndexExpr::Param(name) => *name == sym,
+            IndexExpr::Tuple(items) => items.iter().any(|id| index_has(*id, sym, types)),
+            IndexExpr::Affine { base, .. } => index_has(*base, sym, types),
+            IndexExpr::Divide { numerator, .. } => index_has(*numerator, sym, types),
+            _ => false,
+        }
+    }
+    let has_index = |id| index_has(id, sym, types);
+    match types.get(ty) {
+        Type::Array(inner)
+        | Type::Queue(inner)
+        | Type::Stack(inner)
+        | Type::Set(inner)
+        | Type::Promise(inner)
+        | Type::Cursor(inner)
+        | Type::Atomic(inner)
+        | Type::Complex(inner)
+        | Type::Option(inner)
+        | Type::Ref(_, inner)
+        | Type::Alias(_, inner)
+        | Type::RangedArray { element: inner, .. } => type_mentions_size(*inner, sym, types, seen),
+        Type::Range(inner, idx)
+        | Type::Tensor(inner, idx)
+        | Type::Vector(inner, idx)
+        | Type::Matrix(inner, idx)
+        | Type::Sparse(inner, idx)
+        | Type::BoundedArray {
+            element: inner,
+            capacity: idx,
+        }
+        | Type::BoundedQueue {
+            element: inner,
+            capacity: idx,
+        }
+        | Type::BoundedStack {
+            element: inner,
+            capacity: idx,
+        } => has_index(*idx) || type_mentions_size(*inner, sym, types, seen),
+        Type::BoundedString { capacity }
+        | Type::BoundedAscii { capacity }
+        | Type::BoundedBytes { capacity }
+        | Type::Words { count: capacity }
+        | Type::Pages { count: capacity } => has_index(*capacity),
+        Type::SymbolicFloat { sign, exp, mant } => {
+            has_index(*sign) || has_index(*exp) || has_index(*mant)
+        }
+        Type::WitnessRangedInt { lo, hi, .. } => has_index(*lo) || has_index(*hi),
+        Type::Map(a, b)
+        | Type::Ledger(a, b)
+        | Type::PromiseFailable(a, b)
+        | Type::AsyncCursor(a, b) => {
+            type_mentions_size(*a, sym, types, seen) || type_mentions_size(*b, sym, types, seen)
+        }
+        Type::Record(fields) => fields
+            .values()
+            .any(|ty| type_mentions_size(*ty, sym, types, seen)),
+        Type::Func(sig) => {
+            sig.params
+                .iter()
+                .any(|p| type_mentions_size(p.ty, sym, types, seen))
+                || type_mentions_size(sig.ret, sym, types, seen)
+                || sig
+                    .err
+                    .is_some_and(|ty| type_mentions_size(ty, sym, types, seen))
+        }
+        Type::Applied(base, args) => {
+            type_mentions_size(*base, sym, types, seen)
+                || args.iter().any(|arg| match arg {
+                    radix_types::AppliedArg::Type(ty) => type_mentions_size(*ty, sym, types, seen),
+                    radix_types::AppliedArg::Size(id) => has_index(*id),
+                    radix_types::AppliedArg::Policy(_) => false,
+                })
+        }
+        Type::Union(items) | Type::Intersection(items) | Type::Tuple(items) => items
+            .iter()
+            .any(|ty| type_mentions_size(*ty, sym, types, seen)),
+        _ => false,
     }
 }
 

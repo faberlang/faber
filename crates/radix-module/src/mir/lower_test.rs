@@ -4836,12 +4836,12 @@ incipit {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("cannot_infer_tensor_shape")
+            .any(|error| error.issue() == Some("cannot_infer_size_param")
                 && error
                     .args
                     .iter()
                     .any(|arg| arg.name == "param" && arg.value == "N")),
-        "expected SEM014 cannot_infer_tensor_shape for N, got {errors:?}"
+        "expected SEM014 cannot_infer_size_param for N, got {errors:?}"
     );
 }
 

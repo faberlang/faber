@@ -669,3 +669,23 @@ fn associated_size_conformance_rows_exist_in_en_and_la() {
         assert!(issues.contains_key("implet_missing_method"));
     }
 }
+
+#[test]
+fn size_param_inference_help_matches_locale_packs() {
+    let issue = "cannot_infer_size_param";
+    let expected = "pass the size explicitly (`<size N>`) or give the result a concrete type";
+    let args = [DiagnosticArg::new("issue", issue)];
+    assert_eq!(
+        super::semantic_help(SemanticErrorKind::TypeAnnotationAbsent, &args).as_deref(),
+        Some(expected)
+    );
+    for lang in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"]["SEM014"]["issues"][issue];
+        assert!(row["message"].as_str().unwrap().contains("{param}"));
+        assert_eq!(row["help"].as_str(), Some(expected));
+    }
+}

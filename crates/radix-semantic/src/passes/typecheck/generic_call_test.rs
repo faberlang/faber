@@ -671,3 +671,43 @@ incipit {
 // binds. `substitute_type_params` rewrites `T` to a fresh inference hole
 // inside the declared container; `unify_with_policy` then has to walk the
 // element (and capacity) slots, exactly as the `lista<T>` arm does.
+
+#[test]
+fn return_only_size_parameter_reports_its_name() {
+    rejects_with_args(
+        r"functio make<magnitudo N>() → tensor<f32, N> {
+    redde vacua
+}
+incipit {
+    make()
+}",
+        &[
+            DiagnosticArg::new("issue", "cannot_infer_size_param"),
+            DiagnosticArg::new("param", "N"),
+        ],
+    );
+    crate::test_support::analyze_ok_la(
+        r"functio make<magnitudo N>() → tensor<f32, N> {
+    redde vacua
+}
+incipit {
+    make<magnitudo 8>()
+}",
+    );
+}
+
+#[test]
+fn size_mentioned_in_parameter_keeps_shape_diagnostic_when_unbound() {
+    rejects_with_args(
+        r"functio take<magnitudo N>(tensor<f32, [N]> x) → numerus {
+    redde 1
+}
+incipit {
+    take(1)
+}",
+        &[
+            DiagnosticArg::new("issue", "cannot_infer_tensor_shape"),
+            DiagnosticArg::new("param", "N"),
+        ],
+    );
+}

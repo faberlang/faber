@@ -247,7 +247,7 @@ incipit {
     sit _ n ← need(1)
 }",
     );
-    rejects_with_issue(&fixture, "cannot_infer_tensor_shape");
+    rejects_with_issue(&fixture, "cannot_infer_size_param");
 }
 
 #[test]

@@ -590,6 +590,9 @@ fn semantic_range_reduction_help(args: &[DiagnosticArg]) -> Option<String> {
 /// Requires a recognized `issue`; no semantic type table is queried to distinguish the cases.
 fn semantic_missing_type_annotation_help(args: &[DiagnosticArg]) -> Option<String> {
     match arg_value(args, "issue")? {
+        "cannot_infer_size_param" => Some(
+            "pass the size explicitly (`<size N>`) or give the result a concrete type".to_owned(),
+        ),
         "cannot_infer_tensor_shape" => Some("provide a concrete tensor or sparsa shape".to_owned()),
         "bounded_capacity_unsolved" => {
             Some("write a concrete N (ascii<size 8>) or give the hole a bounded witness".to_owned())

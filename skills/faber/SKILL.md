@@ -574,6 +574,12 @@ locale pack.
 
 ## Generic Parameters
 
+Call sites can infer type and size parameters from value argument types, including
+in-scope size parameters forwarded to generic functions in another module. Supply
+explicit arguments for ambiguous or otherwise unbound parameters; a concrete
+expected result type can also constrain a result-only size. An unresolved size
+absent from value parameter types reports `SEM014 cannot_infer_size_param`.
+
 Generic parameters follow the declaration name in `<>`, ordered as type parameters, then `size`
 parameters, then `via` policy parameters: `fn f<T, size N, via V>(...)` (la `functio f<T, magnitudo N, via V>(...)`).
 A policy parameter is written `via V` (contextual: `<via>` alone remains an ordinary type parameter named `via`)

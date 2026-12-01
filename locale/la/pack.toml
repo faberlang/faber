@@ -4154,6 +4154,10 @@ help = "add an explicit type annotation"
 message = "cannot infer return type"
 help = "add an explicit type annotation"
 
+[diagnostics.SEM014.issues.cannot_infer_size_param]
+message = "cannot infer size parameter {param}"
+help = "pass the size explicitly (`<size N>`) or give the result a concrete type"
+
 [diagnostics.SEM014.issues.cannot_infer_tensor_shape]
 message = "cannot infer tensor shape"
 help = "provide a concrete tensor or sparsa shape"
