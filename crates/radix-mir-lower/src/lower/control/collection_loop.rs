@@ -1241,6 +1241,23 @@ impl FunctionBuilder<'_> {
             }
         }
 
+        // The indexed offset is multiplied in signed i64 before the start is
+        // applied. A representable final member alone does not prove that
+        // intermediate multiplication is representable.
+        for axis in &axes {
+            let offset = i128::from((shared_length - 1).max(0)) * i128::from(axis.stride);
+            let last = if axis.ascending {
+                i128::from(axis.start) + offset
+            } else {
+                i128::from(axis.start) - offset
+            };
+            if i64::try_from(offset).is_err() || (shared_length > 0 && i64::try_from(last).is_err()) {
+                self.errors
+                    .push(MirError::not_yet(span, "iteration lockstep range member before MIR lowering"));
+                return None;
+            }
+        }
+
         let index = self.next_local_id();
         let coordinate_name = coordinates.first().map(|(_, name)| *name);
         self.storage
