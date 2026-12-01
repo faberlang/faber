@@ -347,6 +347,9 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
             for param in &decl.type_params {
                 walk_type_param(visitor, param);
             }
+            for size in &decl.sizes {
+                visitor.visit_ident(&size.name);
+            }
             for method in &decl.methods {
                 visitor.visit_ident(&method.name);
                 for param in &method.params {

@@ -675,6 +675,21 @@ pub struct InterfaceDecl {
     pub type_params: Vec<TypeParam>,
     /// Contract method signatures in source order; no method bodies are stored here.
     pub methods: Vec<InterfaceMethod>,
+    /// Associated size declarations in source order.
+    pub sizes: Vec<InterfaceSize>,
+}
+
+/// A bodyless associated size declaration in an interface.
+#[derive(Debug)]
+pub struct InterfaceSize {
+    /// Comments and newlines preceding the declaration.
+    pub leading_trivia: Vec<Trivia>,
+    /// Annotations attached to the declaration.
+    pub annotations: Vec<Annotation>,
+    /// Declared size name.
+    pub name: Ident,
+    /// Source byte span covering the declaration.
+    pub span: Span,
 }
 
 /// A bodyless contract method signature and its authored modifiers and annotations.

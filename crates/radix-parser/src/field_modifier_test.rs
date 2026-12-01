@@ -122,6 +122,7 @@ fn interface_assoc_size_initializer_is_refused() {
         panic!("expected interface");
     };
     assert_eq!(interface.methods.len(), 1);
+    assert!(interface.sizes.is_empty());
     assert_parse_error_matches_la(
         source,
         ParseExpectation::Kind(ParseErrorKind::DeclarationInvalid),

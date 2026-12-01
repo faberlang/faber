@@ -981,6 +981,12 @@ fn syntax_visitor_visits_generic_declaration_types() {
             name: test_ident(1),
             type_params: vec![param()],
             methods: vec![],
+            sizes: vec![crate::InterfaceSize {
+                leading_trivia: vec![],
+                annotations: vec![],
+                name: test_ident(9),
+                span: Span::new(0, 1),
+            }],
         }),
         StmtKind::TypeAlias(crate::TypeAliasDecl {
             name: test_ident(1),
@@ -991,7 +997,7 @@ fn syntax_visitor_visits_generic_declaration_types() {
     ];
     for (kind, expected) in kinds.into_iter().zip([
         vec![1, 2, 3, 4, 5, 6, 7],
-        vec![1, 2, 3, 4, 5],
+        vec![1, 2, 3, 4, 5, 9],
         vec![1, 2, 3, 4, 5, 8],
     ]) {
         let stmt = Stmt {

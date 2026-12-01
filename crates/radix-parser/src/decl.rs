@@ -2119,6 +2119,7 @@ impl Parser {
             name,
             type_params,
             methods,
+            sizes: Vec::new(),
         }))
     }
 
