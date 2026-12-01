@@ -1478,14 +1478,14 @@ fn check_reduction_prelude(
 /// The binder walks the range as a `for range` binder does, with the same type and the same
 /// interval facts, so a body indexing a tensor by `k` is proved by the range's bounds.
 /// Numeric ranges can be folded directly when no term body is written; bodyless `count`
-/// counts walked elements, and `all` and `any` require boolean bodies. Bodyless `first`
-/// selects the first range value, while an authored body receives
-/// the range value as its binder and yields the term.
+/// counts walked elements, while bodyless `all`, `any` and `first` are refused by
+/// `reducta_range_source_requires_body`. A written body binds each range value, and an
+/// `all`, `any`, `count` or `first` term must be boolean. A `first` body is the predicate
+/// over the range value: the result is the first matching member, always optional.
 ///
 /// A range has no coordinates, no buckets and no lanes, so `at`, `per` and `thread` are
-/// refused by name. Positional arg-extrema are refused; `first` selects the first range value
-/// without a body, or the first value matching a predicate body, and is always optional. Extrema
-/// are optional unless an identity is written or the range's constant bounds prove it nonempty.
+/// refused by name. Positional arg-extrema are refused. Extrema are optional unless an
+/// identity is written or the range's constant bounds prove it nonempty.
 #[allow(clippy::too_many_arguments)]
 fn check_range_reduction_expr(
     checker: &mut TypeChecker<'_>,
