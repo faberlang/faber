@@ -812,6 +812,36 @@ surface = "nomen"
 [[library_members]]
 provider = "norma"
 module_path = ["console"]
+kind = "const"
+canonical = "out"
+surface = "out"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["console"]
+kind = "const"
+canonical = "out"
+surface = "out"
+
+[[library_members]]
+provider = "norma"
+module_path = ["console"]
+kind = "const"
+canonical = "err"
+surface = "err"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["console"]
+kind = "const"
+canonical = "err"
+surface = "err"
+
+[[library_members]]
+provider = "norma"
+module_path = ["console"]
 kind = "function"
 canonical = "read_bytes"
 surface = "hauri"

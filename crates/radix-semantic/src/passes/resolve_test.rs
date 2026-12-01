@@ -3523,3 +3523,34 @@ fn english_conversation_reference_cases_analyze_clean() {
         assert!(fixture.is_ok(), "{case}: {:?}", fixture.diagnostics);
     }
 }
+
+#[test]
+fn latin_norma_console_sink_identity_rows() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../lib/norma/locale/la/pack.toml");
+    let pack = crate::locale::LocalePack::from_library_members_path(path)
+        .expect("Latin Norma member fragment");
+    for (provider, package) in [("norma", None), ("package", Some("norma"))] {
+        let identity = InterfaceLibraryIdentity {
+            provider: provider.to_owned(),
+            package: package.map(str::to_owned),
+            module_path: vec!["console".to_owned()],
+        };
+        for name in ["out", "err"] {
+            assert_eq!(
+                pack.library_member_surface(&identity, None, InterfaceMemberKind::Const, name),
+                Some(name),
+                "{provider} console.{name}"
+            );
+            assert_eq!(
+                pack.library_member_surface(&identity, None, InterfaceMemberKind::Function, name),
+                None,
+                "sink must remain a const"
+            );
+        }
+        assert_eq!(
+            pack.library_member_surface(&identity, None, InterfaceMemberKind::Const, "other"),
+            None
+        );
+    }
+}
