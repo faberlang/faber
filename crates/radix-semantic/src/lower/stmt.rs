@@ -1516,6 +1516,18 @@ impl Lowerer<'_> {
         result
     }
 
+    fn mint_filum(&mut self, dir: &radix_syntax::Ident) -> radix_hir::HirFilum {
+        let mode = if self.interner.resolve(dir.name) == "group" {
+            radix_hir::HirFilumMode::Group
+        } else {
+            radix_hir::HirFilumMode::Lane
+        };
+        radix_hir::HirFilum {
+            mode,
+            domain: self.next_lane_domain(),
+        }
+    }
+
     fn lower_itera_input_inner(&mut self, iter_stmt: &IteraLowerInput<'_>) -> HirExpression {
         let conversions_match = iter_stmt.carried.is_some()
             || (iter_stmt.conversions.len() == iter_stmt.bindings.len()
@@ -1546,7 +1558,7 @@ impl Lowerer<'_> {
             // bindings shadowed by the head coordinates so typecheck can restore
             // them if an inner source names a coordinate owned by itself or a
             // later clause.
-            let lane = iter_stmt.filum.map(|_| self.next_lane_domain());
+            let lane = iter_stmt.filum.map(|dir| self.mint_filum(dir));
             let span = self.current_span;
             let mut shadowed_outer = super::FxHashMap::default();
             let flat_coords: Vec<(radix_hir::DefId, radix_lexer::Symbol)> = iter_stmt
@@ -1685,7 +1697,7 @@ impl Lowerer<'_> {
             kind: HirExpressionKind::For {
                 mode,
                 coordinates: coordinate_bindings,
-                filum: iter_stmt.filum.map(|_| self.next_lane_domain()),
+                filum: iter_stmt.filum.map(|dir| self.mint_filum(dir)),
                 binding,
                 binding_name,
                 binding_ty: None,
@@ -1711,7 +1723,7 @@ impl Lowerer<'_> {
         iter_stmt: &IteraLowerInput<'_>,
         index: usize,
         span: Span,
-        lane: Option<u32>,
+        lane: Option<radix_hir::HirFilum>,
         head_coords: &[(radix_hir::DefId, radix_lexer::Symbol)],
     ) -> HirExpression {
         let clause = &iter_stmt.clauses[index];

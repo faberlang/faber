@@ -724,7 +724,10 @@ fn visitor_walks_iteration_reduction_match_and_handler_in_semantic_order() {
                     HirExpressionKind::For {
                         mode: HirForMode::From,
                         coordinates: vec![(DefId(20), Symbol(20))],
-                        filum: Some(21),
+                        filum: Some(crate::HirFilum {
+                            mode: crate::HirFilumMode::Lane,
+                            domain: 21,
+                        }),
                         binding: DefId(22),
                         binding_name: Symbol(22),
                         binding_ty: None,

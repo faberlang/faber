@@ -2013,6 +2013,24 @@ pub struct HirReductionLockstep {
     pub binding: (DefId, Symbol),
 }
 
+/// Authored thread execution mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirFilumMode {
+    /// Independent lanes.
+    Lane,
+    /// Cooperative group (not yet lowered).
+    Group,
+}
+
+/// Authored mode and the domain shared by a comma-separated loop head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirFilum {
+    /// Authored directive word.
+    pub mode: HirFilumMode,
+    /// Domain unique within this lowering run.
+    pub domain: u32,
+}
+
 /// Expression taxonomy after AST-to-HIR normalization.
 ///
 /// Variants preserve language intent rather than backend strategy. For example,
@@ -2136,19 +2154,20 @@ pub enum HirExpressionKind {
         mode: HirForMode,
         /// Coordinate bindings from the optional `apud` clause.
         coordinates: Vec<(DefId, Symbol)>,
-        /// Authored `thread lane` directive (`filum_clause`), carried as data,
+        /// Authored `thread lane` or `thread group` directive (`filum_clause`), carried as data,
         /// not a binding: it defines no name and nothing enters the body
-        /// scope. The value is a lane-domain id minted by lowering, one per
+        /// scope. The domain id is minted by lowering, one per
         /// authored clause group and shared across that group's comma-head
         /// nests, so re-emission keeps one comma head apart from two nested
         /// `thread lane` loops. It is unique per lowering run and carries no
-        /// meaning across modules. The runner lowers the plain loop and
-        /// ignores it. An error that escapes a lane is admitted and follows
+        /// meaning across modules. Group mode is refused pending lowering. The
+        /// runner lowers a lane as a plain loop and ignores the metadata. An
+        /// error that escapes a lane is admitted and follows
         /// the kernel fault rule: backends must deliver the lowest failing
         /// lane's first throw site in program order, identical at every
         /// thread count, and may commit any subset of the other lanes'
         /// writes on a failing loop.
-        filum: Option<u32>,
+        filum: Option<HirFilum>,
         /// Element binding definition.
         binding: DefId,
         /// Element binding name.

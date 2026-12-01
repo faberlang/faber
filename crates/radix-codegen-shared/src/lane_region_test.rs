@@ -25,7 +25,10 @@ fn iteration(id: u32, mode: HirForMode, lane_domain: Option<u32>, span: Span) ->
         HirExpressionKind::For {
             mode,
             coordinates: Vec::new(),
-            filum: lane_domain,
+            filum: lane_domain.map(|domain| radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain,
+            }),
             binding: DefId(90),
             binding_name: Symbol(90),
             binding_ty: None,

@@ -1,10 +1,7 @@
-//! The `thread lane` directive re-emits the literal `lane` word.
+//! Thread directives retain their literal mode word on localized surfaces.
 //!
-//! The directive binds no name, so nothing authored survives in HIR to emit:
-//! the re-emitter writes the localized `filum` keyword followed by the
-//! literal `lane`. Taking the second word from the keyword table would
-//! localize it (vi `làn`) and the parser, which claims the bare `lane` only
-//! in this slot, would refuse the re-emitted source.
+//! Neither mode word is translated through the keyword table: the parser
+//! accepts the exact authored spelling in this directive slot.
 
 use super::*;
 use handroll::FxHashMap;
@@ -43,14 +40,14 @@ impl KeywordSurface for LocalizedSurface {
     }
 }
 
-fn threaded_loop(interner: &mut Interner) -> HirExpression {
+fn threaded_loop(interner: &mut Interner, mode: radix_hir::HirFilumMode) -> HirExpression {
     let binding_name = interner.intern("i");
     HirExpression {
         id: HirId(1),
         kind: HirExpressionKind::For {
             mode: HirForMode::Range,
             coordinates: Vec::new(),
-            filum: Some(1),
+            filum: Some(radix_hir::HirFilum { mode, domain: 1 }),
             binding: DefId(2),
             binding_name,
             binding_ty: None,
@@ -72,7 +69,7 @@ fn threaded_loop(interner: &mut Interner) -> HirExpression {
 fn a_localized_surface_still_emits_the_literal_lane_word() {
     let types = TypeTable::new();
     let mut interner = Interner::new();
-    let loop_expr = threaded_loop(&mut interner);
+    let loop_expr = threaded_loop(&mut interner, radix_hir::HirFilumMode::Lane);
     let codegen = FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(
@@ -84,4 +81,22 @@ fn a_localized_surface_still_emits_the_literal_lane_word() {
     let emitted = writer.finish();
     assert!(emitted.contains("luồng lane"), "{emitted:?}");
     assert!(!emitted.contains("làn"), "{emitted:?}");
+}
+
+#[test]
+fn a_localized_surface_emits_the_authored_group_word() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let loop_expr = threaded_loop(&mut interner, radix_hir::HirFilumMode::Group);
+    let codegen = FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.write_expr(
+        &loop_expr,
+        &FxHashMap::default(),
+        &LocalizedSurface,
+        &mut writer,
+    );
+    let emitted = writer.finish();
+    assert!(emitted.contains("luồng group"), "{emitted:?}");
+    assert!(!emitted.contains("luồng lane"), "{emitted:?}");
 }

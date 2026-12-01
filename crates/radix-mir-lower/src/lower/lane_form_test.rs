@@ -602,7 +602,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                 kind: HirExpressionKind::For {
                     mode: HirForMode::From,
                     coordinates: vec![(p, radix_lexer::Symbol(12)), (q, radix_lexer::Symbol(13))],
-                    filum: Some(1),
+                    filum: Some(radix_hir::HirFilum { mode: radix_hir::HirFilumMode::Lane, domain: 1 }),
                     binding: p,
                     binding_name: radix_lexer::Symbol(12),
                     binding_ty: None,

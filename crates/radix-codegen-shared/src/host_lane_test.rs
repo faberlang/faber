@@ -62,7 +62,10 @@ impl Fixture {
             HirExpressionKind::For {
                 mode: HirForMode::From,
                 coordinates: vec![(COORDINATE, Symbol(12))],
-                filum: Some(1),
+                filum: Some(radix_hir::HirFilum {
+                    mode: radix_hir::HirFilumMode::Lane,
+                    domain: 1,
+                }),
                 binding: ELEMENT,
                 binding_name: Symbol(13),
                 binding_ty: Some(self.scalar),

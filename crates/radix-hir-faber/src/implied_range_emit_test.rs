@@ -120,7 +120,10 @@ fn threaded_loop_expr(
         kind: HirExpressionKind::For {
             mode: HirForMode::Range,
             coordinates,
-            filum: Some(lane_domain),
+            filum: Some(radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain: lane_domain,
+            }),
             binding: DefId(id + 1),
             binding_name,
             binding_ty: None,
@@ -244,7 +247,10 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
         kind: HirExpressionKind::For {
             mode: radix_hir::HirForMode::From,
             coordinates: vec![(DefId(6), j)],
-            filum: Some(5),
+            filum: Some(radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain: 5,
+            }),
             binding: DefId(7),
             binding_name: col,
             binding_ty: None,
@@ -265,7 +271,10 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
         kind: HirExpressionKind::For {
             mode: radix_hir::HirForMode::From,
             coordinates: vec![(DefId(3), r), (DefId(4), c)],
-            filum: Some(5),
+            filum: Some(radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain: 5,
+            }),
             binding: DefId(5),
             binding_name: cell,
             binding_ty: None,
@@ -546,7 +555,10 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
         kind: HirExpressionKind::For {
             mode: HirForMode::Range,
             coordinates: Vec::new(),
-            filum: Some(7),
+            filum: Some(radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain: 7,
+            }),
             binding: DefId(4),
             binding_name: c,
             binding_ty: None,
@@ -582,7 +594,10 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
         kind: HirExpressionKind::For {
             mode: HirForMode::Range,
             coordinates: Vec::new(),
-            filum: Some(7),
+            filum: Some(radix_hir::HirFilum {
+                mode: radix_hir::HirFilumMode::Lane,
+                domain: 7,
+            }),
             binding: DefId(3),
             binding_name: r,
             binding_ty: None,

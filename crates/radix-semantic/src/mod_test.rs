@@ -588,3 +588,53 @@ fn filum_group_loop_guard_covers_multi_source_heads() {
         );
     }
 }
+
+#[test]
+fn filum_group_mode_is_preserved_in_lowered_recovery_hir() {
+    use radix_hir::visit::{HirVisitor, walk_expr};
+    use radix_hir::{HirExpression, HirExpressionKind, HirFilum, HirFilumMode};
+    #[derive(Default)]
+    struct Modes(Vec<HirFilum>);
+    impl HirVisitor for Modes {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if let HirExpressionKind::For { filum: Some(f), .. } = &expr.kind {
+                self.0.push(*f);
+            }
+            walk_expr(self, expr);
+        }
+    }
+    for (word, mode) in [("lane", HirFilumMode::Lane), ("group", HirFilumMode::Group)] {
+        let source =
+            format!("incipit {{ itera ex [1, 2], ex [3, 4] filum {word} sit x, y {{ }} }}");
+        let parsed = radix_parser::parse(crate::test_support::lex_latin(&source));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut interner = parsed.interner;
+        let mut resolver = crate::scope::Resolver::new();
+        let mut types = crate::TypeTable::new();
+        let mut lowerer = crate::lower::Lowerer::new_with_contracts(
+            &mut resolver,
+            &mut types,
+            &mut interner,
+            None,
+            None,
+            None,
+        );
+        let module = lowerer.lower_program(&parsed.program.unwrap());
+        let mut modes = Modes::default();
+        modes.visit_program(&module);
+        assert_eq!(modes.0.len(), 2, "{word}: {:?}", modes.0);
+        assert_eq!(modes.0[0].mode, mode);
+        assert_eq!(modes.0[0], modes.0[1]);
+        let errors = lowerer.take_errors();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|e| e
+                    .args
+                    .iter()
+                    .any(|a| a.name == "issue" && a.value == "filum_group_lowering_pending"))
+                .count(),
+            usize::from(word == "group")
+        );
+    }
+}

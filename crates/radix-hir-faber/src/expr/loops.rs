@@ -175,7 +175,7 @@ impl crate::FaberCodegen<'_> {
             }
         }
         self.write_apud_coordinates(&chain_coords, env.surface, writer);
-        self.write_thread_clause(thread_clause.is_some(), env.surface, writer);
+        self.write_thread_clause(thread_clause.map(|f| f.mode), env.surface, writer);
         writer.write(" ");
         write_loop_binder_marker(writer, *mutable, env.surface);
         writer.write(" ");
@@ -234,7 +234,7 @@ impl crate::FaberCodegen<'_> {
         } else {
             self.write_apud_coordinates(coordinates, env.surface, writer);
         }
-        self.write_thread_clause(thread_clause.is_some(), env.surface, writer);
+        self.write_thread_clause(thread_clause.map(|f| f.mode), env.surface, writer);
         // A destructuring binder lowers to a synthetic element local
         // plus a leading run of pattern locals; re-sugar that run.
         let pattern = self.destructure_run(&block.statements[range_skip..]);
@@ -575,7 +575,7 @@ impl crate::FaberCodegen<'_> {
         if self.is_synthetic_itera_binder(*binding_name) {
             return None;
         }
-        let lane = *lane;
+        let lane = lane.domain;
         let mutable = *mutable;
         let mut current = expression;
         let mut chain = Vec::new();
@@ -588,7 +588,7 @@ impl crate::FaberCodegen<'_> {
             ..
         } = &current.kind
         {
-            if *current_lane != lane
+            if current_lane.domain != lane
                 || *current_mutable != mutable
                 || self.is_synthetic_itera_binder(*binding_name)
             {
@@ -634,7 +634,7 @@ impl crate::FaberCodegen<'_> {
         else {
             return None;
         };
-        if *nested_lane != lane
+        if nested_lane.domain != lane
             || *nested_mutable != mutable
             || self.is_synthetic_itera_binder(*nested_binding)
         {
@@ -673,17 +673,20 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Emit the required `thread lane` directive clause; `false` omits it.
+    /// Emit the authored thread directive clause, if present.
     pub(super) fn write_thread_clause(
         &self,
-        authored: bool,
+        authored: Option<radix_hir::HirFilumMode>,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        if authored {
+        if let Some(mode) = authored {
             writer.write(" ");
             writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Filum));
-            writer.write(" lane");
+            writer.write(match mode {
+                radix_hir::HirFilumMode::Lane => " lane",
+                radix_hir::HirFilumMode::Group => " group",
+            });
         }
     }
 }
