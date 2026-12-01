@@ -2065,18 +2065,13 @@ impl Resolver {
             .unwrap_or(false)
     }
 
-    /// Structured import-seam issue when `member` exists but is not importable.
-    ///
-    /// Returns `None` both for admitted declarations and for missing tier metadata. This classifies
-    /// visibility only; callers still check member existence and surface admission. Missing seam
-    /// flags are cross-package, and no diagnostic is emitted here.
-    #[must_use]
     /// Record the sibling import specifier a test-section unit implicitly
     /// self-imports its program section under.
     ///
     /// `specifier` is the exact spelling of the synthesized selective import
     /// (`./<stem>`); it must match a key installed into the namespace tables by
     /// the same contract. Setting it twice keeps the last value.
+    #[must_use]
     pub fn set_self_test_import(&mut self, specifier: &str, interner: &mut Interner) -> LexSymbol {
         let symbol = interner.intern(specifier);
         self.namespaces.self_test_import = Some(symbol);
@@ -2098,6 +2093,11 @@ impl Resolver {
             .map(|_| "test_section_module_private")
     }
 
+    /// Structured import-seam issue when `member` exists but is not importable.
+    ///
+    /// Returns `None` both for admitted declarations and for missing tier metadata. This classifies
+    /// visibility only; callers still check member existence and surface admission. Missing seam
+    /// flags are cross-package, and no diagnostic is emitted here.
     pub fn namespace_member_rejection_issue(
         &self,
         namespace: LexSymbol,
@@ -2757,10 +2757,7 @@ impl Resolver {
             .map(String::as_str)
     }
 
-    /// Clone callable-member lists of imported type exports that have a nominal definition.
-    ///
-    /// Returns only nonempty lists, in unspecified export order. Struct methods are provided by
-    /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
+    /// Comparable type-parameter flags keyed by imported nominal definition.
     #[must_use]
     pub fn imported_comparable_nominals(&self) -> &FxHashMap<DefId, Vec<bool>> {
         &self.imported_interfaces.comparable_nominals
@@ -2823,6 +2820,10 @@ impl Resolver {
             .map(Vec::as_slice)
     }
 
+    /// Clone callable-member lists of imported type exports that have a nominal definition.
+    ///
+    /// Returns only nonempty lists, in unspecified export order. Struct methods are provided by
+    /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
     #[must_use]
     pub fn imported_file_interfaces(&self) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
         self.imported_interfaces
