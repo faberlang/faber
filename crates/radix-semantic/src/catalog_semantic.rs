@@ -1098,7 +1098,7 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
                 .to_owned(),
         ),
         "gpu_builtin_device_function_required" => {
-            Some("call GPU builtins only inside @ nucleum or @ nucleum fragment functions".to_owned())
+            Some("call GPU builtins only inside kernel functions or manifest-declared fragment stages".to_owned())
         }
         "nucleum_fragment_context" => Some(nucleum_fragment_context_help(args)),
         "nucleum_fragment_effect" => nucleum_fragment_effect_help(args),

@@ -2659,7 +2659,7 @@ help = "استخدم عرض مخزن بمحاذاة الصفحة (p1..p32 أو p
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call صالح فقط داخل device functions"
-help = "استدع GPU builtins فقط داخل دوال @ nucleum أو @ nucleum fragment"
+help = "استدع GPU builtins فقط داخل دوال @ nucleum أو مراحل @ fragment المعلنة في manifest"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "GPU builtin call لا يقبل type arguments"

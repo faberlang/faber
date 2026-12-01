@@ -2674,7 +2674,7 @@ help = "सामान्य पृष्ठ पैरामीटर के �
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call केवल device functions के भीतर मान्य है"
-help = "GPU builtins को केवल @ nucleum या @ nucleum fragment functions के भीतर call करें"
+help = "GPU builtins को केवल @ nucleum functions या manifest में घोषित @ fragment stages के भीतर call करें"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "GPU builtin call type arguments स्वीकार नहीं करता"

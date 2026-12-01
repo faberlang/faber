@@ -2695,7 +2695,7 @@ help = "dùng độ rộng bộ đệm căn theo trang (p1..p32 hoặc pages<siz
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "lời gọi builtin GPU chỉ hợp lệ bên trong các hàm thiết bị"
-help = "chỉ gọi builtin GPU bên trong các hàm @ nucleum hoặc @ nucleum fragment"
+help = "chỉ gọi builtin GPU bên trong các hàm @ nucleum hoặc các giai đoạn @ fragment được khai báo trong manifest"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "lời gọi builtin GPU không nhận đối số kiểu"

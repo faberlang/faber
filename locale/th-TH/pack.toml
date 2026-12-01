@@ -2674,7 +2674,7 @@ help = "ใช้ความกว้างบัฟเฟอร์ที่จ
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "การเรียก GPU builtin ใช้ได้เฉพาะภายในฟังก์ชัน device"
-help = "เรียก GPU builtin เฉพาะภายในฟังก์ชัน @ nucleum หรือ @ nucleum fragment"
+help = "เรียก GPU builtin เฉพาะภายในฟังก์ชัน @ nucleum หรือขั้นตอน @ fragment ที่ประกาศใน manifest"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "การเรียก GPU builtin ไม่รับอาร์กิวเมนต์ชนิดข้อมูล"

@@ -3668,7 +3668,7 @@ help = "da verbum consilii validum (ut `summa`, `maxima`, `minima`, `ascendens`,
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin call is only valid inside device functions"
-help = "call GPU builtins only inside @ nucleum or @ nucleum fragment functions"
+help = "call GPU builtins only inside @ nucleum functions or manifest-declared @ fragment stages"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "GPU builtin call does not accept type arguments"

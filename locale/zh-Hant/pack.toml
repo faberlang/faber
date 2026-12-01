@@ -2699,7 +2699,7 @@ help = "使用按頁寬對齊的緩衝區寬度（p1..p32 或 pages<size N>）�
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU 內建呼叫僅能在裝置函式內使用"
-help = "僅在 @ nucleum 或 @ nucleum fragment 函式內呼叫 GPU 內建項目"
+help = "僅在 @ nucleum 函式或資訊清單宣告的 @ fragment 階段內呼叫 GPU 內建項目"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "GPU 內建呼叫不接受型別引數"

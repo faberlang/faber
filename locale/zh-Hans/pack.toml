@@ -2707,7 +2707,7 @@ help = "使用按页宽对齐的缓冲区宽度（p1..p32 或 pages<size N>）�
 
 [diagnostics.SEM011.issues.gpu_builtin_device_function_required]
 message = "GPU builtin 调用仅在 device 函数内有效"
-help = "仅在 @ nucleum 或 @ nucleum fragment 函数内调用 GPU builtins"
+help = "仅在 @ nucleum 函数或清单声明的 @ fragment 阶段内调用 GPU builtins"
 
 [diagnostics.SEM011.issues.gpu_builtin_type_args]
 message = "GPU builtin 调用不接受 type arguments"
