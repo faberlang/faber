@@ -189,6 +189,47 @@ fn concrete_parameterized_integer_matches_all_shorthand_widths() {
 }
 
 #[test]
+fn parameterized_integer_types_preserve_shorthand_equality_and_hash() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    fn hash_type(ty: &Type) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        ty.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    let mut types = TypeTable::new();
+    for (bits, signed, width) in [
+        (3, true, NumericWidth::SignedBits(3)),
+        (8, true, NumericWidth::I8),
+        (1, false, NumericWidth::UnsignedBits(1)),
+        (64, false, NumericWidth::U64),
+    ] {
+        let index = types.intern_index(IndexExpr::Literal(bits));
+        let parameterized = types
+            .concrete_parameterized_integer(index, signed)
+            .unwrap()
+            .unwrap();
+        let shorthand = types.sized_numeric(Primitive::Int, width);
+        assert_eq!(parameterized, shorthand);
+        assert!(types.equals(parameterized, shorthand));
+        assert_eq!(
+            hash_type(types.get(parameterized)),
+            hash_type(&Type::SizedNumeric(Primitive::Int, width))
+        );
+        let value = types.primitive(Primitive::Value);
+        assert!(types.is_assignable(parameterized, value));
+    }
+    let signed = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let unsigned = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let bare_int = types.primitive(Primitive::Int);
+    assert!(types.equals(signed, bare_int));
+    assert!(types.equals(bare_int, signed));
+    assert!(!types.equals(unsigned, bare_int));
+    assert!(!types.equals(bare_int, unsigned));
+}
+
+#[test]
 fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
     let mut types = TypeTable::new();
     let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));
