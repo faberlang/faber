@@ -139,6 +139,8 @@ pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedF
                 args: err.args.clone(),
                 span: err.span,
                 diagnostic_id: err.diagnostic_id,
+                fixes: Vec::new(),
+                hard_error: false,
             })
             .collect();
         return AnalyzedFixture {

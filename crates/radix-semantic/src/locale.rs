@@ -40,7 +40,10 @@ use crate::{
     BuiltinTensorEdgePolicy, CollectionKind, Primitive, TensorFamilyKind, collection_type_specs,
     primitive_type_specs, tensor_family_type_specs,
 };
-use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
+use radix_diagnostics::{
+    Diagnostic, DiagnosticArg, DiagnosticFix, DiagnosticId, DiagnosticPhase, Edition,
+    FixApplicability, SemanticErrorKind, WarningKind,
+};
 use radix_intrinsics::{
     CONSTRUCTOR_INTRINSICS, ConstructorIntrinsic, INTRINSICS, IntrinsicReceiver,
     SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind, lookup_constructor,
@@ -205,7 +208,7 @@ pub fn specialized_conversion_policy(
 /// produce `LocalePackIssue::UnsupportedSchemaVersion` rather than migration.
 /// Image reconstruction also checks this revision, independently of the row
 /// layout revision in [`LOCALE_PACK_IMAGE_VERSION`].
-pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 1;
+pub const LOCALE_PACK_SCHEMA_VERSION: u32 = 2;
 
 /// Reader spellings, member projections, diagnostic templates, and derived lookups.
 ///
@@ -250,11 +253,23 @@ pub struct LocalePack {
     /// unchanged; reverse lookup requires an explicit row. Mutation leaves
     /// intrinsic lookup caches stale.
     pub intrinsics: BTreeMap<String, IntrinsicBinding>,
+    /// Deprecated keyword, type, and intrinsic aliases (`alias → (key, retired)`).
+    pub deprecated: DeprecatedSpellings,
+    /// Deprecated scoped library-member surfaces alongside active member rows.
+    pub deprecated_library_members: BTreeMap<
+        InterfaceLibraryIdentity,
+        BTreeMap<LibraryMemberKey, Vec<DeprecatedLibraryMember>>,
+    >,
     /// Stable diagnostic code to message/help templates and issue-specific rows.
     /// Missing codes are allowed and cause rendering to return `Ok(None)`.
     pub diagnostics: BTreeMap<String, DiagnosticTemplate>,
     /// Prompt and exemplar references carried for source-generation consumers.
     pub llm: LlmArtifacts,
+
+    /// Parse-time schema defects from `[deprecated.*]` or `[[library_members]]`
+    /// (such as unknown edition names or cross-edition duplicate aliases).
+    /// Always empty on valid packs and reconstructed images.
+    deprecated_parse_issues: Vec<LocalePackIssue>,
 
     // Reverse-lookup surface caches for the HIR→Faber emit direction.
     //
@@ -307,6 +322,15 @@ pub struct LocalePack {
     // methods share the `[intrinsics]` rows but are checked bespoke, so they
     // keep their own family-scoped reverse cache.
     sermo_view_canonical_by_surface: HashMap<SermoViewKind, HashMap<String, String>>,
+
+    // NFKC-normalized reverse caches for `[deprecated.*]` tables, built by `rebuild_surfaces`.
+    deprecated_keywords_by_spelling: HashMap<String, DeprecatedSpelling>,
+    deprecated_types_by_spelling: HashMap<String, DeprecatedSpelling>,
+    deprecated_intrinsics_by_surface:
+        HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>>,
+    deprecated_constructors_by_surface:
+        HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>>,
+    deprecated_sermo_views_by_surface: HashMap<SermoViewKind, HashMap<String, DeprecatedSpelling>>,
 }
 
 impl LocalePack {
@@ -750,6 +774,176 @@ impl LocalePack {
                 .or_default()
                 .extend(members.clone());
         }
+        for (identity, members) in &fragment.deprecated_library_members {
+            self.deprecated_library_members
+                .entry(identity.clone())
+                .or_default()
+                .extend(members.clone());
+        }
+    }
+
+    /// Look up a deprecated keyword alias (NFKC-normalized) and derive its active replacement.
+    #[must_use]
+    pub fn deprecated_keyword(&self, text: &str) -> Option<DeprecatedSpellingMatch<'_>> {
+        let entry = lookup_nfkc_deprecated(&self.deprecated_keywords_by_spelling, text)?;
+        let replacement = self
+            .keyword_surfaces
+            .get(entry.key.as_str())
+            .map_or(entry.key.as_str(), String::as_str);
+        Some(DeprecatedSpellingMatch {
+            alias: entry.alias.as_str(),
+            key: entry.key.as_str(),
+            replacement,
+            retired: entry.retired,
+        })
+    }
+
+    /// Look up a deprecated type alias (NFKC-normalized) and derive its active replacement.
+    #[must_use]
+    pub fn deprecated_type(&self, text: &str) -> Option<DeprecatedSpellingMatch<'_>> {
+        let entry = lookup_nfkc_deprecated(&self.deprecated_types_by_spelling, text)?;
+        let replacement = self
+            .types
+            .get(entry.key.as_str())
+            .map(|binding| binding.canonical.as_str())
+            .or_else(|| type_binding_kind_for_key(&entry.key).map(|kind| self.type_surface(kind)))
+            .unwrap_or(entry.key.as_str());
+        Some(DeprecatedSpellingMatch {
+            alias: entry.alias.as_str(),
+            key: entry.key.as_str(),
+            replacement,
+            retired: entry.retired,
+        })
+    }
+
+    /// Look up a deprecated value-method intrinsic alias within `receiver` and derive its active replacement.
+    #[must_use]
+    pub fn deprecated_intrinsic(
+        &self,
+        receiver: IntrinsicReceiver,
+        surface: &str,
+    ) -> Option<DeprecatedSpellingMatch<'_>> {
+        let by_surface = self.deprecated_intrinsics_by_surface.get(&receiver)?;
+        let entry = lookup_nfkc_deprecated(by_surface, surface)?;
+        let replacement = self.intrinsic_surface(entry.key.as_str());
+        Some(DeprecatedSpellingMatch {
+            alias: entry.alias.as_str(),
+            key: entry.key.as_str(),
+            replacement,
+            retired: entry.retired,
+        })
+    }
+
+    /// Look up a deprecated type-receiver constructor intrinsic alias and derive its active replacement.
+    #[must_use]
+    pub fn deprecated_constructor_intrinsic(
+        &self,
+        receiver: IntrinsicReceiver,
+        surface: &str,
+    ) -> Option<DeprecatedSpellingMatch<'_>> {
+        let by_surface = self.deprecated_constructors_by_surface.get(&receiver)?;
+        let entry = lookup_nfkc_deprecated(by_surface, surface)?;
+        let replacement = self.intrinsic_surface(entry.key.as_str());
+        Some(DeprecatedSpellingMatch {
+            alias: entry.alias.as_str(),
+            key: entry.key.as_str(),
+            replacement,
+            retired: entry.retired,
+        })
+    }
+
+    /// Look up a deprecated directional sermo view-method alias and derive its active replacement.
+    #[must_use]
+    pub fn deprecated_sermo_view_method(
+        &self,
+        view: SermoViewKind,
+        surface: &str,
+    ) -> Option<DeprecatedSpellingMatch<'_>> {
+        let by_surface = self.deprecated_sermo_views_by_surface.get(&view)?;
+        let entry = lookup_nfkc_deprecated(by_surface, surface)?;
+        let replacement = self.intrinsic_surface(entry.key.as_str());
+        Some(DeprecatedSpellingMatch {
+            alias: entry.alias.as_str(),
+            key: entry.key.as_str(),
+            replacement,
+            retired: entry.retired,
+        })
+    }
+
+    /// Return all deprecated surface declarations for one canonical library member,
+    /// deriving the active localized replacement from this pack.
+    #[must_use]
+    pub fn deprecated_library_member_surfaces(
+        &self,
+        identity: &InterfaceLibraryIdentity,
+        owner: Option<&str>,
+        kind: InterfaceMemberKind,
+        canonical: &str,
+    ) -> Vec<DeprecatedLibraryMemberMatch<'_>> {
+        let key = LibraryMemberKey {
+            owner: owner.map(str::to_owned),
+            kind,
+            canonical: canonical.to_owned(),
+        };
+        let Some((stored_key, entries)) = self
+            .deprecated_library_members
+            .get(identity)
+            .and_then(|members| members.get_key_value(&key))
+        else {
+            return Vec::new();
+        };
+        let replacement = self
+            .library_member_surface(identity, owner, kind, canonical)
+            .unwrap_or(stored_key.canonical.as_str());
+        entries
+            .iter()
+            .map(|entry| DeprecatedLibraryMemberMatch {
+                alias: entry.surface.as_str(),
+                canonical: stored_key.canonical.as_str(),
+                replacement,
+                retired: entry.retired,
+            })
+            .collect()
+    }
+
+    /// Look up a deprecated library-member surface within `(identity, owner, kind)`.
+    #[must_use]
+    pub fn deprecated_library_member(
+        &self,
+        identity: &InterfaceLibraryIdentity,
+        owner: Option<&str>,
+        kind: InterfaceMemberKind,
+        surface: &str,
+    ) -> Option<DeprecatedLibraryMemberMatch<'_>> {
+        let normalized_query: Option<String> =
+            (!surface.is_ascii()).then(|| surface.nfkc().collect());
+        let query = normalized_query.as_deref().unwrap_or(surface);
+        self.deprecated_library_members
+            .get(identity)?
+            .iter()
+            .find_map(|(key, entries)| {
+                if key.owner.as_deref() != owner || key.kind != kind {
+                    return None;
+                }
+                let matched = entries.iter().find(|entry| {
+                    if entry.surface == query {
+                        true
+                    } else if !entry.surface.is_ascii() {
+                        entry.surface.nfkc().collect::<String>() == query
+                    } else {
+                        false
+                    }
+                })?;
+                let replacement = self
+                    .library_member_surface(identity, owner, kind, &key.canonical)
+                    .unwrap_or(key.canonical.as_str());
+                Some(DeprecatedLibraryMemberMatch {
+                    alias: matched.surface.as_str(),
+                    canonical: key.canonical.as_str(),
+                    replacement,
+                    retired: matched.retired,
+                })
+            })
     }
 
     /// Return the localized (or canonical identity) surface spelling for one
@@ -849,6 +1043,15 @@ impl LocalePack {
             build_intrinsic_canonical_by_surface(&self.intrinsics);
         self.sermo_view_canonical_by_surface =
             build_sermo_view_canonical_by_surface(&self.intrinsics);
+        self.deprecated_keywords_by_spelling =
+            build_deprecated_spelling_map(&self.deprecated.keywords);
+        self.deprecated_types_by_spelling = build_deprecated_spelling_map(&self.deprecated.types);
+        self.deprecated_intrinsics_by_surface =
+            build_deprecated_intrinsic_by_surface(&self.deprecated.intrinsics);
+        self.deprecated_constructors_by_surface =
+            build_deprecated_constructor_by_surface(&self.deprecated.intrinsics);
+        self.deprecated_sermo_views_by_surface =
+            build_deprecated_sermo_view_by_surface(&self.deprecated.intrinsics);
     }
 
     /// Render localized message/help text for a normalized diagnostic when this
@@ -1237,6 +1440,92 @@ fn build_sermo_view_canonical_by_surface(
     by_view
 }
 
+/// Look up an entry in an NFKC-keyed deprecated spelling map with an ASCII fast path.
+fn lookup_nfkc_deprecated<'a>(
+    map: &'a HashMap<String, DeprecatedSpelling>,
+    surface: &str,
+) -> Option<&'a DeprecatedSpelling> {
+    if let Some(entry) = map.get(surface) {
+        return Some(entry);
+    }
+    if surface.is_ascii() {
+        return None;
+    }
+    let normalized: String = surface.nfkc().collect();
+    map.get(&normalized)
+}
+
+/// Build an NFKC-keyed deprecated spelling cache for keywords or types.
+fn build_deprecated_spelling_map(
+    rows: &BTreeMap<String, DeprecatedSpelling>,
+) -> HashMap<String, DeprecatedSpelling> {
+    rows.values()
+        .map(|entry| (entry.alias.nfkc().collect::<String>(), entry.clone()))
+        .collect()
+}
+
+/// Build the (receiver family, NFKC alias) → deprecated intrinsic cache.
+fn build_deprecated_intrinsic_by_surface(
+    rows: &BTreeMap<String, DeprecatedSpelling>,
+) -> HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> {
+    let mut by_family: HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> =
+        HashMap::new();
+    for entry in rows.values() {
+        let normalized: String = entry.alias.nfkc().collect();
+        for intrinsic in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+            if intrinsic.faber_name == entry.key {
+                by_family
+                    .entry(intrinsic.receiver)
+                    .or_default()
+                    .entry(normalized.clone())
+                    .or_insert_with(|| entry.clone());
+            }
+        }
+    }
+    by_family
+}
+
+/// Build the (receiver family, NFKC alias) → deprecated constructor intrinsic cache.
+fn build_deprecated_constructor_by_surface(
+    rows: &BTreeMap<String, DeprecatedSpelling>,
+) -> HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> {
+    let mut by_family: HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> =
+        HashMap::new();
+    for entry in rows.values() {
+        let normalized: String = entry.alias.nfkc().collect();
+        for intrinsic in CONSTRUCTOR_INTRINSICS {
+            if intrinsic.faber_name == entry.key {
+                by_family
+                    .entry(intrinsic.receiver)
+                    .or_default()
+                    .entry(normalized.clone())
+                    .or_insert_with(|| entry.clone());
+            }
+        }
+    }
+    by_family
+}
+
+/// Build the (sermo view, NFKC alias) → deprecated view-method cache.
+fn build_deprecated_sermo_view_by_surface(
+    rows: &BTreeMap<String, DeprecatedSpelling>,
+) -> HashMap<SermoViewKind, HashMap<String, DeprecatedSpelling>> {
+    let mut by_view: HashMap<SermoViewKind, HashMap<String, DeprecatedSpelling>> = HashMap::new();
+    for entry in rows.values() {
+        let normalized: String = entry.alias.nfkc().collect();
+        for method in SERMO_VIEW_METHODS {
+            if method.faber_name == entry.key {
+                by_view
+                    .entry(method.view)
+                    .or_default()
+                    .entry(normalized.clone())
+                    .or_insert_with(|| entry.clone());
+            }
+        }
+    }
+    by_view
+}
+
 /// Collect canonical type identities with no localized row, by diffing the
 /// cache against the static type registry's canonical kinds.
 fn build_type_fallbacks(type_surfaces: &HashMap<TypeBindingKind, String>) -> Vec<TypeBindingKind> {
@@ -1494,6 +1783,133 @@ pub struct LibraryMemberKey {
     pub kind: InterfaceMemberKind,
     /// Nonempty source/interface name before reader-locale projection.
     pub canonical: String,
+}
+
+/// Which reader-pack spelling table owned a deprecated spelling entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeprecatedSpellingKind {
+    /// Keyword spelling from `[deprecated.*.keywords]`.
+    Keyword,
+    /// Type spelling from `[deprecated.*.types]`.
+    Type,
+    /// Intrinsic method/constructor/view spelling from `[deprecated.*.intrinsics]`.
+    Intrinsic,
+    /// Library member spelling from `[[library_members]]` (`deprecated = true` / `retired = ...`).
+    LibraryMember,
+}
+
+impl DeprecatedSpellingKind {
+    /// Stable diagnostic `kind` argument rendered in `LOCALE005`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Keyword => "keyword",
+            Self::Type => "type",
+            Self::Intrinsic => "intrinsic",
+            Self::LibraryMember => "library member",
+        }
+    }
+}
+
+/// One deprecated spelling row (`alias = "key"`) from `[deprecated.*]` tables.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeprecatedSpelling {
+    /// Deprecated reader surface spelling written in source.
+    pub alias: String,
+    /// Target canonical Latin registry key.
+    pub key: String,
+    /// Edition at which this alias becomes a hard error, or `None` for warn-only.
+    pub retired: Option<Edition>,
+}
+
+/// Deprecated keyword, type, and intrinsic spelling tables owned by a [`LocalePack`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeprecatedSpellings {
+    /// Deprecated keyword aliases keyed by raw TOML alias string.
+    pub keywords: BTreeMap<String, DeprecatedSpelling>,
+    /// Deprecated type aliases keyed by raw TOML alias string.
+    pub types: BTreeMap<String, DeprecatedSpelling>,
+    /// Deprecated intrinsic aliases keyed by raw TOML alias string.
+    pub intrinsics: BTreeMap<String, DeprecatedSpelling>,
+}
+
+impl DeprecatedSpellings {
+    /// Whether no deprecated keyword, type, or intrinsic aliases are declared.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.keywords.is_empty() && self.types.is_empty() && self.intrinsics.is_empty()
+    }
+}
+
+/// One deprecated surface row on a scoped `[[library_members]]` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeprecatedLibraryMember {
+    /// Deprecated surface spelling written by consumers.
+    pub surface: String,
+    /// Edition at which this surface becomes a hard error, or `None` for warn-only.
+    pub retired: Option<Edition>,
+}
+
+/// Result of matching a deprecated keyword, type, or intrinsic spelling against a [`LocalePack`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeprecatedSpellingMatch<'a> {
+    /// Deprecated source spelling declared in the pack.
+    pub alias: &'a str,
+    /// Canonical Latin registry key.
+    pub key: &'a str,
+    /// Active localized replacement spelling derived from the file's active [`LocalePack`].
+    pub replacement: &'a str,
+    /// Edition at which this spelling becomes a hard error, or `None` for warn-only.
+    pub retired: Option<Edition>,
+}
+
+/// Result of matching a deprecated library-member spelling against a [`LocalePack`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeprecatedLibraryMemberMatch<'a> {
+    /// Deprecated source spelling declared in the pack.
+    pub alias: &'a str,
+    /// Canonical library member name.
+    pub canonical: &'a str,
+    /// Active localized replacement spelling derived from the file's active [`LocalePack`].
+    pub replacement: &'a str,
+    /// Edition at which this spelling becomes a hard error, or `None` for warn-only.
+    pub retired: Option<Edition>,
+}
+
+/// Build the shared `LOCALE005` / `I0008` semantic diagnostic and `MachineApplicable` `TextEdit`
+/// for a deprecated or retired intrinsic or library-member spelling.
+///
+/// When `retired` is `Some(r)` and `edition >= r`, produces a hard semantic error
+/// (`SemanticError::is_error() == true`); otherwise produces a soft `DeprecatedSpelling`
+/// advisory governed by `DiagnosticPolicy` (`Info` by default, promoted by `--deny-deprecated`).
+#[must_use]
+pub fn deprecated_spelling_semantic_error(
+    edition: Edition,
+    kind: DeprecatedSpellingKind,
+    alias: &str,
+    replacement: &str,
+    retired: Option<Edition>,
+    span: radix_lexer::Span,
+) -> crate::SemanticError {
+    let is_retired = retired.is_some_and(|r| edition >= r);
+    let mut err = crate::SemanticError::from_id(
+        DiagnosticId::LocaleSpellingDeprecated,
+        SemanticErrorKind::Warning(WarningKind::DeprecatedSpelling),
+        span,
+    )
+    .with_hard_error(is_retired)
+    .with_arg("kind", kind.as_str())
+    .with_arg("alias", alias)
+    .with_arg("replacement", replacement)
+    .with_fix(DiagnosticFix::single(
+        FixApplicability::MachineApplicable,
+        span,
+        replacement.to_owned(),
+    ));
+    if let Some(retired_edition) = retired {
+        err = err.with_arg("retired", retired_edition.name());
+    }
+    err
 }
 
 /// Compiler-owned identity behind a pack's type row, independent of spelling.
@@ -1767,6 +2183,48 @@ pub enum LocalePackIssue {
         /// Message or help field containing the invalid placeholder.
         field: TemplateField,
     },
+    /// A `[deprecated.<edition>.*]` table or `[[library_members]]` `retired` field named an unknown edition.
+    UnknownDeprecatedEdition {
+        /// Unrecognized edition string supplied by the pack.
+        edition: String,
+    },
+    /// A `[deprecated.*]` row declared an empty or whitespace-only alias.
+    EmptyDeprecatedAlias {
+        /// Section name (`"keywords"`, `"types"`, or `"intrinsics"`).
+        section: &'static str,
+    },
+    /// Two `[deprecated.*]` rows in the same section declared the same (NFKC-normalized) alias.
+    DuplicateDeprecatedSpelling {
+        /// Section name (`"keywords"`, `"types"`, or `"intrinsics"`).
+        section: &'static str,
+        /// Repeated deprecated alias text.
+        alias: String,
+    },
+    /// A `[deprecated.*]` alias collides with an active surface in the same table (NFKC-normalized).
+    DeprecatedAliasCollidesWithActive {
+        /// Section name (`"keywords"`, `"types"`, or `"intrinsics"`).
+        section: &'static str,
+        /// Colliding deprecated alias text.
+        alias: String,
+    },
+    /// A deprecated `[[library_members]]` surface collides with an active surface in the same scope.
+    DeprecatedLibraryMemberCollidesWithActive {
+        /// Display key of the provider/package/module identity.
+        interface: String,
+        /// Canonical owner name, or `None` for module-level members.
+        owner: Option<String>,
+        /// Colliding deprecated surface spelling.
+        surface: String,
+    },
+    /// Two deprecated `[[library_members]]` rows declare the same surface in the same scope.
+    DuplicateDeprecatedLibraryMemberSurface {
+        /// Display key of the provider/package/module identity.
+        interface: String,
+        /// Canonical owner name, or `None` for module-level members.
+        owner: Option<String>,
+        /// Repeated deprecated surface spelling.
+        surface: String,
+    },
 }
 
 /// Which text field of a diagnostic row owns a template error.
@@ -1964,6 +2422,8 @@ pub fn latin_locale_pack() -> LocalePack {
         library_members: BTreeMap::new(),
         library_member_surfaces: BTreeMap::new(),
         intrinsics: BTreeMap::new(),
+        deprecated: DeprecatedSpellings::default(),
+        deprecated_library_members: BTreeMap::new(),
         diagnostics: latin_diagnostic_templates(),
         llm: LlmArtifacts {
             system_prompt_snippet:
@@ -1971,6 +2431,7 @@ pub fn latin_locale_pack() -> LocalePack {
                     .to_string(),
             exemplars: vec!["corpus/reference/keyword/incipit/salve-munde.fab".to_string()],
         },
+        deprecated_parse_issues: Vec::new(),
         keyword_surfaces: HashMap::new(),
         type_surfaces: HashMap::new(),
         keyword_fallbacks: Vec::new(),
@@ -1984,6 +2445,11 @@ pub fn latin_locale_pack() -> LocalePack {
         intrinsic_surfaces: HashMap::new(),
         intrinsic_canonical_by_surface: HashMap::new(),
         sermo_view_canonical_by_surface: HashMap::new(),
+        deprecated_keywords_by_spelling: HashMap::new(),
+        deprecated_types_by_spelling: HashMap::new(),
+        deprecated_intrinsics_by_surface: HashMap::new(),
+        deprecated_constructors_by_surface: HashMap::new(),
+        deprecated_sermo_views_by_surface: HashMap::new(),
     };
     pack.rebuild_surfaces();
     pack
@@ -2161,10 +2627,12 @@ pub fn validate_locale_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     let mut issues = Vec::new();
 
     validate_metadata(&pack.metadata, &mut issues);
+    issues.extend(pack.deprecated_parse_issues.iter().cloned());
     validate_keywords(pack, &mut issues);
     validate_types(pack, &mut issues);
     validate_library_members(pack, &mut issues);
     validate_intrinsics(pack, &mut issues);
+    validate_deprecated_spellings(pack, &mut issues);
     validate_diagnostics(pack, &mut issues);
     validate_llm(&pack.llm, &mut issues);
     validate_unique_spellings(pack, &mut issues);
@@ -2181,6 +2649,7 @@ pub fn validate_locale_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
 pub fn validate_library_member_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     let mut issues = Vec::new();
     validate_metadata(&pack.metadata, &mut issues);
+    issues.extend(pack.deprecated_parse_issues.iter().cloned());
     validate_library_members(pack, &mut issues);
     issues
 }
@@ -2759,6 +3228,25 @@ fn merge_inherited_pack(parent: LocalePack, mut child: LocalePack) -> LocalePack
     intrinsics.extend(child.intrinsics);
     child.intrinsics = intrinsics;
 
+    let mut deprecated = parent.deprecated;
+    deprecated.keywords.extend(child.deprecated.keywords);
+    deprecated.types.extend(child.deprecated.types);
+    deprecated.intrinsics.extend(child.deprecated.intrinsics);
+    child.deprecated = deprecated;
+
+    let mut deprecated_library_members = parent.deprecated_library_members;
+    for (identity, members) in child.deprecated_library_members {
+        deprecated_library_members
+            .entry(identity)
+            .or_default()
+            .extend(members);
+    }
+    child.deprecated_library_members = deprecated_library_members;
+
+    let mut deprecated_parse_issues = parent.deprecated_parse_issues;
+    deprecated_parse_issues.extend(child.deprecated_parse_issues);
+    child.deprecated_parse_issues = deprecated_parse_issues;
+
     let mut diagnostics = parent.diagnostics;
     diagnostics.extend(child.diagnostics);
     child.diagnostics = diagnostics;
@@ -2984,6 +3472,262 @@ fn validate_library_members(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>
                     });
                 }
             }
+        }
+    }
+
+    for (identity, members) in &pack.deprecated_library_members {
+        if identity.provider.trim().is_empty() {
+            issues.push(LocalePackIssue::InvalidLibraryMemberMapping {
+                interface: identity.display_key(),
+                field: "provider".to_owned(),
+            });
+        }
+        if identity.module_path.is_empty()
+            || identity
+                .module_path
+                .iter()
+                .any(|part| part.trim().is_empty())
+        {
+            issues.push(LocalePackIssue::InvalidLibraryMemberMapping {
+                interface: identity.display_key(),
+                field: "module_path".to_owned(),
+            });
+        }
+
+        let mut active_nfkc: BTreeSet<(Option<String>, String)> = BTreeSet::new();
+        if let Some(active_members) = pack.library_members.get(identity) {
+            for (key, primary) in active_members {
+                let declared = pack
+                    .library_member_surfaces
+                    .get(identity)
+                    .and_then(|rows| rows.get(key))
+                    .map_or(std::slice::from_ref(primary), Vec::as_slice);
+                for surface in declared {
+                    active_nfkc.insert((key.owner.clone(), surface.nfkc().collect()));
+                }
+            }
+        }
+
+        let mut deprecated_nfkc: BTreeSet<(Option<String>, String)> = BTreeSet::new();
+        for (key, entries) in members {
+            if key.canonical.trim().is_empty() {
+                issues.push(LocalePackIssue::InvalidLibraryMemberMapping {
+                    interface: identity.display_key(),
+                    field: "canonical".to_owned(),
+                });
+            }
+            if key
+                .owner
+                .as_deref()
+                .is_some_and(|owner| owner.trim().is_empty())
+            {
+                issues.push(LocalePackIssue::InvalidLibraryMemberMapping {
+                    interface: identity.display_key(),
+                    field: "owner".to_owned(),
+                });
+            }
+            for entry in entries {
+                if entry.surface.trim().is_empty() {
+                    issues.push(LocalePackIssue::InvalidLibraryMemberMapping {
+                        interface: identity.display_key(),
+                        field: "surface".to_owned(),
+                    });
+                    continue;
+                }
+                let normalized: String = entry.surface.nfkc().collect();
+                let scope = (key.owner.clone(), normalized);
+                if active_nfkc.contains(&scope) {
+                    issues.push(LocalePackIssue::DeprecatedLibraryMemberCollidesWithActive {
+                        interface: identity.display_key(),
+                        owner: key.owner.clone(),
+                        surface: entry.surface.clone(),
+                    });
+                }
+                if !deprecated_nfkc.insert(scope) {
+                    issues.push(LocalePackIssue::DuplicateDeprecatedLibraryMemberSurface {
+                        interface: identity.display_key(),
+                        owner: key.owner.clone(),
+                        surface: entry.surface.clone(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Validate `[deprecated.*]` keyword, type, and intrinsic spelling tables.
+///
+/// Rejects empty aliases, unknown target registry keys, NFKC collisions with active
+/// surfaces in the same table (or receiver/constructor/view scope for intrinsics),
+/// and duplicate NFKC aliases within the same deprecated section.
+fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
+    // Active keyword spellings (NFKC-normalized).
+    let mut active_keywords: BTreeSet<String> = BTreeSet::new();
+    for binding in pack.keywords.values() {
+        active_keywords.insert(binding.canonical.nfkc().collect());
+        for alias in &binding.aliases {
+            active_keywords.insert(alias.nfkc().collect());
+        }
+    }
+    let mut seen_dep_keywords: BTreeSet<String> = BTreeSet::new();
+    for entry in pack.deprecated.keywords.values() {
+        if entry.alias.trim().is_empty() {
+            issues.push(LocalePackIssue::EmptyDeprecatedAlias {
+                section: "keywords",
+            });
+            continue;
+        }
+        if lookup_keyword_spec(&entry.key).is_none() {
+            issues.push(LocalePackIssue::UnknownKeyword {
+                key: entry.key.clone(),
+            });
+        }
+        let normalized: String = entry.alias.nfkc().collect();
+        if active_keywords.contains(&normalized) {
+            issues.push(LocalePackIssue::DeprecatedAliasCollidesWithActive {
+                section: "keywords",
+                alias: entry.alias.clone(),
+            });
+        }
+        if !seen_dep_keywords.insert(normalized) {
+            issues.push(LocalePackIssue::DuplicateDeprecatedSpelling {
+                section: "keywords",
+                alias: entry.alias.clone(),
+            });
+        }
+    }
+
+    // Active type spellings (NFKC-normalized).
+    let mut active_types: BTreeSet<String> = BTreeSet::new();
+    for binding in pack.types.values() {
+        active_types.insert(binding.canonical.nfkc().collect());
+        for alias in &binding.aliases {
+            active_types.insert(alias.nfkc().collect());
+        }
+    }
+    let mut seen_dep_types: BTreeSet<String> = BTreeSet::new();
+    for entry in pack.deprecated.types.values() {
+        if entry.alias.trim().is_empty() {
+            issues.push(LocalePackIssue::EmptyDeprecatedAlias { section: "types" });
+            continue;
+        }
+        if type_binding_kind_for_key(&entry.key).is_none() {
+            issues.push(LocalePackIssue::UnknownType {
+                key: entry.key.clone(),
+            });
+        }
+        let normalized: String = entry.alias.nfkc().collect();
+        if active_types.contains(&normalized) {
+            issues.push(LocalePackIssue::DeprecatedAliasCollidesWithActive {
+                section: "types",
+                alias: entry.alias.clone(),
+            });
+        }
+        if !seen_dep_types.insert(normalized) {
+            issues.push(LocalePackIssue::DuplicateDeprecatedSpelling {
+                section: "types",
+                alias: entry.alias.clone(),
+            });
+        }
+    }
+
+    // Active intrinsic spellings per family/constructor/sermo-view (NFKC-normalized).
+    let mut active_intrinsics_by_family: HashMap<IntrinsicReceiver, BTreeSet<String>> =
+        HashMap::new();
+    let mut active_constructors_by_family: HashMap<IntrinsicReceiver, BTreeSet<String>> =
+        HashMap::new();
+    let mut active_sermo_views: HashMap<SermoViewKind, BTreeSet<String>> = HashMap::new();
+    for (key, binding) in &pack.intrinsics {
+        let spellings: Vec<String> = std::iter::once(&binding.canonical)
+            .chain(binding.aliases.iter())
+            .map(|s| s.nfkc().collect())
+            .collect();
+        for row in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+            if row.faber_name == key {
+                active_intrinsics_by_family
+                    .entry(row.receiver)
+                    .or_default()
+                    .extend(spellings.iter().cloned());
+            }
+        }
+        for row in CONSTRUCTOR_INTRINSICS {
+            if row.faber_name == key {
+                active_constructors_by_family
+                    .entry(row.receiver)
+                    .or_default()
+                    .extend(spellings.iter().cloned());
+            }
+        }
+        for row in SERMO_VIEW_METHODS {
+            if row.faber_name == key {
+                active_sermo_views
+                    .entry(row.view)
+                    .or_default()
+                    .extend(spellings.iter().cloned());
+            }
+        }
+    }
+
+    let mut seen_dep_intrinsics: BTreeSet<String> = BTreeSet::new();
+    for entry in pack.deprecated.intrinsics.values() {
+        if entry.alias.trim().is_empty() {
+            issues.push(LocalePackIssue::EmptyDeprecatedAlias {
+                section: "intrinsics",
+            });
+            continue;
+        }
+        let normalized: String = entry.alias.nfkc().collect();
+        let mut registered = false;
+        let mut collides = false;
+        for row in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
+            if row.faber_name == entry.key {
+                registered = true;
+                if active_intrinsics_by_family
+                    .get(&row.receiver)
+                    .is_some_and(|set| set.contains(&normalized))
+                {
+                    collides = true;
+                }
+            }
+        }
+        for row in CONSTRUCTOR_INTRINSICS {
+            if row.faber_name == entry.key {
+                registered = true;
+                if active_constructors_by_family
+                    .get(&row.receiver)
+                    .is_some_and(|set| set.contains(&normalized))
+                {
+                    collides = true;
+                }
+            }
+        }
+        for row in SERMO_VIEW_METHODS {
+            if row.faber_name == entry.key {
+                registered = true;
+                if active_sermo_views
+                    .get(&row.view)
+                    .is_some_and(|set| set.contains(&normalized))
+                {
+                    collides = true;
+                }
+            }
+        }
+        if !registered {
+            issues.push(LocalePackIssue::UnknownIntrinsic {
+                key: entry.key.clone(),
+            });
+        }
+        if collides {
+            issues.push(LocalePackIssue::DeprecatedAliasCollidesWithActive {
+                section: "intrinsics",
+                alias: entry.alias.clone(),
+            });
+        }
+        if !seen_dep_intrinsics.insert(normalized) {
+            issues.push(LocalePackIssue::DuplicateDeprecatedSpelling {
+                section: "intrinsics",
+                alias: entry.alias.clone(),
+            });
         }
     }
 }
@@ -3394,8 +4138,37 @@ struct ReaderPackToml {
     #[serde(default)]
     intrinsics: BTreeMap<String, SurfaceToml>,
     #[serde(default)]
+    deprecated: DeprecatedSectionToml,
+    #[serde(default)]
     diagnostics: BTreeMap<String, DiagnosticTemplateToml>,
     llm: Option<LlmToml>,
+}
+
+/// Flat sibling `[deprecated.*]` tables:
+/// `[deprecated.keywords|types|intrinsics]` (warn-only) and
+/// `[deprecated.<edition>.keywords|types|intrinsics]` (edition-scheduled).
+#[derive(Debug, Default, Deserialize)]
+struct DeprecatedSectionToml {
+    #[serde(default)]
+    keywords: BTreeMap<String, String>,
+    #[serde(default)]
+    types: BTreeMap<String, String>,
+    #[serde(default)]
+    intrinsics: BTreeMap<String, String>,
+    #[serde(flatten)]
+    editions: BTreeMap<String, DeprecatedEditionTablesToml>,
+}
+
+/// Edition-scoped `[deprecated.<edition>.keywords|types|intrinsics]` tables.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeprecatedEditionTablesToml {
+    #[serde(default)]
+    keywords: BTreeMap<String, String>,
+    #[serde(default)]
+    types: BTreeMap<String, String>,
+    #[serde(default)]
+    intrinsics: BTreeMap<String, String>,
 }
 
 /// One explicitly scoped member surface; repeated canonical keys may declare aliases.
@@ -3410,6 +4183,10 @@ struct LibraryMemberToml {
     kind: InterfaceMemberKind,
     canonical: String,
     surface: String,
+    #[serde(default)]
+    deprecated: bool,
+    #[serde(default)]
+    retired: Option<String>,
 }
 
 /// Row-layout revision checked when admitting a [`LocalePackImage`].
@@ -3419,7 +4196,7 @@ struct LibraryMemberToml {
 /// `from_image` rejects mismatches without migration; `from_postcard` must first
 /// deserialize the bytes before it can check either revision, so an incompatible
 /// layout can instead produce a decode error.
-pub const LOCALE_PACK_IMAGE_VERSION: u32 = 2;
+pub const LOCALE_PACK_IMAGE_VERSION: u32 = 3;
 
 /// Owned, serializable rows of a reader pack, without any derived lookup caches.
 ///
@@ -3461,6 +4238,13 @@ pub struct LocalePackImage {
     /// Intrinsic registry name to exact reader spellings, as in `LocalePack::intrinsics`.
     /// Empty preserves canonical emission names but declares no reverse-lookup surfaces.
     pub intrinsics: BTreeMap<String, IntrinsicBinding>,
+    /// Deprecated keyword, type, and intrinsic spelling rows, as in `LocalePack::deprecated`.
+    pub deprecated: DeprecatedSpellings,
+    /// Deprecated library-member surface rows, as in `LocalePack::deprecated_library_members`.
+    pub deprecated_library_members: BTreeMap<
+        InterfaceLibraryIdentity,
+        BTreeMap<LibraryMemberKey, Vec<DeprecatedLibraryMember>>,
+    >,
     /// Diagnostic code to message/help templates; absent codes render as `Ok(None)`.
     pub diagnostics: BTreeMap<String, DiagnosticTemplate>,
     /// Prompt text and exemplar path strings, not file contents.
@@ -3541,6 +4325,8 @@ impl LocalePack {
             library_members: self.library_members.clone(),
             library_member_surfaces: self.library_member_surfaces.clone(),
             intrinsics: self.intrinsics.clone(),
+            deprecated: self.deprecated.clone(),
+            deprecated_library_members: self.deprecated_library_members.clone(),
             diagnostics: self.diagnostics.clone(),
             llm: self.llm.clone(),
         }
@@ -3585,6 +4371,8 @@ impl LocalePack {
             library_members,
             library_member_surfaces,
             intrinsics,
+            deprecated,
+            deprecated_library_members,
             diagnostics,
             llm,
         } = image;
@@ -3595,8 +4383,11 @@ impl LocalePack {
             library_members,
             library_member_surfaces,
             intrinsics,
+            deprecated,
+            deprecated_library_members,
             diagnostics,
             llm,
+            deprecated_parse_issues: Vec::new(),
             keyword_surfaces: HashMap::new(),
             type_surfaces: HashMap::new(),
             keyword_fallbacks: Vec::new(),
@@ -3610,6 +4401,11 @@ impl LocalePack {
             intrinsic_surfaces: HashMap::new(),
             intrinsic_canonical_by_surface: HashMap::new(),
             sermo_view_canonical_by_surface: HashMap::new(),
+            deprecated_keywords_by_spelling: HashMap::new(),
+            deprecated_types_by_spelling: HashMap::new(),
+            deprecated_intrinsics_by_surface: HashMap::new(),
+            deprecated_constructors_by_surface: HashMap::new(),
+            deprecated_sermo_views_by_surface: HashMap::new(),
         };
         pack.rebuild_surfaces();
         Ok(pack)
@@ -3680,8 +4476,11 @@ impl ReaderPackToml {
             })
             .collect();
 
-        let (library_members, library_member_surfaces) =
-            project_library_members(self.library_members);
+        let mut deprecated_parse_issues = Vec::new();
+        let (library_members, library_member_surfaces, deprecated_library_members) =
+            project_library_members(self.library_members, &mut deprecated_parse_issues);
+        let deprecated =
+            project_deprecated_spellings(self.deprecated, &mut deprecated_parse_issues);
 
         let intrinsics = self
             .intrinsics
@@ -3711,12 +4510,15 @@ impl ReaderPackToml {
             library_members,
             library_member_surfaces,
             intrinsics,
+            deprecated,
+            deprecated_library_members,
             diagnostics: self
                 .diagnostics
                 .into_iter()
                 .map(|(code, row)| (code, row.into_template()))
                 .collect(),
             llm: self.llm.map(LlmToml::into_artifacts).unwrap_or_default(),
+            deprecated_parse_issues,
             keyword_surfaces: HashMap::new(),
             type_surfaces: HashMap::new(),
             keyword_fallbacks: Vec::new(),
@@ -3730,6 +4532,11 @@ impl ReaderPackToml {
             intrinsic_surfaces: HashMap::new(),
             intrinsic_canonical_by_surface: HashMap::new(),
             sermo_view_canonical_by_surface: HashMap::new(),
+            deprecated_keywords_by_spelling: HashMap::new(),
+            deprecated_types_by_spelling: HashMap::new(),
+            deprecated_intrinsics_by_surface: HashMap::new(),
+            deprecated_constructors_by_surface: HashMap::new(),
+            deprecated_sermo_views_by_surface: HashMap::new(),
         };
         pack.rebuild_surfaces();
         pack
@@ -3739,16 +4546,20 @@ impl ReaderPackToml {
 /// Interface-library identity to its members, keyed by member key.
 type LibraryMemberMap<V> = BTreeMap<InterfaceLibraryIdentity, BTreeMap<LibraryMemberKey, V>>;
 
-/// Build primary emission rows and all accepted surfaces from ordered member declarations.
-///
-/// The first distinct surface normally stays primary; a later nonidentity surface
-/// replaces an initial canonical identity spelling. Accepted surfaces retain their
-/// original order and deduplicate identical declarations for the same member.
+/// Build primary emission rows, accepted active surfaces, and deprecated surface rows
+/// from ordered `[[library_members]]` declarations.
 fn project_library_members(
     members: Vec<LibraryMemberToml>,
-) -> (LibraryMemberMap<String>, LibraryMemberMap<Vec<String>>) {
+    parse_issues: &mut Vec<LocalePackIssue>,
+) -> (
+    LibraryMemberMap<String>,
+    LibraryMemberMap<Vec<String>>,
+    LibraryMemberMap<Vec<DeprecatedLibraryMember>>,
+) {
     let mut library_members: LibraryMemberMap<String> = BTreeMap::new();
     let mut library_member_surfaces: LibraryMemberMap<Vec<String>> = BTreeMap::new();
+    let mut deprecated_library_members: LibraryMemberMap<Vec<DeprecatedLibraryMember>> =
+        BTreeMap::new();
     for member in members {
         let identity = InterfaceLibraryIdentity {
             provider: member.provider,
@@ -3760,6 +4571,30 @@ fn project_library_members(
             kind: member.kind,
             canonical: member.canonical,
         };
+        let retired_edition = match member.retired.as_deref() {
+            Some(raw) => match Edition::parse(raw) {
+                Some(edition) => Some(edition),
+                None => {
+                    parse_issues.push(LocalePackIssue::UnknownDeprecatedEdition {
+                        edition: raw.to_owned(),
+                    });
+                    None
+                }
+            },
+            None => None,
+        };
+        if member.deprecated || member.retired.is_some() {
+            deprecated_library_members
+                .entry(identity)
+                .or_default()
+                .entry(key)
+                .or_default()
+                .push(DeprecatedLibraryMember {
+                    surface: member.surface,
+                    retired: retired_edition,
+                });
+            continue;
+        }
         let primary = library_members.entry(identity.clone()).or_default();
         // Keep a translated surface as the primary projection when a pack
         // also declares an identity row for the same canonical member.
@@ -3783,7 +4618,88 @@ fn project_library_members(
             surfaces.push(member.surface);
         }
     }
-    (library_members, library_member_surfaces)
+    (
+        library_members,
+        library_member_surfaces,
+        deprecated_library_members,
+    )
+}
+
+/// Project `[deprecated.*]` and `[deprecated.<edition>.*]` TOML tables into typed rows.
+fn project_deprecated_spellings(
+    section: DeprecatedSectionToml,
+    parse_issues: &mut Vec<LocalePackIssue>,
+) -> DeprecatedSpellings {
+    fn insert_table(
+        target: &mut BTreeMap<String, DeprecatedSpelling>,
+        table: BTreeMap<String, String>,
+        section_name: &'static str,
+        retired: Option<Edition>,
+        parse_issues: &mut Vec<LocalePackIssue>,
+    ) {
+        for (alias, key) in table {
+            let entry = DeprecatedSpelling {
+                alias: alias.clone(),
+                key,
+                retired,
+            };
+            if target.insert(alias.clone(), entry).is_some() {
+                parse_issues.push(LocalePackIssue::DuplicateDeprecatedSpelling {
+                    section: section_name,
+                    alias,
+                });
+            }
+        }
+    }
+
+    let mut out = DeprecatedSpellings::default();
+    insert_table(
+        &mut out.keywords,
+        section.keywords,
+        "keywords",
+        None,
+        parse_issues,
+    );
+    insert_table(&mut out.types, section.types, "types", None, parse_issues);
+    insert_table(
+        &mut out.intrinsics,
+        section.intrinsics,
+        "intrinsics",
+        None,
+        parse_issues,
+    );
+
+    for (raw_edition, tables) in section.editions {
+        let Some(edition) = Edition::parse(&raw_edition) else {
+            parse_issues.push(LocalePackIssue::UnknownDeprecatedEdition {
+                edition: raw_edition,
+            });
+            continue;
+        };
+        insert_table(
+            &mut out.keywords,
+            tables.keywords,
+            "keywords",
+            Some(edition),
+            parse_issues,
+        );
+        insert_table(
+            &mut out.types,
+            tables.types,
+            "types",
+            Some(edition),
+            parse_issues,
+        );
+        insert_table(
+            &mut out.intrinsics,
+            tables.intrinsics,
+            "intrinsics",
+            Some(edition),
+            parse_issues,
+        );
+    }
+
+    out
 }
 
 /// Union canonical-row and separate-alias-table keys before projecting either section.
@@ -3833,7 +4749,7 @@ fn canonical_and_aliases(
 ///
 /// Special families take precedence over base registry entries at the same key;
 /// unknown text returns `None` for the caller to reject during validation.
-fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
+pub(crate) fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
     if key == "modulus" {
         return Some(TypeBindingKind::ModularWord);
     }
@@ -4051,6 +4967,29 @@ impl radix_lexer::KeywordPack for LocalePack {
 
     fn keyword_suggestion(&self, text: &str) -> Option<String> {
         LocalePack::keyword_suggestion(self, text)
+    }
+
+    fn deprecated_keyword_spelling(
+        &self,
+        text: &str,
+    ) -> Option<radix_lexer::DeprecatedSpellingEntry> {
+        LocalePack::deprecated_keyword(self, text).map(|matched| {
+            radix_lexer::DeprecatedSpellingEntry {
+                key: matched.key.to_owned(),
+                replacement: matched.replacement.to_owned(),
+                retired: matched.retired,
+            }
+        })
+    }
+
+    fn deprecated_type_spelling(&self, text: &str) -> Option<radix_lexer::DeprecatedSpellingEntry> {
+        LocalePack::deprecated_type(self, text).map(|matched| {
+            radix_lexer::DeprecatedSpellingEntry {
+                key: matched.key.to_owned(),
+                replacement: matched.replacement.to_owned(),
+                retired: matched.retired,
+            }
+        })
     }
 }
 

@@ -628,7 +628,7 @@ fn strict_locale_pack_keeps_supported_struct_fields_without_field_rows() {
         r#"
 [pack]
 id = "en-test"
-schema_version = 1
+schema_version = 2
 fallback = ["la"]
 
 [[library_members]]

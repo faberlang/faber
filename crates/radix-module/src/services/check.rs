@@ -300,17 +300,39 @@ fn check_source_deferring_locale(
         },
     };
 
-    let lex_result = lex_check_source(body, resolved_pack.as_ref());
+    let Ok(edition) = crate::driver::resolve_peeled_edition_for_config(locale_config, &peeled, name, &mut diagnostics)
+    else {
+        return CheckDiagnosticsResult { diagnostics, success: false };
+    };
+
+    let lex_result = crate::lexer::lex_with_options(
+        body,
+        resolved_pack
+            .as_ref()
+            .map(|pack| pack as &dyn crate::lexer::KeywordPack),
+        crate::lexer::LexOptions { edition },
+    );
     collect_locale_diagnostics(&mut diagnostics, locale_candidates, name, body, &lex_result);
     if !lex_result.success() {
         collect_lex_diagnostics(&mut diagnostics, name, body, &lex_result.errors);
         return CheckDiagnosticsResult { diagnostics, success: false };
     }
 
-    let parse_result = crate::parser::parse(lex_result);
+    let parse_result = crate::parser::parse_with_options(
+        lex_result,
+        crate::parser::ParseOptions { allow_bodyless_functions: false, edition },
+    );
     let had_parse_errors = !parse_result.success();
     if had_parse_errors {
         collect_parse_diagnostics(&mut diagnostics, name, body, &parse_result.errors);
+    }
+    let mut had_retired_spelling_errors = false;
+    for dep in &parse_result.deprecated_spellings {
+        let diag = crate::diagnostics::Diagnostic::from_deprecated_spelling(name, body, edition, dep);
+        if diag.is_error() {
+            had_retired_spelling_errors = true;
+        }
+        diagnostics.push(diag);
     }
     let parse_error_spans: Vec<crate::lexer::Span> = parse_result.errors.iter().map(|err| err.span).collect();
     let Some((mut program, mut interner)) = parsed_check_program(parse_result, &mut diagnostics, name) else {
@@ -338,6 +360,7 @@ fn check_source_deferring_locale(
         crate::semantic::PassConfig::for_checking,
         crate::semantic::PassConfig::for_target,
     );
+    pass_config.edition = edition;
     // Import templates are caller-owned context: file discovery must use the
     // same expansion policy as semantic path validation, not config defaults.
     pass_config.import_path_templates = templates.cloned();
@@ -414,17 +437,12 @@ fn check_source_deferring_locale(
 
     CheckDiagnosticsResult {
         diagnostics,
-        // Parse errors are not downgradable, so a recovered parse can never
-        // check clean even when recovered items' semantic analysis succeeds.
-        success: !had_parse_errors && (semantic_result.success() || (permissive && report.fatal_errors == 0)),
-    }
-}
-
-/// Lex with the already-resolved reader; the `None` branch uses the raw lexer.
-fn lex_check_source(source: &str, code_pack: Option<&crate::locale::LocalePack>) -> crate::lexer::LexResult {
-    match code_pack {
-        Some(pack) => crate::lexer::lex_with_locale_pack(source, pack),
-        None => crate::lexer::lex(source),
+        // Parse errors and retired-spelling errors are not downgradable, so a
+        // recovered parse can never check clean even when recovered items'
+        // semantic analysis succeeds.
+        success: !had_parse_errors
+            && !had_retired_spelling_errors
+            && (semantic_result.success() || (permissive && report.fatal_errors == 0)),
     }
 }
 

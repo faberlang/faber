@@ -14,6 +14,7 @@ struct ProjectedTopLevelMember {
     export_identity: Option<InterfaceLibraryIdentity>,
     member_kind: InterfaceMemberKind,
     projected_members: Vec<String>,
+    deprecated_members: Vec<DeprecatedSurfaceInfo>,
 }
 
 /// Imported `field_walk_template` status for one exported function.
@@ -81,17 +82,39 @@ fn project_top_level_member(
             "strict_locale_pack_member_omitted",
         )));
     }
-    let projected_members = projected_member_names(
+    let mut projected_members = projected_member_names(
         locale_pack,
         export_identity.as_ref(),
         None,
         member_kind,
         &canonical_member,
     );
+    let deprecated_members: Vec<DeprecatedSurfaceInfo> = locale_pack
+        .zip(export_identity.as_ref())
+        .map(|(pack, identity)| {
+            pack.deprecated_library_member_surfaces(identity, None, member_kind, &canonical_member)
+                .into_iter()
+                .map(|matched| DeprecatedSurfaceInfo {
+                    alias: matched.alias.to_owned(),
+                    replacement: matched.replacement.to_owned(),
+                    retired: matched.retired,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for dep in &deprecated_members {
+        if !projected_members
+            .iter()
+            .any(|surface| surface == &dep.alias)
+        {
+            projected_members.push(dep.alias.clone());
+        }
+    }
     Ok(ProjectedTopLevelMember {
         export_identity,
         member_kind,
         projected_members,
+        deprecated_members,
     })
 }
 
@@ -277,6 +300,7 @@ impl Resolver {
     ) -> (LexSymbol, ImportedFileInterface) {
         let namespace = ctx.interner.intern(ctx.namespace_name);
         let mut exports = FxHashMap::default();
+        let mut deprecated_exports = FxHashMap::default();
         let mut canonical_exports = FxHashMap::default();
         let identity = ctx.interface.identity.clone();
         let strict_members = strict_library_members(ctx.locale_pack, identity.as_ref());
@@ -317,12 +341,17 @@ impl Resolver {
             for projected_member in projected.projected_members {
                 exports.insert(ctx.interner.intern(&projected_member), imported.clone());
             }
+            for dep in projected.deprecated_members {
+                let alias_sym = ctx.interner.intern(&dep.alias);
+                let canonical_sym = ctx.interner.intern(member);
+                deprecated_exports.insert(alias_sym, (canonical_sym, dep));
+            }
         }
 
-        (
-            namespace,
-            ImportedFileInterface::new(exports, canonical_exports, strict_members, identity),
-        )
+        let mut interface =
+            ImportedFileInterface::new(exports, canonical_exports, strict_members, identity);
+        interface.deprecated_exports = deprecated_exports;
+        (namespace, interface)
     }
 
     /// Install a phase-1 shell for nominal exports (`struct`, `enum`, `interface`).
@@ -484,6 +513,13 @@ impl Resolver {
                     }
                 }
                 imported.exports.insert(member_sym, exported.clone());
+            }
+            for dep in projected.deprecated_members {
+                let alias_sym = ctx.interner.intern(&dep.alias);
+                let canonical_sym = ctx.interner.intern(member);
+                imported
+                    .deprecated_exports
+                    .insert(alias_sym, (canonical_sym, dep));
             }
         }
     }
@@ -812,6 +848,13 @@ impl Resolver {
                 callable,
                 &prepared,
             );
+        }
+        for dep in &projected.deprecated_members {
+            let alias_sym = ctx.interner.intern(&dep.alias);
+            let canonical_sym = ctx.interner.intern(member);
+            imported
+                .deprecated_exports
+                .insert(alias_sym, (canonical_sym, dep.clone()));
         }
     }
 
@@ -1292,6 +1335,29 @@ impl Resolver {
                     .first()
                     .map_or(method.name.as_str(), String::as_str),
             );
+            let deprecated_surfaces: Vec<(LexSymbol, DeprecatedSurfaceInfo)> = locale_pack
+                .zip(identity)
+                .map(|(pack, identity)| {
+                    pack.deprecated_library_member_surfaces(
+                        identity,
+                        Some(owner),
+                        kind,
+                        &method.name,
+                    )
+                    .into_iter()
+                    .map(|matched| {
+                        (
+                            interner.intern(matched.alias),
+                            DeprecatedSurfaceInfo {
+                                alias: matched.alias.to_owned(),
+                                replacement: matched.replacement.to_owned(),
+                                retired: matched.retired,
+                            },
+                        )
+                    })
+                    .collect()
+                })
+                .unwrap_or_default();
             let axis: Vec<bool> = method
                 .callable
                 .params
@@ -1302,6 +1368,7 @@ impl Resolver {
                 def_id: self.fresh_def_id(),
                 name,
                 surface_name,
+                deprecated_surfaces,
                 sig,
                 axis,
                 mutates_receiver: method.callable.mutates_receiver,

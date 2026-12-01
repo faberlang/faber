@@ -1817,6 +1817,7 @@ define_legacy_bridge! {
     (NotSplit, "INFO001", Some("not_split")),
     (SingleLane, "INFO001", Some("single_lane")),
     (SplitDependsOnShapes, "INFO001", Some("split_depends_on_shapes")),
+    (LocaleSpellingDeprecated, "LOCALE005", None),
     (LocaleKeywordSuggestion, "LOCALE002", None),
     (SourceReadsAsOtherLocale, "LOCALE002", Some("source_reads_as_other_locale")),
     (MixedScriptIdentifier, "LOCALE004", None),

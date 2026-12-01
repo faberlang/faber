@@ -529,10 +529,24 @@ pub(super) fn is_float_same_as_receiver_method(
     let probe = checker.float_type();
     let probe = checker.types.get(probe);
     let canonical = match checker.config.locale_pack {
-        Some(pack) if pack.metadata.id != "la" => receiver_families(probe)
-            .iter()
-            .find_map(|family| pack.intrinsic_canonical(*family, surface.as_str())),
-        _ => Some(surface.as_str()),
+        Some(pack) if pack.metadata.id != "la" => {
+            receiver_families(probe).iter().find_map(|family| {
+                pack.intrinsic_canonical(*family, surface.as_str())
+                    .or_else(|| {
+                        pack.deprecated_intrinsic(*family, surface.as_str())
+                            .map(|matched| matched.key)
+                    })
+            })
+        }
+        Some(pack) => Some(surface.as_str())
+            .filter(|name| lookup_intrinsic_row(probe, name, arg_count).is_some())
+            .or_else(|| {
+                receiver_families(probe).iter().find_map(|family| {
+                    pack.deprecated_intrinsic(*family, surface.as_str())
+                        .map(|matched| matched.key)
+                })
+            }),
+        None => Some(surface.as_str()),
     };
     canonical
         .and_then(|method| lookup_intrinsic_row(probe, method, arg_count))
@@ -765,6 +779,7 @@ pub(super) fn check_intrinsic_method_call(
     let is_rounding_glyph = glyph_canonical.is_some();
     let mut effective_name = glyph_canonical.unwrap_or(method_name.as_str());
     let mut entry = None;
+    let mut deprecated_match: Option<(String, String, Option<radix_diagnostics::Edition>)> = None;
     let is_modular = matches!(checker.types.get(payload_ty), Type::ModularWord(_));
     {
         let resolved = checker.types.get(payload_ty);
@@ -774,7 +789,8 @@ pub(super) fn check_intrinsic_method_call(
         } else {
             match checker.config.locale_pack {
                 Some(pack) if pack.metadata.id != "la" => {
-                    if let Some(canonical) = receiver_families_for_id(checker, payload_ty, resolved)
+                    let families = receiver_families_for_id(checker, payload_ty, resolved);
+                    if let Some(canonical) = families
                         .iter()
                         .find_map(|family| pack.intrinsic_canonical(*family, method_name.as_str()))
                         && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
@@ -787,6 +803,26 @@ pub(super) fn check_intrinsic_method_call(
                     {
                         entry = Some(canonical_entry);
                         effective_name = canonical;
+                    }
+                    if entry.is_none()
+                        && let Some(matched) = families.iter().find_map(|family| {
+                            pack.deprecated_intrinsic(*family, method_name.as_str())
+                        })
+                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
+                            checker,
+                            payload_ty,
+                            resolved,
+                            matched.key,
+                            args.len(),
+                        )
+                    {
+                        entry = Some(canonical_entry);
+                        effective_name = matched.key;
+                        deprecated_match = Some((
+                            matched.alias.to_owned(),
+                            matched.replacement.to_owned(),
+                            matched.retired,
+                        ));
                     }
                     // WHY: under a non-la pack a spelling that resolves in the registry
                     // but is not a declared pack surface is the canonical Latin name
@@ -815,8 +851,8 @@ pub(super) fn check_intrinsic_method_call(
                         }
                     }
                 }
-                // la pack or no pack: registry-direct lookup (canonical Latin identity).
-                _ => {
+                // la pack or no pack: registry-direct lookup, plus optional la-pack deprecated aliases.
+                maybe_pack => {
                     entry = lookup_intrinsic_row_for_id(
                         checker,
                         payload_ty,
@@ -824,9 +860,43 @@ pub(super) fn check_intrinsic_method_call(
                         method_name.as_str(),
                         args.len(),
                     );
+                    if entry.is_none()
+                        && let Some(pack) = maybe_pack
+                        && let Some(matched) =
+                            receiver_families_for_id(checker, payload_ty, resolved)
+                                .iter()
+                                .find_map(|family| {
+                                    pack.deprecated_intrinsic(*family, method_name.as_str())
+                                })
+                        && let Some(canonical_entry) = lookup_intrinsic_row_for_id(
+                            checker,
+                            payload_ty,
+                            resolved,
+                            matched.key,
+                            args.len(),
+                        )
+                    {
+                        entry = Some(canonical_entry);
+                        effective_name = matched.key;
+                        deprecated_match = Some((
+                            matched.alias.to_owned(),
+                            matched.replacement.to_owned(),
+                            matched.retired,
+                        ));
+                    }
                 }
             }
         }
+    }
+    if let Some((alias, replacement, retired)) = deprecated_match {
+        let method_span = checker.current_member_name_span(span);
+        checker.emit_deprecated_spelling(
+            crate::locale::DeprecatedSpellingKind::Intrinsic,
+            &alias,
+            &replacement,
+            retired,
+            method_span,
+        );
     }
     // Rewrite the HIR method symbol to the canonical registry spelling so the
     // canonical name flows to lint and MIR lowering unchanged (they match the

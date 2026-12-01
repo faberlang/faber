@@ -96,6 +96,14 @@ pub const DEPRECATION_SPECS: &[DeprecationSpec] = &[
         purged: None,
         migration: None,
     },
+    DeprecationSpec {
+        diagnostic: DiagnosticId::LocaleSpellingDeprecated,
+        category: DeprecationCategory::Spelling,
+        since: "1.28",
+        retired: None,
+        purged: None,
+        migration: None,
+    },
 ];
 
 /// Look up the static [`DeprecationSpec`] registered for `id`, if any.
@@ -1911,6 +1919,7 @@ define_diagnostic_registry! {
     (NotSplit, "I0005", Info),
     (SingleLane, "I0006", Info),
     (SplitDependsOnShapes, "I0007", Info),
+    (LocaleSpellingDeprecated, "I0008", Info),
     (LocaleKeywordSuggestion, "W0001", Warning),
     (SourceReadsAsOtherLocale, "W0002", Warning),
     (MixedScriptIdentifier, "W0003", Warning),

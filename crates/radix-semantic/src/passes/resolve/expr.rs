@@ -926,16 +926,28 @@ fn resolve_member_expr(
         && let Some(def_id) = resolver.lookup(base.name)
         && let Some(symbol) = resolver.get_symbol(def_id)
         && symbol.kind == SymbolKind::Module
-        && !resolver.namespace_member_surface_valid(symbol.name, expr.member.name)
     {
-        errors.push(
-            SemanticError::from_id(
-                radix_diagnostics::DiagnosticId::NamespaceMissingExport,
-                SemanticErrorKind::MemberUndefined,
+        if !resolver.namespace_member_surface_valid(symbol.name, expr.member.name) {
+            errors.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::NamespaceMissingExport,
+                    SemanticErrorKind::MemberUndefined,
+                    expr.member.span,
+                )
+                .with_arg("member", interner.resolve(expr.member.name).to_owned()),
+            );
+        } else if let Some(dep) =
+            resolver.imported_export_deprecation(symbol.name, expr.member.name)
+        {
+            errors.push(crate::locale::deprecated_spelling_semantic_error(
+                resolver.edition(),
+                crate::locale::DeprecatedSpellingKind::LibraryMember,
+                &dep.alias,
+                &dep.replacement,
+                dep.retired,
                 expr.member.span,
-            )
-            .with_arg("member", interner.resolve(expr.member.name).to_owned()),
-        );
+            ));
+        }
     }
 }
 

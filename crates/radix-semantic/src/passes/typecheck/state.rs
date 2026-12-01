@@ -1104,6 +1104,8 @@ pub(crate) struct CheckerConfig<'a> {
     pub(crate) check_backend: bool,
     /// Whether `apud` coordinate binders erase their loop-proven `0 ‥ E` range.
     pub(crate) erase_coordinate_ranges: bool,
+    /// Active Faber language edition for edition-gated semantic checks.
+    pub(crate) edition: radix_diagnostics::Edition,
     /// Active reader-locale pack for intrinsic surface→canonical resolution.
     pub(crate) locale_pack: Option<&'a LocalePack>,
     /// Analyzed source text for quoting an inferring expression in a trap.
@@ -1118,6 +1120,7 @@ impl CheckerConfig<'_> {
             target,
             check_backend: true,
             erase_coordinate_ranges: false,
+            edition: radix_diagnostics::Edition::DEFAULT,
             locale_pack: None,
             source_text: None,
         }

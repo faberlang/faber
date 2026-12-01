@@ -415,7 +415,7 @@ impl Parser {
             // the distinction and hide the targeted type-position diagnostic.
             let span = self.peek().span;
             let source = self.current_ident_source();
-            self.advance();
+            self.advance_non_keyword();
             let type_surface = self.null_type_surface();
             return Err(ParseError::from_id(
                 DiagnosticId::NullValueInTypePosition,
@@ -427,7 +427,7 @@ impl Parser {
         } else if self.check_keyword_ident(TokenKind::Modulus) {
             let span = self.peek().span;
             let source = self.current_ident_source();
-            self.advance();
+            self.advance_keyword();
             if source == radix_lexer::KeywordId::Modulus.canonical_key() {
                 self.reject_latin_type_word(radix_lexer::KeywordId::Modulus.canonical_key(), span);
             }
@@ -438,7 +438,7 @@ impl Parser {
         } else if self.check_keyword_ident(TokenKind::Iuncta) {
             let span = self.peek().span;
             let source = self.current_ident_source();
-            self.advance();
+            self.advance_keyword();
             if source == radix_lexer::KeywordId::Iuncta.canonical_key() {
                 self.reject_latin_type_word(radix_lexer::KeywordId::Iuncta.canonical_key(), span);
             }

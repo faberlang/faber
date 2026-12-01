@@ -2967,7 +2967,7 @@ impl Parser {
     /// Dedicated `Ex`/`Ut` tokens are projected to the active surface; other words retain their
     /// authored symbols so `unknown_import_field_error` can distinguish wrong-locale spellings.
     fn parse_import_field_name(&mut self) -> Result<Ident, ParseError> {
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) | TokenKind::Underscore(sym) => Ok(Ident { name: sym, span }),
@@ -3886,7 +3886,7 @@ impl Parser {
         let mut args = Vec::new();
 
         while self.is_annotation_arg() {
-            args.push(self.advance().clone());
+            args.push(self.advance_non_keyword().clone());
         }
 
         let family = AnnotationFamily::from_symbol(name.name, &self.interner);
@@ -4340,7 +4340,7 @@ impl Parser {
     /// No lane-catalog lookup or spelling normalization occurs. Other token kinds, including
     /// `AsciiString`, return `expected_lane_value` after consumption.
     fn parse_lane_value(&mut self) -> Result<radix_lexer::Symbol, ParseError> {
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         match &token.kind {
             TokenKind::String(sym) | TokenKind::Ident(sym) => Ok(*sym),
             _ => Err(Self::expected_issue_error(

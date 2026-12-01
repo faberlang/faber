@@ -807,6 +807,8 @@ pub(crate) struct TypeChecker<'a> {
     /// Outermost loop expression IDs for comma-separated `itera` heads with an
     /// `apud` clause, mapped to clause count and shadowed-outer bindings (from lowering).
     comma_head_coords: FxHashMap<HirId, crate::lower::CommaHeadCoordMeta>,
+    /// Authored member/method identifier spans keyed by HIR expression ID (from lowering).
+    member_name_spans: FxHashMap<HirId, Span>,
     /// Active comma-head `apud` splitting contexts while checking nested clauses.
     comma_head_coord_stack: Vec<expr::CommaHeadCoordState>,
     /// Presentation witnesses for range-clause `apud` coordinates materialized as
@@ -897,6 +899,7 @@ pub(crate) fn typecheck_with_interner(
         None,
         None,
         None,
+        None,
         &mut shape_obligations,
         &mut tensor_edge_policies,
         &mut dead_call_defaults,
@@ -943,6 +946,7 @@ pub(crate) fn typecheck_with_config(
     companion_signatures: Option<&crate::passes::companion_signature::CompanionSignatures>,
     presentation: Option<&mut HirPresentation>,
     comma_head_coords: Option<&FxHashMap<HirId, crate::lower::CommaHeadCoordMeta>>,
+    member_name_spans: Option<&FxHashMap<HirId, Span>>,
     lanes: Option<&crate::RadixLaneMetadata>,
     shape_obligations: &mut crate::ShapeObligationTable,
     tensor_edge_policies: &mut crate::TensorEdgePolicyTable,
@@ -951,10 +955,14 @@ pub(crate) fn typecheck_with_config(
     let mut checker = TypeChecker::new(resolver, types, interner, config.target);
     checker.config.check_backend = !config.defer_backend_checks;
     checker.config.erase_coordinate_ranges = config.erase_coordinate_ranges;
+    checker.config.edition = config.edition;
     checker.config.locale_pack = config.locale_pack.as_ref();
     checker.config.source_text.clone_from(&config.source_text);
     if let Some(coords) = comma_head_coords {
         checker.comma_head_coords = coords.clone();
+    }
+    if let Some(spans) = member_name_spans {
+        checker.member_name_spans = spans.clone();
     }
     if let Some(lanes) = lanes {
         checker.air_lane_defs = lanes
@@ -1172,6 +1180,7 @@ impl<'a> TypeChecker<'a> {
             coordinate_binder_extents: FxHashMap::default(),
             dimension_binders: FxHashSet::default(),
             comma_head_coords: FxHashMap::default(),
+            member_name_spans: FxHashMap::default(),
             comma_head_coord_stack: Vec::new(),
             range_coordinates: Vec::new(),
             errored_exprs: FxHashSet::default(),
@@ -1571,6 +1580,36 @@ impl TypeChecker<'_> {
         let result = body(self);
         self.shape_site.restore_call(prev);
         result
+    }
+
+    /// Return the authored member/method identifier span for the active call site,
+    /// falling back to `fallback` when the HIR node was synthesized without a member span.
+    pub(super) fn current_member_name_span(&self, fallback: Span) -> Span {
+        self.shape_site
+            .call
+            .and_then(|id| self.member_name_spans.get(&id).copied())
+            .unwrap_or(fallback)
+    }
+
+    /// Emit the shared `LOCALE005` / `I0008` diagnostic (soft before `retired`, hard error
+    /// at/after `retired`) with a localized `MachineApplicable` `TextEdit`.
+    pub(super) fn emit_deprecated_spelling(
+        &mut self,
+        kind: crate::locale::DeprecatedSpellingKind,
+        alias: &str,
+        replacement: &str,
+        retired: Option<radix_diagnostics::Edition>,
+        span: Span,
+    ) {
+        self.errors
+            .push(crate::locale::deprecated_spelling_semantic_error(
+                self.config.edition,
+                kind,
+                alias,
+                replacement,
+                retired,
+                span,
+            ));
     }
 
     /// Execute `body` under an active call-argument ordinal for shape obligations,

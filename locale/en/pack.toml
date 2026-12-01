@@ -1,6 +1,6 @@
 [pack]
 id = "en"
-schema_version = 1
+schema_version = 2
 
 [keywords]
 # Declarations
@@ -601,6 +601,10 @@ help = "check the locale id is a valid reader locale directory name under the st
 [diagnostics.LOCALE004]
 message = "identifier '{identifier}' mixes scripts: {scripts}"
 help = "check for look-alike characters from another alphabet; the name is accepted as written"
+
+[diagnostics.LOCALE005]
+message = "deprecated {kind} spelling '{alias}'; use '{replacement}'{?retired| (retired in edition |)}"
+help = "replace '{alias}' with '{replacement}'"
 
 [diagnostics.LEX001]
 message = "unterminated string literal"

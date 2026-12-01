@@ -1171,9 +1171,11 @@ impl Lowerer<'_> {
                     span,
                 };
                 let args = self.lower_call_args(&call.args);
+                self.member_name_spans.insert(id, method.span);
                 HirExpressionKind::MethodCall(Box::new(recv), method.name, type_args, args, None)
             }
             ExprKind::Member(member) => {
+                let member_span = member.member.span;
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);
                 if self.interner.resolve(name) == GLYPH_TRANSPOSE_MARKER {
@@ -1194,6 +1196,7 @@ impl Lowerer<'_> {
                         self.interner.intern(hint);
                     }
                 }
+                self.member_name_spans.insert(id, member_span);
                 HirExpressionKind::MethodCall(Box::new(recv), name, type_args, args, None)
             }
             _ => {
@@ -1949,6 +1952,7 @@ impl Lowerer<'_> {
             return kind;
         }
 
+        self.member_name_spans.insert(id, member.member.span);
         HirExpressionKind::Field(Box::new(object), field)
     }
 

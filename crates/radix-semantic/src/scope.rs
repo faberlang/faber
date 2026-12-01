@@ -349,10 +349,23 @@ pub struct ImportedFieldWalkTemplate {
 /// This is an opaque metadata carrier: use `Resolver::namespace_file_*` queries to distinguish
 /// source-surface admission from post-HIR canonical lookup. Presence does not imply a lexical
 /// module binding, a complete import, target availability, or completed typechecking.
+/// Deprecation metadata for a deprecated library-member surface installed from a [`LocalePack`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeprecatedSurfaceInfo {
+    /// Deprecated surface spelling written by consumers.
+    pub alias: String,
+    /// Active localized replacement spelling in the consumer's active [`LocalePack`].
+    pub replacement: String,
+    /// Edition at which this deprecated surface becomes a hard error, or `None` for warn-only.
+    pub retired: Option<radix_diagnostics::Edition>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ImportedFileInterface {
     /// Consumer surface keys, including locale aliases. Multiple keys may share a nominal ID.
     exports: FxHashMap<LexSymbol, ImportedFileExport>,
+    /// Deprecated consumer surface → `(canonical_symbol, DeprecatedSurfaceInfo)`.
+    deprecated_exports: FxHashMap<LexSymbol, (LexSymbol, DeprecatedSurfaceInfo)>,
     /// Generic edge-policy contracts exported with callables, keyed by their
     /// consumer-visible member spelling. The synthetic `DefId` is local to this
     /// resolver and exists only to key semantic call obligations.
@@ -410,6 +423,7 @@ impl ImportedFileInterface {
     ) -> Self {
         Self {
             exports,
+            deprecated_exports: FxHashMap::default(),
             tensor_edge_policy_requirements: FxHashMap::default(),
             canonical_exports,
             strict_members,
@@ -487,6 +501,8 @@ pub struct ImportedFileInterfaceMethod {
     /// First projected method spelling in the consumer interner; additional locale aliases are
     /// not retained in this descriptor.
     pub surface_name: LexSymbol,
+    /// Deprecated consumer surface spellings accepted for this method alongside its deprecation info.
+    pub deprecated_surfaces: Vec<(LexSymbol, DeprecatedSurfaceInfo)>,
     /// Remapped parameter/result contract in the consumer type table.
     pub sig: FuncSig,
     /// Declared `axis` markers in parameter order. Live imports include one flag per parameter;
@@ -1003,6 +1019,8 @@ pub struct CallableQualifiers {
 
 #[derive(Clone)]
 pub struct Resolver {
+    /// Active Faber language edition for edition-gated semantic resolution diagnostics.
+    edition: radix_diagnostics::Edition,
     /// Append-only lexical scope stack and eager nearest-name lookup shadow.
     lexical: LexicalScopes,
     /// Definition metadata outlives the scope walk and need not have a lexical binding.
@@ -1048,6 +1066,7 @@ impl Resolver {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            edition: radix_diagnostics::Edition::DEFAULT,
             lexical: LexicalScopes::new(),
             symbols: FxHashMap::default(),
             ids: DefIdAllocator::new(),
@@ -1062,6 +1081,17 @@ impl Resolver {
             side_tables: AnalysisSideTables::default(),
             name_suggestion_folds: RefCell::new(FxHashMap::default()),
         }
+    }
+
+    /// Configure the active Faber language edition for resolution-phase diagnostics.
+    pub fn set_edition(&mut self, edition: radix_diagnostics::Edition) {
+        self.edition = edition;
+    }
+
+    /// Return the active Faber language edition configured for this resolver.
+    #[must_use]
+    pub const fn edition(&self) -> radix_diagnostics::Edition {
+        self.edition
     }
 
     /// Record authored payload binder modes, including conflicting or-pattern modes.
@@ -1813,11 +1843,29 @@ impl Resolver {
         let Some(interface) = self.imported_interfaces.file_interfaces.get(&namespace) else {
             return surface;
         };
+        if let Some((canonical, _)) = interface.deprecated_exports.get(&surface) {
+            return *canonical;
+        }
         interface
             .canonical_exports
             .iter()
             .find_map(|(canonical, projected)| (*projected == surface).then_some(*canonical))
             .unwrap_or(surface)
+    }
+
+    /// Return deprecation metadata if `surface` is a deprecated library-member spelling in `namespace`.
+    #[must_use]
+    pub fn imported_export_deprecation(
+        &self,
+        namespace: LexSymbol,
+        surface: LexSymbol,
+    ) -> Option<&DeprecatedSurfaceInfo> {
+        self.imported_interfaces
+            .file_interfaces
+            .get(&namespace)?
+            .deprecated_exports
+            .get(&surface)
+            .map(|(_, info)| info)
     }
 
     /// Consumer-locale surface for a canonical `FileInterface` export name.
@@ -1867,9 +1915,44 @@ impl Resolver {
                         methods
                             .iter()
                             .find(|method| {
-                                method.surface_name == surface_name || method.name == surface_name
+                                method.surface_name == surface_name
+                                    || method.name == surface_name
+                                    || method
+                                        .deprecated_surfaces
+                                        .iter()
+                                        .any(|(sym, _)| *sym == surface_name)
                             })
                             .map(|method| method.name)
+                    })
+                    .flatten()
+            })
+    }
+
+    /// Return deprecation metadata if `surface_name` is a deprecated method spelling on `def_id`.
+    #[must_use]
+    pub fn imported_method_deprecation(
+        &self,
+        def_id: DefId,
+        surface_name: LexSymbol,
+    ) -> Option<&DeprecatedSurfaceInfo> {
+        self.imported_interfaces
+            .file_interfaces
+            .values()
+            .flat_map(|interface| interface.exports.values())
+            .find_map(|export| {
+                let (export_def_id, methods) = match export {
+                    ImportedFileExport::Type(ty) => (ty.def_id?, &ty.methods),
+                    ImportedFileExport::Struct(strukt) => (strukt.def_id, &strukt.methods),
+                    ImportedFileExport::Function(..) => return None,
+                };
+                (export_def_id == def_id)
+                    .then(|| {
+                        methods.iter().find_map(|method| {
+                            method
+                                .deprecated_surfaces
+                                .iter()
+                                .find_map(|(sym, info)| (*sym == surface_name).then_some(info))
+                        })
                     })
                     .flatten()
             })
@@ -2876,6 +2959,7 @@ impl Resolver {
                                         def_id: method.def_id,
                                         name: method.name,
                                         surface_name: method.surface_name,
+                                        deprecated_surfaces: Vec::new(),
                                         sig: method.sig,
                                         // Restored artifact route: the wire
                                         // snapshot carries no axis flag.
@@ -2909,6 +2993,7 @@ impl Resolver {
                     ns,
                     ImportedFileInterface {
                         exports,
+                        deprecated_exports: FxHashMap::default(),
                         tensor_edge_policy_requirements: FxHashMap::default(),
                         comparable_functions: FxHashMap::default(),
                         function_param_names: FxHashMap::default(),

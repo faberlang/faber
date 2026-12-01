@@ -314,7 +314,7 @@ impl Parser {
         let mut clauses = Vec::new();
         let de_mode = self.check_keyword_ident(TokenKind::De);
         if de_mode {
-            self.advance();
+            self.advance_keyword();
             let source = self.parse_for_source()?;
             clauses.push(ForClause {
                 mode: ForMode::Ref,

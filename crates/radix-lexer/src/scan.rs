@@ -241,6 +241,10 @@ pub struct Lexer<'a> {
     reader_type_latin_keys: HashMap<String, String>,
     /// Pack-wide reverse type spellings, even for types absent from the source.
     reader_type_surfaces: HashMap<String, String>,
+    /// Encountered deprecated keyword spellings for parser-side claim diagnostics.
+    reader_deprecated_keywords: HashMap<String, crate::DeprecatedSpellingEntry>,
+    /// Encountered deprecated type spellings for parser-side claim diagnostics.
+    reader_deprecated_types: HashMap<String, crate::DeprecatedSpellingEntry>,
     /// Reader spelling to canonical key of each math prefix word.
     reader_math_prefix_keys: HashMap<String, &'static str>,
     /// Active Faber language edition for edition-gated lexical rules.
@@ -272,6 +276,8 @@ impl<'a> Lexer<'a> {
             reader_keyword_surfaces: HashMap::new(),
             reader_type_latin_keys: HashMap::new(),
             reader_type_surfaces: HashMap::new(),
+            reader_deprecated_keywords: HashMap::new(),
+            reader_deprecated_types: HashMap::new(),
             reader_math_prefix_keys: crate::MATH_PREFIX_KEYS
                 .iter()
                 .map(|key| ((*key).to_owned(), *key))
@@ -357,6 +363,8 @@ impl<'a> Lexer<'a> {
             reader_keyword_surfaces: self.reader_keyword_surfaces,
             reader_type_latin_keys: self.reader_type_latin_keys,
             reader_type_surfaces: self.reader_type_surfaces,
+            reader_deprecated_keywords: self.reader_deprecated_keywords,
+            reader_deprecated_types: self.reader_deprecated_types,
             reader_math_prefix_keys: self.reader_math_prefix_keys,
             has_latin_fallback: self.has_latin_fallback,
             reader_pack_id: self.locale_pack.map(|pack| pack.pack_id().to_owned()),
@@ -1330,11 +1338,22 @@ impl<'a> Lexer<'a> {
             self.reader_keyword_latin_keys
                 .insert(text.to_string(), latin_key.to_string());
             declared = true;
+        } else if let Some(entry) = pack.deprecated_keyword_spelling(text) {
+            self.reader_keyword_latin_keys
+                .insert(text.to_string(), entry.key.clone());
+            self.reader_deprecated_keywords
+                .insert(text.to_string(), entry);
+            declared = true;
         }
 
         if let Some(latin_key) = pack.type_latin_key(text) {
             self.reader_type_latin_keys
                 .insert(text.to_string(), latin_key.to_string());
+            declared = true;
+        } else if let Some(entry) = pack.deprecated_type_spelling(text) {
+            self.reader_type_latin_keys
+                .insert(text.to_string(), entry.key.clone());
+            self.reader_deprecated_types.insert(text.to_string(), entry);
             declared = true;
         }
 

@@ -3182,6 +3182,15 @@ pub(crate) fn resolve_peeled_edition(
     name: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<Edition, ()> {
+    resolve_peeled_edition_for_config(&session.config, peeled, name, diagnostics)
+}
+
+pub(crate) fn resolve_peeled_edition_for_config(
+    config: &Config,
+    peeled: &PeeledSource,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Result<Edition, ()> {
     let declared = match peeled
         .frontmatter
         .as_ref()
@@ -3222,10 +3231,10 @@ pub(crate) fn resolve_peeled_edition(
         }
         None => None,
     };
-    if session.config.edition_explicit {
-        Ok(session.config.edition)
+    if config.edition_explicit {
+        Ok(config.edition)
     } else {
-        Ok(declared.unwrap_or(session.config.edition))
+        Ok(declared.unwrap_or(config.edition))
     }
 }
 
@@ -3359,6 +3368,9 @@ fn parse_frontend_source_deferring_locale<'a>(
     );
     for err in &parse_result.errors {
         diagnostics.push(Diagnostic::from_parse_error(name, body, err));
+    }
+    for dep in &parse_result.deprecated_spellings {
+        diagnostics.push(Diagnostic::from_deprecated_spelling(name, body, edition, dep));
     }
     let had_parse_errors = !parse_result.success();
     let parse_error_spans: Vec<Span> = parse_result.errors.iter().map(|err| err.span).collect();

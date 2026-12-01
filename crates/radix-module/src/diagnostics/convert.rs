@@ -13,7 +13,7 @@
 //! policy. Locale candidates need a separate filter after the caller's relevant errors are known;
 //! syntax-only consumers and full-analysis consumers can therefore keep different candidates.
 
-use crate::lexer::{LexError, LocaleSuggestion, MixedScriptAdvisory};
+use crate::lexer::{DeprecatedSpellingUse, LexError, LocaleSuggestion, MixedScriptAdvisory};
 use crate::parser::ParseError;
 use crate::semantic::SemanticError;
 use radix_diagnostics::{
@@ -179,6 +179,39 @@ pub fn convert_from_mixed_script_advisory(file: &str, source: &str, advisory: &M
         .with_source_context(file, source, advisory.span)
 }
 
+/// Normalize a claimed deprecated keyword or type spelling into `LOCALE005` / `I0008`
+/// with a localized `MachineApplicable` `TextEdit`.
+///
+/// When `edition >= retired`, produces an unsuppressible `Severity::Error`; otherwise
+/// produces a soft `Severity::Info` advisory governed by `DiagnosticPolicy`.
+#[must_use]
+pub fn convert_from_deprecated_spelling(
+    file: &str,
+    source: &str,
+    edition: super::Edition,
+    use_site: &DeprecatedSpellingUse,
+) -> Diagnostic {
+    let is_retired = use_site.retired.is_some_and(|r| edition >= r);
+    let mut diag = Diagnostic::from_id_bridged(DiagnosticId::LocaleSpellingDeprecated)
+        .with_phase(DiagnosticPhase::Parse)
+        .with_arg("kind", use_site.kind.as_str())
+        .with_arg("alias", use_site.alias.clone())
+        .with_arg("replacement", use_site.replacement.clone())
+        .with_source_context(file, source, use_site.span)
+        .with_fix(super::DiagnosticFix::single(
+            super::FixApplicability::MachineApplicable,
+            use_site.span,
+            use_site.replacement.clone(),
+        ));
+    if let Some(retired) = use_site.retired {
+        diag = diag.with_arg("retired", retired.name());
+    }
+    if is_retired {
+        diag.severity = Severity::Error;
+    }
+    diag
+}
+
 /// Normalize a parser error using the diagnostic code catalog.
 ///
 /// A retained `PhaseErrorKind::Lex` in `ParseError::error_kind` takes precedence over `err.kind`:
@@ -221,20 +254,30 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
 /// no help is synthesized. This does not apply the session's deny policy or perform I/O.
 #[must_use]
 pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError) -> Diagnostic {
+    let is_deprecated_spelling = err.diagnostic_id == Some(DiagnosticId::LocaleSpellingDeprecated);
     let severity = if err.is_error() {
         Severity::Error
+    } else if is_deprecated_spelling {
+        Severity::Info
     } else {
         Severity::Warning
     };
 
-    let spec = catalog_semantic::semantic_spec(err.kind);
+    let spec = if is_deprecated_spelling {
+        radix_diagnostics::locale_spelling_deprecated_spec()
+    } else {
+        catalog_semantic::semantic_spec(err.kind)
+    };
 
-    let diag = Diagnostic::new(severity, diagnostic_identity(spec.code, &err.args))
+    let mut diag = Diagnostic::new(severity, diagnostic_identity(spec.code, &err.args))
         .with_phase(DiagnosticPhase::Analysis)
         .with_code(spec.code)
         .with_semantic_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
+    for fix in &err.fixes {
+        diag = diag.with_fix(fix.clone());
+    }
     attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
@@ -254,6 +297,14 @@ pub trait DiagnosticConvert {
 
     /// Produce a `LOCALE004` warning carrying spelling and scripts without repeating detection.
     fn from_mixed_script_advisory(file: &str, source: &str, advisory: &MixedScriptAdvisory) -> Diagnostic;
+
+    /// Produce a `LOCALE005` / `I0008` diagnostic and fix-it for a deprecated keyword or type spelling.
+    fn from_deprecated_spelling(
+        file: &str,
+        source: &str,
+        edition: super::Edition,
+        use_site: &DeprecatedSpellingUse,
+    ) -> Diagnostic;
 
     /// Keep variant-spelling candidates or guesses overlapping eligible errors in the same file.
     ///
@@ -279,6 +330,15 @@ impl DiagnosticConvert for Diagnostic {
 
     fn from_mixed_script_advisory(file: &str, source: &str, advisory: &MixedScriptAdvisory) -> Diagnostic {
         convert_from_mixed_script_advisory(file, source, advisory)
+    }
+
+    fn from_deprecated_spelling(
+        file: &str,
+        source: &str,
+        edition: super::Edition,
+        use_site: &DeprecatedSpellingUse,
+    ) -> Diagnostic {
+        convert_from_deprecated_spelling(file, source, edition, use_site)
     }
 
     fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {

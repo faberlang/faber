@@ -13,7 +13,7 @@
 //! promotion are caller policies, not mutations performed by this carrier. `Display` prints the
 //! debug form of the kind only, not a complete user-facing diagnostic.
 
-use radix_diagnostics::{DiagnosticArg, DiagnosticId};
+use radix_diagnostics::{DiagnosticArg, DiagnosticFix, DiagnosticId};
 use radix_lexer::Span;
 
 /// One semantic error or warning before localization and driver-level policy.
@@ -36,6 +36,11 @@ pub struct SemanticError {
     pub span: Span,
     /// Central-registry diagnostic identity attached by the semantic producer.
     pub diagnostic_id: Option<DiagnosticId>,
+    /// Optional structured source edits attached to this semantic diagnostic.
+    pub fixes: Vec<DiagnosticFix>,
+    /// Whether this diagnostic is an unsuppressible hard error even when its category is a warning
+    /// kind (for example, a deprecation whose `retired` edition has been reached).
+    pub hard_error: bool,
 }
 
 impl SemanticError {
@@ -52,6 +57,8 @@ impl SemanticError {
             args: Vec::new(),
             span,
             diagnostic_id: None,
+            fixes: Vec::new(),
+            hard_error: false,
         }
     }
 
@@ -76,6 +83,8 @@ impl SemanticError {
             args,
             span,
             diagnostic_id: Some(id),
+            fixes: Vec::new(),
+            hard_error: false,
         }
     }
 
@@ -91,13 +100,27 @@ impl SemanticError {
         self
     }
 
-    /// Return `false` only for a warning kind, before any caller-specific severity policy.
+    /// Attach a structured [`DiagnosticFix`] to this diagnostic and return it.
+    #[must_use]
+    pub fn with_fix(mut self, fix: DiagnosticFix) -> Self {
+        self.fixes.push(fix);
+        self
+    }
+
+    /// Mark whether this diagnostic must be treated as an unsuppressible hard error.
+    #[must_use]
+    pub fn with_hard_error(mut self, hard_error: bool) -> Self {
+        self.hard_error = hard_error;
+        self
+    }
+
+    /// Return `false` only for a non-retired warning kind, before any caller-specific severity policy.
     ///
     /// This does not apply permissive-check downgrades or warnings-as-errors settings, inspect
     /// argument values, or determine whether the surrounding analysis has enough state to succeed.
     #[must_use]
     pub fn is_error(&self) -> bool {
-        !matches!(self.kind, SemanticErrorKind::Warning(_))
+        self.hard_error || !matches!(self.kind, SemanticErrorKind::Warning(_))
     }
 
     /// Borrow the first argument named `issue`, or `None` when no such argument was attached.

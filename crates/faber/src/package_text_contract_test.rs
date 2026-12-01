@@ -1063,3 +1063,86 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
         assert_plain_render_contract(&render_plain(matched, &pack), expected_header);
     }
 }
+
+#[test]
+fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
+    use radix::module::diagnostics::{DiagnosticId, FixApplicability, Severity, apply_edits};
+
+    let product_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product");
+
+    // 1. Balbus corpus package: succeeds with soft Info LOCALE005 advisories + MachineApplicable fixes,
+    //    and ordinary `each_kw` local variable does not false-positive.
+    let balbus_pkg = product_root.join("locale-deprecated-balbus");
+    let (balbus_cfg, balbus_pack) =
+        config_with_locale(Target::HirRust, &balbus_pkg, None, None).expect("balbus config");
+    let balbus_pack = balbus_pack.expect("balbus custom schema v2 pack");
+    let balbus_diags = check_with_faber_seams(&balbus_cfg, &balbus_pkg);
+    assert!(
+        !balbus_diags.iter().any(radix::module::Diagnostic::is_error),
+        "expected balbus deprecated-spellings corpus package to check without errors: {balbus_diags:?}"
+    );
+    let balbus_dep: Vec<_> = balbus_diags
+        .iter()
+        .filter(|d| d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated))
+        .collect();
+    // 2x str_old + 1x or_else + 1x has_old + 1x 旧词 + 1x yes_old + 1x each_kw = 7
+    assert_eq!(
+        balbus_dep.len(),
+        7,
+        "expected 7 LOCALE005 advisories in balbus corpus package: {balbus_dep:?}"
+    );
+    for diag in &balbus_dep {
+        assert_eq!(diag.severity, Severity::Info);
+        assert_eq!(diag.code, Some("LOCALE005"));
+        assert_eq!(diag.fixes.len(), 1);
+        assert_eq!(
+            diag.fixes[0].applicability,
+            FixApplicability::MachineApplicable
+        );
+        assert_plain_render_contract(&render_plain(diag, &balbus_pack), "info[LOCALE005]");
+    }
+
+    // Apply all MachineApplicable edits to the body of main.fab and confirm clean rewrites.
+    let raw_balbus_src =
+        std::fs::read_to_string(balbus_pkg.join("src/main.fab")).expect("read balbus main.fab");
+    let (_, body) = raw_balbus_src
+        .split_once("+++ faber\n")
+        .expect("frontmatter split");
+    let edits: Vec<_> = balbus_dep
+        .iter()
+        .flat_map(|d| d.fixes.iter().flat_map(|f| f.edits.iter().cloned()))
+        .collect();
+    let rewritten = apply_edits(body, &edits).expect("apply corpus edits");
+    assert!(rewritten.contains("list<string> items, string target"));
+    assert!(rewritten.contains("fallback coalesce items.contains(target)"));
+    assert!(rewritten.contains("for from items let item"));
+    assert!(rewritten.contains("matched ← true"));
+    assert!(rewritten.contains("for from items let candidate"));
+    assert!(rewritten.contains("let int each_kw ← 1"));
+
+    // 2. Hyginus corpus package: retired spellings fail with hard Error LOCALE005 diagnostics.
+    let hyginus_pkg = product_root.join("locale-deprecated-hyginus");
+    let (hyginus_cfg, _) =
+        config_with_locale(Target::HirRust, &hyginus_pkg, None, None).expect("hyginus config");
+    let hyginus_diags = check_with_faber_seams(&hyginus_cfg, &hyginus_pkg);
+    let hyginus_errors: Vec<_> = hyginus_diags
+        .iter()
+        .filter(|d| {
+            d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated)
+                && d.severity == Severity::Error
+        })
+        .collect();
+    // 2x str_old + 1x or_else + 1x has_old + 1x 旧词 + 1x yes_old = 6 retired errors
+    assert_eq!(
+        hyginus_errors.len(),
+        6,
+        "expected 6 LOCALE005 retirement errors in hyginus corpus package: {hyginus_diags:?}"
+    );
+    for err in &hyginus_errors {
+        assert_eq!(err.fixes.len(), 1);
+        assert_eq!(
+            err.fixes[0].applicability,
+            FixApplicability::MachineApplicable
+        );
+    }
+}

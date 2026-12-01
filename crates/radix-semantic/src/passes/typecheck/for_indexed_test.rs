@@ -658,6 +658,7 @@ functio inner_de(lista<numerus> xs) → vacuum {
             None,
             Some(&mut lowered.presentation),
             Some(&lowered.comma_head_coords),
+            Some(&lowered.member_name_spans),
             None,
             &mut shape_obligations,
             &mut tensor_edge_policies,

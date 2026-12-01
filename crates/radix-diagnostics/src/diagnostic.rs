@@ -371,6 +371,8 @@ pub enum WarningKind {
     IoFormDeprecated,
     /// `≅` / `≇` was used where both operands already share the same concrete type.
     RedundantValueEquality,
+    /// A deprecated or retired reader-locale spelling (keyword, type, intrinsic, or library member).
+    DeprecatedSpelling,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

@@ -390,7 +390,7 @@ fn detect_other_locale_scores_real_packs_and_resolves_cognate_ties() {
             r#"
 [pack]
 id = "{id}"
-schema_version = 1
+schema_version = 2
 
 [keywords]
 functio = "{fn_kw}"

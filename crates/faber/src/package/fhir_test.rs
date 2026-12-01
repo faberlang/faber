@@ -254,7 +254,7 @@ kind = "bin"
         r#"
 [pack]
 id = "en-local-library"
-schema_version = 1
+schema_version = 2
 fallback = ["la"]
 
 # S2-U2 pack-authoritative gate: a non-la reader pack owns its keyword and

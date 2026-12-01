@@ -795,7 +795,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
         r#"
 [pack]
 id = "en-test"
-schema_version = 1
+schema_version = 2
 fallback = ["la"]
 
 [[library_members]]
@@ -975,7 +975,7 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
         r#"
 [pack]
 id = "en-test"
-schema_version = 1
+schema_version = 2
 fallback = ["la"]
 
 [[library_members]]
@@ -1123,7 +1123,7 @@ fn identity_row_library_members_resolve_under_strict_pack() {
         r#"
 [pack]
 id = "en-test"
-schema_version = 1
+schema_version = 2
 fallback = ["la"]
 
 [[library_members]]
@@ -1205,6 +1205,122 @@ exemplars = ["test.fab"]
         interner.intern("reverse"),
         "translated surface remains primary when an identity alias is also declared"
     );
+}
+
+#[test]
+fn deprecated_library_member_surfaces_resolve_and_emit_edition_gated_fixes() {
+    use radix_diagnostics::{DiagnosticId, Edition, FixApplicability, apply_edits};
+
+    let identity = InterfaceLibraryIdentity {
+        provider: "faber".to_owned(),
+        package: Some("demo".to_owned()),
+        module_path: vec!["corda".to_owned()],
+    };
+    let mut interface = FileInterface::new().with_identity(identity);
+    interface.insert(FileExport {
+        name: "retorta".to_owned(),
+        kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            tensor_edge_policy_requirements: Vec::new(),
+            eligibility: None,
+            device: None,
+            is_free: false,
+            is_pure: false,
+            is_readonly: false,
+        }),
+    });
+
+    let mut en_source = include_str!("../../../../locale/en/pack.toml").to_owned();
+    en_source.push_str(
+        r#"
+
+[[library_members]]
+provider = "faber"
+package = "demo"
+module_path = ["corda"]
+kind = "function"
+canonical = "retorta"
+surface = "reverse"
+
+[[library_members]]
+provider = "faber"
+package = "demo"
+module_path = ["corda"]
+kind = "function"
+canonical = "retorta"
+surface = "old_reverse"
+retired = "hyginus"
+"#,
+    );
+    let pack = crate::locale::LocalePack::from_toml_str(&en_source).expect("valid pack");
+    let source =
+        "import from \"./corda\" let corda\nfn run() → int {\n    return corda.old_reverse()\n}\n";
+
+    let run_edition = |edition: Edition| {
+        let lexed = radix_lexer::lex_with_options(
+            source,
+            Some(&pack as &dyn radix_lexer::KeywordPack),
+            radix_lexer::LexOptions { edition },
+        );
+        let parsed = radix_parser::parse_with_options(
+            lexed,
+            radix_parser::ParseOptions {
+                allow_bodyless_functions: false,
+                edition,
+            },
+        );
+        assert!(parsed.success(), "{:?}", parsed.errors);
+        let program = parsed.program.expect("program");
+        let mut interner = parsed.interner;
+        let mut config = crate::PassConfig::for_checking();
+        config.edition = edition;
+        config.locale_pack = Some(pack.clone());
+        config
+            .file_interfaces
+            .insert("corda".to_owned(), interface.clone());
+        crate::analyze(&program, &config, &mut interner)
+    };
+
+    // Before `retired` (`Balbus`): soft advisory (not an error) with MachineApplicable TextEdit.
+    let balbus = run_edition(Edition::Balbus);
+    assert!(
+        balbus.success(),
+        "Balbus must succeed on soft deprecated library member: {:?}",
+        balbus.diagnostics
+    );
+    let dep = balbus
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::LocaleSpellingDeprecated))
+        .expect("expected LocaleSpellingDeprecated diagnostic");
+    assert!(!dep.is_error());
+    assert_eq!(dep.fixes.len(), 1);
+    assert_eq!(
+        dep.fixes[0].applicability,
+        FixApplicability::MachineApplicable
+    );
+    let rewritten = apply_edits(source, &dep.fixes[0].edits).expect("apply edit");
+    assert!(rewritten.contains("corda.reverse()"), "got: {rewritten}");
+
+    // At `retired` (`Hyginus`): hard error with the same MachineApplicable TextEdit.
+    let hyginus = run_edition(Edition::Hyginus);
+    assert!(
+        !hyginus.success(),
+        "Hyginus must fail on retired library member"
+    );
+    let err = hyginus
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::LocaleSpellingDeprecated))
+        .expect("expected retired LocaleSpellingDeprecated error");
+    assert!(err.is_error());
+    assert_eq!(err.fixes.len(), 1);
 }
 
 #[test]

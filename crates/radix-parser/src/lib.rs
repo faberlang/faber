@@ -40,8 +40,9 @@ pub use error::{ParseError, ParseErrorKind};
 
 use radix_diagnostics::{DiagnosticId, PhaseErrorKind};
 use radix_lexer::{
-    Interner, KeywordId, KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol,
-    Token, TokenKind, keyword_allowed_as_ident, lookup_keyword_spec,
+    DeprecatedSpellingEntry, DeprecatedSpellingUse, DeprecatedSpellingUseKind, Interner, KeywordId,
+    KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol, Token, TokenKind,
+    keyword_allowed_as_ident, lookup_keyword_spec,
 };
 use radix_syntax::{CommentLine, Ident, Newline, NodeId, Program, RegionDecl, Trivia};
 use std::collections::{HashMap, HashSet};
@@ -70,6 +71,9 @@ pub struct ParseResult {
     /// Identifiers, literal payloads, and comments containing symbols must be resolved against
     /// this table, not an independently created interner with numerically similar handles.
     pub interner: Interner,
+
+    /// Deprecated keyword and type spellings claimed during parsing, in encounter order.
+    pub deprecated_spellings: Vec<DeprecatedSpellingUse>,
 }
 
 impl ParseResult {
@@ -157,6 +161,12 @@ pub struct Parser {
     reader_type_latin_keys: HashMap<String, String>,
     /// Canonical type identity to preferred diagnostic spelling.
     reader_type_surfaces: HashMap<String, String>,
+    /// Encountered deprecated keyword spellings for parser-side deprecation diagnostics.
+    reader_deprecated_keywords: HashMap<String, DeprecatedSpellingEntry>,
+    /// Encountered deprecated type spellings for parser-side deprecation diagnostics.
+    reader_deprecated_types: HashMap<String, DeprecatedSpellingEntry>,
+    /// Deprecated keyword/type spelling uses claimed by committed grammar rules.
+    deprecated_spellings: Vec<DeprecatedSpellingUse>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
     /// Reader spelling to canonical key of each math prefix word (`sin x`).
@@ -324,6 +334,8 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         reader_keyword_surfaces,
         reader_type_latin_keys,
         reader_type_surfaces,
+        reader_deprecated_keywords,
+        reader_deprecated_types,
         reader_math_prefix_keys,
         has_latin_fallback,
         keyword_surface,
@@ -336,6 +348,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
             program: None,
             errors: lex_errors_to_parse_errors(errors),
             interner,
+            deprecated_spellings: Vec::new(),
         };
     }
 
@@ -350,6 +363,8 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
         keyword_surface,
         has_latin_fallback,
     );
+    parser.reader_deprecated_keywords = reader_deprecated_keywords;
+    parser.reader_deprecated_types = reader_deprecated_types;
     parser.wrong_locale_keyword_hints = reader_pack_id.as_deref() == Some("en");
     parser.reader_math_prefix_keys = reader_math_prefix_keys;
     parser.parse_program()
@@ -474,6 +489,9 @@ impl Parser {
             reader_keyword_surfaces,
             reader_type_latin_keys,
             reader_type_surfaces,
+            reader_deprecated_keywords: HashMap::new(),
+            reader_deprecated_types: HashMap::new(),
+            deprecated_spellings: Vec::new(),
             has_latin_fallback,
             reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
                 .iter()
@@ -790,6 +808,7 @@ impl Parser {
             program: Some(program),
             errors: std::mem::take(&mut self.errors),
             interner: std::mem::take(&mut self.interner),
+            deprecated_spellings: std::mem::take(&mut self.deprecated_spellings),
         }
     }
 
@@ -838,7 +857,7 @@ impl Parser {
     ) -> RegionDecl {
         let start = self.current_span();
         self.advance();
-        self.advance();
+        self.advance_non_keyword();
         let name_span = self.previous_span();
         RegionDecl {
             name: Ident {
@@ -890,8 +909,13 @@ impl Parser {
     ///
     /// This is not a full state snapshot: interning, resource charges, and context flags are
     /// not saved. A speculative caller must manage any context changes it introduces.
-    fn checkpoint(&self) -> (usize, NodeId, usize) {
-        (self.pos, self.next_node_id, self.errors.len())
+    fn checkpoint(&self) -> (usize, NodeId, usize, usize) {
+        (
+            self.pos,
+            self.next_node_id,
+            self.errors.len(),
+            self.deprecated_spellings.len(),
+        )
     }
 
     /// Restore the saved cursor, syntax-ID frontier, and diagnostic buffer length.
@@ -900,10 +924,11 @@ impl Parser {
     /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
     /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
     /// deliberately remain outside this rollback.
-    fn restore(&mut self, checkpoint: (usize, NodeId, usize)) {
+    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize)) {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
         self.errors.truncate(checkpoint.2);
+        self.deprecated_spellings.truncate(checkpoint.3);
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
         self.sync_non_trivia_cursor();
@@ -1370,7 +1395,20 @@ impl Parser {
     /// Call only when a non-EOF token is available; EOF is not consumed and the returned
     /// reference is computed from the preceding raw position. Boundary code must capture trivia
     /// before calling this helper, because advancing does not attach skipped comments itself.
+    ///
+    /// Any `Ident` matching a deprecated keyword spelling is recorded as a claimed keyword use;
+    /// ordinary identifier slots and error-recovery skips call [`Self::advance_non_keyword`].
     fn advance(&mut self) -> &Token {
+        self.record_deprecated_keyword_at_current();
+        self.advance_non_keyword()
+    }
+
+    /// Advance one non-trivia token without recording a deprecated keyword claim.
+    ///
+    /// Use this for ordinary user identifier slots (`parse_ident`, `parse_contextual_ident`,
+    /// declaration names, raw annotation args, JSON literals) and error-recovery skipping so
+    /// variables or names sharing a deprecated keyword spelling do not false-positive.
+    fn advance_non_keyword(&mut self) -> &Token {
         if self.non_trivia_cursor < self.non_trivia_indices.len() {
             let idx = self.non_trivia_indices[self.non_trivia_cursor];
             if idx >= self.pos {
@@ -1516,10 +1554,89 @@ impl Parser {
         }
     }
 
+    /// Record a deprecated keyword spelling if `sym` at `span` is one.
+    fn record_deprecated_keyword_symbol(&mut self, sym: Symbol, span: Span) {
+        if self.reader_deprecated_keywords.is_empty() {
+            return;
+        }
+        let alias = self.interner.resolve(sym);
+        let Some(entry) = self.reader_deprecated_keywords.get(alias) else {
+            return;
+        };
+        self.push_deprecated_spelling(
+            DeprecatedSpellingUseKind::Keyword,
+            alias.to_owned(),
+            entry.clone(),
+            span,
+        );
+    }
+
+    /// Record a deprecated keyword spelling if the current token is one.
+    fn record_deprecated_keyword_at_current(&mut self) {
+        if self.reader_deprecated_keywords.is_empty() {
+            return;
+        }
+        let token = self.peek();
+        let span = token.span;
+        let TokenKind::Ident(sym) = token.kind else {
+            return;
+        };
+        self.record_deprecated_keyword_symbol(sym, span);
+    }
+
+    /// Record a deprecated type spelling at `span` if `source` is one and is not shadowed.
+    fn record_deprecated_type_at(&mut self, span: Span, source: &str) {
+        if self.reader_deprecated_types.is_empty() {
+            return;
+        }
+        if self.declared_type_names.contains(source) || self.imported_type_names.contains(source) {
+            return;
+        }
+        let Some(entry) = self.reader_deprecated_types.get(source) else {
+            return;
+        };
+        self.push_deprecated_spelling(
+            DeprecatedSpellingUseKind::Type,
+            source.to_owned(),
+            entry.clone(),
+            span,
+        );
+    }
+
+    /// Append a deduplicated deprecated spelling occurrence.
+    fn push_deprecated_spelling(
+        &mut self,
+        kind: DeprecatedSpellingUseKind,
+        alias: String,
+        entry: DeprecatedSpellingEntry,
+        span: Span,
+    ) {
+        if self
+            .deprecated_spellings
+            .iter()
+            .any(|existing| existing.span == span && existing.kind == kind)
+        {
+            return;
+        }
+        self.deprecated_spellings.push(DeprecatedSpellingUse {
+            kind,
+            alias,
+            key: entry.key,
+            replacement: entry.replacement,
+            retired: entry.retired,
+            span,
+        });
+    }
+
+    /// Consume the current token as a claimed keyword, recording any deprecated spelling.
+    fn advance_keyword(&mut self) -> &Token {
+        self.advance()
+    }
+
     /// Consume the current word when it is the given keyword identity.
     fn eat_keyword_ident(&mut self, identity: TokenKind) -> bool {
         if self.check_keyword_ident(identity) {
-            self.advance();
+            self.advance_keyword();
             true
         } else {
             false
@@ -1583,7 +1700,7 @@ impl Parser {
         if !matches_text {
             return false;
         }
-        self.advance();
+        self.advance_keyword();
         true
     }
 
@@ -1631,6 +1748,8 @@ impl Parser {
     ) -> (Ident, Option<radix_types::BuiltinTypeHead>) {
         let source = self.interner.resolve(ident.name);
         if let Some(latin_key) = self.reader_type_latin_keys.get(source).cloned() {
+            let source_owned = source.to_owned();
+            self.record_deprecated_type_at(ident.span, &source_owned);
             if let Some(head) = radix_types::BuiltinTypeHead::from_canonical_name(&latin_key) {
                 return (ident, Some(head));
             }
@@ -1660,6 +1779,8 @@ impl Parser {
             self.reject_latin_type_word(&source, ident.span);
             return ident;
         };
+        let source_owned = source.to_owned();
+        self.record_deprecated_type_at(ident.span, &source_owned);
         self.keyword_ident(&latin_key, ident.span)
     }
 
@@ -1835,7 +1956,7 @@ impl Parser {
         // spelling; the fallback only guards non-keyword misuse.
         let keyword_id = KeywordId::from_token_kind(&identity);
         if self.check_keyword_ident(identity) {
-            self.advance();
+            self.advance_keyword();
             Ok(())
         } else {
             if let Some(error) = self.wrong_locale_keyword_error() {
@@ -1863,7 +1984,7 @@ impl Parser {
         id: DiagnosticId,
     ) -> Result<(), ParseError> {
         if self.check_keyword_ident(identity) {
-            self.advance();
+            self.advance_keyword();
             Ok(())
         } else if let Some(error) = self.wrong_locale_keyword_error() {
             Err(error)
@@ -2161,14 +2282,14 @@ impl Parser {
             return;
         }
 
-        self.advance();
+        self.advance_non_keyword();
 
         while !self.is_at_end() {
             if self.at_recovery_stop(stop_at_rbrace) {
                 return;
             }
 
-            self.advance();
+            self.advance_non_keyword();
         }
     }
 
@@ -2193,7 +2314,7 @@ impl Parser {
     /// A lone `_` is consumed and refused: it is a hole, not a name. Other token kinds are
     /// consumed and return `expected_identifier`.
     fn parse_ident(&mut self) -> Result<Ident, ParseError> {
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         let span = token.span;
         match token.kind {
             TokenKind::Ident(sym) => Ok(Ident { name: sym, span }),
@@ -2225,7 +2346,7 @@ impl Parser {
         &mut self,
         missing_kind: ParseErrorKind,
     ) -> Result<Ident, ParseError> {
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         let span = token.span;
         match &token.kind {
             TokenKind::Ident(sym) => Ok(Ident { name: *sym, span }),
@@ -2274,7 +2395,7 @@ impl Parser {
                 self.current_span(),
             ));
         }
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         let span = token.span;
         match &token.kind {
             TokenKind::Ident(sym) => Ok(Ident { name: *sym, span }),
@@ -2323,7 +2444,7 @@ impl Parser {
     /// Other literal families are not coerced; a mismatch is consumed and reports
     /// `expected_string_literal` at that token's span.
     fn parse_string(&mut self) -> Result<Symbol, ParseError> {
-        let token = self.advance();
+        let token = self.advance_non_keyword();
         match &token.kind {
             TokenKind::String(sym) => Ok(*sym),
             _ => Err(Self::expected_issue_error(

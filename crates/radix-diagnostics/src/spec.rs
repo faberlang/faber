@@ -78,6 +78,18 @@ pub fn mixed_script_identifier_spec() -> DiagnosticSpec {
     }
 }
 
+/// Return `LOCALE005` and help for a deprecated or retired reader-locale spelling.
+///
+/// The producer supplies `kind`, `alias`, `replacement`, and optional `retired`
+/// facts along with a machine-applicable `TextEdit`.
+#[must_use]
+pub fn locale_spelling_deprecated_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "LOCALE005",
+        help: Some("replace the deprecated spelling with the active spelling for this locale"),
+    }
+}
+
 /// Return the shared package-failure code `PKG001`, with no generic help.
 ///
 /// Package producers distinguish causes with an `issue` argument. The renderer

@@ -76,6 +76,11 @@ pub struct LoweredProgram {
     /// bindings. Typecheck uses this transient table to split the flat head
     /// coordinate list across every clause once iterable ranks are known.
     pub(crate) comma_head_coords: FxHashMap<radix_hir::HirId, CommaHeadCoordMeta>,
+
+    /// Source spans of authored member/method identifiers keyed by the lowered
+    /// `MethodCall` / `Field` HIR expression ID, used for exact `TextEdit` spans
+    /// on deprecated intrinsic and library-member diagnostics.
+    pub(crate) member_name_spans: FxHashMap<radix_hir::HirId, radix_lexer::Span>,
 }
 
 /// Annotation lowering: parsed `@` metadata into `HirAnnotation` records.
@@ -234,6 +239,9 @@ pub struct Lowerer<'a> {
     /// Outermost loop IDs of comma-separated `itera` heads that carry `apud`
     /// coordinates, paired with their splitting metadata for typecheck.
     comma_head_coords: FxHashMap<radix_hir::HirId, CommaHeadCoordMeta>,
+
+    /// Source spans of authored member/method identifiers keyed by HIR expression ID.
+    member_name_spans: FxHashMap<radix_hir::HirId, Span>,
 
     /// Indices into `presentation.variant_paths` of local parent-qualified
     /// spellings (`Color.rubrum`). Pruned per variant at the end of lowering
@@ -446,6 +454,7 @@ impl<'a> Lowerer<'a> {
             next_anchor_id: 0,
             presentation: HirPresentation::empty(),
             comma_head_coords: FxHashMap::default(),
+            member_name_spans: FxHashMap::default(),
             local_variant_path_indices: Vec::new(),
             form_frames: Vec::new(),
             annotation_capture: None,
@@ -1592,6 +1601,7 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
     let errors = lowerer.take_errors();
     let mut presentation = lowerer.presentation;
     let comma_head_coords = lowerer.comma_head_coords;
+    let member_name_spans = lowerer.member_name_spans;
     prune_mixed_local_variant_paths(
         &hir,
         &mut presentation,
@@ -1603,6 +1613,7 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
             hir,
             presentation,
             comma_head_coords,
+            member_name_spans,
         },
         errors,
     )

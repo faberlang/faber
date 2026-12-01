@@ -59,6 +59,8 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     ("SEM067", &["name"]),
     // radix-module diagnostics/convert.rs: convert_from_mixed_script_advisory
     ("LOCALE004", &["identifier", "scripts"]),
+    // radix-module diagnostics/convert.rs & radix-semantic locale.rs: deprecated spelling diagnostic
+    ("LOCALE005", &["kind", "alias", "replacement"]),
     // faber package/device/split_advice.rs: advice_diagnostic passes the
     // kernel name and the advised device on every INFO001 row.
     ("INFO001", &["kernel", "device"]),
@@ -85,8 +87,14 @@ const KNOWN_GAPS: &[(&str, &str)] = &[];
 /// INFO001 is `la`/`en` only for the same reason: the six others count its rows
 /// into `locale/absent-rows-budget.toml`. ENGINE001 and ENGINE002 are `la`/`en` only
 /// likewise.
-const ROW_IN_LA_AND_EN_ONLY: &[&str] =
-    &["LOCALE003", "INFO001", "ENGINE001", "ENGINE002", "SEM067"];
+const ROW_IN_LA_AND_EN_ONLY: &[&str] = &[
+    "LOCALE003",
+    "LOCALE005",
+    "INFO001",
+    "ENGINE001",
+    "ENGINE002",
+    "SEM067",
+];
 
 fn load_pack(locale: &str) -> LocalePack {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

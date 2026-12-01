@@ -422,3 +422,398 @@ fn specialized_conversion_binding_distinguishes_unresolved_and_wrong_slot() {
     assert_eq!(resolve(&en, Policy(unknown)), Lookup::IncompatibleWord);
     assert_eq!(resolve(&en, Param(parameter)), Lookup::Unresolved);
 }
+
+#[test]
+fn schema_v2_parses_deprecated_tables_non_ascii_nfkc_library_members_and_image_roundtrip() {
+    use super::{
+        DeprecatedLibraryMemberMatch, DeprecatedSpellingMatch, LOCALE_PACK_IMAGE_VERSION,
+        LOCALE_PACK_SCHEMA_VERSION, LocalePack,
+    };
+    use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
+    use radix_diagnostics::Edition;
+    use radix_intrinsics::IntrinsicReceiver;
+
+    assert_eq!(LOCALE_PACK_SCHEMA_VERSION, 2);
+    assert_eq!(LOCALE_PACK_IMAGE_VERSION, 3);
+
+    let pack = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-test"
+schema_version = 2
+
+[keywords]
+functio = "fn"
+gregatim = "batch"
+itera = "for"
+dum = "while"
+fac = "do"
+apud = "at"
+perge = "continue"
+rumpe = "break"
+
+[types]
+textus = "text"
+
+[intrinsics]
+continet = "contains"
+
+[deprecated.hyginus.keywords]
+all = "gregatim"
+"旧词" = "gregatim"
+
+[deprecated.keywords]
+each = "itera"
+
+[deprecated.hyginus.types]
+str = "textus"
+
+[deprecated.hyginus.intrinsics]
+has = "continet"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "old_digest"
+retired = "hyginus"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+owner = "Sink"
+kind = "method"
+canonical = "flush"
+surface = "flush"
+
+[[library_members]]
+provider = "norma"
+module_path = ["sink"]
+owner = "Sink"
+kind = "method"
+canonical = "flush"
+surface = "old_flush"
+deprecated = true
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("valid schema v2 pack");
+
+    assert_eq!(
+        pack.deprecated_keyword("all"),
+        Some(DeprecatedSpellingMatch {
+            alias: "all",
+            key: "gregatim",
+            replacement: "batch",
+            retired: Some(Edition::Hyginus),
+        })
+    );
+    assert_eq!(
+        pack.deprecated_keyword("旧词"),
+        Some(DeprecatedSpellingMatch {
+            alias: "旧词",
+            key: "gregatim",
+            replacement: "batch",
+            retired: Some(Edition::Hyginus),
+        })
+    );
+    assert_eq!(
+        pack.deprecated_keyword("each"),
+        Some(DeprecatedSpellingMatch {
+            alias: "each",
+            key: "itera",
+            replacement: "for",
+            retired: None,
+        })
+    );
+    assert_eq!(
+        pack.deprecated_type("str"),
+        Some(DeprecatedSpellingMatch {
+            alias: "str",
+            key: "textus",
+            replacement: "text",
+            retired: Some(Edition::Hyginus),
+        })
+    );
+    assert_eq!(
+        pack.deprecated_intrinsic(IntrinsicReceiver::List, "has"),
+        Some(DeprecatedSpellingMatch {
+            alias: "has",
+            key: "continet",
+            replacement: "contains",
+            retired: Some(Edition::Hyginus),
+        })
+    );
+    let crypto_id = InterfaceLibraryIdentity {
+        provider: "norma".to_owned(),
+        package: None,
+        module_path: vec!["crypto".to_owned()],
+    };
+    assert_eq!(
+        pack.deprecated_library_member(
+            &crypto_id,
+            None,
+            InterfaceMemberKind::Function,
+            "old_digest",
+        ),
+        Some(DeprecatedLibraryMemberMatch {
+            alias: "old_digest",
+            canonical: "digest",
+            replacement: "digest",
+            retired: Some(Edition::Hyginus),
+        })
+    );
+    let sink_id = InterfaceLibraryIdentity {
+        provider: "norma".to_owned(),
+        package: None,
+        module_path: vec!["sink".to_owned()],
+    };
+    assert_eq!(
+        pack.deprecated_library_member(
+            &sink_id,
+            Some("Sink"),
+            InterfaceMemberKind::Method,
+            "old_flush",
+        ),
+        Some(DeprecatedLibraryMemberMatch {
+            alias: "old_flush",
+            canonical: "flush",
+            replacement: "flush",
+            retired: None,
+        })
+    );
+
+    // Postcard image roundtrip preserves deprecated rows and lookup caches.
+    let bytes = postcard::to_allocvec(&pack.to_image()).expect("encode schema v2 image");
+    let decoded = LocalePack::from_postcard(&bytes).expect("decode schema v2 image");
+    assert_eq!(decoded, pack);
+    assert_eq!(
+        decoded.deprecated_keyword("旧词"),
+        pack.deprecated_keyword("旧词")
+    );
+    assert_eq!(
+        decoded.deprecated_intrinsic(IntrinsicReceiver::List, "has"),
+        pack.deprecated_intrinsic(IntrinsicReceiver::List, "has")
+    );
+    assert_eq!(
+        decoded.deprecated_library_member(
+            &crypto_id,
+            None,
+            InterfaceMemberKind::Function,
+            "old_digest",
+        ),
+        pack.deprecated_library_member(
+            &crypto_id,
+            None,
+            InterfaceMemberKind::Function,
+            "old_digest",
+        )
+    );
+}
+
+#[test]
+fn schema_v2_validation_rejects_collisions_unknown_keys_and_unknown_editions() {
+    use super::{LocalePack, LocalePackIssue, LocalePackLoadError};
+
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "en-bad"
+schema_version = 2
+
+[keywords]
+functio = "fn"
+gregatim = "batch"
+
+[types]
+textus = "text"
+
+[intrinsics]
+continet = "contains"
+
+[deprecated.unknown_edition.keywords]
+old_kw = "gregatim"
+
+[deprecated.hyginus.keywords]
+batch = "gregatim"
+bad_kw = "no_such_keyword"
+
+[deprecated.hyginus.types]
+text = "textus"
+bad_ty = "no_such_type"
+
+[deprecated.hyginus.intrinsics]
+contains = "continet"
+bad_in = "no_such_intrinsic"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "digest"
+deprecated = true
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "legacy_digest"
+retired = "bogus_edition"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("invalid deprecated declarations must fail closed");
+
+    let LocalePackLoadError::Validation(issues) = err else {
+        panic!("expected Validation error, got {err:?}");
+    };
+    assert!(issues.contains(&LocalePackIssue::UnknownDeprecatedEdition {
+        edition: "unknown_edition".to_owned(),
+    }));
+    assert!(issues.contains(&LocalePackIssue::UnknownDeprecatedEdition {
+        edition: "bogus_edition".to_owned(),
+    }));
+    assert!(
+        issues.contains(&LocalePackIssue::DeprecatedAliasCollidesWithActive {
+            section: "keywords",
+            alias: "batch".to_owned(),
+        })
+    );
+    assert!(issues.contains(&LocalePackIssue::UnknownKeyword {
+        key: "no_such_keyword".to_owned(),
+    }));
+    assert!(
+        issues.contains(&LocalePackIssue::DeprecatedAliasCollidesWithActive {
+            section: "types",
+            alias: "text".to_owned(),
+        })
+    );
+    assert!(issues.contains(&LocalePackIssue::UnknownType {
+        key: "no_such_type".to_owned(),
+    }));
+    assert!(
+        issues.contains(&LocalePackIssue::DeprecatedAliasCollidesWithActive {
+            section: "intrinsics",
+            alias: "contains".to_owned(),
+        })
+    );
+    assert!(issues.contains(&LocalePackIssue::UnknownIntrinsic {
+        key: "no_such_intrinsic".to_owned(),
+    }));
+    assert!(issues.iter().any(|issue| matches!(
+        issue,
+        LocalePackIssue::DeprecatedLibraryMemberCollidesWithActive { surface, .. } if surface == "digest"
+    )));
+}
+
+#[test]
+fn schema_v2_inheritance_and_library_fragment_merge_preserve_deprecated_spellings() {
+    use super::{LocalePack, merge_inherited_pack};
+    use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
+    use radix_diagnostics::Edition;
+
+    let parent = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "parent"
+schema_version = 2
+
+[keywords]
+gregatim = "batch"
+
+[deprecated.hyginus.keywords]
+all = "gregatim"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("parent");
+    let child = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "child"
+schema_version = 2
+inherits = "parent"
+
+[keywords]
+gregatim = "group_batch"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("child");
+    let mut merged = merge_inherited_pack(parent, child);
+    let kw = merged
+        .deprecated_keyword("all")
+        .expect("inherited deprecated keyword");
+    assert_eq!(kw.key, "gregatim");
+    assert_eq!(kw.replacement, "group_batch");
+    assert_eq!(kw.retired, Some(Edition::Hyginus));
+
+    let fragment = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "child"
+schema_version = 2
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "hash_digest"
+
+[[library_members]]
+provider = "norma"
+module_path = ["crypto"]
+kind = "function"
+canonical = "digest"
+surface = "old_hash"
+retired = "hyginus"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect("fragment");
+    merged.merge_library_members_from(&fragment);
+
+    let crypto_id = InterfaceLibraryIdentity {
+        provider: "norma".to_owned(),
+        package: None,
+        module_path: vec!["crypto".to_owned()],
+    };
+    let member = merged
+        .deprecated_library_member(&crypto_id, None, InterfaceMemberKind::Function, "old_hash")
+        .expect("merged deprecated library member");
+    assert_eq!(member.replacement, "hash_digest");
+    assert_eq!(member.retired, Some(Edition::Hyginus));
+}

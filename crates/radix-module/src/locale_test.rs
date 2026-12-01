@@ -2587,7 +2587,7 @@ fn pack_row_message(pack: &LocalePack, args: &[DiagnosticArg], row: &DiagnosticT
 const DEMO_LA_FRAGMENT: &str = r#"
 [pack]
 id = "la"
-schema_version = 1
+schema_version = 2
 
 [[library_members]]
 provider = "demo"
@@ -2663,7 +2663,7 @@ fn merge_library_members_replaces_same_key_and_keeps_other_libraries() {
         r#"
 [pack]
 id = "la"
-schema_version = 1
+schema_version = 2
 
 [[library_members]]
 provider = "other"
@@ -4707,4 +4707,198 @@ fn extrema_glyph_expressions_parse_in_all_installed_reader_packs() {
             assert_eq!(inner.op, inner_op, "{locale}");
         }
     }
+}
+
+#[test]
+fn deprecated_locale_spellings_emit_soft_info_before_retired_hard_error_at_retired_and_machine_applicable_fixes() {
+    use crate::Target;
+    use crate::diagnostics::{DiagnosticId, Edition, FixApplicability, Severity, apply_edits};
+    use crate::driver::{Config, DiagnosticPolicy, ModuleCompileRequest, Session, compile};
+
+    // Extend the live English pack with deprecated keyword (ASCII + non-ASCII),
+    // type, and intrinsic aliases targeting `hyginus` retirement and warn-only.
+    let mut en_source = include_str!("../../../locale/en/pack.toml").to_owned();
+    en_source.push_str(
+        r#"
+
+[deprecated.hyginus.keywords]
+"旧词" = "itera"
+yes_old = "verum"
+or_else = "vel"
+
+[deprecated.keywords]
+each_kw = "itera"
+
+[deprecated.hyginus.types]
+str_old = "textus"
+
+[deprecated.hyginus.intrinsics]
+has_old = "continet"
+"#,
+    );
+    let pack = LocalePack::from_toml_str(&en_source).expect("parse extended en schema v2 pack");
+
+    let source = r#"@ public
+fn check(list<str_old> xs, str_old needle, bool ∪ none fallback) → bool {
+    mut bool found ← fallback or_else false
+    旧词 from xs let x {
+        if xs.has_old(x) {
+            found ← yes_old
+        }
+    }
+    each_kw from xs let y {
+        if y ≡ needle {
+            found ← true
+        }
+    }
+    return found
+}
+"#;
+
+    let run = |cfg: Config, name: &str, src: &str| {
+        compile(
+            &Session::new(cfg.with_target(Target::HirRust)),
+            name,
+            src,
+            ModuleCompileRequest::default(),
+        )
+    };
+
+    // 1. Before `retired` (`Edition::Balbus`): soft `Info` advisories, compilation succeeds,
+    //    `--deny-warnings` still succeeds, `--deny-deprecated` promotes them to `Error`.
+    let balbus_cfg = Config::default()
+        .with_locale_pack(pack.clone())
+        .with_explicit_edition(Edition::Balbus);
+    let balbus_res = run(balbus_cfg.clone(), "dep.fab", source);
+    assert!(
+        balbus_res.success(),
+        "expected Balbus soft deprecations to succeed: {:?}",
+        balbus_res.diagnostics
+    );
+
+    let dep_diags: Vec<_> = balbus_res
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated))
+        .collect();
+    // 2x `str_old` + 1x `or_else` + 1x `旧词` + 1x `has_old` + 1x `yes_old` + 1x `each_kw` = 7
+    assert_eq!(dep_diags.len(), 7, "expected 7 deprecated-spelling diagnostics: {dep_diags:?}");
+    for diag in &dep_diags {
+        assert_eq!(diag.severity, Severity::Info);
+        assert_eq!(diag.code, Some("LOCALE005"));
+        assert_eq!(diag.fixes.len(), 1);
+        assert_eq!(diag.fixes[0].applicability, FixApplicability::MachineApplicable);
+    }
+
+    // `--deny-warnings` does NOT fail on soft `Info` spelling deprecations (#7603).
+    let deny_warn_res = run(
+        balbus_cfg
+            .clone()
+            .with_diagnostic_policy(DiagnosticPolicy::deny_warnings()),
+        "dep.fab",
+        source,
+    );
+    assert!(
+        deny_warn_res.success(),
+        "--deny-warnings must not fail on soft deprecations: {:?}",
+        deny_warn_res.diagnostics
+    );
+
+    // `--deny-deprecated` promotes them to `Error`.
+    let deny_dep_res = run(
+        balbus_cfg
+            .clone()
+            .with_diagnostic_policy(DiagnosticPolicy::deny_deprecated()),
+        "dep.fab",
+        source,
+    );
+    assert!(!deny_dep_res.success(), "--deny-deprecated must fail on deprecated spellings");
+    assert!(
+        deny_dep_res
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated))
+            .all(|d| d.severity == Severity::Error)
+    );
+
+    // Applying all MachineApplicable TextEdits produces clean source that compiles with zero LOCALE005!
+    let edits: Vec<_> = dep_diags
+        .iter()
+        .flat_map(|d| d.fixes.iter().flat_map(|f| f.edits.iter().cloned()))
+        .collect();
+    let rewritten = apply_edits(source, &edits).expect("apply deprecated spelling edits");
+    assert!(rewritten.contains("list<string> xs"));
+    assert!(rewritten.contains("string needle"));
+    assert!(rewritten.contains("fallback coalesce false"));
+    assert!(rewritten.contains("for from xs let x"));
+    assert!(rewritten.contains("found ← true"));
+    assert!(rewritten.contains("for from xs let y"));
+    assert!(rewritten.contains("xs.contains(x)"));
+
+    let clean_res = run(
+        Config::default()
+            .with_locale_pack(pack.clone())
+            .with_explicit_edition(Edition::Hyginus),
+        "dep.fab",
+        &rewritten,
+    );
+    assert!(
+        clean_res.success(),
+        "rewritten source must compile cleanly in Hyginus: {:?}",
+        clean_res.diagnostics
+    );
+    assert!(
+        clean_res
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id() != Some(DiagnosticId::LocaleSpellingDeprecated)),
+        "no deprecated spelling diagnostics should remain after applying edits: {:?}",
+        clean_res.diagnostics
+    );
+
+    // 2. At `retired` (`Edition::Hyginus`): `retired = "hyginus"` entries become unsuppressible
+    //    `Severity::Error` (even under `--allow deprecated`), while warn-only `each_kw` stays `Info`.
+    let hyginus_cfg = Config::default()
+        .with_locale_pack(pack.clone())
+        .with_explicit_edition(Edition::Hyginus)
+        .with_diagnostic_policy(DiagnosticPolicy::default().with_allow("deprecated"));
+    let hyginus_res = run(hyginus_cfg, "dep.fab", source);
+    assert!(
+        !hyginus_res.success(),
+        "retired spellings must fail in Hyginus even under --allow deprecated"
+    );
+
+    let hyginus_errors: Vec<_> = hyginus_res
+        .diagnostics
+        .iter()
+        .filter(|d| d.diagnostic_id() == Some(DiagnosticId::LocaleSpellingDeprecated) && d.severity == Severity::Error)
+        .collect();
+    // 2x `str_old` + 1x `or_else` + 1x `旧词` + 1x `has_old` + 1x `yes_old` = 6 retired errors
+    // (`each_kw` is warn-only & allowed).
+    assert_eq!(
+        hyginus_errors.len(),
+        6,
+        "expected 6 unsuppressible retired errors: {hyginus_errors:?}"
+    );
+    for err in &hyginus_errors {
+        assert_eq!(err.fixes.len(), 1);
+        assert_eq!(err.fixes[0].applicability, FixApplicability::MachineApplicable);
+    }
+
+    // 3. Ordinary local variable sharing a deprecated keyword name does NOT trigger false positives.
+    let var_source = "@ public\nfn ok() → int {\n    let int each_kw ← 42\n    return each_kw\n}\n";
+    let var_res = run(balbus_cfg, "var.fab", var_source);
+    assert!(
+        var_res.success(),
+        "ordinary variable named after deprecated keyword must compile: {:?}",
+        var_res.diagnostics
+    );
+    assert!(
+        var_res
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id() != Some(DiagnosticId::LocaleSpellingDeprecated)),
+        "ordinary variable must not emit deprecated-keyword diagnostic: {:?}",
+        var_res.diagnostics
+    );
 }

@@ -711,14 +711,17 @@ fn resolve_selective_import_member(
         return;
     };
     let exported = member.name.name;
-    if let Some(sig) = resolver.namespace_file_function(path, exported) {
+    let resolved = if let Some(sig) = resolver.namespace_file_function(path, exported) {
         bind_selective_function_import(path, exported, def_id, sig.clone(), resolver, types);
+        true
     } else if let Some(ty) = resolver.namespace_file_const(path, exported) {
         if let Some(symbol) = resolver.get_symbol_mut(def_id) {
             symbol.ty = Some(ty);
         }
+        true
     } else if resolver.namespace_file_type(path, exported).is_some() {
         resolver.bind_selective_type_import(def_id, path, exported);
+        true
     } else {
         errors.push(
             SemanticError::from_id(
@@ -729,6 +732,17 @@ fn resolve_selective_import_member(
             .with_arg("member", interner.resolve(exported))
             .with_arg("path", interner.resolve(path)),
         );
+        false
+    };
+    if resolved && let Some(dep) = resolver.imported_export_deprecation(path, exported) {
+        errors.push(crate::locale::deprecated_spelling_semantic_error(
+            resolver.edition(),
+            crate::locale::DeprecatedSpellingKind::LibraryMember,
+            &dep.alias,
+            &dep.replacement,
+            dep.retired,
+            member.name.span,
+        ));
     }
 }
 

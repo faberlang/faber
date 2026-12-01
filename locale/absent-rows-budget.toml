@@ -151,15 +151,17 @@
 # 2026-12-01: +10 each for five SEM011.issues.shaped_compare_* rows
 # (requires_shaped, family_mismatch, numeric_element_required, shape_mismatch,
 # element_type_mismatch; message + help each); en/la carry them.
+# 2026-12-01: +2 each for LOCALE005 (deprecated locale spelling, message + help);
+# en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 1121
-hi = 1122
-"th-TH" = 1122
-vi = 1123
-"zh-Hans" = 1128
-"zh-Hant" = 1130
-es = 2642
-"pt-BR" = 2642
-de = 2642
-fr = 2642
-ru = 2642
+ar = 1123
+hi = 1124
+"th-TH" = 1124
+vi = 1125
+"zh-Hans" = 1130
+"zh-Hant" = 1132
+es = 2644
+"pt-BR" = 2644
+de = 2644
+fr = 2644
+ru = 2644

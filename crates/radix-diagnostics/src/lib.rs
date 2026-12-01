@@ -58,8 +58,8 @@ pub use span::Span;
 /// Shared catalog metadata; phase-specific code mappings live in `radix-semantic`.
 pub use spec::{
     DiagnosticSpec, generic_air_specialization_spec, host_interpreter_spec, lane_interpreter_spec,
-    locale_suggestion_spec, locale_unknown_spec, mixed_script_identifier_spec,
-    package_diagnostic_spec, serialized_by_backend_spec,
+    locale_spelling_deprecated_spec, locale_suggestion_spec, locale_unknown_spec,
+    mixed_script_identifier_spec, package_diagnostic_spec, serialized_by_backend_spec,
 };
 
 #[cfg(test)]

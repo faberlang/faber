@@ -1080,13 +1080,25 @@ impl TypeChecker<'_> {
         if let Some(def_id) = self
             .struct_def_from_type(receiver_ty)
             .or_else(|| self.interface_def_from_type(receiver_ty))
-            && let Some(canonical_name) =
-                self.resolver.imported_method_canonical_name(def_id, *name)
         {
-            *name = canonical_name;
+            if let Some(dep) = self.resolver.imported_method_deprecation(def_id, *name) {
+                let method_span = self.current_member_name_span(receiver.span);
+                self.emit_deprecated_spelling(
+                    crate::locale::DeprecatedSpellingKind::LibraryMember,
+                    &dep.alias,
+                    &dep.replacement,
+                    dep.retired,
+                    method_span,
+                );
+            }
+            if let Some(canonical_name) =
+                self.resolver.imported_method_canonical_name(def_id, *name)
+            {
+                *name = canonical_name;
+            }
         }
         if self.canonicalize_sermo_view_method(receiver_ty, name)
-            || self.canonicalize_directional_view_method(receiver_ty, name)
+            || self.canonicalize_directional_view_method(receiver_ty, name, receiver.span)
         {
             // WHY: under a non-la pack the canonical Latin spelling of a
             // channel view method is a wrong-locale miss, the same compile
@@ -1772,13 +1784,15 @@ impl TypeChecker<'_> {
     /// mapped surface spelling is accepted and rewritten when its symbol exists. An unmapped
     /// spelling returns `true` when it names a canonical catalog entry for this view, letting the
     /// caller report a wrong-locale miss. `sink` is not a projected catalog row and passes through.
-    fn canonicalize_directional_view_method(&self, receiver_ty: TypeId, name: &mut Symbol) -> bool {
+    fn canonicalize_directional_view_method(
+        &mut self,
+        receiver_ty: TypeId,
+        name: &mut Symbol,
+        fallback_span: radix_lexer::Span,
+    ) -> bool {
         let (Some(pack), Some(interner)) = (self.config.locale_pack, self.interner) else {
             return false;
         };
-        if pack.metadata.id == "la" {
-            return false;
-        }
         let Some((view, _)) = self.directional_view_payload(receiver_ty) else {
             return false;
         };
@@ -1787,10 +1801,31 @@ impl TypeChecker<'_> {
             DirectionalViewKind::Tuus => radix_intrinsics::SermoViewKind::Receive,
         };
         let spelling = interner.resolve(*name);
-        if let Some(canonical) = pack.sermo_view_method_canonical(view, spelling)
+        if pack.metadata.id != "la"
+            && let Some(canonical) = pack.sermo_view_method_canonical(view, spelling)
             && let Some(symbol) = interner.lookup(canonical)
         {
             *name = symbol;
+            return false;
+        }
+        if let Some(matched) = pack.deprecated_sermo_view_method(view, spelling)
+            && let Some(symbol) = interner.lookup(matched.key)
+        {
+            let alias = matched.alias.to_owned();
+            let replacement = matched.replacement.to_owned();
+            let retired = matched.retired;
+            *name = symbol;
+            let method_span = self.current_member_name_span(fallback_span);
+            self.emit_deprecated_spelling(
+                crate::locale::DeprecatedSpellingKind::Intrinsic,
+                &alias,
+                &replacement,
+                retired,
+                method_span,
+            );
+            return false;
+        }
+        if pack.metadata.id == "la" {
             return false;
         }
         radix_intrinsics::SERMO_VIEW_METHODS

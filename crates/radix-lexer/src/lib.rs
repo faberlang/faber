@@ -267,6 +267,78 @@ pub trait KeywordPack {
     /// keyword nor a type lookup declared the spelling. A suggestion records an
     /// advisory; it never changes the token or authorizes a keyword claim.
     fn keyword_suggestion(&self, text: &str) -> Option<String>;
+
+    /// Look up a deprecated keyword spelling (NFKC-normalized) and its active replacement.
+    ///
+    /// Defaults to `None`. When `Some`, the scanner records the canonical Latin keyword key
+    /// so the parser still recognizes the grammar slot, while attaching deprecation metadata
+    /// so the parser emits a localized diagnostic and fix-it at the exact claimed span.
+    fn deprecated_keyword_spelling(&self, _text: &str) -> Option<DeprecatedSpellingEntry> {
+        None
+    }
+
+    /// Look up a deprecated type spelling (NFKC-normalized) and its active replacement.
+    ///
+    /// Defaults to `None`. When `Some`, the scanner records the canonical Latin type key
+    /// so type slots still parse cleanly while emitting a localized diagnostic and fix-it.
+    fn deprecated_type_spelling(&self, _text: &str) -> Option<DeprecatedSpellingEntry> {
+        None
+    }
+}
+
+/// Metadata for one deprecated reader-locale spelling recognized during lexing/parsing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeprecatedSpellingEntry {
+    /// Canonical Latin registry key (for example `"gregatim"` or `"textus"`).
+    pub key: String,
+
+    /// Active replacement spelling derived from the file's active `LocalePack`.
+    pub replacement: String,
+
+    /// Edition at which this deprecated spelling becomes a hard error, or `None` if warn-only.
+    pub retired: Option<radix_diagnostics::Edition>,
+}
+
+/// Which reader-pack table owned a deprecated spelling use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeprecatedSpellingUseKind {
+    /// Deprecated `[deprecated.*.keywords]` spelling claimed in a keyword slot.
+    Keyword,
+    /// Deprecated `[deprecated.*.types]` spelling claimed in a type slot.
+    Type,
+}
+
+impl DeprecatedSpellingUseKind {
+    /// Stable diagnostic `kind` fact for template rendering.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Keyword => "keyword",
+            Self::Type => "type",
+        }
+    }
+}
+
+/// One claimed source occurrence of a deprecated keyword or type spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeprecatedSpellingUse {
+    /// Table category (`keyword` or `type`).
+    pub kind: DeprecatedSpellingUseKind,
+
+    /// Deprecated source spelling written by the user.
+    pub alias: String,
+
+    /// Canonical Latin registry key resolved by the pack.
+    pub key: String,
+
+    /// Active replacement spelling in the file's active `LocalePack`.
+    pub replacement: String,
+
+    /// Edition at which this spelling becomes a hard error, or `None` if warn-only.
+    pub retired: Option<radix_diagnostics::Edition>,
+
+    /// Exact byte span of the deprecated token in source (target for `TextEdit`).
+    pub span: Span,
 }
 
 // =============================================================================
@@ -331,6 +403,12 @@ pub struct LexResult {
     /// Built from [`KeywordPack::type_surfaces`], not by inverting encountered
     /// words. Empty without a pack; aliases need not appear in this reverse view.
     pub reader_type_surfaces: HashMap<String, String>,
+
+    /// Encountered NFKC-normalized deprecated keyword spelling → deprecation entry.
+    pub reader_deprecated_keywords: HashMap<String, DeprecatedSpellingEntry>,
+
+    /// Encountered NFKC-normalized deprecated type spelling → deprecation entry.
+    pub reader_deprecated_types: HashMap<String, DeprecatedSpellingEntry>,
 
     /// Active pack's explicit Latin type-fallback flag; `false` without a pack.
     ///

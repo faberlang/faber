@@ -135,6 +135,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::NucleumUntypedIntLiteral,
     WarningKind::RedundantValueEquality,
     WarningKind::IoFormDeprecated,
+    WarningKind::DeprecatedSpelling,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2035,6 +2036,7 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             code: "WARN042",
             help: Some("use `≡` / `≢` when both operands already have the same concrete type"),
         },
+        WarningKind::DeprecatedSpelling => radix_diagnostics::locale_spelling_deprecated_spec(),
     }
 }
 

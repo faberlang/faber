@@ -415,7 +415,7 @@ impl Parser {
         let mut left = self.parse_and()?;
 
         while self.check_keyword_ident(TokenKind::Aut) {
-            self.advance();
+            self.advance_keyword();
             let right = self.parse_and()?;
             left = self.binary_expr(start, left, BinOp::Or, right)?;
         }
@@ -429,7 +429,7 @@ impl Parser {
         let mut left = self.parse_equality()?;
 
         while self.check_keyword_ident(TokenKind::Et) {
-            self.advance();
+            self.advance_keyword();
             let right = self.parse_equality()?;
             left = self.binary_expr(start, left, BinOp::And, right)?;
         }
@@ -859,10 +859,10 @@ impl Parser {
     /// `ante` (`exclusive`) or `usque` (`inclusive`).
     fn parse_implied_range_kind(&mut self) -> Option<RangeKind> {
         if self.check_keyword_ident(TokenKind::Ante) {
-            self.advance();
+            self.advance_keyword();
             Some(RangeKind::Exclusive)
         } else if self.check_keyword_ident(TokenKind::Usque) {
-            self.advance();
+            self.advance_keyword();
             Some(RangeKind::Inclusive)
         } else {
             None
@@ -2239,10 +2239,13 @@ impl Parser {
             && let TokenKind::Ident(name) = self.peek().kind
         {
             let span = self.current_span();
-            self.advance();
+            self.advance_non_keyword();
             let policy = self
                 .keyword_claim_id(name)
                 .and_then(ConversionPolicy::from_keyword_id);
+            if policy.is_some() {
+                self.record_deprecated_keyword_symbol(name, span);
+            }
             return Ok(Some(PolicyClause {
                 word: Ident { name, span },
                 policy,
@@ -3561,6 +3564,7 @@ impl Parser {
                     } else {
                         Literal::Nil
                     };
+                    self.record_deprecated_keyword_at_current();
                     let ident = self.parse_primary_ident()?;
                     return Ok(Expr {
                         id,
@@ -5070,7 +5074,7 @@ impl Parser {
             TokenKind::Ident(sym) => {
                 let sym = *sym;
                 let text = self.interner.resolve(sym).to_owned();
-                self.advance();
+                self.advance_non_keyword();
                 match text.as_str() {
                     "true" => Ok(JsonValue::Bool(true)),
                     "false" => Ok(JsonValue::Bool(false)),

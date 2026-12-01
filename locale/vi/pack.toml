@@ -1,6 +1,6 @@
 [pack]
 id = "vi"
-schema_version = 1
+schema_version = 2
 
 [keywords]
 discretio = "hợp_nhất"

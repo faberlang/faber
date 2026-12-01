@@ -3003,7 +3003,7 @@ fn make_point(int x) → Point {
         r#"
 [pack]
 id = "la"
-schema_version = 1
+schema_version = 2
 
 [[library_members]]
 provider = "canvas"
@@ -3310,7 +3310,7 @@ functio show(Point p) → textus {
         r#"
 [pack]
 id = "la"
-schema_version = 1
+schema_version = 2
 
 [[library_members]]
 provider = "demo"

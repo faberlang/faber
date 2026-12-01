@@ -941,6 +941,16 @@ fn resolve_qualified_type_path(
         .namespace_file_type(namespace.name, type_name.name)
         .is_some()
     {
+        if let Some(dep) = resolver.imported_export_deprecation(namespace.name, type_name.name) {
+            errors.push(crate::locale::deprecated_spelling_semantic_error(
+                resolver.edition(),
+                crate::locale::DeprecatedSpellingKind::LibraryMember,
+                &dep.alias,
+                &dep.replacement,
+                dep.retired,
+                type_name.span,
+            ));
+        }
         return;
     }
     errors.push(undefined_type_error(

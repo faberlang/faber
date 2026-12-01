@@ -3,7 +3,7 @@
 
 [pack]
 id = "zh-Hant"
-schema_version = 1
+schema_version = 2
 
 [[library_members]]
 provider = "norma"

@@ -736,6 +736,7 @@ pub fn analyze_with_cli(
     let mut kernel_requirements = passes::kernel_requirements::KernelRequirementsReport::default();
     let mut types = TypeTable::new();
     let mut resolver = Resolver::new();
+    resolver.set_edition(config.edition);
     let mut radix_lanes = RadixLaneMetadata::default();
 
     // Seed builtin genera and conversion rows before collecting user declarations
@@ -958,6 +959,7 @@ pub fn analyze_with_cli(
         Some(&companion_signatures),
         Some(&mut lowered.presentation),
         Some(&lowered.comma_head_coords),
+        Some(&lowered.member_name_spans),
         Some(&radix_lanes),
         &mut shape_obligations,
         &mut tensor_edge_policies,
@@ -1513,6 +1515,55 @@ fn register_locale_pack_type_spellings(
     // A pack with no intrinsic mappings requires no canonical-name additions.
     for canonical in pack.intrinsics.keys() {
         interner.intern(canonical);
+    }
+    for entry in pack.deprecated.intrinsics.values() {
+        interner.intern(&entry.key);
+    }
+    for entry in pack.deprecated.types.values() {
+        let Some(kind) = pack
+            .types
+            .get(&entry.key)
+            .map(|binding| binding.kind)
+            .or_else(|| crate::locale::type_binding_kind_for_key(&entry.key))
+        else {
+            continue;
+        };
+        if let TypeBindingKind::ValueClass(class) = kind {
+            let name = interner.intern(&entry.alias);
+            resolver.record_value_class_surface(name, class);
+            continue;
+        }
+        if matches!(
+            kind,
+            TypeBindingKind::ParamSigned
+                | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::Frame(_)
+                | TypeBindingKind::TensorEdgePolicy(_)
+                | TypeBindingKind::Erratum
+                | TypeBindingKind::Trapped
+                | TypeBindingKind::FaultFamily(_)
+        ) {
+            continue;
+        }
+        let name = interner.intern(&entry.alias);
+        if resolver.lookup_type(name).is_some() {
+            continue;
+        }
+        let ty = match kind {
+            TypeBindingKind::Primitive(prim) => Some(types.primitive(prim)),
+            _ => None,
+        };
+        let symbol = scope::Symbol {
+            def_id: resolver.fresh_builtin_def_id(),
+            name,
+            kind: SymbolKind::TypeAlias,
+            ty,
+            mutable: false,
+            span: radix_lexer::Span::default(),
+        };
+        if let Ok(def_id) = resolver.define(symbol) {
+            resolver.record_locale_pack_type_alias(def_id, name);
+        }
     }
     for binding in pack.types.values() {
         if let TypeBindingKind::ValueClass(class) = binding.kind {
