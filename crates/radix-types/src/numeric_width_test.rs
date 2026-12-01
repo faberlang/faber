@@ -1740,6 +1740,30 @@ fn parameterized_integer_width_bounds_and_aliases() {
 }
 
 #[test]
+fn parameterized_integer_extent_checks_sign_and_bounds() {
+    for signed in [true, false] {
+        for bits in 1..=64 {
+            if let Ok(width) = NumericWidth::parameterized_integer(bits, signed) {
+                assert_eq!(width.parameterized_integer_extent(signed), Some(bits as u8));
+                assert_eq!(width.parameterized_integer_extent(!signed), None);
+            }
+        }
+    }
+    for width in [
+        NumericWidth::SignedBits(0),
+        NumericWidth::SignedBits(1),
+        NumericWidth::SignedBits(65),
+        NumericWidth::UnsignedBits(0),
+        NumericWidth::UnsignedBits(65),
+        NumericWidth::F64,
+        NumericWidth::Inf,
+    ] {
+        assert_eq!(width.parameterized_integer_extent(true), None);
+        assert_eq!(width.parameterized_integer_extent(false), None);
+    }
+}
+
+#[test]
 fn parameterized_integer_index_validation() {
     use crate::{IndexExpr, WidthLowerIssue};
     let mut types = TypeTable::new();

@@ -517,6 +517,18 @@ impl NumericWidth {
         width.ok_or(WidthLowerIssue::ParamIntInvalidWidth)
     }
 
+    /// Return the extent of a fixed integer width with the requested signedness.
+    /// Invalid manually constructed widths and non-integer widths are rejected.
+    #[must_use]
+    pub fn parameterized_integer_extent(self, signed: bool) -> Option<u8> {
+        if (signed && !self.is_signed_int()) || (!signed && !self.is_unsigned_int()) {
+            return None;
+        }
+        let bits = self.int_bit_width()?;
+        Self::parameterized_integer(u64::from(bits), signed).ok()?;
+        Some(bits)
+    }
+
     /// Construct the canonical signed integer width for `bits` in `2..=64`, or `None`.
     #[must_use]
     pub const fn signed_int(bits: u8) -> Option<Self> {
