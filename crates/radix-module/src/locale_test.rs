@@ -1197,6 +1197,40 @@ fn installed_packs_render_gpu_builtin_device_function_help() {
 }
 
 #[test]
+fn host_gpu_builtin_rejection_renders_surviving_help() {
+    let case = include_str!("../../../corpus/behavior/kernel-legality/host-gpu-builtin-is-rejected/main.fab");
+    let source = case.split_once("+++ faber\n").expect("corpus source").1;
+    assert!(source.contains("global_invocation_x"), "corpus must exercise the x builtin");
+    for source in [
+        source.to_owned(),
+        source.replace("global_invocation_x", "global_invocation_y"),
+    ] {
+        let compiler = crate::Compiler::new(crate::Config::default().with_latin_locale());
+        let result = compiler.compile_str("host.fab", &source);
+        let diagnostic = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == Some("SEM011") && d.issue() == Some("gpu_builtin_device_function_required"))
+            .expect("host GPU builtin must be rejected");
+        for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+            let help = installed_pack(locale)
+                .render_diagnostic_text(diagnostic)
+                .expect("help renders")
+                .expect("SEM011 row exists")
+                .help
+                .expect("help exists");
+            let kernel = if locale == "en" { "@ kernel" } else { "@ nucleum" };
+            assert!(help.contains(kernel), "{locale}: {help}");
+            assert!(help.contains("@ fragment"), "{locale}: {help}");
+            assert!(
+                !help.contains("nucleum fragment") && !help.contains("kernel fragment"),
+                "{locale}: {help}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pack_render_returns_none_when_code_has_no_template_row() {
     let pack = latin_locale_pack();
     let diagnostic = Diagnostic::error("uncoded").with_code("NOPE999");
