@@ -3156,6 +3156,7 @@ pub(crate) fn validate_referential_integrity(
         }
         validate_presentation_attachments(presentation, &owner_ids, checks)?;
         validate_reduction_preludes(artifact, presentation, checks)?;
+        validate_converted_binders(artifact, presentation, checks)?;
         validate_implied_range_starts(artifact, checks)?;
 
         validate_presentation_structural_ends(presentation)?;
@@ -4499,6 +4500,131 @@ fn validate_reduction_preludes(
         }
     }
 
+    Ok(())
+}
+
+/// Validate loop-head conversion witnesses against their owning loop body.
+fn validate_converted_binders(
+    artifact: &HirArtifact,
+    presentation: &radix_hir::HirPresentation,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    use radix_hir::visit::HirVisitor;
+    use radix_hir::{HirExpressionKind as E, HirStatementKind as S};
+
+    if presentation.loops.converted_binders.is_empty() {
+        return Ok(());
+    }
+
+    enum StatementKind {
+        Other,
+        Local,
+        Conversion,
+    }
+    #[derive(Default)]
+    struct Inventory {
+        loops: Vec<(
+            radix_hir::HirId,
+            Vec<radix_types::DefId>,
+            Vec<(radix_hir::HirId, StatementKind)>,
+        )>,
+    }
+    impl HirVisitor for Inventory {
+        fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+            let facts = match &expr.kind {
+                E::For { binding, body, .. } => Some((vec![*binding], body)),
+                E::ForLockstep { bindings, body, .. } | E::ForRange { bindings, body, .. } => {
+                    Some((bindings.iter().map(|(id, _)| *id).collect(), body))
+                }
+                _ => None,
+            };
+            if let Some((binders, body)) = facts {
+                let statements = body
+                    .statements
+                    .iter()
+                    .map(|stmt| {
+                        let kind = match &stmt.kind {
+                            S::Local(local)
+                                if matches!(
+                                    local.init.as_ref().map(|init| &init.kind),
+                                    Some(E::Conversion { .. })
+                                ) =>
+                            {
+                                StatementKind::Conversion
+                            }
+                            S::Local(_) => StatementKind::Local,
+                            _ => StatementKind::Other,
+                        };
+                        (stmt.id, kind)
+                    })
+                    .collect();
+                self.loops.push((expr.id, binders, statements));
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut inventory = Inventory::default();
+    inventory.visit_program(&artifact.hir);
+    for hook in &presentation.test_hooks {
+        inventory.visit_block(&hook.body);
+    }
+    let invalid = |issue, anchor| HirArtifactError::InvalidPresentation { issue, anchor };
+    let mut seen = FxHashSet::default();
+    for record in &presentation.loops.converted_binders {
+        checks
+            .check_hir(record.expr)
+            .map_err(|_| invalid("converted_binder_missing_owner", record.expr.0))?;
+        checks
+            .check_hir(record.local_stmt)
+            .map_err(|_| invalid("converted_binder_missing_local", record.local_stmt.0))?;
+        checks
+            .check_def(record.binder)
+            .map_err(|_| invalid("converted_binder_missing_def", record.binder.0))?;
+        if !seen.insert((record.expr, record.binder)) {
+            return Err(invalid("duplicate_converted_binder", record.expr.0));
+        }
+        let mut owners = inventory
+            .loops
+            .iter()
+            .filter(|(id, _, _)| *id == record.expr);
+        let Some((_, binders, statements)) = owners.next() else {
+            return Err(invalid("converted_binder_owner_not_loop", record.expr.0));
+        };
+        if owners.next().is_some() {
+            return Err(invalid("converted_binder_owner_collision", record.expr.0));
+        }
+        if !binders.contains(&record.binder) {
+            return Err(invalid("converted_binder_not_head", record.binder.0));
+        }
+        let mut matching = statements.iter().filter(|(id, _)| *id == record.local_stmt);
+        let Some((_, kind)) = matching.next() else {
+            return Err(invalid(
+                "converted_binder_local_not_in_body",
+                record.local_stmt.0,
+            ));
+        };
+        if matching.next().is_some() {
+            return Err(invalid(
+                "converted_binder_local_collision",
+                record.local_stmt.0,
+            ));
+        }
+        match kind {
+            StatementKind::Other => {
+                return Err(invalid(
+                    "converted_binder_statement_not_local",
+                    record.local_stmt.0,
+                ));
+            }
+            StatementKind::Local => {
+                return Err(invalid(
+                    "converted_binder_local_not_conversion",
+                    record.local_stmt.0,
+                ));
+            }
+            StatementKind::Conversion => {}
+        }
+    }
     Ok(())
 }
 

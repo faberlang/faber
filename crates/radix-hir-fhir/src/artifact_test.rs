@@ -994,3 +994,191 @@ fn the_wire_schema_version_covers_the_implied_range_start_flag() {
         );
     }
 }
+
+#[test]
+fn converted_binder_witness_codec_and_validation() {
+    use radix_hir::{
+        HirBlock, HirConversionTarget, HirConvertedBinder, HirExpression as X,
+        HirExpressionKind as E, HirForMode, HirId, HirLocal, HirLocalSize, HirStatement as St,
+        HirStatementKind as S,
+    };
+    use radix_lexer::Symbol;
+    use radix_types::{DefId, Primitive, TypeTable};
+    let mut artifact = stub_artifact();
+    let types = TypeTable::new();
+    let ty = types.primitive(Primitive::Int);
+    artifact.types = types.snapshot();
+    let expr = |id, kind| X {
+        id: HirId(id),
+        kind,
+        ty: Some(ty),
+        span: Span::default(),
+    };
+    let local = St {
+        id: HirId(5),
+        kind: S::Local(HirLocal {
+            def_id: DefId(21),
+            name: Symbol(1),
+            ty: Some(ty),
+            init: Some(expr(
+                6,
+                E::Conversion {
+                    source: Box::new(expr(7, E::Path(DefId(20)))),
+                    target: HirConversionTarget::Type(ty),
+                    params: vec![],
+                    recovery: None,
+                    route: None,
+                    implicit: None,
+                },
+            )),
+            mutable: false,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: HirLocalSize::None,
+        }),
+        span: Span::default(),
+    };
+    let loop_expr = expr(
+        2,
+        E::For {
+            mode: HirForMode::From,
+            coordinates: vec![],
+            filum: None,
+            binding: DefId(20),
+            binding_name: Symbol(1),
+            binding_ty: Some(ty),
+            iter: Box::new(expr(3, E::Array(vec![]))),
+            body: HirBlock::simple(vec![local], None, Span::default()),
+            mutable: false,
+        },
+    );
+    let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+        unreachable!()
+    };
+    function.body = Some(HirBlock::simple(
+        vec![St {
+            id: HirId(1),
+            kind: S::Expr(loop_expr),
+            span: Span::default(),
+        }],
+        None,
+        Span::default(),
+    ));
+    let witness = HirConvertedBinder {
+        expr: HirId(2),
+        binder: DefId(20),
+        local_stmt: HirId(5),
+    };
+    artifact.presentation.loops.converted_binders.push(witness);
+    let bytes = crate::encode(&artifact).unwrap();
+    let decoded = crate::decode(&bytes).unwrap();
+    assert_eq!(decoded.presentation.loops.converted_binders, vec![witness]);
+    let bytes = crate::msgpack::encode_msgpack(&artifact).unwrap();
+    let decoded = crate::msgpack::decode_msgpack(&bytes).unwrap();
+    assert_eq!(decoded.presentation.loops.converted_binders, vec![witness]);
+
+    let check = |bad: &HirArtifact, issue: &str| {
+        let bytes = crate::encode(bad).unwrap();
+        let error = crate::decode(&bytes).unwrap_err();
+        assert!(
+            matches!(error, crate::HirArtifactError::InvalidPresentation { issue: found, .. } if found == issue),
+            "{error:?}"
+        );
+        let bytes = crate::msgpack::encode_msgpack(bad).unwrap();
+        let error = crate::msgpack::decode_msgpack(&bytes).unwrap_err();
+        assert!(
+            matches!(error, crate::msgpack::MsgpackError::Invalid(crate::HirArtifactError::InvalidPresentation { issue: found, .. }) if found == issue),
+            "{error:?}"
+        );
+    };
+    // Both multi-binder loop forms accept their own head binders.
+    for range in [false, true] {
+        let mut multi = artifact.clone();
+        let radix_hir::HirItemKind::Function(function) = &mut multi.hir.items[0].kind else {
+            unreachable!()
+        };
+        let S::Expr(x) = &mut function.body.as_mut().unwrap().statements[0].kind else {
+            unreachable!()
+        };
+        let E::For { iter, body, .. } = &x.kind else {
+            unreachable!()
+        };
+        let source = (**iter).clone();
+        let body = body.clone();
+        let mut second = source.clone();
+        second.id = HirId(8);
+        let bindings = vec![(DefId(20), Symbol(1)), (DefId(22), Symbol(1))];
+        x.kind = if range {
+            E::ForRange {
+                ranges: vec![source, second],
+                bindings,
+                body,
+                mutable: false,
+            }
+        } else {
+            E::ForLockstep {
+                sources: vec![source, second],
+                coordinates: vec![],
+                bindings,
+                body,
+                mutable: false,
+            }
+        };
+        let bytes = crate::encode(&multi).unwrap();
+        crate::decode(&bytes).expect("multi-binder loop witness");
+        multi.presentation.loops.converted_binders[0].binder = DefId(22);
+        let bytes = crate::encode(&multi).unwrap();
+        crate::decode(&bytes).expect("second head binder witness");
+    }
+    let mut missing = artifact.clone();
+    missing.presentation.loops.converted_binders[0].local_stmt = HirId(999);
+    check(&missing, "converted_binder_missing_local");
+    let mut missing = artifact.clone();
+    missing.presentation.loops.converted_binders[0].expr = HirId(999);
+    check(&missing, "converted_binder_missing_owner");
+
+    let mut bad = artifact.clone();
+    bad.presentation.loops.converted_binders.push(witness);
+    check(&bad, "duplicate_converted_binder");
+    let mut bad = artifact.clone();
+    bad.presentation.loops.converted_binders[0].binder = DefId(21);
+    check(&bad, "converted_binder_not_head");
+    let mut bad = artifact.clone();
+    bad.presentation.loops.converted_binders[0].expr = HirId(3);
+    check(&bad, "converted_binder_owner_not_loop");
+    let mut bad = artifact.clone();
+    bad.presentation.loops.converted_binders[0].local_stmt = HirId(1);
+    check(&bad, "converted_binder_local_not_in_body");
+    let mutate_local = |a: &mut HirArtifact, f: fn(&mut St)| {
+        let radix_hir::HirItemKind::Function(function) = &mut a.hir.items[0].kind else {
+            unreachable!()
+        };
+        let S::Expr(x) = &mut function.body.as_mut().unwrap().statements[0].kind else {
+            unreachable!()
+        };
+        let E::For { body, .. } = &mut x.kind else {
+            unreachable!()
+        };
+        f(&mut body.statements[0]);
+    };
+    let mut bad = artifact.clone();
+    mutate_local(&mut bad, |stmt| stmt.kind = S::Break);
+    check(&bad, "converted_binder_statement_not_local");
+    let mut bad = artifact.clone();
+    mutate_local(&mut bad, |stmt| {
+        let S::Local(local) = &mut stmt.kind else {
+            unreachable!()
+        };
+        local.init = None;
+    });
+    check(&bad, "converted_binder_local_not_conversion");
+    let mut bad = artifact.clone();
+    mutate_local(&mut bad, |stmt| {
+        let S::Local(local) = &mut stmt.kind else {
+            unreachable!()
+        };
+        local.init.as_mut().unwrap().kind = E::Literal(radix_hir::HirLiteral::Int(0));
+    });
+    check(&bad, "converted_binder_local_not_conversion");
+}

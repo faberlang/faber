@@ -482,3 +482,31 @@ fn postcard_round_trip_preserves_authored_type_forms() {
     let restored: HirPresentation = postcard::from_bytes(&bytes).expect("deserialize presentation");
     assert_eq!(restored, original, "authored type forms round-trip exactly");
 }
+
+#[test]
+fn converted_binders_prune_each_referenced_node() {
+    use crate::{HirConvertedBinder, HirLoopPresentation};
+    use handroll::FxHashSet;
+    let record = HirConvertedBinder {
+        expr: HirId(10),
+        binder: DefId(20),
+        local_stmt: HirId(30),
+    };
+    let other = HirConvertedBinder {
+        expr: HirId(11),
+        binder: DefId(21),
+        local_stmt: HirId(31),
+    };
+    for (hirs, defs) in [
+        (FxHashSet::from_iter([HirId(10)]), FxHashSet::default()),
+        (FxHashSet::from_iter([HirId(30)]), FxHashSet::default()),
+        (FxHashSet::default(), FxHashSet::from_iter([DefId(20)])),
+    ] {
+        let mut loops = HirLoopPresentation::default();
+        loops.converted_binders = vec![record, other];
+        loops.prune_removed_nodes(&hirs, &defs);
+        assert_eq!(loops.converted_binders, vec![other]);
+        loops.prune_removed_nodes(&hirs, &defs);
+        assert_eq!(loops.converted_binders, vec![other]);
+    }
+}

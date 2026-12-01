@@ -640,6 +640,8 @@ impl HirExprPresentation {
 /// Loop, scan, and axis-reduction surface witnesses keyed by [`HirId`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HirLoopPresentation {
+    /// Loop-head binders materialized as converted locals in the loop body.
+    pub converted_binders: Vec<HirConvertedBinder>,
     /// Authored `t.sum(axis n)` / `t.mean(axis n)` (and max/min twins) expanded by typecheck.
     pub axis_sugar: Vec<HirAxisSugar>,
     /// Scan expressions whose first body local materializes a head conversion.
@@ -655,6 +657,11 @@ impl HirLoopPresentation {
         removed_hirs: &FxHashSet<HirId>,
         removed_defs: &FxHashSet<DefId>,
     ) {
+        self.converted_binders.retain(|record| {
+            !removed_hirs.contains(&record.expr)
+                && !removed_hirs.contains(&record.local_stmt)
+                && !removed_defs.contains(&record.binder)
+        });
         self.axis_sugar
             .retain(|record| !removed_hirs.contains(&record.id));
         self.scan_binder_conversions.retain(|record| {
@@ -950,6 +957,17 @@ impl HirVisitor for ReductionPreludeInventory {
         }
         walk_expr(self, expr);
     }
+}
+
+/// A loop-head binder whose conversion is materialized by a body local.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirConvertedBinder {
+    /// Loop expression owning the binder.
+    pub expr: HirId,
+    /// Definition of the loop-head binder.
+    pub binder: DefId,
+    /// Statement containing the converted local.
+    pub local_stmt: HirId,
 }
 
 /// One scan head conversion's hidden source binder and body-local presentation witness.

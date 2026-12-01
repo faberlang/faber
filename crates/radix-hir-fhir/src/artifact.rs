@@ -926,8 +926,9 @@ pub struct FunctionProvenanceTableWire {
 /// rows (`HirInterface::sizes`) with row identities and annotations, the shader-contract
 /// roles carried by file interfaces and selective import bindings,
 /// `Type::SymbolicSigned`/`Type::SymbolicUnsigned` plus `Primitive::Signed`/`Primitive::Unsigned`,
-/// and the `GenericPolicyArg::Infer` `via _` policy inference hole.
-pub const SCHEMA_VERSION: u32 = 116;
+/// the `GenericPolicyArg::Infer` `via _` policy inference hole, and
+/// loop-head converted-binder presentation witnesses.
+pub const SCHEMA_VERSION: u32 = 117;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
