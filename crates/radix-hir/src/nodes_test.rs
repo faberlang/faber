@@ -416,3 +416,40 @@ fn policy_param_roundtrips_without_a_keyword_identity() {
         sort
     );
 }
+
+#[test]
+fn width_constant_rewrite_preserves_values_and_identity() {
+    use super::{HirExpression, HirExpressionKind as K, HirId, HirLiteral as L, HirUnOp};
+    use radix_lexer::Span;
+    use radix_types::{NumericWidth as W, TypeId};
+
+    let mut expr = HirExpression {
+        id: HirId(1),
+        kind: K::Literal(L::Int(42)),
+        ty: None,
+        span: Span::default(),
+    };
+    let original = expr.clone();
+    assert!(!expr.rewrite_width_constant(W::I8, "NAN", TypeId(3), HirId(2)));
+    assert_eq!(expr, original);
+    assert!(expr.rewrite_width_constant(W::I64, "MIN", TypeId(3), HirId(2)));
+    assert_eq!(expr.id, HirId(1));
+    assert_eq!(expr.ty, Some(TypeId(3)));
+    assert_eq!(expr.span, original.span);
+    let K::Unary(HirUnOp::Neg, inner) = &expr.kind else {
+        panic!("expected negation")
+    };
+    assert_eq!(inner.id, HirId(2));
+    assert_eq!(inner.ty, Some(TypeId(3)));
+    assert_eq!(inner.span, expr.span);
+    assert_eq!(inner.kind, K::Literal(L::Int(1 << 63)));
+    assert!(expr.rewrite_width_constant(W::U64, "MAX", TypeId(4), HirId(5)));
+    assert_eq!(expr.kind, K::Literal(L::Int(u64::MAX)));
+    assert!(expr.rewrite_width_constant(W::F32, "MAX", TypeId(4), HirId(5)));
+    assert_eq!(expr.kind, K::Literal(L::Float(f64::from(f32::MAX))));
+    assert!(expr.rewrite_width_constant(W::F32, "NAN", TypeId(4), HirId(5)));
+    let K::Literal(L::Float(value)) = expr.kind else {
+        panic!("expected float")
+    };
+    assert_eq!(value.to_bits(), 0x7ff8_0000_0000_0000);
+}

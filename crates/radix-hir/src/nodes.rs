@@ -1827,6 +1827,51 @@ pub struct HirExpression {
 }
 
 impl HirExpression {
+    /// Replace this expression with a computed width constant, preserving its
+    /// identity and span. `inner_id` must be fresh when a negative integer
+    /// requires a unary expression. Unsupported widths or members leave it unchanged.
+    #[must_use]
+    pub fn rewrite_width_constant(
+        &mut self,
+        width: radix_types::NumericWidth,
+        member: &str,
+        ty: TypeId,
+        inner_id: HirId,
+    ) -> bool {
+        use radix_types::numeric_width::{WidthConstant, width_constant};
+
+        let Some(value) = width_constant(width, member) else {
+            return false;
+        };
+        let kind = match value {
+            WidthConstant::Integer(value) => {
+                let Ok(magnitude) = u64::try_from(value.unsigned_abs()) else {
+                    return false;
+                };
+                let literal = HirExpressionKind::Literal(HirLiteral::Int(magnitude));
+                if value < 0 {
+                    HirExpressionKind::Unary(
+                        HirUnOp::Neg,
+                        Box::new(HirExpression {
+                            id: inner_id,
+                            kind: literal,
+                            ty: Some(ty),
+                            span: self.span,
+                        }),
+                    )
+                } else {
+                    literal
+                }
+            }
+            WidthConstant::FloatBits(bits) => {
+                HirExpressionKind::Literal(HirLiteral::Float(f64::from_bits(bits)))
+            }
+        };
+        self.kind = kind;
+        self.ty = Some(ty);
+        true
+    }
+
     /// Whether evaluating this expression can have no observable effect —
     /// no call, no trap, no allocation-visible state: a literal, a resolved
     /// path, or a unary operator over a literal (`-1`).
