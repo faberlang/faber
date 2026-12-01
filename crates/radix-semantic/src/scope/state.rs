@@ -843,6 +843,7 @@ pub(super) struct SelectiveImportIndex {
 pub(super) struct LocaleWordTables {
     pub(super) value_class_surfaces: FxHashSet<LexSymbol>,
     pub(super) pack_type_aliases: FxHashMap<DefId, LexSymbol>,
+    pub(super) width_markers: FxHashMap<DefId, radix_types::numeric_width::NumericWidth>,
     pub(super) scribe_family_surfaces: FxHashSet<String>,
     pub(super) output_word_by_symbol: FxHashMap<LexSymbol, &'static str>,
     pub(super) math_word_by_key: FxHashMap<&'static str, LexSymbol>,

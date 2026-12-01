@@ -258,6 +258,28 @@ fn failed_top_level_declaration_beside_entrypoint_has_only_its_own_error() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn locale_numeric_width_metadata_tracks_only_ruled_primitives() {
+    use radix_types::numeric_width::NumericWidth;
+
+    let lex = crate::test_support::lex_latin("functio f() {}\n");
+    let mut parsed = radix_parser::parse(lex);
+    let program = parsed.program.expect("program");
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(crate::locale::latin_locale_pack());
+    let result = analyze(&program, &config, &mut parsed.interner);
+
+    for (name, width) in [
+        ("numerus", Some(NumericWidth::I64)),
+        ("fractus", Some(NumericWidth::F64)),
+        ("textus", None),
+    ] {
+        let symbol = parsed.interner.intern(name);
+        let def = result.resolver.lookup_type(symbol).expect("pack type");
+        assert_eq!(result.resolver.width_marker(def), width, "{name}");
+    }
+}
+
+#[test]
 fn locale_pack_type_spellings_skip_edge_policy_rows() {
     // `register_locale_pack_type_spellings` deliberately skips `Frame` and
     // `TensorEdgePolicy` rows: those names resolve in type position through

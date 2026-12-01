@@ -2589,6 +2589,22 @@ impl Resolver {
         self.locale_words.pack_type_aliases.insert(def_id, name);
     }
 
+    /// Associate a builtin type identity with its numeric width for later member resolution.
+    /// This metadata does not introduce a binding or admit any expression.
+    pub fn record_width_marker(
+        &mut self,
+        def_id: DefId,
+        width: radix_types::numeric_width::NumericWidth,
+    ) {
+        self.locale_words.width_markers.insert(def_id, width);
+    }
+
+    /// Return the recorded numeric width, if this identity has one.
+    #[must_use]
+    pub fn width_marker(&self, def_id: DefId) -> Option<radix_types::numeric_width::NumericWidth> {
+        self.locale_words.width_markers.get(&def_id).copied()
+    }
+
     /// Builtin `TypeAlias` defs installed from the reader-locale pack.
     ///
     /// Order is unspecified. Each recorded definition occurs once, even if its binding was
