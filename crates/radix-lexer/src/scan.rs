@@ -29,7 +29,7 @@ use super::{LexError, LexErrorKind, LexResult, LocaleSuggestion, MixedScriptAdvi
 use crate::KeywordPack;
 use crate::string_literal::{TextDelimiter, first_invalid_escape};
 use handroll::FxHashMap;
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 use unicode_script::UnicodeScript;
@@ -385,18 +385,26 @@ impl<'a> Lexer<'a> {
             )
     }
 
-    /// Record an error over the consumed range without deciding its recovery token.
-    fn emit_error(&mut self, kind: LexErrorKind, start: u32, args: Vec<DiagnosticArg>) {
-        self.errors.push(LexError {
-            kind,
-            span: Span::new(start, self.cursor.pos()),
-            args,
-        });
+    /// Record a central-registry lexical error over the consumed range with optional extra facts.
+    fn emit_error_with_args(
+        &mut self,
+        id: DiagnosticId,
+        kind: LexErrorKind,
+        start: u32,
+        extra_args: Vec<DiagnosticArg>,
+    ) {
+        let mut err = LexError::from_id(id, kind, Span::new(start, self.cursor.pos()));
+        err.args.extend(extra_args);
+        self.errors.push(err);
     }
 
-    /// Supply a stable issue fact when no additional diagnostic arguments are needed.
-    fn emit_issue_error(&mut self, kind: LexErrorKind, start: u32, issue: &'static str) {
-        self.emit_error(kind, start, vec![DiagnosticArg::new("issue", issue)]);
+    /// Record a central-registry lexical error when no additional diagnostic arguments are needed.
+    fn emit_id_error(&mut self, id: DiagnosticId, kind: LexErrorKind, start: u32) {
+        self.errors.push(LexError::from_id(
+            id,
+            kind,
+            Span::new(start, self.cursor.pos()),
+        ));
     }
 
     /// Classify an already consumed operator scalar, extending only `!`/`?` joints.
@@ -575,7 +583,7 @@ impl<'a> Lexer<'a> {
     /// Scan after a consumed two-byte radix prefix using its valid-digit predicate.
     /// Empty digits or an adjacent invalid ASCII alphanumeric tail produce one
     /// error token; a valid magnitude beyond `u64` retains text instead of failing.
-    fn scan_radix_int<P>(&mut self, start: u32, radix: u32, predicate: P, issue: &'static str)
+    fn scan_radix_int<P>(&mut self, start: u32, radix: u32, predicate: P, id: DiagnosticId)
     where
         P: Fn(char) -> bool,
     {
@@ -591,7 +599,7 @@ impl<'a> Lexer<'a> {
         {
             self.cursor
                 .eat_while(|c| c.is_ascii_alphanumeric() || c == '_');
-            self.emit_issue_error(LexErrorKind::NumberInvalid, start, issue);
+            self.emit_id_error(id, LexErrorKind::NumberInvalid, start);
             self.emit_token(TokenKind::Error, start);
             return;
         }
@@ -608,7 +616,7 @@ impl<'a> Lexer<'a> {
             let prefix = self.cursor.slice(start, start + 2).to_ascii_lowercase();
             self.emit_big_integer(&format!("{prefix}{clean}"), start);
         } else {
-            self.emit_issue_error(LexErrorKind::NumberInvalid, start, issue);
+            self.emit_id_error(id, LexErrorKind::NumberInvalid, start);
             self.emit_token(TokenKind::Error, start);
         }
     }
@@ -661,13 +669,11 @@ impl<'a> Lexer<'a> {
         let Some((_, escape)) = first_invalid_escape(self.interner.resolve(sym), delimiter) else {
             return;
         };
-        self.emit_error(
+        self.emit_error_with_args(
+            DiagnosticId::UnknownEscape,
             LexErrorKind::EscapeInvalid,
             start,
-            vec![
-                DiagnosticArg::new("issue", "unknown_escape"),
-                DiagnosticArg::new("escape", escape.to_string()),
-            ],
+            vec![DiagnosticArg::new("escape", escape.to_string())],
         );
     }
 
@@ -734,11 +740,11 @@ impl<'a> Lexer<'a> {
             'ᵀ' => return self.emit_token(TokenKind::TransposeRetired, start),
             '⊺' => return self.emit_token(TokenKind::Transpose, start),
             'ᵗ' | '⊤' => {
-                self.emit_error(
+                self.emit_error_with_args(
+                    DiagnosticId::HomoglyphDidYouMean,
                     LexErrorKind::CharacterUnexpected,
                     start,
                     vec![
-                        DiagnosticArg::new("issue", HOMOGLYPH_ISSUE),
                         DiagnosticArg::new("char", c.to_string()),
                         DiagnosticArg::new("suggestion", "⊺"),
                     ],
@@ -753,24 +759,22 @@ impl<'a> Lexer<'a> {
                 if let Some(kind) = self.scan_operator(c) {
                     kind
                 } else if let Some(suggestion) = homoglyph_suggestion(c) {
-                    self.emit_error(
+                    self.emit_error_with_args(
+                        DiagnosticId::HomoglyphDidYouMean,
                         LexErrorKind::CharacterUnexpected,
                         start,
                         vec![
-                            DiagnosticArg::new("issue", HOMOGLYPH_ISSUE),
                             DiagnosticArg::new("char", c.to_string()),
                             DiagnosticArg::new("suggestion", suggestion),
                         ],
                     );
                     TokenKind::Error
                 } else {
-                    self.emit_error(
+                    self.emit_error_with_args(
+                        DiagnosticId::UnexpectedCharacter,
                         LexErrorKind::CharacterUnexpected,
                         start,
-                        vec![
-                            DiagnosticArg::new("issue", "unexpected_character"),
-                            DiagnosticArg::new("char", diagnostic_char(c)),
-                        ],
+                        vec![DiagnosticArg::new("char", diagnostic_char(c))],
                     );
                     TokenKind::Error
                 }
@@ -823,10 +827,10 @@ impl<'a> Lexer<'a> {
             Some('/') => {
                 self.cursor.advance();
                 self.cursor.eat_while(|c| !matches!(c, '\n' | '\r'));
-                self.emit_issue_error(
+                self.emit_id_error(
+                    DiagnosticId::CStyleLineComment,
                     LexErrorKind::CommentSyntaxInvalid,
                     start,
-                    "c_style_line_comment",
                 );
                 self.emit_token(TokenKind::Error, start);
             }
@@ -839,12 +843,12 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                let issue = if terminated {
-                    "c_style_block_comment"
+                let id = if terminated {
+                    DiagnosticId::CStyleBlockComment
                 } else {
-                    "unterminated_c_style_block_comment"
+                    DiagnosticId::UnterminatedCStyleBlockComment
                 };
-                self.emit_issue_error(LexErrorKind::CommentSyntaxInvalid, start, issue);
+                self.emit_id_error(id, LexErrorKind::CommentSyntaxInvalid, start);
                 self.emit_token(TokenKind::Error, start);
             }
             _ => self.emit_token(TokenKind::Slash, start),
@@ -894,8 +898,11 @@ impl<'a> Lexer<'a> {
     fn scan_regex_body(&mut self, start: u32) {
         if self.cursor.peek() == Some('/') {
             self.cursor.advance();
-            let issue = "empty_regex_literal";
-            self.emit_issue_error(LexErrorKind::UnterminatedString, start, issue);
+            self.emit_id_error(
+                DiagnosticId::EmptyRegexLiteral,
+                LexErrorKind::UnterminatedString,
+                start,
+            );
             self.emit_token(TokenKind::Error, start);
             return;
         }
@@ -904,10 +911,10 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None | Some('\n' | '\r') => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedRegexLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_regex_literal",
                     );
                     break;
                 }
@@ -939,18 +946,18 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedAsciiLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_ascii_literal",
                     );
                     break;
                 }
                 Some('\n' | '\r') => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::NewlineInAsciiLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "newline_in_ascii_literal",
                     );
                     break;
                 }
@@ -981,10 +988,10 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedBacktickTemplateLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_backtick_template_literal",
                     );
                     break;
                 }
@@ -1017,10 +1024,10 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedBytesLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_octeti_literal",
                     );
                     break;
                 }
@@ -1050,18 +1057,18 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedStringLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_string_literal",
                     );
                     break;
                 }
                 Some('\n' | '\r') => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::NewlineInStringLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "newline_in_string_literal",
                     );
                     break;
                 }
@@ -1095,10 +1102,10 @@ impl<'a> Lexer<'a> {
         loop {
             match self.cursor.peek() {
                 None => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::UnterminatedGuillemetBlockStringLiteral,
                         LexErrorKind::UnterminatedString,
                         start,
-                        "unterminated_guillemet_block_string_literal",
                     );
                     break;
                 }
@@ -1145,7 +1152,7 @@ impl<'a> Lexer<'a> {
                         start,
                         16,
                         |c| c.is_ascii_hexdigit(),
-                        "invalid_hexadecimal_number",
+                        DiagnosticId::InvalidHexadecimalNumber,
                     );
                     return;
                 }
@@ -1155,7 +1162,7 @@ impl<'a> Lexer<'a> {
                         start,
                         2,
                         |c| c == '0' || c == '1',
-                        "invalid_binary_number",
+                        DiagnosticId::InvalidBinaryNumber,
                     );
                     return;
                 }
@@ -1165,7 +1172,7 @@ impl<'a> Lexer<'a> {
                         start,
                         8,
                         |c| ('0'..='7').contains(&c),
-                        "invalid_octal_number",
+                        DiagnosticId::InvalidOctalNumber,
                     );
                     return;
                 }
@@ -1202,11 +1209,19 @@ impl<'a> Lexer<'a> {
         if is_float || has_exp {
             match clean.parse::<f64>() {
                 Ok(n) if n.is_infinite() => {
-                    self.emit_issue_error(LexErrorKind::NumberInvalid, start, "float_overflow");
+                    self.emit_id_error(
+                        DiagnosticId::FloatOverflow,
+                        LexErrorKind::NumberInvalid,
+                        start,
+                    );
                     self.emit_token(TokenKind::Error, start);
                 }
                 Ok(n) if n == 0.0 && Self::has_non_zero_significand(&clean) => {
-                    self.emit_issue_error(LexErrorKind::NumberInvalid, start, "float_underflow");
+                    self.emit_id_error(
+                        DiagnosticId::FloatUnderflow,
+                        LexErrorKind::NumberInvalid,
+                        start,
+                    );
                     self.emit_token(TokenKind::Error, start);
                 }
                 Ok(n) => {
@@ -1216,10 +1231,10 @@ impl<'a> Lexer<'a> {
                     self.emit_token(TokenKind::FloatText { value: n, text }, start);
                 }
                 Err(_) => {
-                    self.emit_issue_error(
+                    self.emit_id_error(
+                        DiagnosticId::InvalidFloatingPointNumber,
                         LexErrorKind::NumberInvalid,
                         start,
-                        "invalid_floating_point_number",
                     );
                     self.emit_token(TokenKind::Error, start);
                 }
@@ -1230,7 +1245,11 @@ impl<'a> Lexer<'a> {
             // Valid digits beyond `u64` must survive for later type-specific bounds.
             self.emit_big_integer(&clean, start);
         } else {
-            self.emit_issue_error(LexErrorKind::NumberInvalid, start, "invalid_integer");
+            self.emit_id_error(
+                DiagnosticId::InvalidInteger,
+                LexErrorKind::NumberInvalid,
+                start,
+            );
             self.emit_token(TokenKind::Error, start);
         }
     }

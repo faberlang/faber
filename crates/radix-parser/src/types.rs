@@ -29,6 +29,7 @@
 //! for the syntax carriers consumed by semantic collection, resolution, and lowering.
 
 use super::{ParseError, ParseErrorKind, Parser};
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{KeywordOwner, Span, Symbol, TokenKind};
 use radix_syntax::{
     FuncTypeExpr, GenericArgExpr, Ident, LiftExtent, RangeArgExpr, RangeBoundExpr, RangeKind,
@@ -96,11 +97,12 @@ impl Parser {
                 let separated_name_hole = allow_name_hole && question.start > ty.span.end;
                 if !separated_name_hole {
                     let replacement = format!("T ∪ {}", parser.null_type_surface());
-                    return Err(
-                        ParseError::structured(ParseErrorKind::TypeInvalid, question)
-                            .with_arg("issue", "nullable_type_suffix_retired")
-                            .with_arg("replacement", replacement),
-                    );
+                    return Err(ParseError::from_id(
+                        DiagnosticId::NullableTypeSuffixRetired,
+                        ParseErrorKind::TypeInvalid,
+                        question,
+                    )
+                    .with_arg("replacement", replacement));
                 }
             }
             Ok(ty)
@@ -171,10 +173,13 @@ impl Parser {
             (value, self.current_span())
         };
         Some(
-            ParseError::structured(ParseErrorKind::TypeInvalid, span)
-                .with_arg("issue", "est_value_literal_names_equality")
-                .with_arg("value", value)
-                .with_arg("type", self.null_type_surface()),
+            ParseError::from_id(
+                DiagnosticId::IsValueLiteralNamesEquality,
+                ParseErrorKind::TypeInvalid,
+                span,
+            )
+            .with_arg("value", value)
+            .with_arg("type", self.null_type_surface()),
         )
     }
 
@@ -306,10 +311,11 @@ impl Parser {
             let cup_span = self.peek().span;
             self.advance();
             if self.check(&TokenKind::Cup) {
-                return Err(
-                    ParseError::structured(ParseErrorKind::TypeInvalid, cup_span)
-                        .with_arg("issue", "unexpected_cup_after_union_hole"),
-                );
+                return Err(ParseError::from_id(
+                    DiagnosticId::UnexpectedCupAfterUnionHole,
+                    ParseErrorKind::TypeInvalid,
+                    cup_span,
+                ));
             }
             TypeExprKind::UnionHole
         } else {
@@ -411,10 +417,13 @@ impl Parser {
             let source = self.current_ident_source();
             self.advance();
             let type_surface = self.null_type_surface();
-            return Err(ParseError::structured(ParseErrorKind::TypeInvalid, span)
-                .with_arg("issue", "null_value_in_type_position")
-                .with_arg("value", source)
-                .with_arg("type", type_surface));
+            return Err(ParseError::from_id(
+                DiagnosticId::NullValueInTypePosition,
+                ParseErrorKind::TypeInvalid,
+                span,
+            )
+            .with_arg("value", source)
+            .with_arg("type", type_surface));
         } else if self.check_keyword_ident(TokenKind::Modulus) {
             let span = self.peek().span;
             let source = self.current_ident_source();
@@ -442,7 +451,7 @@ impl Parser {
             // missing identifier: a construct retired from type position
             // (`↦ 0 ‥ 10`) names the type slot it left empty.
             if !matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag) {
-                return Err(self.invalid_type_error("expected_type_name"));
+                return Err(self.invalid_type_error(DiagnosticId::ExpectedTypeName));
             }
             let ident = self.parse_ident()?;
             self.interner
@@ -466,7 +475,7 @@ impl Parser {
         }
 
         let Some(last) = path.last() else {
-            return Err(self.invalid_type_error("expected_type_name"));
+            return Err(self.invalid_type_error(DiagnosticId::ExpectedTypeName));
         };
         let name = Ident {
             name: last.name,
@@ -499,30 +508,30 @@ impl Parser {
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Atomic)) => {
                 let elem = Box::new(self.parse_type()?);
                 if self.eat(&TokenKind::Comma) {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::AtomicSingleElement,
                         ParseErrorKind::Expected,
                         self.current_span(),
-                    )
-                    .with_arg("issue", "atomic_single_element"));
+                    ));
                 }
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                 Ok(TypeExprKind::Atomic(elem))
             }
             Some(BuiltinTypeHead::Collection(CollectionKind::Promise)) => {
                 let success = Box::new(self.parse_type()?);
                 if self.eat(&TokenKind::ExitArrow) {
                     let alternate = Box::new(self.parse_type()?);
-                    self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                    self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                     Ok(TypeExprKind::PromiseFailable(success, alternate))
                 } else {
                     if self.eat(&TokenKind::Comma) {
-                        return Err(ParseError::structured(
+                        return Err(ParseError::from_id(
+                            DiagnosticId::PromiseAlternateUsesExitArrow,
                             ParseErrorKind::TypeInvalid,
                             self.current_span(),
-                        )
-                        .with_arg("issue", "promissum_alternate_uses_exit_arrow"));
+                        ));
                     }
-                    self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                    self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                     Ok(TypeExprKind::Named(
                         name,
                         vec![GenericArgExpr::Type(*success)],
@@ -532,53 +541,53 @@ impl Parser {
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Tensor)) => {
                 let elem = Box::new(self.parse_type()?);
                 if !self.eat(&TokenKind::Comma) {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::TensorShapeAfterElement,
                         ParseErrorKind::Expected,
                         self.current_span(),
-                    )
-                    .with_arg("issue", "tensor_figura_after_element"));
+                    ));
                 }
                 let shape = self.parse_tensor_shape()?;
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                 Ok(TypeExprKind::Tensor(elem, shape))
             }
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Sparse)) => {
                 let elem = Box::new(self.parse_type()?);
                 if !self.eat(&TokenKind::Comma) {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::SparsaShapeAfterElement,
                         ParseErrorKind::Expected,
                         self.current_span(),
-                    )
-                    .with_arg("issue", "sparsa_figura_after_element"));
+                    ));
                 }
                 let shape = self.parse_shape_expr()?;
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                 Ok(TypeExprKind::Sparse(elem, shape))
             }
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Matrix)) => {
                 let elem = Box::new(self.parse_type()?);
                 if !self.eat(&TokenKind::Comma) {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::MatrixShapeAfterElement,
                         ParseErrorKind::Expected,
                         self.current_span(),
-                    )
-                    .with_arg("issue", "matrix_figura_after_element"));
+                    ));
                 }
                 let shape = self.parse_shape_expr()?;
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                 Ok(TypeExprKind::Matrix(elem, shape))
             }
             Some(BuiltinTypeHead::TensorFamily(TensorFamilyKind::Vector)) => {
                 let elem = Box::new(self.parse_type()?);
                 if !self.eat(&TokenKind::Comma) {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::VectorWidthAfterElement,
                         ParseErrorKind::Expected,
                         self.current_span(),
-                    )
-                    .with_arg("issue", "vector_width_after_element"));
+                    ));
                 }
                 let shape = self.parse_shape_expr()?;
-                self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+                self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
                 Ok(TypeExprKind::Vector(elem, shape))
             }
             _ => self.parse_named_type_params(name, path, head),
@@ -605,12 +614,13 @@ impl Parser {
         {
             self.advance();
             if !self.check(&TokenKind::GtAscii) {
-                return Err(
-                    ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                        .with_arg("issue", "ratio_field_list_hole_not_sole"),
-                );
+                return Err(ParseError::from_id(
+                    DiagnosticId::RatioFieldListHoleNotSole,
+                    ParseErrorKind::Expected,
+                    self.current_span(),
+                ));
             }
-            self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+            self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
             return Ok(TypeExprKind::FieldListHole);
         }
         let mut params = Vec::new();
@@ -651,13 +661,14 @@ impl Parser {
                 break;
             }
         }
-        self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
         if head == Some(BuiltinTypeHead::Tuple) && params.len() > 16 {
-            return Err(
-                ParseError::structured(ParseErrorKind::TypeInvalid, name.span)
-                    .with_arg("issue", "iuncta_arity_exceeded")
-                    .with_arg("arity", params.len().to_string()),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::TupleArityExceeded,
+                ParseErrorKind::TypeInvalid,
+                name.span,
+            )
+            .with_arg("arity", params.len().to_string()));
         }
         if path.len() == 1 {
             Ok(TypeExprKind::Named(name, params))
@@ -682,8 +693,11 @@ impl Parser {
             return Ok(first);
         }
         if matches!(first.kind, TypeExprKind::UnionHole) {
-            return Err(ParseError::structured(ParseErrorKind::TypeInvalid, start)
-                .with_arg("issue", "unexpected_cap_after_union_hole"));
+            return Err(ParseError::from_id(
+                DiagnosticId::UnexpectedCapAfterUnionHole,
+                ParseErrorKind::TypeInvalid,
+                start,
+            ));
         }
         let mut members = Vec::new();
         flatten_intersection_member(first, &mut members);
@@ -756,18 +770,22 @@ impl Parser {
         // binary-cup member. The hole arm rejects a directly-following cup;
         // this guards the `first` slot defensively against future callers.
         if matches!(first.kind, TypeExprKind::UnionHole) {
-            return Err(ParseError::structured(ParseErrorKind::TypeInvalid, start)
-                .with_arg("issue", "unexpected_cup_after_union_hole"));
+            return Err(ParseError::from_id(
+                DiagnosticId::UnexpectedCupAfterUnionHole,
+                ParseErrorKind::TypeInvalid,
+                start,
+            ));
         }
         let mut members = Vec::new();
         flatten_union_member(first, &mut members);
         loop {
             let member = self.parse_union_member()?;
             if matches!(member.kind, TypeExprKind::UnionHole) {
-                return Err(
-                    ParseError::structured(ParseErrorKind::TypeInvalid, member.span)
-                        .with_arg("issue", "unexpected_cup_after_union_hole"),
-                );
+                return Err(ParseError::from_id(
+                    DiagnosticId::UnexpectedCupAfterUnionHole,
+                    ParseErrorKind::TypeInvalid,
+                    member.span,
+                ));
             }
             flatten_union_member(member, &mut members);
             if !self.eat(&TokenKind::Cup) {
@@ -799,7 +817,7 @@ impl Parser {
     /// parameters are allowed, the return type is mandatory, and `err = None` means no
     /// authored alternate exit. Missing arrows, types, or delimiters return errors.
     fn parse_func_type(&mut self) -> Result<FuncTypeExpr, ParseError> {
-        self.expect_issue(&TokenKind::LParen, "function_type_start")?;
+        self.expect_issue(&TokenKind::LParen, DiagnosticId::FunctionTypeStart)?;
 
         let mut params = Vec::new();
         while !self.check(&TokenKind::RParen) && !self.is_at_end() {
@@ -809,9 +827,9 @@ impl Parser {
             }
         }
 
-        self.expect_issue(&TokenKind::RParen, "function_type_parameters_end")?;
+        self.expect_issue(&TokenKind::RParen, DiagnosticId::FunctionTypeParametersEnd)?;
         let (is_free, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
-        self.expect_issue(&TokenKind::Arrow, "function_type_return_arrow")?;
+        self.expect_issue(&TokenKind::Arrow, DiagnosticId::FunctionTypeReturnArrow)?;
 
         let ret = Box::new(self.parse_type()?);
         let err = if self.eat(&TokenKind::ExitArrow) {
@@ -847,9 +865,12 @@ impl Parser {
                 width: Box::new(width),
             });
         }
-        Err(ParseError::structured(ParseErrorKind::TypeInvalid, span)
-            .with_arg("issue", "param_int_arity")
-            .with_arg("count", count.to_string()))
+        Err(ParseError::from_id(
+            DiagnosticId::ParamIntArity,
+            ParseErrorKind::TypeInvalid,
+            span,
+        )
+        .with_arg("count", count.to_string()))
     }
 
     /// Parse a parameterized binary float suffix `[E, M]` or `[S, E, M]` after `float`/`fractus`.
@@ -874,9 +895,12 @@ impl Parser {
                     + usize::from(third.is_some())
                     + usize::from(fourth.is_some())
                     + iter.count();
-                Err(ParseError::structured(ParseErrorKind::TypeInvalid, span)
-                    .with_arg("issue", "param_float_arity")
-                    .with_arg("count", count.to_string()))
+                Err(ParseError::from_id(
+                    DiagnosticId::ParamFloatArity,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("count", count.to_string()))
             }
         }
     }
@@ -893,7 +917,7 @@ impl Parser {
         let lista = BuiltinTypeHead::Collection(CollectionKind::List);
         self.reject_type_sugar_angle_bracket(lista)?;
         if self.check(&TokenKind::LBracket) {
-            return Err(self.invalid_type_error("lista_sugar_bracket_form"));
+            return Err(self.invalid_type_error(DiagnosticId::ListSugarBracketForm));
         }
         let elem = self.width_element_type_expr(width, name.span);
         Ok(TypeExprKind::Named(
@@ -910,7 +934,7 @@ impl Parser {
     ) -> Result<TypeExprKind, ParseError> {
         self.reject_type_sugar_angle_bracket(BuiltinTypeHead::Complex)?;
         if self.check(&TokenKind::LBracket) {
-            return Err(self.invalid_type_error("complex_sugar_bracket_form"));
+            return Err(self.invalid_type_error(DiagnosticId::ComplexSugarBracketForm));
         }
         let elem = self.width_element_type_expr(width, name.span);
         Ok(TypeExprKind::Named(
@@ -973,7 +997,7 @@ impl Parser {
             TensorFamilyKind::Matrix,
         ))?;
         if !self.check(&TokenKind::LBracket) {
-            return Err(self.invalid_type_error("matrix_sugar_missing_shape"));
+            return Err(self.invalid_type_error(DiagnosticId::MatrixSugarMissingShape));
         }
         let elem = self.width_element_type_expr(width, name.span);
         let shape = self.parse_shape()?;
@@ -1019,7 +1043,7 @@ impl Parser {
         authored_word: &str,
         head_kind: Option<BuiltinTypeHead>,
     ) -> Result<(TypeExprKind, TypeFormLevel, Option<BuiltinTypeHead>), ParseError> {
-        self.expect_issue(&TokenKind::LtAscii, "numeric_wrapper_start")?;
+        self.expect_issue(&TokenKind::LtAscii, DiagnosticId::NumericWrapperStart)?;
         let mut args = Vec::new();
         loop {
             args.push(self.parse_type_argument()?);
@@ -1027,7 +1051,7 @@ impl Parser {
                 break;
             }
         }
-        self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
         let span = name.span.merge(self.previous_span());
 
         let rendered: Vec<String> = args
@@ -1051,10 +1075,13 @@ impl Parser {
         });
         if !already_reported {
             self.errors.push(
-                ParseError::structured(ParseErrorKind::TypeInvalid, span)
-                    .with_arg("issue", "numeric_wrapper_retired")
-                    .with_arg("form", written)
-                    .with_arg("bare", bare),
+                ParseError::from_id(
+                    DiagnosticId::NumericWrapperRetired,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("form", written)
+                .with_arg("bare", bare),
             );
         }
         Ok(match marker {
@@ -1099,17 +1126,17 @@ impl Parser {
         sugar: BuiltinTypeHead,
     ) -> Result<(), ParseError> {
         if self.check(&TokenKind::LtAscii) {
-            let issue = match sugar {
+            let id = match sugar {
                 BuiltinTypeHead::Collection(CollectionKind::List) => {
-                    "lista_sugar_angle_bracket_form"
+                    DiagnosticId::ListSugarAngleBracketForm
                 }
                 BuiltinTypeHead::TensorFamily(TensorFamilyKind::Vector) => {
-                    "vector_sugar_angle_bracket_form"
+                    DiagnosticId::VectorSugarAngleBracketForm
                 }
-                _ => "type_sugar_angle_bracket_form",
+                _ => DiagnosticId::TypeSugarAngleBracketForm,
             };
-            let mut err = self.invalid_type_error(issue);
-            if issue == "type_sugar_angle_bracket_form" {
+            let mut err = self.invalid_type_error(id);
+            if id == DiagnosticId::TypeSugarAngleBracketForm {
                 err = err.with_arg("sugar", sugar.canonical_name());
             }
             return Err(err);
@@ -1118,9 +1145,8 @@ impl Parser {
     }
 
     /// Build a type-invalid diagnostic at the current token with no cursor or error-list change.
-    fn invalid_type_error(&self, issue: &'static str) -> ParseError {
-        ParseError::structured(ParseErrorKind::TypeInvalid, self.current_span())
-            .with_arg("issue", issue)
+    fn invalid_type_error(&self, id: DiagnosticId) -> ParseError {
+        ParseError::from_id(id, ParseErrorKind::TypeInvalid, self.current_span())
     }
 
     /// Intern a synthetic bare-width element for an already-recognized width-sugar head.
@@ -1158,7 +1184,7 @@ impl Parser {
                 break;
             }
         }
-        self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
         Ok(args)
     }
 
@@ -1179,11 +1205,14 @@ impl Parser {
         let iuncta_label = if is_label {
             let label = self.parse_contextual_ident(KeywordOwner::DeclarationName)?;
             if !labels.insert(label.name) {
-                return Err(ParseError::structured(ParseErrorKind::Expected, label.span)
-                    .with_arg("issue", "duplicate_tuple_element_label")
-                    .with_arg("label", self.interner.resolve(label.name).to_owned()));
+                return Err(ParseError::from_id(
+                    DiagnosticId::DuplicateTupleElementLabel,
+                    ParseErrorKind::Expected,
+                    label.span,
+                )
+                .with_arg("label", self.interner.resolve(label.name).to_owned()));
             }
-            self.expect_issue(&TokenKind::Colon, "tuple_type_label_separator")?;
+            self.expect_issue(&TokenKind::Colon, DiagnosticId::TupleTypeLabelSeparator)?;
             Some(label)
         } else {
             None
@@ -1207,27 +1236,32 @@ impl Parser {
         // A `*` here followed a labeled argument (`record<g: f32, *>`); the
         // field-list hole is legal only as the sole argument.
         if self.check(&TokenKind::Star) {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "ratio_field_list_hole_not_sole"),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::RatioFieldListHoleNotSole,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
         }
         let is_label = matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::Tag)
             && matches!(self.peek_at(1).kind, TokenKind::Colon);
         if !is_label {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "ratio_type_arg_label_required"),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::RatioTypeArgLabelRequired,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
         }
 
         let label = self.parse_contextual_ident(KeywordOwner::DeclarationName)?;
         if !labels.insert(label.name) {
-            return Err(ParseError::structured(ParseErrorKind::Expected, label.span)
-                .with_arg("issue", "duplicate_tuple_element_label")
-                .with_arg("label", self.interner.resolve(label.name).to_owned()));
+            return Err(ParseError::from_id(
+                DiagnosticId::DuplicateTupleElementLabel,
+                ParseErrorKind::Expected,
+                label.span,
+            )
+            .with_arg("label", self.interner.resolve(label.name).to_owned()));
         }
-        self.expect_issue(&TokenKind::Colon, "ratio_type_label_separator")?;
+        self.expect_issue(&TokenKind::Colon, DiagnosticId::RatioTypeLabelSeparator)?;
 
         let mut ty = self.parse_type()?;
         ty.iuncta_label = Some(label);
@@ -1315,7 +1349,7 @@ impl Parser {
         let kind = if self.eat(&TokenKind::Ellipsis) {
             RangeKind::Inclusive
         } else {
-            self.expect_issue(&TokenKind::DotDot, "range_operator_expected")?;
+            self.expect_issue(&TokenKind::DotDot, DiagnosticId::RangeOperatorExpected)?;
             RangeKind::Exclusive
         };
         let hi = self.parse_range_type_bound()?;
@@ -1396,10 +1430,11 @@ impl Parser {
                     span: start.merge(self.previous_span()),
                 })
             }
-            _ => Err(
-                ParseError::structured(ParseErrorKind::TypeInvalid, self.current_span())
-                    .with_arg("issue", "range_bound_required"),
-            ),
+            _ => Err(ParseError::from_id(
+                DiagnosticId::RangeBoundRequired,
+                ParseErrorKind::TypeInvalid,
+                self.current_span(),
+            )),
         }
     }
 
@@ -1556,7 +1591,7 @@ impl Parser {
 
     pub(super) fn parse_shape_expr(&mut self) -> Result<ShapeExpr, ParseError> {
         if self.looks_like_range_arg() {
-            return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
+            return Err(self.invalid_type_error(DiagnosticId::ShapeRangeRequiresTensorShape));
         }
         if self.eat_keyword_ident(TokenKind::Magnitudo) {
             // Spelled lift: `size <primary>` (la `magnitudo <primary>`) in an
@@ -1586,7 +1621,9 @@ impl Parser {
             loop {
                 if self.looks_like_range_arg() {
                     if !self.tensor_shape_range_context {
-                        return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
+                        return Err(
+                            self.invalid_type_error(DiagnosticId::ShapeRangeRequiresTensorShape)
+                        );
                     }
                     let mut range = self.parse_range_arg()?;
                     range.sized = false;
@@ -1606,7 +1643,7 @@ impl Parser {
                 }
             }
         }
-        self.expect_issue(&TokenKind::RBracket, "shape_dimensions_end")?;
+        self.expect_issue(&TokenKind::RBracket, DiagnosticId::ShapeDimensionsEnd)?;
         Ok(dims)
     }
 
@@ -1664,7 +1701,9 @@ impl Parser {
         }
         if self.eat(&TokenKind::Minus) {
             let TokenKind::Integer(value) = self.peek().kind else {
-                return Err(self.invalid_type_error("figura_arithmetic_requires_natural_constant"));
+                return Err(
+                    self.invalid_type_error(DiagnosticId::ShapeArithmeticRequiresNaturalConstant)
+                );
             };
             let span = self.current_span();
             self.advance();
@@ -1679,7 +1718,7 @@ impl Parser {
             let term = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
                 parser.parse_shape()
             })?;
-            self.expect_issue(&TokenKind::RParen, "shape_parenthesis_end")?;
+            self.expect_issue(&TokenKind::RParen, DiagnosticId::ShapeParenthesisEnd)?;
             return Ok(LiftExtent::Paren(Box::new(term)));
         }
         Ok(LiftExtent::Name(self.parse_ident()?))
@@ -1695,7 +1734,7 @@ impl Parser {
             let value = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
                 parser.parse_shape()
             })?;
-            self.expect_issue(&TokenKind::RParen, "shape_parenthesis_end")?;
+            self.expect_issue(&TokenKind::RParen, DiagnosticId::ShapeParenthesisEnd)?;
             return Ok(value);
         }
 
@@ -1716,7 +1755,7 @@ impl Parser {
             self.advance();
             return Ok(value);
         }
-        Err(self.invalid_type_error("figura_arithmetic_requires_natural_constant"))
+        Err(self.invalid_type_error(DiagnosticId::ShapeArithmeticRequiresNaturalConstant))
     }
 }
 

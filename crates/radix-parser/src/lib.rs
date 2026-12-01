@@ -38,7 +38,7 @@ mod types;
 /// Diagnostic data defined in `error`; error categories are owned by `radix_diagnostics`.
 pub use error::{ParseError, ParseErrorKind};
 
-use radix_diagnostics::PhaseErrorKind;
+use radix_diagnostics::{DiagnosticId, PhaseErrorKind};
 use radix_lexer::{
     Interner, KeywordId, KeywordOwner, KeywordScope, KeywordSurfaceMode, LexResult, Span, Symbol,
     Token, TokenKind, keyword_allowed_as_ident, lookup_keyword_spec,
@@ -366,6 +366,7 @@ fn lex_errors_to_parse_errors(errors: Vec<radix_lexer::LexError>) -> Vec<ParseEr
             let kind = error.kind;
             let mut parse_error = ParseError::structured(ParseErrorKind::LexError, error.span);
             parse_error.error_kind = Some(PhaseErrorKind::Lex(kind));
+            parse_error.diagnostic_id = error.diagnostic_id;
             parse_error.args.extend(error.args);
             parse_error
         })
@@ -857,14 +858,13 @@ impl Parser {
         let Some(decl) = self.try_parse_region_decl() else {
             return false;
         };
-        let issue = if has_region {
-            "module_declaration_duplicate"
+        let id = if has_region {
+            DiagnosticId::ModuleDeclarationDuplicate
         } else {
-            "module_declaration_misplaced"
+            DiagnosticId::ModuleDeclarationMisplaced
         };
         self.errors.push(
-            ParseError::structured(ParseErrorKind::DeclarationInvalid, decl.span)
-                .with_arg("issue", issue)
+            ParseError::from_id(id, ParseErrorKind::DeclarationInvalid, decl.span)
                 .with_arg("name", self.interner.resolve(decl.name.name).to_owned()),
         );
         true
@@ -957,9 +957,12 @@ impl Parser {
         }
         self.folded_operators = self.folded_operators.saturating_add(1);
         if self.folded_operators > MAX_PARSE_OPERATORS {
-            let error = ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
-                .with_arg("issue", "expression_too_long")
-                .with_arg("limit", MAX_PARSE_OPERATORS.to_string());
+            let error = ParseError::from_id(
+                DiagnosticId::ExpressionTooLong,
+                ParseErrorKind::ExpressionInvalid,
+                span,
+            )
+            .with_arg("limit", MAX_PARSE_OPERATORS.to_string());
             return Err(self.spend_budget(error));
         }
         Ok(())
@@ -976,7 +979,7 @@ impl Parser {
     fn spent_budget_error(&self, kind: ParseErrorKind, span: Span) -> ParseError {
         self.budget_diagnostic
             .clone()
-            .unwrap_or_else(|| ParseError::structured(kind, span))
+            .unwrap_or_else(|| Self::nesting_too_deep_error(kind, span))
     }
 
     /// Diagnostic for source nesting past [`MAX_PARSE_DEPTH`].
@@ -984,9 +987,12 @@ impl Parser {
     /// `kind` is the grammar area the nesting was found in, so the report keeps
     /// the expression/type/statement classification the catalog already uses.
     fn nesting_too_deep_error(kind: ParseErrorKind, span: Span) -> ParseError {
-        ParseError::structured(kind, span)
-            .with_arg("issue", "nesting_too_deep")
-            .with_arg("limit", MAX_PARSE_DEPTH.to_string())
+        let id = match kind {
+            ParseErrorKind::StatementInvalid => DiagnosticId::ParseNestingTooDeep,
+            ParseErrorKind::TypeInvalid => DiagnosticId::ParseNestingTooDeep040,
+            _ => DiagnosticId::ParseNestingTooDeep030,
+        };
+        ParseError::from_id(id, kind, span).with_arg("limit", MAX_PARSE_DEPTH.to_string())
     }
 
     /// Peek at the current grammar token, ignoring trivia without moving the raw cursor.
@@ -1199,10 +1205,13 @@ impl Parser {
             return None;
         };
         Some(
-            ParseError::structured(ParseErrorKind::Expected, first_and)
-                .with_arg("issue", "lockstep_and_retired")
-                .with_arg("old", self.keyword_surface(KeywordId::Et))
-                .with_arg("replacement", self.keyword_surface(KeywordId::Cum)),
+            ParseError::from_id(
+                DiagnosticId::LockstepAndRetired,
+                ParseErrorKind::Expected,
+                first_and,
+            )
+            .with_arg("old", self.keyword_surface(KeywordId::Et))
+            .with_arg("replacement", self.keyword_surface(KeywordId::Cum)),
         )
     }
 
@@ -1223,7 +1232,8 @@ impl Parser {
         loop {
             if self.eat_keyword_ident(TokenKind::Liber) {
                 if is_free {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
                         ParseErrorKind::ModifierDuplicate,
                         self.previous_span(),
                     ));
@@ -1231,7 +1241,8 @@ impl Parser {
                 is_free = true;
             } else if self.eat_keyword_ident(TokenKind::Purus) {
                 if is_pure {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
                         ParseErrorKind::ModifierDuplicate,
                         self.previous_span(),
                     ));
@@ -1239,7 +1250,8 @@ impl Parser {
                 is_pure = true;
             } else if self.eat_keyword_ident(TokenKind::Immutata) {
                 if is_readonly {
-                    return Err(ParseError::structured(
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
                         ParseErrorKind::ModifierDuplicate,
                         self.previous_span(),
                     ));
@@ -1261,12 +1273,8 @@ impl Parser {
     }
 
     /// Build a named refusal for a generator posture in a non-streaming slot.
-    fn generator_posture_refused(
-        kind: ParseErrorKind,
-        issue: &'static str,
-        span: Span,
-    ) -> ParseError {
-        ParseError::structured(kind, span).with_arg("issue", issue)
+    fn generator_posture_refused(id: DiagnosticId, kind: ParseErrorKind, span: Span) -> ParseError {
+        ParseError::from_id(id, kind, span)
     }
 
     /// Check whether the current word is a keyword claimed for the given owner.
@@ -1589,18 +1597,20 @@ impl Parser {
     /// `thread_mode_missing`. The clause binds no name.
     pub(crate) fn parse_thread_lane_directive(&mut self) -> Result<Ident, ParseError> {
         let TokenKind::Ident(sym) = self.peek().kind else {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "thread_mode_missing"),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::ThreadModeMissing,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ));
         };
         let word = self.interner.resolve(sym);
         if word != "lane" && word != "group" {
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "thread_mode_unknown")
-                    .with_arg("word", word.to_owned()),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::ThreadModeUnknown,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            )
+            .with_arg("word", word.to_owned()));
         }
         self.parse_ident()
     }
@@ -1669,9 +1679,12 @@ impl Parser {
         {
             return;
         }
-        let mut error = ParseError::structured(ParseErrorKind::TypeInvalid, span)
-            .with_arg("issue", "wrong_locale_type")
-            .with_arg("type", source);
+        let mut error = ParseError::from_id(
+            DiagnosticId::WrongLocaleType,
+            ParseErrorKind::TypeInvalid,
+            span,
+        )
+        .with_arg("type", source);
         if let Some(expected) = self.reader_type_surfaces.get(source) {
             error = error.with_arg("expected", expected.as_str());
         }
@@ -1771,18 +1784,15 @@ impl Parser {
     ///
     /// Success consumes the token; failure leaves the cursor unchanged and reports `Expected`
     /// at the next grammar token. The supplied issue carries the grammar-specific meaning.
-    fn expect_issue(
-        &mut self,
-        kind: &TokenKind,
-        issue: &'static str,
-    ) -> Result<&Token, ParseError> {
+    fn expect_issue(&mut self, kind: &TokenKind, id: DiagnosticId) -> Result<&Token, ParseError> {
         if self.check(kind) {
             Ok(self.advance())
         } else {
-            Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", issue),
-            )
+            Err(ParseError::from_id(
+                id,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ))
         }
     }
 
@@ -1804,10 +1814,13 @@ impl Parser {
         lookup_keyword_spec(source)?;
         let expected = self.reader_keyword_surfaces.get(source)?;
         Some(
-            ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
-                .with_arg("issue", "wrong_locale_keyword")
-                .with_arg("keyword", source)
-                .with_arg("expected", expected.clone()),
+            ParseError::from_id(
+                DiagnosticId::WrongLocaleKeyword,
+                ParseErrorKind::ExpressionInvalid,
+                self.current_span(),
+            )
+            .with_arg("keyword", source)
+            .with_arg("expected", expected.clone()),
         )
     }
 
@@ -1830,11 +1843,12 @@ impl Parser {
             }
             let keyword =
                 keyword_id.map_or_else(|| "keyword".to_owned(), |id| self.keyword_surface(id));
-            Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "expected_keyword")
-                    .with_arg("keyword", keyword),
+            Err(ParseError::from_id(
+                DiagnosticId::ExpectedKeyword,
+                ParseErrorKind::Expected,
+                self.current_span(),
             )
+            .with_arg("keyword", keyword))
         }
     }
 
@@ -1846,7 +1860,7 @@ impl Parser {
     fn expect_keyword_issue(
         &mut self,
         identity: TokenKind,
-        issue: &'static str,
+        id: DiagnosticId,
     ) -> Result<(), ParseError> {
         if self.check_keyword_ident(identity) {
             self.advance();
@@ -1854,10 +1868,11 @@ impl Parser {
         } else if let Some(error) = self.wrong_locale_keyword_error() {
             Err(error)
         } else {
-            Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", issue),
-            )
+            Err(ParseError::from_id(
+                id,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            ))
         }
     }
 
@@ -1880,9 +1895,9 @@ impl Parser {
         }
     }
 
-    /// Expectation failure that names its locale `issue` instead of prose.
-    fn expected_issue_error(issue: &'static str, span: Span) -> ParseError {
-        ParseError::structured(ParseErrorKind::Expected, span).with_arg("issue", issue)
+    /// Expectation failure identified by a central-registry [`DiagnosticId`].
+    fn expected_issue_error(id: DiagnosticId, span: Span) -> ParseError {
+        ParseError::from_id(id, ParseErrorKind::Expected, span)
     }
 
     /// Expectation failure whose prose names candidate keywords in the active
@@ -1894,32 +1909,38 @@ impl Parser {
     /// into a non-Latin reader locale.
     fn expected_issue_with_keywords(
         &self,
-        issue: &'static str,
+        id: DiagnosticId,
         span: Span,
         keywords: &[KeywordId],
     ) -> ParseError {
-        let mut error = Self::expected_issue_error(issue, span);
-        for &id in keywords {
-            error = error.with_arg(id.canonical_key(), self.keyword_surface(id));
+        let mut error = Self::expected_issue_error(id, span);
+        for &kw in keywords {
+            error = error.with_arg(kw.canonical_key(), self.keyword_surface(kw));
         }
         error
     }
 
     /// Trailing-comma diagnostic shared by every item-list separator.
     fn item_list_trailing_comma_error(span: Span, position: &'static str) -> ParseError {
-        ParseError::structured(ParseErrorKind::Expected, span)
-            .with_arg("issue", "item_list_trailing_comma")
-            .with_arg("family", "item_list")
-            .with_arg("position", position)
+        ParseError::from_id(
+            DiagnosticId::ItemListTrailingComma,
+            ParseErrorKind::Expected,
+            span,
+        )
+        .with_arg("family", "item_list")
+        .with_arg("position", position)
     }
 
     /// Missing-separator diagnostic shared by every item-list separator.
     fn item_list_missing_separator_error(span: Span, position: &'static str) -> ParseError {
-        ParseError::structured(ParseErrorKind::Expected, span)
-            .with_arg("issue", "item_list_missing_separator")
-            .with_arg("family", "item_list")
-            .with_arg("position", position)
-            .with_arg("expected", "comma between items")
+        ParseError::from_id(
+            DiagnosticId::ItemListMissingSeparator,
+            ParseErrorKind::Expected,
+            span,
+        )
+        .with_arg("family", "item_list")
+        .with_arg("position", position)
+        .with_arg("expected", "comma between items")
     }
 
     /// Consume the separator after an item-list entry.
@@ -2033,20 +2054,20 @@ impl Parser {
     fn reject_declaration_block_comma(&mut self, position: &'static str) -> Result<(), ParseError> {
         if self.eat(&TokenKind::Comma) {
             let comma_span = self.previous_span();
-            return Err(
-                ParseError::structured(ParseErrorKind::Unexpected, comma_span)
-                    .with_arg("issue", "declaration_block_comma")
-                    .with_arg("family", "declaration_block")
-                    .with_arg("position", position),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::DeclarationBlockComma,
+                ParseErrorKind::Unexpected,
+                comma_span,
+            )
+            .with_arg("family", "declaration_block")
+            .with_arg("position", position));
         }
         Ok(())
     }
 
-    /// Expression-category failure at the current grammar token, carrying a named catalog issue.
-    fn invalid_expression_error(&self, issue: &'static str) -> ParseError {
-        ParseError::structured(ParseErrorKind::ExpressionInvalid, self.current_span())
-            .with_arg("issue", issue)
+    /// Expression-category failure at the current grammar token, carrying a central [`DiagnosticId`].
+    fn invalid_expression_error(&self, id: DiagnosticId) -> ParseError {
+        ParseError::from_id(id, ParseErrorKind::ExpressionInvalid, self.current_span())
     }
 
     // ERROR RECOVERY
@@ -2157,8 +2178,11 @@ impl Parser {
     /// type hole, the shape hole, and the pattern wildcard, which all parse in
     /// their own positions and never reach the name consumers.
     fn underscore_name_error(span: Span) -> ParseError {
-        ParseError::structured(ParseErrorKind::Expected, span)
-            .with_arg("issue", "underscore_name_refused")
+        ParseError::from_id(
+            DiagnosticId::UnderscoreNameRefused,
+            ParseErrorKind::Expected,
+            span,
+        )
     }
 
     /// Consume an identifier or dedicated `Tag` token as a name.
@@ -2175,7 +2199,10 @@ impl Parser {
             TokenKind::Ident(sym) => Ok(Ident { name: sym, span }),
             TokenKind::Underscore(_) => Err(Self::underscore_name_error(span)),
             TokenKind::Tag => Ok(self.keyword_ident("tag", span)),
-            _ => Err(Self::expected_issue_error("expected_identifier", span)),
+            _ => Err(Self::expected_issue_error(
+                DiagnosticId::ExpectedIdentifier,
+                span,
+            )),
         }
     }
 
@@ -2208,7 +2235,11 @@ impl Parser {
                 if let Some(text) = keyword_allowed_as_ident(KeywordOwner::DeclarationName, kind) {
                     Ok(self.keyword_ident(text, span))
                 } else {
-                    Err(ParseError::structured(missing_kind, span))
+                    let id = match missing_kind {
+                        ParseErrorKind::ClassNameAbsent => DiagnosticId::ClassNameAbsent,
+                        _ => DiagnosticId::FunctionNameAbsent,
+                    };
+                    Err(ParseError::from_id(id, missing_kind, span))
                 }
             }
         }
@@ -2239,7 +2270,7 @@ impl Parser {
             && keyword_allowed_as_ident(owner, &kind).is_none()
         {
             return Err(Self::expected_issue_error(
-                "expected_identifier",
+                DiagnosticId::ExpectedIdentifier,
                 self.current_span(),
             ));
         }
@@ -2255,7 +2286,10 @@ impl Parser {
                 if let Some(text) = keyword_allowed_as_ident(owner, kind) {
                     Ok(self.keyword_ident(text, span))
                 } else {
-                    Err(Self::expected_issue_error("expected_identifier", span))
+                    Err(Self::expected_issue_error(
+                        DiagnosticId::ExpectedIdentifier,
+                        span,
+                    ))
                 }
             }
         }
@@ -2293,7 +2327,7 @@ impl Parser {
         match &token.kind {
             TokenKind::String(sym) => Ok(*sym),
             _ => Err(Self::expected_issue_error(
-                "expected_string_literal",
+                DiagnosticId::ExpectedStringLiteral,
                 token.span,
             )),
         }

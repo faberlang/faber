@@ -69,16 +69,27 @@ fn shape_closers_preserve_their_grammar_context() {
 fn issue_expectation_does_not_recover_facts_from_prose() {
     // Some contracts are protected by caller lookahead. Exercise their missing
     // token boundary directly without weakening that grammar guard.
-    for (kind, issue) in [
-        (TokenKind::LtAscii, "numeric_wrapper_start"),
-        (TokenKind::Colon, "tuple_type_label_separator"),
-        (TokenKind::Colon, "ratio_type_label_separator"),
+    for (kind, id, issue) in [
+        (
+            TokenKind::LtAscii,
+            radix_diagnostics::DiagnosticId::NumericWrapperStart,
+            "numeric_wrapper_start",
+        ),
+        (
+            TokenKind::Colon,
+            radix_diagnostics::DiagnosticId::TupleTypeLabelSeparator,
+            "tuple_type_label_separator",
+        ),
+        (
+            TokenKind::Colon,
+            radix_diagnostics::DiagnosticId::RatioTypeLabelSeparator,
+            "ratio_type_label_separator",
+        ),
     ] {
         let mut parser = parser("+");
         let span = parser.current_span();
-        let error = parser
-            .expect_issue(&kind, issue)
-            .expect_err("missing token");
+        let error = parser.expect_issue(&kind, id).expect_err("missing token");
+        assert_eq!(error.diagnostic_id, Some(id));
         assert_issue(&error, issue);
         assert_eq!(error.span, span);
         assert_eq!(parser.current_span(), span, "failure must not consume");
@@ -90,7 +101,10 @@ fn issue_expectation_still_consumes_exactly_one_matching_token() {
     let mut parser = parser("< >");
     let span = parser.current_span();
     let token = parser
-        .expect_issue(&TokenKind::LtAscii, "numeric_wrapper_start")
+        .expect_issue(
+            &TokenKind::LtAscii,
+            radix_diagnostics::DiagnosticId::NumericWrapperStart,
+        )
         .expect("opening delimiter");
     assert_eq!(token.span, span);
     assert!(parser.check(&TokenKind::GtAscii));

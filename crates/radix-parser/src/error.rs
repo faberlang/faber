@@ -16,7 +16,7 @@
 //! here only construct or format data: they do not print diagnostics, read files, launch
 //! processes, or decide whether parsing continues.
 
-use radix_diagnostics::{DiagnosticArg, PhaseErrorKind};
+use radix_diagnostics::{DiagnosticArg, DiagnosticId, PhaseErrorKind};
 use radix_lexer::Span;
 
 // =============================================================================
@@ -59,6 +59,9 @@ pub struct ParseError {
     /// preserving the lexer catalog code and phase. Other `Some` variants are representable
     /// but are not used as overrides by that converter.
     pub error_kind: Option<PhaseErrorKind>,
+
+    /// Central-registry diagnostic identity attached by the parser or bridged lexer producer.
+    pub diagnostic_id: Option<DiagnosticId>,
 }
 
 impl ParseError {
@@ -75,6 +78,27 @@ impl ParseError {
             args: Vec::new(),
             span,
             error_kind: None,
+            diagnostic_id: None,
+        }
+    }
+
+    /// Construct a parser error identified by a central-registry [`DiagnosticId`].
+    ///
+    /// During the Phase 4–5 migration window, attaches the bridged legacy `"issue"`
+    /// argument when present so existing consumers and unit tests observe unchanged
+    /// facts while carrying the typed `diagnostic_id`.
+    #[must_use]
+    pub fn from_id(id: DiagnosticId, kind: ParseErrorKind, span: Span) -> Self {
+        let mut args = Vec::new();
+        if let Some(issue) = id.legacy_identity().issue {
+            args.push(DiagnosticArg::new("issue", issue));
+        }
+        Self {
+            kind,
+            args,
+            span,
+            error_kind: None,
+            diagnostic_id: Some(id),
         }
     }
 

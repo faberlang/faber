@@ -2874,7 +2874,7 @@ fn parser_praepara_hook_expectation_issue_carries_surface_args() {
     let span = parser.current_span();
 
     let method_error = parser.expected_issue_with_keywords(
-        "expected_method_declaration",
+        radix_diagnostics::DiagnosticId::ExpectedMethodDeclaration,
         span,
         &[radix_lexer::KeywordId::Functio],
     );
@@ -2885,7 +2885,7 @@ fn parser_praepara_hook_expectation_issue_carries_surface_args() {
     assert_eq!(issue_arg(&method_error, "functio"), Some("fn"));
 
     let hook_error = parser.expected_issue_with_keywords(
-        "expected_praepara_hook",
+        radix_diagnostics::DiagnosticId::ExpectedPraeparaHook,
         span,
         &[
             radix_lexer::KeywordId::Praepara,

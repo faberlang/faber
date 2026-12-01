@@ -62,6 +62,7 @@ fn lex_error_conversion_preserves_typed_kind_round_trip() {
         kind: LexErrorKind::UnterminatedString,
         span: Span { start: 0, end: 1 },
         args: vec![DiagnosticArg::new("issue", "unterminated_string_literal")],
+        diagnostic_id: None,
     };
 
     let diagnostic = Diagnostic::from_lex_error("roundtrip.fab", "\"\n", &err);
@@ -375,11 +376,11 @@ fn assert_transport(
 
 #[test]
 fn phase_converters_attach_central_diagnostic_ids() {
-    let lex_err = crate::lexer::LexError {
-        kind: LexErrorKind::InlineComment,
-        span: Span::new(0, 2),
-        args: vec![DiagnosticArg::new("issue", "inline_hash_after_code")],
-    };
+    let lex_err = crate::lexer::LexError::from_id(
+        DiagnosticId::InlineHashAfterCode,
+        LexErrorKind::InlineComment,
+        Span::new(0, 2),
+    );
     let lex_diag = from_lex_error("a.fab", "x # y", &lex_err);
     assert_eq!(lex_diag.diagnostic_id(), Some(DiagnosticId::InlineHashAfterCode));
 

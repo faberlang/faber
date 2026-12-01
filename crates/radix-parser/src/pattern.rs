@@ -18,6 +18,7 @@
 //! recovery. Effects are limited to parser state and interning; no files or processes are used.
 
 use super::{ParseError, ParseErrorKind, Parser};
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::TokenKind;
 use radix_syntax::{ExtractField, Ident, Literal, PathPattern, Pattern, PatternBind};
 
@@ -49,13 +50,11 @@ impl Parser {
             if self.eat(&TokenKind::Comma) {
                 if !comma_reported {
                     comma_reported = true;
-                    self.errors.push(
-                        ParseError::structured(
-                            ParseErrorKind::PatternInvalid,
-                            self.previous_span(),
-                        )
-                        .with_arg("issue", "discerne_pattern_comma_retired"),
-                    );
+                    self.errors.push(ParseError::from_id(
+                        DiagnosticId::MatchPatternCommaRetired,
+                        ParseErrorKind::PatternInvalid,
+                        self.previous_span(),
+                    ));
                 }
                 if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
                     break;
@@ -68,13 +67,14 @@ impl Parser {
             if self.check(&TokenKind::LBrace) || self.check_keyword_ident(TokenKind::Ergo) {
                 break;
             }
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "item_list_missing_separator")
-                    .with_arg("family", "item_list")
-                    .with_arg("position", "pattern_list")
-                    .with_arg("expected", "cum between patterns"),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::ItemListMissingSeparator,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            )
+            .with_arg("family", "item_list")
+            .with_arg("position", "pattern_list")
+            .with_arg("expected", "cum between patterns"));
         }
 
         Ok(patterns)
@@ -171,11 +171,13 @@ impl Parser {
             }));
         }
 
-        Err(
-            ParseError::structured(ParseErrorKind::PatternInvalid, self.current_span())
-                .with_arg("wildcard", "_")
-                .with_arg("identifier", "identifier"),
+        Err(ParseError::from_id(
+            DiagnosticId::PatternInvalid,
+            ParseErrorKind::PatternInvalid,
+            self.current_span(),
         )
+        .with_arg("wildcard", "_")
+        .with_arg("identifier", "identifier"))
     }
 
     /// Parse an optional whole-value alias or shallow payload-binding suffix.
@@ -240,7 +242,7 @@ impl Parser {
                 let alias = self.parse_ident()?;
                 if self.interner.resolve(name.name) == "?" {
                     self.errors.push(Self::expected_issue_error(
-                        "expected_identifier",
+                        DiagnosticId::ExpectedIdentifier,
                         alias.span,
                     ));
                 }
@@ -261,10 +263,13 @@ impl Parser {
                     || self.check_keyword_ident(TokenKind::Ergo)
                     || self.is_keyword_key(radix_lexer::KeywordId::Cum)
                 {
-                    return Err(ParseError::structured(ParseErrorKind::Expected, comma_span)
-                        .with_arg("issue", "item_list_trailing_comma")
-                        .with_arg("family", "item_list")
-                        .with_arg("position", "pattern_bindings"));
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ItemListTrailingComma,
+                        ParseErrorKind::Expected,
+                        comma_span,
+                    )
+                    .with_arg("family", "item_list")
+                    .with_arg("position", "pattern_bindings"));
                 }
                 continue;
             }
@@ -275,13 +280,14 @@ impl Parser {
             {
                 break;
             }
-            return Err(
-                ParseError::structured(ParseErrorKind::Expected, self.current_span())
-                    .with_arg("issue", "item_list_missing_separator")
-                    .with_arg("family", "item_list")
-                    .with_arg("position", "pattern_bindings")
-                    .with_arg("expected", "comma between bindings"),
-            );
+            return Err(ParseError::from_id(
+                DiagnosticId::ItemListMissingSeparator,
+                ParseErrorKind::Expected,
+                self.current_span(),
+            )
+            .with_arg("family", "item_list")
+            .with_arg("position", "pattern_bindings")
+            .with_arg("expected", "comma between bindings"));
         }
         Ok(bindings)
     }

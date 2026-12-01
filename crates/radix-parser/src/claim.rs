@@ -25,7 +25,7 @@
 //! requires reviewing both walks rather than relying on token navigation.
 
 use crate::{ParseError, ParseErrorKind, Parser};
-use radix_diagnostics::PhaseErrorKind;
+use radix_diagnostics::{DiagnosticId, PhaseErrorKind};
 use radix_lexer::{LexErrorKind, Span, TokenKind};
 use radix_syntax::{
     BlockStmt, CatchClause, ClassDecl, ClassMemberKind, DescribeDecl, ElseClause, FuncDecl, IfBody,
@@ -76,9 +76,12 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
         .collect();
     for (span, text, inline) in unclaimed {
         if inline {
-            let mut error = ParseError::structured(ParseErrorKind::LexError, span)
-                .with_arg("issue", radix_lexer::INLINE_COMMENT_ISSUE)
-                .with_arg("comment", text);
+            let mut error = ParseError::from_id(
+                DiagnosticId::InlineHashAfterCode,
+                ParseErrorKind::LexError,
+                span,
+            )
+            .with_arg("comment", text);
             error.error_kind = Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment));
             // A rejected inline comment can make the parser lose later syntax
             // (for example, a closing brace after `#`). Report the lexical
@@ -91,9 +94,13 @@ pub(super) fn check(parser: &mut Parser, program: &Program) {
             parser.errors.insert(first_non_lex, error);
         } else {
             parser.errors.push(
-                ParseError::structured(ParseErrorKind::CommentPlacementInvalid, span)
-                    .with_arg("issue", INVALID_COMMENT_PLACEMENT_ISSUE)
-                    .with_arg("comment", text),
+                ParseError::from_id(
+                    DiagnosticId::CommentPlacementInvalid,
+                    ParseErrorKind::CommentPlacementInvalid,
+                    span,
+                )
+                .with_arg("issue", INVALID_COMMENT_PLACEMENT_ISSUE)
+                .with_arg("comment", text),
             );
         }
     }

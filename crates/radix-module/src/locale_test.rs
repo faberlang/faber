@@ -188,7 +188,7 @@ fn assert_pack_canonicals_match(pack_id: &str, scaffold: &LocalePack, installed:
 }
 
 fn lex_diagnostic(kind: LexErrorKind, args: Vec<DiagnosticArg>) -> Diagnostic {
-    let err = LexError { kind, span: Span { start: 0, end: 1 }, args };
+    let err = LexError { kind, span: Span { start: 0, end: 1 }, args, diagnostic_id: None };
     Diagnostic::from_lex_error("lexer.fab", "?\n", &err)
 }
 

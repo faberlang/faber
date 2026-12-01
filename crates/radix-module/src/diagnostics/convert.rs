@@ -23,10 +23,10 @@ use radix_diagnostics::{
 use radix_semantic::catalog_semantic;
 use radix_semantic::catalog_syntax;
 
-/// Attach a central-registry [`DiagnosticId`] resolved from the legacy `(code, issue)` pair,
-/// when present in the transition bridge.
-fn attach_bridged_id(diag: Diagnostic, code: &str) -> Diagnostic {
-    match lookup_by_legacy(code, diag.issue()) {
+/// Attach a central-registry [`DiagnosticId`], preferring an explicit producer-supplied id
+/// and falling back to the legacy `(code, issue)` bridge during migration.
+fn attach_diagnostic_id(diag: Diagnostic, explicit: Option<DiagnosticId>, code: &str) -> Diagnostic {
+    match explicit.or_else(|| lookup_by_legacy(code, diag.issue())) {
         Some(id) => diag.with_id(id),
         None => diag,
     }
@@ -49,7 +49,7 @@ pub fn convert_from_lex_error(file: &str, source: &str, err: &LexError) -> Diagn
         .with_lex_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
-    attach_bridged_id(diag, spec.code)
+    attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
 /// Normalize a reader-locale spelling suggestion into a non-fatal tool-phase warning.
@@ -200,7 +200,7 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
             .with_lex_kind(kind)
             .with_args(err.args.clone())
             .with_source_context(file, source, err.span);
-        return attach_bridged_id(diag, spec.code);
+        return attach_diagnostic_id(diag, err.diagnostic_id, spec.code);
     }
     let spec = catalog_syntax::parse_spec(err.kind);
     let diag = Diagnostic::error(diagnostic_identity(spec.code, &err.args))
@@ -209,7 +209,7 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
         .with_parse_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
-    attach_bridged_id(diag, spec.code)
+    attach_diagnostic_id(diag, err.diagnostic_id, spec.code)
 }
 
 /// Normalize a semantic error while preserving its error-versus-warning classification.
@@ -235,7 +235,7 @@ pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError
         .with_semantic_kind(err.kind)
         .with_args(err.args.clone())
         .with_source_context(file, source, err.span);
-    attach_bridged_id(diag, spec.code)
+    attach_diagnostic_id(diag, None, spec.code)
 }
 
 /// Associated conversion API implemented for `Diagnostic`.

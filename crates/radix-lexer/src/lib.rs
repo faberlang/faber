@@ -367,7 +367,7 @@ impl LexResult {
 // ERRORS
 // =============================================================================
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 
 /// Lexical failure categories defined in `radix-diagnostics` to avoid a dependency cycle.
 ///
@@ -391,6 +391,37 @@ pub struct LexError {
     ///
     /// May be empty; argument shape depends on the failure category and issue.
     pub args: Vec<DiagnosticArg>,
+
+    /// Central-registry diagnostic identity attached by the lexer producer.
+    pub diagnostic_id: Option<DiagnosticId>,
+}
+
+impl LexError {
+    /// Construct a lexical error identified by a central-registry [`DiagnosticId`].
+    ///
+    /// During the Phase 4–5 migration window, attaches the bridged legacy `"issue"`
+    /// argument when present so existing consumers and tests observe unchanged wire
+    /// facts while carrying the typed `diagnostic_id`.
+    #[must_use]
+    pub fn from_id(id: DiagnosticId, kind: LexErrorKind, span: Span) -> Self {
+        let mut args = Vec::new();
+        if let Some(issue) = id.legacy_identity().issue {
+            args.push(DiagnosticArg::new("issue", issue));
+        }
+        Self {
+            kind,
+            span,
+            args,
+            diagnostic_id: Some(id),
+        }
+    }
+
+    /// Append one named template argument and return the updated lexical error.
+    #[must_use]
+    pub fn with_arg(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.args.push(DiagnosticArg::new(name, value));
+        self
+    }
 }
 
 /// Non-fatal replacement advice for an undeclared, keyword-like identifier occurrence.
