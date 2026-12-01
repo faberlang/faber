@@ -343,7 +343,7 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
 /// allowed set is `STANDARD_NAME_UNTRANSLATED`.
 #[test]
 fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for name in STANDARD_NAME_UNTRANSLATED {
             assert_eq!(pack.intrinsic_surface(name), *name, "{locale} must ship `{name}` untranslated");
@@ -360,7 +360,7 @@ fn locale_pack_standard_math_names_are_untranslated_in_every_pack() {
 #[test]
 fn locale_char_classification_spellings_are_single_words_and_la_uses_identity() {
     let names = ["digit", "letter", "space", "upper", "lower", "control", "ascii"];
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for name in names {
             let surface = pack.intrinsic_surface(name);
@@ -383,7 +383,7 @@ fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
         .filter(|entry| entry.retired_issue.is_none())
         .map(|entry| entry.faber_name)
         .collect();
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         let missing: Vec<&str> = registry
             .iter()
@@ -420,7 +420,7 @@ fn locale_pack_completeness_intrinsics_cover_registry_in_every_pack() {
 /// another canonical that shares the surface inside one family.
 #[test]
 fn locale_pack_completeness_intrinsic_surfaces_resolve_back_per_family() {
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for entry in INTRINSICS
             .iter()
@@ -443,7 +443,7 @@ fn locale_pack_completeness_intrinsic_surfaces_resolve_back_per_family() {
 #[test]
 fn locale_pack_completeness_intrinsic_surfaces_are_nfkc_identifiers() {
     use unicode_normalization::UnicodeNormalization;
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for binding in pack.intrinsics.values() {
             for surface in std::iter::once(&binding.canonical).chain(binding.aliases.iter()) {
@@ -466,7 +466,7 @@ fn locale_pack_completeness_intrinsic_surfaces_are_nfkc_identifiers() {
 /// absence.
 #[test]
 fn queue_stack_method_rows_are_owned_by_all_installed_packs() {
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
         for (method, english_surface) in [
             ("appende", "append"),
@@ -498,7 +498,7 @@ fn queue_stack_method_rows_are_owned_by_all_installed_packs() {
 /// view, and no pack keeps the Latin spelling (en: `t.get()` / `t.finish()`).
 #[test]
 fn channel_view_method_rows_are_owned_and_resolve_in_every_pack() {
-    for locale in ["en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().non_latin_ids() {
         let pack = owned_installed_pack(locale);
         for entry in SERMO_VIEW_METHODS {
             let surface = pack.intrinsic_surface(entry.faber_name);

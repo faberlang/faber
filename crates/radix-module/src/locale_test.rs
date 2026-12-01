@@ -67,7 +67,7 @@ fn assert_issue_template(pack: &LocalePack, code: &str, issue: &str) {
 
 #[test]
 fn installed_packs_render_io_deprecation_replacements() {
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         assert_issue_template(&pack, "WARN041", "io_form_deprecated");
         let diagnostic = diagnostic_with_code("WARN041", vec![diagnostic_arg("issue", "io_form_deprecated")]);
@@ -252,7 +252,7 @@ fn locale_pack_completeness_la_matches_generated_scaffold() {
 #[test]
 fn locale_pack_completeness_all_installed_packs_own_scaffold_surface_keys() {
     let scaffold = latin_locale_pack();
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let installed = owned_pack(locale);
         assert!(
             validate_locale_pack(&installed).is_empty(),
@@ -405,7 +405,7 @@ fn readonly_callable_diagnostic_rows_render_in_en_and_la() {
 /// text belongs to translation review.
 #[test]
 fn locale_pack_completeness_nominal_ascription_row_in_every_pack() {
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         assert_issue_template(&owned_pack(locale), "SEM010", "nominal_ascription_not_provable");
     }
 }
@@ -414,7 +414,7 @@ fn locale_pack_completeness_nominal_ascription_row_in_every_pack() {
 /// carries a row for each, or the issue falls back to the generic `SEM010` text.
 #[test]
 fn locale_pack_completeness_thread_body_exit_rows_in_every_pack() {
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for issue in [
             "break_in_thread_body",
@@ -1037,8 +1037,9 @@ fn type_issue_templates_render_their_exact_rows_in_all_installed_packs() {
         "shape_parenthesis_end",
     ];
 
+    let locales = crate::locale::installed_locale_registry().all_ids();
     let mut checked = 0;
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in &locales {
         let pack = installed_pack(locale);
         for issue in ISSUES {
             let row = pack.diagnostics["PARSE001"]
@@ -1050,7 +1051,7 @@ fn type_issue_templates_render_their_exact_rows_in_all_installed_packs() {
                 .render_diagnostic_text(&diagnostic)
                 .expect("type issue template should render")
                 .expect("type issue row should exist");
-            let expected_message = match (locale, issue) {
+            let expected_message = match (*locale, issue) {
                 ("en", "ratio_type_label_separator") => "expected ':' after the record element label",
                 _ => row.message.as_str(),
             };
@@ -1058,7 +1059,7 @@ fn type_issue_templates_render_their_exact_rows_in_all_installed_packs() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 72);
+    assert_eq!(checked, locales.len() * ISSUES.len());
 }
 
 #[test]
@@ -1101,8 +1102,9 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
         "contract_type_arguments_end",
     ];
 
+    let locales = crate::locale::installed_locale_registry().all_ids();
     let mut checked = 0;
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in &locales {
         let pack = installed_pack(locale);
         for issue in ISSUES {
             let row = pack.diagnostics["PARSE001"]
@@ -1114,7 +1116,7 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
                 .render_diagnostic_text(&diagnostic)
                 .expect("declaration issue template should render")
                 .expect("declaration issue row should exist");
-            let expected_message = match (locale, issue) {
+            let expected_message = match (*locale, issue) {
                 ("en", "probandum_body_start") => "expected an opening brace for the describe body",
                 ("en", "probandum_body_end") => "expected a closing brace after the describe body",
                 ("en", "nucleum_annotation_fields_start") => {
@@ -1138,7 +1140,7 @@ fn declaration_issue_templates_render_their_exact_rows_in_all_installed_packs() 
             checked += 1;
         }
     }
-    assert_eq!(checked, 280);
+    assert_eq!(checked, locales.len() * ISSUES.len());
 }
 
 /// The deferred-pattern-route row names the handler-annotation spelling each
@@ -1179,7 +1181,7 @@ fn answer_pattern_route_template_names_the_annotation_spelling_each_pack_dispatc
 
 #[test]
 fn installed_packs_render_gpu_builtin_device_function_help() {
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         let diagnostic =
             diagnostic_with_code("SEM011", vec![diagnostic_arg("issue", "gpu_builtin_device_function_required")]);
@@ -1212,7 +1214,7 @@ fn host_gpu_builtin_rejection_renders_surviving_help() {
             .iter()
             .find(|d| d.code == Some("SEM011") && d.issue() == Some("gpu_builtin_device_function_required"))
             .expect("host GPU builtin must be rejected");
-        for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        for locale in crate::locale::installed_locale_registry().all_ids() {
             let help = installed_pack(locale)
                 .render_diagnostic_text(diagnostic)
                 .expect("help renders")
@@ -1336,7 +1338,7 @@ fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_asser
 fn write_callee_help_names_both_ways_out_in_every_installed_pack() {
     // `print (a + b) * 2` cannot be fixed by dropping the parentheses, so the
     // help must point at the imported console function and at the `let` binding.
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         let diagnostic = semantic_diagnostic(
             SemanticErrorKind::VariableUndefined,
@@ -1457,7 +1459,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 
 #[test]
 fn installed_nonlatin_packs_keep_required_structural_rows() {
-    for locale in ["th-TH", "zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
+    for locale in crate::locale::installed_locale_registry().translated_ids() {
         let pack = installed_pack(locale);
         assert_eq!(pack.metadata.id, locale);
         assert!(validate_locale_pack(&pack).is_empty(), "{locale} pack should validate");
@@ -2363,7 +2365,7 @@ fn installed_human_packs_resolve_morphology_keyword_surfaces() {
 /// completeness gate requires the full scaffold key set in every pack.
 #[test]
 fn installed_packs_carry_census_reader_surface_rows() {
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for key in ["schema", "columna"] {
             let binding = pack
@@ -2404,7 +2406,7 @@ fn installed_packs_carry_census_diagnostic_issue_rows() {
         ("schema_inheritance", "PARSE010"),
         ("schema_nested_column", "SEM008"),
     ];
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for (key, family) in family_by_key {
             let template = pack
@@ -2469,7 +2471,7 @@ fn census_diagnostic_rows_render_from_their_raising_families() {
         ),
     ];
 
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for (key, family, source) in cases {
             let compiler = crate::Compiler::new(crate::Config::default().with_latin_locale());
@@ -2571,7 +2573,7 @@ fn demo_canvas_identity() -> InterfaceLibraryIdentity {
 
 #[test]
 fn language_packs_carry_no_library_members() {
-    for locale in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         assert!(
             pack.library_members.is_empty(),
@@ -2730,7 +2732,7 @@ fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
         ("vi", "bam_tap_tin"),
         ("hi", "फ़ाइल_हैश"),
     ];
-    for locale in ["la", "en", "th-TH", "ar", "zh-Hans", "zh-Hant", "vi", "hi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let expected = surfaces
             .iter()
             .find(|&&(id, _)| id == locale)
@@ -2776,7 +2778,7 @@ fn format_locale_pack_load_error_lists_validation_issues() {
 /// spellings so the fix (handler before condition) reads in-locale.
 #[test]
 fn every_installed_pack_renders_do_catch_after_while() {
-    for locale in ["la", "en", "th-TH", "zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         assert_issue_template(&owned_pack(locale), "PARSE020", "fac_cape_after_dum");
         let pack = installed_pack(locale);
         let diagnostic = parse_diagnostic(
@@ -2805,7 +2807,7 @@ fn every_installed_pack_renders_do_catch_after_while() {
 /// installed pack owns both rows and renders without that marker.
 #[test]
 fn item_list_separator_issue_rows_exist_in_every_installed_pack() {
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         let issues = &owned.diagnostics["PARSE001"].issues;
         for issue in ["item_list_missing_separator", "item_list_trailing_comma"] {
@@ -2853,7 +2855,7 @@ fn installed_packs_render_frontend_review_issue_rows() {
         ("PARSE001", "enum_member_value_number"),
         ("PARSE001", "enum_member_value"),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(code, issue) in ROWS {
             let row = owned
@@ -2897,7 +2899,7 @@ fn installed_packs_render_lex002_float_and_sem008_conversion_signature_rows() {
         ("LEX002", "float_underflow"),
         ("SEM008", "conversio_signature"),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(code, issue) in ROWS {
             let row = owned
@@ -2955,7 +2957,7 @@ fn installed_packs_render_parse001_copy_duplicate_implements_import_rows() {
         ("implements_slot_requires_name", &[]),
         ("import_field_name", &[("expected", "identifier")]),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
             let row = owned
@@ -3022,7 +3024,7 @@ fn installed_packs_render_parse001_annotation_label_spread_rows() {
         ("labeled_actual_non_template_call", &[("label", "key")]),
         ("labeled_actual_spread_unsupported", &[]),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
             let row = owned
@@ -3079,7 +3081,7 @@ fn installed_packs_render_parse001_annotation_label_spread_rows() {
 fn installed_packs_own_the_import_record_field_words() {
     const FIELDS: [&str; 5] = ["ex", "visibilitas", "nomen", "ut", "omnia"];
     const EN: [&str; 5] = ["from", "visibility", "name", "as", "all"];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         let owned = owned_pack(locale);
         let words: Vec<&str> = FIELDS
@@ -3243,7 +3245,7 @@ fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_r
             &[("family", "declaration_block"), ("position", "field")],
         ),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
             let row = owned
@@ -3310,7 +3312,7 @@ fn installed_packs_render_parse002_range_and_json_rows() {
         ("json_integer_overflow", &[]),
         ("test_modifier_integer_out_of_range", &[("modifier", "repete")]),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(issue, args) in ROWS {
             let row = owned
@@ -3396,7 +3398,7 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
             &[("limit", "256")],
         ),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
             let row = owned
@@ -3472,7 +3474,7 @@ fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
         (ParseErrorKind::TypeInvalid, "PARSE040", "unexpected_cap_after_union_hole", &[]),
         (ParseErrorKind::TypeInvalid, "PARSE040", "unexpected_cup_after_union_hole", &[]),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
         for &(kind, code, issue, args) in ROWS {
             let row = owned
@@ -3529,7 +3531,7 @@ fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
 /// Assert every installed pack owns `code.issue` and renders it with its own
 /// spellings of the named keyword identities.
 fn assert_every_installed_pack_renders_issue(kind: ParseErrorKind, code: &str, issue: &str, keywords: &[&str]) {
-    for locale in ["la", "en", "th-TH", "zh-Hans", "zh-Hant", "ar", "hi", "vi"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         assert_issue_template(&owned_pack(locale), code, issue);
         let pack = installed_pack(locale);
         let diagnostic = parse_diagnostic(kind, vec![diagnostic_arg("issue", issue)]);
@@ -3716,7 +3718,9 @@ fn locale_suggestion_filter_keeps_accent_matches_and_guesses_at_error_spans_only
 
 /// Packs the identical-to-en gate treats as real translations (every installed
 /// pack except the `en` comparison source and the canonical `la`).
-const TRANSLATED_PACKS: &[&str] = &["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
+fn translated_packs() -> Vec<&'static str> {
+    crate::locale::installed_locale_registry().translated_ids()
+}
 
 /// Current exemption-entry count across `locale/identical-to-en/<pack>.toml`.
 ///
@@ -3760,14 +3764,14 @@ struct IdenticalToEnEntry {
 
 fn load_identical_to_en_entries() -> Vec<IdenticalToEnEntry> {
     let mut entries = Vec::new();
-    for pack in TRANSLATED_PACKS {
+    for pack in translated_packs() {
         let path = identical_to_en_path(pack);
         let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err:?}", path.display()));
         let parsed: IdenticalToEnFile =
             toml::from_str(&source).unwrap_or_else(|err| panic!("parse {}: {err:?}", path.display()));
         for entry in parsed.entry {
             assert!(
-                entry.pack == *pack,
+                entry.pack == pack,
                 "{}: entry {} names pack {:?}, expected {:?}",
                 path.display(),
                 entry.code,
@@ -4061,7 +4065,7 @@ fn locale_pack_completeness_translated_packs_do_not_ship_english_rows_unless_exe
     let en_pack = owned_pack("en");
     let exemptions = load_identical_to_en_entries();
     let mut failures = Vec::new();
-    for locale in TRANSLATED_PACKS {
+    for locale in translated_packs() {
         let pack = owned_pack(locale);
         for (code, issue, field) in fields_identical_to_en(&pack, &en_pack) {
             if !is_exempt(&exemptions, locale, &code, issue.as_deref(), &field) {
@@ -4090,9 +4094,9 @@ fn locale_pack_completeness_translated_packs_do_not_ship_english_rows_unless_exe
 fn locale_pack_completeness_identical_to_en_exemptions_must_stay_live() {
     let en_pack = owned_pack("en");
     let exemptions = load_identical_to_en_entries();
-    let packs: HashMap<&str, LocalePack> = TRANSLATED_PACKS
-        .iter()
-        .map(|locale| (*locale, owned_pack(locale)))
+    let packs: HashMap<&str, LocalePack> = translated_packs()
+        .into_iter()
+        .map(|locale| (locale, owned_pack(locale)))
         .collect();
     let mut stale = Vec::new();
     for entry in &exemptions {
@@ -4174,8 +4178,8 @@ fn locale_pack_completeness_translated_packs_have_no_unbudgeted_absent_rows() {
         toml::from_str(&source).unwrap_or_else(|err| panic!("parse {}: {err:?}", path.display()));
     let en_pack = owned_pack("en");
     let mut failures = Vec::new();
-    for locale in TRANSLATED_PACKS {
-        let Some(&budget) = parsed.budget.get(*locale) else {
+    for locale in translated_packs() {
+        let Some(&budget) = parsed.budget.get(locale) else {
             panic!("{} has no budget entry for {locale}", path.display());
         };
         let pack = owned_pack(locale);
@@ -4234,7 +4238,7 @@ fn installed_packs_render_braced_templates_literally() {
         ("SEM016", "inferred_constructor_entries_need_map", &[]),
         ("SEM016", "inferred_constructor_fields_for_map", &[]),
     ];
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
 
         let escape = diagnostic_with_code(
@@ -4340,7 +4344,7 @@ fn evm_refusal_templates_accept_the_structured_backend_facts() {
 
 #[test]
 fn attention_issue_templates_render_in_all_installed_packs() {
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         for issue in [
             "attention_policy_unknown",
@@ -4364,7 +4368,7 @@ fn attention_issue_templates_render_in_all_installed_packs() {
 fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
     let issue = "itera_lockstep_tensor_shape_unproven";
     let diagnostic = diagnostic_with_code("SEM010", vec![diagnostic_arg("issue", issue)]);
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         assert_issue_template(&pack, "SEM010", issue);
         let rendered = pack
@@ -4379,7 +4383,7 @@ fn tensor_lockstep_shape_issue_renders_in_all_installed_packs() {
 
 #[test]
 fn retired_fragment_help_names_localized_kernel_and_function() {
-    for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         let diagnostic = parse_diagnostic(
             ParseErrorKind::AnnotationInvalid,
@@ -4405,7 +4409,7 @@ fn retired_fragment_help_names_localized_kernel_and_function() {
 
 #[test]
 fn retired_ordering_templates_render_both_glyphs_in_all_owned_packs() {
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         assert_issue_template(&pack, "PARSE030", "ordering_glyph_retired");
         for (glyph, replacement) in [("≤", "≼"), ("≥", "≽")] {
@@ -4431,7 +4435,7 @@ fn retired_ordering_templates_render_both_glyphs_in_all_owned_packs() {
 
 #[test]
 fn retired_extrema_templates_render_both_glyphs_in_all_installed_packs() {
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
         assert_issue_template(&pack, "PARSE030", "extrema_glyph_retired");
         for (glyph, replacement) in [("⤒", "⊔"), ("⤓", "⊓")] {
@@ -4455,7 +4459,7 @@ fn retired_extrema_templates_render_both_glyphs_in_all_installed_packs() {
 
 #[test]
 fn extrema_glyph_tokens_are_invariant_across_installed_reader_packs() {
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let result = lex_with_locale_pack("⊔ ⊓ ⤒ ⤓", &installed_pack(locale));
         assert!(result.errors.is_empty(), "{locale}: {:?}", result.errors);
         let kinds: Vec<_> = result
@@ -4479,7 +4483,7 @@ fn extrema_glyph_tokens_are_invariant_across_installed_reader_packs() {
 
 #[test]
 fn extrema_glyph_expressions_parse_in_all_installed_reader_packs() {
-    for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
         let sit = pack.keyword_surface(TokenKind::Sit).expect("localized sit");
         let numerus = pack.type_surface(TypeBindingKind::Primitive(Primitive::Int));

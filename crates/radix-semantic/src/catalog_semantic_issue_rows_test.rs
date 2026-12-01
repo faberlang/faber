@@ -711,7 +711,7 @@ fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
             super::semantic_help(SemanticErrorKind::OperandTypesInvalid, &args).as_deref(),
             Some(expected)
         );
-        for lang in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+        for lang in crate::locale::installed_locale_registry().all_ids() {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("../../locale/{lang}/pack.toml"));
             let text = fs::read_to_string(path).expect("read locale pack");

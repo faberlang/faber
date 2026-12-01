@@ -805,7 +805,6 @@ exemplars = ["./exemplars/salve-munde.fab"]
 /// and renders it with the emitted `{char}`/`{suggestion}` facts.
 #[test]
 fn every_installed_pack_renders_homoglyph_did_you_mean() {
-    const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
     let diagnostic = Diagnostic::error("unexpected character")
         .with_phase(DiagnosticPhase::Parse)
         .with_code("LEX004")
@@ -815,7 +814,7 @@ fn every_installed_pack_renders_homoglyph_did_you_mean() {
             DiagnosticArg::new("suggestion", "⊺"),
         ]);
 
-    for locale in INSTALLED_LOCALES {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let source = std::fs::read_to_string(crate::locale::workspace_locale_pack_path(locale))
             .unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
         let pack = LocalePack::from_toml_str(&source)
@@ -954,7 +953,7 @@ fn mixed_script_advisory_renders_prose_in_every_installed_pack() {
         .clone();
     let diagnostic = super::super::convert::convert_from_mixed_script_advisory("advisory.fab", source, &advisory);
 
-    for locale in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let path = crate::locale::workspace_locale_pack_path(locale);
         let pack = LocalePack::from_toml_path(path)
             .unwrap_or_else(|err| panic!("installed {locale} pack should load: {err:?}"));
@@ -972,7 +971,7 @@ fn mixed_script_advisory_renders_prose_in_every_installed_pack() {
 
 #[test]
 fn extrema_retirement_templates_render_both_glyphs_in_all_locales() {
-    for locale in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .unwrap_or_else(|err| panic!("{locale}: {err}"));
         assert!(

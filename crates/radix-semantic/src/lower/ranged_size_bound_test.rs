@@ -150,7 +150,7 @@ fn value_name_end_is_refused_by_name_with_the_size_witness_fix() {
     let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
         .with_code("SEM008")
         .with_arg("issue", "ranged_policy_bound_value_name");
-    for locale in ["en", "la", "th-TH", "hi", "vi", "ar", "zh-Hant", "zh-Hans"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .expect("installed locale pack");
         let rendered = pack
@@ -272,7 +272,7 @@ fn bound_not_constant_help_names_the_static_size_form_in_every_pack() {
     let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
         .with_code("SEM008")
         .with_arg("issue", "ranged_policy_bound_not_constant");
-    for locale in ["en", "la", "th-TH", "hi", "vi", "ar", "zh-Hant", "zh-Hans"] {
+    for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .expect("installed locale pack");
         let rendered = pack

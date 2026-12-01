@@ -26,11 +26,9 @@ fn tree_pack(locale: &str) -> LocalePack {
 }
 
 #[test]
-fn embedded_ids_are_the_eight_reader_locales() {
-    assert_eq!(
-        EMBEDDED_LOCALE_IDS,
-        ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"]
-    );
+fn embedded_ids_match_installed_locale_registry() {
+    let expected = radix::module::locale::installed_locale_registry().all_ids();
+    assert_eq!(EMBEDDED_LOCALE_IDS, expected.as_slice());
 }
 
 /// The compiled image is semantically the live pack: rows rebuilt from the

@@ -2028,6 +2028,167 @@ pub fn validate_library_member_pack(pack: &LocalePack) -> Vec<LocalePackIssue> {
     issues
 }
 
+/// Compile-time embedded text of `locale/registry.toml`.
+pub const EMBEDDED_LOCALE_REGISTRY_TOML: &str = include_str!("../../../locale/registry.toml");
+
+/// Schema version required by `locale/registry.toml`.
+pub const LOCALE_REGISTRY_SCHEMA_VERSION: u32 = 1;
+
+/// Role of an installed reader locale pack in `locale/registry.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LocaleRole {
+    /// Core product/canonical pack (`en`, `la`).
+    Core,
+    /// Translated reader locale pack.
+    Translated,
+}
+
+/// One installed reader locale entry declared in `locale/registry.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocaleRegistryEntry {
+    /// Exact BCP-47 locale pack identifier (directory name under `locale/`).
+    pub id: String,
+    /// Whether this pack is a core pack or a translated pack.
+    pub role: LocaleRole,
+    /// Whether `LOCALE002` auto-detection probes this pack on untagged input.
+    pub detectable: bool,
+    /// Whether `scripta/grammar-pipeline.py --render-locales` renders `grammar/EBNF.<id>.md`.
+    pub render_ebnf: bool,
+}
+
+/// Parsed manifest of installed reader locale packs (`locale/registry.toml`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocaleRegistry {
+    /// Schema revision checked by [`load_locale_registry_from_str`].
+    pub schema_version: u32,
+    /// Ordered list of installed reader locale packs.
+    #[serde(default)]
+    pub locales: Vec<LocaleRegistryEntry>,
+}
+
+impl LocaleRegistry {
+    /// All installed locale IDs in registry display order.
+    #[must_use]
+    pub fn all_ids(&self) -> Vec<&str> {
+        self.locales.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    /// Installed translated locale IDs (excluding `core` packs `en` and `la`).
+    #[must_use]
+    pub fn translated_ids(&self) -> Vec<&str> {
+        self.locales
+            .iter()
+            .filter(|entry| entry.role == LocaleRole::Translated)
+            .map(|entry| entry.id.as_str())
+            .collect()
+    }
+
+    /// Installed non-Latin locale IDs (`en` plus all translated packs).
+    #[must_use]
+    pub fn non_latin_ids(&self) -> Vec<&str> {
+        self.locales
+            .iter()
+            .filter(|entry| entry.id != "la")
+            .map(|entry| entry.id.as_str())
+            .collect()
+    }
+
+    /// Installed locale IDs probed by `LOCALE002` auto-detection (core packs first,
+    /// then translated packs in registry order).
+    #[must_use]
+    pub fn detectable_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = self
+            .locales
+            .iter()
+            .filter(|entry| entry.detectable && entry.role == LocaleRole::Core)
+            .map(|entry| entry.id.as_str())
+            .collect();
+        ids.extend(
+            self.locales
+                .iter()
+                .filter(|entry| entry.detectable && entry.role == LocaleRole::Translated)
+                .map(|entry| entry.id.as_str()),
+        );
+        ids
+    }
+
+    /// Installed locale IDs for which `grammar/EBNF.<id>.md` is generated.
+    #[must_use]
+    pub fn ebnf_ids(&self) -> Vec<&str> {
+        self.locales
+            .iter()
+            .filter(|entry| entry.render_ebnf)
+            .map(|entry| entry.id.as_str())
+            .collect()
+    }
+}
+
+/// Parse and validate a `locale/registry.toml` document.
+///
+/// # Errors
+///
+/// Returns an error description if the TOML fails to parse, uses an unsupported
+/// `schema_version`, declares no locales, or contains an empty or duplicate `id`.
+pub fn load_locale_registry_from_str(source: &str) -> Result<LocaleRegistry, String> {
+    let registry: LocaleRegistry =
+        toml::from_str(source).map_err(|err| format!("parse locale registry: {err}"))?;
+    if registry.schema_version != LOCALE_REGISTRY_SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported locale registry schema_version {} (expected {LOCALE_REGISTRY_SCHEMA_VERSION})",
+            registry.schema_version
+        ));
+    }
+    if registry.locales.is_empty() {
+        return Err("locale registry declares no locales".to_owned());
+    }
+    let mut seen = BTreeSet::new();
+    for entry in &registry.locales {
+        if entry.id.trim().is_empty() {
+            return Err("locale registry contains an empty locale id".to_owned());
+        }
+        if !seen.insert(entry.id.as_str()) {
+            return Err(format!("locale registry repeats locale id {:?}", entry.id));
+        }
+    }
+    Ok(registry)
+}
+
+/// One build-time-validated installed reader locale entry from `locale/registry.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstalledLocaleSpec {
+    /// Exact BCP-47 locale pack identifier (directory name under `locale/`).
+    pub id: &'static str,
+    /// Whether this pack is a core pack or a translated pack.
+    pub role: LocaleRole,
+    /// Whether `LOCALE002` auto-detection probes this pack on untagged input.
+    pub detectable: bool,
+    /// Whether `scripta/grammar-pipeline.py --render-locales` renders `grammar/EBNF.<id>.md`.
+    pub render_ebnf: bool,
+}
+
+include!(concat!(env!("OUT_DIR"), "/installed_locale_registry.rs"));
+
+/// Cached process-wide view of the build-time-validated `locale/registry.toml`.
+#[must_use]
+pub fn installed_locale_registry() -> &'static LocaleRegistry {
+    static REGISTRY: OnceLock<LocaleRegistry> = OnceLock::new();
+    REGISTRY.get_or_init(|| LocaleRegistry {
+        schema_version: LOCALE_REGISTRY_SCHEMA_VERSION,
+        locales: INSTALLED_LOCALE_SPECS
+            .iter()
+            .map(|spec| LocaleRegistryEntry {
+                id: spec.id.to_owned(),
+                role: spec.role,
+                detectable: spec.detectable,
+                render_ebnf: spec.render_ebnf,
+            })
+            .collect(),
+    })
+}
+
 /// Compile-time workspace `locale` directory, relative to this crate's manifest.
 ///
 /// Constructs a path without filesystem access, normalization, or an existence

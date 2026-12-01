@@ -1,7 +1,5 @@
 use super::display_tokens_from_pack;
-use crate::locale::{LocalePack, workspace_locale_pack_path};
-
-const OTHER_LOCALES: [&str; 6] = ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
+use crate::locale::{LocalePack, installed_locale_registry, workspace_locale_pack_path};
 
 fn pack(id: &str) -> LocalePack {
     LocalePack::from_toml_path(workspace_locale_pack_path(id)).expect("shipped pack loads")
@@ -27,7 +25,7 @@ fn display_tokens_la_pack_gives_true_false_none_tuple() {
 
 #[test]
 fn printed_null_follows_the_type_word_in_every_translated_pack() {
-    for id in OTHER_LOCALES {
+    for id in installed_locale_registry().translated_ids() {
         let p = pack(id);
         let tokens = display_tokens_from_pack(&p);
         assert_eq!(tokens.none, p.types["nihil"].canonical, "{id}: printed null");
@@ -36,7 +34,7 @@ fn printed_null_follows_the_type_word_in_every_translated_pack() {
 
 #[test]
 fn display_tokens_every_other_shipped_pack_gives_four_distinct_nonempty_strings() {
-    for id in OTHER_LOCALES {
+    for id in installed_locale_registry().translated_ids() {
         let tokens = display_tokens_from_pack(&pack(id));
         let words = [&tokens.true_, &tokens.false_, &tokens.none, &tokens.tuple];
         for word in words {

@@ -990,9 +990,9 @@ impl InteractiveSession {
                         write_best_effort(out, msg.as_bytes());
                     }
                     Err(_) => {
-                        let msg = format!(
-                            "error: unknown locale `{next_locale}` (try en, la, zh-Hans, ar, hi, th-TH, vi, zh-Hant)\n"
-                        );
+                        let available = package::available_locales().join(", ");
+                        let msg =
+                            format!("error: unknown locale `{next_locale}` (try {available})\n");
                         write_best_effort(err, msg.as_bytes());
                     }
                 }

@@ -229,7 +229,7 @@ fn pack_load_error_reports_validation_details() {
 
 #[test]
 fn bundled_reader_packs_validate() {
-    for id in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for id in crate::locale::installed_locale_registry().all_ids() {
         reader_pack(id);
     }
 }

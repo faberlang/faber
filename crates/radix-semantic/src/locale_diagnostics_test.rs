@@ -44,7 +44,7 @@ exemplars = ["example"]
 
 #[test]
 fn float_class_diagnostic_templates_cover_reader_packs() {
-    for id in ["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for id in super::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(format!(
             "{}/../../locale/{id}/pack.toml",
             env!("CARGO_MANIFEST_DIR")

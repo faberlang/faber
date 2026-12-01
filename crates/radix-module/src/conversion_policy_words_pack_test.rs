@@ -5,10 +5,8 @@
 //! all eight installed packs. The `locale_pack_completeness` prefix puts these
 //! tests under `scripta/check-reader-pack-completeness`.
 
-use crate::locale::LocalePack;
+use crate::locale::{LocalePack, installed_locale_registry};
 use std::collections::BTreeMap;
-
-const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 
 /// The ten conversion policy words, by canonical key.
 const POLICY_KEYS: &[&str] = &[
@@ -42,7 +40,7 @@ fn keyword<'a>(pack: &'a LocalePack, locale: &str, key: &str) -> &'a str {
 
 #[test]
 fn locale_pack_completeness_conversion_policy_words_exist_in_every_pack() {
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
         for &key in POLICY_KEYS {
             let spelling = keyword(&pack, locale, key);
@@ -66,7 +64,7 @@ fn locale_pack_completeness_conversion_policy_words_are_identity_in_en_and_la() 
 
 #[test]
 fn locale_pack_completeness_conversion_policy_words_are_distinct_within_each_pack() {
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
         let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
         for &key in POLICY_KEYS {
@@ -133,7 +131,7 @@ fn issue_row_field<'a>(pack: &'a toml::Value, locale: &str, code: &str, issue: &
 
 #[test]
 fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() {
-    for &locale in &["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+    for locale in installed_locale_registry().translated_ids() {
         let pack = owned_installed_pack(locale);
         let raw_pack = owned_installed_pack_toml(locale);
         let via = keyword(&pack, locale, "via");

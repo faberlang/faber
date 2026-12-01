@@ -8,7 +8,7 @@
 //! fails the gate. Selected translated packs must also own the base and issue
 //! message/help fields for the newer diagnostic families below.
 
-use super::LocalePack;
+use super::{LocalePack, installed_locale_registry};
 use radix_diagnostics::DiagnosticArg;
 use radix_semantic::catalog_semantic::semantic_help;
 use radix_semantic::error::SemanticErrorKind;
@@ -16,8 +16,6 @@ use std::collections::BTreeSet;
 
 const SEMANTIC_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_semantic.rs");
 const SYNTAX_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_syntax.rs");
-
-const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 const GAS001_ISSUES: &[&str] = &[
     "generic_air_instance_provider_missing",
     "generic_air_library_import_missing",
@@ -290,7 +288,7 @@ fn gas001_is_a_catalogued_diagnostic_code() {
 
 #[test]
 fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
         let sem008 = pack.diagnostics.get("SEM008").expect("SEM008 family row");
         for &issue in SEM008_ISSUES {
@@ -333,7 +331,7 @@ fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
     let en = owned_installed_pack("en");
     // Inspect every raw installed document: parsing LocalePack permits implicit
     // parents, and loading with fallbacks would hide missing translated rows.
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let path = crate::locale::workspace_locale_pack_path(locale);
         let source =
             std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
@@ -387,7 +385,7 @@ fn installed_cell(locale: &str, code: &str, issue: &str, field: &str) -> String 
 
 #[test]
 fn no_installed_pack_string_uses_retired_width_generic_forms() {
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let path = crate::locale::workspace_locale_pack_path(locale);
         let source =
             std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
@@ -414,7 +412,7 @@ fn en_via_bits_retired_help_equals_the_catalog_help() {
 fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
     const ROPE_ISSUES: &[&str] = &["rope_dim_required", "rope_generic_arity", "rope_value_arity"];
 
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let pack = owned_installed_pack(locale);
         let sem011 = pack.diagnostics.get("SEM011").expect("SEM011 family row");
         for &issue in ROPE_ISSUES {
@@ -457,7 +455,7 @@ fn sem011_rope_issue_rows_exist_and_render_in_every_installed_pack() {
 
 #[test]
 fn locale_pack_completeness_dot_glyph_retired() {
-    for &locale in INSTALLED_LOCALES {
+    for locale in installed_locale_registry().all_ids() {
         let message = installed_cell(locale, "PARSE030", "dot_glyph_retired", "message");
         let help = installed_cell(locale, "PARSE030", "dot_glyph_retired", "help");
         for arg in ["{glyph}", "{replacement}"] {

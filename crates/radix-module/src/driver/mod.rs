@@ -2629,9 +2629,6 @@ fn push_filtered_locale_suggestions(diagnostics: &mut Vec<Diagnostic>, candidate
 /// The product default code locale id: the reading a source gets when nothing declares one.
 const DEFAULT_CODE_LOCALE_ID: &str = "en";
 
-/// Reader locales probed when a source that declares none fails to check or analyze.
-const DETECTABLE_LOCALE_IDS: [&str; 8] = ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
-
 /// Distinct declared keyword and type spellings the pack claims in a lexed source.
 fn declared_surface_hits(lex_result: &lexer::LexResult) -> usize {
     lex_result.reader_keyword_latin_keys.len() + lex_result.reader_type_latin_keys.len()
@@ -2648,12 +2645,13 @@ fn detect_other_locale(config: &Config, source: &str, baseline: Option<&LocalePa
         None => default_code_pack(config).ok()?,
     };
     let baseline_hits = declared_surface_hits(&lexer::lex_with_locale_pack(source, &baseline_pack));
-    DETECTABLE_LOCALE_IDS
-        .iter()
+    crate::locale::installed_locale_registry()
+        .detectable_ids()
+        .into_iter()
         .filter_map(|id| {
             let pack = resolve_frontmatter_locale_pack(config, id).ok()?;
             let hits = declared_surface_hits(&lexer::lex_with_locale_pack(source, &pack));
-            (hits > baseline_hits).then_some((hits, *id))
+            (hits > baseline_hits).then_some((hits, id))
         })
         .max_by_key(|(hits, _)| *hits)
         .map(|(_, id)| id)

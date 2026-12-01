@@ -82,7 +82,16 @@ KEYWORD_ROW_RE = re.compile(r"^# \| \*?([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\
 # or alphabetic, then `_` / alphanumeric. Docs substitution only fills
 # `§{label}` in designated regions; `§` / `§N` stay literal.
 GLOSSARY_SCHEMA = "grammar-glossary/v1"
-LOCALES = ("ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant")
+
+
+def _load_ebnf_locales() -> tuple[str, ...]:
+    registry_path = RADIX / "locale" / "registry.toml"
+    with registry_path.open("rb") as fh:
+        data = tomllib.load(fh)
+    return tuple(entry["id"] for entry in data.get("locales", []) if entry.get("render_ebnf"))
+
+
+LOCALES = _load_ebnf_locales()
 
 # Pinned glyph→role baseline for the @glyphs registry in
 # grammar/sources/source.fg. The generated artifacts never carry registry

@@ -83,6 +83,11 @@ pub(crate) fn is_fsh_program_name(arg0: &OsStr) -> bool {
 
 /// Render concise usage text using the active invocation name (`fsh` or `faber shell`).
 pub(crate) fn usage_text(program: &str) -> String {
+    let locales = package::available_locales()
+        .into_iter()
+        .map(|id| format!("`{id}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
         "\
 Run Faber scripts and inline snippets on the Cranelift JIT
@@ -97,7 +102,7 @@ Usage:
 Options:
   -c, --command <STMTS|->     Wrap statements in the locale entry point (`main`, `incipit`, ...) and run
   -e, --eval <PROGRAM|->      Execute a complete Faber program verbatim
-  -l, --locale <LOCALE>       Reader locale override (`en`, `la`, `zh-Hans`, `ar`, `hi`, `th-TH`, `vi`, `zh-Hant`)
+  -l, --locale <LOCALE>       Reader locale override ({locales})
       --library-home <DIR>    Library home directory override
       --device <DEVICE>       Device selection for `@ kernel` programs (`auto`, `cpu`, `metal`, `cuda`, `amd`)
   -h, --help                  Print help

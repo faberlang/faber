@@ -29,26 +29,70 @@ use std::path::{Path, PathBuf};
 #[path = "src/build_env.rs"]
 mod build_env;
 
-const LOCALES: &[&str] = &["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"];
-
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let locale_root = manifest_dir.join("../../locale");
+    let registry_path = locale_root.join("registry.toml");
+    println!("cargo:rerun-if-changed={}", registry_path.display());
+    let registry_source = fs::read_to_string(&registry_path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", registry_path.display()));
+    let registry = radix_semantic::locale::load_locale_registry_from_str(&registry_source)
+        .unwrap_or_else(|err| panic!("locale registry {}: {err}", registry_path.display()));
     let artifact_dir = out_dir.join("locale");
     fs::create_dir_all(&artifact_dir).unwrap_or_else(|err| {
         panic!("create {}: {err}", artifact_dir.display());
     });
 
-    for locale in LOCALES {
-        compile_pack(&locale_root, &artifact_dir, locale);
+    for entry in &registry.locales {
+        compile_pack(&locale_root, &artifact_dir, &entry.id);
     }
+    emit_embedded_locale_table(&registry.all_ids(), &out_dir);
 
     embed_skills(&manifest_dir.join("../../skills"), &out_dir);
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     emit_build_commit(&manifest_dir.join("../.."));
+}
+
+fn emit_embedded_locale_table(locales: &[&str], out_dir: &Path) {
+    let mut generated = String::from(
+        "/// Exact, case-sensitive locale IDs accepted by the embedded loader, in registry display order.\n",
+    );
+    generated.push_str("pub(crate) const EMBEDDED_LOCALE_IDS: &[&str] = &[\n");
+    for locale in locales {
+        writeln!(generated, "    {locale:?},").expect("write to String");
+    }
+    generated.push_str("];\n\n");
+    generated.push_str(
+        "/// Borrow the selected locale's static pack image without decoding or caching it.\n",
+    );
+    generated.push_str("///\n");
+    generated.push_str(
+        "/// Matching is exact and case-sensitive. `None` means the ID is not embedded, including an\n",
+    );
+    generated.push_str(
+        "/// empty string; aliases and fallback locale policy are deliberately not handled here.\n",
+    );
+    generated.push_str("pub(crate) fn pack_image_bytes(locale: &str) -> Option<&'static [u8]> {\n");
+    generated.push_str("    match locale {\n");
+    for locale in locales {
+        let filename = format!("/locale/{locale}.pack.postcard");
+        writeln!(
+            generated,
+            "        {locale:?} => Some(include_bytes!(concat!(env!(\"OUT_DIR\"), {filename:?}))),"
+        )
+        .expect("write to String");
+    }
+    generated.push_str("        _ => None,\n");
+    generated.push_str("    }\n");
+    generated.push_str("}\n");
+
+    let target = out_dir.join("embedded_locale_table.rs");
+    fs::write(&target, generated).unwrap_or_else(|err| {
+        panic!("write {}: {err}", target.display());
+    });
 }
 
 /// Embed the source commit in `FABER_BUILD_COMMIT` for binaries run outside a git checkout.

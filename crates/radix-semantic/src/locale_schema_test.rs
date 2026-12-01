@@ -154,3 +154,68 @@ exemplars = ["example"]
         "expected DuplicateSpelling for 'exclusive' in issues: {issues:?}"
     );
 }
+
+#[test]
+fn embedded_locale_registry_matches_workspace_pack_dirs() {
+    let registry = super::load_locale_registry_from_str(super::EMBEDDED_LOCALE_REGISTRY_TOML)
+        .expect("embedded locale/registry.toml must parse and validate");
+    assert_eq!(registry, *super::installed_locale_registry());
+
+    let locale_root = super::workspace_locale_root();
+    let mut disk_ids: Vec<String> = std::fs::read_dir(&locale_root)
+        .expect("read workspace locale root")
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if path.join("pack.toml").is_file() {
+                path.file_name()?.to_str().map(str::to_owned)
+            } else {
+                None
+            }
+        })
+        .collect();
+    disk_ids.sort();
+
+    let mut reg_ids: Vec<String> = registry.all_ids().into_iter().map(str::to_owned).collect();
+    reg_ids.sort();
+    assert_eq!(
+        reg_ids, disk_ids,
+        "locale/registry.toml must match every locale/<id>/pack.toml directory on disk"
+    );
+    assert!(registry.all_ids().contains(&"en"));
+    assert!(registry.all_ids().contains(&"la"));
+    assert!(!registry.translated_ids().contains(&"en"));
+    assert!(!registry.translated_ids().contains(&"la"));
+    assert_eq!(
+        &registry.detectable_ids()[..2],
+        &["en", "la"],
+        "core locales come first in detectable_ids"
+    );
+}
+
+#[test]
+fn locale_registry_rejects_duplicate_and_empty_ids() {
+    let dup = r#"
+schema_version = 1
+[[locales]]
+id = "en"
+role = "core"
+detectable = true
+render_ebnf = false
+[[locales]]
+id = "en"
+role = "core"
+detectable = true
+render_ebnf = false
+"#;
+    assert!(super::load_locale_registry_from_str(dup).is_err());
+
+    let bad_version = r#"
+schema_version = 99
+[[locales]]
+id = "en"
+role = "core"
+detectable = true
+render_ebnf = false
+"#;
+    assert!(super::load_locale_registry_from_str(bad_version).is_err());
+}
