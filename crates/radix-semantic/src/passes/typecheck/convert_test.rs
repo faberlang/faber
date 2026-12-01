@@ -1829,3 +1829,24 @@ fn integer_conversion_facts_preserve_signed_width_boundaries() {
         "numeric_ascription_requires_conversion",
     );
 }
+
+#[test]
+fn verte_integer_literal_rejects_aggregate_targets() {
+    for source in [
+        "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }",
+        "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }",
+        "incipit { sit _ x ← 1 ∷ lista<numerus> }",
+        "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }",
+        "incipit { sit _ x ← 1 ∷ copia<numerus> }",
+        "discretio Color { ruber } incipit { sit _ x ← 1 ∷ Color }",
+        "incipit { sit _ x ← 1 ∷ complexus<f32> }",
+        "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }",
+    ] {
+        let result = test_support::analyze_source_la(source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM011");
+        assert_eq!(errors[0].issue(), Some("verte_source_not_constructor"));
+    }
+    test_support::assert_accepts_la("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }");
+}

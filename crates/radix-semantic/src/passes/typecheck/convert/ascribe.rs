@@ -153,6 +153,29 @@ impl TypeChecker<'_> {
         };
         let source_resolved = self.resolve_inferred_type(source_ty);
 
+        // An integer literal cannot supply aggregate construction fields or
+        // elements. Reject it before a backend sees an unsupported shape.
+        if matches!(&source.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
+            && !matches!(self.types.get(source_resolved), Type::Error)
+            && (matches!(
+                self.types.get(effective_target),
+                Type::Record(_)
+                    | Type::Map(..)
+                    | Type::Ledger(..)
+                    | Type::Array(_)
+                    | Type::BoundedArray { .. }
+                    | Type::RangedArray { .. }
+                    | Type::Vector(..)
+                    | Type::Set(_)
+                    | Type::Enum(_)
+                    | Type::Complex(_)
+                    | Type::Struct(_)
+            ) || self.is_nominal_construction_target(effective_target))
+        {
+            self.invalid_operand_types("verte_source_not_constructor", span);
+            return effective_target;
+        }
+
         if matches!(
             self.types.get(source_resolved),
             Type::Primitive(Primitive::Value)

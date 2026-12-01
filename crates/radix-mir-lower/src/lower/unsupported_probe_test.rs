@@ -1,4 +1,4 @@
-//! Probes for aggregate sources accepted by semantic analysis but refused in MIR.
+//! Probes for aggregate sources refused by semantic analysis or MIR lowering.
 
 use super::*;
 use radix_hir::LibraryRegistry;
@@ -51,59 +51,45 @@ fn lower_source(source: &str) -> Result<(), Vec<MirError>> {
     lower_analyzed_unit(view, MirLoweringOptions::default()).map(|_| ())
 }
 
-#[test]
-fn unsupported_probe_array_source() {
-    let errors = lower_source("incipit { sit _ x ← 1 ∷ lista<numerus> }").unwrap_err();
-    assert_eq!(
-        errors[0].issue,
-        "unsupported_mir_lowering_array_construction_from_non_array_source_before_aggregate_mir_lowering"
-    );
+fn assert_semantic_aggregate_refusal(source: &str) {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).expect("load Latin locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(radix_semantic::semantic_spec(errors[0].kind).code, "SEM011");
+    assert_eq!(errors[0].issue(), Some("verte_source_not_constructor"));
 }
 
 macro_rules! aggregate_probe {
-    ($name:ident, $source:expr, $issue:expr) => {
+    ($name:ident, $source:expr) => {
         #[test]
         fn $name() {
-            let errors = lower_source($source).unwrap_err();
-            assert_eq!(errors[0].issue, $issue);
+            assert_semantic_aggregate_refusal($source);
         }
     };
 }
 
-aggregate_probe!(
-    unsupported_probe_record,
-    "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }",
-    "unsupported_mir_lowering_record_construction_without_object_entries_before_aggregate_mir_lowering"
-);
-aggregate_probe!(
-    unsupported_probe_map,
-    "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }",
-    "unsupported_mir_lowering_map_construction_without_object_entries_before_aggregate_mir_lowering"
-);
-aggregate_probe!(
-    unsupported_probe_vector,
-    "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }",
-    "unsupported_mir_lowering_vector_construction_from_non_array_source_before_aggregate_mir_lowering"
-);
-aggregate_probe!(
-    unsupported_probe_set,
-    "incipit { sit _ x ← 1 ∷ copia<numerus> }",
-    "unsupported_mir_lowering_set_construction_from_non_array_source_before_aggregate_mir_lowering"
-);
+aggregate_probe!(unsupported_probe_array_source, "incipit { sit _ x ← 1 ∷ lista<numerus> }");
+aggregate_probe!(unsupported_probe_record, "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }");
+aggregate_probe!(unsupported_probe_map, "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }");
+aggregate_probe!(unsupported_probe_vector, "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }");
+aggregate_probe!(unsupported_probe_set, "incipit { sit _ x ← 1 ∷ copia<numerus> }");
 aggregate_probe!(
     unsupported_probe_enum,
-    "discretio Color { ruber } incipit { sit _ x ← 1 ∷ Color }",
-    "unsupported_mir_lowering_enum_construction_from_non_variant_source_before_aggregate_mir_lowering"
+    "discretio Color { ruber } incipit { sit _ x ← 1 ∷ Color }"
 );
-aggregate_probe!(
-    unsupported_probe_complex,
-    "incipit { sit _ x ← 1 ∷ complexus<f32> }",
-    "unsupported_mir_lowering_complex_construction_source_shape_unsupported_before_mir_lowering"
-);
+aggregate_probe!(unsupported_probe_complex, "incipit { sit _ x ← 1 ∷ complexus<f32> }");
 aggregate_probe!(
     unsupported_probe_struct,
-    "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }",
-    "unsupported_mir_lowering_struct_construction_without_object_entries_before_aggregate_mir_lowering"
+    "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }"
 );
 
 #[test]
