@@ -33,7 +33,6 @@ use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
     manifest_build_target, validate_target_tables,
 };
-#[cfg(feature = "run")]
 use radix::program::mir::DeviceSelection;
 
 /// Strict product projection of a package manifest, including compiler configuration.
@@ -173,7 +172,6 @@ impl DeviceChoice {
     /// Convert this product spelling to the shared package route request.
     /// No capability probe, manifest read, or fallback occurs here.
     #[must_use]
-    #[cfg(feature = "run")]
     pub const fn selection(self) -> DeviceSelection {
         match self {
             Self::Auto => DeviceSelection::Auto,
@@ -586,7 +584,6 @@ pub fn resolve_format_width(
 ///
 /// Fails when the manifest names a device spelling outside the supported set
 /// (`auto`, `interpreter`, `cpu`, `metal`, `cuda`).
-#[cfg(feature = "run")]
 pub fn manifest_device_choice(
     device: Option<&str>,
     path: &Path,
@@ -688,7 +685,6 @@ pub fn resolve_device_selection(
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
 /// when `[device] device` is unsupported, or when it names a device other
 /// than `cpu`.
-#[cfg(feature = "run")]
 pub fn manifest_device_threads(
     device: &ManifestDevice,
     path: &Path,

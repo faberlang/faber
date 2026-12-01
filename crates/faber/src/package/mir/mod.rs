@@ -629,7 +629,7 @@ pub struct DeviceRunReceipt {
 }
 
 /// Chunked-streaming counters attached to one device run.
-#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[cfg(feature = "device-runtime")]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamReceipt {
     /// Physical streaming chunks issued.
@@ -649,7 +649,7 @@ pub struct StreamReceipt {
 }
 
 /// Aggregated fallback reason for one entry.
-#[cfg(all(feature = "run", feature = "device-runtime"))]
+#[cfg(feature = "device-runtime")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamFallbackReceipt {
     /// Device image entry.
