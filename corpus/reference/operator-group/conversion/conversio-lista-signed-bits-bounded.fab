@@ -1,0 +1,25 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+category = "conversion"
+canonical = false
+summary = "Same-width signed list patterns into bounded bits lists."
+syntax = "list<i16> ↦ list<b16, size N>"
+related = ["↦", "list<b16>", "i16", "lista", "bounded"]
+locale = "en"
+
++++ faber
+main {
+    let list<i16> signed ← [-1, -128, 127, 1]
+    let list<b16, size 4> bits ← signed ↦ list<b16, size 4>
+    let list<i16, size 4> restored ← bits ↦ list<i16, size 4>
+    print restored
+    let list<b16, size 2> overflow ← signed ↦ list<b16, size 2> ⊥ [(0 ↦ u16) ↦ b16, (1 ↦ u16) ↦ b16]
+    let list<i16> recovered ← overflow ↦ list<i16>
+    print recovered
+}
+
++++ text stdout
+[-1, -128, 127, 1]
+[0, 1]
