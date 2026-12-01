@@ -21,7 +21,14 @@ fn swift_package_folds_the_two_product_cases_without_diagnostics() {
     let cases: [(&str, &[&str]); 2] = [
         (
             "private-nominal-same-name",
-            &["enum Position {", "enum Label {", "Position.room(8)"],
+            &[
+                "enum Position {",
+                "enum Label {",
+                "Position.room(8)",
+                "class Session {",
+                "static func room(_ p_context: Int) -> Int",
+                "extension Position.Session: Equatable {",
+            ],
         ),
         ("module-literal-text", &["enum Words {", "Words.LABEL"]),
     ];
@@ -153,5 +160,110 @@ fn swift_package_refuses_entry_declaration_namespace_collisions() {
             "{case}: expected collision: {:?}",
             result.diagnostics
         );
+    }
+}
+
+fn build_runtime_module(dir: &Path) {
+    let runtime =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/swift/Sources/FaberRuntime");
+    let mut sources = fs::read_dir(&runtime)
+        .expect("list Swift runtime sources")
+        .map(|entry| entry.expect("read runtime source entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "swift")
+        })
+        .collect::<Vec<_>>();
+    sources.sort();
+    let output = std::process::Command::new("swiftc")
+        .args([
+            "-parse-as-library",
+            "-module-name",
+            "FaberRuntime",
+            "-emit-module",
+            "-emit-module-path",
+        ])
+        .arg(dir.join("FaberRuntime.swiftmodule"))
+        .args(["-static", "-emit-library", "-o"])
+        .arg(dir.join("libFaberRuntime.a"))
+        .args(sources)
+        .output()
+        .expect("run swiftc for FaberRuntime");
+    assert!(
+        output.status.success(),
+        "runtime swiftc failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn compile_and_run(dir: &Path, case: &str, code: &str) -> (Option<i32>, String, String) {
+    let source = dir.join(format!("{case}.swift"));
+    let binary = dir.join(case);
+    fs::write(&source, code).expect("write folded Swift");
+    let compiled = std::process::Command::new("swiftc")
+        .arg(&source)
+        .arg("-I")
+        .arg(dir)
+        .arg("-L")
+        .arg(dir)
+        .arg("-lFaberRuntime")
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("compile folded Swift");
+    assert!(
+        compiled.status.success(),
+        "{case}: swiftc failed:\n{}\n{}\n--- source ---\n{code}",
+        String::from_utf8_lossy(&compiled.stdout),
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("run folded Swift");
+    (
+        run.status.code(),
+        String::from_utf8_lossy(&run.stdout).into_owned(),
+        String::from_utf8_lossy(&run.stderr).into_owned(),
+    )
+}
+
+#[test]
+#[ignore = "toolchain test: spawns swiftc; run with scripta/toolchain-tests"]
+fn swift_package_product_cases_build_and_run_under_swiftc() {
+    if !std::process::Command::new("swiftc")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("swiftc not available; skipping Swift product run");
+        return;
+    }
+    let dir = test_temp_dir("swift-product-run");
+    build_runtime_module(dir.path());
+
+    let expected: [(&str, &str); 2] = [
+        ("private-nominal-same-name", "6\nhi!\nc\nfalse\n"),
+        (
+            "module-literal-text",
+            "const ½ x² …\nliteral ﬁ x² …\ntemplate 2 …\nentry … x²\n",
+        ),
+    ];
+    for (case, stdout) in expected {
+        let result = radix::program::emit::compile_package(
+            &Config::default().with_target(Target::HirSwift),
+            &product_fixture(case),
+            &faber_emission_seams(),
+        );
+        assert!(
+            result.success(),
+            "{case}: expected Swift package fold to succeed: {:?}",
+            result.diagnostics
+        );
+        let Some(Output::Swift(output)) = result.output else {
+            panic!("{case}: expected Swift output");
+        };
+        let (code, out, err) = compile_and_run(dir.path(), case, &output.code);
+        assert_eq!(code, Some(0), "{case}: {err}\n{}", output.code);
+        assert_eq!(out, stdout, "{case}: unexpected stdout");
     }
 }
