@@ -452,6 +452,30 @@ functio implied(numerus n, numerus m) → vacuum {
 }
 
 #[test]
+fn lockstep_range_cardinality_admission_preserves_boundaries() {
+    let _ = test_support::analyze_ok_la(
+        r#"
+functio empty() → vacuum {
+    itera ante -3 cum usque -1 sit x cum y { nota x, y }
+}
+functio inclusive_zero() → vacuum {
+    itera usque 0 cum 7 … 7 sit x cum y { nota x, y }
+}
+functio dynamic_steps(numerus n, numerus m, numerus stride) → vacuum {
+    itera ante n per stride cum usque m per stride sit x cum y { nota x, y }
+}
+"#,
+    );
+    assert_issue_kind(
+        r#"functio mismatch() → vacuum {
+    itera ante -1 cum usque 0 sit x cum y { nota x, y }
+}"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_mismatch",
+    );
+}
+
+#[test]
 fn lockstep_initializer_lengths_are_static_proofs() {
     let _ = test_support::analyze_ok_la(
         r#"
