@@ -6674,6 +6674,22 @@ help = "hic scopus emissorem reductionis cum statu translato nondum habet"
 message = "iteratio intervalli infiniti in scopo {target} non sustinetur"
 help = "hic scopus emissorem iterationis infinitae nondum habet"
 
+[diagnostics.CODEGEN001.issues.swift_return_only_size_callee_unsupported_not_yet]
+message = "scopum Swift magnitudinem in forma reddita solam per hunc callabilem transmittere non potest"
+help = "functionem directam nomina, aut magnitudinem in forma parametri pone"
+
+[diagnostics.CODEGEN001.issues.swift_return_only_size_axis_unsupported_not_yet]
+message = "scopum Swift magnitudinem `{param}` ex forma reddita vocationis recuperare non potest"
+help = "magnitudinem axi simplici in forma reddita exprime, non ex numero elementorum"
+
+[diagnostics.CODEGEN001.issues.swift_return_only_size_cli_args_unsupported_not_yet]
+message = "mandati initium magnitudinem in forma reddita solam argumento addito ferre non potest"
+help = "magnitudinem in forma parametri pone, aut mandati initium sine ea declara"
+
+[diagnostics.CODEGEN001.issues.swift_return_only_size_method_unsupported_not_yet]
+message = "methodus magnitudinem in forma reddita solam in scopo Swift ferre non potest"
+help = "functionem liberam declara, aut magnitudinem in forma parametri pone"
+
 [diagnostics.SEM011.issues.sermo_resource_target_unsupported]
 message = "native resource leases are not implemented for this target"
 help = "execute resource scopes with the runner or generated Rust"
