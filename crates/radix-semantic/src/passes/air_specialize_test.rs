@@ -367,6 +367,7 @@ fn conversio_params_rewrite_in_both_forms() {
         index_map: &FxHashMap::default(),
         policy_bindings: &bindings,
         size_values: &FxHashMap::default(),
+        width_values: &FxHashMap::default(),
         integer_envelopes: &FxHashMap::default(),
         types: &mut types,
         interner: &mut interner,
@@ -492,6 +493,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
         index_map: &FxHashMap::default(),
         policy_bindings: &bindings,
         size_values: &FxHashMap::default(),
+        width_values: &FxHashMap::default(),
         integer_envelopes: &FxHashMap::default(),
         types: &mut types,
         interner: &mut interner,
@@ -512,4 +514,72 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
     );
     assert_eq!(forwarded_policy_param(w, &bindings), w);
     assert_eq!(forwarded_policy_param(sum, &bindings), sum);
+}
+
+#[test]
+fn numeric_width_members_specialize_only_matching_parameters() {
+    let mut interner = Interner::new();
+    let max = interner.intern("MAX");
+    let min = interner.intern("MIN");
+    let unknown = interner.intern("OTHER");
+    let mut types = TypeTable::default();
+    let ty = types.primitive(radix_types::Primitive::Int);
+    let field = |def, member| HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Field(
+            Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Path(def),
+                ty: Some(ty),
+                span: Span::default(),
+            }),
+            member,
+        ),
+        ty: Some(ty),
+        span: Span::default(),
+    };
+    let mut widths = FxHashMap::default();
+    widths.insert(DefId(10), radix_types::NumericWidth::SignedBits(7));
+    widths.insert(DefId(11), radix_types::NumericWidth::UnsignedBits(5));
+    let mut next_hir = 2;
+    let mut conversions = vec![];
+    let mut rewriter = InstanceRewriter {
+        type_map: &FxHashMap::default(),
+        index_map: &FxHashMap::default(),
+        policy_bindings: &[],
+        size_values: &FxHashMap::default(),
+        width_values: &widths,
+        integer_envelopes: &FxHashMap::default(),
+        types: &mut types,
+        interner: &mut interner,
+        next_hir: &mut next_hir,
+        conversion_policy_exprs: &mut conversions,
+    };
+    let mut signed = field(DefId(10), max);
+    let mut negative = field(DefId(10), min);
+    let mut unsigned = field(DefId(11), max);
+    let mut other = field(DefId(12), max);
+    let mut invalid = field(DefId(10), unknown);
+    for expr in [
+        &mut signed,
+        &mut negative,
+        &mut unsigned,
+        &mut other,
+        &mut invalid,
+    ] {
+        rewriter.visit_expr_mut(expr);
+    }
+    assert!(matches!(
+        signed.kind,
+        HirExpressionKind::Literal(HirLiteral::Int(63))
+    ));
+    assert!(
+        matches!(negative.kind, HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, ref inner) if matches!(inner.kind, HirExpressionKind::Literal(HirLiteral::Int(64))))
+    );
+    assert!(matches!(
+        unsigned.kind,
+        HirExpressionKind::Literal(HirLiteral::Int(31))
+    ));
+    assert!(matches!(other.kind, HirExpressionKind::Field(..)));
+    assert!(matches!(invalid.kind, HirExpressionKind::Field(..)));
 }

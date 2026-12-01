@@ -442,6 +442,8 @@ fn specialize_with_requests(
                 binding_maps(&bindings, types, require_concrete_sizes);
             let size_values =
                 concrete_size_values(&template.function.type_params, &bindings, types);
+            let width_values =
+                concrete_width_values(&template.function.type_params, &type_map, types);
             let integer_envelopes =
                 integer_param_envelopes(&template.function.type_params, &type_map, types);
             let mut function = template.function.clone();
@@ -462,6 +464,7 @@ fn specialize_with_requests(
                 &index_map,
                 &policy_bindings,
                 &size_values,
+                &width_values,
                 &integer_envelopes,
                 types,
                 interner,
@@ -1300,6 +1303,29 @@ fn concrete_size_values(
     values
 }
 
+/// Concrete numeric witnesses keyed by the template parameter's identity.
+fn concrete_width_values(
+    params: &[HirTypeParam],
+    type_map: &FxHashMap<Symbol, TypeId>,
+    types: &TypeTable,
+) -> FxHashMap<DefId, radix_types::NumericWidth> {
+    params
+        .iter()
+        .filter(|param| {
+            matches!(
+                param.constraint,
+                radix_hir::HirTypeParamConstraint::Signed
+                    | radix_hir::HirTypeParamConstraint::Unsigned
+                    | radix_hir::HirTypeParamConstraint::Float
+            )
+        })
+        .filter_map(|param| {
+            let ty = *type_map.get(&param.name)?;
+            Some((param.def_id, radix_types::effective_width(types, ty)?))
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn substitute_function(
     function: &mut HirFunction,
@@ -1307,6 +1333,7 @@ fn substitute_function(
     index_map: &FxHashMap<Symbol, IndexId>,
     policy_bindings: &[(Symbol, radix_types::GenericPolicyArg)],
     size_values: &FxHashMap<DefId, u64>,
+    width_values: &FxHashMap<DefId, radix_types::NumericWidth>,
     integer_envelopes: &FxHashMap<Symbol, TypeId>,
     types: &mut TypeTable,
     interner: &mut Interner,
@@ -1344,6 +1371,7 @@ fn substitute_function(
         index_map,
         policy_bindings,
         size_values,
+        width_values,
         integer_envelopes,
         types,
         interner,
@@ -1369,6 +1397,8 @@ struct InstanceRewriter<'a> {
     /// substituted tensor shapes carry; an instance that kept the template's
     /// symbolic `Path` would have no AIR carrier for it.
     size_values: &'a FxHashMap<DefId, u64>,
+    /// Concrete widths of numeric type parameters, keyed by their definition.
+    width_values: &'a FxHashMap<DefId, radix_types::NumericWidth>,
     /// Exact-arithmetic envelope for each `signed I` / `unsigned U` parameter, keyed by the
     /// template's parameter symbol. A computed value typed by the parameter takes this type
     /// in the instance, so only its store narrows to the concrete width (Ruling 51).
@@ -1499,6 +1529,16 @@ impl HirVisitorMut for InstanceRewriter<'_> {
                 self.interner,
             )
         });
+        // Numeric parameter members remain symbolic until the witness is known.
+        if let HirExpressionKind::Field(base, member) = &expr.kind
+            && let HirExpressionKind::Path(def_id) = base.kind
+            && let Some(&width) = self.width_values.get(&def_id)
+            && let Some(ty) = expr.ty
+        {
+            let member = self.interner.resolve(*member).to_owned();
+            let inner_id = HirId(next_id(self.next_hir));
+            let _rewritten = expr.rewrite_width_constant(width, &member, ty, inner_id);
+        }
         // A size parameter read as a value becomes the instance's integer
         // literal. The clone is concrete: every listed size has one evaluable
         // value, and the substituted type slots above already carry it. The
