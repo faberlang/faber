@@ -1089,6 +1089,31 @@ fn run_declared_kernels_on_device_session<H: radix_mir_values::Host + ?Sized>(
     .map_err(|failure| failure.into_session_failure(receipt))
 }
 
+/// Add identity claims only for ordinary image units not already represented by an inferred entry.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+pub(crate) fn identity_kernel_claims(
+    program: &radix_mir::MirProgram,
+    kernel_ids: impl IntoIterator<Item = radix_mir::MirFunctionId>,
+    inferred: &[(radix_mir::MirFunctionId, radix_mir::MirFunctionId)],
+) -> Vec<(radix_mir::MirFunctionId, radix_mir::MirFunctionId)> {
+    let mut ids = std::collections::BTreeSet::new();
+    for id in kernel_ids {
+        if inferred
+            .iter()
+            .any(|(source, variant)| *source == id || *variant == id)
+        {
+            continue;
+        }
+        if program.functions.iter().any(|function| {
+            function.id == id
+                && function.shader_stage != Some(radix_mir::MirKernelShaderStage::Compute)
+        }) {
+            ids.insert(id);
+        }
+    }
+    ids.into_iter().map(|id| (id, id)).collect()
+}
+
 /// Opened session and selected image backend, not yet supplied with a lowered device image.
 ///
 /// `open_device_session` constructs this without printing; reporting admission prints its receipt.
@@ -1831,6 +1856,7 @@ on the CPU device",
         deterministic_kernels,
         providers_none,
     ));
+    let image_kernel_ids: Vec<_> = units.iter().map(|unit| unit.function).collect();
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
     // Tensor records bind as typed row bytes, so their layout must come from the matching
@@ -1934,15 +1960,20 @@ on the CPU device",
         dispatcher.borrow_mut().set_placement(plan);
     }
     dispatcher.borrow_mut().set_backward_functions(backward);
-    dispatcher.borrow_mut().set_inferred_entries(
-        lowered
-            .device_function_metadata
-            .iter()
-            .filter_map(|(variant, row)| {
-                (row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
-                    .then_some((row.identity.parent, *variant))
-            }),
-    );
+    let mut claims: Vec<_> = lowered
+        .device_function_metadata
+        .iter()
+        .filter_map(|(variant, row)| {
+            (row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry)
+                .then_some((row.identity.parent, *variant))
+        })
+        .collect();
+    claims.extend(identity_kernel_claims(
+        validated.program(),
+        image_kernel_ids,
+        &claims,
+    ));
+    dispatcher.borrow_mut().set_inferred_entries(claims);
     super::device::install_fault_sites(&fault_sites, |entry, sites| {
         dispatcher.borrow_mut().set_fault_sites(entry, sites);
     });
