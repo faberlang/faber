@@ -3085,15 +3085,18 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
         "math_word_shadowed",
     );
 
-    // Every key of the closed set is covered, under its reader spelling.
+    // Every key of the closed set is covered, under its reader spelling, and
+    // spacing before `(` never changes the refusal (#5707).
     for key in radix_lexer::MATH_PREFIX_KEYS {
-        compile_and_expect(
-            &format!(
-                "incipit {{\n    sit numerus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key} x\n}}\n"
-            ),
-            "SEM001",
-            "math_word_shadowed",
-        );
+        for operand in [" x", "(x)", " (x)", "(x + 1.0)"] {
+            compile_and_expect(
+                &format!(
+                    "incipit {{\n    sit numerus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key}{operand}\n}}\n"
+                ),
+                "SEM001",
+                "math_word_shadowed",
+            );
+        }
     }
 }
 

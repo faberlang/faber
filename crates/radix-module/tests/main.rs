@@ -19,6 +19,7 @@ mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;
 mod hir_trivia;
 mod locale002_explicit_pack;
+mod math_word_locale002;
 mod pipeline_smoke_test;
 mod reduction_swift_nan_test;
 mod types_test;

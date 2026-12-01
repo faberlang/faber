@@ -137,6 +137,65 @@ fn math_prefix_receiver_is_parenthesized_before_postfix_method() {
 }
 
 #[test]
+fn math_prefix_word_is_tight_before_a_grouped_operand() {
+    // TeX style (#5707): `sin x` for an atom, `sin(x + y)` / `sin(-x)` when grouped.
+    let mut ctx = Ctx::new();
+    let x = ctx.path("x");
+    let atom = HirExpression {
+        id: HirId(2),
+        ..ctx.method(x, "sin")
+    };
+    assert_eq!(ctx.render_with_glyph_ids(&atom, &[HirId(2)]), "sin x");
+
+    let x = ctx.path("x");
+    let y = ctx.path("y");
+    let grouped = HirExpression {
+        id: HirId(2),
+        ..ctx.method(sum(x, y), "sin")
+    };
+    assert_eq!(
+        ctx.render_with_glyph_ids(&grouped, &[HirId(2)]),
+        "sin(x + y)"
+    );
+
+    let x = ctx.path("x");
+    let negated = HirExpression {
+        id: HirId(2),
+        ..ctx.method(neg(x), "sin")
+    };
+    assert_eq!(ctx.render_with_glyph_ids(&negated, &[HirId(2)]), "sin(-x)");
+
+    let x = ctx.path("x");
+    let inner_cos = HirExpression {
+        id: HirId(3),
+        ..ctx.method(x, "cos")
+    };
+    let nested = HirExpression {
+        id: HirId(4),
+        ..ctx.method(inner_cos, "sin")
+    };
+    assert_eq!(
+        ctx.render_with_glyph_ids(&nested, &[HirId(3), HirId(4)]),
+        "sin cos x"
+    );
+
+    let x = ctx.path("x");
+    let y = ctx.path("y");
+    let inner_cos_sum = HirExpression {
+        id: HirId(5),
+        ..ctx.method(sum(x, y), "cos")
+    };
+    let nested_sum = HirExpression {
+        id: HirId(6),
+        ..ctx.method(inner_cos_sum, "sin")
+    };
+    assert_eq!(
+        ctx.render_with_glyph_ids(&nested_sum, &[HirId(5), HirId(6)]),
+        "sin cos(x + y)"
+    );
+}
+
+#[test]
 fn authored_transpose_glyph_formats_with_one_space_and_parenthesizes_compound_receivers() {
     let mut ctx = Ctx::new();
     let a = ctx.path("a");

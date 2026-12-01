@@ -2,10 +2,12 @@
 //! `radix_lexer::MATH_PREFIX_KEYS`, and its exponent, logarithm and absolute
 //! value members (`exp x`, la `exp x`).
 //!
-//! A word is a prefix only in a unary operand slot, separated by whitespace
-//! from a token that can only start an operand. Everywhere else it is an
-//! ordinary identifier: `sin(x)` is a call, `sin - x` a subtraction, and a
-//! word followed by a keyword is a name.
+//! A word is a prefix only in a unary operand slot, followed on the same line
+//! by a token that can only start an operand (separated by whitespace unless
+//! that token is `(`). Everywhere else it is an ordinary identifier:
+//! `sin - x` is a subtraction and a word followed by a keyword is a name.
+//! Horizontal spacing before `(` never changes meaning: `sin(x)`, `sin (x)`
+//! and `sin x` are the same prefix (#5707).
 
 use super::ParseResult;
 use crate::parse;
@@ -103,14 +105,38 @@ fn math_word_takes_number_paren_radical_and_nested_word_operands() {
 }
 
 #[test]
-fn adjacent_parenthesis_is_an_ordinary_call() {
-    let result = parse_source("sin(x)");
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert!(
-        !matches!(first_expr(&result), ExprKind::Unary(_)),
-        "sin(x) must stay a call: {:?}",
-        first_expr(&result)
-    );
+fn horizontal_spacing_before_parenthesis_is_insignificant() {
+    for source in ["sin(x + y)", "sin (x + y)", "sin   (x + y)", "sin\t(x + y)"] {
+        let result = parse_source(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let ExprKind::Unary(unary) = first_expr(&result) else {
+            panic!("{source} must be a prefix: {:?}", first_expr(&result));
+        };
+        assert_eq!(unary.op, UnOp::MathWord("sin"), "{source}");
+        assert!(
+            matches!(&unary.operand.kind, ExprKind::Paren(inner)
+                if matches!(&inner.kind, ExprKind::Binary(binary) if binary.op == BinOp::Add)),
+            "{source}: {:?}",
+            unary.operand.kind
+        );
+    }
+    for source in ["sin(-x)", "sin(x)", "sin(0.0)"] {
+        let result = parse_source(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        assert!(
+            matches!(first_expr(&result), ExprKind::Unary(unary) if unary.op == UnOp::MathWord("sin")),
+            "{source} must be a prefix: {:?}",
+            first_expr(&result)
+        );
+    }
+}
+
+#[test]
+fn a_parenthesis_on_the_next_line_is_not_an_operand() {
+    // An end-of-line `exp` binding never swallows a parenthesized expression below it.
+    let result = parse_source("incipit {\n    sit _ a ← exp\n    (1)\n}");
+    let block_has_prefix = format!("{:?}", result.program).contains("MathWord");
+    assert!(!block_has_prefix, "{:?}", result.program);
 }
 
 #[test]

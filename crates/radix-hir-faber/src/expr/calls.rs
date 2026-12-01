@@ -206,8 +206,17 @@ impl crate::FaberCodegen<'_> {
         }
         if let Some(word) = self.math_prefix_word(name, env.surface) {
             writer.write(&word);
-            writer.write(" ");
-            self.write_expr_prec_env(receiver, 12, env, writer);
+            // TeX style: `sin x` and nested prefixes (`sin cos x`, `tan √ y`)
+            // stay bare; grouped operands (`sin(x + y)`, `sin(-x)`) are tight (#5707).
+            if self.is_bare_prefix_operand(receiver, env.surface) {
+                writer.write(" ");
+                self.write_expr_prec_env(receiver, 11, env, writer);
+            } else {
+                if !self.operand_needs_parens(receiver, 12) {
+                    writer.write(" ");
+                }
+                self.write_expr_prec_env(receiver, 12, env, writer);
+            }
             return true;
         }
         // Authored `x ⊺`: typecheck rewrote the glyph marker to the transpose intrinsic.
@@ -724,6 +733,33 @@ impl crate::FaberCodegen<'_> {
             (spelling == canonical || localized.as_deref() == Some(spelling.as_str()))
                 .then_some(glyph)
         })
+    }
+
+    /// Whether `expr` is a glyph-authored math-word or radical prefix, which
+    /// formats bare (`sin cos x`, `tan √ y`) without grouping parens (#5707).
+    fn is_bare_prefix_operand<S: KeywordSurface>(&self, expr: &HirExpression, surface: &S) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Conversion {
+                implicit: Some(_),
+                source,
+                ..
+            } => self.is_bare_prefix_operand(source, surface),
+            HirExpressionKind::Widen { operand, .. } => {
+                self.is_bare_prefix_operand(operand, surface)
+            }
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && self
+                        .presentation
+                        .expr_surface
+                        .has_flag(expr.id, ExprWitnessFlags::GLYPH) =>
+            {
+                self.math_prefix_word(*name, surface).is_some()
+                    || self.radical_prefix(*name, surface).is_some()
+            }
+            _ => false,
+        }
     }
 
     /// The output spelling of a math prefix word (`sin`, `atanh`, ...).

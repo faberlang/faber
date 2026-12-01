@@ -171,6 +171,21 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Whether [`Self::write_expr_prec_env`] will group `expr` under `parent_prec`.
+    pub(super) fn operand_needs_parens(&self, expr: &HirExpression, parent_prec: u8) -> bool {
+        match &expr.kind {
+            HirExpressionKind::Conversion {
+                implicit: Some(_),
+                source,
+                ..
+            } => self.operand_needs_parens(source, parent_prec),
+            HirExpressionKind::Widen { operand, .. } => {
+                self.operand_needs_parens(operand, parent_prec)
+            }
+            _ => self.expr_precedence(expr) <= parent_prec && parent_prec != 0,
+        }
+    }
+
     /// Internal root-precedence writer taking [`EmitEnv`].
     pub(super) fn write_expr_env<S: KeywordSurface>(
         &self,

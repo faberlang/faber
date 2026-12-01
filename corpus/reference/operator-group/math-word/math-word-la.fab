@@ -36,7 +36,7 @@ incipit {
     nota cos 0.0
     nota exp x ≡ x.exp()
     nota ln x ≡ x.ln()
-    nota abs (-x) ≡ (-x).abs()
+    nota abs(-x) ≡ (-x).abs()
 
     sit numerus n ← -7
     nota abs n ≡ n.abs()

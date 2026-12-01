@@ -19,17 +19,18 @@ locale = "en"
 #   • `exp x`, `ln x` and `abs x` read the same way (`x.exp()`, `x.ln()`,
 #     `x.abs()`); `abs` keeps its integer meaning
 #   • A word binds like unary `-` or `√`: `sin x * y` is `(sin x) * y`, and
-#     `sin (x * y)` takes the parenthesized operand
-#   • The word is a prefix only before a token that can only start an operand,
-#     after a space; the words stay unreserved, but when a binding with the
-#     same spelling is in scope, every bare use of the word is refused —
-#     rename the binding or use the method form (`x.cos()`)
+#     `sin(x * y)` takes the parenthesized operand
+#   • Spacing before `(` never matters: `sin(x)`, `sin (x)` and `sin x` are
+#     the same prefix; the formatter writes `sin x` for an atom and a tight
+#     `sin(x * y)` when the operand needs parentheses
+#   • The word is a prefix only before a token that can only start an operand
+#     on the same line; the words stay unreserved, but when a binding with the
+#     same spelling is in scope, the prefix form (`cos x`, `cos(x)`) is
+#     refused — rename the binding or use the method form (`x.cos()`)
 #   • The word is the locale's method name; en and la both use the math names
 #
 # Common mistakes:
-#   • `sin -x` — that is `sin - x`; write `sin (-x)`
-#   • `sin(x)` for the math form — with no space it names a binding, and a
-#     binding that shadows the word is refused
+#   • `sin -x` — that is `sin - x`; write `sin(-x)`
 #
 # See also: fractus-trig, fractus-math, √
 # =============================================================================
@@ -43,16 +44,16 @@ main {
     print sin x ≡ x.sin()
     print cos x + 1.0 ≡ x.cos() + 1.0
     print sin x * y ≡ x.sin() * y
-    print sin (x * y) ≡ (x * y).sin()
+    print sin(x * y) ≡ (x * y).sin()
     print tan √ y ≡ y.sqrt().tan()
     print asin x + acos x ≡ x.asin() + x.acos()
-    print sinh (-x) ≡ (-x).sinh()
-    print atanh (tanh x) ≡ x.tanh().atanh()
+    print sinh(-x) ≡ (-x).sinh()
+    print atanh(tanh x) ≡ x.tanh().atanh()
     print cosh 0.0
     print exp x ≡ x.exp()
     print ln y ≡ y.ln()
-    print abs (-x) ≡ (-x).abs()
-    print exp (2.0 * x) ≡ (2.0 * x).exp()
+    print abs(-x) ≡ (-x).abs()
+    print exp(2.0 * x) ≡ (2.0 * x).exp()
 
     # `abs` on an integer is the integer `abs`.
     let int n ← -7

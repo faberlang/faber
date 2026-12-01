@@ -1338,15 +1338,16 @@ impl Parser {
     ///
     /// GRAMMAR: a reader spelling of one of `radix_lexer::MATH_PREFIX_KEYS`
     /// is a prefix operator only when (1) it stands in this unary slot,
-    /// (2) whitespace separates it from what follows (`sin(x)` is a call),
-    /// (3) the next token on the same line can only start an operand: a
+    /// (2) whitespace separates it from what follows, except before `(`:
+    /// horizontal spacing before `(` never changes meaning, so `sin(x)`,
+    /// `sin (x)` and `sin x` are the same prefix (#5707), (3) the next token on the same line can only start an operand: a
     /// non-keyword identifier, a number, a math atom (`π`), `(`, a radical or
     /// a rounding opener.
     /// A token that could also be a binary operator (`-`, `+`) never counts,
     /// so `sin -x` stays `sin - x` for a binding named `sin`; the math form is
     /// `sin (-x)`. The word is never reserved; when a binding with the same
-    /// spelling is in scope, only the prefix form is refused. Operand and call
-    /// uses resolve to the binding.
+    /// spelling is in scope, the prefix form (including `sin(x)`) is refused.
+    /// Operand uses resolve to the binding.
     fn math_prefix_word(&self) -> Option<&'static str> {
         let current = self.peek();
         let TokenKind::Ident(sym) = current.kind else {
@@ -1356,7 +1357,8 @@ impl Parser {
             .reader_math_prefix_keys
             .get(self.interner.resolve(sym))?;
         let next = self.peek_at(1);
-        if next.span.start <= current.span.end || !self.operand_starts_same_line() {
+        let adjacent = next.span.start <= current.span.end;
+        if (adjacent && next.kind != TokenKind::LParen) || !self.operand_starts_same_line() {
             return None;
         }
         let operand_only = match next.kind {
