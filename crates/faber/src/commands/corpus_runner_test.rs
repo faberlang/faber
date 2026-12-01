@@ -159,6 +159,51 @@ fn corpus_nonzero_exit_rule_accepts_a_nonzero_code() {
 
 #[cfg(unix)]
 #[test]
+fn corpus_trap_case_judges_stderr_by_fragment_not_its_reference_wording() {
+    // A trap case declares `exit_nonzero` and a `text stderr` section that documents the
+    // reference wording. The run's own stderr may carry a compile warning ahead of the trap, so
+    // the declared fragment is what judges it; the section is not compared byte for byte.
+    let mut case = expected_exit_case(0, true);
+    let expected = case.expect.as_mut().expect("expectation");
+    expected.stderr = Some(Fixture::text(
+        "error: 300 does not fit in `u8` (declaration of `s`)\n",
+    ));
+    expected.stderr_contains = vec!["does not fit in `u8` (declaration of `s`)".to_owned()];
+    let golden = expected.stderr.as_ref().map(Fixture::read);
+    let trapped = Output {
+        status: ExitStatus::from_raw(70 << 8),
+        stdout: Vec::new(),
+        stderr: b"warning[WARN041:io_form_deprecated]: `nota` is deprecated\nerror: 300 does not fit in `u8` (declaration of `s`)\n".to_vec(),
+    };
+    assert_eq!(
+        judge_pass(&case, None, golden.as_ref(), &trapped),
+        ("pass", None)
+    );
+
+    // The same stderr drift still fails a clean-exit case: there stderr is the program's own
+    // output, which every target must reproduce byte for byte.
+    let mut clean = expected_exit_case(0, false);
+    clean.expect.as_mut().expect("expectation").stderr = Some(Fixture::text(
+        "error: 300 does not fit in `u8` (declaration of `s`)\n",
+    ));
+    let clean_golden = clean
+        .expect
+        .as_ref()
+        .and_then(|expected| expected.stderr.as_ref())
+        .map(Fixture::read);
+    let clean_output = Output {
+        status: ExitStatus::from_raw(0),
+        stdout: Vec::new(),
+        stderr: b"warning[WARN041:io_form_deprecated]: `nota` is deprecated\nerror: 300 does not fit in `u8` (declaration of `s`)\n".to_vec(),
+    };
+    assert_eq!(
+        judge_pass(&clean, None, clean_golden.as_ref(), &clean_output),
+        ("fail", Some("stderr mismatch".to_owned()))
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn corpus_exact_exit_mismatch_renders_signal_number() {
     let case = expected_exit_case(4, false);
 

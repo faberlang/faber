@@ -2048,7 +2048,7 @@ pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, O
         // Trap wording belongs to the selected target. As on the runner lane, a nonzero expected
         // exit uses stderr_contains for the target's diagnostic and keeps the source's stderr
         // section as the reference wording, rather than demanding byte-for-byte equality.
-        if name == "stderr" && expected.exit != 0 {
+        if name == "stderr" && !expected.expects_clean_exit() {
             continue;
         }
         if let Some(fixture) = fixture {

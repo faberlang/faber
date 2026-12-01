@@ -456,6 +456,32 @@ fn nonzero_run_pins_use_target_stderr_fragment_not_runner_golden() {
     );
     assert_eq!(status, "fail");
     assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
+
+    // An `exit_nonzero` oracle is the same failure pin, so the runner's reference wording stays
+    // unjudged and the declared fragment decides.
+    let mut any_failure = case(Outcome::Pass, None);
+    any_failure.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: Some(Fixture::text("before\n")),
+        stderr: Some(Fixture::text("error: runner trap\n")),
+        stdout_contains: None,
+        stderr_contains: vec!["decimal conversion out of range".to_owned()],
+        check_only: false,
+    });
+    assert_eq!(
+        judge_run_output(
+            &any_failure,
+            &run_output(2, "before\n", "panic: decimal conversion out of range\n")
+        ),
+        ("pass", None)
+    );
+    let (status, reason) = judge_run_output(
+        &any_failure,
+        &run_output(2, "before\n", "panic: another trap\n"),
+    );
+    assert_eq!(status, "fail");
+    assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
 }
 
 #[test]

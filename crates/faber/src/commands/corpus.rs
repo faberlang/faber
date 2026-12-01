@@ -422,6 +422,18 @@ struct Expected {
     check_only: bool,
 }
 
+impl Expected {
+    /// Whether the case expects a status-zero exit.
+    ///
+    /// Only a clean exit judges the stderr golden byte for byte: stderr is then the program's own
+    /// output. A case that expects failure (`exit_nonzero` or an exact nonzero `exit`) pins the
+    /// failure with `stderr_contains`, and its stderr section documents the reference wording,
+    /// whatever a compile-time warning or the target's own trap text adds around it.
+    fn expects_clean_exit(&self) -> bool {
+        !self.exit_nonzero && self.exit == 0
+    }
+}
+
 /// Per-target execution configuration. Outcomes and oracles belong to the case, never a target.
 #[derive(Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2518,7 +2530,7 @@ fn judge_output_expectations(
     // case documents the reference wording instead of judging it. A clean-exit
     // case keeps the exact comparison: stderr is then the program's own output
     // (`warn`, `debug`), which every target must reproduce byte for byte.
-    if expected.exit == 0 {
+    if expected.expects_clean_exit() {
         let stderr = without_engine_route_lines(&output.stderr);
         if let Some(reason) = expected_stderr.and_then(|golden| golden.stderr_mismatch(&stderr)) {
             return Some(reason);
