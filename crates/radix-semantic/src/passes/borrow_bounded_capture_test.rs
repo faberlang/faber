@@ -331,6 +331,42 @@ fn local_and_construction_acquisitions_have_one_diagnostic_each_in_both_borrow_m
 }
 
 #[test]
+fn const_source_bounded_bind_is_sem067_without_sem065() {
+    let source = "const list<int, size 4> A = [1]\nmain {\n    let list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← a\n    mut list<int, size 4> c ← A\n    print b[0] + c[0]\n}\n";
+    for borrow_analysis in [false, true] {
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.borrow_analysis = borrow_analysis;
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .expect("load English locale pack"),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            2,
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+        for error in errors {
+            assert_eq!(issue(error), Some("explicit_value_needs_marker"));
+            assert_eq!(error.kind, SemanticErrorKind::BoundedBufferCapture);
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+        }
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| issue(d) == Some("const_shared_into_var")),
+            "borrow_analysis={borrow_analysis}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn bounded_named_store_and_construction_field_are_refused() {
     let result = analyze(
         "class Holder {\n    mut list<int, size 4> values\n}\nmain {\n    let list<int, size 4> a ← [1]\n    mut Holder h ← Holder { values = a }\n    h.values ← a\n    print h.values[0]\n}\n",
