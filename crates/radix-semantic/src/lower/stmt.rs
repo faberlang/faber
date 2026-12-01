@@ -2469,6 +2469,18 @@ impl Lowerer<'_> {
     /// `scribe`, `vide`, `mone`, and `nota` remain distinct HIR kinds. Lowering only
     /// constructs the call shape; it neither formats arguments nor writes output.
     fn lower_scribe(&mut self, stmt: &radix_syntax::OutputStmt) -> HirStatementKind {
+        let replacement = match stmt.kind {
+            radix_syntax::OutputKind::Print | radix_syntax::OutputKind::Write => "console.out",
+            radix_syntax::OutputKind::Debug | radix_syntax::OutputKind::Warn => "console.err",
+        };
+        self.push_error(
+            SemanticErrorKind::Warning(crate::WarningKind::IoFormDeprecated),
+            vec![
+                DiagnosticArg::new("issue", "io_form_deprecated"),
+                DiagnosticArg::new("replacement", replacement),
+            ],
+            self.current_span,
+        );
         let args = stmt.args.iter().map(|arg| self.lower_expr(arg)).collect();
         let kind = match stmt.kind {
             radix_syntax::OutputKind::Print => HirOutputKind::Print,

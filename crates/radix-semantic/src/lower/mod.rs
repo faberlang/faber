@@ -1744,6 +1744,9 @@ mod pattern_import_test;
 #[cfg(test)]
 #[path = "import_clause_retired_test.rs"]
 mod import_clause_retired_test;
+#[cfg(test)]
+#[path = "io_form_deprecated_test.rs"]
+mod io_form_deprecated_test;
 
 #[cfg(test)]
 #[path = "dotted_receiver_test.rs"]

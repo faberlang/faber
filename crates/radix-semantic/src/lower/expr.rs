@@ -204,9 +204,23 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
         ExprKind::Conversion(conversion) => lowerer.lower_conversion(conversion),
         ExprKind::Route(ad_expr) => lowerer.lower_ad_expr(ad_expr),
         ExprKind::FormatCall(scriptum) => lowerer.lower_scriptum_or_binding(expr.id, scriptum),
-        ExprKind::Read(lege) => lowerer
-            .lower_shadowed_builtin(expr.id, lege.symbol)
-            .unwrap_or(HirExpressionKind::ReadLine(lege.is_line)),
+        ExprKind::Read(lege) => {
+            if let Some(kind) = lowerer.lower_shadowed_builtin(expr.id, lege.symbol) {
+                kind
+            } else {
+                if lege.is_line {
+                    lowerer.push_error(
+                        SemanticErrorKind::Warning(WarningKind::IoFormDeprecated),
+                        vec![
+                            DiagnosticArg::new("issue", "io_form_deprecated"),
+                            DiagnosticArg::new("replacement", "console.read_line()"),
+                        ],
+                        expr.span,
+                    );
+                }
+                HirExpressionKind::ReadLine(lege.is_line)
+            }
+        }
 
         // `praefixum` is legal only as the whole initializer of a `=`
         // constant (module level, block level, genus field default), which
