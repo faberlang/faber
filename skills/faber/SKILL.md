@@ -576,7 +576,9 @@ locale pack.
 ## Generic Parameters
 
 Call sites can infer type and size parameters from value argument types, including
-in-scope size parameters forwarded to generic functions in another module. Supply
+implet-bounded type parameters and in-scope size parameters forwarded to generic
+functions in another module. Bounds are checked after inference. Return-only
+implet-bounded type parameters require explicit arguments. Supply
 explicit arguments for ambiguous or otherwise unbound parameters; a concrete
 expected result type can also constrain a result-only size. An unresolved size
 absent from value parameter types reports `SEM014 cannot_infer_size_param`.
