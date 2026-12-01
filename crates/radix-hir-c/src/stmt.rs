@@ -882,9 +882,14 @@ impl Emitter<'_> {
             self.line(out, "}");
             return Err(error);
         }
-        if self.channel_handlers.remove(&channel) {
-            self.line(out, &format!("{handler}:;"));
+        if !self.channel_handlers.remove(&channel) {
+            // No emitted operation can transfer to this handler. In particular, a
+            // non-failable body may leave the catch payload type unknown.
+            self.depth -= 1;
+            self.line(out, "}");
+            return Ok(());
         }
+        self.line(out, &format!("{handler}:;"));
         self.line(out, &format!("if ({channel}.set) {{"));
         self.depth += 1;
         let catch_result = self.catch_binding(out, catch, &channel);

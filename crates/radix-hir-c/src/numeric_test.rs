@@ -96,7 +96,7 @@ fn failable_scalar_arithmetic_methods_fail_closed_with_not_yet() {
 }
 
 #[test]
-fn float_rounding_methods_return_rounded_integers_and_trap_on_nan() {
+fn float_rounding_methods_return_rounded_integers_and_map_nan_to_zero() {
     let stdout = crate::test_support::run_c(
         "main {\n\
          \x20   let float value ← -3.75\n\
@@ -124,12 +124,24 @@ fn float_rounding_methods_return_rounded_integers_and_trap_on_nan() {
          \x20   }\n\
          }",
     );
+    // Rounding methods use the glyph contract: NaN maps to zero, not a caught conversion fault.
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
-        vec![
-            "-4 -4 -3 -3",
-            "-4 -2",
-            "float to integer conversion out of range",
-        ]
+        vec!["-4 -4 -3 -3", "-4 -2", "0",]
     );
+}
+
+#[test]
+fn rounding_reference_case_runs_on_c() {
+    let source = include_str!("../../../corpus/reference/keyword/fractus/fractus-rotundatio.fab");
+    let code = crate::test_support::program("fractus-rotundatio.fab", source);
+    assert_eq!(crate::test_support::run_c_code(&code), "-4 -4 -3 -3\n");
+}
+
+#[test]
+fn handled_rounding_still_routes_a_real_fault_to_catch() {
+    let stdout = crate::test_support::run_c(
+        "main {\n    let float value ← -3.75\n    do {\n        let int rounded ← value.round()\n        print rounded\n        throw \"fault\"\n        print \"unreachable\"\n    }\n    catch err { print err }\n}",
+    );
+    assert_eq!(stdout, "-4\nfault\n");
 }
