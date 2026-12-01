@@ -542,23 +542,12 @@ fn reemit_console_transitive_selective_sink() {
     }
 }
 
-/// Refuse every diagnostic on every leg, including warnings. The only exception is
-/// `unnecessary_varia` on the two exemplars whose own en source already carries it
-/// (`i32-store-trap-en.fab:16-17`, `tensor/lift-compare.fab:54-55,84`): that warning is a
-/// source-level fact, not a conversion failure, so it rides every leg unchanged.
+/// Refuse every diagnostic on every leg, including warnings.
 fn assert_locale_roundtrip_clean(relative: &str, locale: &str, leg: &str, diagnostics: &[crate::Diagnostic]) {
-    let source_carries_unnecessary_varia = matches!(
-        relative,
-        "corpus/reference/case/stencil-rows/i32-store-trap-en.fab"
-            | "corpus/reference/operator-group/tensor/lift-compare.fab"
+    assert!(
+        diagnostics.is_empty(),
+        "{relative} {locale} {leg}: unexpected diagnostics: {diagnostics:?}"
     );
-    for diagnostic in diagnostics {
-        if source_carries_unnecessary_varia && !diagnostic.is_error() && diagnostic.issue() == Some("unnecessary_varia")
-        {
-            continue;
-        }
-        panic!("{relative} {locale} {leg}: unexpected diagnostic: {diagnostic:?}");
-    }
 }
 
 #[test]

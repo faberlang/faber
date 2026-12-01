@@ -51,8 +51,8 @@ import from "norma:console"
 main {
     let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0]
     let list<f32> flat_b ← [4.0, 3.0, 2.0, 1.0]
-    mut tensor<f32, [2, 2]> a ← flat_a ↦ tensor<f32, [2, 2]>
-    mut tensor<f32, [2, 2]> b ← flat_b ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> a ← flat_a ↦ tensor<f32, [2, 2]>
+    let tensor<f32, [2, 2]> b ← flat_b ↦ tensor<f32, [2, 2]>
     let tensor<bool, [2, 2]> greater ← a ≻ b
     let list<bool> greater_out ← greater.flatten()
     console.out ⇇ "§\n"(greater_out)
@@ -81,7 +81,7 @@ main {
     let list<f32> clipped_out ← clipped.flatten()
     console.out ⇇ "§\n"(clipped_out)
     let list<int ∪ none> flat_h ← [1, null, 3, null]
-    mut tensor<int ∪ none, [2, 2]> holes ← flat_h ↦ tensor<int ∪ none, [2, 2]>
+    let tensor<int ∪ none, [2, 2]> holes ← flat_h ↦ tensor<int ∪ none, [2, 2]>
     let tensor<int, [2, 2]> zeroed ← holes coalesce each 0
     let list<int> zeroed_out ← zeroed.flatten()
     console.out ⇇ "§\n"(zeroed_out)

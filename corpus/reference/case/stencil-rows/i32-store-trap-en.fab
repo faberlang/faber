@@ -13,8 +13,8 @@ check_only = false
 +++ faber
 import from "norma:console"
 main {
-    mut int rows ← 3
-    mut int cols ← 3
+    let int rows ← 3
+    let int cols ← 3
     mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}
     mut tensor<i32, [3, 3]> destination ← ti32[3, 3] {}
 
