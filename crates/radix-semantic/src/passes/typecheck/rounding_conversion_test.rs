@@ -177,3 +177,38 @@ fn rounding_row_verdict_covers_both_classifications() {
         }
     }
 }
+
+#[test]
+fn symbolic_rounding_defers_only_the_policy_presence_check() {
+    use crate::Primitive;
+    use radix_lexer::{Interner, Span};
+    use radix_target::Target;
+
+    let mut interner = Interner::new();
+    let policy = interner.intern(&radix_types::spell_explicit_policy("V"));
+    let unknown = interner.intern("V");
+    let floor = interner.intern("floor");
+    let resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let real = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let integer = types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32);
+    let mut checker =
+        super::TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    let span = Span::new(0, 1);
+    assert_eq!(
+        checker.check_rounding_conversion(real, integer, &[policy], span),
+        Ok(true)
+    );
+    assert_eq!(
+        checker.check_rounding_conversion(real, integer, &[unknown], span),
+        Err(())
+    );
+    assert_eq!(
+        checker.check_rounding_conversion(integer, integer, &[policy], span),
+        Ok(false)
+    );
+    assert_eq!(
+        checker.check_rounding_conversion(integer, integer, &[floor], span),
+        Err(())
+    );
+}

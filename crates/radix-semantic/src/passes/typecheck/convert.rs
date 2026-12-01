@@ -2072,7 +2072,7 @@ impl TypeChecker<'_> {
     /// the missing/inapplicable hint diagnostic has already been appended.
     /// Recognition depends on `numeric_fact` and the available interner; this
     /// helper does not reject unrelated extra hints.
-    fn check_rounding_conversion(
+    pub(super) fn check_rounding_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
@@ -2090,6 +2090,13 @@ impl TypeChecker<'_> {
                     _ => None,
                 })
         });
+        // A marked policy is not a concrete rounding word. Its compatibility is
+        // deferred to specialization, but it can satisfy the presence requirement.
+        let symbolic_policy = self.interner.is_some_and(|interner| {
+            params
+                .iter()
+                .any(|param| radix_types::parse_explicit_policy(interner.resolve(*param)).is_some())
+        });
         let source = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         let from_real = self.is_float(source)
             || matches!(
@@ -2097,6 +2104,9 @@ impl TypeChecker<'_> {
                 Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
             );
         let to_integer = self.is_integer_conversion_operand(target_resolved);
+        if symbolic_policy && hint.is_none() && from_real && to_integer {
+            return Ok(true);
+        }
         match rounding_conversion_issue(from_real, to_integer, hint.is_some()) {
             Some(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING) => {
                 self.invalid_conversion(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING, span);
