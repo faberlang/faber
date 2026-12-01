@@ -1,9 +1,8 @@
 //! Resolve typecheck `(SemanticErrorKind, issue)` pairs through the central legacy bridge.
 //!
-//! Used during the Phase 4 transition while typecheck helpers still accept `&'static str`
-//! issue keys. Delegates directly to [`radix_diagnostics::lookup_by_legacy`] so there is a
-//! single pair-to-ID authority; unregistered pairs trip a debug assertion and retain their
-//! original `(kind, issue)` identity in release builds rather than substituting another code.
+//! Typecheck helpers still accept `&'static str` issue keys. Unregistered pairs trip a
+//! debug assertion and retain their original `(kind, issue)` identity in release builds.
+//! Tests use two synthetic SEM010 issues that map to the generic type mismatch ID.
 
 use crate::{SemanticError, SemanticErrorKind};
 use radix_lexer::Span;
