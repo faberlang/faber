@@ -35,8 +35,8 @@ impl TypeChecker<'_> {
         let decimal_lhs = lhs_shape.is_some_and(NumericShape::is_decimal);
         let decimal_rhs = rhs_shape.is_some_and(NumericShape::is_decimal);
 
-        // Ordering is not a store: numeric category crossings use comparison admission,
-        // while incompatible overflow policies still fail in the shared helper.
+        // Ordering is not a store: integer cell policies do not affect admission;
+        // comparison category and policy-float behavior remain in the shared helper.
         let joined = self.numeric_bin(lhs, rhs, span);
         if joined == self.error_type || joined == self.float_type() {
             return joined;

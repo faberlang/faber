@@ -243,6 +243,9 @@ fn word_source_destination_corpus_programs_typecheck() {
         include_str!(
             "../../../../../corpus/behavior/saturating-word/saturating-word-mixed-family-arithmetic-3/main.fab"
         ),
+        include_str!(
+            "../../../../../corpus/behavior/store-policy/mixed-policy-comparison/main.fab"
+        ),
         include_str!("../../../../../corpus/behavior/store-policy/mixed-policy-bitwise/main.fab"),
         include_str!(
             "../../../../../corpus/behavior/store-policy/mixed-policy-arithmetic/main.fab"

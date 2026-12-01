@@ -40,8 +40,32 @@ fn numeric_bin_shapes_conflict_detects_family_and_policy_width_mismatches() {
         Some(plain_i32),
         Some(plain_i64)
     ));
-    assert!(numeric_bin_shapes_conflict(Some(plain_i32), Some(mod_u32)));
+    assert!(!numeric_bin_shapes_conflict(Some(plain_i32), Some(mod_u32)));
+    assert!(!numeric_bin_shapes_conflict(Some(mod_u32), Some(plain_i32)));
+    let sat_u32 = shape(
+        Primitive::Int,
+        Some(NumericWidth::U32),
+        IntFamily::Saturating,
+    );
+    assert!(!numeric_bin_shapes_conflict(Some(mod_u32), Some(sat_u32)));
+    let generic_a = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(1), false),
+    );
+    let generic_b = shape(
+        Primitive::Int,
+        None,
+        IntFamily::IntegerParam(Symbol(2), false),
+    );
+    assert!(numeric_bin_shapes_conflict(
+        Some(generic_a),
+        Some(generic_b)
+    ));
+    assert!(numeric_bin_shapes_conflict(Some(generic_a), Some(mod_u32)));
     assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f64)));
+    let plain_f32 = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
+    assert!(numeric_bin_shapes_conflict(Some(trap_f32), Some(plain_f32)));
     assert!(!numeric_bin_shapes_conflict(Some(trap_f32), Some(trap_f32)));
     assert!(!numeric_bin_shapes_conflict(None, Some(mod_u32)));
 }

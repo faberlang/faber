@@ -818,13 +818,14 @@ impl TypeChecker<'_> {
     }
 }
 
-/// Whether two resolved `numeric_bin` shapes conflict in overflow family or policy width.
+/// Whether two resolved `numeric_bin` shapes conflict in family or policy-float width.
 pub(super) fn numeric_bin_shapes_conflict(
     lhs_shape: Option<NumericShape>,
     rhs_shape: Option<NumericShape>,
 ) -> bool {
     lhs_shape.zip(rhs_shape).is_some_and(|(lhs, rhs)| {
-        lhs.family != rhs.family || (either_policy(lhs, rhs) && lhs.width != rhs.width)
+        lhs.without_integer_policy().family != rhs.without_integer_policy().family
+            || (either_policy(lhs, rhs) && lhs.width != rhs.width)
     })
 }
 
