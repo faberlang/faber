@@ -216,3 +216,72 @@ fn widened_closure_format_fixtures_reemit() {
         );
     }
 }
+
+#[test]
+fn elige_comma_corpus_reemits_and_reparses() {
+    let fixture = include_str!("../../../corpus/format/elige-comma-arms.fab");
+    let source = fixture.split_once("+++ faber\n").expect("faber section").1;
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("load en pack");
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().expect("program");
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .expect("emit")
+        .code;
+    assert!(emitted.contains("case 1, 2, 3"), "{emitted}");
+    assert_eq!(emitted.trim(), source.trim());
+    let reparsed = parse(lex_with_locale_pack(
+        &emitted,
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+}
+
+#[test]
+fn elige_comma_behavior_fixtures_analyze() {
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!("../../../corpus/behavior/match/switch-comma-values/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../corpus/behavior/match/switch-comma-values-la/main.fab"),
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ text stdout")
+            .next()
+            .unwrap();
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut parsed = parse(lex_with_locale_pack(source, &pack));
+        assert!(parsed.success(), "{locale}: {:?}", parsed.errors);
+        let program = parsed.program.take().unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+        assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
+    }
+}

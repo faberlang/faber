@@ -573,7 +573,7 @@ impl Parser {
     ///
     /// ```text
     /// elige-stmt := `elige` expr '{' casu-case* [ceterum-default] '}' [`cape` ident block]
-    /// casu-case := `casu` expr if-body
+    /// casu-case := `casu` expr (',' expr)* if-body
     /// ceterum-default := `ceterum` if-body
     /// ```
     ///
@@ -595,10 +595,13 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             if self.eat_keyword_ident(TokenKind::Casu) {
                 let start = self.current_span();
-                let value = Box::new(self.parse_expression()?);
+                let mut values = vec![self.parse_expression()?];
+                while self.eat(&TokenKind::Comma) {
+                    values.push(self.parse_expression()?);
+                }
                 let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
-                cases.push(SwitchCase { value, body, span });
+                cases.push(SwitchCase { values, body, span });
             } else if self.eat_keyword_ident(TokenKind::Ceterum) {
                 let start = self.current_span();
                 let body = self.parse_then_body()?;

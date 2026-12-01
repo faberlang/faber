@@ -475,13 +475,15 @@ fn resolve_elige_stmt(
     resolve_expr(resolver, interner, &stmt.expr, errors);
     let subject_members = subject_member_set(resolver, &stmt.expr);
     for case in &stmt.cases {
-        resolve_elige_case_value(
-            resolver,
-            interner,
-            &case.value,
-            subject_members.as_deref(),
-            errors,
-        );
+        for value in &case.values {
+            resolve_elige_case_value(
+                resolver,
+                interner,
+                value,
+                subject_members.as_deref(),
+                errors,
+            );
+        }
         resolve_if_body(resolver, interner, &case.body, errors);
     }
     if let Some(default) = &stmt.default {

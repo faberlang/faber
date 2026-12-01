@@ -2960,6 +2960,28 @@ fn arm_not_member_is_checked_in_each_or_alternative() {
 }
 
 #[test]
+fn elige_candidate_calls_are_all_resolved() {
+    resolve_ok(
+        "functio first() → numerus { redde 1 }\nfunctio second() → numerus { redde 2 }\nfunctio f(numerus n) → vacuum { elige n { casu first(), second() { tacet } } }",
+    );
+    let parsed = parse(crate::test_support::lex_latin(
+        "functio first() → numerus { redde 1 }\nfunctio f(numerus n) → vacuum { elige n { casu first(), missing() { tacet } } }",
+    ));
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let program = parsed.program.expect("program");
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    collect::collect(&program, &mut resolver, &mut types).expect("collect");
+    let errors = resolve::resolve(&program, &mut resolver, &parsed.interner, &mut types)
+        .expect_err("the second candidate must be resolved");
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::VariableUndefined,
+        "unknown_identifier",
+    );
+}
+
+#[test]
 fn arm_not_member_match_case_naming_nothing_is_an_error() {
     // `elige` tests values, so an unknown case name is an undefined name
     // rather than a member miss; it must stay a check error.

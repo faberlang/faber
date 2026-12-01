@@ -333,7 +333,7 @@ apud_clause ::= '在' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [161] elige_stmt
 elige_stmt ::= '選擇' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
 # [162] casu_elige_clause
-casu_elige_clause ::= '分支' expression (block_stmt | ergo_joint statement)
+casu_elige_clause ::= '分支' expression (',' expression)* (block_stmt | ergo_joint statement)
 # [163] ceterum_clause
 ceterum_clause ::= '預設' (block_stmt | ergo_joint statement)
 # [164] discerne_stmt

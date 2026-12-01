@@ -333,7 +333,7 @@ apud_clause ::= 'tại' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [161] elige_stmt
 elige_stmt ::= 'chọn' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
 # [162] casu_elige_clause
-casu_elige_clause ::= 'trường_hợp' expression (block_stmt | ergo_joint statement)
+casu_elige_clause ::= 'trường_hợp' expression (',' expression)* (block_stmt | ergo_joint statement)
 # [163] ceterum_clause
 ceterum_clause ::= 'mặc_định' (block_stmt | ergo_joint statement)
 # [164] discerne_stmt

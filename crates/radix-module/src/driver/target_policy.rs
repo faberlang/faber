@@ -80,7 +80,9 @@ fn scan_rust_stmt(stmt: &Stmt, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         StmtKind::Switch(switch_stmt) => {
             scan_rust_expr(&switch_stmt.expr, file, diagnostics);
             for case in &switch_stmt.cases {
-                scan_rust_expr(&case.value, file, diagnostics);
+                for value in &case.values {
+                    scan_rust_expr(value, file, diagnostics);
+                }
                 scan_rust_if_body(&case.body, file, diagnostics);
             }
             if let Some(default) = &switch_stmt.default {

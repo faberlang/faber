@@ -1237,11 +1237,11 @@ pub struct SwitchStmt {
     pub catch: Option<CatchClause>,
 }
 
-/// One value-switch case; the case expression is not a resolved constant here.
+/// One value-switch case; expressions are not resolved constants here.
 #[derive(Debug)]
 pub struct SwitchCase {
-    /// Authored value expression, not a constant-folded or typechecked result.
-    pub value: Box<Expr>,
+    /// Nonempty authored value expressions, before constant folding or typechecking.
+    pub values: Vec<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Source byte span covering this construct.

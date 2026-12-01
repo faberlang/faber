@@ -1554,7 +1554,8 @@ itera_binding := array_pattern | object_pattern | name_slot conversio_expr? (('c
 apud_clause := 'apud' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 
 elige_stmt    := 'elige' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
-casu_elige_clause    := 'casu' expression (block_stmt | ergo_joint statement)
+# Case expressions are tested in order; the first match executes the body once.
+casu_elige_clause    := 'casu' expression (',' expression)* (block_stmt | ergo_joint statement)
 ceterum_clause  := 'ceterum' (block_stmt | ergo_joint statement)
 
 discerne_stmt := 'discerne' 'omnia'? discriminants '{' casu_variant_clause* ceterum_clause? '}'

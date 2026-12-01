@@ -2608,7 +2608,16 @@ impl Lowerer<'_> {
         let mut arms = Vec::new();
 
         for case in &elige_stmt.cases {
-            let pattern = self.lower_elige_case_pattern(&case.value, case.span);
+            let mut patterns: Vec<_> = case
+                .values
+                .iter()
+                .map(|value| self.lower_elige_case_pattern(value, case.span))
+                .collect();
+            let pattern = if patterns.len() == 1 {
+                patterns.remove(0)
+            } else {
+                HirPattern::Or(patterns)
+            };
 
             let block = self.lower_ergo_body(&case.body);
             let body = self.expr_from_block(block, case.span);
@@ -2654,10 +2663,11 @@ impl Lowerer<'_> {
 
     /// Lower one `elige` case to a literal or payload-free variant pattern.
     ///
-    /// Literal conversion is shared with pattern lowering, including negation
-    /// directly over numeric literals. Names and member paths must resolve to
-    /// variants; multi-segment qualifiers are validated before suffix lookup and
-    /// accepted qualified paths are retained for presentation. Two-segment members
+    /// Literal conversion is shared with pattern lowering, including grouping
+    /// around literals and negation directly over numeric literals. Names and
+    /// member paths must resolve to variants; multi-segment qualifiers are
+    /// validated before suffix lookup, and accepted qualified paths are retained
+    /// for presentation. Two-segment members
     /// try a namespace-file variant, then a known enum child; other unresolved
     /// member shapes fall back to bare lookup of the final member name.
     ///
@@ -2670,6 +2680,38 @@ impl Lowerer<'_> {
         span: radix_lexer::Span,
     ) -> HirPattern {
         match &value.kind {
+            // Only remove grouping around unshadowed literal patterns; other
+            // expressions still need ordered value-comparison lowering.
+            radix_syntax::ExprKind::Paren(inner) => {
+                let mut unwrapped = inner.as_ref();
+                while let radix_syntax::ExprKind::Paren(nested) = &unwrapped.kind {
+                    unwrapped = nested;
+                }
+                let literal = match &unwrapped.kind {
+                    radix_syntax::ExprKind::Literal(_) => true,
+                    radix_syntax::ExprKind::KeywordLiteral(_) => {
+                        self.resolver.shadowed_builtin(unwrapped.id).is_none()
+                    }
+                    radix_syntax::ExprKind::Unary(unary) => {
+                        unary.op == radix_syntax::UnOp::Neg
+                            && match &unary.operand.kind {
+                                radix_syntax::ExprKind::Literal(_) => true,
+                                radix_syntax::ExprKind::KeywordLiteral(_) => {
+                                    self.resolver.shadowed_builtin(unary.operand.id).is_none()
+                                }
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                };
+                if literal {
+                    self.lower_elige_case_pattern(unwrapped, span)
+                } else {
+                    self.current_span = span;
+                    self.error("elige_case_value_shape");
+                    HirPattern::Wildcard
+                }
+            }
             radix_syntax::ExprKind::Literal(lit) => pattern::lower_literal(self, lit, span),
             radix_syntax::ExprKind::KeywordLiteral(keyword) => {
                 pattern::lower_literal(self, &keyword.literal, span)

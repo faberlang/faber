@@ -428,7 +428,9 @@ pub fn walk_stmt<V: Visitor>(visitor: &mut V, stmt: &Stmt) {
         StmtKind::Switch(stmt) => {
             visitor.visit_expr(&stmt.expr);
             for case in &stmt.cases {
-                visitor.visit_expr(&case.value);
+                for value in &case.values {
+                    visitor.visit_expr(value);
+                }
                 walk_if_body(visitor, &case.body);
             }
             if let Some(default) = &stmt.default {

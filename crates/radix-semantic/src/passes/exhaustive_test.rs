@@ -1165,6 +1165,22 @@ functio pick(numerus x) → numerus {
 }
 
 #[test]
+fn elige_comma_duplicate_literal_is_diagnosed() {
+    assert_duplicate_literal_value(
+        "functio pick(numerus x) → numerus { elige x { casu 1, 1 { redde 10 } ceterum { redde 0 } } }",
+        "1",
+    );
+}
+
+#[test]
+fn elige_parenthesized_comma_duplicate_literal_is_diagnosed() {
+    assert_duplicate_literal_value(
+        "functio pick(numerus x) → numerus { elige x { casu (1), ((1)) { redde 10 } ceterum { redde 0 } } }",
+        "1",
+    );
+}
+
+#[test]
 fn repeated_negated_switch_case_value_names_the_sign() {
     assert_duplicate_literal_value(
         r"

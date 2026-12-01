@@ -333,7 +333,7 @@ apud_clause ::= 'عند' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [161] elige_stmt
 elige_stmt ::= 'اختر' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
 # [162] casu_elige_clause
-casu_elige_clause ::= 'حالة' expression (block_stmt | ergo_joint statement)
+casu_elige_clause ::= 'حالة' expression (',' expression)* (block_stmt | ergo_joint statement)
 # [163] ceterum_clause
 ceterum_clause ::= 'افتراضي' (block_stmt | ergo_joint statement)
 # [164] discerne_stmt

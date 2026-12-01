@@ -8,7 +8,7 @@
 //! constant cannot reach a pattern because `elige` accepts only literals and
 //! variants, and `discerne` treats a bare name as a binding.
 
-use crate::test_support::{analyze_ok_la, assert_accepts_la};
+use crate::test_support::{analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la};
 use radix_hir::{HirExpressionKind, HirLiteral, HirPattern, HirStatementKind};
 
 /// First-arm head patterns of the first `discerne`/`elige` in the entry block.
@@ -39,6 +39,44 @@ fn match_accepts_negated_decimal_and_infinity_patterns() {
         patterns[2],
         HirPattern::NegatedLiteral(HirLiteral::Infinity)
     ));
+}
+
+#[test]
+fn match_accepts_parenthesized_literal_case_values() {
+    let patterns = entry_match_patterns(
+        "incipit { elige 1 { casu (1), ((-2)) { tacet } ceterum { tacet } } }",
+    );
+    let HirPattern::Or(alternatives) = &patterns[0] else {
+        panic!("expected comma alternatives");
+    };
+    assert!(matches!(
+        alternatives[0],
+        HirPattern::Literal(HirLiteral::Int(1))
+    ));
+    assert!(matches!(
+        alternatives[1],
+        HirPattern::NegatedLiteral(HirLiteral::Int(2))
+    ));
+}
+
+#[test]
+fn match_parenthesized_nan_still_rejected() {
+    assert_rejects_with_issue_la(
+        "incipit { elige 1.0 { casu (nonnumerus) { tacet } } }",
+        "nan_pattern",
+    );
+}
+
+#[test]
+fn match_parenthesized_shadowed_keyword_is_not_literal_pattern() {
+    for candidate in ["(nonnumerus)", "(-nonnumerus)"] {
+        assert_rejects_with_issue_la(
+            &format!(
+                "incipit {{ sit fractus nonnumerus ← 1.0 elige 1.0 {{ casu {candidate} {{ tacet }} }} }}"
+            ),
+            "elige_case_value_shape",
+        );
+    }
 }
 
 #[test]

@@ -2516,6 +2516,76 @@ fn parses_elige_switch() {
 }
 
 #[test]
+fn parses_elige_comma_values_and_rejects_trailing_comma() {
+    let result = parse_ok_la("elige value { casu 1, 2, 3 ergo redde 1 }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Switch(switch) = &program.statements[0].kind else {
+        panic!("expected switch");
+    };
+    assert_eq!(switch.cases[0].values.len(), 3);
+    let invalid = parse_program_la("elige value { casu 1, ergo redde 1 }");
+    assert!(
+        !invalid.errors.is_empty(),
+        "trailing comma must be rejected"
+    );
+}
+
+#[test]
+fn parses_elige_candidate_expressions_in_order() {
+    let result = parse_ok_la("elige subject() { casu first(), second(), a aut b ergo tacet }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Switch(switch) = &program.statements[0].kind else {
+        panic!("expected switch");
+    };
+    assert!(matches!(switch.expr.kind, ExprKind::Call(_)));
+    let [first, second, third] = switch.cases[0].values.as_slice() else {
+        panic!("expected three candidates");
+    };
+    for (value, expected) in [(first, "first"), (second, "second")] {
+        let ExprKind::Call(call) = &value.kind else {
+            panic!("expected call");
+        };
+        let ExprKind::Ident(name) = &call.callee.kind else {
+            panic!("expected named callee");
+        };
+        assert_eq!(symbol_name(&result, name.name), expected);
+    }
+    let ExprKind::Binary(binary) = &third.kind else {
+        panic!("boolean or must remain inside the third candidate");
+    };
+    assert_eq!(binary.op, radix_syntax::BinOp::Or);
+}
+
+#[test]
+fn parses_elige_candidate_call_argument_commas() {
+    let result = parse_ok_la(
+        "elige subject() { casu first(1, 2), second(a aut b) ergo tacet ceterum ergo tacet }",
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Switch(switch) = &program.statements[0].kind else {
+        panic!("expected switch");
+    };
+    let [first, second] = switch.cases[0].values.as_slice() else {
+        panic!("argument commas must not split switch candidates");
+    };
+    let ExprKind::Call(first) = &first.kind else {
+        panic!("expected first call");
+    };
+    assert_eq!(first.args.len(), 2);
+    let ExprKind::Call(second) = &second.kind else {
+        panic!("expected second call");
+    };
+    let [arg] = second.args.as_slice() else {
+        panic!("expected one argument");
+    };
+    let ExprKind::Binary(binary) = &arg.value.kind else {
+        panic!("boolean or must remain inside the argument");
+    };
+    assert_eq!(binary.op, radix_syntax::BinOp::Or);
+    assert!(switch.default.is_some());
+}
+
+#[test]
 fn parses_discerne_match() {
     let result = parse_ok_la(
         "discerne omnia value cum other { casu Ok ut result cum _ ergo redde result ceterum ergo mori \"bad\" }",

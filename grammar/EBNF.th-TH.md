@@ -333,7 +333,7 @@ apud_clause ::= 'ที่' '[' IDENTIFIER (',' IDENTIFIER)* ']'
 # [161] elige_stmt
 elige_stmt ::= 'เลือก' expression '{' casu_elige_clause* ceterum_clause? '}' cape_clause?
 # [162] casu_elige_clause
-casu_elige_clause ::= 'กรณี' expression (block_stmt | ergo_joint statement)
+casu_elige_clause ::= 'กรณี' expression (',' expression)* (block_stmt | ergo_joint statement)
 # [163] ceterum_clause
 ceterum_clause ::= 'อื่น' (block_stmt | ergo_joint statement)
 # [164] discerne_stmt

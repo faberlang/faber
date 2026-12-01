@@ -51,7 +51,16 @@ impl super::FaberCodegen<'_> {
             } else {
                 writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Casu));
                 writer.write(" ");
-                self.write_arm_patterns(&arm.patterns, names, surface, writer);
+                if let (true, [HirPattern::Or(alts)]) = (authored_elige, arm.patterns.as_slice()) {
+                    for (index, alt) in alts.iter().enumerate() {
+                        if index > 0 {
+                            writer.write(", ");
+                        }
+                        self.write_pattern(alt, names, surface, writer);
+                    }
+                } else {
+                    self.write_arm_patterns(&arm.patterns, names, surface, writer);
+                }
             }
             writer.writeln(" {");
             writer.indented(|writer| {
