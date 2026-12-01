@@ -1086,7 +1086,7 @@ impl TypeChecker<'_> {
         // Comma-head coordinates are pushed before kind dispatch and popped
         // after it; a refusal from dispatch returns before the pop.
         let pushed_comma_head = self.enter_comma_head_coords(expr);
-        let (ty, field_walk, rewrite_copy_into_to_sink) =
+        let (ty, field_walk, rewrite_copy_into_to_sink, rewrite_shaped_compare) =
             match self.dispatch_expr_kind(expr, expected, store, empty_refused) {
                 // The arm already typed its own refusal, and the common exit
                 // below is skipped exactly as the in-arm return skipped it.
@@ -1095,7 +1095,13 @@ impl TypeChecker<'_> {
                     ty,
                     field_walk,
                     rewrite_copy_into_to_sink,
-                } => (ty, field_walk, rewrite_copy_into_to_sink),
+                    rewrite_shaped_compare,
+                } => (
+                    ty,
+                    field_walk,
+                    rewrite_copy_into_to_sink,
+                    rewrite_shaped_compare,
+                ),
             };
         if pushed_comma_head {
             self.comma_head_coord_stack.pop();
@@ -1121,6 +1127,45 @@ impl TypeChecker<'_> {
                     sink: target,
                     item: value,
                 },
+                other => other,
+            };
+        }
+        if let Some(plan) = rewrite_shaped_compare {
+            expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Error) {
+                HirExpressionKind::MethodCall(receiver, _, _, mut args, _) => {
+                    if let Some(arg) = args.pop() {
+                        let right = Box::new(arg.expr);
+                        let operands = match plan.broadcast {
+                            radix_types::shaped_compare::ShapedCompareBroadcast::Shapes => {
+                                radix_types::shaped_compare::ShapedCompareOperands::Shapes {
+                                    left: receiver,
+                                    right,
+                                }
+                            }
+                            radix_types::shaped_compare::ShapedCompareBroadcast::ShapeScalar => {
+                                radix_types::shaped_compare::ShapedCompareOperands::ShapeScalar {
+                                    left: receiver,
+                                    right,
+                                }
+                            }
+                            radix_types::shaped_compare::ShapedCompareBroadcast::ScalarShape => {
+                                radix_types::shaped_compare::ShapedCompareOperands::ScalarShape {
+                                    left: receiver,
+                                    right,
+                                }
+                            }
+                        };
+                        HirExpressionKind::ShapedCompare(
+                            radix_types::shaped_compare::ShapedCompare {
+                                op: plan.op,
+                                ty: plan.ty,
+                                operands,
+                            },
+                        )
+                    } else {
+                        HirExpressionKind::Error
+                    }
+                }
                 other => other,
             };
         }

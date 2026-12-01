@@ -515,6 +515,11 @@ impl<'a> Lexer<'a> {
             // `PARSE030 ordering_glyph_retired` and keep parsing.
             '≤' => TokenKind::LtEqRetired,
             '≥' => TokenKind::GtEqRetired,
+            // Whole-shape lattice comparison glyphs (`U+228F..U+2292`).
+            '⊏' => TokenKind::SquareBelow,
+            '⊑' => TokenKind::SquareBelowEq,
+            '⊐' => TokenKind::SquareAbove,
+            '⊒' => TokenKind::SquareAboveEq,
             '→' => TokenKind::Arrow,
             '⇥' => TokenKind::ExitArrow,
             // Default channel: `↦ T ⊥ value`. Same glyph in every locale.

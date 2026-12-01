@@ -210,14 +210,25 @@ impl FunctionBuilder<'_> {
         compare: &radix_types::shaped_compare::ShapedCompare<Box<HirExpression>>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let left = self.lower_expr_value(compare.operands.left())?;
-        let right = self.lower_expr_value(compare.operands.right())?;
+        let elem_ty = MirType::semantic(compare.ty.element);
+        let mut left = self.lower_expr_value(compare.operands.left())?;
+        if compare.broadcast() == radix_types::shaped_compare::ShapedCompareBroadcast::ScalarShape
+            && matches!(left, MirOperand::Constant(_))
+        {
+            left = self.assign_temp(MirValueKind::Operand(left), elem_ty, compare.operands.left().span);
+        }
+        let mut right = self.lower_expr_value(compare.operands.right())?;
+        if compare.broadcast() == radix_types::shaped_compare::ShapedCompareBroadcast::ShapeScalar
+            && matches!(right, MirOperand::Constant(_))
+        {
+            right = self.assign_temp(MirValueKind::Operand(right), elem_ty, compare.operands.right().span);
+        }
         let ty = self.expr_ty(expr)?;
         let mir_compare = MirShapedCompare {
             op: compare.op,
             family: compare.ty.family,
             broadcast: compare.broadcast(),
-            element: MirType::semantic(compare.ty.element),
+            element: elem_ty,
             shape: compare.ty.shape,
         };
         Some(self.runtime_call_value(MirIntrinsic::ShapedCompare(mir_compare), vec![left, right], ty, expr.span))

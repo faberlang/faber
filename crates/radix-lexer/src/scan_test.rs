@@ -3091,3 +3091,20 @@ fn ordering_lookalikes_suggest_canonical_glyphs() {
     assert_homoglyph_did_you_mean("⪯", "⪯", "≼");
     assert_homoglyph_did_you_mean("⪰", "⪰", "≽");
 }
+
+#[test]
+fn square_comparison_glyphs_lex_without_error() {
+    let result = lex("⊏ ⊑ ⊐ ⊒");
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let kinds: Vec<_> = result.tokens.iter().map(|t| t.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            TokenKind::SquareBelow,
+            TokenKind::SquareBelowEq,
+            TokenKind::SquareAbove,
+            TokenKind::SquareAboveEq,
+            TokenKind::Eof,
+        ]
+    );
+}

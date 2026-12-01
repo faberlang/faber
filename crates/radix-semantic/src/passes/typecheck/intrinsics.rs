@@ -1063,6 +1063,23 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
 
+    // Fused whole-aggregate ordered comparisons (`below`, `beloweq`, `above`, `aboveeq`)
+    // share the exact operand validation and HIR lowering of `⊏`/`⊑`/`⊐`/`⊒`.
+    if matches!(
+        entry.receiver,
+        radix_intrinsics::IntrinsicReceiver::Tensor
+            | radix_intrinsics::IntrinsicReceiver::Vector
+            | radix_intrinsics::IntrinsicReceiver::Matrix
+    ) && let Some(op) = match IntrinsicId::from_canonical_key(entry.faber_name) {
+        Some(IntrinsicId::Below) => Some(radix_types::shaped_compare::ShapedCompareOp::Below),
+        Some(IntrinsicId::BelowEq) => Some(radix_types::shaped_compare::ShapedCompareOp::BelowEq),
+        Some(IntrinsicId::Above) => Some(radix_types::shaped_compare::ShapedCompareOp::Above),
+        Some(IntrinsicId::AboveEq) => Some(radix_types::shaped_compare::ShapedCompareOp::AboveEq),
+        _ => None,
+    } {
+        return Some(checker.check_shaped_compare_method(op, payload_ty, args, span));
+    }
+
     if !tensor_numeric_element_allowed(checker, entry, ctx.inner, span) {
         return Some(checker.error_type);
     }

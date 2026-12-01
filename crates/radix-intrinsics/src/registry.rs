@@ -57,6 +57,8 @@ intrinsic_ids! {
     SumAxis => "summa_axis",
     Abs => "abs",
     Get => "accipe",
+    Above => "above",
+    AboveEq => "aboveeq",
     Acos => "acos",
     Acosh => "acosh",
     Add => "adde",
@@ -76,6 +78,8 @@ intrinsic_ids! {
     Atan => "atan",
     Atan2 => "atan2",
     Atanh => "atanh",
+    Below => "below",
+    BelowEq => "beloweq",
     Cbrt => "cbrt",
     Ceiling => "ceiling",
     Eq => "eq",
@@ -1870,6 +1874,41 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ShapedBoolMask,
         CodegenOnly
     ),
+    // Fused whole-aggregate ordered comparisons (`⊏`/`⊑`/`⊐`/`⊒`); typecheck validates
+    // numeric equal-shape or scalar broadcast operands and rewrites directly into
+    // `HirExpressionKind::ShapedCompare` returning scalar `bool`.
+    intrinsic!(
+        Tensor,
+        "below",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
+        "beloweq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
+        "above",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Tensor,
+        "aboveeq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
     intrinsic!(
         Tensor,
         "transpose",
@@ -2077,6 +2116,38 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         ShapedBoolMask,
         CodegenOnly
     ),
+    intrinsic!(
+        Matrix,
+        "below",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "beloweq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "above",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Matrix,
+        "aboveeq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
     // Cellwise extremum (`⊔`/`⊓`) against a scalar or a same-shape matrix.
     intrinsic!(
         Matrix,
@@ -2273,6 +2344,38 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         1,
         &[IntrinsicParamKind::TensorPeer],
         ShapedBoolMask,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "below",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "beloweq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "above",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
+        CodegenOnly
+    ),
+    intrinsic!(
+        Vector,
+        "aboveeq",
+        1,
+        &[IntrinsicParamKind::TensorPeer],
+        Bool,
         CodegenOnly
     ),
     // The cataloged unary scalar math functions lift over vector lanes lane by

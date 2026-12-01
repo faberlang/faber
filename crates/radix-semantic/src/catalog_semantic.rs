@@ -1381,6 +1381,21 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             }
             .to_owned())
         }
+        "shaped_compare_requires_shaped" => {
+            Some("use ⊏/⊑/⊐/⊒ only on numeric tensor, vector, or matrix operands; use ≺/≼/≻/≽ for scalars or subset/subseteq/supset/supseteq for sets".to_owned())
+        }
+        "shaped_compare_family_mismatch" => {
+            Some("compare two shaped aggregates from the same family (tensor, vector, or matrix), or broadcast one shaped aggregate against a matching scalar".to_owned())
+        }
+        "shaped_compare_numeric_element_required" => {
+            Some("use fixed numeric element types (integer or binary float) for shaped comparisons".to_owned())
+        }
+        "shaped_compare_shape_mismatch" => {
+            Some("shaped comparisons require equal shapes on both operands, or a single scalar broadcast".to_owned())
+        }
+        "shaped_compare_element_type_mismatch" => {
+            Some("convert one operand with ↦ so both operands share the same numeric element type".to_owned())
+        }
         "glyph_transpose_operands_unsupported" => {
             Some("apply ⊺ to a tensor value".to_owned())
         }

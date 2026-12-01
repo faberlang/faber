@@ -2135,6 +2135,14 @@ pub enum BinOp {
     LtEq,
     /// Greater than or equal.
     GtEq,
+    /// Whole-shape strict below (`⊏`), parsed at comparison precedence.
+    SquareBelow, // ⊏
+    /// Whole-shape below-or-equal (`⊑`), parsed at comparison precedence.
+    SquareBelowEq, // ⊑
+    /// Whole-shape strict above (`⊐`), parsed at comparison precedence.
+    SquareAbove, // ⊐
+    /// Whole-shape above-or-equal (`⊒`), parsed at comparison precedence.
+    SquareAboveEq, // ⊒
     // Logical
     /// Logical conjunction.
     And,

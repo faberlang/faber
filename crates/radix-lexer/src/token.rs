@@ -678,6 +678,14 @@ pub enum TokenKind {
     LtEqRetired, // ≤ (U+2264, retired; parser records ordering_glyph_retired)
     /// Retired glyph `≥`, retained for the parser diagnostic `ordering_glyph_retired` and recovery.
     GtEqRetired, // ≥ (U+2265, retired; parser records ordering_glyph_retired)
+    /// Whole-shape strict below glyph `⊏` (`U+228F`).
+    SquareBelow, // ⊏ U+228F
+    /// Whole-shape below-or-equal glyph `⊑` (`U+2291`).
+    SquareBelowEq, // ⊑ U+2291
+    /// Whole-shape strict above glyph `⊐` (`U+2290`).
+    SquareAbove, // ⊐ U+2290
+    /// Whole-shape above-or-equal glyph `⊒` (`U+2292`).
+    SquareAboveEq, // ⊒ U+2292
 
     // === Postfix increment/decrement (statement-only) ===
     /// Postfix increment glyph `↑`; statement-only admission is enforced after scanning.

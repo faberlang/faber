@@ -1212,6 +1212,15 @@ pub(super) fn resolve_typecheck_id(kind: SemanticErrorKind, issue: &str) -> Diag
         ("SEM011", "tensor_edge_policy_marker_not_runtime_value") => {
             DiagnosticId::TensorEdgePolicyMarkerNotRuntimeValueOperand
         }
+        ("SEM011", "shaped_compare_requires_shaped") => DiagnosticId::ShapedCompareRequiresShaped,
+        ("SEM011", "shaped_compare_family_mismatch") => DiagnosticId::ShapedCompareFamilyMismatch,
+        ("SEM011", "shaped_compare_numeric_element_required") => {
+            DiagnosticId::ShapedCompareNumericElementRequired
+        }
+        ("SEM011", "shaped_compare_shape_mismatch") => DiagnosticId::ShapedCompareShapeMismatch,
+        ("SEM011", "shaped_compare_element_type_mismatch") => {
+            DiagnosticId::ShapedCompareElementTypeMismatch
+        }
         ("SEM011", "tensor_edge_view_requires_resolution") => {
             DiagnosticId::TensorEdgeViewRequiresResolution
         }

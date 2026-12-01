@@ -194,12 +194,17 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "expm1",
     "log1p",
     "hypot",
-    // intrinsics — ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods and
-    // the C math library helpers conj/ldexp: standard math names.
+    // intrinsics — ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods, the
+    // ⊏/⊑/⊐/⊒ shaped-comparison methods, and the C math library helpers conj/ldexp:
+    // standard math names.
     "subset",
     "subseteq",
     "supset",
     "supseteq",
+    "below",
+    "beloweq",
+    "above",
+    "aboveeq",
     "conj",
     "ldexp",
     // intrinsics — the scalar numeric family's canonical keys are the standard
@@ -330,13 +335,18 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "log1p",
     "hypot",
     "conj",
-    // ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods and the lifted `eq`/`neq`
-    // comparison methods, kept as standard math names across every locale pack,
-    // matching the en ruling recorded in `EN_KEPT_IDENTITY`.
+    // ASCII spellings of the ⊂/⊆/⊃/⊇ set-relation methods, the ⊏/⊑/⊐/⊒
+    // shaped-comparison methods, and the lifted `eq`/`neq` comparison methods,
+    // kept as standard math names across every locale pack, matching the en
+    // ruling recorded in `EN_KEPT_IDENTITY`.
     "subset",
     "subseteq",
     "supset",
     "supseteq",
+    "below",
+    "beloweq",
+    "above",
+    "aboveeq",
     "eq",
     "neq",
     "materialize",

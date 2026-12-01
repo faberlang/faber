@@ -1,0 +1,26 @@
++++ toml
+term = "⊏"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "comparison", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "Square comparisons require matching numeric element types on both operands."
+syntax = "<tf32[2]> ⊏ <tf64[2]> — rejected"
+related = ["⊏", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:shaped_compare_element_type_mismatch"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ⊏ — mismatched numeric element types are rejected
+# =============================================================================
+
+main {
+    let tf32[2] a ↤ [1.0, 2.0]
+    let tf64[2] b ↤ [2.0, 3.0]
+    print a ⊏ b
+}

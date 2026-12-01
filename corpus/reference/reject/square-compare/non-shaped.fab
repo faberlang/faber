@@ -1,0 +1,26 @@
++++ toml
+term = "⊏"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "comparison", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "Square comparisons (`⊏`, `⊑`, `⊐`, `⊒`) reject non-shaped operands such as scalars, lists, sets, and ranges."
+syntax = "<int> ⊏ <int> — rejected"
+related = ["⊏", "≺"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:shaped_compare_requires_shaped"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ⊏ — scalar pairs are rejected (shaped aggregates only)
+# =============================================================================
+
+main {
+    let int a ← 1
+    let int b ← 2
+    print a ⊏ b
+}

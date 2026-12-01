@@ -35,6 +35,7 @@ pub(super) enum KindCheck {
         ty: TypeId,
         field_walk: Option<super::for_fields::FieldWalk>,
         rewrite_copy_into_to_sink: bool,
+        rewrite_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite>,
     },
 }
 
@@ -55,6 +56,8 @@ impl TypeChecker<'_> {
         empty_refused: bool,
     ) -> KindCheck {
         let mut rewrite_copy_into_to_sink = false;
+        let mut rewrite_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite> =
+            None;
         // A concrete field walk is unrolled at typecheck; the checked pieces
         // replace the authored `Itera` node after the caller releases the borrow.
         let mut field_walk: Option<super::for_fields::FieldWalk> = None;
@@ -152,9 +155,12 @@ impl TypeChecker<'_> {
                 super::format::check_format_expr(self, value, *spec, expr.span)
             }
             HirExpressionKind::MethodCall(receiver, name, type_args, args, conversion) => {
+                let saved_shaped_compare = self.expr_handoff.pending_shaped_compare.take();
                 let ty = self.with_shape_call(expr.id, |tc| {
                     tc.check_method_call(receiver, name, type_args, args, expected)
                 });
+                rewrite_shaped_compare = self.expr_handoff.pending_shaped_compare.take();
+                self.expr_handoff.pending_shaped_compare = saved_shaped_compare;
                 *conversion = self.expr_handoff.pending_conversion.take();
                 self.record_inferred_sermo_view_type_arg(receiver, *name, type_args, ty);
                 // Mutating intrinsic, closure call or ordinary method: any of
@@ -722,10 +728,7 @@ impl TypeChecker<'_> {
                 expr.span,
             ),
             HirExpressionKind::ShapedCompare(compare) => {
-                let (left, right) = compare.operands.both_mut();
-                self.check_expr(left);
-                self.check_expr(right);
-                self.types.primitive(Primitive::Bool)
+                self.check_shaped_compare_expr(compare, expr.span)
             }
             HirExpressionKind::Error => {
                 if self.errored_exprs.insert(expr.id) {
@@ -743,6 +746,7 @@ impl TypeChecker<'_> {
             ty,
             field_walk,
             rewrite_copy_into_to_sink,
+            rewrite_shaped_compare,
         }
     }
 

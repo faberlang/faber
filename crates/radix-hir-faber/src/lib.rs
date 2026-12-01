@@ -117,6 +117,8 @@ mod wrap_test;
 mod itera_conversio_emit_test;
 #[cfg(test)]
 mod scan_binder_conversion_emit_test;
+#[cfg(test)]
+mod shaped_compare_test;
 
 /// Generation context, owned source result, and presentation-free fallback from [`module`].
 pub use module::{FaberCodegen, FaberOutput, empty_presentation};

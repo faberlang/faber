@@ -104,6 +104,30 @@ operands (including sequences and scalars) report
 `SEM010 inclusion_requires_set`, and mismatched set element types report
 `SEM010 inclusion_operand_type_mismatch`.
 
+## Shaped all-element comparisons
+
+Numeric `tensor<T, S>`, `vector<T, size N>`, and `matrix<T, [R, C]>` expose the
+four square lattice comparison glyphs `⊏` (`U+228F`), `⊑` (`U+2291`), `⊐`
+(`U+2290`), and `⊒` (`U+2292`) at the comparison precedence tier, backed 1-for-1
+by the underscore-free methods `below`, `beloweq`, `above`, and `aboveeq`
+(kept untranslated across every locale pack):
+
+- `a ⊏ b` / `a.below(b)` — every element satisfies `a_i < b_i` (all-strict, not Pareto).
+- `a ⊑ b` / `a.beloweq(b)` — every element satisfies `a_i <= b_i`.
+- `a ⊐ b` / `a.above(b)` — every element satisfies `a_i > b_i` (all-strict).
+- `a ⊒ b` / `a.aboveeq(b)` — every element satisfies `a_i >= b_i`.
+
+All four return a single scalar `bool` via a fused boolean reduction without
+allocating an intermediate boolean mask buffer (distinct from elementwise mask
+comparisons `≺ ≼ ≻ ≽`). Operands must be same-family equal-shape numeric
+aggregates with matching element type `T`, or a numeric shaped aggregate paired
+with a scalar `T` (glyphs admit both `shape ⊏ scalar` and `scalar ⊏ shape`;
+methods admit same-shape or scalar argument). Any `NaN` element makes all four
+return `false`; empty shapes evaluate vacuously to `true`. Non-shaped operands
+(sets, ranges, lists, strings, scalar pairs), cross-family pairs, non-numeric
+elements, shape mismatches, and element-type mismatches are rejected with
+structured `SEM011` diagnostics (`shaped_compare_*`).
+
 ## Common wrong guesses (mainstream-language priors)
 
 These are wrong, and each fails at parse or check. Examples are `en` (the

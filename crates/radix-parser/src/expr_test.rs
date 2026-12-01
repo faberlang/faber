@@ -2485,3 +2485,41 @@ fn list_type_receiver_uses_localized_type_identity() {
     };
     assert!(member.type_receiver);
 }
+
+#[test]
+fn square_comparison_glyphs_parse_at_comparison_precedence() {
+    for (glyph, expected) in [
+        ("⊏", BinOp::SquareBelow),
+        ("⊑", BinOp::SquareBelowEq),
+        ("⊐", BinOp::SquareAbove),
+        ("⊒", BinOp::SquareAboveEq),
+    ] {
+        let source = format!("sit _ ok ← a + b {glyph} c ⊔ d et e ≡ f");
+        let result = parse_ok_la(&source);
+        let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected binding for {glyph}");
+        };
+        let ExprKind::Binary(and_expr) = &var.init.as_deref().unwrap().kind else {
+            panic!("expected logical and at outer level for {glyph}");
+        };
+        assert_eq!(and_expr.op, BinOp::And);
+        let ExprKind::Binary(cmp) = &and_expr.lhs.kind else {
+            panic!("expected square comparison under `et` for {glyph}");
+        };
+        assert_eq!(cmp.op, expected);
+        assert!(matches!(cmp.lhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::Add));
+        assert!(matches!(cmp.rhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::Maximum));
+    }
+
+    // Equality is looser than comparison: `(a ⊏ b) ≡ (c ⊒ d)`.
+    let eq_result = parse_ok_la("sit _ same ← a ⊏ b ≡ c ⊒ d");
+    let StmtKind::Var(var) = &eq_result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected binding");
+    };
+    let ExprKind::Binary(eq_expr) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected equality at outer level");
+    };
+    assert_eq!(eq_expr.op, BinOp::Eq);
+    assert!(matches!(eq_expr.lhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::SquareBelow));
+    assert!(matches!(eq_expr.rhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::SquareAboveEq));
+}

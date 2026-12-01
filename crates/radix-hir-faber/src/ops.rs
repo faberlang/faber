@@ -108,8 +108,24 @@ impl super::FaberCodegen<'_> {
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Scan { .. }
-            | HirExpressionKind::Sort { .. }
-            | HirExpressionKind::ShapedCompare(_) => 2,
+            | HirExpressionKind::Sort { .. } => 2,
+            // Whole-shape comparisons print either as comparison-tier glyphs
+            // (`⊏`/`⊑`/`⊐`/`⊒`, prec 5) or as postfix methods (`.below(…)`, prec 14).
+            HirExpressionKind::ShapedCompare(compare) => {
+                if self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::GLYPH)
+                    || matches!(
+                        compare.operands,
+                        radix_types::shaped_compare::ShapedCompareOperands::ScalarShape { .. }
+                    )
+                {
+                    5
+                } else {
+                    14
+                }
+            }
             // A reduction's source is one operand or a written range, and a braced
             // body or its clauses end it (ruling 2026-11-16), so an operator after it
             // applies to its result: it is a bare operand. A compact `∴ expr` body

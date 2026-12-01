@@ -1,0 +1,26 @@
++++ toml
+term = "⊏"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "comparison", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "Square comparisons reject operands from different shaped families (such as tensor vs vector)."
+syntax = "<tensor> ⊏ <vector> — rejected"
+related = ["⊏", "tensor", "vector"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:shaped_compare_family_mismatch"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ⊏ — tensor and vector belong to different shaped families
+# =============================================================================
+
+main {
+    let tf32[3] t ↤ [1.0, 2.0, 3.0]
+    let vf32[3] v ↤ [2.0, 3.0, 4.0]
+    print t ⊏ v
+}

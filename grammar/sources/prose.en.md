@@ -1203,6 +1203,21 @@ integers of any width and policy `≡`/`≢` compare by exact value, as `≺` do
 across number families they are unchanged.) A comparison stores nothing, so the family-crossing rule
 does not reach it.
 
+**Whole-aggregate square comparisons.** The square lattice glyphs `⊏` (`U+228F`),
+`⊑` (`U+2291`), `⊐` (`U+2290`), and `⊒` (`U+2292`) sit at the comparison tier
+alongside `≺ ≻ ≼ ≽ ∈ ∉` and are backed 1-for-1 by the zero-underscore methods
+`below`, `beloweq`, `above`, and `aboveeq` on numeric `tensor`, `vector`, and
+`matrix`. Each tests whether every element satisfies `<`, `<=`, `>`, or `>=`
+(all-strict, not Pareto) and returns a single scalar `bool` through a fused
+boolean reduction without allocating an intermediate mask buffer. Operands are
+either two equal-shape aggregates from the same family with matching numeric
+element type, or one numeric shaped aggregate and a matching scalar (both
+broadcast directions for glyphs; same-shape or scalar argument for methods). Any
+floating-point `NaN` yields `false`; empty shapes evaluate vacuously to `true`.
+Non-shaped operands (sets, ranges, lists, strings, scalar pairs), cross-family
+pairs, non-numeric elements, shape mismatches, and element-type mismatches are
+rejected with structured diagnostics.
+
 **Conversion.** `↦` is the checked, recoverable form (`∷` states only
 what the compiler can prove, and `↦` is a check). Into a trapping integer type
 it is a magnitude-checked narrowing that fails through `⇥`, `⊥` or `capta`. Into

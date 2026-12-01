@@ -1202,6 +1202,38 @@ fn set_inclusion_relations_use_math_stems() {
 }
 
 #[test]
+fn shaped_compare_methods_registered_on_tensor_vector_and_matrix() {
+    for receiver in [
+        IntrinsicReceiver::Tensor,
+        IntrinsicReceiver::Vector,
+        IntrinsicReceiver::Matrix,
+    ] {
+        for name in ["below", "beloweq", "above", "aboveeq"] {
+            let entry = lookup_method(receiver, name, 1)
+                .unwrap_or_else(|| panic!("{receiver:?}.{name}/1 missing"));
+            assert_eq!(entry.return_kind, IntrinsicReturnKind::Bool);
+            assert_eq!(entry.mir_kind, IntrinsicMirKind::CodegenOnly);
+            assert!(!entry.failable);
+            assert!(lookup_method(receiver, name, 0).is_none());
+        }
+    }
+    for non_shaped in [
+        IntrinsicReceiver::Set,
+        IntrinsicReceiver::List,
+        IntrinsicReceiver::Range,
+        IntrinsicReceiver::String,
+        IntrinsicReceiver::Numeric,
+    ] {
+        for name in ["below", "beloweq", "above", "aboveeq"] {
+            assert!(
+                lookup_method(non_shaped, name, 1).is_none(),
+                "{non_shaped:?} must not expose {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn staged_attention_rows_are_not_available_to_source_lookup() {
     for (row, arity) in super::ATTENTION_ROWS.iter().zip([3, 5]) {
         assert_eq!(row.arg_count, arity);

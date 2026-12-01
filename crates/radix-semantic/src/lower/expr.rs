@@ -185,6 +185,10 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
                     | radix_syntax::BinOp::SubsetEq
                     | radix_syntax::BinOp::Supset
                     | radix_syntax::BinOp::SupsetEq
+                    | radix_syntax::BinOp::SquareBelow
+                    | radix_syntax::BinOp::SquareBelowEq
+                    | radix_syntax::BinOp::SquareAbove
+                    | radix_syntax::BinOp::SquareAboveEq
             ) {
                 lowerer
                     .presentation
@@ -850,6 +854,34 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::SupsetEq => {
                 return self.lower_inclusion_glyph("supseteq", lhs, rhs);
             }
+            radix_syntax::BinOp::SquareBelow => {
+                return self.lower_shaped_compare(
+                    radix_types::shaped_compare::ShapedCompareOp::Below,
+                    lhs,
+                    rhs,
+                );
+            }
+            radix_syntax::BinOp::SquareBelowEq => {
+                return self.lower_shaped_compare(
+                    radix_types::shaped_compare::ShapedCompareOp::BelowEq,
+                    lhs,
+                    rhs,
+                );
+            }
+            radix_syntax::BinOp::SquareAbove => {
+                return self.lower_shaped_compare(
+                    radix_types::shaped_compare::ShapedCompareOp::Above,
+                    lhs,
+                    rhs,
+                );
+            }
+            radix_syntax::BinOp::SquareAboveEq => {
+                return self.lower_shaped_compare(
+                    radix_types::shaped_compare::ShapedCompareOp::AboveEq,
+                    lhs,
+                    rhs,
+                );
+            }
         };
 
         HirExpressionKind::Binary(op, Box::new(lhs), Box::new(rhs))
@@ -913,6 +945,29 @@ impl Lowerer<'_> {
             }],
             None,
         )
+    }
+
+    /// Lower a square lattice comparison glyph (`⊏`, `⊑`, `⊐`, `⊒`) directly
+    /// into `HirExpressionKind::ShapedCompare`; typecheck fills the resolved
+    /// family, element type, shape, and broadcast mode.
+    fn lower_shaped_compare(
+        &self,
+        op: radix_types::shaped_compare::ShapedCompareOp,
+        lhs: HirExpression,
+        rhs: HirExpression,
+    ) -> HirExpressionKind {
+        HirExpressionKind::ShapedCompare(radix_types::shaped_compare::ShapedCompare {
+            op,
+            ty: radix_types::shaped_compare::ShapedCompareType {
+                family: radix_types::shaped_compare::ShapedFamily::Tensor,
+                element: radix_types::TypeId(0),
+                shape: radix_types::IndexId(0),
+            },
+            operands: radix_types::shaped_compare::ShapedCompareOperands::Shapes {
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            },
+        })
     }
 
     /// Lower a unary expression.

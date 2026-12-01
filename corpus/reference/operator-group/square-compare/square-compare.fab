@@ -1,0 +1,145 @@
++++ toml
+term = "⊏"
+explains = ["⊏", "⊑", "⊐", "⊒"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "comparison", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt"]
+category = "comparison"
+canonical = true
+summary = "Fused whole-aggregate square comparison glyphs (⊏, ⊑, ⊐, ⊒) and methods (below, beloweq, above, aboveeq) on tensor, vector, and matrix."
+syntax = "<shaped> ⊏ <shaped|scalar> | <scalar> ⊏ <shaped> | <shaped>.below(<shaped|scalar>)"
+related = ["⊔", "⊓", "≺", "tensor", "vector", "matrix"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ⊏ / ⊑ / ⊐ / ⊒ and below / beloweq / above / aboveeq — fused shaped comparisons.
+# =============================================================================
+#
+# What this teaches:
+#   • Each square glyph compares every element of a numeric tensor, vector, or
+#     matrix and returns one scalar bool without allocating a boolean mask.
+#   • `⊏` and `⊐` are all-strict (every coordinate must be strictly ordered, not
+#     Pareto); `⊑` and `⊒` allow coordinate equality.
+#   • Both glyph scalar broadcast directions (`shape ⊒ scalar` and
+#     `scalar ⊑ shape`) and method forms (`below`, `beloweq`, `above`, `aboveeq`)
+#     share the same fused operation.
+#   • Any floating-point NaN makes all four return false; empty shapes evaluate
+#     vacuously to true.
+
+main {
+    # Tensor f32: same-shape glyphs and methods + strict equality edges.
+    let tf32[3] lo ↤ [1.0, 2.0, 3.0]
+    let tf32[3] hi ↤ [2.0, 3.0, 4.0]
+    let tf32[3] touch ↤ [1.0, 3.0, 4.0]
+    print lo ⊏ hi
+    print lo.below(hi)
+    print lo ⊏ touch
+    print lo ⊑ touch
+    print lo.beloweq(touch)
+    print hi ⊐ lo
+    print hi.above(lo)
+    print touch ⊐ lo
+    print touch ⊒ lo
+    print touch.aboveeq(lo)
+
+    # Tensor f32: scalar broadcast in both directions.
+    print 0.0 ⊏ lo
+    print 1.0 ⊏ lo
+    print 1.0 ⊑ lo
+    print hi ⊐ 1.5
+    print hi ⊒ 2.0
+    print hi.above(1.5)
+    print hi.aboveeq(2.0)
+
+    # Tensor i32: signed integer elements.
+    let ti32[3] ilo ↤ [-2, 0, 5]
+    let ti32[3] ihi ↤ [-1, 1, 6]
+    print ilo ⊏ ihi
+    print -3 ⊏ ilo
+    print ihi ⊒ -1
+
+    # Vector f32: glyphs, methods, and both broadcast directions.
+    let vf32[3] va ↤ [1.0, 2.0, 3.0]
+    let vf32[3] vb ↤ [2.0, 4.0, 6.0]
+    print va ⊏ vb
+    print va.below(vb)
+    print 1.0 ⊑ va
+    print vb.aboveeq(2.0)
+    print vb ⊐ 2.0
+
+    # Matrix f32: glyphs, methods, and both broadcast directions.
+    let mf32[2, 2] ma ↤ [[1.0, 2.0], [3.0, 4.0]]
+    let mf32[2, 2] mb ↤ [[2.0, 3.0], [4.0, 5.0]]
+    print ma ⊏ mb
+    print mb.above(ma)
+    print 0.5 ⊏ ma
+    print ma.beloweq(4.0)
+    print ma ⊏ 4.0
+
+    # NaN makes all four return false (in left, right, or scalar).
+    let tf32[3] has_nan ↤ [1.0, nan, 3.0]
+    print has_nan ⊏ hi
+    print has_nan ⊑ hi
+    print has_nan ⊐ lo
+    print has_nan ⊒ lo
+    print hi ⊏ nan
+    print nan ⊑ hi
+
+    # Empty shaped tensor evaluates vacuously to true.
+    let tensor<f32, [0]> empty_a ← empty
+    let tensor<f32, [0]> empty_b ← empty
+    print empty_a ⊏ empty_b
+    print empty_a ⊑ empty_b
+    print empty_a ⊐ empty_b
+    print empty_a ⊒ empty_b
+    print empty_a ⊏ 0.0
+    print 0.0 ⊏ empty_a
+    print empty_a.below(empty_b)
+    print empty_a.aboveeq(nan)
+}
+
++++ text stdout
+true
+true
+false
+true
+true
+true
+true
+false
+true
+true
+true
+false
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+false
+true
+true
+true
+true
+false
+false
+false
+false
+false
+false
+false
+true
+true
+true
+true
+true
+true
+true
+true

@@ -509,6 +509,10 @@ cross_entropy = "cross_entropy"
 softmax = "softmax"
 eq = "eq"
 neq = "neq"
+below = "below"
+beloweq = "beloweq"
+above = "above"
+aboveeq = "aboveeq"
 transpose = "transpose"
 # K6: an explicit zero-copy broadcast view; `expande` remains the Latin id.
 expande = "expanded"
@@ -4005,6 +4009,26 @@ help = "use × only with two width-3 vectors; use ⊙ for an elementwise product
 [diagnostics.SEM011.issues.glyph_hadamard_shapes_mismatch]
 message = "operator {op} requires identical operand shapes"
 help = "use `↦` to reshape the operands to identical shapes before applying {op}"
+
+[diagnostics.SEM011.issues.shaped_compare_requires_shaped]
+message = "operator {op} requires at least one shaped numeric aggregate ({tensor}, {vector}, or {matrix})"
+help = "use ⊏/⊑/⊐/⊒ on numeric {tensor}, {vector}, or {matrix} operands; use ≺/≼/≻/≽ for scalars or subset/subseteq/supset/supseteq for sets"
+
+[diagnostics.SEM011.issues.shaped_compare_family_mismatch]
+message = "operator {op} cannot compare operands from different aggregate families"
+help = "compare two shaped aggregates from the same family ({tensor}, {vector}, or {matrix}), or broadcast one shaped aggregate against a matching scalar"
+
+[diagnostics.SEM011.issues.shaped_compare_numeric_element_required]
+message = "operator {op} requires fixed numeric elements"
+help = "use fixed integer or binary float elements for shaped comparisons"
+
+[diagnostics.SEM011.issues.shaped_compare_shape_mismatch]
+message = "operator {op} requires operands with equal shapes"
+help = "compare two same-family shaped aggregates of equal shape, or broadcast against a single scalar"
+
+[diagnostics.SEM011.issues.shaped_compare_element_type_mismatch]
+message = "operator {op} operands have different numeric element types"
+help = "convert one operand with `↦` so both operands share the same numeric element type"
 
 [diagnostics.SEM011.issues.glyph_transpose_operands_unsupported]
 message = "⊺ applies only to tensor values"

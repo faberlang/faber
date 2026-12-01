@@ -1,0 +1,26 @@
++++ toml
+term = "⊏"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "figura", "figura_list", "comparison", "expression", "literal", "nota_stmt"]
+category = "comparison"
+canonical = false
+summary = "Square comparisons require numeric elements and reject boolean or non-numeric shaped aggregates."
+syntax = "<tensor<bool, [2]>> ⊏ <tensor<bool, [2]>> — rejected"
+related = ["⊏", "tensor"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM011:shaped_compare_numeric_element_required"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ⊏ — non-numeric tensor elements are rejected
+# =============================================================================
+
+main {
+    let tensor<bool, [2]> a ↤ [false, true]
+    let tensor<bool, [2]> b ↤ [true, true]
+    print a ⊏ b
+}

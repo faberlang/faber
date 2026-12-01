@@ -56,6 +56,8 @@ mod numeric;
 pub(in crate::passes::typecheck) mod operands;
 /// Queue/stack arithmetic, Hadamard admission, and shared result-container construction.
 mod queue_stack_lift;
+/// Fused whole-aggregate ordered comparisons (`⊏`, `⊑`, `⊐`, `⊒` and `below`/`beloweq`/`above`/`aboveeq`).
+pub(in crate::passes::typecheck) mod shaped_compare;
 /// Tensor/register lifting, shape-preserving scalar broadcasts, and mask selects.
 mod tensor_lift;
 

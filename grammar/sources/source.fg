@@ -557,6 +557,34 @@ role = "comparison"
 claiming_slots = ["comparison"]
 
 [[glyphs]]
+glyph = "⊏"
+codepoint = "U+228F"
+unicode_name = "SQUARE IMAGE OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊑"
+codepoint = "U+2291"
+unicode_name = "SQUARE IMAGE OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊐"
+codepoint = "U+2290"
+unicode_name = "SQUARE ORIGINAL OF"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
+glyph = "⊒"
+codepoint = "U+2292"
+unicode_name = "SQUARE ORIGINAL OF OR EQUAL TO"
+role = "comparison"
+claiming_slots = ["comparison"]
+
+[[glyphs]]
 glyph = "⊗"
 codepoint = "U+2297"
 unicode_name = "CIRCLED TIMES"
@@ -1674,16 +1702,19 @@ equality   := comparison equality_tail*
 # type test (`est` / `non est`) with a *type* on the right.
 equality_tail := ('≡' | '≢' | '≅' | '≇' | '≈' | '≉') comparison
                | ('est' | 'non' 'est') type_annotation
-comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇') format_expr)*
+comparison := format_expr (('≺' | '≻' | '≼' | '≽' | '∈' | '∉' | '⊂' | '⊆' | '⊃' | '⊇' | '⊏' | '⊑' | '⊐' | '⊒') format_expr)*
 # Ordering operators use the canonical Unicode glyphs `≺`/`≻`/`≼`/`≽`;
 # membership uses the glyphs `∈`/`∉` (element of / not an element of);
-# set inclusion uses the glyphs `⊂`/`⊆`/`⊃`/`⊇` (strict subset, subset or
-# equal, strict superset, superset or equal), backed 1-to-1 by the set
-# intrinsic methods `subset`, `subseteq`, `supset`, and `supseteq`. One
-# membership operator covers collection membership and range containment; the
-# semantic pass dispatches on the right operand's type, not on the spelling.
-# `∉` is the first-class negation (not sugar over `non`), and there is no ASCII
-# spelling.
+# set inclusion uses the curved glyphs `⊂`/`⊆`/`⊃`/`⊇` (strict subset, subset
+# or equal, strict superset, superset or equal), backed 1-to-1 by the set
+# intrinsic methods `subset`, `subseteq`, `supset`, and `supseteq`;
+# fused whole-aggregate shaped comparisons use the square lattice glyphs
+# `⊏`/`⊑`/`⊐`/`⊒` on numeric `tensor`, `vector`, and `matrix` (returning a
+# single scalar `bool` without allocating a boolean mask; backed 1-for-1 by the
+# methods `below`, `beloweq`, `above`, `aboveeq`). One membership operator
+# covers collection membership and range containment; the semantic pass
+# dispatches on the right operand's type, not on the spelling. `∉` is the
+# first-class negation (not sugar over `non`), and there is no ASCII spelling.
 # `¶` (D2.1) is looser than arithmetic and tighter than comparison, so both
 # operands of a comparison see the format tier first: `a + b ¶ ".2" ≼ 100 ¶ ".2"`
 # is `(a + b ¶ ".2") ≼ (100 ¶ ".2")`. The spec must be a string literal

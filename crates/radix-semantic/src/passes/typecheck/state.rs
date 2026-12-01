@@ -1205,6 +1205,8 @@ pub(crate) struct ExprHandoffState {
     pub(crate) twin_probed_receiver: Option<(HirId, TypeId)>,
     /// Conversion arm selected by the innermost checked failable call.
     pub(crate) pending_conversion: Option<DefId>,
+    /// Prepared shaped-comparison rewrite for a checked `.below`/`.beloweq`/`.above`/`.aboveeq` call.
+    pub(crate) pending_shaped_compare: Option<super::ops::shaped_compare::ShapedCompareRewrite>,
     /// When set, the next checked closure's first parameter is a chorda scalar predicate slot.
     pub(crate) mark_chorda_scalar_closure_param: bool,
 }

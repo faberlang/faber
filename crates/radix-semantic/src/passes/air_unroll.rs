@@ -826,6 +826,37 @@ fn rewrite_nested_expr(
                 multiplicity,
             );
         }
+        HirExpressionKind::ShapedCompare(compare) => {
+            let (lhs, rhs) = compare.operands.both_mut();
+            rewrite_nested_expr(
+                presentation,
+                lhs,
+                root_locals,
+                lanes,
+                interner,
+                ids,
+                errors,
+                mask,
+                types,
+                fullness,
+                emitted_lanes,
+                multiplicity,
+            );
+            rewrite_nested_expr(
+                presentation,
+                rhs,
+                root_locals,
+                lanes,
+                interner,
+                ids,
+                errors,
+                mask,
+                types,
+                fullness,
+                emitted_lanes,
+                multiplicity,
+            );
+        }
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Field(operand, _)
         | HirExpressionKind::Comptime(operand)

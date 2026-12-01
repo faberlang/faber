@@ -589,10 +589,36 @@ impl super::FaberCodegen<'_> {
                     radix_codegen_shared::carried_reduce_target_unsupported_named("HirFaber"),
                 );
             }
-            HirExpressionKind::ShapedCompare(_) => {
-                self.record_type_emission_error(
-                    radix_codegen_shared::shaped_compare_target_unsupported_named("HirFaber"),
-                );
+            HirExpressionKind::ShapedCompare(compare) => {
+                let emit_glyph = self
+                    .presentation
+                    .expr_surface
+                    .has_flag(expr.id, ExprWitnessFlags::GLYPH)
+                    || matches!(
+                        compare.operands,
+                        radix_types::shaped_compare::ShapedCompareOperands::ScalarShape { .. }
+                    );
+                if emit_glyph {
+                    // Comparison tier (prec 5), left-associative with `≺`/`≻`/`≼`/`≽`.
+                    self.write_expr_prec_env(compare.operands.left(), 4, env, writer);
+                    let glyph = match compare.op {
+                        radix_types::shaped_compare::ShapedCompareOp::Below => " ⊏ ",
+                        radix_types::shaped_compare::ShapedCompareOp::BelowEq => " ⊑ ",
+                        radix_types::shaped_compare::ShapedCompareOp::Above => " ⊐ ",
+                        radix_types::shaped_compare::ShapedCompareOp::AboveEq => " ⊒ ",
+                    };
+                    writer.write(glyph);
+                    self.write_expr_prec_env(compare.operands.right(), 5, env, writer);
+                } else {
+                    self.write_expr_prec_env(compare.operands.left(), 13, env, writer);
+                    writer.write(".");
+                    let canonical = compare.op.name();
+                    let localized = env.surface.intrinsic_surface(canonical);
+                    writer.write(localized.as_deref().unwrap_or(canonical));
+                    writer.write("(");
+                    self.write_expr_env(compare.operands.right(), env, writer);
+                    writer.write(")");
+                }
             }
             HirExpressionKind::Error => writer.write(
                 env.surface

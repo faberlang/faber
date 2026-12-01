@@ -148,15 +148,18 @@
 # SEM008.issues.policy_hole_conflict (message + help); en/la carry it.
 # 2026-12-01: +4 each for SEM010.issues.inclusion_requires_set and
 # SEM010.issues.inclusion_operand_type_mismatch (message + help each); en/la carry them.
+# 2026-12-01: +10 each for five SEM011.issues.shaped_compare_* rows
+# (requires_shaped, family_mismatch, numeric_element_required, shape_mismatch,
+# element_type_mismatch; message + help each); en/la carry them.
 [budget]
-ar = 1111
-hi = 1112
-"th-TH" = 1112
-vi = 1113
-"zh-Hans" = 1118
-"zh-Hant" = 1120
-es = 2632
-"pt-BR" = 2632
-de = 2632
-fr = 2632
-ru = 2632
+ar = 1121
+hi = 1122
+"th-TH" = 1122
+vi = 1123
+"zh-Hans" = 1128
+"zh-Hant" = 1130
+es = 2642
+"pt-BR" = 2642
+de = 2642
+fr = 2642
+ru = 2642
