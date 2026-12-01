@@ -720,10 +720,114 @@ impl TypeChecker<'_> {
                 self.error_type
             }
         };
+        let ty = self.wrap_rounding_result(expr, ty, expected, store);
         KindCheck::Checked {
             ty,
             field_walk,
             rewrite_copy_into_to_sink,
         }
+    }
+
+    /// Wrap an uncommitted whole-number rounding call in an implicit conversion when its
+    /// enclosing context expects a different float width, decimal, or integer carrier.
+    fn wrap_rounding_result(
+        &mut self,
+        expr: &mut HirExpression,
+        ty: TypeId,
+        expected: Option<TypeId>,
+        store: Option<StoreSite>,
+    ) -> TypeId {
+        let HirExpressionKind::MethodCall(_, name, type_args, args, _) = &expr.kind else {
+            return ty;
+        };
+        if !type_args.is_empty()
+            || !args.is_empty()
+            || !super::intrinsics::is_rounding_method_symbol(self, *name)
+            || ty == self.error_type
+        {
+            return ty;
+        }
+        let hint_name = self.interner.and_then(|interner| {
+            let raw = interner.resolve(*name);
+            let canonical = raw.strip_prefix("__faber_glyph_round:").unwrap_or(raw);
+            let hint = match canonical {
+                "floor" => "floor",
+                "ceiling" => "ceil",
+                "round" => "half_even",
+                "truncate" => "trunc",
+                _ => return None,
+            };
+            interner.lookup(hint)
+        });
+        let ty_res = self.resolve_inferred_type(ty);
+        let is_d64 = matches!(
+            self.types.get(ty_res),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+        );
+        let target_ty = match expected {
+            None => {
+                if is_d64 {
+                    self.number_type()
+                } else {
+                    return ty;
+                }
+            }
+            Some(exp) => {
+                let exp_clean = self.numeric_expected_type(self.resolve_inferred_type(exp));
+                if self.types.equals(ty_res, exp_clean) {
+                    return ty;
+                }
+                if matches!(self.types.get(exp_clean), Type::Infer(_)) {
+                    if is_d64 {
+                        self.number_type()
+                    } else {
+                        return ty;
+                    }
+                } else if matches!(
+                    self.types.get(exp_clean),
+                    Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+                ) {
+                    exp_clean
+                } else if self.numeric_shape(exp_clean).is_some() {
+                    exp_clean
+                } else {
+                    return ty;
+                }
+            }
+        };
+        let target_is_int = !matches!(
+            self.types.get(target_ty),
+            Type::Primitive(Primitive::Float)
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+                | Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+        ) && !self.is_float_param_type(target_ty);
+        let params = if target_is_int {
+            hint_name.into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        let source = HirExpression {
+            id: expr.id,
+            kind: std::mem::replace(&mut expr.kind, HirExpressionKind::Error),
+            ty: Some(ty_res),
+            span: expr.span,
+        };
+        expr.id = self.fresh_hir_id();
+        expr.kind = HirExpressionKind::Conversion {
+            source: Box::new(source),
+            target: radix_hir::HirConversionTarget::Type(target_ty),
+            params,
+            recovery: None,
+            route: None,
+            implicit: if is_d64 {
+                None
+            } else {
+                store.map(|s| self.hir_store_site(s))
+            },
+        };
+        expr.ty = Some(target_ty);
+        target_ty
     }
 }

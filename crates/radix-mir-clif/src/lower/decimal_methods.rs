@@ -48,6 +48,28 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
                 self.decimal_extremum(op, args, handle)?
             }
+            MirCollectionOp::Floor
+            | MirCollectionOp::Ceiling
+            | MirCollectionOp::Round
+            | MirCollectionOp::Truncate => {
+                let want_int = if let Some(place) = destination {
+                    let dest_ty = self.place_type(place)?;
+                    !matches!(
+                        self.state.input.types.get(dest_ty.semantic_id()),
+                        crate::lower::Type::SizedNumeric(
+                            crate::lower::Primitive::Int,
+                            crate::lower::NumericWidth::D64,
+                        )
+                    )
+                } else {
+                    false
+                };
+                if want_int {
+                    let int_val = self.decimal_round_to_int(op, handle)?;
+                    return self.finish_collection(destination, (Some(int_val), Rep::Int));
+                }
+                self.decimal_round(op, handle)?
+            }
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "decimal_scalar_method",
@@ -132,5 +154,34 @@ impl FunctionLower<'_, '_> {
         // Strict ordering leaves equal values on the other operand, retaining that exact handle.
         let pick_receiver = self.builder.ins().icmp(cc, order, zero);
         Ok(self.builder.ins().select(pick_receiver, handle, other))
+    }
+
+    /// Round a decimal handle to an `i64` using the selected rounding mode.
+    fn decimal_round_to_int(&mut self, op: MirCollectionOp, handle: Value) -> Lowered<Value> {
+        let mode = match op {
+            MirCollectionOp::Floor => 0,
+            MirCollectionOp::Ceiling => 1,
+            MirCollectionOp::Round => 2,
+            MirCollectionOp::Truncate => 3,
+            _ => return Err(Decline::new("non-rounding decimal op")),
+        };
+        let mode = self.builder.ins().iconst(types::I32, mode);
+        let low = self.builder.ins().iconst(types::I64, i64::MIN);
+        let high = self.builder.ins().iconst(types::I64, i64::MAX);
+        let integer = self
+            .call_runtime(&abi::DEC_TO_INT, &[handle, mode, low, high])?
+            .ok_or_else(|| Decline::new("decimal rounding integer result"))?;
+        let status = self.parse_status()?;
+        self.builder
+            .ins()
+            .trapnz(status, crate::lower::TrapCode::unwrap_user(1));
+        Ok(integer)
+    }
+
+    /// Round a decimal handle to an integral decimal handle using the selected rounding mode.
+    fn decimal_round(&mut self, op: MirCollectionOp, handle: Value) -> Lowered<Value> {
+        let integer = self.decimal_round_to_int(op, handle)?;
+        self.call_runtime(&abi::DEC_INT, &[integer])?
+            .ok_or_else(|| Decline::new("decimal rounding result"))
     }
 }

@@ -285,8 +285,8 @@ incipit {
 fn scalar_extremum_and_rounding_methods_on_matching_widths_lower_directly() {
     // The extremum receiver lift must leave ordinary scalar calls alone: a numerus or
     // fractus receiver at the call's own width keeps the direct clamp call, `absolute`
-    // and `signum` keep their receivers, and the rounding family keeps its failable
-    // conversions.
+    // and `signum` keep their receivers, and the rounding family lowers
+    // directly without a failable `try_call` wrapper (#5695).
     let source = r"
 incipit {
     sit numerus n ← -7
@@ -325,12 +325,9 @@ incipit {
         dump.contains("runtime collection minimum(_1, const float 2.5) -> ty#2"),
         "fractus clamp keeps its receiver and width:\n{dump}"
     );
+    assert!(!dump.contains("try_call"), "rounding lowers without failable try_call:\n{dump}");
     assert!(
-        dump.contains("try_call f1(_1) ok"),
-        "rounding keeps its failable call form:\n{dump}"
-    );
-    assert!(
-        dump.contains("runtime convert runtime ty#2 -> ty#1 hints"),
-        "rounding converts its fractus carrier to numerus:\n{dump}"
+        dump.contains("runtime collection round(_1) -> ty#1"),
+        "rounding lowers directly to the round collection op:\n{dump}"
     );
 }

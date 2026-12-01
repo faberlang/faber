@@ -20,6 +20,18 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::Round => self.builder.ins().nearest(handle),
             _ => self.builder.ins().trunc(handle),
         };
+        if let Some(place) = destination {
+            let dest_ty = self.place_type(place)?;
+            if matches!(
+                self.state.input.types.get(dest_ty.semantic_id()),
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
+                    | Type::PolicyFloat(..)
+                    | Type::RangedFloat { .. }
+            ) {
+                return self.finish_collection(destination, (Some(rounded), Rep::Float));
+            }
+        }
         let converted = self.builder.ins().fcvt_to_sint(types::I64, rounded);
         self.finish_collection(destination, (Some(converted), Rep::Int))
     }

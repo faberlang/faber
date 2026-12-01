@@ -107,6 +107,8 @@ struct IntrinsicTypeContext {
     value: Option<TypeId>,
     /// Resolved receiver, always `Some` for `from_receiver_type` results.
     receiver_ty: Option<TypeId>,
+    /// Optional enclosing type expectation for uncommitted whole-number rounding.
+    expected_ty: Option<TypeId>,
 }
 
 impl IntrinsicTypeContext {
@@ -130,6 +132,7 @@ impl IntrinsicTypeContext {
                 key: None,
                 value: None,
                 receiver_ty: Some(resolved),
+                expected_ty: None,
             };
         }
         match checker.types.get(resolved) {
@@ -152,12 +155,14 @@ impl IntrinsicTypeContext {
                 key: None,
                 value: None,
                 receiver_ty: Some(resolved),
+                expected_ty: None,
             },
             Type::Map(key, value) | Type::Ledger(key, value) => Self {
                 inner: None,
                 key: Some(*key),
                 value: Some(*value),
                 receiver_ty: Some(resolved),
+                expected_ty: None,
             },
             // Byte buffers expose the same numeric element to intrinsic recipes
             // as a list of unsigned eight-bit integers.
@@ -175,6 +180,7 @@ impl IntrinsicTypeContext {
                     key: None,
                     value: None,
                     receiver_ty: Some(resolved),
+                    expected_ty: None,
                 }
             }
             _ => Self {
@@ -182,6 +188,7 @@ impl IntrinsicTypeContext {
                 key: None,
                 value: None,
                 receiver_ty: Some(resolved),
+                expected_ty: None,
             },
         }
     }
@@ -207,13 +214,49 @@ fn receiver_families_for_id(
     payload_ty: TypeId,
     resolved: &Type,
 ) -> &'static [IntrinsicReceiver] {
-    if checker.is_float_param_type(payload_ty) {
+    if checker.is_float_param_type(payload_ty)
+        || matches!(
+            resolved,
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+        )
+    {
         &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
     } else if checker.is_integer_param_type(payload_ty) {
         receiver_families(&Type::Primitive(Primitive::Int))
     } else {
         receiver_families(resolved)
     }
+}
+
+/// Whether `id` is one of the four scalar rounding intrinsics (`floor`, `round`, `ceiling`, `truncate`).
+pub(in crate::passes::typecheck) fn is_rounding_intrinsic_id(id: IntrinsicId) -> bool {
+    matches!(
+        id,
+        IntrinsicId::Floor | IntrinsicId::Ceiling | IntrinsicId::Round | IntrinsicId::Truncate
+    )
+}
+
+/// Whether a method call symbol refers to a scalar rounding glyph or rounding method
+/// in the active locale pack.
+pub(in crate::passes::typecheck) fn is_rounding_method_symbol(
+    checker: &TypeChecker<'_>,
+    name: Symbol,
+) -> bool {
+    let Some(interner) = checker.interner else {
+        return false;
+    };
+    let raw = interner.resolve(name);
+    let canonical = if let Some(stripped) = raw.strip_prefix("__faber_glyph_round:") {
+        stripped
+    } else if let Some(pack) = checker.config.locale_pack
+        && pack.metadata.id != "la"
+    {
+        pack.intrinsic_canonical(IntrinsicReceiver::Float, raw)
+            .unwrap_or(raw)
+    } else {
+        raw
+    };
+    IntrinsicId::from_canonical_key(canonical).is_some_and(is_rounding_intrinsic_id)
 }
 
 /// Sign-negating `Numeric` methods an `unsigned U` body cannot call: its instances have no
@@ -370,7 +413,12 @@ fn lookup_intrinsic_row_for_id(
     method: &str,
     arg_count: usize,
 ) -> Option<&'static MethodIntrinsic> {
-    if checker.is_float_param_type(payload_ty) {
+    if checker.is_float_param_type(payload_ty)
+        || (matches!(
+            resolved,
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+        ) && IntrinsicId::from_canonical_key(method).is_some_and(is_rounding_intrinsic_id))
+    {
         lookup_intrinsic_row(&Type::Primitive(Primitive::Float), method, arg_count)
     } else if checker.is_integer_param_type(payload_ty) {
         if checker.is_unsigned_param_type(payload_ty)
@@ -596,6 +644,7 @@ pub(super) fn check_intrinsic_method_call(
     name: &mut Symbol,
     explicit_type_args: &[TypeId],
     args: &mut [HirCallArg],
+    expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> Option<TypeId> {
     // Applied aliases dispatch on their substituted builtin carrier rather
@@ -689,6 +738,24 @@ pub(super) fn check_intrinsic_method_call(
         *name = canonical_symbol;
     }
     let entry = entry?;
+    // Rounding methods are the infallible twins of the rounding glyphs (#5695):
+    // carry the glyph marker so every backend lowers both spellings identically.
+    if !is_rounding_glyph
+        && entry.receiver == IntrinsicReceiver::Float
+        && matches!(
+            IntrinsicId::from_canonical_key(entry.faber_name),
+            Some(
+                IntrinsicId::Floor
+                    | IntrinsicId::Ceiling
+                    | IntrinsicId::Round
+                    | IntrinsicId::Truncate
+            )
+        )
+        && let Some(interner) = checker.interner
+        && let Some(marker) = interner.lookup(&format!("__faber_glyph_round:{}", entry.faber_name))
+    {
+        *name = marker;
+    }
     // On modular receivers `subtrahe` is a value-returning wrapping operation,
     // not the in-place numeric mutation; use `subtracta`'s signature recipe.
     let entry = if is_modular
@@ -762,7 +829,8 @@ pub(super) fn check_intrinsic_method_call(
         entry.mir_kind,
         IntrinsicMirKind::Collection(radix_types::MirCollectionOp::TensorShift)
     ) {
-        let ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
+        let mut ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
+        ctx.expected_ty = expected;
         let params = resolve_param_types(checker, entry, &ctx);
         let ret = resolve_return_type(checker, entry, &ctx, span);
         check_tensor_method_args(checker, entry, &params, args, ret, span);
@@ -812,7 +880,8 @@ pub(super) fn check_intrinsic_method_call(
     let bounded_appende = bounded_appende || ranged_removal;
     let plain_list_receiver =
         matches!(resolved, Type::Array(_) | Type::Primitive(Primitive::Bytes));
-    let ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
+    let mut ctx = IntrinsicTypeContext::from_receiver_type(checker, payload_ty);
+    ctx.expected_ty = expected;
 
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) && !plain_list_receiver {
         checker.invalid_operand_types(ISSUE_EXTEND_REQUIRES_PLAIN_LIST, span);
@@ -1891,6 +1960,60 @@ fn optional_of(checker: &mut TypeChecker<'_>, inner: TypeId) -> TypeId {
 /// Shape-changing tensor rows publish fresh holes for `tensor_index` to constrain
 /// after argument checking, not final dimensions. Higher-order mapper/reducer rows
 /// have separate dispatch and return `error_type` if they reach this resolver.
+/// Choose the bare scalar result type for a scalar rounding glyph or method call.
+///
+/// Unconstrained, `Infer`, and `i64` expectations materialize float receivers as `i64`.
+/// Float or non-`i64` integer expectations preserve the receiver's bare float type (or
+/// `d64` for decimal receivers) so `expr_dispatch` can embed or convert without an
+/// intermediate `i64` detour.
+fn resolve_rounding_return_type(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: Option<TypeId>,
+    expected_ty: Option<TypeId>,
+) -> TypeId {
+    let Some(recv_ty) = receiver_ty else {
+        return checker.number_type();
+    };
+    let recv_resolved = checker.resolve_inferred_type(recv_ty);
+    if matches!(
+        checker.types.get(recv_resolved),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+    ) {
+        let Some(exp) = expected_ty else {
+            return checker.number_type();
+        };
+        let exp = checker.numeric_expected_type(checker.resolve_inferred_type(exp));
+        return match checker.numeric_shape(exp) {
+            Some(shape) if shape.is_decimal() => recv_resolved,
+            _ => checker.number_type(),
+        };
+    }
+    let recv_bare = match checker.types.get(recv_resolved) {
+        Type::PolicyFloat(_, width) => {
+            let width = *width;
+            checker.types.sized_numeric(Primitive::Float, width)
+        }
+        Type::RangedFloat { .. } => checker.types.ranged_float_base_existing(recv_resolved),
+        _ => recv_resolved,
+    };
+    let Some(exp) = expected_ty else {
+        return checker.number_type();
+    };
+    let exp = checker.numeric_expected_type(checker.resolve_inferred_type(exp));
+    if matches!(
+        checker.types.get(exp),
+        Type::Infer(_)
+            | Type::Primitive(Primitive::Int)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+    ) {
+        checker.number_type()
+    } else if checker.numeric_shape(exp).is_some() {
+        recv_bare
+    } else {
+        checker.number_type()
+    }
+}
+
 fn resolve_return_type(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1900,7 +2023,10 @@ fn resolve_return_type(
     match entry.return_kind {
         IntrinsicReturnKind::Void => checker.vacuum_type(),
         IntrinsicReturnKind::Bool => checker.bool_type(),
-        IntrinsicReturnKind::Int | IntrinsicReturnKind::IntFromFloat => checker.number_type(),
+        IntrinsicReturnKind::Int => checker.number_type(),
+        IntrinsicReturnKind::IntFromFloat => {
+            resolve_rounding_return_type(checker, ctx.receiver_ty, ctx.expected_ty)
+        }
         IntrinsicReturnKind::String => checker.text_type(),
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
             let Some(inner) = ctx.inner else {

@@ -44,7 +44,17 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         // Use the declared carrier so later comparisons do not see an unexpected Float.
         match self.types.get(return_ty.semantic_id()) {
             Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
+                if numeric.is_nan()
+                    || numeric.is_infinite()
+                    || numeric < -9_223_372_036_854_775_808.0
+                    || numeric >= 9_223_372_036_854_775_808.0
+                {
+                    return Err(RunnerError::internal(span, NUMERUS_OVERFLOW));
+                }
                 Ok(Value::Int(numeric as i64))
+            }
+            Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => {
+                Ok(Value::Float(f64::from(numeric as f32)))
             }
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 Ok(Value::Float(numeric))
@@ -54,6 +64,69 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 "numeric collection result type mismatch",
             )),
         }
+    }
+
+    /// Round a float or decimal scalar according to `op` and the destination carrier.
+    pub(super) fn round_scalar(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+        return_ty: MirType,
+        op: radix_types::MirCollectionOp,
+    ) -> Result<Value, RunnerError> {
+        let [receiver] = args else {
+            return Err(RunnerError::internal(span, "numeric collection arity"));
+        };
+        if let Some(scale) = self
+            .operand_decimal_width(receiver)
+            .and_then(crate::decimal_scale_factor)
+        {
+            let value = self.eval_operand(receiver, span)?;
+            let Value::Int(scaled) = value else {
+                return Err(RunnerError::internal(
+                    span,
+                    "decimal receiver type mismatch",
+                ));
+            };
+            let s = i128::from(scaled);
+            let sc = i128::from(scale);
+            let whole = match op {
+                radix_types::MirCollectionOp::Floor => s.div_euclid(sc),
+                radix_types::MirCollectionOp::Ceiling => (s + sc - 1).div_euclid(sc),
+                radix_types::MirCollectionOp::Round => {
+                    let q = s / sc;
+                    let r = s % sc;
+                    let abs_r = r.abs();
+                    let half = sc / 2;
+                    if abs_r > half || (abs_r == half && q % 2 != 0) {
+                        q + r.signum()
+                    } else {
+                        q
+                    }
+                }
+                radix_types::MirCollectionOp::Truncate => s / sc,
+                _ => return Err(RunnerError::internal(span, "non-rounding decimal op")),
+            };
+            let out = if matches!(
+                self.types.get(return_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            ) {
+                whole * sc
+            } else {
+                whole
+            };
+            let res =
+                i64::try_from(out).map_err(|_| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
+            return Ok(Value::Int(res));
+        }
+        let f = match op {
+            radix_types::MirCollectionOp::Floor => f64::floor,
+            radix_types::MirCollectionOp::Ceiling => f64::ceil,
+            radix_types::MirCollectionOp::Round => f64::round_ties_even,
+            radix_types::MirCollectionOp::Truncate => f64::trunc,
+            _ => return Err(RunnerError::internal(span, "non-rounding float op")),
+        };
+        self.map_numeric(args, span, return_ty, f, std::convert::identity, None)
     }
 
     /// Route extrema by result shape; scalar Inf avoids f64 promotion.

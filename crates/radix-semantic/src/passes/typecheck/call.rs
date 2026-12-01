@@ -1350,6 +1350,7 @@ impl TypeChecker<'_> {
                 name,
                 explicit_type_args,
                 args,
+                expected,
                 receiver.span,
             ) {
                 return result;

@@ -1416,24 +1416,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Bool,
         collection Approximate
     ),
-    // Rounding methods report NaN, ±∞, and out-of-i64-range inputs on `⇥ textus`,
-    // while the glyph twins (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) keep trapping.
-    MethodIntrinsic {
-        failable: true,
-        ..intrinsic!(Float, "floor", 0, &[], IntFromFloat, collection Floor)
-    },
-    MethodIntrinsic {
-        failable: true,
-        ..intrinsic!(Float, "round", 0, &[], IntFromFloat, collection Round)
-    },
-    MethodIntrinsic {
-        failable: true,
-        ..intrinsic!(Float, "ceiling", 0, &[], IntFromFloat, collection Ceiling)
-    },
-    MethodIntrinsic {
-        failable: true,
-        ..intrinsic!(Float, "truncate", 0, &[], IntFromFloat, collection Truncate)
-    },
+    // Rounding methods are the infallible twins of the glyphs (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`);
+    // fault behavior belongs to the destination box (#5695).
+    intrinsic!(Float, "floor", 0, &[], IntFromFloat, collection Floor),
+    intrinsic!(Float, "round", 0, &[], IntFromFloat, collection Round),
+    intrinsic!(Float, "ceiling", 0, &[], IntFromFloat, collection Ceiling),
+    intrinsic!(Float, "truncate", 0, &[], IntFromFloat, collection Truncate),
     // Scalar float and lifted tensor math share function identities, but use distinct MIR
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.

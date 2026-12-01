@@ -632,7 +632,7 @@ impl TypeChecker<'_> {
     }
 
     fn check_coalesce_option_rhs(&mut self, inner: TypeId, rhs: &mut HirExpression) -> TypeId {
-        let rhs_ty = if is_numeric_literal(rhs) {
+        let rhs_ty = if self.is_uncommitted_whole_number(rhs) {
             self.check_expr_with_expected(rhs, Some(inner))
         } else {
             self.check_expr(rhs)

@@ -1,18 +1,14 @@
-//! Issue #2453: `Fractus` rounding methods (`floor`/`round`/`ceiling`/`truncate`)
-//! are failable (`⇥ textus`),
-//! while the glyph twins (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) remain infallible in the type system.
+//! Issue #5695: `Fractus` rounding methods (`floor`/`round`/`ceiling`/`truncate`)
+//! are infallible twins of the rounding glyphs (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`) and require no handler.
 
 use crate::test_support;
 
-const REQUIRES_HANDLER: &str = "failable_call_requires_handler";
-
 #[test]
-fn fractus_rounding_methods_require_handler_when_unhandled_la() {
+fn fractus_rounding_methods_require_no_handler_la() {
     for method in ["floor", "round", "ceiling", "truncate"] {
-        test_support::assert_rejects_with_issue_la(
-            &format!("functio r(fractus x) → numerus {{ redde x.{method}() }}"),
-            REQUIRES_HANDLER,
-        );
+        test_support::assert_accepts_la(&format!(
+            "functio r(fractus x) → numerus {{ redde x.{method}() }}"
+        ));
     }
 }
 

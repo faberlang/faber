@@ -27,7 +27,10 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> (TypeId, TypeId) {
-        if self.body.posture.is_device_function() {
+        if self.body.posture.is_device_function()
+            || self.is_rounding_call_expr(lhs)
+            || self.is_rounding_call_expr(rhs)
+        {
             return self.check_arithmetic_operands_legacy(lhs, rhs, expected);
         }
         match (
@@ -79,7 +82,10 @@ impl TypeChecker<'_> {
         rhs: &mut HirExpression,
         expected: Option<TypeId>,
     ) -> (TypeId, TypeId) {
-        match (numeric_literal_family(lhs), numeric_literal_family(rhs)) {
+        match (
+            self.whole_or_literal_family(lhs),
+            self.whole_or_literal_family(rhs),
+        ) {
             (Some(_), Some(_)) => {
                 let lhs_ty = self
                     .check_expr_with_expected(lhs, self.literal_numeric_expected(lhs, expected));
@@ -141,7 +147,7 @@ impl TypeChecker<'_> {
         {
             return pair;
         }
-        if is_numeric_literal(lhs) && !is_numeric_literal(rhs) {
+        if self.is_uncommitted_whole_number(lhs) && !self.is_uncommitted_whole_number(rhs) {
             let rhs_ty = self.check_expr(rhs);
             let lhs_ty = self.check_integer_literal_beside_peer(shift, lhs, rhs_ty);
             return (lhs_ty, rhs_ty);
@@ -151,7 +157,7 @@ impl TypeChecker<'_> {
         if !shift && let Some(rhs_ty) = self.bits_peer_literal(rhs, lhs_ty) {
             return (lhs_ty, rhs_ty);
         }
-        let rhs_ty = if is_numeric_literal(rhs) {
+        let rhs_ty = if self.is_uncommitted_whole_number(rhs) {
             self.check_integer_literal_with_peer_hint(rhs, lhs_ty)
         } else {
             self.check_expr(rhs)
@@ -350,8 +356,13 @@ impl TypeChecker<'_> {
         expr: &HirExpression,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
-        let family = numeric_literal_family(expr)?;
         let expected = self.resolve_inferred_type(expected?);
+        if self.is_rounding_call_expr(expr) {
+            return self
+                .numeric_shape(expected)
+                .map(|_| self.numeric_expected_type(expected));
+        }
+        let family = numeric_literal_family(expr)?;
         self.numeric_shape(expected)
             .filter(|shape| literal_joins_shape(expr, family, *shape))
             .map(|_| self.numeric_expected_type(expected))
@@ -368,11 +379,49 @@ impl TypeChecker<'_> {
         expr: &HirExpression,
         peer: TypeId,
     ) -> Option<TypeId> {
-        let family = numeric_literal_family(expr)?;
         let peer = self.resolve_inferred_type(peer);
+        if self.is_rounding_call_expr(expr) {
+            return self
+                .numeric_shape(peer)
+                .map(|_| self.numeric_expected_type(peer));
+        }
+        let family = numeric_literal_family(expr)?;
         self.numeric_shape(peer)
             .filter(|shape| literal_joins_shape(expr, family, *shape))
             .map(|_| self.numeric_expected_type(peer))
+    }
+
+    /// Whether `expr` is a scalar rounding glyph or method call (including unary `-`).
+    pub(in crate::passes::typecheck) fn is_rounding_call_expr(&self, expr: &HirExpression) -> bool {
+        match &expr.kind {
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if type_args.is_empty() && args.is_empty() =>
+            {
+                super::super::intrinsics::is_rounding_method_symbol(self, *name)
+            }
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                self.is_rounding_call_expr(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `expr` behaves as an uncommitted whole number (`ℤ ↪ ℝ`): either a written
+    /// numeric literal or a scalar rounding expression.
+    pub(in crate::passes::typecheck) fn is_uncommitted_whole_number(
+        &self,
+        expr: &HirExpression,
+    ) -> bool {
+        is_numeric_literal(expr) || self.is_rounding_call_expr(expr)
+    }
+
+    /// Classify an uncommitted whole number or written numeric literal for peer propagation.
+    fn whole_or_literal_family(&self, expr: &HirExpression) -> Option<Primitive> {
+        if self.is_rounding_call_expr(expr) {
+            Some(Primitive::Int)
+        } else {
+            numeric_literal_family(expr)
+        }
     }
 
     /// Remove one access marker and surrounding aliases for numeric literal context.

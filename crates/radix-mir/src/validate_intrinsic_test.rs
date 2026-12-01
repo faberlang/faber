@@ -1054,19 +1054,36 @@ fn rounding_sized_signed_result_valid_for_all_rounding_ops() {
 }
 
 #[test]
-fn rounding_float_result_is_still_rejected() {
+fn rounding_float_policy_and_ranged_results_are_accepted() {
     for op in ROUNDING_OPS {
         let mut types = TypeTable::new();
         let receiver_ty = f32_receiver_mty(&mut types);
-        let return_ty = MirType::semantic(types.primitive(Primitive::Float));
-        let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
-        let errors = validate(&program, &types);
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.contains("numeric rounding result is not numerus")),
-            "expected the numerus-result diagnostic for {op:?}, got: {errors:?}"
-        );
+        let float_ty = types.primitive(Primitive::Float);
+        let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let policy_ty = types.intern(Type::PolicyFloat(
+            radix_types::FloatPolicy::Saturating,
+            NumericWidth::F32,
+        ));
+        let ranged_ty = types.intern(Type::RangedFloat {
+            policy: radix_types::FloatPolicy::Saturating,
+            width: NumericWidth::F32,
+            lo: 0.0_f64.to_bits(),
+            hi: 10.0_f64.to_bits(),
+            hi_inclusive: true,
+        });
+        for return_ty in [
+            MirType::semantic(float_ty),
+            MirType::semantic(f32_ty),
+            MirType::semantic(policy_ty),
+            MirType::semantic(ranged_ty),
+        ] {
+            let program = unary_scalar_collection_program(&mut types, op, receiver_ty, return_ty);
+            let errors = validate(&program, &types);
+            assert!(
+                errors.is_empty(),
+                "expected float/policy/ranged rounding result to be valid for {op:?}, got: {errors:?}"
+            );
+        }
     }
 }
 

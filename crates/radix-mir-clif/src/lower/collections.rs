@@ -61,7 +61,11 @@ impl FunctionLower<'_, '_> {
                 MirCollectionOp::Absolute
                 | MirCollectionOp::Signum
                 | MirCollectionOp::Minimum
-                | MirCollectionOp::Maximum,
+                | MirCollectionOp::Maximum
+                | MirCollectionOp::Floor
+                | MirCollectionOp::Ceiling
+                | MirCollectionOp::Round
+                | MirCollectionOp::Truncate,
                 Rep::Dec,
             ) => self.collection_decimal(destination, op, args, handle),
             (

@@ -45,85 +45,75 @@ incipit {
     assert_eq!(out, vec!["2", "-2", "-2", "2", "4", "4", "-9223372036854775808",]);
 }
 
-#[test]
-fn nan_inf_and_out_of_range_report_on_error_channel_in_fac_cape_and_throws() {
-    let out = run_la(
-        r#"
-functio prop_floor(fractus x) → numerus ⇥ textus { redde x.floor() }
-functio prop_round(fractus x) → numerus ⇥ textus { redde x.round() }
-functio prop_ceil(fractus x) → numerus ⇥ textus { redde x.ceiling() }
-functio prop_trunc(fractus x) → numerus ⇥ textus { redde x.truncate() }
+fn run_en(source: &str) -> Result<Vec<String>, String> {
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("en pack should load");
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirStepper)
+            .with_locale_pack(pack),
+    );
+    let full = format!("+++\nlocale = \"en\"\n+++\n{source}\n");
+    let mut host = BufferHost::default();
+    run_source(&session, "failable-float-round.fab", &full, &mut host)
+        .map(|()| host.stdout_lines)
+        .map_err(|err| format!("{err:?}"))
+}
 
-functio check(fractus x) → textus {
-    fac {
-        sit numerus a ← prop_floor(x)
-        sit numerus b ← prop_round(x)
-        sit numerus c ← prop_ceil(x)
-        sit numerus d ← prop_trunc(x)
-        redde "ok"
-    } cape e {
-        redde "caught"
+#[test]
+fn explicit_via_rounding_reports_non_finite_and_out_of_range_on_error_channel() {
+    let out = run_en(
+        r#"
+fn prop_floor(f64 x) → int ⇥ string { return x ↦ int via floor }
+fn prop_round(f64 x) → int ⇥ string { return x ↦ int via half_even }
+fn prop_ceil(f64 x) → int ⇥ string { return x ↦ int via ceil }
+fn prop_trunc(f64 x) → int ⇥ string { return x ↦ int via trunc }
+
+fn check(f64 x) → string {
+    do {
+        let int a ← prop_floor(x)
+        let int b ← prop_round(x)
+        let int c ← prop_ceil(x)
+        let int d ← prop_trunc(x)
+        return "ok"
+    } catch e {
+        return "caught"
     }
 }
 
-incipit {
-    sit fractus nan ← 0.0 / 0.0
-    sit fractus pinf ← 1.0 / 0.0
-    sit fractus ninf ← -1.0 / 0.0
-    scribe check(nan)
-    scribe check(pinf)
-    scribe check(ninf)
-    scribe check(1e30)
-    scribe check(-1e30)
-    scribe check(9223372036854775808.0)
+main {
+    let f64 nan ← 0.0 / 0.0
+    let f64 pinf ← 1.0 / 0.0
+    let f64 ninf ← -1.0 / 0.0
+    print check(nan)
+    print check(pinf)
+    print check(ninf)
+    print check(1e30)
+    print check(-1e30)
+    print check(9223372036854775808.0)
 
-    fac {
-        sit numerus a ← 1e30.floor()
-        scribe a
-    } cape e {
-        scribe "direct_floor"
-    }
-    fac {
-        sit numerus b ← (0.0 / 0.0).round()
-        scribe b
-    } cape e {
-        scribe "direct_round"
-    }
-    fac {
-        sit numerus c ← (1.0 / 0.0).ceiling()
-        scribe c
-    } cape e {
-        scribe "direct_ceil"
-    }
-    fac {
-        sit numerus d ← (-1e30).truncate()
-        scribe d
-    } cape e {
-        scribe "direct_trunc"
-    }
+    let int e1 ← 1e30 ↦ int via floor ⊥ -1
+    let int e2 ← (0.0 / 0.0) ↦ int via half_even ⊥ -2
+    let int e3 ← (1.0 / 0.0) ↦ int via ceil ⊥ -3
+    let int e4 ← (-1e30) ↦ int via trunc ⊥ -4
+    print e1
+    print e2
+    print e3
+    print e4
 }
 "#,
     )
-    .expect("failable rounding errors should be caught");
+    .expect("explicit via-rounding errors should be caught");
     assert_eq!(
         out,
         vec![
-            "caught",
-            "caught",
-            "caught",
-            "caught",
-            "caught",
-            "caught",
-            "direct_floor",
-            "direct_round",
-            "direct_ceil",
-            "direct_trunc",
+            "caught", "caught", "caught", "caught", "caught", "caught", "-1", "-2", "-3", "-4",
         ]
     );
 }
 
 #[test]
-fn rounding_glyph_twins_lower_without_try_call_unlike_rounding_methods() {
+fn rounding_methods_and_glyph_twins_both_lower_without_try_call() {
     let session = Session::new(Config::default().with_target(Target::MirStepper));
     let glyph_src = r#"+++
 locale = "la"
@@ -147,8 +137,8 @@ functio glyph(fractus x) → numerus {
     let method_src = r#"+++
 locale = "la"
 +++
-functio method_round(fractus x) → numerus ⇥ textus {
-    redde x.floor()
+functio method_round(fractus x) → numerus {
+    redde x.floor() + x.ceiling() + x.round() + x.truncate()
 }
 "#;
     let unit =
@@ -161,24 +151,16 @@ functio method_round(fractus x) → numerus ⇥ textus {
             .iter()
             .any(|b| matches!(b.terminator.kind, MirTerminatorKind::TryCall { .. }))
     });
-    assert!(has_try_call, "rounding method must emit TryCall");
+    assert!(!has_try_call, "rounding methods must not emit TryCall");
 }
 
 #[test]
-fn hir_targets_emit_failable_rounding_methods_and_dying_glyphs() {
+fn hir_targets_emit_infallible_rounding_methods_and_glyphs() {
     let source = r#"+++
 locale = "la"
 +++
-functio prop(fractus x) → numerus ⇥ textus {
-    redde x.floor()
-}
-
-functio handled(fractus x) → numerus {
-    fac {
-        redde x.round()
-    } cape e {
-        redde 0
-    }
+functio method_rounds(fractus x) → numerus {
+    redde x.floor() + x.round() + x.ceiling() + x.truncate()
 }
 
 functio glyph(fractus x) → numerus {
@@ -186,7 +168,7 @@ functio glyph(fractus x) → numerus {
 }
 
 incipit {
-    scribe handled(1e30)
+    scribe method_rounds(2.5)
     scribe glyph(2.5)
 }
 "#;

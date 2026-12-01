@@ -10,7 +10,6 @@
 //! discriminants in `tensor_edge_policies.ordo_order` under the left operand's `HirId`.
 
 use super::numeric::{IntFamily, NumericShape};
-use super::operands::is_numeric_literal;
 use super::{
     EQUALITY_EXACT_TYPES_REQUIRED, INSTANS_ORDERING_OPERANDS_REQUIRED,
     NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED,
@@ -130,8 +129,8 @@ impl TypeChecker<'_> {
         if self.body.posture.is_device_function() {
             return false;
         }
-        (self.is_policy_float_type(lhs_ty) && is_numeric_literal(rhs))
-            || (self.is_policy_float_type(rhs_ty) && is_numeric_literal(lhs))
+        (self.is_policy_float_type(lhs_ty) && self.is_uncommitted_whole_number(rhs))
+            || (self.is_policy_float_type(rhs_ty) && self.is_uncommitted_whole_number(lhs))
     }
 
     fn is_policy_float_type(&self, ty: TypeId) -> bool {

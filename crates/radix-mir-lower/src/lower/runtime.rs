@@ -1389,6 +1389,11 @@ impl FunctionBuilder<'_> {
             Type::Ledger(key, value) => {
                 radix_intrinsics::lookup_method_for_type(&Type::Map(*key, *value), method_name, args.len())?
             }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+                if matches!(method_name, "floor" | "ceiling" | "round" | "truncate") =>
+            {
+                self.lookup_method_for_payload(&Type::Primitive(Primitive::Float), method_name, args.len())?
+            }
             other => self.lookup_method_for_payload(other, method_name, args.len())?,
         };
         let op = radix_intrinsics::mir_collection_op(entry)?;

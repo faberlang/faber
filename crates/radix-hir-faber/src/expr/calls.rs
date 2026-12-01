@@ -799,8 +799,11 @@ impl crate::FaberCodegen<'_> {
 
     /// Localize a canonical intrinsic method name through the target surface.
     fn method_name_to_surface(&self, name: Symbol, surface: &impl KeywordSurface) -> String {
-        let canonical = self.symbol_to_string(name);
-        surface.intrinsic_surface(&canonical).unwrap_or(canonical)
+        let raw = self.symbol_to_string(name);
+        let canonical = raw.strip_prefix("__faber_glyph_round:").unwrap_or(&raw);
+        surface
+            .intrinsic_surface(canonical)
+            .unwrap_or_else(|| canonical.to_owned())
     }
 
     /// Spelling for a method call on the given receiver.

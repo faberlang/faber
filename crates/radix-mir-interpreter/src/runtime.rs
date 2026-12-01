@@ -1143,38 +1143,10 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorTranspose => self.tensor_transpose(args, span),
             MirCollectionOp::SparseGet => self.sparse_get(args, span),
             MirCollectionOp::SparseSet => self.sparse_set(args, span),
-            MirCollectionOp::Round => self.map_numeric(
-                args,
-                span,
-                return_ty,
-                f64::round_ties_even,
-                std::convert::identity,
-                None,
-            ),
-            MirCollectionOp::Floor => self.map_numeric(
-                args,
-                span,
-                return_ty,
-                f64::floor,
-                std::convert::identity,
-                None,
-            ),
-            MirCollectionOp::Ceiling => self.map_numeric(
-                args,
-                span,
-                return_ty,
-                f64::ceil,
-                std::convert::identity,
-                None,
-            ),
-            MirCollectionOp::Truncate => self.map_numeric(
-                args,
-                span,
-                return_ty,
-                f64::trunc,
-                std::convert::identity,
-                None,
-            ),
+            MirCollectionOp::Round
+            | MirCollectionOp::Floor
+            | MirCollectionOp::Ceiling
+            | MirCollectionOp::Truncate => self.round_scalar(args, span, return_ty, op),
             MirCollectionOp::Keys => self.eval_map_snapshot(args, span, false, return_ty),
             MirCollectionOp::Values => self.eval_map_snapshot(args, span, true, return_ty),
             MirCollectionOp::Put => {

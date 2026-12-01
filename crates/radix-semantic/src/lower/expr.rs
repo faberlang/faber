@@ -95,6 +95,7 @@ const GLYPH_TRANSPOSE_MARKER: &str = "__faber_glyph_transpose";
 /// name and then rewrite to the active reader pack's intrinsic surface, while
 /// the recorded glyph id keeps re-emission on the authored delimiter.
 const ROUNDING_GLYPH_MARKER: &str = "__faber_glyph_round:";
+const ROUNDING_METHOD_CANONICALS: [&str; 4] = ["floor", "ceiling", "round", "truncate"];
 
 /// Lower one resolved AST expression, retaining its source span and semantic operands.
 ///
@@ -1030,6 +1031,18 @@ impl Lowerer<'_> {
                         .mark(id, radix_hir::HirExprMarkKind::Glyph);
                 }
                 let args = self.lower_call_args(&call.args);
+                if args.is_empty() {
+                    // Rounding methods are the glyph twins (#5695); typecheck rewrites a
+                    // resolved float rounding method to the glyph marker, and destination-driven
+                    // integer conversions carry a `via` hint, so pre-intern both.
+                    for canonical in ROUNDING_METHOD_CANONICALS {
+                        self.interner
+                            .intern(&format!("{ROUNDING_GLYPH_MARKER}{canonical}"));
+                    }
+                    for hint in ["floor", "ceil", "half_even", "trunc"] {
+                        self.interner.intern(hint);
+                    }
+                }
                 HirExpressionKind::MethodCall(Box::new(recv), name, type_args, args, None)
             }
             _ => {

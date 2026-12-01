@@ -396,16 +396,27 @@ impl Validator<'_, '_> {
         // handles sized results, so accept every signed width.
         if !matches!(
             self.type_kind(call.return_ty),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Float)
                 | Type::SizedNumeric(
                     Primitive::Int,
-                    NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+                    NumericWidth::I8
+                        | NumericWidth::I16
+                        | NumericWidth::I32
+                        | NumericWidth::I64
+                        | NumericWidth::D64
                 )
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(..)
+                | Type::RangedFloat { .. }
         ) {
             self.error(span, "numeric rounding result is not numerus");
         }
         if let Some(receiver_ty) = first_arg_ty
             && !self.is_float_type(receiver_ty)
+            && !matches!(
+                self.type_kind(receiver_ty),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            )
         {
             self.error(span, "numeric rounding receiver is not fractus");
         }
