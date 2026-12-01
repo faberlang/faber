@@ -75,6 +75,22 @@ fn conditional(bool condition) → int {
     return value
 }
 
+fn conditional_recover(bool condition, bool fail) → int {
+    mut int value
+
+    if condition {
+        value ← parse(fail)
+    }
+    catch err {
+        value ← 8
+    }
+    else {
+        value ← 6
+    }
+
+    return value
+}
+
 fn loop_exits() → int {
     mut int count ← 0
     mut int total ← 0
@@ -128,6 +144,9 @@ main {
     print recover(true)
     print conditional(true)
     print conditional(false)
+    print conditional_recover(true, false)
+    print conditional_recover(true, true)
+    print conditional_recover(false, false)
     print loop_exits()
 }
 
@@ -140,5 +159,8 @@ main {
 5
 3
 4
+6
+5
+8
 6
 5
