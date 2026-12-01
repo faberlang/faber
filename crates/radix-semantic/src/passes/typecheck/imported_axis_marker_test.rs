@@ -46,6 +46,7 @@ fn axis_param() -> InterfaceParam {
 
 fn rows_callable() -> InterfaceCallable {
     InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: vec![axis_param()],
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),

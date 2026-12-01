@@ -747,6 +747,7 @@ fn duplico_import_contract() -> (
     interface.insert(FileExport {
         name: "duplico".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![InterfaceParam {
@@ -1565,6 +1566,7 @@ fn eot_selective_test_interface() -> crate::file_interface::FileInterface {
     use crate::{Primitive, SemanticParamMode};
 
     let callable = || InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: vec![InterfaceParam {
             ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
@@ -1665,6 +1667,7 @@ fn imported_omittable_param_interface(sponte: bool) -> crate::file_interface::Fi
     interface.insert(FileExport {
         name: "prende".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: InterfaceTypeSnapshot::Primitive(Primitive::Int),

@@ -1306,6 +1306,8 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         ..Resolver::new().to_snapshot()
     };
     let resolver = Resolver::from_snapshot(snapshot);
+    let structs = resolver.imported_file_structs();
+    assert_eq!(structs[0].2[0].mutates_receiver, None);
 
     let function_gates = resolver
         .namespace_file_unavailable(namespace, function)
@@ -1836,6 +1838,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         axis,
     };
     let callable = |params| InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params,
         ret: Box::new(number()),
@@ -1896,6 +1899,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
     assert_eq!(exported.len(), 1);
     let methods = &exported[0].2;
     assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].mutates_receiver, Some(false));
     assert_eq!(
         methods[0].axis,
         vec![true],

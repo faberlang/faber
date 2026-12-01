@@ -301,6 +301,7 @@ fn pure_checks_imported_method_contracts() {
         let method = InterfaceMethodExport {
             name: "read".into(),
             callable: InterfaceCallable {
+                mutates_receiver: Some(false),
                 type_params: vec![],
                 tensor_edge_policy_requirements: vec![],
                 params: vec![],
@@ -382,6 +383,60 @@ main {}"#,
             readonly_result.diagnostics
         );
         config.file_interfaces = BTreeMap::from([("lib".into(), interface)]);
+        #[cfg(feature = "hir-fhir")]
+        if is_pure {
+            let mut artifact_config = PassConfig::for_target(radix_target::Target::HirRust);
+            artifact_config.locale_pack = config.locale_pack.clone();
+            artifact_config.namespace_exports = config.namespace_exports.clone();
+            artifact_config.file_interfaces = config.file_interfaces.clone();
+            let fixture = analyze_source_with_config(
+                r#"import from "./lib" lib
+fn test(lib.Widget w) → int {
+    let () pure → int f ← () pure → int ∴ w.read()
+    return f()
+}
+main {}"#,
+                artifact_config,
+            );
+            assert!(fixture.success(), "{:?}", fixture.diagnostics);
+            let mut restored = crate::Resolver::from_snapshot(fixture.resolver.to_snapshot());
+            // Closure qualifiers are a separate nonserialized side table; retain them
+            // to isolate the imported method summary in this pass-level test.
+            struct RestoreQualifiers<'a> {
+                source: &'a crate::Resolver,
+                target: &'a mut crate::Resolver,
+            }
+            impl radix_hir::visit::HirVisitor for RestoreQualifiers<'_> {
+                fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+                    if matches!(expr.kind, radix_hir::HirExpressionKind::Closure(..)) {
+                        self.target.record_clausura_qualifiers(
+                            expr.id,
+                            self.source.clausura_qualifiers(expr.id),
+                        );
+                    }
+                    radix_hir::visit::walk_expr(self, expr);
+                }
+            }
+            radix_hir::visit::HirVisitor::visit_program(
+                &mut RestoreQualifiers {
+                    source: &fixture.resolver,
+                    target: &mut restored,
+                },
+                fixture.hir.as_ref().unwrap(),
+            );
+            let diagnostics = super::callable_purity::check(
+                fixture.hir.as_ref().unwrap(),
+                &restored,
+                &fixture.types,
+                &fixture.interner,
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+                "{diagnostics:?}"
+            );
+        }
         let result = analyze_source_with_config(
             r#"import from "./lib" lib
 fn first(lib.Widget w) pure → int { return w.read() }

@@ -363,6 +363,7 @@ fn private_genus_field_walk_is_read_checked() {
     interface.insert(FileExport {
         name: "fac".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: Vec::new(),
             ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
@@ -966,6 +967,7 @@ functio count_fields<T>(T res) → numerus {
     iface.insert(FileExport {
         name: "count_fields".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
                 name: "T".to_owned(),
@@ -1077,6 +1079,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
     iface.insert(FileExport {
         name: "walk".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
                 name: "T".to_owned(),

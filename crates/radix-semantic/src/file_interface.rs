@@ -707,6 +707,8 @@ pub struct InterfaceCallable {
     pub is_pure: bool,
     /// Whether the callable is author-enforced read-only (`immutata` / `readonly`).
     pub is_readonly: bool,
+    /// Receiver-write evidence: `None` means no complete summary is available.
+    pub mutates_receiver: Option<bool>,
     /// Closed typed-body proof, independent of authored device roles.
     ///
     /// `None` means no proof was attached, not that the body was rejected. Function-type and
@@ -2264,6 +2266,7 @@ fn snapshot_interface_callable_inner(
     module_identity: Option<&InterfaceLibraryIdentity>,
 ) -> FileInterfaceResult<InterfaceCallable> {
     Ok(InterfaceCallable {
+        mutates_receiver: None,
         type_params: sig
             .type_params
             .iter()

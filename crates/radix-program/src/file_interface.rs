@@ -820,19 +820,37 @@ fn snapshot_struct(
 
     let annotation_contract = annotation_contract_export(analysis, def_id, name, export_identity);
 
+    let receiver_writes = radix_module::semantic::passes::collect_receiver_mutations(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.interner,
+    );
     let methods = strukt
         .methods
         .iter()
         .map(|method| {
             Ok(InterfaceMethodExport {
                 name: analysis.interner.resolve(method.func.name).to_owned(),
-                callable: snapshot_struct_method(
-                    method,
-                    analysis,
-                    file_label,
-                    name,
-                    export_identity,
-                )?,
+                callable: {
+                    let mut callable = snapshot_struct_method(
+                        method,
+                        analysis,
+                        file_label,
+                        name,
+                        export_identity,
+                    )?;
+                    callable.mutates_receiver =
+                        if receiver_writes.contains(&(def_id, method.func.name)) {
+                            Some(true)
+                        } else if radix_module::semantic::passes::proves_no_receiver_mutation(
+                            &method.func,
+                        ) {
+                            Some(false)
+                        } else {
+                            None
+                        };
+                    callable
+                },
                 visibility: hir_member_visibility(&method.annotations, &analysis.interner),
                 unavailable: InterfaceUnavailable::from_availability(
                     &method

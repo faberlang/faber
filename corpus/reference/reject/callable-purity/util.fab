@@ -13,6 +13,19 @@ no_expected = "prints-nothing"
 +++ faber
 @ public
 class Widget {
+    mut int value
+
+    fn grow() pure → void { self.value ↑ }
+
+    fn grow_alias() pure → void {
+        mut Widget alias ← self
+        alias.value ↑
+    }
+
+    fn grow_via_alias() pure → void { self.grow_alias() }
+
+    fn read() pure → int { return self.value }
+
     fn impure_method(int x) → int {
         print x
         return x + 1

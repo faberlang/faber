@@ -237,6 +237,7 @@ fn an_unreferenced_unimplemented_declaration_compiles() {
 
 fn text_callable() -> InterfaceCallable {
     InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: vec![InterfaceParam {
             ty: InterfaceTypeSnapshot::Primitive(Primitive::String),
@@ -577,6 +578,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
     let method = |name: &str, unavailable: Vec<InterfaceUnavailable>| InterfaceMethodExport {
         name: name.to_owned(),
         callable: InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: Vec::new(),
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),

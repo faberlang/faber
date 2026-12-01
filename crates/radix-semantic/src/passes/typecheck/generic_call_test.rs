@@ -323,6 +323,7 @@ fn math_namespace_interface() -> crate::file_interface::FileInterface {
     interface.insert(FileExport {
         name: "add".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: vec![
                 crate::file_interface::InterfaceCallableParam {
                     domain: None,

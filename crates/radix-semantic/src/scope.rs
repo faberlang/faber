@@ -490,6 +490,8 @@ pub struct ImportedFileInterfaceMethod {
     /// Declared `axis` markers in parameter order. Live imports include one flag per parameter;
     /// artifact restoration supplies an empty vector because the wire representation lacks it.
     pub axis: Vec<bool>,
+    /// Receiver-write summary; `None` when unknown or not preserved by an artifact.
+    pub mutates_receiver: Option<bool>,
     /// Member visibility for `genus` methods; public elsewhere.
     pub visibility: radix_syntax::MemberVisibility,
     /// `@ nondum` gates of a `genus` method; the checker refuses a call when a gate applies
@@ -2843,6 +2845,7 @@ impl Resolver {
                                         // Restored artifact route: the wire
                                         // snapshot carries no axis flag.
                                         axis: Vec::new(),
+                                        mutates_receiver: None,
                                         visibility: method.visibility,
                                         unavailable: method
                                             .unavailable

@@ -47,6 +47,7 @@ fn imported_calls_interface() -> FileInterface {
         interface.insert(FileExport {
             name: name.to_owned(),
             kind: FileExportKind::Function(InterfaceCallable {
+                mutates_receiver: Some(false),
                 type_params: Vec::new(),
                 tensor_edge_policy_requirements: Vec::new(),
                 params: vec![param(

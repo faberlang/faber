@@ -55,11 +55,16 @@ pub fn check(
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut field_types: FxHashMap<(DefId, Symbol), TypeId> = FxHashMap::default();
 
+    let mut mutating_methods = method_receiver_mutation::collect(hir, types, interner);
     for (def, fields, methods, _) in resolver.imported_file_structs() {
         for field in fields {
             field_types.insert((def, field.name), field.ty);
         }
         for method in methods {
+            if method.mutates_receiver.unwrap_or(true) {
+                mutating_methods.insert((def, method.name));
+                mutating_methods.insert((def, method.surface_name));
+            }
             method_purity.insert((def, method.name), method.sig.is_pure);
             method_purity.insert((def, method.surface_name), method.sig.is_pure);
             if method.sig.is_readonly {
@@ -106,8 +111,6 @@ pub fn check(
             _ => {}
         }
     }
-
-    let mutating_methods = method_receiver_mutation::collect(hir, types, interner);
 
     let mut checker = PurityChecker {
         resolver,
@@ -490,7 +493,7 @@ impl PurityChecker<'_> {
     }
 
     /// Whether a method call writes its receiver: a mutating intrinsic row or a
-    /// locally declared method known to write its receiver.
+    /// local or imported method that writes its receiver or has no available summary.
     fn method_mutates_receiver(
         &self,
         receiver: &HirExpression,

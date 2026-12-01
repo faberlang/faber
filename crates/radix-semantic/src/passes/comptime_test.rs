@@ -124,6 +124,7 @@ mod imported {
             interface.insert(FileExport {
                 name: name.to_owned(),
                 kind: FileExportKind::Function(InterfaceCallable {
+                    mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     params: Vec::new(),
                     ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),

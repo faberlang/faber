@@ -20,6 +20,7 @@ fn console_interface() -> FileInterface {
     let sink_method = InterfaceMethodExport {
         name: "sink".to_owned(),
         callable: InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![InterfaceParam {
@@ -127,6 +128,7 @@ fn multi_segment_namespace_reexport_call_still_resolves() {
     pkg_interface.insert(FileExport {
         name: "sub.ping".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: Vec::new(),

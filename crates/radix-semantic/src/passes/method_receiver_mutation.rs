@@ -19,7 +19,8 @@ use crate::{Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirItemKind, HirModule, HirStatement, HirStatementKind,
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirStatement,
+    HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Symbol};
@@ -30,7 +31,7 @@ use radix_lexer::{Interner, Symbol};
 /// inferred, including when no local methods exist; an absent pair is unknown
 /// or unrecognized, not a certified non-mutating method. Consumers query the
 /// receiver class after type normalization through `class_def`.
-pub(super) type MutatingMethods = FxHashSet<(DefId, Symbol)>;
+pub type MutatingMethods = FxHashSet<(DefId, Symbol)>;
 
 /// Compute the monotone receiver-write summary for methods declared in `hir`.
 ///
@@ -45,7 +46,7 @@ pub(super) type MutatingMethods = FxHashSet<(DefId, Symbol)>;
 /// # Panics
 ///
 /// Panics if a traversed type ID or resolved method symbol is out of bounds.
-pub(super) fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -> MutatingMethods {
+pub fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -> MutatingMethods {
     let mut known = MutatingMethods::default();
     // Source order may put a caller before its mutating callee. Rescan until
     // every locally provable receiver-call edge has propagated its evidence.
@@ -75,6 +76,51 @@ pub(super) fn collect(hir: &HirModule, types: &TypeTable, interner: &Interner) -
         }
         if known.len() == before {
             return known;
+        }
+    }
+}
+
+/// Prove a narrow, effect-free method body without relying on missing write evidence.
+///
+/// Only returns of paths, fields and literals (and empty/pass bodies) qualify.
+/// Calls, aliases, stores and every unrecognized form remain unknown.
+#[must_use]
+pub fn proves_no_receiver_mutation(function: &HirFunction) -> bool {
+    if function.body.is_none() {
+        return false;
+    }
+    let mut scan = ReadOnlyScan { proven: true };
+    scan.visit_function(function);
+    scan.proven
+}
+
+struct ReadOnlyScan {
+    proven: bool,
+}
+
+impl HirVisitor for ReadOnlyScan {
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if matches!(
+            stmt.kind,
+            HirStatementKind::Return(_) | HirStatementKind::Pass
+        ) {
+            radix_hir::visit::walk_stmt(self, stmt);
+        } else {
+            self.proven = false;
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        if matches!(
+            expr.kind,
+            HirExpressionKind::Path(_)
+                | HirExpressionKind::Field(_, _)
+                | HirExpressionKind::Literal(_)
+                | HirExpressionKind::Empty
+        ) {
+            walk_expr(self, expr);
+        } else {
+            self.proven = false;
         }
     }
 }

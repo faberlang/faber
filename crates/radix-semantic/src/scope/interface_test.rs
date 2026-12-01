@@ -15,6 +15,7 @@ use radix_types::Primitive;
 
 fn plain_callable(ret: InterfaceTypeSnapshot) -> InterfaceCallable {
     InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
@@ -546,6 +547,67 @@ fn imported_spellings_records_structs_enums_and_two_and_three_part_variants() {
         spellings.by_def_pattern.get(&red_def).map(String::as_str),
         Some("geo.Color.Red")
     );
+}
+
+#[test]
+fn receiver_write_summary_preserves_unknown_and_proven_states() {
+    let mut interface = FileInterface::new();
+    let methods = [
+        ("write", Some(true)),
+        ("read", Some(false)),
+        ("unknown", None),
+    ]
+    .into_iter()
+    .map(|(name, effect)| {
+        let mut callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Void));
+        callable.mutates_receiver = effect;
+        InterfaceMethodExport {
+            name: name.to_owned(),
+            callable,
+            visibility: MemberVisibility::Public,
+            unavailable: Vec::new(),
+        }
+    })
+    .collect();
+    interface.insert(FileExport {
+        name: "Box".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Box".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods,
+            annotation_contract: None,
+        }),
+    });
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("model".to_owned(), interface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install interface");
+    let structs = resolver.imported_file_structs();
+    let methods = &structs[0].2;
+    for (name, expected) in [
+        ("write", Some(true)),
+        ("read", Some(false)),
+        ("unknown", None),
+    ] {
+        let symbol = interner.intern(name);
+        assert_eq!(
+            methods
+                .iter()
+                .find(|method| method.name == symbol)
+                .unwrap()
+                .mutates_receiver,
+            expected
+        );
+    }
 }
 
 #[test]

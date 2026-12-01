@@ -2534,6 +2534,7 @@ fn lowers_imported_nominal_method_to_provider_runtime_call() {
             methods: vec![InterfaceMethodExport {
                 name: "metire".to_owned(),
                 callable: InterfaceCallable {
+                    mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     params: Vec::new(),
                     ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),

@@ -311,6 +311,7 @@ fn consts_interface(
     interface.insert(FileExport {
         name: "septem".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: Vec::new(),
             ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Int)),

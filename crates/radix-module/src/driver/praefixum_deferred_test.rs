@@ -92,6 +92,7 @@ fn box_contract() -> ModuleImportContract {
             methods: vec![InterfaceMethodExport {
                 name: "get".to_owned(),
                 callable: InterfaceCallable {
+                    mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     params: Vec::new(),
                     ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),

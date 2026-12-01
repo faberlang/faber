@@ -135,6 +135,10 @@ pub mod live_receive_cursor_escape;
 pub mod local_constants;
 /// Infer local receiver-writing methods for initialization checks and lint advice.
 mod method_receiver_mutation;
+
+pub use method_receiver_mutation::{
+    collect as collect_receiver_mutations, proves_no_receiver_mutation,
+};
 /// Materialize concrete instances of float-generic host functions before qualification.
 pub mod numeric_specialize;
 /// Materialize lockstep tensor reductions as indexed single-source reductions at qualification.

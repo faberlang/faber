@@ -414,6 +414,7 @@ fn artifact_restored_signature_only_device_route_fails_closed() {
     interface.insert(FileExport {
         name: "scala".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: Vec::new(),
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),

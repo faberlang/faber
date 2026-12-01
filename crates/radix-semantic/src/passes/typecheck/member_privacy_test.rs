@@ -135,6 +135,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
     let method = |name: &str, visibility| InterfaceMethodExport {
         name: name.to_owned(),
         callable: InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: Vec::new(),
             ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
@@ -152,6 +153,7 @@ fn imported_interface() -> crate::file_interface::FileInterface {
         unavailable: Vec::new(),
     };
     let ctor = |struct_name: &str| InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Nominal(InterfaceNominalType {

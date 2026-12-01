@@ -400,6 +400,7 @@ fn scalar_param() -> InterfaceParam {
 
 fn callable(device: Option<InterfaceDeviceContract>) -> InterfaceCallable {
     InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: vec![scalar_param()],
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),

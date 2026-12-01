@@ -518,6 +518,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
     let read = InterfaceMethodExport {
         name: "read".to_owned(),
         callable: InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![

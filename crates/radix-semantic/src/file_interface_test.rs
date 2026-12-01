@@ -331,6 +331,7 @@ fn twin_callable_round_trips_param_witnesses_to_consumer_tables() {
 #[test]
 fn async_callable_import_wraps_return_in_promise_failable() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
@@ -373,6 +374,7 @@ fn async_callable_import_wraps_return_in_promise_failable() {
 #[test]
 fn async_generator_callable_import_wraps_return_in_async_cursor() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
@@ -414,6 +416,7 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
 #[test]
 fn generator_callable_import_wraps_return_in_array() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
@@ -796,6 +799,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
     let mut interner = Interner::new();
     let (resolver, _, foo) = resolver_with_struct_foo(&mut types, &mut interner);
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: vec![InterfaceCallableParam {
             domain: None,
             name: "T".to_owned(),
@@ -1060,6 +1064,7 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
         InterfaceBodyChannel, InterfaceEligibilityContract, InterfaceEligibilityProof,
     };
     let mut callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),

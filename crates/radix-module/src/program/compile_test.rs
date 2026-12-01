@@ -5335,3 +5335,61 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
         analyzed_rust.diagnostics
     );
 }
+
+#[test]
+fn syntax_only_methods_keep_receiver_writes_unknown() {
+    let (program, interner) = super::parse_program_for_namespace_exports(
+        "provider.fab",
+        "@ publica\ngenus Capsa { varia numerus valor functio grow() purus → vacuum { ego.valor ↑ } functio read() purus → numerus { redde ego.valor } }\n@ publica\nimplendum Legibilis { functio read() purus → numerus }",
+        Some(&la_locale_pack()),
+    )
+    .expect("parse provider");
+    let interface = super::file_interface_for_program(&program, &interner, None);
+    let FileExportKind::Struct(strukt) = &interface.exports["Capsa"].kind else {
+        panic!("missing class");
+    };
+    for method in &strukt.methods {
+        assert_eq!(method.callable.mutates_receiver, None, "{}", method.name);
+    }
+    let FileExportKind::Interface(contract) = &interface.exports["Legibilis"].kind else {
+        panic!("missing interface");
+    };
+    assert_eq!(contract.methods.len(), 1);
+    assert_eq!(contract.methods[0].callable.mutates_receiver, None);
+    for method in ["grow", "read"] {
+        let source = format!(
+            r#"importa ex "model:types" model
+incipit {{
+    varia model.Capsa box ← model.Capsa {{ valor = 1 }}
+    sit () purus → numerus f ← () purus → numerus ∴ fac {{
+        box.{method}()
+        redde box.valor
+    }}
+}}"#
+        );
+        let result = crate::driver::analyze_source(
+            &crate::driver::Session::new(crate::driver::Config::default().with_latin_locale()),
+            "consumer.fab",
+            &source,
+            AnalyzeRequest {
+                cli_program: None,
+                contract: crate::driver::ModuleImportContract {
+                    file_interfaces: std::collections::BTreeMap::from([("model".to_owned(), interface.clone())]),
+                    ..Default::default()
+                },
+            },
+        );
+        let diagnostics = result
+            .err()
+            .expect("unknown receiver effect must be rejected");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("SEM010")
+                    && d.args
+                        .iter()
+                        .any(|a| a.name == "issue" && a.value == "pure_capture_mutation_forbidden")),
+            "{method}: {diagnostics:?}"
+        );
+    }
+}

@@ -1233,6 +1233,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
     interface.insert(FileExport {
         name: "act".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![InterfaceParam {
@@ -1256,6 +1257,7 @@ fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInt
     interface.insert(FileExport {
         name: "comb".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             tensor_edge_policy_requirements: Vec::new(),
             params: vec![

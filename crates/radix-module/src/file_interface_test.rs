@@ -197,6 +197,7 @@ fn manual_snapshot_imports_records_unions_and_sized_types() {
 #[test]
 fn callable_snapshot_can_be_constructed_without_source_type_table() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: vec![InterfaceCallableParam {
             domain: None,
             name: "T".to_owned(),
@@ -238,6 +239,7 @@ fn callable_snapshot_can_be_constructed_without_source_type_table() {
 #[test]
 fn async_callable_import_wraps_declared_return_in_promise() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
@@ -269,6 +271,7 @@ fn async_callable_import_wraps_declared_return_in_promise() {
 #[test]
 fn async_generator_callable_import_wraps_declared_return_in_async_cursor() {
     let callable = InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
@@ -517,6 +520,7 @@ fn reexported_same_module_nominal_callable_remaps_through_parent_interface() {
     interface.insert(FileExport {
         name: "data.geometry_vertex_layout_matches".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: InterfaceTypeSnapshot::Nominal(InterfaceNominalType {

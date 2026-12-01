@@ -1208,6 +1208,7 @@ impl Resolver {
                 surface_name,
                 sig,
                 axis,
+                mutates_receiver: method.callable.mutates_receiver,
                 visibility: method.visibility,
                 unavailable: method.unavailable.clone(),
             });

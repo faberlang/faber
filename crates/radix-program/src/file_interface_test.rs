@@ -793,3 +793,146 @@ fn signature_only_export_never_claims_ordinary_body_proof() {
             .expect("snapshot signature");
     assert!(contracts[0].callable.eligibility.is_none());
 }
+
+#[test]
+fn imported_receiver_writes_are_preserved_for_pure_closures() {
+    let producer = analyze(
+        r"@ publica
+genus Capsa {
+    varia numerus valor
+    functio grow() purus → vacuum { ego.valor ↑ }
+    functio grow_twice() purus → vacuum { ego.grow() }
+    functio grow_alias() purus → vacuum { varia Capsa alias ← ego alias.valor ↑ }
+    functio via_alias() purus → vacuum { ego.grow_alias() }
+    functio read() purus → numerus { redde ego.valor }
+    functio noop() purus → vacuum { }
+    functio read_local() purus → numerus { varia numerus n ← ego.valor redde n }
+}",
+    );
+    let interface =
+        extract_file_interface_with_identity(&producer, &["Capsa".to_owned()], "model.fab", None)
+            .expect("extract interface");
+    let Some(FileExportKind::Struct(strukt)) = interface.exports.get("Capsa").map(|e| &e.kind)
+    else {
+        panic!("missing class export");
+    };
+    assert_eq!(
+        strukt
+            .methods
+            .iter()
+            .find(|m| m.name == "grow")
+            .unwrap()
+            .callable
+            .mutates_receiver,
+        Some(true)
+    );
+    assert_eq!(
+        strukt
+            .methods
+            .iter()
+            .find(|m| m.name == "read")
+            .unwrap()
+            .callable
+            .mutates_receiver,
+        Some(false)
+    );
+    assert_eq!(
+        strukt
+            .methods
+            .iter()
+            .find(|m| m.name == "noop")
+            .unwrap()
+            .callable
+            .mutates_receiver,
+        Some(false)
+    );
+    for name in ["grow_alias", "via_alias", "read_local"] {
+        assert_eq!(
+            strukt
+                .methods
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap()
+                .callable
+                .mutates_receiver,
+            None,
+            "{name}"
+        );
+    }
+    let local = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(radix_module::codegen::Target::HirRust),
+        ),
+        "consumer.fab",
+        r#"importa ex "model:types" model
+incipit {
+    sit () purus → numerus f ← () purus → numerus ∴ fac {
+        varia model.Capsa box ← model.Capsa { valor = 1 }
+        box.grow_alias()
+        redde box.valor
+    }
+}"#,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("model".to_owned(), interface.clone())]),
+                ..ModuleImportContract::default()
+            },
+        },
+    );
+    assert!(local.is_ok(), "closure-owned receiver: {:?}", local.err());
+    for (method, accepted) in [
+        ("grow", false),
+        ("grow_twice", false),
+        ("grow_alias", false),
+        ("via_alias", false),
+        ("read_local", false),
+        ("read", true),
+        ("noop", true),
+    ] {
+        let source = format!(
+            r#"importa ex "model:types" model
+incipit {{
+    varia model.Capsa box ← model.Capsa {{ valor = 1 }}
+    sit () purus → numerus f ← () purus → numerus ∴ fac {{
+        box.{method}()
+        redde box.valor
+    }}
+}}"#
+        );
+        let result = analyze_source(
+            &Session::new(
+                Config::default()
+                    .with_latin_locale()
+                    .with_target(radix_module::codegen::Target::HirRust),
+            ),
+            "consumer.fab",
+            &source,
+            AnalyzeRequest {
+                cli_program: None,
+                contract: ModuleImportContract {
+                    file_interfaces: BTreeMap::from([("model".to_owned(), interface.clone())]),
+                    ..ModuleImportContract::default()
+                },
+            },
+        );
+        if accepted {
+            assert!(result.is_ok(), "{method}: {:?}", result.err());
+        } else {
+            let errors = result
+                .err()
+                .expect("mutating captured receiver must be rejected");
+            assert!(
+                errors.iter().any(|d| {
+                    d.code.as_deref() == Some("SEM010")
+                        && d.args.iter().any(|a| {
+                            a.name == "issue" && a.value == "pure_capture_mutation_forbidden"
+                        })
+                }),
+                "{method}: {errors:?}"
+            );
+        }
+    }
+}

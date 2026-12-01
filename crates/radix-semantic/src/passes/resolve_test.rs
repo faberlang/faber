@@ -675,6 +675,7 @@ fn imports_function_export_before_struct_alphabetically() {
     interface.insert(FileExport {
         name: "applica".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
@@ -749,6 +750,7 @@ fn projects_localized_library_members_by_identity_and_rejects_unmapped_canonical
         module_path: vec!["math".to_owned()],
     };
     let callable = || InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
@@ -916,6 +918,7 @@ fn skipped_locale_members_keep_structured_provenance_and_sibling_exports() {
         })
     };
     let callable = || InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
@@ -1088,6 +1091,7 @@ fn identity_row_library_members_resolve_under_strict_pack() {
         module_path: vec!["corda".to_owned()],
     };
     let callable = || InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         params: Vec::new(),
         ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),

@@ -260,6 +260,7 @@ fn float_scale_interface() -> FileInterface {
     interface.insert(FileExport {
         name: "scale".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: vec![InterfaceCallableParam {
                 domain: None,
                 name: "F".to_owned(),

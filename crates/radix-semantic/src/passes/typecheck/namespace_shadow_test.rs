@@ -39,6 +39,7 @@ fn shape_namespace_interface() -> FileInterface {
     interface.insert(FileExport {
         name: "numel".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: InterfaceTypeSnapshot::Array(Box::new(InterfaceTypeSnapshot::Primitive(
@@ -64,6 +65,7 @@ fn shape_namespace_interface() -> FileInterface {
     interface.insert(FileExport {
         name: "message".to_owned(),
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: Some(false),
             type_params: Vec::new(),
             params: vec![InterfaceParam {
                 ty: shape_error,

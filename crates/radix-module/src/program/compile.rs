@@ -2883,6 +2883,7 @@ fn func_export_from_stmt(
     Some(FileExport {
         name,
         kind: FileExportKind::Function(InterfaceCallable {
+            mutates_receiver: None,
             type_params: callable_type_params,
             params,
             ret: Box::new(ret),
@@ -2997,6 +2998,7 @@ fn class_export_from_stmt(
             Some(InterfaceMethodExport {
                 name: interner.resolve(method.name.name).to_owned(),
                 callable: InterfaceCallable {
+                    mutates_receiver: None,
                     type_params: callable_type_params,
                     params,
                     ret: Box::new(ret),
@@ -3608,6 +3610,7 @@ fn interface_type_from_type_expr(
                 None => None,
             };
             Some(InterfaceTypeSnapshot::Func(InterfaceCallable {
+                mutates_receiver: None,
                 type_params: Vec::new(),
                 params,
                 ret: Box::new(ret),
@@ -3988,6 +3991,7 @@ fn interface_method_from_ast(
     Some(InterfaceMethodExport {
         name: interner.resolve(method.name.name).to_owned(),
         callable: InterfaceCallable {
+            mutates_receiver: None,
             type_params: Vec::new(),
             params,
             ret: Box::new(ret),

@@ -44,6 +44,7 @@ fn binding_identity() -> MirExternalFunctionIdentity {
 /// `record_package_import_identities` records a concrete identity for.
 fn verb_callable(failable: bool) -> InterfaceCallable {
     InterfaceCallable {
+        mutates_receiver: Some(false),
         type_params: Vec::new(),
         tensor_edge_policy_requirements: Vec::new(),
         params: Vec::new(),
@@ -613,6 +614,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
             methods: vec![InterfaceMethodExport {
                 name: "read_async".to_owned(),
                 callable: InterfaceCallable {
+                    mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     tensor_edge_policy_requirements: Vec::new(),
                     params: Vec::new(),
