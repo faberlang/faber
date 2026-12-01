@@ -246,6 +246,12 @@ rule below).
 
 ### Stencil neighbors: `shift(...).edge<...>()` views
 
+For a single-block whole-tensor elementwise kernel, the views can also be
+consumed directly in a `⇇` expression, without materializing neighbor planes:
+`dst ⇇ src.shift([1, -3]).edge<wrap>() + src.shift([7, -11]).edge<wrap>()`.
+This supported shape includes runtime extents; see
+`corpus/device/c4-shift-view-whole-tensor/src/main.fab`.
+
 Neighbor reads are view reads at the lane's own coordinate:
 `src.shift([0, -1]).edge<clamp>()` (or `edge<wrap>()` for periodic fields)
 bound before the lane loop. The stencil radius is a constant the compiler
