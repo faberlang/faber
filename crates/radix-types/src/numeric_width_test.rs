@@ -1862,3 +1862,65 @@ fn parameterized_integer_index_validation() {
         );
     }
 }
+
+#[test]
+fn width_constant_endpoints_and_refusals() {
+    use super::{NumericWidth as W, WidthConstant as C, width_constant as constant};
+
+    for bits in 2..=63 {
+        let half = 1i128 << (bits - 1);
+        assert_eq!(
+            constant(W::SignedBits(bits), "MIN"),
+            Some(C::Integer(-half))
+        );
+        assert_eq!(
+            constant(W::SignedBits(bits), "MAX"),
+            Some(C::Integer(half - 1))
+        );
+    }
+    for bits in 1..=63 {
+        assert_eq!(constant(W::UnsignedBits(bits), "MIN"), Some(C::Integer(0)));
+        assert_eq!(
+            constant(W::UnsignedBits(bits), "MAX"),
+            Some(C::Integer((1i128 << bits) - 1))
+        );
+    }
+    for (width, min, max) in [
+        (W::I8, i8::MIN as i128, i8::MAX as i128),
+        (W::I16, i16::MIN as i128, i16::MAX as i128),
+        (W::I32, i32::MIN as i128, i32::MAX as i128),
+        (W::U8, 0, u8::MAX as i128),
+        (W::U16, 0, u16::MAX as i128),
+        (W::U32, 0, u32::MAX as i128),
+    ] {
+        assert_eq!(constant(width, "MIN"), Some(C::Integer(min)));
+        assert_eq!(constant(width, "MAX"), Some(C::Integer(max)));
+    }
+    assert_eq!(constant(W::I64, "MIN"), Some(C::Integer(i64::MIN.into())));
+    assert_eq!(constant(W::I64, "MAX"), Some(C::Integer(i64::MAX.into())));
+    assert_eq!(constant(W::U64, "MAX"), Some(C::Integer(u64::MAX.into())));
+    for (width, max) in [
+        (W::F16, 65504.0_f64),
+        (W::BF16, f64::from(f32::from_bits(0x7f7f0000))),
+        (W::F32, f64::from(f32::MAX)),
+        (W::F64, f64::MAX),
+    ] {
+        assert_eq!(constant(width, "MAX"), Some(C::FloatBits(max.to_bits())));
+        assert_eq!(constant(width, "MIN"), Some(C::FloatBits((-max).to_bits())));
+        assert_eq!(
+            constant(width, "NAN"),
+            Some(C::FloatBits(0x7ff8_0000_0000_0000))
+        );
+        assert_eq!(constant(width, "OTHER"), None);
+    }
+    for width in [
+        W::D64,
+        W::Inf,
+        W::SignedBits(1),
+        W::UnsignedBits(64),
+        W::FloatBits(crate::float_format::FloatFormat::F32),
+    ] {
+        assert_eq!(constant(width, "MAX"), None);
+    }
+    assert_eq!(constant(W::I8, "NAN"), None);
+}

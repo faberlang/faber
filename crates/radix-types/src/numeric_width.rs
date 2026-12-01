@@ -72,6 +72,44 @@ pub enum NumericWidth {
     FloatBits(FloatFormat),
 }
 
+/// A computed numeric width constant, represented without losing integer precision or NaN bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidthConstant {
+    /// A signed or unsigned integer endpoint (including `u64::MAX`).
+    Integer(i128),
+    /// An IEEE binary64 carrier encoding of a float endpoint or canonical quiet NaN.
+    FloatBits(u64),
+}
+
+/// Compute a ruled numeric width constant. Unsupported widths and members return `None`.
+///
+/// Parameterized float formats are intentionally excluded; this helper covers only the
+/// primitive float widths. Invalid manually constructed integer widths are also rejected.
+#[must_use]
+pub fn width_constant(width: NumericWidth, member: &str) -> Option<WidthConstant> {
+    if let Some((min, max)) = width.integer_range() {
+        return match member {
+            "MIN" => Some(WidthConstant::Integer(min)),
+            "MAX" => Some(WidthConstant::Integer(max)),
+            _ => None,
+        };
+    }
+    let format = match width {
+        NumericWidth::F16 => FloatFormat::F16,
+        NumericWidth::BF16 => FloatFormat::BF16,
+        NumericWidth::F32 => FloatFormat::F32,
+        NumericWidth::F64 => FloatFormat::F64,
+        _ => return None,
+    };
+    let bits = match member {
+        "MIN" => format.min_finite().to_bits(),
+        "MAX" => format.max_finite().to_bits(),
+        "NAN" => 0x7ff8_0000_0000_0000,
+        _ => return None,
+    };
+    Some(WidthConstant::FloatBits(bits))
+}
+
 /// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`).
 ///
 /// Bits are not numbers: a `bN` is exactly N bits with no arithmetic and no
