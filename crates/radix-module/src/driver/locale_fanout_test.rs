@@ -538,24 +538,52 @@ fn reemit_console_transitive_selective_sink() {
         let source = std::fs::read_to_string(&path).unwrap();
         let result = reemit_faber(&source_session(), &load_pack("en"), path.to_str().unwrap(), &source);
         assert!(result.success(), "{relative}: {:?}", result.diagnostics);
-        if relative.ends_with("all-three-sections.fab") {
-            assert!(result.diagnostics.is_empty(), "{relative}: {:?}", result.diagnostics);
+        assert_locale_roundtrip_clean(relative, "en", "source", &result.diagnostics);
+    }
+}
+
+/// Refuse every diagnostic on every leg, including warnings. The only exception is
+/// `unnecessary_varia` on the two exemplars whose own en source already carries it
+/// (`i32-store-trap-en.fab:16-17`, `tensor/lift-compare.fab:54-55,84`): that warning is a
+/// source-level fact, not a conversion failure, so it rides every leg unchanged.
+fn assert_locale_roundtrip_clean(relative: &str, locale: &str, leg: &str, diagnostics: &[crate::Diagnostic]) {
+    let source_carries_unnecessary_varia = matches!(
+        relative,
+        "corpus/reference/case/stencil-rows/i32-store-trap-en.fab"
+            | "corpus/reference/operator-group/tensor/lift-compare.fab"
+    );
+    for diagnostic in diagnostics {
+        if source_carries_unnecessary_varia && !diagnostic.is_error() && diagnostic.issue() == Some("unnecessary_varia")
+        {
+            continue;
         }
+        panic!("{relative} {locale} {leg}: unexpected diagnostic: {diagnostic:?}");
     }
 }
 
 #[test]
 fn reemit_console_sink_strict_locales() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/reference/case/sections/runtime-trap-stderr.fab");
-    let source = std::fs::read_to_string(&path).unwrap();
-    for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
-        let result = reemit_faber(&source_session(), &load_pack(locale), path.to_str().unwrap(), &source);
-        assert!(result.success(), "{locale}: {:?}", result.diagnostics);
-        assert!(result.diagnostics.is_empty(), "{locale}: {:?}", result.diagnostics);
-        let translated = result.output.unwrap().code;
-        let back = reemit_faber(&session_for(locale), &load_pack("en"), path.to_str().unwrap(), &translated);
-        assert!(back.success(), "{locale} return: {:?}", back.diagnostics);
-        assert!(back.diagnostics.is_empty(), "{locale} return: {:?}", back.diagnostics);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for relative in [
+        "corpus/reference/case/sections/runtime-trap-stderr.fab",
+        "corpus/reference/case/stencil-rows/i32-store-trap-en.fab",
+        "corpus/reference/conversio/d64/conversio_uncaught.fab",
+        "corpus/reference/case/line/all-three-sections.fab",
+        "corpus/reference/operator-group/matrix/lift-compare.fab",
+        "corpus/reference/operator-group/vector/lift-compare.fab",
+        "corpus/reference/operator-group/tensor/lift-compare.fab",
+        "corpus/reference/operator-group/tensor/equality-whole.fab",
+    ] {
+        let path = root.join(relative);
+        let source = std::fs::read_to_string(&path).unwrap();
+        for locale in ["ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
+            let result = reemit_faber(&source_session(), &load_pack(locale), path.to_str().unwrap(), &source);
+            assert!(result.success(), "{relative} {locale}: {:?}", result.diagnostics);
+            assert_locale_roundtrip_clean(relative, locale, "to", &result.diagnostics);
+            let translated = result.output.unwrap().code;
+            let back = reemit_faber(&session_for(locale), &load_pack("en"), path.to_str().unwrap(), &translated);
+            assert!(back.success(), "{relative} {locale} return: {:?}", back.diagnostics);
+            assert_locale_roundtrip_clean(relative, locale, "back", &back.diagnostics);
+        }
     }
 }

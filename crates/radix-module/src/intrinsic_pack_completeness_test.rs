@@ -329,11 +329,13 @@ const STANDARD_NAME_UNTRANSLATED: &[&str] = &[
     "log1p",
     "hypot",
     "conj",
-    // ASCII spellings of the ⊆/⊇ set-relation methods, kept as standard
-    // names with no settled replacement, matching the en ruling recorded in
-    // `EN_KEPT_IDENTITY`.
+    // ASCII spellings of the ⊆/⊇ set-relation methods and the lifted `eq`/`neq`
+    // comparison methods, kept as standard names with no settled replacement,
+    // matching the en ruling recorded in `EN_KEPT_IDENTITY`.
     "subseteq",
     "supseteq",
+    "eq",
+    "neq",
     "materialize",
 ];
 
