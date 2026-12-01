@@ -73,6 +73,9 @@ pub struct AirSpecializationReport {
     /// Fresh expression IDs whose conversion hints originated in policy parameters.
     /// Includes still-symbolic bindings; inspect the rewritten params before validation.
     pub conversion_policy_exprs: Vec<HirId>,
+    /// Fresh operator expression IDs and their simultaneous policy substitutions.
+    /// Bindings may remain symbolic and require later compatibility validation.
+    pub operator_policy_exprs: Vec<(HirId, radix_types::GenericPolicyArg)>,
 }
 
 /// A callee-owned generic binding vector requested by a package-level caller.
@@ -470,6 +473,7 @@ fn specialize_with_requests(
                 interner,
                 &mut ids,
                 &mut report.conversion_policy_exprs,
+                &mut report.operator_policy_exprs,
             );
             if is_numeric_selector(selector) {
                 function.name = unique_numeric_instance_name(
@@ -1339,6 +1343,7 @@ fn substitute_function(
     interner: &mut Interner,
     ids: &mut IdAllocator,
     conversion_policy_exprs: &mut Vec<HirId>,
+    operator_policy_exprs: &mut Vec<(HirId, radix_types::GenericPolicyArg)>,
 ) {
     function.params.iter_mut().for_each(|param| {
         param.ty = substitute_type(
@@ -1377,6 +1382,7 @@ fn substitute_function(
         interner,
         next_hir: &mut ids.next_hir_id,
         conversion_policy_exprs,
+        operator_policy_exprs,
     };
     rewriter.visit_function_mut(function);
 }
@@ -1411,6 +1417,8 @@ struct InstanceRewriter<'a> {
     next_hir: &'a mut u32,
     /// Clone-local conversions that had a marked policy before substitution.
     conversion_policy_exprs: &'a mut Vec<HirId>,
+    /// Clone-local operator slots that require policy compatibility validation.
+    operator_policy_exprs: &'a mut Vec<(HirId, radix_types::GenericPolicyArg)>,
 }
 
 impl InstanceRewriter<'_> {
@@ -1552,11 +1560,21 @@ impl HirVisitorMut for InstanceRewriter<'_> {
         match &mut expr.kind {
             HirExpressionKind::Reduction { op, .. } | HirExpressionKind::Scan { op, .. } => {
                 if let radix_hir::HirReductionOp::Param(name) = op {
+                    self.operator_policy_exprs.push((
+                        expr.id,
+                        radix_types::GenericPolicyArg::Param(*name)
+                            .substitute_bindings(self.policy_bindings),
+                    ));
                     *name = forwarded_policy_param(*name, self.policy_bindings);
                 }
             }
             HirExpressionKind::Sort { direction, .. } => {
                 if let radix_hir::HirSortDirection::Param(name) = direction {
+                    self.operator_policy_exprs.push((
+                        expr.id,
+                        radix_types::GenericPolicyArg::Param(*name)
+                            .substitute_bindings(self.policy_bindings),
+                    ));
                     *name = forwarded_policy_param(*name, self.policy_bindings);
                 }
             }

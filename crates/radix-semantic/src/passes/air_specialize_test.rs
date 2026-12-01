@@ -361,6 +361,7 @@ fn conversio_params_rewrite_in_both_forms() {
         ..literal()
     };
     let mut next_hir = 0;
+    let mut operator_policy_exprs = Vec::new();
     let mut conversion_policy_exprs = Vec::new();
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
@@ -373,6 +374,7 @@ fn conversio_params_rewrite_in_both_forms() {
         interner: &mut interner,
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversion_policy_exprs,
+        operator_policy_exprs: &mut operator_policy_exprs,
     };
     rewriter.visit_expr_mut(&mut conversion);
     rewriter.visit_expr_mut(&mut assignment);
@@ -487,6 +489,7 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
     };
     let mut types = TypeTable::default();
     let mut next_hir = 0;
+    let mut operator_policy_exprs = vec![];
     let mut conversion_policy_exprs = vec![];
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
@@ -499,10 +502,18 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
         interner: &mut interner,
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversion_policy_exprs,
+        operator_policy_exprs: &mut operator_policy_exprs,
     };
+    let mut concrete = reduction.clone();
+    if let HirExpressionKind::Reduction { op, .. } = &mut concrete.kind {
+        *op = HirReductionOp::Sum;
+    }
     rewriter.visit_expr_mut(&mut reduction);
     rewriter.visit_expr_mut(&mut scan);
     rewriter.visit_expr_mut(&mut sort);
+    rewriter.visit_expr_mut(&mut concrete);
+    let mut concrete_binding = sort.clone();
+    rewriter.visit_expr_mut(&mut concrete_binding);
     assert!(
         matches!(reduction.kind, HirExpressionKind::Reduction { op: HirReductionOp::Param(name), .. } if name == w)
     );
@@ -511,6 +522,15 @@ fn via_slots_forward_symbolic_policy_bindings_without_claiming_concrete_words() 
     );
     assert!(
         matches!(sort.kind, HirExpressionKind::Sort { direction: HirSortDirection::Param(name), .. } if name == w)
+    );
+    assert_eq!(
+        operator_policy_exprs,
+        vec![
+            (reduction.id, Param(w)),
+            (scan.id, Param(w)),
+            (sort.id, Param(w)),
+            (concrete_binding.id, Policy(sum)),
+        ]
     );
     assert_eq!(forwarded_policy_param(w, &bindings), w);
     assert_eq!(forwarded_policy_param(sum, &bindings), sum);
@@ -542,6 +562,7 @@ fn numeric_width_members_specialize_only_matching_parameters() {
     widths.insert(DefId(10), radix_types::NumericWidth::SignedBits(7));
     widths.insert(DefId(11), radix_types::NumericWidth::UnsignedBits(5));
     let mut next_hir = 2;
+    let mut operator_policy_exprs = vec![];
     let mut conversions = vec![];
     let mut rewriter = InstanceRewriter {
         type_map: &FxHashMap::default(),
@@ -554,6 +575,7 @@ fn numeric_width_members_specialize_only_matching_parameters() {
         interner: &mut interner,
         next_hir: &mut next_hir,
         conversion_policy_exprs: &mut conversions,
+        operator_policy_exprs: &mut operator_policy_exprs,
     };
     let mut signed = field(DefId(10), max);
     let mut negative = field(DefId(10), min);
