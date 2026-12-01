@@ -198,3 +198,20 @@ fn typescript_lowers_sigmoid_as_the_stable_tanh_identity() {
         assert!(!out.code.contains(".sigmoid("), "{ty}:\n{}", out.code);
     }
 }
+
+#[test]
+fn typescript_lowers_lerp_scalar() {
+    for (ty, body) in [
+        ("f32", "Math.fround(__a + Math.fround(Math.fround(__b - __a) * __t))"),
+        ("f64", "__a + (__b - __a) * __t"),
+    ] {
+        let source =
+            format!("functio interp({ty} a, {ty} b, {ty} t) → {ty} {{\n    redde a.lerp(b, t)\n}}\nincipit {{\n}}\n");
+        let result = compile(Target::HirTypeScript, &source);
+        let Some(Output::TypeScript(out)) = result.output else {
+            panic!("{ty}: {:?}", result.diagnostics);
+        };
+        assert!(out.code.contains(body), "{}", out.code);
+        assert!(out.code.contains(")(p_a, p_b, p_t)"), "{}", out.code);
+    }
+}
