@@ -19,8 +19,18 @@ impl TypeChecker<'_> {
         seen: &mut FxHashSet<TypeId>,
     ) -> (bool, Option<Symbol>) {
         let ty = self.resolve_inferred_type(ty);
-        // Recursive applications can grow their witnesses indefinitely.
-        if seen.len() >= 128 || !seen.insert(ty) {
+        // Recursive applications can grow their witnesses indefinitely. Keep a separate
+        // overall bound as a stack guard, without charging ordinary wrappers against
+        // the tighter application budget.
+        if seen.len() >= 256
+            || (matches!(self.types.get(ty), Type::Applied(_, _))
+                && seen
+                    .iter()
+                    .filter(|id| matches!(self.types.get(**id), Type::Applied(_, _)))
+                    .count()
+                    >= 128)
+            || !seen.insert(ty)
+        {
             return (false, None);
         }
         let result = self.equality_field_walk_inner(ty, seen);

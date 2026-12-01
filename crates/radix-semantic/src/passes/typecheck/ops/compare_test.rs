@@ -138,3 +138,13 @@ fn equality_comparability_checks_optional_records_and_preserves_nil_checks() {
         functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens { redde a ≡ b }",
     );
 }
+
+#[test]
+fn equality_comparability_rejects_deep_aliased_field() {
+    let mut source = String::from("typus Level0 = copia<numerus>\n");
+    for i in 1..=130 {
+        source.push_str(&format!("typus Level{i} = lista<Level{}>\n", i - 1));
+    }
+    source.push_str("genus Capsa { varia Level130 res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≢ b }");
+    assert_rejects_with_issue_la(&source, "equality_field_not_comparable");
+}

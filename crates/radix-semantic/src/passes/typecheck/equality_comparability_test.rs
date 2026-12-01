@@ -171,3 +171,20 @@ fn equality_comparability_substitutes_only_stored_generic_fields() {
         .ty = int;
     assert_eq!(checker.equality_non_comparable_field(bad), (false, None));
 }
+
+#[test]
+fn equality_comparability_walks_deep_collection_fields() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut bad = types.set(int);
+    let mut good = int;
+    for _ in 0..130 {
+        bad = types.array(bad);
+        good = types.array(good);
+    }
+    let resolver = Resolver::new();
+    let interner = Interner::new();
+    let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+    assert_eq!(checker.equality_non_comparable_field(bad), (true, None));
+    assert_eq!(checker.equality_non_comparable_field(good), (false, None));
+}
