@@ -218,25 +218,28 @@ fn freshen_keeps_carriers_without_holes() {
 
 #[test]
 fn queue_and_stack_alias_uses_solve_independently() {
+    // The ruling requires an explicit acquisition marker for a named bounded
+    // queue or stack; `exemplum` keeps each parameter's own capacity for the
+    // per-use alias hole to solve.
     for source in [
         r"typus Q = queue<numerus, magnitudo _>
 
 functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → vacuum {
-    sit Q x ← a
-    sit Q y ← b
+    sit Q x ← exemplum a
+    sit Q y ← exemplum b
 }",
         r"typus S = stack<numerus, magnitudo _>
 
 functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacuum {
-    sit S x ← a
-    sit S y ← b
+    sit S x ← exemplum a
+    sit S y ← exemplum b
 }",
     ] {
         let unit = analyze_ok_la(source);
         let local_tys = function_local_tys(&unit);
         assert_eq!(local_tys.len(), 2, "both uses must lower as locals");
         let solved = local_tys.iter().map(|ty| match unit.types.get(*ty) {
-            Type::Alias(_, inner) => unit.types.get(*inner),
+            Type::Alias(_, inner) | Type::Ref(_, inner) => unit.types.get(*inner),
             other => other,
         });
         for (ty, expected) in solved.zip([4u64, 2]) {
@@ -251,13 +254,19 @@ functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacu
 
 #[test]
 fn container_alias_element_holes_solve_independently() {
+    // Fresh call results keep the literal elements acquisitions-free (the
+    // bounded-ascii explicit-value ruling), while the per-use alias hole still
+    // solves from each element's own capacity.
     let unit = analyze_ok_la(
         r"typus W = lista<ascii<magnitudo _>>
 
-functio f(ascii<magnitudo 1> a, ascii<magnitudo 2> b) → vacuum {
-    sit W x ← [a]
-    sit W y ← [b]
-}",
+functio f() → vacuum {
+    sit W x ← [g()]
+    sit W y ← [h()]
+}
+
+functio g() → ascii<magnitudo 1> { redde 'a' }
+functio h() → ascii<magnitudo 2> { redde 'ab' }",
     );
     let local_tys = function_local_tys(&unit);
     assert_eq!(local_tys.len(), 2, "both uses must lower as locals");

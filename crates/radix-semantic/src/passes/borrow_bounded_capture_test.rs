@@ -1654,3 +1654,149 @@ fn optional_bounded_branch_still_requires_marker() {
             .any(|a| a.name == "name" && a.value == "optional")
     );
 }
+
+#[test]
+fn bounded_collection_elements_and_tuple_positions_require_marker() {
+    for source in [
+        // A list literal element acquires a named bounded buffer.
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<list<int, size 4>> m ← [a]\n}\n",
+        // An open element type still copies the named buffer into the literal.
+        "main {\n    let list<int, size 4> a ← [1]\n    let _ m ← [a]\n}\n",
+        // A bounded outer literal acquires its elements the same way.
+        "main {\n    let list<int, size 4> a ← [1]\n    let list<list<int, size 4>, size 2> m ← [a]\n}\n",
+        // A tuple position is a construction slot like a field initializer.
+        "main {\n    let list<int, size 4> a ← [1]\n    let tuple<list<int, size 4>, int> t ← [a, 1]\n}\n",
+        // A stated-type map entry value acquires the named buffer.
+        "main {\n    let list<int, size 4> a ← [1]\n    let map<string, list<int, size 4>> m ← map<string, list<int, size 4>> { \"k\" = a }\n}\n",
+        // An optional bounded element is refused through the option.
+        "main {\n    let list<int, size 4> ∪ none opt ← null\n    let list<list<int, size 4> ∪ none> m ← [opt]\n}\n",
+        // An alias carrier is refused after resolution.
+        "type B = list<int, size 4>\nmain {\n    let B a ← [1]\n    let list<B> m ← [a]\n}\n",
+    ] {
+        let result = analyze(source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{source}: {:?}", errors);
+        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+    }
+}
+
+#[test]
+fn bounded_fresh_collection_elements_and_tuple_positions_are_accepted() {
+    for source in [
+        // Fresh nested literals need no marker.
+        "main {\n    let list<list<int, size 4>> m ← [[1], [2]]\n    print m[0][0]\n}\n",
+        // A fresh call result is not a named place.
+        "fn make() → list<int, size 4> { return [1] }\nmain {\n    let list<list<int, size 4>> m ← [make()]\n    print m[0][0]\n}\n",
+        // A spread of a fresh call stays accepted, as does a scalar literal.
+        "fn make() → list<list<int, size 4>> { return [[1]] }\nmain {\n    let list<list<int, size 4>> m ← [spread make()]\n    let list<int> s ← [5, 6]\n    print m[0][0] + s[0]\n}\n",
+        // Fresh tuple positions and map entry values need no marker.
+        "fn make() → list<int, size 4> { return [2] }\nmain {\n    let tuple<list<int, size 4>, int> t ← [[1], 1]\n    let map<string, list<int, size 4>> m ← map<string, list<int, size 4>> { \"k\" = make() }\n}\n",
+    ] {
+        let result = analyze(source);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(crate::SemanticError::is_error),
+            "{source}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn bounded_collection_element_acquisition_in_latin_requires_marker() {
+    crate::test_support::assert_rejects_with_issue_la(
+        "functio g() → numerus {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    sit lista<lista<numerus, magnitudo 4>> m ← [a]\n    redde m[0][0]\n}",
+        "explicit_value_needs_marker",
+    );
+    crate::test_support::assert_accepts_la(
+        "functio g() → numerus {\n    sit lista<lista<numerus, magnitudo 4>> m ← [[1], [2]]\n    redde m[0][0]\n}",
+    );
+}
+#[test]
+fn bounded_acquisition_element_cases_have_expected_semantics() {
+    for (case, latin, expected) in [
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-element-reject/main.fab"
+            ),
+            false,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-element-la-reject/main.fab"
+            ),
+            true,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-tuple-position-reject/main.fab"
+            ),
+            false,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-tuple-position-la-reject/main.fab"
+            ),
+            true,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-map-value-reject/main.fab"
+            ),
+            false,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-map-value-la-reject/main.fab"
+            ),
+            true,
+            true,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/fresh-elements-accept/main.fab"
+            ),
+            false,
+            false,
+        ),
+        (
+            include_str!(
+                "../../../../corpus/behavior/bounded-acquisition/named-element-la-accept/main.fab"
+            ),
+            true,
+            false,
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .expect("source section")
+            .1
+            .split("\n+++ ")
+            .next()
+            .expect("source");
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                if latin { "la" } else { "en" },
+            ))
+            .expect("locale pack"),
+        );
+        let result = analyze_source_with_config(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        if expected {
+            assert_eq!(errors.len(), 1, "latin={latin}: {errors:?}");
+            assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+            assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+        } else {
+            assert!(errors.is_empty(), "latin={latin}: {errors:?}");
+        }
+    }
+}

@@ -911,6 +911,10 @@ impl TypeChecker<'_> {
             };
             let value_ty_actual =
                 self.check_store_by_type(value, value_ty, StoreSite::new(HirStoreKind::Element));
+            // A map entry value is a construction slot: an unmarked bounded
+            // explicit value from a named place is refused like a field store,
+            // after the value is checked, without rechecking the expression.
+            self.reject_explicit_named_store(value, value_ty_actual, Some(value_ty));
             inferred_values.push(self.resolve_inferred_type(value_ty_actual));
             let value_resolved = self.resolve_inferred_type(value_ty);
             // WHY: infer/ignotum/union value targets are already broad enough to

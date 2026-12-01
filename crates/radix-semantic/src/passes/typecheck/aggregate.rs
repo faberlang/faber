@@ -482,7 +482,13 @@ impl TypeChecker<'_> {
         for (i, item) in items.iter_mut().enumerate() {
             let expected_elem = element_types.as_ref().and_then(|e| e.get(i).copied());
             types.push(if let Some(elem) = expected_elem {
-                self.check_store_expr(item, elem, StoreSite::new(HirStoreKind::TuplePosition))
+                let ty =
+                    self.check_store_expr(item, elem, StoreSite::new(HirStoreKind::TuplePosition));
+                // A tuple position is a construction slot: an unmarked bounded
+                // explicit value from a named place is refused like a field store,
+                // after the position is checked, without rechecking the item.
+                self.reject_explicit_named_store(item, ty, Some(elem));
+                ty
             } else {
                 self.check_expr(item)
             });
@@ -908,6 +914,12 @@ impl TypeChecker<'_> {
             } else {
                 ty
             };
+            if !spread {
+                // An ordinary element acquires a bounded explicit value from a
+                // named place into the literal exactly as a spread does; check
+                // it after the element store, without rechecking the expression.
+                self.reject_explicit_named_store(expr, ty, Some(expected_elem));
+            }
             let element_range = if spread {
                 None
             } else {
