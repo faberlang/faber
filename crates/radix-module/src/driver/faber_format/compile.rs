@@ -1244,14 +1244,24 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
             emitted_level(analysis, form, *level).0,
             canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
         ),
-        HirTypeFormHead::Named { path, .. } => format!(
-            "named(path={},shape={})",
-            path.iter()
-                .map(|symbol| analysis.interner.resolve(*symbol))
-                .collect::<Vec<_>>()
-                .join("."),
-            canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
-        ),
+        HirTypeFormHead::Named { def_id, path } => {
+            // Builtin nominal heads (conversation frame types, fault unions,
+            // erratum) re-spell through the output locale during conversion,
+            // so compare their canonical declaration name rather than the
+            // source-locale spelling retained in `path`.
+            let rendered_path = if def_id.is_builtin() {
+                declaration_name(analysis, *def_id)
+            } else {
+                path.iter()
+                    .map(|symbol| analysis.interner.resolve(*symbol))
+                    .collect::<Vec<_>>()
+                    .join(".")
+            };
+            format!(
+                "named(path={rendered_path},shape={})",
+                canonical_type_shape(analysis, form.ty, &mut BTreeSet::new())
+            )
+        }
         HirTypeFormHead::ImportedAlias { path } => format!(
             "imported-alias(path={},shape={})",
             path.iter()
