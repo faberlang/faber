@@ -33,6 +33,18 @@ fn itera_conversion_heads_reemit_and_reparse() {
             "sit j ↦ numerus ⊥ (1 + 2)",
         ),
         (
+            "incipit { itera ab 0‥2 sit j ↦ fractus { nota j } }",
+            "sit j ↦ fractus",
+        ),
+        (
+            "incipit { itera ab 0‥2 varia j ↦ numerus ⊥ 3 { nota j } }",
+            "varia j ↦ numerus ⊥ 3",
+        ),
+        (
+            "incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ numerus ⊥ 3 { nota i, j } }",
+            "sit j ↦ numerus ⊥ 3",
+        ),
+        (
             "incipit { itera ante 2 sit j ↦ fractus { nota j } }",
             "sit j ↦ fractus",
         ),
@@ -66,7 +78,7 @@ fn itera_conversion_heads_reemit_and_reparse() {
         ),
     ] {
         let emitted = emit(source);
-        assert!(emitted.contains(head), "{emitted}");
+        assert_eq!(emitted.matches(head).count(), 1, "{emitted}");
         assert!(!emitted.contains("__itera_element_"), "{emitted}");
         let mut parsed = parse(lex(&emitted));
         assert!(parsed.success(), "{:?}\n{emitted}", parsed.errors);
@@ -74,6 +86,15 @@ fn itera_conversion_heads_reemit_and_reparse() {
         let analyzed = radix_semantic::analyze(&program, &PassConfig::base(), &mut parsed.interner);
         assert!(analyzed.success(), "{:?}\n{emitted}", analyzed.diagnostics);
     }
+}
+
+#[test]
+fn nested_range_conversions_emit_each_binder_once() {
+    let emitted =
+        emit("incipit { itera ab 0‥2, ab 1‥3 sit i ↦ fractus, j ↦ numerus ⊥ 3 { nota i, j } }");
+    assert_eq!(emitted.matches("i ↦ fractus").count(), 1, "{emitted}");
+    assert_eq!(emitted.matches("j ↦ numerus ⊥ 3").count(), 1, "{emitted}");
+    assert!(!emitted.contains("__itera_element_"), "{emitted}");
 }
 
 #[test]
