@@ -2868,12 +2868,25 @@ impl Resolver {
             .map(Vec::as_slice)
     }
 
-    /// Clone callable-member lists of imported type exports that have a nominal definition.
+    /// Clone nonempty callable-member lists of imported type exports with a nominal definition.
     ///
-    /// Returns only nonempty lists, in unspecified export order. Struct methods are provided by
-    /// `imported_file_structs` instead; aliases and consts without nominal definitions are omitted.
+    /// Struct methods are provided by `imported_file_structs` instead; aliases and consts
+    /// without nominal definitions are omitted.
     #[must_use]
     pub fn imported_file_interfaces(&self) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
+        self.imported_file_interface_surfaces()
+            .into_iter()
+            .filter(|(_, methods)| !methods.is_empty())
+            .collect()
+    }
+
+    /// Clone imported nominal type surfaces, including those with no callable members.
+    ///
+    /// Order is unspecified. Function and struct exports and types without definitions are omitted.
+    #[must_use]
+    pub fn imported_file_interface_surfaces(
+        &self,
+    ) -> Vec<(DefId, Vec<ImportedFileInterfaceMethod>)> {
         self.imported_interfaces
             .file_interfaces
             .values()
@@ -2882,7 +2895,6 @@ impl Resolver {
                 ImportedFileExport::Type(ty) => Some((ty.def_id?, ty.methods.clone())),
                 ImportedFileExport::Function(..) | ImportedFileExport::Struct(_) => None,
             })
-            .filter(|(_, methods)| !methods.is_empty())
             .collect()
     }
 }

@@ -547,3 +547,83 @@ fn imported_spellings_records_structs_enums_and_two_and_three_part_variants() {
         Some("geo.Color.Red")
     );
 }
+
+#[test]
+fn imported_file_interfaces_preserve_empty_surfaces_and_exclude_other_exports() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut iface = FileInterface::new();
+    for (name, methods) in [
+        ("Empty", Vec::new()),
+        (
+            "Named",
+            vec![InterfaceMethodExport {
+                name: "name".to_owned(),
+                callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+                visibility: MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+        ),
+    ] {
+        iface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Interface(InterfaceNominalExport {
+                name: name.to_owned(),
+                params: Vec::new(),
+                variants: Vec::new(),
+                shared_fields: Vec::new(),
+                methods,
+                radix_contract: None,
+            }),
+        });
+    }
+    iface.insert(FileExport {
+        name: "Item".to_owned(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            is_json: false,
+            implements: Vec::new(),
+            name: "Item".to_owned(),
+            params: Vec::new(),
+            fields: Vec::new(),
+            methods: vec![InterfaceMethodExport {
+                name: "other".to_owned(),
+                callable: plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+                visibility: MemberVisibility::Public,
+                unavailable: Vec::new(),
+            }],
+            annotation_contract: None,
+        }),
+    });
+    iface.insert(FileExport {
+        name: "func".to_owned(),
+        kind: FileExportKind::Function(plain_callable(InterfaceTypeSnapshot::Primitive(
+            Primitive::Int,
+        ))),
+    });
+    resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("api".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .unwrap();
+    let ns = interner.intern("api");
+    let empty_name = interner.intern("Empty");
+    let named_name = interner.intern("Named");
+    let empty = resolver.namespace_file_type_def(ns, empty_name).unwrap();
+    let named = resolver.namespace_file_type_def(ns, named_name).unwrap();
+    let surfaces = resolver.imported_file_interface_surfaces();
+    let nonempty = resolver.imported_file_interfaces();
+    assert_eq!(nonempty.len(), 1);
+    assert_eq!(nonempty[0].0, named);
+    assert_eq!(surfaces.len(), 2);
+    assert!(
+        surfaces
+            .iter()
+            .any(|(id, methods)| *id == empty && methods.is_empty())
+    );
+    assert!(surfaces.iter().any(|(id, methods)| *id == named
+        && methods.len() == 1
+        && interner.resolve(methods[0].surface_name) == "name"));
+}
