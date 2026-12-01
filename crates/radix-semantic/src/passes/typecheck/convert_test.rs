@@ -1382,6 +1382,58 @@ fn matrix_conversion_firewall_english_unknown_shapes_do_not_suggest_shaped_arrow
 }
 
 #[test]
+fn matrix_conversion_firewall_divided_affine_axis_mismatch() {
+    for (locale, sources) in [
+        (
+            "la",
+            [
+                "functio convert<magnitudo R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 3) / 2, 2]> { redde a ↦ matrix<f32, [(R + 3) / 2, 2]> }",
+                "functio assign<magnitudo R>(matrix<i32, [2, (R + 3) / 2]> a, matrix<f32, [2, (R + 1) / 2]> b) { varia matrix<f32, [2, (R + 1) / 2]> x ← b\n x ↤ a }",
+            ],
+        ),
+        (
+            "en",
+            [
+                "fn convert<size R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 3) / 2, 2]> { return a ↦ matrix<f32, [(R + 3) / 2, 2]> }",
+                "fn assign<size R>(matrix<i32, [2, (R + 3) / 2]> a, matrix<f32, [2, (R + 1) / 2]> b) { mut matrix<f32, [2, (R + 1) / 2]> x ← b\n x ↤ a }",
+            ],
+        ),
+    ] {
+        for source in sources {
+            let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+            config.locale_pack = Some(
+                crate::locale::LocalePack::from_toml_path(
+                    crate::locale::workspace_locale_pack_path(locale),
+                )
+                .expect("locale pack"),
+            );
+            let result = test_support::analyze_source_with_config(source, config);
+            let issues: Vec<_> = result
+                .diagnostics
+                .iter()
+                .filter_map(test_support::issue)
+                .collect();
+            assert!(
+                issues.contains(&"matrix_conversion_shape_mismatch"),
+                "{locale}: {issues:?}"
+            );
+            assert!(
+                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
+                "{locale}: {issues:?}"
+            );
+        }
+    }
+    test_support::assert_rejects_with_issue_la(
+        "functio convert<magnitudo R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 3) / 3, 2]> { redde a ↦ matrix<f32, [(R + 3) / 3, 2]> }",
+        "unsupported_conversio",
+    );
+    test_support::assert_rejects_with_issue_la(
+        "functio convert<magnitudo R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 1) / 2, 2]> { redde a ↦ matrix<f32, [(R + 1) / 2, 2]> }",
+        "matrix_conversion_requires_shaped_arrow",
+    );
+}
+
+#[test]
 fn matrix_conversion_firewall_affine_axis_mismatch() {
     for source in [
         "functio convert<magnitudo R>(matrix<i32, [R, 2]> a) → matrix<f32, [R + 1, 2]> { redde a ↦ matrix<f32, [R + 1, 2]> }",

@@ -1109,13 +1109,32 @@ impl TypeChecker<'_> {
                         if let (Ok(Some(a)), Ok(Some(b))) = values {
                             return a != b;
                         }
-                        let (a_base, a_offset) = match self.types.get_index(*a) {
+                        // Exact division by the same positive divisor is injective.
+                        // Peel matching divisions before comparing affine offsets.
+                        let (mut a, mut b) = (*a, *b);
+                        while let (
+                            IndexExpr::Divide {
+                                numerator: an,
+                                divisor: ad,
+                            },
+                            IndexExpr::Divide {
+                                numerator: bn,
+                                divisor: bd,
+                            },
+                        ) = (self.types.get_index(a), self.types.get_index(b))
+                        {
+                            if *ad == 0 || ad != bd {
+                                break;
+                            }
+                            (a, b) = (*an, *bn);
+                        }
+                        let (a_base, a_offset) = match self.types.get_index(a) {
                             IndexExpr::Affine { base, offset } => (*base, *offset),
-                            _ => (*a, 0),
+                            _ => (a, 0),
                         };
-                        let (b_base, b_offset) = match self.types.get_index(*b) {
+                        let (b_base, b_offset) = match self.types.get_index(b) {
                             IndexExpr::Affine { base, offset } => (*base, *offset),
-                            _ => (*b, 0),
+                            _ => (b, 0),
                         };
                         a_offset != b_offset && self.types.index_equals(a_base, b_base)
                     })
