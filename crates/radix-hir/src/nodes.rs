@@ -3444,7 +3444,7 @@ pub struct HirEnumConversionMember {
     pub name: Symbol,
     /// Resolved integer discriminant: the authored number, or the previous
     /// member's plus one (the first member defaults to 0). `None` on the
-    /// `ToTextus` row for a string-valued member, and on the `FromNumerus`
+    /// `ToString` row for a string-valued member, and on the `FromInt`
     /// row for a member whose discriminant an earlier member already has
     /// (the first match wins, so it is never selected).
     pub value: Option<i64>,
@@ -3577,7 +3577,7 @@ pub enum HirBinOp {
 
     /// True division (`÷`), distinct from ordinary division: always f64,
     /// including on integer operands.
-    TrueDiv, // ÷ true division (always f64 on integers)
+    TrueDiv,
 
     /// Remainder.
     Mod,
@@ -3587,11 +3587,11 @@ pub enum HirBinOp {
     // `⊗` outer/Kronecker product, `⊙` elementwise product, `⊘` elementwise
     // division. Lanes that have not implemented the glyph surface fail
     // closed on these before any lowering or emission.
-    Dot,           // · inner product (dot / matvec / matmul)
-    Cross,         // × cross product (3-vectors)
-    TensorProduct, // ⊗ outer / Kronecker product
-    Hadamard,      // ⊙ Hadamard / elementwise product
-    HadamardDiv,   // ⊘ Hadamard / elementwise divide
+    Dot,
+    Cross,
+    TensorProduct,
+    Hadamard,
+    HadamardDiv,
 
     /// Value equality.
     Eq,
