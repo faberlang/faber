@@ -1976,7 +1976,6 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if let (Value::Tensor(a), Value::Tensor(b)) = (l.value, r.value) {
             if a == b
-                && a != TensorElem::Bool
                 && matches!(
                     op,
                     HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
@@ -2329,14 +2328,17 @@ impl Emitter<'_> {
     /// The mask and both branch values bind in the prelude, so both sides
     /// evaluate exactly once even though the per-cell `?:` selects one cell
     /// value per index. A tensor branch must carry the result element and
-    /// agree with the mask's shape; an element scalar broadcasts. The result
-    /// takes the mask's shape and the analyzed result element, and every cell
-    /// passes the branch elements' scalar select and the store-time range rule.
+    /// agree with the mask's shape; an element scalar broadcasts. A boolean
+    /// result takes boolean scalar branches or boolean tensor branches. The
+    /// result takes the mask's shape and the analyzed result element, and
+    /// every cell passes the branch elements' scalar select and the store-time
+    /// range rule.
     ///
     /// # Errors
     /// Rejects a mask outside the boolean family, an unresolved result type,
-    /// a result element outside the numeric lift families, and branch carriers
-    /// that match neither the result tensor nor its element scalar.
+    /// a result element outside the numeric or boolean lift families, and
+    /// branch carriers that match neither the result tensor nor its element
+    /// scalar.
     pub(crate) fn tensor_conditional(
         &mut self,
         expr: &HirExpression,
@@ -2370,7 +2372,8 @@ impl Emitter<'_> {
             return Err(unsupported("tensor selection result is not a tensor"));
         };
         let float_result = matches!(out_elem, TensorElem::Float | TensorElem::Float32);
-        if !(float_result || integer_tensor_elem(out_elem)) {
+        let bool_result = out_elem == TensorElem::Bool;
+        if !(float_result || integer_tensor_elem(out_elem) || bool_result) {
             return Err(not_yet("tensor selection to an unsupported element"));
         }
         let mut then_value = self.expr(then_expr)?;
@@ -2383,11 +2386,15 @@ impl Emitter<'_> {
                 }
                 // A float result takes its own float carrier; an integer result
                 // takes any integer scalar carrier (narrow cells read as Int,
-                // u64 families as Exact), the same admission the shared gate
-                // applies. The store-time range rule still applies per cell.
+                // u64 families as Exact), and a boolean result takes a truth
+                // scalar: the same admission the shared gate applies. The
+                // store-time range rule still applies per cell.
                 carrier
                     if (float_result && carrier == Value::from(out_elem.ty()))
-                        || (!float_result && matches!(carrier, Value::Int | Value::Exact)) => {}
+                        || (bool_result && carrier == Value::Truth)
+                        || (!float_result
+                            && !bool_result
+                            && matches!(carrier, Value::Int | Value::Exact)) => {}
                 _ => {
                     return Err(unsupported(
                         "tensor selection scalar branch carrier mismatch",
@@ -2441,31 +2448,38 @@ impl Emitter<'_> {
             },
         );
         let mask_read = format!("faber_tensor_bool_flat_at({mask_text}, {index})");
+        // A boolean result reads its boolean cells directly; the numeric
+        // results take the shared per-family cell operand.
+        let cell_read = |read: String| {
+            if bool_result {
+                read
+            } else {
+                tensor_cell_operand(out_elem, &read)
+            }
+        };
         let then_read = if then_tensor {
-            tensor_cell_operand(
-                out_elem,
-                &format!(
-                    "faber_tensor_{}_flat_at({then_text}, {index})",
-                    out_elem.marker()
-                ),
-            )
+            cell_read(format!(
+                "faber_tensor_{}_flat_at({then_text}, {index})",
+                out_elem.marker()
+            ))
         } else {
             then_text.clone()
         };
         let else_read = if else_tensor {
-            tensor_cell_operand(
-                out_elem,
-                &format!(
-                    "faber_tensor_{}_flat_at({else_text}, {index})",
-                    out_elem.marker()
-                ),
-            )
+            cell_read(format!(
+                "faber_tensor_{}_flat_at({else_text}, {index})",
+                out_elem.marker()
+            ))
         } else {
             else_text.clone()
         };
         let selected = Operand::new(
             format!("({mask_read}) ? ({then_read}) : ({else_read})"),
-            tensor_value_class(out_elem),
+            if bool_result {
+                Value::Truth
+            } else {
+                tensor_value_class(out_elem)
+            },
         );
         let stored = self.settle(selected, out_elem.ty())?;
         if stored.value != Value::from(out_elem.ty()) {

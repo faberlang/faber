@@ -268,18 +268,14 @@ fn a_nullable_tensor_element_read_builds_and_runs_on_c() {
     assert_eq!(run_c_code(&code), "7\n");
 }
 
-/// A boolean-result select (mask and branches all boolean) stays outside the C
-/// select subset: the shared gate refuses it under the shared lift issue.
+/// A boolean-result select (mask and branches all boolean) lifts like the
+/// numeric rows: the mask reads through `faber_tensor_bool_flat_at` and each
+/// cell takes the boolean branch value the mask selects.
 #[test]
-fn a_boolean_branch_select_keeps_the_shared_lift_refusal_on_c() {
-    let source = inline(
-        "fn pick(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bool, [2]> {\n    return a ≻ b ✓ a ≻ b ✗ a ≼ b\n}",
-    );
-    rejected_shaped_lift(
-        "tensor-lift/bool-branch-select",
-        &source,
-        "tensor_lift_unsupported_on_target",
-    );
+fn a_boolean_branch_select_runs_on_c() {
+    let body = "main {\n    let list<f32> xs ← [1.0, 3.0]\n    let list<f32> ys ← [2.0, 2.0]\n    let tensor<f32, [2]> a ← xs ↦ tensor<f32, [2]>\n    let tensor<f32, [2]> b ← ys ↦ tensor<f32, [2]>\n    print a ≻ b ✓ a ≻ b ✗ a ≼ b\n}";
+    let code = program("tensor-lift/bool-branch-select", &inline(body));
+    assert_eq!(run_c_code(&code), "[true, true]\n");
 }
 
 /// A nullable-element tensor of a float payload keeps the shared refusal: the

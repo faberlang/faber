@@ -510,10 +510,11 @@ impl Codegen for CCodegen<'_> {
 
 /// Whether the C leaf has a lowering for one form recognized by the shared
 /// shaped-lift policy. Float tensor arithmetic, integer-element lifts under the
-/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators, boolean-mask tensor select,
-/// `vel` over a nullable-element tensor, and whole numeric tensor and matrix
-/// equality fit the current C carrier operations; every other classified shape remains
-/// a shared-issue refusal at the emitter boundary.
+/// store-time range rule, numeric comparisons, elementwise extrema, fixed-vector operators, boolean-mask tensor select with
+/// numeric or boolean results, `vel` over a nullable-element tensor, and whole
+/// numeric and boolean tensor and matrix equality fit the current C carrier
+/// operations; every other classified shape remains a shared-issue refusal at
+/// the emitter boundary.
 fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
     let class = |expr: &HirExpression| expr.ty.and_then(|ty| classify(types, ty).ok());
     let is_float_tensor = |element: crate::ty::TensorElem| {
@@ -569,7 +570,9 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                 }
                 (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
                     (a == b
-                        && (is_float_tensor(a) || is_integer_tensor(a))
+                        && (is_float_tensor(a)
+                            || is_integer_tensor(a)
+                            || a == crate::ty::TensorElem::Bool)
                         && matches!(
                             op,
                             HirBinOp::Eq
@@ -687,7 +690,7 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                 Some(Ty::Tensor(crate::ty::TensorElem::Bool)) => {
                     // Elementwise select: a float or integer result tensor with
                     // tensor branches of the same element, or element scalars;
-                    // a boolean result stays a refusal.
+                    // a boolean result with boolean branches lifts the same way.
                     let Some(Ty::Tensor(result)) = class(expr) else {
                         return false;
                     };
@@ -695,8 +698,10 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                         result,
                         crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
                     ) || is_integer_tensor(result);
+                    let bool_result = result == crate::ty::TensorElem::Bool;
                     let branch = |arm: Option<&HirExpression>| match arm.and_then(class) {
                         Some(Ty::Tensor(element)) => element == result,
+                        Some(scalar) if bool_result => scalar == Ty::Bool,
                         Some(scalar)
                             if matches!(
                                 result,
@@ -708,7 +713,7 @@ fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpr
                         Some(scalar) => is_integer_scalar(scalar),
                         None => false,
                     };
-                    numeric_result
+                    (numeric_result || bool_result)
                         && branch(then_block.expr.as_deref())
                         && branch(else_block.expr.as_deref())
                         && statements_free(then_block)

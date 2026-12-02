@@ -2,9 +2,51 @@
 
 use crate::helpers::{Helper, Support};
 use crate::test_support::{
-    rejected_construct, rejected_shaped_lift, run_c_code, run_c_failure, run_c_failure_status,
+    compile_c, rejected_construct, run_c_code, run_c_failure, run_c_failure_status,
 };
 use crate::ty::{IntWidth, TensorElem};
+
+/// Assert that a shaped operation is refused by the C emitter under one of the
+/// shared lift or equality issue identities, and return its operator label.
+///
+/// The refusal is identified by its flat diagnostic code and named args: the
+/// catalogued not-yet code with an `issue` naming the shared gate identity and
+/// `target` naming the C leaf. The shared `rejected_shaped_lift` helper pins
+/// the uncatalogued envelope code, which issue-carrying refusals no longer
+/// render; this checks the same facts through the bridged identity.
+fn rejected_shaped_lift_by_issue(name: &str, source: &str, expected_issue: &str) -> String {
+    let result = compile_c(name, source);
+    assert!(result.output.is_none(), "{name} must not emit a program");
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == Some("E1765")
+                && diagnostic.args.iter().any(|arg| {
+                    arg.name == "issue"
+                        && arg.value == radix_codegen_shared::not_yet_issue(expected_issue)
+                })
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "expected the {expected_issue} refusal, got {:?}",
+                result.diagnostics
+            )
+        });
+    assert_eq!(
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == "target")
+            .map(|arg| arg.value.as_str()),
+        Some("HirC"),
+    );
+    diagnostic
+        .args
+        .iter()
+        .find(|arg| arg.name == "op")
+        .map_or_else(String::new, |arg| arg.value.clone())
+}
 
 #[test]
 fn boolean_tensor_carrier_prints_and_flattens() {
@@ -92,37 +134,95 @@ main {
 }
 
 #[test]
-fn boolean_tensor_equality_distinct_operands_keeps_the_shared_equality_refusal() {
-    for op in ["≡", "≢"] {
+fn boolean_tensor_whole_equality_compares_cells_and_negates() {
+    for (spelling, expected, inverse) in [("≡", "falsum", "verum"), ("≢", "verum", "falsum")] {
         let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit lista<bivalens> x ← [verum, falsum]\n    sit lista<bivalens> y ← [falsum, verum]\n    sit tensor<bivalens, [2]> a ← x ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> b ← y ↦ tensor<bivalens, [2]>\n    nota a {op} b\n}}\n"
+            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit lista<bivalens> a_data ← [verum, falsum]\n    sit lista<bivalens> b_data ← [verum, verum]\n    sit tensor<bivalens, [2]> a ← a_data ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> b ← b_data ↦ tensor<bivalens, [2]>\n    nota a {spelling} b\n    nota a {spelling} a\n}}\n"
         );
+        let code = crate::test_support::program("tensor_bool_equality.fab", &source);
         assert_eq!(
-            rejected_shaped_lift(
-                "tensor_bool_equality_distinct.fab",
-                &source,
-                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE,
-            ),
-            op
+            run_c_code(&code),
+            format!("{expected}\n{inverse}\n"),
+            "{spelling}"
         );
     }
 }
 
+/// Whole equality on boolean tensors follows the numeric rows: a run-time
+/// shape mismatch folds to one verdict without an error, false for `≡` and
+/// true for `≢`.
 #[test]
-fn boolean_tensor_equality_keeps_the_shared_equality_refusal() {
-    for op in ["≡", "≢"] {
-        let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {{\n    sit lista<bivalens> values ← [verum, falsum]\n    sit tensor<bivalens, [2]> t ← values ↦ tensor<bivalens, [2]>\n    nota t {op} t\n}}\n"
-        );
-        assert_eq!(
-            rejected_shaped_lift(
-                "tensor_bool_equality.fab",
-                &source,
-                radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE
-            ),
-            op
-        );
-    }
+fn boolean_tensor_whole_equality_differs_across_run_time_shapes() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio extent(numerus n) → numerus {\n    redde n\n}\nincipit {\n    sit numerus n ← extent(2)\n    sit numerus m ← extent(3)\n    sit lista<bivalens> short_data ← [verum, falsum]\n    sit lista<bivalens> long_data ← [verum, falsum, verum]\n    sit tensor<bivalens, [magnitudo n]> short ← short_data ↦ tensor<bivalens, [magnitudo n]>\n    sit tensor<bivalens, [magnitudo m]> long ← long_data ↦ tensor<bivalens, [magnitudo m]>\n    nota short ≡ long\n    nota short ≢ long\n}\n";
+    let code = crate::test_support::program("tensor_bool_equality_shapes.fab", source);
+    assert_eq!(run_c_code(&code), "falsum\nverum\n");
+}
+
+#[test]
+fn boolean_tensor_whole_equality_evaluates_both_sides() {
+    let source = r#"fn side(tensor<bool, [2]> t) → tensor<bool, [2]> {
+    print 42
+    return t
+}
+main {
+    let list<bool> x ← [true, true]
+    let tensor<bool, [2]> a ← x ↦ tensor<bool, [2]>
+    print a ≡ side(a)
+    print a ≢ side(a)
+}"#;
+    let code = crate::test_support::program(
+        "tensor_bool_equality_effect.fab",
+        &crate::test_support::inline(source),
+    );
+    assert_eq!(run_c_code(&code), "42\ntrue\n42\nfalse\n");
+}
+
+#[test]
+fn boolean_tensor_select_lifts_scalar_and_tensor_branches() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<bivalens> mask_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mask ← mask_data ↦ tensor<bivalens, [2]>\n    sit lista<bivalens> yes_data ← [falsum, verum]\n    sit tensor<bivalens, [2]> yes ← yes_data ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> r1 ← mask ✓ verum ✗ falsum\n    nota r1.flatten()\n    sit tensor<bivalens, [2]> r2 ← mask ✓ yes ✗ non yes\n    nota r2.flatten()\n    sit tensor<bivalens, [2]> r3 ← mask ✓ yes ✗ verum\n    nota r3.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool_select.fab", source);
+    assert_eq!(
+        run_c_code(&code),
+        "[verum, falsum]\n[falsum, falsum]\n[falsum, verum]\n"
+    );
+}
+
+#[test]
+fn boolean_tensor_select_evaluates_both_branches() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio noisy(tensor<bivalens, [2]> m, textus tag) → tensor<bivalens, [2]> {\n    nota tag\n    redde m\n}\nincipit {\n    sit lista<bivalens> mix_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mix ← mix_data ↦ tensor<bivalens, [2]>\n    sit lista<bivalens> mask_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mask ← mask_data ↦ tensor<bivalens, [2]>\n    sit tensor<bivalens, [2]> r ← mask ✓ noisy(mix, \"then\") ✗ noisy(mix, \"else\")\n    nota r.flatten()\n}\n";
+    let code = crate::test_support::program("tensor_bool_select_effect.fab", source);
+    assert_eq!(run_c_code(&code), "then\nelse\n[verum, falsum]\n");
+}
+
+/// Whole equality stays refused outside the lifted numeric and boolean
+/// element families: a nullable-element tensor comparison keeps the shared
+/// equality refusal at the gate.
+#[test]
+fn nullable_tensor_whole_equality_keeps_the_shared_equality_refusal() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<numerus ∪ nihil> a_data ← [7, nulla]\n    sit lista<numerus ∪ nihil> b_data ← [nulla, 3]\n    sit tensor<numerus ∪ nihil, [2]> a ← a_data ↦ tensor<numerus ∪ nihil, [2]>\n    sit tensor<numerus ∪ nihil, [2]> b ← b_data ↦ tensor<numerus ∪ nihil, [2]>\n    sit bivalens r ← a ≡ b\n}\n";
+    assert_eq!(
+        rejected_shaped_lift_by_issue(
+            "tensor_opt_equality.fab",
+            &source,
+            radix_codegen_shared::tensor_lift_gate::EQUALITY_ISSUE,
+        ),
+        "≡"
+    );
+}
+
+/// A boolean-mask select into a result outside the lifted element families
+/// keeps the shared lift refusal at the gate.
+#[test]
+fn boolean_mask_select_to_a_nullable_result_keeps_the_shared_lift_refusal() {
+    let source = "+++ toml\nlocale = \"la\"\n+++ faber\nincipit {\n    sit lista<numerus ∪ nihil> left_data ← [7, nulla]\n    sit lista<numerus ∪ nihil> right_data ← [nulla, 3]\n    sit tensor<numerus ∪ nihil, [2]> left ← left_data ↦ tensor<numerus ∪ nihil, [2]>\n    sit tensor<numerus ∪ nihil, [2]> right ← right_data ↦ tensor<numerus ∪ nihil, [2]>\n    sit lista<bivalens> mask_data ← [verum, falsum]\n    sit tensor<bivalens, [2]> mask ← mask_data ↦ tensor<bivalens, [2]>\n    sit tensor<numerus ∪ nihil, [2]> r ← mask ✓ left ✗ right\n}\n";
+    assert_eq!(
+        rejected_shaped_lift_by_issue(
+            "tensor_bool_select_opt.fab",
+            &source,
+            radix_codegen_shared::tensor_lift_gate::ISSUE,
+        ),
+        "✓ ✗"
+    );
 }
 
 #[test]
