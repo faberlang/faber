@@ -37,13 +37,24 @@ fn equality_comparability_preserves_explicit_fallback_cases() {
     let intersection = types.intern(Type::Intersection(vec![set]));
     let mut fields = FxHashMap::default();
     let mut interner = Interner::new();
-    fields.insert(interner.intern("field"), set);
+    let field = interner.intern("field");
+    fields.insert(field, set);
     let record = types.intern(Type::Record(fields));
+    let mut comparable_fields = FxHashMap::default();
+    comparable_fields.insert(field, int);
+    let comparable_record = types.intern(Type::Record(comparable_fields));
     let resolver = Resolver::new();
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     assert_eq!(checker.equality_non_comparable_field(json), (true, None));
     assert_eq!(checker.equality_non_comparable_field(int), (false, None));
-    assert_eq!(checker.equality_non_comparable_field(record), (false, None));
+    assert_eq!(
+        checker.equality_non_comparable_field(record),
+        (true, Some(field))
+    );
+    assert_eq!(
+        checker.equality_non_comparable_field(comparable_record),
+        (false, None)
+    );
     assert_eq!(
         checker.equality_non_comparable_field(intersection),
         (false, None)

@@ -84,6 +84,17 @@ impl TypeChecker<'_> {
                 .map(|t| self.equality_field_walk(*t, seen))
                 .find(|r| r.0)
                 .unwrap_or((false, None)),
+            Type::Record(fields) => {
+                let mut fields: Vec<_> = fields.into_iter().collect();
+                fields.sort_by_key(|(name, _)| name.0);
+                fields
+                    .into_iter()
+                    .find_map(|(name, ty)| {
+                        let (bad, nested) = self.equality_field_walk(ty, seen);
+                        bad.then_some((true, nested.or(Some(name))))
+                    })
+                    .unwrap_or((false, None))
+            }
             Type::Struct(def) | Type::Enum(def) => self.equality_nominal_fields(def, None, seen),
             Type::Applied(base, args) => match self.types.get(base) {
                 Type::Struct(def) | Type::Enum(def) => {
@@ -98,7 +109,6 @@ impl TypeChecker<'_> {
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::Record(_)
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::Pages { .. }

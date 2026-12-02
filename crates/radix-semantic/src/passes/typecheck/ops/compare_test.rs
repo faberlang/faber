@@ -180,3 +180,35 @@ fn exact_integer_equality_accepts_policies_and_ranges_but_not_other_families() {
         assert_rejects_with_id_la(source, id);
     }
 }
+
+#[test]
+fn equality_comparability_checks_anonymous_record_fields() {
+    let config = || {
+        let pack = crate::locale::LocalePack::from_toml_path(
+            crate::locale::workspace_locale_pack_path("en"),
+        )
+        .expect("English locale");
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack);
+        config
+    };
+    let corpus = include_str!(
+        "../../../../../../corpus/behavior/genus-equality/record-with-non-comparable-field-refuses-equality/main.fab"
+    );
+    let source = corpus.split_once("+++ faber\n").unwrap().1;
+    let result = crate::test_support::analyze_source_with_config(source, config());
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::EqualityFieldNotComparable)
+                && diag
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "field" && arg.value == "items")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
+    let good = source.replace("set<int>", "int").replace('≡', "≢");
+    let result = crate::test_support::analyze_source_with_config(&good, config());
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+}
