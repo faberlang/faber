@@ -266,12 +266,91 @@ fn unsupplied_placeholders(pack: &LocalePack, id: DiagnosticId) -> BTreeSet<Stri
         .collect()
 }
 
+/// Base diagnostic rows checked for placeholder completeness alongside [`SUPPLIED`].
+const BASE_CHECKED_IDS: &[DiagnosticId] = &[
+    DiagnosticId::CodegenSourceReemissionFailed,
+    DiagnosticId::CliProgramRequired,
+    DiagnosticId::CliExitExpressionUnsupported,
+    DiagnosticId::InlineComment,
+    DiagnosticId::LexError,
+    DiagnosticId::DeclarationInvalid,
+    DiagnosticId::FunctionNameAbsent,
+    DiagnosticId::FunctionBodyAbsent,
+    DiagnosticId::ClassNameAbsent,
+    DiagnosticId::ClassBodyAbsent,
+    DiagnosticId::ParameterInvalid,
+    DiagnosticId::ModifierInvalid,
+    DiagnosticId::ModifierDuplicate,
+    DiagnosticId::StatementInvalid,
+    DiagnosticId::ConditionAbsent,
+    DiagnosticId::PatternInvalid,
+    DiagnosticId::CaseArmInvalid,
+    DiagnosticId::CaseValueInvalid,
+    DiagnosticId::ThereforeWrongContext,
+    DiagnosticId::ThenWrongContext,
+    DiagnosticId::ExpressionInvalid,
+    DiagnosticId::LiteralInvalid,
+    DiagnosticId::OperatorInvalid,
+    DiagnosticId::UnterminatedGroup,
+    DiagnosticId::CallArgumentInvalid,
+    DiagnosticId::MemberAccessInvalid,
+    DiagnosticId::AssignmentTargetInvalid,
+    DiagnosticId::TypeInvalid,
+    DiagnosticId::TypeAnnotationInvalid,
+    DiagnosticId::UnterminatedTypeParams,
+    DiagnosticId::CommentPlacementInvalid,
+    DiagnosticId::PackageBuildFailed,
+    DiagnosticId::VariableUndefined,
+    DiagnosticId::FunctionUndefined,
+    DiagnosticId::CircularDependency,
+    DiagnosticId::LoweringError,
+    DiagnosticId::TypeMismatch,
+    DiagnosticId::CastInvalid,
+    DiagnosticId::ConversionInvalid,
+    DiagnosticId::ImmutableAssignment,
+    DiagnosticId::SemanticUseAfterMove,
+    DiagnosticId::SemanticBorrowOfMoved,
+    DiagnosticId::CannotMoveOut,
+    DiagnosticId::AssignToImmutableBorrow,
+    DiagnosticId::ModeMismatch,
+    DiagnosticId::UseBeforeInit,
+    DiagnosticId::StaticInitializerInvalid,
+    DiagnosticId::PartitionRecordInvalid,
+    DiagnosticId::PartitionRecordSerializeFailed,
+    DiagnosticId::KernelSerializedOnDevice,
+    DiagnosticId::LocaleSpellingDeprecated,
+    DiagnosticId::DeprecatedApiUse,
+    DiagnosticId::RadixAnnotationDeprecated,
+    DiagnosticId::LocaleKeywordSuggestion,
+    DiagnosticId::MixedScriptIdentifier,
+    DiagnosticId::FormatterSectionWarning,
+    DiagnosticId::WarnUnusedVariable,
+    DiagnosticId::WarnUnusedImport,
+    DiagnosticId::WarnUnusedFunction,
+    DiagnosticId::WarnUnreachableCode,
+    DiagnosticId::WarnUnnecessaryCast,
+    DiagnosticId::TargetNoop,
+    DiagnosticId::WarnExplicitUnknownAnnotation,
+    DiagnosticId::WarnUnnecessaryMut,
+    DiagnosticId::WarnMonomorphicHoleSolvedToUnion,
+    DiagnosticId::WarnUnionHoleSolvedMonomorphically,
+    DiagnosticId::WarnPreferStringTemplate,
+    DiagnosticId::WarnEmptyMarkerShadowing,
+    DiagnosticId::WarnTypeTestMemberAbsent,
+    DiagnosticId::WarnUnionNoCommonMembers,
+    DiagnosticId::WarnUnionMethodSignatureShadowed,
+    DiagnosticId::WarnPositionalLaneParam,
+    DiagnosticId::PreferGuillemetQuote,
+    DiagnosticId::WarnTrapErrorChannelEmpty,
+    DiagnosticId::WarnBatchHostSync,
+];
+
 fn checked_base_ids() -> Vec<DiagnosticId> {
     let mut ids: Vec<DiagnosticId> = DIAGNOSTIC_CODES
         .iter()
         .map(|entry| entry.id)
         .filter(|id| {
-            id.legacy_identity().issue.is_none()
+            BASE_CHECKED_IDS.contains(id)
                 || SUPPLIED.iter().any(|(supplied_id, _)| supplied_id == id)
         })
         .collect();
@@ -588,13 +667,14 @@ fn conversio_via_policy_param_inferred_sink_renders_in_both_packs() {
 #[test]
 fn reducta_param_requires_expected_type_renders_in_both_packs() {
     for locale in ["en", "la"] {
-        let diagnostic = Diagnostic::error("SEM008")
-            .with_code("SEM008")
-            .with_arg("issue", "reducta_param_requires_expected_type");
+        let diagnostic = Diagnostic::from_id(
+            DiagnosticId::ReductionParamRequiresExpectedType,
+            "reduction parameter requires expected type",
+        );
         let rendered = load_pack(locale)
             .render_diagnostic_text(&diagnostic)
             .expect("diagnostic renders")
-            .expect("SEM008 row exists");
+            .expect("E1791 row exists");
         assert!(!rendered.message.is_empty(), "{locale}");
         assert!(
             rendered.help.is_some_and(|help| !help.is_empty()),

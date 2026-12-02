@@ -154,12 +154,10 @@ fn file_declares_locale(file: &str) -> bool {
 /// every other coded diagnostic keeps the compact identity. Any pack-rendering error is ignored
 /// in favor of the compact renderer; normal-mode presentation must not hide the diagnostic
 /// merely because a localized row cannot be rendered.
-/// Whether `diag` belongs to the package diagnostic family (flat or legacy `PKG001`).
+/// Whether `diag` belongs to the package diagnostic family.
 pub fn is_package_diagnostic(diag: &radix::module::diagnostics::Diagnostic) -> bool {
-    diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE)
-        || diag
-            .diagnostic_id()
-            .is_some_and(|id| id.legacy_identity().code == crate::PACKAGE_DIAGNOSTIC_CODE)
+    diag.diagnostic_id()
+        .is_some_and(radix::module::diagnostics::DiagnosticId::is_package_diagnostic)
 }
 
 pub(crate) fn render_normal(
@@ -246,11 +244,6 @@ pub(crate) fn package_refusal_without_row(
     !pack.is_some_and(|pack| {
         diag.diagnostic_id()
             .is_some_and(|id| pack.diagnostics.contains_key(id.code()))
-            || diag.issue().is_some_and(|issue| {
-                pack.diagnostics
-                    .get(crate::PACKAGE_DIAGNOSTIC_CODE)
-                    .is_some_and(|package| package.issues.contains_key(issue))
-            })
     })
 }
 

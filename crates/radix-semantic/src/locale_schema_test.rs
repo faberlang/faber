@@ -112,17 +112,16 @@ fn latin_scaffold_includes_uncatalogued_codegen_envelope() {
     assert_eq!(scaffold_codes, expected_codes);
     assert_eq!(codegen.message, codegen_code);
     assert!(codegen.help.is_none());
-    assert!(codegen.issues.is_empty());
 }
 
 #[test]
-fn issue_only_diagnostic_parent_needs_no_message() {
+fn flat_diagnostic_row_loads_and_rejects_nested_issues_table() {
     let pack = LocalePack::from_toml_str(
         r#"
 [pack]
 id = "la"
 
-[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+[diagnostics.E0003]
 message = "initialization cycle: {cycle}"
 
 [llm]
@@ -130,14 +129,36 @@ system_prompt_snippet = "prompt"
 exemplars = ["example"]
 "#,
     )
-    .expect("an issue-only diagnostic family is a valid reader pack");
+    .expect("flat diagnostic row is valid in a reader pack");
 
-    let codegen = &pack.diagnostics["CODEGEN001"];
-    assert!(codegen.message.is_empty());
     assert_eq!(
-        codegen.issues["c_constant_initialization_cycle"].message,
+        pack.diagnostics["E0003"].message,
         "initialization cycle: {cycle}"
     );
+
+    let err = LocalePack::from_toml_str(
+        r#"
+[pack]
+id = "la"
+
+[diagnostics.E0002.issues.c_constant_initialization_cycle]
+message = "initialization cycle: {cycle}"
+
+[llm]
+system_prompt_snippet = "prompt"
+exemplars = ["example"]
+"#,
+    )
+    .expect_err("nested .issues tables must be rejected");
+    match err {
+        super::LocalePackLoadError::Toml(parse_err) => {
+            assert!(
+                parse_err.to_string().contains("unknown field `issues`"),
+                "expected unknown field `issues` parse error, got: {parse_err}"
+            );
+        }
+        other => panic!("expected TOML parse error rejecting nested `issues`, got: {other:?}"),
+    }
 }
 
 #[test]
@@ -455,7 +476,7 @@ fn schema_v2_parses_deprecated_tables_non_ascii_nfkc_library_members_and_image_r
     use radix_intrinsics::IntrinsicReceiver;
 
     assert_eq!(LOCALE_PACK_SCHEMA_VERSION, 2);
-    assert_eq!(LOCALE_PACK_IMAGE_VERSION, 3);
+    assert_eq!(LOCALE_PACK_IMAGE_VERSION, 4);
 
     let pack = LocalePack::from_toml_str(
         r#"

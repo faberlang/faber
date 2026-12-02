@@ -387,37 +387,17 @@ fn diagnostic_display_text(
         Some(
             radix_diagnostics::DiagnosticId::PackageBuildFailed | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
         )
-    ) || diag.code == Some("PKG001");
+    );
     let is_codegen_envelope = matches!(
         diag.diagnostic_id(),
         Some(
             radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
                 | radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet
         )
-    ) || diag.code == Some("CODEGEN001");
+    );
     // Uncatalogued package and codegen envelope diagnostics carry their specific detail in
     // `diag.message`; do not replace them with generic `E0470`/`E0002`/`E1741`/`E1765` rows.
-    let pack = pack.filter(|pack| {
-        if is_pkg_envelope {
-            return !matches!(
-                diag.diagnostic_id(),
-                Some(
-                    radix_diagnostics::DiagnosticId::PackageBuildFailed
-                        | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
-                )
-            ) && pack_has_issue_row(pack, "PKG001", diag);
-        }
-        if is_codegen_envelope && diag.phase == DiagnosticPhase::Codegen {
-            return !matches!(
-                diag.diagnostic_id(),
-                Some(
-                    radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
-                        | radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet
-                )
-            ) && pack_has_issue_row(pack, "CODEGEN001", diag);
-        }
-        is_flat || true
-    });
+    let pack = pack.filter(|_| !is_pkg_envelope && !(is_codegen_envelope && diag.phase == DiagnosticPhase::Codegen));
     if let Some(pack) = pack {
         match pack.render_diagnostic_text(diag) {
             Ok(Some(rendered)) => {
@@ -459,30 +439,6 @@ fn diagnostic_display_text(
     }
 
     Ok(None)
-}
-
-/// True when `pack` carries an issue-specific row (flat or legacy) for `code` and `diag`.
-fn pack_has_issue_row(pack: &LocalePack, code: &str, diag: &Diagnostic) -> bool {
-    let Some(issue) = diag.issue() else {
-        return false;
-    };
-    if let Some(id) = diag
-        .diagnostic_id()
-        .filter(|id| {
-            !matches!(
-                id,
-                radix_diagnostics::DiagnosticId::PackageBuildFailed
-                    | radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
-            )
-        })
-        .or_else(|| radix_diagnostics::lookup_by_legacy(code, Some(issue)))
-        && pack.diagnostics.contains_key(id.code())
-    {
-        return true;
-    }
-    pack.diagnostics
-        .get(code)
-        .is_some_and(|template| template.issues.contains_key(issue))
 }
 
 /// Map informational diagnostics to ariadne advice rather than misclassifying them as warnings.

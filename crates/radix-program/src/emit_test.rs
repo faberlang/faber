@@ -371,13 +371,13 @@ source = "src"
 entry = "main.fab"
 
 [diagnostics]
-WARN001 = "deny"
+W0010 = "deny"
 "#,
     )
     .expect("write manifest");
     fs::write(dir.join("src/main.fab"), "main { let int unused ← 1 }\n").expect("write entry");
 
-    // Without CLI overrides, manifest `[diagnostics] WARN001 = "deny"` promotes WARN001 to error.
+    // Without CLI overrides, manifest `[diagnostics] W0010 = "deny"` promotes W0010 to error.
     let denied = compile_package(&Config::default(), &dir, &test_seams());
     assert!(
         denied.output.is_none(),
@@ -388,14 +388,14 @@ WARN001 = "deny"
         denied.diagnostics.iter().any(|diag| {
             diag.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001) && diag.is_error()
         }),
-        "expected promoted WARN001 from manifest [diagnostics]: {:?}",
+        "expected promoted W0010 from manifest [diagnostics]: {:?}",
         denied.diagnostics
     );
 
-    // CLI `--allow WARN001` overrides manifest `[diagnostics] WARN001 = "deny"`.
+    // CLI `--allow W0010` overrides manifest `[diagnostics] W0010 = "deny"`.
     let allowed = compile_package(
         &Config::default().with_diagnostic_policy(
-            radix_module::driver::DiagnosticPolicy::default().with_allow("WARN001"),
+            radix_module::driver::DiagnosticPolicy::default().with_allow("W0010"),
         ),
         &dir,
         &test_seams(),
@@ -405,7 +405,7 @@ WARN001 = "deny"
             .diagnostics
             .iter()
             .any(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001)),
-        "CLI --allow WARN001 must override manifest deny rule: {:?}",
+        "CLI --allow W0010 must override manifest deny rule: {:?}",
         allowed.diagnostics
     );
     assert!(

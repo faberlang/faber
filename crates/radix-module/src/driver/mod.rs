@@ -792,7 +792,16 @@ fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -
         )),
         codegen::go::GoCliQualification::Rejected(rejections) => {
             let first = rejections.first().map_or("go_cli_unsupported", |r| r.issue);
-            let matched = crate::diagnostics::lookup_by_legacy("CODEGEN002", Some(first));
+            let matched = match first {
+                "go_cli_exit_binding_unsupported" => Some(DiagnosticId::GoCliExitBindingUnsupported),
+                "go_cli_exit_expression_unsupported" => Some(DiagnosticId::GoCliExitExpressionUnsupported),
+                "go_cli_exit_field_unsupported" => Some(DiagnosticId::GoCliExitFieldUnsupported),
+                "go_cli_operand_default_unsupported" => Some(DiagnosticId::GoCliOperandDefaultUnsupported),
+                "go_cli_operand_type_unsupported" => Some(DiagnosticId::GoCliOperandTypeUnsupported),
+                "go_cli_options_unsupported" => Some(DiagnosticId::GoCliOptionsUnsupported),
+                "go_cli_unsupported" => Some(DiagnosticId::GoCliUnsupported),
+                _ => None,
+            };
             let id = matched.unwrap_or(DiagnosticId::GoCliUnsupported);
             let surfaces = rejections
                 .iter()
@@ -986,10 +995,13 @@ fn compile_codegen_error(
     // requirement refusals use the catalogued lowering/package family so packs
     // can render their structured reason and shape.
     if is_pkg_refusal {
-        let id = diagnostic
-            .issue()
-            .and_then(|issue| crate::diagnostics::lookup_by_legacy("PKG001", Some(issue)))
-            .unwrap_or(crate::diagnostics::DiagnosticId::EvmUnsupported);
+        let id = match diagnostic.issue() {
+            Some("contract_target_mismatch") => crate::diagnostics::DiagnosticId::ContractTargetMismatch,
+            Some("kernel_target_requirements_not_met") => {
+                crate::diagnostics::DiagnosticId::KernelTargetRequirementsNotMet
+            }
+            _ => crate::diagnostics::DiagnosticId::EvmUnsupported,
+        };
         diagnostic = diagnostic.with_bridged_id(id);
     }
     if let Some(span) = err.span {

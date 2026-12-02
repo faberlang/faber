@@ -22,7 +22,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DiagnosticFix, DiagnosticId, Span, is_flat_diagnostic_code};
+use super::{DiagnosticFix, DiagnosticId, Span};
 
 /// Named, owned fact for catalog templates and machine-readable diagnostic matching.
 ///
@@ -853,29 +853,35 @@ impl Diagnostic {
         self
     }
 
-    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`E0002`/CODEGEN001,
-    /// `E0470`/PKG001, or `I0001`/INFO001) and later receives an `"issue"` argument, refine
-    /// `diagnostic_id` and `code` to the specific registered identity (or `_not_yet` gap class).
+    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`E0002` codegen envelope
+    /// or `E0470` package envelope) and receives a backend/package reason in its `"issue"` arg,
+    /// refine `diagnostic_id` and `code` to the specific registered identity (or `_not_yet` gap).
     fn refine_envelope_id(&mut self) {
-        let legacy_code = match self.diagnostic_id {
-            Some(DiagnosticId::CodegenSourceReemissionFailed) => "CODEGEN001",
-            Some(DiagnosticId::PackageBuildFailed) => "PKG001",
-            Some(DiagnosticId::KernelSerializedOnDevice) => "INFO001",
-            _ => return,
-        };
         let Some(issue) = self.issue() else {
             return;
         };
-        if let Some(specific) = crate::lookup_by_legacy(legacy_code, Some(issue)) {
-            self.diagnostic_id = Some(specific);
-            self.code = Some(specific.code());
-            self.args.retain(|arg| arg.name != "issue");
-        } else if legacy_code == "CODEGEN001" && issue.ends_with("_not_yet") {
-            self.diagnostic_id = Some(DiagnosticId::CodegenUnsupportedNotYet);
-            self.code = Some(DiagnosticId::CodegenUnsupportedNotYet.code());
-        } else if legacy_code == "PKG001" && issue.ends_with("_not_yet") {
-            self.diagnostic_id = Some(DiagnosticId::PackageFeatureNotYet);
-            self.code = Some(DiagnosticId::PackageFeatureNotYet.code());
+        match self.diagnostic_id {
+            Some(DiagnosticId::CodegenSourceReemissionFailed) => {
+                if let Some(specific) = refine_codegen_envelope_reason(issue) {
+                    self.diagnostic_id = Some(specific);
+                    self.code = Some(specific.code());
+                    self.args.retain(|arg| arg.name != "issue");
+                } else if issue.ends_with("_not_yet") {
+                    self.diagnostic_id = Some(DiagnosticId::CodegenUnsupportedNotYet);
+                    self.code = Some(DiagnosticId::CodegenUnsupportedNotYet.code());
+                }
+            }
+            Some(DiagnosticId::PackageBuildFailed) => {
+                if let Some(specific) = refine_package_envelope_reason(issue) {
+                    self.diagnostic_id = Some(specific);
+                    self.code = Some(specific.code());
+                    self.args.retain(|arg| arg.name != "issue");
+                } else if issue.ends_with("_not_yet") {
+                    self.diagnostic_id = Some(DiagnosticId::PackageFeatureNotYet);
+                    self.code = Some(DiagnosticId::PackageFeatureNotYet.code());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1000,22 +1006,12 @@ impl Diagnostic {
             .or_else(|| self.diagnostic_id.map(DiagnosticId::code))
     }
 
-    /// Allocate a documentation/explain key from code and (for legacy codes) the first issue.
+    /// Allocate the flat documentation/explain key for this diagnostic.
     ///
-    /// Returns `None` without a code or [`DiagnosticId`], even when an issue exists.
-    /// Standardized flat `[EWI]nnnn` codes always return the bare code with no `:issue`
-    /// suffix. Legacy codes return `CODE:issue` when an `issue` argument is present, or
-    /// `CODE` if absent.
+    /// Returns `None` without a code or [`DiagnosticId`].
     #[must_use]
     pub fn lookup_key(&self) -> Option<String> {
-        let code = self.effective_code()?;
-        if is_flat_diagnostic_code(code) {
-            return Some(code.to_owned());
-        }
-        match self.issue() {
-            Some(issue) => Some(format!("{code}:{issue}")),
-            None => Some(code.to_owned()),
-        }
+        self.effective_code().map(str::to_owned)
     }
 
     /// Return the same optional identity as `lookup_key` for renderer labels.
@@ -1093,27 +1089,260 @@ fn io_artifact(path: &Path) -> &'static str {
 
 /// Build the compact default message from a code and named facts.
 ///
-/// Uses the first `issue`: missing or empty yields `CODE`, otherwise
-/// `CODE.issue`. For `file_interface_export_skipped`, also appends
-/// `:namespace.export`, using `?` for each missing name so identity-only output
-/// still identifies the skipped export. Empty name values are kept verbatim.
-/// This performs no catalog lookup or escaping and differs from the colon-based
-/// documentation key returned by `Diagnostic::lookup_key`.
+/// Build the flat diagnostic identity string for `code`.
 #[must_use]
-pub fn diagnostic_identity(code: &str, args: &[DiagnosticArg]) -> String {
-    match parse_arg_value(args, "issue") {
-        Some(issue) if !issue.is_empty() => {
-            // Identity-only output would otherwise collapse all skipped exports
-            // into the same message, hiding which sibling export was unavailable.
-            if issue == "file_interface_export_skipped" {
-                let namespace =
-                    parse_arg_value(args, "namespace").unwrap_or_else(|| "?".to_owned());
-                let export = parse_arg_value(args, "export").unwrap_or_else(|| "?".to_owned());
-                return format!("{code}.{issue}:{namespace}.{export}");
-            }
-            format!("{code}.{issue}")
+pub fn diagnostic_identity(code: &str, _args: &[DiagnosticArg]) -> String {
+    code.to_owned()
+}
+
+/// Map a backend codegen envelope reason string to its specific [`DiagnosticId`].
+fn refine_codegen_envelope_reason(reason: &str) -> Option<DiagnosticId> {
+    match reason {
+        "c_constant_initialization_cycle" => Some(DiagnosticId::CConstantInitializationCycle),
+        "c_reduction_prelude_unsupported_not_yet" => {
+            Some(DiagnosticId::CReductionPreludeUnsupportedNotYet)
         }
-        _ => code.to_owned(),
+        "complex_type_target_unsupported_not_yet" => {
+            Some(DiagnosticId::ComplexTypeTargetUnsupportedNotYet)
+        }
+        "go_vacua_shape_unsupported_not_yet" => Some(DiagnosticId::GoVacuaShapeUnsupportedNotYet),
+        "go_vector_zero_width_unsupported_not_yet" => {
+            Some(DiagnosticId::GoVectorZeroWidthUnsupportedNotYet)
+        }
+        "mir_wasm_binary_encode_failed" => Some(DiagnosticId::MirWasmBinaryEncodeFailed),
+        "mir_wasm_kernel_body_unsupported" => Some(DiagnosticId::MirWasmKernelBodyUnsupported),
+        "mir_wasm_read_all_unsupported_not_yet" => {
+            Some(DiagnosticId::MirWasmReadAllUnsupportedNotYet)
+        }
+        "mir_wasm_read_line_unsupported_not_yet" => {
+            Some(DiagnosticId::MirWasmReadLineUnsupportedNotYet)
+        }
+        "mir_wasm_tensor_lift_arity_unsupported" => {
+            Some(DiagnosticId::MirWasmTensorLiftArityUnsupported)
+        }
+        "mir_wasm_tensor_lift_destination_unsupported" => {
+            Some(DiagnosticId::MirWasmTensorLiftDestinationUnsupported)
+        }
+        "mir_wasm_tensor_lift_op_unsupported_not_yet" => {
+            Some(DiagnosticId::MirWasmTensorLiftOpUnsupportedNotYet)
+        }
+        "mir_wasm_tensor_lift_operand_width_unsupported_not_yet" => {
+            Some(DiagnosticId::MirWasmTensorLiftOperandWidthUnsupportedNotYet)
+        }
+        "mir_wasm_tensor_lift_result_unsupported" => {
+            Some(DiagnosticId::MirWasmTensorLiftResultUnsupported)
+        }
+        "mir_wasm_tensor_lift_source_unsupported" => {
+            Some(DiagnosticId::MirWasmTensorLiftSourceUnsupported)
+        }
+        "mir_wasm_tensor_lift_unsupported" => Some(DiagnosticId::MirWasmTensorLiftUnsupported),
+        "reducta_carry_target_unsupported_not_yet" => {
+            Some(DiagnosticId::ReductionCarryTargetUnsupportedNotYet)
+        }
+        "rust_contract_alias_conflict_unsupported_not_yet" => {
+            Some(DiagnosticId::RustContractAliasConflictUnsupportedNotYet)
+        }
+        "rust_projected_alias_conflict_unsupported_not_yet" => {
+            Some(DiagnosticId::RustProjectedAliasConflictUnsupportedNotYet)
+        }
+        "rust_rebound_alias_capture_unsupported_not_yet" => {
+            Some(DiagnosticId::RustReboundAliasCaptureUnsupportedNotYet)
+        }
+        "rust_rebound_alias_param_source_unsupported_not_yet" => {
+            Some(DiagnosticId::RustReboundAliasParamSourceUnsupportedNotYet)
+        }
+        "rust_rebound_alias_shared_borrow_unsupported_not_yet" => {
+            Some(DiagnosticId::RustReboundAliasSharedBorrowUnsupportedNotYet)
+        }
+        "rust_reduction_prelude_unsupported_not_yet" => {
+            Some(DiagnosticId::RustReductionPreludeUnsupportedNotYet)
+        }
+        "unbounded_range_loop_target_unsupported_not_yet" => {
+            Some(DiagnosticId::UnboundedRangeLoopTargetUnsupportedNotYet)
+        }
+        "unsupported_mir_lowering_reduction_binder_conversion_prelude_not_yet" => {
+            Some(DiagnosticId::UnsupportedMirLoweringReductionBinderConversionPreludeNotYet)
+        }
+        "go_bare_conversio_in_failable_context" => {
+            Some(DiagnosticId::GoBareConversionInFailableContext)
+        }
+        "go_size_value_unbound" => Some(DiagnosticId::GoSizeValueUnbound),
+        "rust_typed_handled_parse_conversion_not_yet" => {
+            Some(DiagnosticId::RustTypedHandledParseConversionNotYet)
+        }
+        "emitted_kernel_parallel_lowering_unavailable" => {
+            Some(DiagnosticId::EmittedKernelParallelLoweringUnavailable)
+        }
+        "target_unavailable" => Some(DiagnosticId::CodegenTargetUnavailable),
+        "library_binding_wrapper_failed" => Some(DiagnosticId::LibraryBindingWrapperFailed),
+        "codegen_unsupported_not_yet" => Some(DiagnosticId::CodegenUnsupportedNotYet),
+        "swift_return_only_size_axis_unsupported_not_yet" => {
+            Some(DiagnosticId::SwiftReturnOnlySizeAxisUnsupportedNotYet)
+        }
+        "swift_return_only_size_callee_unsupported_not_yet" => {
+            Some(DiagnosticId::SwiftReturnOnlySizeCalleeUnsupportedNotYet)
+        }
+        "swift_return_only_size_cli_args_unsupported_not_yet" => {
+            Some(DiagnosticId::SwiftReturnOnlySizeCliArgsUnsupportedNotYet)
+        }
+        "swift_return_only_size_method_unsupported_not_yet" => {
+            Some(DiagnosticId::SwiftReturnOnlySizeMethodUnsupportedNotYet)
+        }
+        "non_byte_bits_target_unsupported_not_yet" => {
+            Some(DiagnosticId::NonByteBitsTargetUnsupportedNotYet)
+        }
+        _ => None,
+    }
+}
+
+/// Package/device envelope reason strings paired with their specific [`DiagnosticId`].
+const PACKAGE_ENVELOPE_REASONS: &[(&str, DiagnosticId)] = &[
+    (
+        "E_DEVICE_BUDGET_EXCEEDED",
+        DiagnosticId::DeviceBudgetExceeded,
+    ),
+    ("E_DEVICE_INTERNAL", DiagnosticId::DeviceInternal),
+    ("E_DEVICE_INVALID_HANDLE", DiagnosticId::DeviceInvalidHandle),
+    ("E_DEVICE_KERNEL_FAULT", DiagnosticId::DeviceKernelFault),
+    ("E_DEVICE_NONE_ADMITTED", DiagnosticId::DeviceNoneAdmitted),
+    ("E_DEVICE_OUT_OF_MEMORY", DiagnosticId::DeviceOutOfMemory),
+    ("E_DEVICE_UNAVAILABLE", DiagnosticId::DeviceUnavailable),
+    ("E_DEVICE_UNSUPPORTED", DiagnosticId::DeviceUnsupported),
+    (
+        "E_DEVICE_UNSUPPORTED_not_yet",
+        DiagnosticId::DeviceUnsupportedNotYet,
+    ),
+    ("E_FORBIDDEN", DiagnosticId::Forbidden),
+    ("E_INTERNAL", DiagnosticId::Internal),
+    ("E_INVALID_ARGS", DiagnosticId::InvalidArgs),
+    ("E_TIMEOUT", DiagnosticId::Timeout),
+    ("c_compile_failed", DiagnosticId::CCompileFailed),
+    ("c_compiler_unavailable", DiagnosticId::CCompilerUnavailable),
+    ("c_link_failed", DiagnosticId::CLinkFailed),
+    ("c_runtime_unavailable", DiagnosticId::CRuntimeUnavailable),
+    (
+        "cluster_configuration_invalid",
+        DiagnosticId::ClusterConfigurationInvalid,
+    ),
+    (
+        "contract_target_mismatch",
+        DiagnosticId::ContractTargetMismatch,
+    ),
+    (
+        "device_buffer_uninitialized",
+        DiagnosticId::DeviceBufferUninitialized,
+    ),
+    (
+        "device_dependency_cycle",
+        DiagnosticId::DeviceDependencyCycle,
+    ),
+    (
+        "device_kernel_abi_unsupported",
+        DiagnosticId::DeviceKernelAbiUnsupported,
+    ),
+    (
+        "device_kernel_decomposition_unsupported",
+        DiagnosticId::DeviceKernelDecompositionUnsupported,
+    ),
+    ("device_run_failed", DiagnosticId::DeviceRunFailed),
+    ("device_runtime_failure", DiagnosticId::DeviceRuntimeFailure),
+    ("device_target_limit", DiagnosticId::DeviceTargetLimit),
+    ("evm_unsupported", DiagnosticId::EvmUnsupported),
+    (
+        "invalid_mir_applied_class_field_materialization_limit_exceeded",
+        DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded,
+    ),
+    (
+        "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness",
+        DiagnosticId::InvalidMirRuntimeGenericShapeHasNoStableFormalCarrierWitness,
+    ),
+    (
+        "kernel_target_requirements_not_met",
+        DiagnosticId::KernelTargetRequirementsNotMet,
+    ),
+    (
+        "package_target_unsupported",
+        DiagnosticId::PackageTargetUnsupported,
+    ),
+    (
+        "wasm_browser_glue_unresolved_import",
+        DiagnosticId::WasmBrowserGlueUnresolvedImport,
+    ),
+    (
+        "package_edition_unsupported",
+        DiagnosticId::PackageEditionUnsupported,
+    ),
+    ("unknown_library_module", DiagnosticId::UnknownLibraryModule),
+    ("test_only_source", DiagnosticId::TestOnlySource),
+    (
+        "package_feature_not_yet",
+        DiagnosticId::PackageFeatureNotYet,
+    ),
+    (
+        "package_mir_cli_surface_unsupported",
+        DiagnosticId::PackageMirCliSurfaceUnsupported,
+    ),
+    (
+        "unsupported_mir_lowering_kernel_tensor_slice_used_as_a_value",
+        DiagnosticId::UnsupportedMirLoweringKernelTensorSliceValue,
+    ),
+    (
+        "unsupported_mir_lowering_method_call_before_runtime_provider_mir_lowering_not_yet",
+        DiagnosticId::UnsupportedMirLoweringMethodCallBeforeRuntimeProviderNotYet,
+    ),
+    (
+        "rust_mutable_payload_binding_not_built",
+        DiagnosticId::RustMutablePayloadBindingNotBuilt,
+    ),
+    (
+        "target_not_in_this_build",
+        DiagnosticId::TargetNotInThisBuild,
+    ),
+    ("E_DEVICE_DESCRIPTOR", DiagnosticId::DeviceDescriptorInvalid),
+    (
+        "E_DEVICE_BOUNDARY_ABI",
+        DiagnosticId::DeviceBoundaryAbiViolation,
+    ),
+    ("E_DEVICE_HOSTILE_EFFECT", DiagnosticId::DeviceHostileEffect),
+    (
+        "training_record_gradient_slot_not_yet",
+        DiagnosticId::TrainingRecordGradientSlotNotYet,
+    ),
+    ("E_NO_DEVICE_PROGRAM", DiagnosticId::NoDeviceProgram),
+    ("E_AMD_PARTITIONS", DiagnosticId::AmdPartitionsUnsupported),
+    (
+        "interface_export_unrepresentable",
+        DiagnosticId::InterfaceExportUnrepresentable,
+    ),
+    ("missing_library_home", DiagnosticId::MissingLibraryHome),
+    (
+        "package_device_providers_invalid",
+        DiagnosticId::PackageDeviceProvidersInvalid,
+    ),
+    (
+        "package_device_steps_retired",
+        DiagnosticId::PackageDeviceStepsRetired,
+    ),
+    (
+        "package_swift_merge_collision",
+        DiagnosticId::PackageSwiftMergeCollision,
+    ),
+];
+
+/// Map a package/device envelope reason string to its specific [`DiagnosticId`].
+fn refine_package_envelope_reason(reason: &str) -> Option<DiagnosticId> {
+    PACKAGE_ENVELOPE_REASONS
+        .iter()
+        .find_map(|&(key, id)| (key == reason).then_some(id))
+}
+
+impl DiagnosticId {
+    /// Whether this diagnostic belongs to the package/product failure family
+    /// (`PackageBuildFailed` or any refined package envelope reason).
+    #[must_use]
+    pub fn is_package_diagnostic(self) -> bool {
+        self == Self::PackageBuildFailed
+            || PACKAGE_ENVELOPE_REASONS.iter().any(|&(_, id)| id == self)
     }
 }
 

@@ -2888,13 +2888,7 @@ fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
 }
 
 fn token_diagnostic_id(token: &str) -> Option<radix::module::diagnostics::DiagnosticId> {
-    if radix::module::diagnostics::is_flat_diagnostic_code(token) {
-        return radix::module::diagnostics::DiagnosticId::from_code(token);
-    }
-    if let Some((code, issue)) = token.split_once(':') {
-        return radix::module::diagnostics::lookup_by_legacy(code, Some(issue));
-    }
-    radix::module::diagnostics::lookup_by_legacy(token, None)
+    radix::module::diagnostics::DiagnosticId::from_code(token)
 }
 
 pub(super) fn diagnostic_tokens_match(expected: &str, observed: &str) -> bool {
@@ -2908,21 +2902,7 @@ fn diagnostics_contain_token(diagnostics: &str, token: &str) -> bool {
     if !radix::module::diagnostics::is_flat_diagnostic_code(token) {
         return diagnostics.contains(token);
     }
-    if contains_word_bounded(diagnostics, token) {
-        return true;
-    }
-    if let Some(id) = radix::module::diagnostics::DiagnosticId::from_code(token) {
-        let legacy = id.legacy_identity();
-        if let Some(issue) = legacy.issue {
-            let legacy_pair = format!("{}:{issue}", legacy.code);
-            if diagnostics.contains(&legacy_pair) {
-                return true;
-            }
-        } else if contains_word_bounded(diagnostics, legacy.code) {
-            return true;
-        }
-    }
-    false
+    contains_word_bounded(diagnostics, token)
 }
 
 pub(super) fn judge_reject_diagnostic_tokens(

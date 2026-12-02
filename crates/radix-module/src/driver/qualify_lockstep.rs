@@ -194,10 +194,11 @@ impl HirVisitor for LockstepScan<'_> {
                 _ => false,
             } && !converted_survivor;
             if !supported {
-                self.found = Some(
-                    SemanticError::structured(SemanticErrorKind::LoweringError, expr.span)
-                        .with_arg("issue", "reducta_lockstep_unsupported"),
-                );
+                self.found = Some(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
+                    SemanticErrorKind::LoweringError,
+                    expr.span,
+                ));
                 return;
             }
         }

@@ -214,11 +214,61 @@ fn flat_code_predicate_and_lookup_key_omit_issue_suffix() {
     assert_eq!(id_only.effective_code(), Some("W0001"));
     assert_eq!(id_only.lookup_key().as_deref(), Some("W0001"));
 
-    // Legacy codes retain `CODE:issue` lookup keys unchanged.
-    let legacy = Diagnostic::error("legacy")
-        .with_code("SEM010")
-        .with_arg("issue", "type_mismatch");
-    assert_eq!(legacy.lookup_key().as_deref(), Some("SEM010:type_mismatch"));
+    // Lookup keys never append `:issue` even when an `issue` argument is attached.
+    let with_issue = Diagnostic::error("envelope")
+        .with_code("E0470")
+        .with_arg("issue", "custom_reason");
+    assert_eq!(with_issue.lookup_key().as_deref(), Some("E0470"));
+}
+
+#[test]
+fn bridged_constructors_and_envelope_refinement_emit_flat_ids() {
+    let diag = Diagnostic::from_id_bridged(DiagnosticId::UnknownIdentifier);
+    assert_eq!(diag.diagnostic_id(), Some(DiagnosticId::UnknownIdentifier));
+    assert_eq!(diag.severity, Severity::Error);
+    assert_eq!(diag.code, Some(DiagnosticId::UnknownIdentifier.code()));
+    assert_eq!(diag.issue(), None);
+    assert_eq!(
+        diag.display_label().as_deref(),
+        Some(DiagnosticId::UnknownIdentifier.code())
+    );
+
+    let exact = Diagnostic::codegen_error("go bare conversion")
+        .with_arg("issue", "go_bare_conversio_in_failable_context");
+    assert_eq!(
+        exact.diagnostic_id(),
+        Some(DiagnosticId::GoBareConversionInFailableContext)
+    );
+    assert_eq!(
+        exact.code,
+        Some(DiagnosticId::GoBareConversionInFailableContext.code())
+    );
+    assert_eq!(exact.issue(), None);
+
+    let not_yet = Diagnostic::codegen_error("python gap").with_arg("issue", "ad_not_yet");
+    assert_eq!(
+        not_yet.diagnostic_id(),
+        Some(DiagnosticId::CodegenUnsupportedNotYet)
+    );
+    assert_eq!(
+        not_yet.code,
+        Some(DiagnosticId::CodegenUnsupportedNotYet.code())
+    );
+    assert_eq!(not_yet.issue(), Some("ad_not_yet"));
+
+    let pkg = Diagnostic::from_id_bridged_with_message(
+        DiagnosticId::PackageBuildFailed,
+        "device out of memory",
+    )
+    .with_arg("issue", "E_DEVICE_OUT_OF_MEMORY");
+    assert_eq!(pkg.diagnostic_id(), Some(DiagnosticId::DeviceOutOfMemory));
+    assert_eq!(pkg.code, Some(DiagnosticId::DeviceOutOfMemory.code()));
+    assert_eq!(pkg.issue(), None);
+
+    let io = Diagnostic::error("read failed").with_bridged_id(DiagnosticId::SourceReadFailed);
+    assert_eq!(io.diagnostic_id(), Some(DiagnosticId::SourceReadFailed));
+    assert_eq!(io.code, Some(DiagnosticId::SourceReadFailed.code()));
+    assert_eq!(io.issue(), None);
 }
 
 #[test]

@@ -661,7 +661,7 @@ incipit = "入口"
 nota = "输出"
 functio = "函数"
 
-[diagnostics.LOCALE002]
+[diagnostics.W0001]
 message = "suggestion: {suggestion}"
 help = "use {suggestion}"
 

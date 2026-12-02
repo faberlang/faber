@@ -39,8 +39,6 @@ const SEAM2_LATIN_LITERAL_ALLOWLIST: &[&str] = &[
     "crates/radix-semantic/src/catalog_syntax.rs",
     "crates/radix-semantic/src/catalog_semantic.rs",
     "crates/radix-semantic/src/builtins/faults.rs",
-    // Temporary Phase 4–5 diagnostic catalog bridge (#7575); removed in #7577.
-    "crates/radix-diagnostics/src/legacy_bridge.rs",
 ];
 
 /// Rowless Latin stems counted in English Zone `pub enum` variants.

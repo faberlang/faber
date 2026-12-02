@@ -12,44 +12,78 @@ use super::{LocalePack, installed_locale_registry};
 use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_semantic::catalog_semantic::semantic_help;
 use radix_semantic::error::SemanticErrorKind;
-use std::collections::BTreeSet;
 
-const SEMANTIC_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_semantic.rs");
-const SYNTAX_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_syntax.rs");
-const GAS001_ISSUES: &[&str] = &[
-    "generic_air_instance_provider_missing",
-    "generic_air_library_import_missing",
-];
-const SEM008_ISSUES: &[&str] = &["callable_posture_conflict", "comment_without_owner"];
-/// SEM064 issues raised by build-time evaluation, outside the catalog `match`.
-const SEM064_ISSUES: &[&str] = &["praefixum_import_unavailable"];
-/// Defined diagnostic families; every catalogued code is checked separately below.
-const REQUESTED_DIAGNOSTIC_CODES: &[&str] = &[
-    "LOCALE003",
-    "SEM060",
-    "SEM061",
-    "SEM062",
-    "SEM063",
-    "SEM064",
-    "WARN018",
-    "WARN019",
-    "WARN021",
-    "WARN022",
-    "WARN023",
-    "WARN025",
-    "WARN026",
-    "WARN027",
-    "WARN028",
-    "WARN029",
-    "WARN030",
-    "WARN031",
-    "WARN032",
-    "WARN033",
-    "WARN037",
-    "WARN038",
-    "WARN039",
-    "WARN040",
-    "WARN041",
+/// Defined flat diagnostic IDs that every translated locale pack must own directly.
+const REQUESTED_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::BuiltinWordShadowed,
+    DiagnosticId::ClosableInCycle,
+    DiagnosticId::ComplexityBudgetExceeded,
+    DiagnosticId::ComptimeCapturesLocal,
+    DiagnosticId::ComptimeFailed,
+    DiagnosticId::ComptimeForbidden,
+    DiagnosticId::ComptimeImportUnavailable,
+    DiagnosticId::ComptimeNoResult,
+    DiagnosticId::ComptimeOutsideConstant,
+    DiagnosticId::ComptimeResultNotLiteral,
+    DiagnosticId::ComptimeStepLimit,
+    DiagnosticId::ComptimeTypeParameter,
+    DiagnosticId::ComptimeUnsupported,
+    DiagnosticId::ConstantArithmeticOverflow,
+    DiagnosticId::ConstantDeferred,
+    DiagnosticId::ConstantDependency,
+    DiagnosticId::ConstantDivisionByZero,
+    DiagnosticId::ConstantInitializerNotConstant,
+    DiagnosticId::CoverageUnchecked,
+    DiagnosticId::EmbedFileMissing,
+    DiagnosticId::EmbedFileUnreadable,
+    DiagnosticId::EmbedInvalidUtf8,
+    DiagnosticId::EmbedNoSourceRoot,
+    DiagnosticId::EmbedOutsideConstant,
+    DiagnosticId::EmbedPathAbsolute,
+    DiagnosticId::EmbedPathEscapesPackage,
+    DiagnosticId::EmbedTypeInvalid,
+    DiagnosticId::EmbedTypeRequired,
+    DiagnosticId::ImportBindingRetired,
+    DiagnosticId::InvalidId,
+    DiagnosticId::IoFormDeprecated,
+    DiagnosticId::KernelUntypedIntLiteral,
+    DiagnosticId::LeadingUnderscore,
+    DiagnosticId::LoadFailed,
+    DiagnosticId::MemberInternalCall,
+    DiagnosticId::MemberInternalConstruct,
+    DiagnosticId::MemberInternalRead,
+    DiagnosticId::MemberInternalWrite,
+    DiagnosticId::MemberPrivateCall,
+    DiagnosticId::MemberPrivateConstruct,
+    DiagnosticId::MemberPrivateRead,
+    DiagnosticId::MemberPrivateWrite,
+    DiagnosticId::MutLocal,
+    DiagnosticId::NarrowingAnnotationGuard,
+    DiagnosticId::NoRoot,
+    DiagnosticId::NotAString,
+    DiagnosticId::OutsideRoot,
+    DiagnosticId::RedundantMemberPublic,
+    DiagnosticId::StaticInitializerInvalid,
+    DiagnosticId::TopLevelBinding,
+    DiagnosticId::UnboundedStringIndex,
+    DiagnosticId::UnionMemberVisibilityDiffers,
+    DiagnosticId::UnprovenKernelIndex,
+    DiagnosticId::Unresolved,
+    DiagnosticId::ValueLiteralShadowing,
+    DiagnosticId::WarnBatchHostSync,
+    DiagnosticId::WarnBatchHostSync038,
+    DiagnosticId::WarnEmptyMarkerShadowing,
+    DiagnosticId::WarnEmptyMarkerShadowing021,
+    DiagnosticId::WarnPositionalLaneParam,
+    DiagnosticId::WarnPositionalLaneParam032,
+    DiagnosticId::WarnPreferStringTemplate,
+    DiagnosticId::WarnPreferStringTemplate018,
+    DiagnosticId::WarnTypeTestMemberAbsent,
+    DiagnosticId::WarnTypeTestMemberAbsent023,
+    DiagnosticId::WarnUnionMethodSignatureShadowed,
+    DiagnosticId::WarnUnionMethodSignatureShadowed026,
+    DiagnosticId::WarnUnionNoCommonMembers,
+    DiagnosticId::WarnUnionNoCommonMembers025,
 ];
 
 fn owned_installed_pack(locale: &str) -> LocalePack {
@@ -59,194 +93,28 @@ fn owned_installed_pack(locale: &str) -> LocalePack {
         .unwrap_or_else(|err| panic!("installed {locale} pack should parse owned rows: {err:?}"))
 }
 
-fn starts_issue_match(line: &str) -> bool {
-    line.contains("match arg_value(args, \"issue\")")
-        || line.contains("match issue {")
-        || line.contains("match issue? {")
-}
-
-fn brace_delta_outside_strings_and_comments(line: &str) -> isize {
-    let mut delta = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        if ch == '/' && chars.peek() == Some(&'/') {
-            break;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' => delta += 1,
-            '}' => delta -= 1,
-            _ => {}
-        }
-    }
-    delta
-}
-
-fn arm_pattern_before_arrow(line: &str) -> Option<&str> {
-    let bytes = line.as_bytes();
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        let byte = bytes[i];
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-        } else if byte == b'/' && bytes[i + 1] == b'/' {
-            return None;
-        } else if byte == b'"' {
-            in_string = true;
-        } else if byte == b'=' && bytes[i + 1] == b'>' {
-            return Some(&line[..i]);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn identifier_literals(pattern: &str) -> impl Iterator<Item = String> + '_ {
-    let bytes = pattern.as_bytes();
-    let mut values = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'"' {
-            i += 1;
-            continue;
-        }
-        i += 1;
-        let start = i;
-        let mut escaped = false;
-        while i < bytes.len() {
-            if escaped {
-                escaped = false;
-            } else if bytes[i] == b'\\' {
-                escaped = true;
-            } else if bytes[i] == b'"' {
-                let value = &pattern[start..i];
-                if !value.is_empty()
-                    && value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                {
-                    values.push(value.to_owned());
-                }
-                i += 1;
-                break;
-            }
-            i += 1;
-        }
-    }
-    values.into_iter()
-}
-
-fn catalog_issue_keys(source: &str) -> BTreeSet<String> {
-    let mut issues = BTreeSet::new();
-    let mut in_issue_match = false;
-    let mut depth = 0isize;
-
-    for line in source.lines() {
-        if !in_issue_match && starts_issue_match(line) {
-            in_issue_match = true;
-            depth = 0;
-        }
-        if !in_issue_match {
-            continue;
-        }
-
-        if depth == 1
-            && let Some(pattern) = arm_pattern_before_arrow(line)
-        {
-            issues.extend(identifier_literals(pattern));
-        }
-
-        depth += brace_delta_outside_strings_and_comments(line);
-        if depth <= 0 {
-            in_issue_match = false;
-            depth = 0;
-        }
-    }
-
-    issues
-}
-
-fn all_pack_issue_keys(pack: &LocalePack) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    for code in pack.diagnostics.keys() {
-        if let Some(entry) = radix_diagnostics::lookup_by_code(code)
-            && let Some(issue) = entry.id.legacy_identity().issue
-        {
-            keys.insert(issue.to_owned());
-        }
-    }
-    keys
-}
-
-fn flat_codes_for_issue(pack: &LocalePack, issue: &str) -> BTreeSet<String> {
-    pack.diagnostics
-        .keys()
-        .filter(|code| {
-            radix_diagnostics::lookup_by_code(code).is_some_and(|entry| entry.id.legacy_identity().issue == Some(issue))
-        })
-        .cloned()
-        .collect()
-}
-
-fn installed_row_has_message_and_help(locale: &str, id: DiagnosticId) -> bool {
-    let path = crate::locale::workspace_locale_pack_path(locale);
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
-    let pack: toml::Value =
-        toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
-    pack.get("diagnostics")
-        .and_then(|d| d.get(id.code()))
-        .is_some_and(|row| row.get("message").is_some() && row.get("help").is_some())
-}
-
 #[test]
-fn en_and_la_cover_every_catalog_issue_key() {
-    let mut catalog_issues = catalog_issue_keys(SEMANTIC_CATALOG);
-    catalog_issues.extend(catalog_issue_keys(SYNTAX_CATALOG));
-    catalog_issues.insert(radix_lexer::HOMOGLYPH_ISSUE.to_owned());
-    catalog_issues.extend(SEM008_ISSUES.iter().map(|issue| (*issue).to_owned()));
-    catalog_issues.extend(SEM064_ISSUES.iter().map(|issue| (*issue).to_owned()));
-    catalog_issues.extend(GAS001_ISSUES.iter().map(|issue| (*issue).to_owned()));
-
+fn en_and_la_cover_every_registered_diagnostic_code_consistently() {
     let en = owned_installed_pack("en");
     let la = owned_installed_pack("la");
-    for (locale, pack) in [("en", &en), ("la", &la)] {
-        let present = all_pack_issue_keys(pack);
-        let missing: BTreeSet<String> = catalog_issues
-            .iter()
-            .filter(|issue| !present.contains(*issue))
-            .cloned()
-            .collect();
-        assert!(missing.is_empty(), "{locale} pack has no row for catalog issues: {missing:?}");
-    }
-
-    for issue in &catalog_issues {
-        let en_codes = flat_codes_for_issue(&en, issue);
-        let la_codes = flat_codes_for_issue(&la, issue);
-        assert!(
-            en_codes.is_subset(&la_codes),
-            "la must cover every diagnostic code en carries for {issue}: en={en_codes:?}, la={la_codes:?}"
-        );
-    }
+    let la_missing: Vec<&'static str> = radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .filter(|entry| !la.diagnostics.contains_key(entry.code))
+        .map(|entry| entry.code)
+        .collect();
+    assert!(
+        la_missing.is_empty(),
+        "la pack has no row for registered flat codes: {la_missing:?}"
+    );
+    let en_not_in_la: Vec<&String> = en
+        .diagnostics
+        .keys()
+        .filter(|code| !la.diagnostics.contains_key(*code))
+        .collect();
+    assert!(
+        en_not_in_la.is_empty(),
+        "la must cover every diagnostic code en carries: {en_not_in_la:?}"
+    );
 }
 
 #[test]
@@ -286,6 +154,16 @@ fn gas001_is_a_catalogued_diagnostic_code() {
     }
 }
 
+fn installed_row_has_message_and_help(locale: &str, id: DiagnosticId) -> bool {
+    let path = crate::locale::workspace_locale_pack_path(locale);
+    let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
+    let pack: toml::Value =
+        toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
+    pack.get("diagnostics")
+        .and_then(|d| d.get(id.code()))
+        .is_some_and(|row| row.get("message").is_some() && row.get("help").is_some())
+}
+
 #[test]
 fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
     const SEM008_IDS: &[DiagnosticId] = &[DiagnosticId::CallablePostureConflict, DiagnosticId::CommentWithoutOwner];
@@ -305,48 +183,71 @@ fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
     }
 }
 
+/// Pre-existing scaffold-only diagnostic codes registered in `DIAGNOSTIC_CODES`
+/// that do not yet carry a dedicated `locale/en/pack.toml` row. Ratcheted:
+/// adding an English row for any code here requires removing it from this list.
+const EN_PACK_SCAFFOLD_ONLY_CODES: &[&str] = &[
+    "E0001", "E0028", "E0029", "E0030", "E0031", "E0032", "E0033", "E0034", "E0035", "E0036", "E0037", "E0038",
+    "E0039", "E0040", "E0041", "E0042", "E0043", "E0044", "E0045", "E0046", "E0047", "E0048", "E0049", "E0050",
+    "E0055", "E0056", "E0057", "E0058", "E0059", "E0060", "E0061", "E0086", "E0451", "E0452", "E0453", "E0454",
+    "E0455", "E0456", "E0457", "E0458", "E0459", "E0460", "E0461", "E0462", "E0463", "E0464", "E0465", "E0466",
+    "E0467", "E0468", "E1667", "E1668", "E1669", "E1670", "E1671", "E1672", "E1673", "E1674", "E1675", "E1676",
+    "E1677", "E1678", "E1679", "E1680", "E1681", "E1682", "E1683", "E1684", "E1685", "E1686", "E1687", "E1688",
+    "E1689", "E1690", "E1691", "E1692", "E1693", "E1694", "E1695", "E1696", "E1697", "E1698", "E1699", "E1700",
+    "E1701", "E1702", "E1703", "E1704", "E1705", "E1706", "E1709", "E1710", "E1711", "E1712", "E1713", "E1714",
+    "E1715", "E1716", "E1717", "E1725", "E1731", "E1732", "E1733", "E1734", "E1735", "E1736", "E1737", "E1739",
+    "E1740", "E1742", "E1743", "E1744", "E1745", "E1746", "E1747", "E1748", "E1749", "E1750", "E1751", "E1752",
+    "E1753", "E1754", "E1755", "E1756", "E1757", "E1758", "E1759", "E1760", "E1761", "E1762", "E1763", "E1764",
+    "E1775", "E1776", "E1777", "E1778", "E1779", "E1780", "E1781", "E1782", "E1783", "E1784", "E1785", "E1786",
+    "E1787", "W0004", "W0005", "W0006", "W0007",
+];
+
 #[test]
 fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
     let path = crate::locale::workspace_locale_pack_path("en");
     let source = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed en pack: {err:?}"));
     let en: toml::Value =
         toml::from_str(&source).unwrap_or_else(|err| panic!("installed en pack should be valid TOML: {err:?}"));
-    let missing = radix_diagnostics::DIAGNOSTIC_CODES
+    let diagnostics = en
+        .get("diagnostics")
+        .and_then(toml::Value::as_table)
+        .expect("en pack has diagnostics table");
+
+    let missing: Vec<&'static str> = radix_diagnostics::DIAGNOSTIC_CODES
         .iter()
+        .filter(|entry| !EN_PACK_SCAFFOLD_ONLY_CODES.contains(&entry.code))
         .filter(|entry| {
-            let legacy = entry.id.legacy_identity();
-            legacy.issue.is_none()
-                && radix_semantic::all_diagnostic_specs()
-                    .iter()
-                    .any(|spec| spec.code == legacy.code)
-        })
-        .filter(|entry| {
-            en.get("diagnostics")
-                .and_then(|diagnostics| diagnostics.get(entry.code))
+            diagnostics
+                .get(entry.code)
                 .and_then(|row| row.get("message"))
                 .and_then(toml::Value::as_str)
                 .is_none_or(|message| message.trim().is_empty())
         })
         .map(|entry| entry.code)
-        .collect::<Vec<_>>();
-
+        .collect();
     assert!(
         missing.is_empty(),
-        "English pack needs nonempty base messages for diagnostic codes: {}",
+        "English pack needs nonempty messages for registered diagnostic codes: {}",
         missing.join(", ")
+    );
+
+    let healed: Vec<&&str> = EN_PACK_SCAFFOLD_ONLY_CODES
+        .iter()
+        .filter(|code| diagnostics.contains_key(**code))
+        .collect();
+    assert!(
+        healed.is_empty(),
+        "remove healed codes from EN_PACK_SCAFFOLD_ONLY_CODES: {healed:?}"
     );
 }
 
 #[test]
 fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
     let en = owned_installed_pack("en");
-    let requested_flat_codes: Vec<&'static str> = radix_diagnostics::DIAGNOSTIC_CODES
+    let requested_flat_codes: Vec<&'static str> = REQUESTED_DIAGNOSTIC_IDS
         .iter()
-        .filter(|entry| {
-            REQUESTED_DIAGNOSTIC_CODES.contains(&entry.id.legacy_identity().code)
-                && en.diagnostics.contains_key(entry.code)
-        })
-        .map(|entry| entry.code)
+        .map(|id| id.code())
+        .filter(|code| en.diagnostics.contains_key(*code))
         .collect();
     assert!(!requested_flat_codes.is_empty());
     // Inspect every raw installed document: parsing LocalePack permits implicit

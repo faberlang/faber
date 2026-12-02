@@ -24,13 +24,11 @@ use serde::Serialize;
 /// Diagnostic reference default, independent of package reader-locale discovery.
 const DEFAULT_READER_LOCALE: &str = "en";
 
-/// Validated, trimmed transport key; code/issue spelling is never case-normalized.
+/// Validated, trimmed flat diagnostic code key; never case-normalized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DiagnosticLookupKey {
-    /// Case-sensitive code matching the uppercase-ASCII/digit transport grammar.
+    /// Case-sensitive flat `[EWI]nnnn` or runtime `ERRnnn` code.
     code: String,
-    /// One exact child-row key; `None` requests the code row, never an implicit default issue.
-    issue: Option<String>,
 }
 
 /// Owned diagnostic reference templates resolved from one exact locale-pack row.
@@ -44,13 +42,8 @@ pub struct DiagnosticExplanation {
     /// Original query supplied by the user.
     pub query: String,
 
-    /// Stable diagnostic code such as `SEM010`.
+    /// Stable diagnostic code (`E0001`, `W0001`, `I0001`, or runtime `ERR001`).
     pub code: String,
-
-    /// Exact issue row selected under the code; `None` means the code-level row was requested.
-    /// Omitted from JSON when absent, rather than serialized as null.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub issue: Option<String>,
 
     /// ID of the reader pack supplying the message catalog, not a source file's reader locale
     /// or a locale inferred from the query.
@@ -60,8 +53,8 @@ pub struct DiagnosticExplanation {
     /// a concrete diagnostic instance.
     pub message: String,
 
-    /// Help template copied from the selected row; `None` means that row defines no help. Issue
-    /// lookup does not inherit help from the parent code row. `None` is omitted from JSON.
+    /// Help template copied from the selected row; `None` means that row defines no help.
+    /// `None` is omitted from JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
 }
@@ -69,23 +62,19 @@ pub struct DiagnosticExplanation {
 /// Summary row for one diagnostic code in `faber explain --codes`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DiagnosticCodeSummary {
-    /// Stable diagnostic code (`E0001`, `W0001`, `I0001`, `ERR001`, or legacy prefix code).
+    /// Stable diagnostic code (`E0001`, `W0001`, `I0001`, or runtime `ERR001`).
     pub code: String,
 
     /// Default severity label (`error`, `warning`, `info`) when registered in the central
-    /// `[EWI]nnnn` registry; omitted from JSON for legacy or runtime codes.
+    /// `[EWI]nnnn` registry; omitted from JSON for runtime fault codes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<&'static str>,
 
     /// Pack-owned message template (placeholders remain literal).
     pub message: String,
 
-    /// Whether the code-level row defines a `help` template.
+    /// Whether the row defines a `help` template.
     pub has_help: bool,
-
-    /// Number of nested legacy `.issue` rows under this code; omitted from JSON when zero.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub issue_count: usize,
 }
 
 /// Sorted list of all diagnostic codes available in a locale pack.
@@ -96,10 +85,6 @@ pub struct DiagnosticCodeList {
 
     /// Diagnostic code entries sorted ascending by code.
     pub codes: Vec<DiagnosticCodeSummary>,
-}
-
-fn is_zero(value: &usize) -> bool {
-    *value == 0
 }
 
 fn severity_label(severity: Severity) -> &'static str {
@@ -121,33 +106,19 @@ impl DiagnosticExplanation {
         Self {
             query: query.to_owned(),
             code: key.code.clone(),
-            issue: key.issue.clone(),
             locale: pack.metadata.id.clone(),
             message: template.message.clone(),
             help: template.help.clone(),
         }
     }
 
-    /// Reconstruct `code.issue`, or just `code` when no issue was selected.
-    ///
-    /// Rebuilds from `code` and `issue` without reading `query` or validating public fields.
-    /// In particular, a manually constructed `Some("")` issue produces a trailing dot rather
-    /// than reverting to a code-only key.
+    /// Return the flat lookup key for this diagnostic.
     pub fn lookup_key(&self) -> String {
-        match self.issue.as_deref() {
-            Some(issue) => format!("{}.{}", self.code, issue),
-            None => self.code.clone(),
-        }
+        self.code.clone()
     }
 }
 
-/// Return whether `query` has diagnostic-code lookup syntax, not whether a row exists.
-///
-/// Surrounding whitespace is ignored. A code starts with an ASCII uppercase letter, contains at
-/// least one ASCII digit, and otherwise contains only uppercase ASCII letters/digits. One optional
-/// `.` introduces a nonempty issue of lowercase ASCII letters, digits, and underscores; another
-/// dot is invalid. Issues may start with a digit or underscore. No fixed prefix or code length is
-/// required, and matching syntax does not validate the selected locale.
+/// Return whether `query` has flat diagnostic-code lookup syntax (`[EWI]nnnn` or `ERRnnn`).
 pub fn is_diagnostic_query(query: &str) -> bool {
     DiagnosticLookupKey::parse(query).is_some()
 }
@@ -189,23 +160,13 @@ pub fn lookup_diagnostic_in_pack(query: &str, pack: &LocalePack) -> Option<Diagn
     resolve_diagnostic_row(query, pack, &key)
 }
 
-/// Require a child row when an issue was requested; broader prose would hide a misspelled key.
+/// Resolve one flat diagnostic row directly from `pack.diagnostics`.
 fn resolve_diagnostic_row(
     query: &str,
     pack: &LocalePack,
     key: &DiagnosticLookupKey,
 ) -> Option<DiagnosticExplanation> {
-    if let Some(code_template) = pack.diagnostics.get(&key.code) {
-        let selected = match key.issue.as_deref() {
-            Some(issue) => code_template.issues.get(issue)?,
-            None => code_template,
-        };
-        return Some(DiagnosticExplanation::from_template(
-            query, key, pack, selected,
-        ));
-    }
-    let id = radix::module::diagnostics::lookup_by_legacy(&key.code, key.issue.as_deref())?;
-    let selected = pack.diagnostics.get(id.code())?;
+    let selected = pack.diagnostics.get(&key.code)?;
     Some(DiagnosticExplanation::from_template(
         query, key, pack, selected,
     ))
@@ -231,11 +192,7 @@ pub fn render_plain(explanation: &DiagnosticExplanation) -> String {
         section(&mut out, "HELP", [help]);
     }
 
-    let mut lookup = vec![format!("code: {}", explanation.code)];
-    if let Some(issue) = explanation.issue.as_deref() {
-        lookup.push(format!("issue: {issue}"));
-    }
-    let lookup = lookup.join("\n");
+    let lookup = format!("code: {}", explanation.code);
     section(&mut out, "LOOKUP", [lookup.as_str()]);
     out
 }
@@ -277,7 +234,6 @@ pub fn list_diagnostics_in_pack(pack: &LocalePack) -> DiagnosticCodeList {
             severity: lookup_by_code(code).map(|entry| severity_label(entry.severity)),
             message: template.message.clone(),
             has_help: template.help.is_some(),
-            issue_count: template.issues.len(),
         })
         .collect::<Vec<_>>();
     codes.sort_by(|left, right| left.code.cmp(&right.code));
@@ -351,57 +307,25 @@ fn load_embedded_reader_pack(locale: &str) -> Result<LocalePack, ExplainError> {
 }
 
 impl DiagnosticLookupKey {
-    /// Reject malformed keys without consulting a catalog; keep the code/issue namespaces exact.
+    /// Accept flat `[EWI]nnnn` compiler diagnostic codes and runtime `ERRnnn` fault codes only.
     fn parse(query: &str) -> Option<Self> {
-        let query = query.trim();
-        if query.is_empty() {
-            return None;
+        let code = query.trim();
+        if is_flat_diagnostic_code(code) || is_runtime_fault_code(code) {
+            Some(Self {
+                code: code.to_owned(),
+            })
+        } else {
+            None
         }
-        // Split only once: validation of the entire remainder rejects extra dots rather than
-        // treating nested issue paths as an alternate lookup or falling back to a parent.
-        let (code, issue) = match query.split_once('.') {
-            Some((code, issue)) if !issue.is_empty() => (code, Some(issue)),
-            Some(_) => return None,
-            None => (query, None),
-        };
-        if !is_diagnostic_code(code) {
-            return None;
-        }
-        // Standardized flat `[EWI]nnnn` codes have no `.issue` sub-rows; reject dotted
-        // queries against them so `faber explain E0412.foo` never masquerades as a valid key.
-        if issue.is_some() && is_flat_diagnostic_code(code) {
-            return None;
-        }
-        if let Some(issue) = issue
-            && !is_diagnostic_issue(issue)
-        {
-            return None;
-        }
-        Some(Self {
-            code: code.to_owned(),
-            issue: issue.map(str::to_owned),
-        })
     }
 }
 
-/// Recognize the shared uppercase/digit code shape without hard-coding a compiler phase prefix.
-fn is_diagnostic_code(code: &str) -> bool {
-    let mut chars = code.chars();
-    let Some(first) = chars.next() else {
+/// Recognize runtime fault codes (`ERR` followed by 3 ASCII digits, pending #7578).
+fn is_runtime_fault_code(code: &str) -> bool {
+    let Some(digits) = code.strip_prefix("ERR") else {
         return false;
     };
-    first.is_ascii_uppercase()
-        && code.chars().any(|ch| ch.is_ascii_digit())
-        && code
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
-}
-
-/// Check issue characters; the key parser separately excludes an empty issue.
-fn is_diagnostic_issue(issue: &str) -> bool {
-    issue
-        .chars()
-        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+    digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Center a byte-counted manual-page heading when it fits; long keys use a compact fallback rather

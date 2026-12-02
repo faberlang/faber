@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 #[test]
 fn latin_scaffold_covers_registered_diagnostic_codes_and_fault_codes() {
     let pack = latin_locale_pack();
-    let codegen =
-        &pack.diagnostics[radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code()];
+    let codegen_code = radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code();
 
     let mut expected_codes: BTreeSet<String> = radix_diagnostics::DIAGNOSTIC_CODES
         .iter()
@@ -20,17 +19,17 @@ fn latin_scaffold_covers_registered_diagnostic_codes_and_fault_codes() {
     );
     let scaffold_codes = pack.diagnostics.keys().cloned().collect::<BTreeSet<_>>();
     assert_eq!(scaffold_codes, expected_codes);
-    assert!(codegen.issues.is_empty());
+    assert!(scaffold_codes.contains(codegen_code));
 }
 
 #[test]
-fn issue_only_diagnostic_parent_needs_no_message() {
-    let pack = LocalePack::from_toml_str(
+fn nested_issues_table_is_rejected_by_flat_pack_schema() {
+    let err = LocalePack::from_toml_str(
         r#"
 [pack]
 id = "la"
 
-[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+[diagnostics.E0002.issues.c_constant_initialization_cycle]
 message = "initialization cycle: {cycle}"
 
 [llm]
@@ -38,32 +37,37 @@ system_prompt_snippet = "prompt"
 exemplars = ["example"]
 "#,
     )
-    .expect("an issue-only diagnostic family is a valid reader pack");
-
-    let codegen = &pack.diagnostics["CODEGEN001"];
-    assert!(
-        codegen
-            .issues
-            .contains_key("c_constant_initialization_cycle")
-    );
+    .expect_err("retired nested [diagnostics.<CODE>.issues.*] table must be rejected");
+    match err {
+        super::LocalePackLoadError::Toml(parse_err) => {
+            let rendered = parse_err.to_string();
+            assert!(
+                rendered.contains("unknown field `issues`"),
+                "expected unknown field `issues` parse error, got: {rendered}"
+            );
+        }
+        other => panic!("expected TOML parse error rejecting nested `issues`, got: {other:?}"),
+    }
 }
 
 #[test]
 fn float_class_diagnostic_templates_cover_reader_packs() {
+    use radix_diagnostics::DiagnosticId;
     for id in super::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(format!(
             "{}/../../locale/{id}/pack.toml",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap_or_else(|err| panic!("load reader pack `{id}`: {err:?}"));
-        for class in ["finite", "infinite", "nan"] {
-            let key = format!("est_{class}_requires_float");
-            let flat_code = radix_diagnostics::lookup_by_legacy("SEM011", Some(&key))
-                .expect("float class issue must be registered")
-                .code();
+        for diag_id in [
+            DiagnosticId::IsFiniteRequiresFloat,
+            DiagnosticId::IsInfiniteRequiresFloat,
+            DiagnosticId::IsNanRequiresFloat,
+        ] {
+            let flat_code = diag_id.code();
             assert!(
                 pack.diagnostics.contains_key(flat_code),
-                "{id}: {flat_code} ({key})"
+                "{id}: {flat_code} ({diag_id:?})"
             );
         }
     }

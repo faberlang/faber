@@ -488,8 +488,7 @@ pub fn parse_message(kind: ParseErrorKind, args: &[DiagnosticArg]) -> Option<Str
 /// For example, a function-body message can use its Latin keyword fallback, while its help
 /// requires a `block` fact. A caller wanting generic spec help after `None` must select it
 /// explicitly; this function never makes that policy decision.
-/// Look up parse help using the typed [`DiagnosticId`] when `args` no longer carries a legacy
-/// `"issue"` argument.
+/// Look up parse help using the typed [`DiagnosticId`].
 #[must_use]
 pub fn parse_help_for_id(
     id: Option<radix_diagnostics::DiagnosticId>,
@@ -499,7 +498,13 @@ pub fn parse_help_for_id(
     if arg_value(args, "issue").is_some() {
         return parse_help(kind, args);
     }
-    if let Some(issue) = id.and_then(|id| id.legacy_identity().issue) {
+    let issue = match id {
+        Some(radix_diagnostics::DiagnosticId::IsValueLiteralNamesEquality) => {
+            Some("est_value_literal_names_equality")
+        }
+        _ => None,
+    };
+    if let Some(issue) = issue {
         let mut with_issue = Vec::with_capacity(args.len() + 1);
         with_issue.push(DiagnosticArg::new("issue", issue));
         with_issue.extend(args.iter().cloned());

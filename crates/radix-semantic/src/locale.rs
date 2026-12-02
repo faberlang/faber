@@ -34,7 +34,6 @@
 //! but not in the number of tables. No path here writes files, launches processes,
 //! or executes source programs.
 
-use crate::all_diagnostic_specs;
 use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
 use crate::{
     BuiltinTensorEdgePolicy, CollectionKind, Primitive, TensorFamilyKind, collection_type_specs,
@@ -54,7 +53,6 @@ use radix_lexer::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -1065,13 +1063,9 @@ impl LocalePack {
     }
 
     /// Render localized message/help text for a normalized diagnostic when this
-    /// pack contains a template row for the diagnostic code.
+    /// pack contains a template row for the diagnostic's flat code.
     ///
-    /// `Ok(None)` means the diagnostic has no code or the pack has no code row.
-    /// The first `issue` argument selects a direct issue child when present;
-    /// a missing issue row uses the base template and appends a visible missing-row
-    /// note to the message. Selected issue rows replace both message and help,
-    /// without inheriting absent help from the base row.
+    /// `Ok(None)` means the diagnostic has no code or the pack has no row for it.
     ///
     /// Required placeholders resolve from the first named diagnostic argument,
     /// then keyword rows, type rows, then registered intrinsic spellings.
@@ -1096,17 +1090,11 @@ impl LocalePack {
                 diagnostic
                     .code
                     .filter(|code| radix_diagnostics::is_flat_diagnostic_code(code))
-            })
-            .or_else(|| {
-                diagnostic
-                    .code
-                    .and_then(|code| radix_diagnostics::lookup_by_legacy(code, issue))
-                    .map(radix_diagnostics::DiagnosticId::code)
             });
         if let Some(flat_code) = flat_code {
             // Backend refusal slugs identify uncatalogued backend capability gaps, not
             // localized diagnostic issues. Preserve the backend's specific explanation when
-            // only the generic CODEGEN001 envelope (`E0002`) or `_not_yet` gap (`E1765`) matched.
+            // only the generic codegen envelope (`E0002`) or `_not_yet` gap (`E1765`) matched.
             if flat_code == radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet.code()
                 || (flat_code
                     == radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code()
@@ -1118,8 +1106,8 @@ impl LocalePack {
                     help: diagnostic.help.clone(),
                 }));
             }
-            // Structured package refusals whose issue has no dedicated flat row must not
-            // silently substitute the generic `PKG001` (`E0470`) or `E1741` envelope prose.
+            // Structured package refusals whose detail has no dedicated flat row must not
+            // silently substitute the generic `E0470` or `E1741` envelope prose.
             let skip_generic_pkg_envelope = flat_code
                 == radix_diagnostics::DiagnosticId::PackageFeatureNotYet.code()
                 || (flat_code == radix_diagnostics::DiagnosticId::PackageBuildFailed.code()
@@ -1140,20 +1128,7 @@ impl LocalePack {
                     .transpose()?;
                 return Ok(Some(RenderedDiagnosticText { message, help }));
             }
-        }
-
-        let Some(code) = diagnostic.effective_code() else {
-            return Ok(None);
-        };
-        let Some(template) = self.diagnostics.get(code) else {
-            // Translated flattened packs may not yet own every registered flat row.
-            // Preserve the diagnostic's own prose and help while keeping the missing
-            // row observable, matching the legacy base-row fallback contract.
-            let skip_generic_pkg_envelope = flat_code
-                == Some(radix_diagnostics::DiagnosticId::PackageBuildFailed.code())
-                && issue.is_some();
-            if let Some(flat_code) = flat_code
-                && !skip_generic_pkg_envelope
+            if !skip_generic_pkg_envelope
                 && self
                     .diagnostics
                     .keys()
@@ -1170,58 +1145,25 @@ impl LocalePack {
                 }));
             }
             return Ok(None);
-        };
-        if radix_diagnostics::is_flat_diagnostic_code(code) {
-            let message = self.render_template(
-                code,
-                TemplateField::Message,
-                &template.message,
-                &diagnostic.args,
-            )?;
-            let help = template
-                .help
-                .as_ref()
-                .map(|help| self.render_template(code, TemplateField::Help, help, &diagnostic.args))
-                .transpose()?;
-            return Ok(Some(RenderedDiagnosticText { message, help }));
         }
-        // Backend refusal slugs identify CLIF capability gaps, not localized diagnostic
-        // issues. Preserve the backend's specific explanation when the codegen envelope has
-        // no matching issue row instead of replacing it with a generic catalogue message.
-        if code == "CODEGEN001"
-            && diagnostic.phase == DiagnosticPhase::Codegen
-            && issue.is_some_and(|issue| !template.issues.contains_key(issue))
-        {
-            return Ok(Some(RenderedDiagnosticText {
-                message: diagnostic.message.clone(),
-                help: diagnostic.help.clone(),
-            }));
-        }
-        // Keep missing issue-specific wording observable rather than silently
-        // substituting a less specific base message that can hide the cause.
-        let (template, missing_issue) = match issue {
-            Some(issue) => match template.issues.get(issue) {
-                Some(row) => (row, None),
-                None => (template, Some(issue)),
-            },
-            None => (template, None),
-        };
 
-        let mut message = self.render_template(
+        let Some(code) = diagnostic.effective_code() else {
+            return Ok(None);
+        };
+        let Some(template) = self.diagnostics.get(code) else {
+            return Ok(None);
+        };
+        let message = self.render_template(
             code,
             TemplateField::Message,
             &template.message,
             &diagnostic.args,
         )?;
-        if let Some(issue) = missing_issue {
-            write!(message, " [locale pack missing row: {code}.{issue}]").ok();
-        }
         let help = template
             .help
             .as_ref()
             .map(|help| self.render_template(code, TemplateField::Help, help, &diagnostic.args))
             .transpose()?;
-
         Ok(Some(RenderedDiagnosticText { message, help }))
     }
 
@@ -2123,19 +2065,15 @@ pub enum RelationalTypeKind {
     Census,
 }
 
-/// Message/help template row keyed by a stable diagnostic code.
+/// Message/help template row keyed by a flat `[EWI]nnnn` (or `ERRnnn`) diagnostic code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiagnosticTemplate {
     /// Message template using named placeholders and optional fragments.
     /// An empty message is allowed by validation.
     pub message: String,
-    /// Optional help template. `None` means no help for this row; it does not
-    /// inherit a parent row's help. `Some("")` renders an empty help string.
+    /// Optional help template. `None` means no help for this row.
+    /// `Some("")` renders an empty help string.
     pub help: Option<String>,
-    /// Issue argument value to replacement row; empty means only the base row.
-    /// Validation walks recursively, but rendering selects only one direct
-    /// child from the code's base row, not a nested issue path.
-    pub issues: BTreeMap<String, DiagnosticTemplate>,
 }
 
 /// Localized text produced from one pack template row.
@@ -3898,15 +3836,7 @@ fn validate_diagnostic_row(
     known_codes: &BTreeSet<String>,
     issues: &mut Vec<LocalePackIssue>,
 ) {
-    // CODEGEN001 is an intentionally uncatalogued backend envelope. Reader
-    // packs may localize its structured issue rows without making the
-    // envelope a selectable warning-policy code. Active flat `[EWI]nnnn` codes
-    // registered in `radix-diagnostics` are accepted alongside legacy codes
-    // during migration.
-    if !known_codes.contains(code)
-        && code != "CODEGEN001"
-        && radix_diagnostics::lookup_by_code(code).is_none()
-    {
+    if !known_codes.contains(code) && radix_diagnostics::lookup_by_code(code).is_none() {
         issues.push(LocalePackIssue::UnknownDiagnosticCode {
             code: code.to_string(),
         });
@@ -3914,10 +3844,7 @@ fn validate_diagnostic_row(
     validate_diagnostic_template(code, template, issues);
 }
 
-/// Validate message/help syntax recursively, without checking available arguments.
-///
-/// Nested issue rows deserialize and validate even though rendering only selects
-/// one direct child of a base diagnostic row.
+/// Validate message/help syntax without checking available arguments.
 fn validate_diagnostic_template(
     code: &str,
     template: &DiagnosticTemplate,
@@ -3926,9 +3853,6 @@ fn validate_diagnostic_template(
     validate_template(code, TemplateField::Message, &template.message, issues);
     if let Some(help) = &template.help {
         validate_template(code, TemplateField::Help, help, issues);
-    }
-    for issue_template in template.issues.values() {
-        validate_diagnostic_template(code, issue_template, issues);
     }
 }
 
@@ -4157,11 +4081,11 @@ fn validate_template(
     }
 }
 
-/// Snapshot stable code identities from every catalog included by the semantic crate.
+/// Snapshot active flat diagnostic codes plus runtime fault codes (`ERRnnn`, pending #7578).
 fn known_diagnostic_codes() -> BTreeSet<String> {
-    all_diagnostic_specs()
-        .into_iter()
-        .map(|spec| spec.code.to_string())
+    radix_diagnostics::DIAGNOSTIC_CODES
+        .iter()
+        .map(|entry| entry.code.to_string())
         .chain(
             radix_runtime_contract::fault_codes::FAULT_CODES
                 .iter()
@@ -4170,9 +4094,7 @@ fn known_diagnostic_codes() -> BTreeSet<String> {
         .collect()
 }
 
-/// Build safe code-only messages plus catalog help, not translated Latin prose.
-///
-/// Issue overrides remain empty so missing specialized wording stays observable.
+/// Build safe code-only messages for every registered flat code and runtime fault code.
 fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
     let mut templates: BTreeMap<_, _> = radix_diagnostics::DIAGNOSTIC_CODES
         .iter()
@@ -4182,7 +4104,6 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
                 DiagnosticTemplate {
                     message: entry.code.to_string(),
                     help: None,
-                    issues: BTreeMap::new(),
                 },
             )
         })
@@ -4194,7 +4115,6 @@ fn latin_diagnostic_templates() -> BTreeMap<String, DiagnosticTemplate> {
             DiagnosticTemplate {
                 message: fault.code.to_string(),
                 help: None,
-                issues: BTreeMap::new(),
             },
         );
     }
@@ -4280,7 +4200,7 @@ struct LibraryMemberToml {
 /// `from_image` rejects mismatches without migration; `from_postcard` must first
 /// deserialize the bytes before it can check either revision, so an incompatible
 /// layout can instead produce a decode error.
-pub const LOCALE_PACK_IMAGE_VERSION: u32 = 3;
+pub const LOCALE_PACK_IMAGE_VERSION: u32 = 4;
 
 /// Owned, serializable rows of a reader pack, without any derived lookup caches.
 ///
@@ -4958,29 +4878,22 @@ impl SurfaceToml {
     }
 }
 
-/// Recursive TOML message/help rows, projected without requiring issue-name registration.
+/// Flat TOML message/help row for a single diagnostic code.
+///
+/// Unknown fields (including retired nested `issues` tables) are rejected at parse time.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DiagnosticTemplateToml {
-    /// A code group may be an implicit TOML parent for issue-specific rows only.
-    /// Empty messages are valid, so an omitted parent message has the same representation.
     #[serde(default)]
     message: String,
     help: Option<String>,
-    #[serde(default)]
-    issues: BTreeMap<String, DiagnosticTemplateToml>,
 }
 
 impl DiagnosticTemplateToml {
-    /// Preserve the issue tree while converting TOML-only carriers to public templates.
     fn into_template(self) -> DiagnosticTemplate {
         DiagnosticTemplate {
             message: self.message,
             help: self.help,
-            issues: self
-                .issues
-                .into_iter()
-                .map(|(issue, row)| (issue, row.into_template()))
-                .collect(),
         }
     }
 }

@@ -27,14 +27,14 @@ pub use convert::{
 pub use radix_diagnostics::{
     DEPRECATION_SPECS, DIAGNOSTIC_CODES, DeprecationCategory, DeprecationLifecycle, DeprecationOutcome,
     DeprecationSpec, Diagnostic, DiagnosticArg, DiagnosticEntry, DiagnosticFix, DiagnosticGroups, DiagnosticId,
-    DiagnosticPhase, DiagnosticSpec, Edition, EditionParseError, FixApplicability, FixValidationError,
-    LegacyDiagnosticIdentity, LexErrorKind, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES,
-    MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS, MigrationId, ParseErrorKind,
-    PhaseErrorKind, RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits,
+    DiagnosticPhase, DiagnosticSpec, Edition, EditionParseError, FixApplicability, FixValidationError, LexErrorKind,
+    MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES, MIGRATION_NORMALIZE_KERNEL_HEADS,
+    MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS, MigrationId, ParseErrorKind, PhaseErrorKind,
+    RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits,
     deprecation_lifecycle, deprecation_outcome, diagnostic_identity, diagnostics_in_group,
     generic_air_specialization_spec, get_line_at_offset, is_flat_diagnostic_code, is_retired_code,
-    locale_suggestion_spec, locale_unknown_spec, lookup_by_code, lookup_by_legacy, nearest_char_boundary,
-    offset_to_line, parse_arg_value, validate_edits,
+    locale_suggestion_spec, locale_unknown_spec, lookup_by_code, nearest_char_boundary, offset_to_line,
+    parse_arg_value, validate_edits,
 };
 /// Catalog and named-argument queries owned by `radix-semantic`.
 pub use radix_semantic::{
@@ -52,17 +52,11 @@ pub use render::{
 /// implementation belongs to `convert`, not the lower-level diagnostic transport crate.
 pub use convert::DiagnosticConvert;
 
-/// Return whether `code` is a known diagnostic catalog code.
+/// Return whether `code` is a registered flat `[EWI]nnnn` diagnostic code.
 ///
-/// Recognizes both registered flat `[EWI]nnnn` codes (via [`lookup_by_code`]) and legacy
-/// catalog codes (via [`all_diagnostic_specs`]) to validate `--deny <CODE>` names during
-/// command setup. Matching is exact and case-sensitive; no trimming, prefix match, or
-/// `CODE:issue` parsing occurs. An empty string or an unknown spelling returns `false`.
-///
-/// Membership does not imply warning severity, that deny policy can promote the code, or that
-/// this compilation can produce it. This query performs no I/O and does not validate issue names
-/// or template argument completeness.
+/// Matching is exact and case-sensitive; no trimming, prefix match, or `CODE:issue` parsing
+/// occurs. An empty string or an unknown spelling returns `false`.
 #[must_use]
 pub fn is_known_diagnostic_code(code: &str) -> bool {
-    lookup_by_code(code).is_some() || all_diagnostic_specs().iter().any(|spec| spec.code == code)
+    lookup_by_code(code).is_some()
 }

@@ -367,7 +367,7 @@ fn diagnostics_policy_is_shared_across_all_eleven_commands() {
             "la",
             "--deny-warnings",
             "--deny",
-            "WARN028",
+            "W0028",
         ]);
         let command = parsed_command(&argv);
         let diag = match command {
@@ -391,7 +391,7 @@ fn diagnostics_policy_is_shared_across_all_eleven_commands() {
         assert!(diag.no_diagnostics, "{base:?}");
         assert_eq!(diag.diagnostics_locale.as_deref(), Some("la"), "{base:?}");
         assert!(diag.deny_warnings, "{base:?}");
-        assert_eq!(diag.deny, vec!["WARN028".to_owned()], "{base:?}");
+        assert_eq!(diag.deny, vec!["W0028".to_owned()], "{base:?}");
         assert_eq!(
             diag.diagnostic_mode(),
             radix::services::DiagnosticMode::Normal
@@ -400,7 +400,7 @@ fn diagnostics_policy_is_shared_across_all_eleven_commands() {
         assert!(policy.deny_warnings);
         assert_eq!(
             policy.rules,
-            vec![radix::module::driver::DiagnosticRule::deny("WARN028")]
+            vec![radix::module::driver::DiagnosticRule::deny("W0028")]
         );
     }
 }
@@ -458,7 +458,7 @@ entry = "src/main.fab"
 [diagnostics]
 deprecated = "warn"
 perf = "deny"
-WARN018 = "allow"
+W0033 = "allow"
 "#,
     )
     .expect("write manifest");
@@ -547,7 +547,7 @@ name = "fmt-diag"
 entry = "main.fab"
 
 [diagnostics]
-WARN001 = "deny"
+W0010 = "deny"
 "#,
     )
     .expect("write manifest");
@@ -556,7 +556,7 @@ WARN001 = "deny"
     let source = "main {\n    let int unused ← 1\n}\n";
     std::fs::write(&fmt_file, source).expect("write source");
 
-    // Package manifest `[diagnostics] WARN001 = "deny"` refuses formatting even with default CLI policy.
+    // Package manifest `[diagnostics] W0010 = "deny"` refuses formatting even with default CLI policy.
     let status = crate::commands::format::format_single_doc_with_pack(
         &fmt_file,
         source,
@@ -566,11 +566,11 @@ WARN001 = "deny"
         &radix::module::driver::DiagnosticPolicy::default(),
         false,
     )
-    .expect_err("manifest WARN001 = deny must refuse formatting");
+    .expect_err("manifest W0010 = deny must refuse formatting");
     assert_eq!(status, faber_cli::exit_status::DATA_ERROR);
 
-    // Explicit CLI `--allow WARN001` overrides the manifest deny rule during format.
-    let cli_allow = radix::module::driver::DiagnosticPolicy::default().with_allow("WARN001");
+    // Explicit CLI `--allow W0010` overrides the manifest deny rule during format.
+    let cli_allow = radix::module::driver::DiagnosticPolicy::default().with_allow("W0010");
     assert!(
         crate::commands::format::format_single_doc_with_pack(
             &fmt_file,
@@ -582,10 +582,10 @@ WARN001 = "deny"
             false,
         )
         .is_ok(),
-        "CLI --allow WARN001 must override manifest deny rule during format"
+        "CLI --allow W0010 must override manifest deny rule during format"
     );
 
-    // Package manifest `[diagnostics] WARN001 = "deny"` also governs conversion, and CLI `--allow WARN001` overrides it.
+    // Package manifest `[diagnostics] W0010 = "deny"` also governs conversion, and CLI `--allow W0010` overrides it.
     assert!(
         crate::commands::format::convert_single_doc_with_pack(
             &fmt_file,
@@ -598,7 +598,7 @@ WARN001 = "deny"
             false,
         )
         .is_err(),
-        "manifest WARN001 = deny must refuse conversion"
+        "manifest W0010 = deny must refuse conversion"
     );
     assert!(
         crate::commands::format::convert_single_doc_with_pack(
@@ -612,7 +612,7 @@ WARN001 = "deny"
             false,
         )
         .is_ok(),
-        "CLI --allow WARN001 must override manifest deny rule during convert"
+        "CLI --allow W0010 must override manifest deny rule during convert"
     );
 
     // Invalid [diagnostics] entry fails closed with CONFIG status during format.
@@ -665,10 +665,10 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
     );
 
     let denied_by_code = base.with_diagnostic_policy(
-        radix::module::driver::DiagnosticPolicy::default().with_deny("PARSE052"),
+        radix::module::driver::DiagnosticPolicy::default().with_deny("W0005"),
     );
     let err = crate::commands::doc::document_input_with_config(&doc_file, &denied_by_code)
-        .expect_err("doc must fail when --deny PARSE052 promotes section warning");
+        .expect_err("doc must fail when --deny W0005 promotes section warning");
     assert!(
         err.iter()
             .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))

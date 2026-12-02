@@ -21,8 +21,7 @@
 use super::target_bindings::TargetBindings;
 use crate::codegen::{OutputMode, Target};
 use crate::diagnostics::{
-    DIAGNOSTIC_CODES, Diagnostic, DiagnosticEntry, DiagnosticGroups, Edition, Severity, is_flat_diagnostic_code,
-    is_known_diagnostic_code, lookup_by_code, lookup_by_legacy,
+    Diagnostic, DiagnosticEntry, DiagnosticGroups, Edition, Severity, is_known_diagnostic_code, lookup_by_code,
 };
 use crate::locale::LocalePack;
 use handroll::FxHashMap;
@@ -156,12 +155,7 @@ impl DiagnosticSelector {
                 }
             }
             Self::Code(selector_code) => {
-                if diag.code == Some(selector_code.as_str()) {
-                    return true;
-                }
-                entry.is_some_and(|e| {
-                    e.code == selector_code.as_str() || e.id.legacy_identity().code == selector_code.as_str()
-                })
+                diag.code == Some(selector_code.as_str()) || entry.is_some_and(|e| e.code == selector_code.as_str())
             }
         }
     }
@@ -256,37 +250,13 @@ pub struct ProviderDiagnosticSummary {
 
 /// Resolve the central registry [`DiagnosticEntry`] for a [`Diagnostic`], if registered.
 ///
-/// Checks `diagnostic_id` first, then flat `lookup_by_code`, then `lookup_by_legacy`
-/// with the diagnostic's `issue` argument, and finally a unique legacy-code match when
-/// no `issue` argument is attached.
+/// Checks `diagnostic_id` first, then flat [`lookup_by_code`].
 #[must_use]
 pub fn resolve_diagnostic_entry(diag: &Diagnostic) -> Option<&'static DiagnosticEntry> {
     if let Some(id) = diag.diagnostic_id {
         return Some(id.entry());
     }
-    let code = diag.code?;
-    if let Some(entry) = lookup_by_code(code) {
-        return Some(entry);
-    }
-    if let Some(id) = lookup_by_legacy(code, diag.issue()) {
-        return Some(id.entry());
-    }
-    if diag.issue().is_some()
-        && let Some(id) = lookup_by_legacy(code, None)
-    {
-        return Some(id.entry());
-    }
-    if diag.issue().is_none() && !is_flat_diagnostic_code(code) {
-        let mut matched = DIAGNOSTIC_CODES
-            .iter()
-            .filter(|entry| entry.id.legacy_identity().code == code);
-        if let Some(first) = matched.next()
-            && matched.next().is_none()
-        {
-            return Some(first);
-        }
-    }
-    None
+    diag.code.and_then(lookup_by_code)
 }
 
 /// Tri-state diagnostic policy (`Allow | Warn | Deny`) applied at the compilation boundary.

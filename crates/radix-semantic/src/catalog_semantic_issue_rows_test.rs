@@ -199,53 +199,28 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    let mut emitted_slugs = BTreeSet::new();
     let mut emitted_variants = BTreeSet::new();
     for file in &files {
         let text = fs::read_to_string(file).expect("read source");
-        emitted_slugs.extend(emitted_issue_slugs(&text));
         emitted_variants.extend(emitted_diagnostic_ids(&text));
     }
     assert!(
-        emitted_slugs.len() + emitted_variants.len() > 300,
-        "diagnostic scan found only {} slugs + {} DiagnosticId variants; the scanner is broken",
-        emitted_slugs.len(),
+        emitted_variants.len() > 300,
+        "diagnostic scan found only {} DiagnosticId variants; the scanner is broken",
         emitted_variants.len()
     );
 
     let la_rows = pack_flat_codes(LA_PACK);
     let en_rows = pack_flat_codes(EN_PACK);
 
-    // Map every known slug and variant to its registered flat code(s).
-    let mut slug_to_codes: std::collections::BTreeMap<&str, Vec<&str>> =
-        std::collections::BTreeMap::new();
     let mut variant_to_code: std::collections::BTreeMap<&str, &str> =
         std::collections::BTreeMap::new();
     for entry in DIAGNOSTIC_CODES {
         variant_to_code.insert(entry.id.name(), entry.code);
-        if let Some(slug) = entry.id.legacy_identity().issue {
-            slug_to_codes.entry(slug).or_default().push(entry.code);
-        }
     }
 
     let mut missing_la = Vec::new();
     let mut missing_en = Vec::new();
-    for slug in &emitted_slugs {
-        match slug_to_codes.get(slug.as_str()) {
-            Some(codes) => {
-                if !codes.iter().any(|code| la_rows.contains(*code)) {
-                    missing_la.push(format!("{slug} ({codes:?})"));
-                }
-                if !codes.iter().any(|code| en_rows.contains(*code)) {
-                    missing_en.push(format!("{slug} ({codes:?})"));
-                }
-            }
-            None => {
-                missing_la.push(format!("{slug} (unregistered)"));
-                missing_en.push(format!("{slug} (unregistered)"));
-            }
-        }
-    }
     for variant in &emitted_variants {
         if let Some(&code) = variant_to_code.get(variant.as_str()) {
             if !la_rows.contains(code) {

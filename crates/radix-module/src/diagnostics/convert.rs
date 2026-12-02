@@ -18,15 +18,14 @@ use crate::parser::ParseError;
 use crate::semantic::SemanticError;
 use radix_diagnostics::{
     Diagnostic, DiagnosticArg, DiagnosticId, DiagnosticPhase, PhaseErrorKind, Severity, diagnostic_identity,
-    lookup_by_legacy,
 };
 use radix_semantic::catalog_semantic;
 use radix_semantic::catalog_syntax;
 
 /// Attach a central-registry [`DiagnosticId`] and emit its flat `[EWI]nnnn` code
 /// and identity message with no legacy `"issue"` argument.
-fn attach_diagnostic_id(mut diag: Diagnostic, explicit: Option<DiagnosticId>, code: &str) -> Diagnostic {
-    match explicit.or_else(|| lookup_by_legacy(code, diag.issue())) {
+fn attach_diagnostic_id(mut diag: Diagnostic, explicit: Option<DiagnosticId>, _code: &str) -> Diagnostic {
+    match explicit {
         Some(id) => {
             let flat = id.code();
             diag.diagnostic_id = Some(id);

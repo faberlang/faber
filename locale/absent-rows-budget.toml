@@ -189,15 +189,17 @@
 # message + help each; en/la carry them, translated packs budget the absent translation.
 # 2026-12-02: retired E1158 (GlyphRoundingTensorUnsupported, message + help);
 # dropped from all 13 packs (no absent-rows budget changes needed).
+# 2026-12-02: +18 each for E1720..E1724, E1741, E1765, E1789, E1790 (message +
+# help each) added to en in #8114; translated packs budget the absent translations.
 [budget]
-ar = 0
-hi = 0
-"th-TH" = 0
-vi = 0
-"zh-Hans" = 0
-"zh-Hant" = 0
-es = 0
-"pt-BR" = 0
-de = 0
-fr = 0
-ru = 0
+ar = 18
+hi = 18
+"th-TH" = 18
+vi = 18
+"zh-Hans" = 18
+"zh-Hant" = 18
+es = 18
+"pt-BR" = 18
+de = 18
+fr = 18
+ru = 18

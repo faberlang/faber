@@ -416,8 +416,7 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 /// recommendations. Defaults are local to each handler, not a validation of the supplied facts.
 /// Interpolated values are not escaped for terminals or markup; callers presenting this text
 /// must apply their destination's output policy. Message rendering is a separate concern.
-/// Look up semantic help using the typed [`DiagnosticId`] when `args` no longer carries a legacy
-/// `"issue"` argument.
+/// Look up semantic help using the typed [`DiagnosticId`].
 #[must_use]
 pub fn semantic_help_for_id(
     id: Option<radix_diagnostics::DiagnosticId>,
@@ -427,7 +426,28 @@ pub fn semantic_help_for_id(
     if arg_value(args, "issue").is_some() {
         return semantic_help(kind, args);
     }
-    if let Some(issue) = id.and_then(|id| id.legacy_identity().issue) {
+    let issue = match id {
+        Some(radix_diagnostics::DiagnosticId::ConversionViaBitsRetired) => {
+            Some("conversio_via_bits_retired")
+        }
+        Some(radix_diagnostics::DiagnosticId::BoundedBufferCapture) => {
+            Some("bounded_buffer_capture")
+        }
+        Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace) => {
+            Some("bounded_buffer_named_place")
+        }
+        Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker) => {
+            Some("explicit_value_needs_marker")
+        }
+        Some(radix_diagnostics::DiagnosticId::RuntimeExtentFixedCallUnsupported) => {
+            Some("runtime_extent_fixed_call_unsupported")
+        }
+        Some(radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding) => {
+            Some("float_to_integer_requires_rounding")
+        }
+        _ => None,
+    };
+    if let Some(issue) = issue {
         let mut with_issue = Vec::with_capacity(args.len() + 1);
         with_issue.push(DiagnosticArg::new("issue", issue));
         with_issue.extend(args.iter().cloned());

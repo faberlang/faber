@@ -59,154 +59,144 @@ fn plain_render_file_line_stays_within_physical_source_length() {
 }
 
 #[test]
-fn plain_render_uses_issue_in_compact_code_label() {
-    let diagnostic = Diagnostic::error("unknown identifier")
+fn plain_render_omits_issue_suffix_from_flat_code_label() {
+    let diagnostic = Diagnostic::from_id_bridged(radix_diagnostics::DiagnosticId::UnknownIdentifier)
         .with_phase(DiagnosticPhase::Analysis)
-        .with_code("SEM001")
         .with_file("input.fab")
-        .with_span(Span { start: 5, end: 12 })
-        .with_args(vec![DiagnosticArg::new("issue", "unknown_identifier")]);
+        .with_span(Span { start: 5, end: 12 });
 
-    assert_eq!(render_plain(&diagnostic), "error[SEM001:unknown_identifier]: input.fab:5");
+    assert_eq!(render_plain(&diagnostic), "error[E0510]: input.fab:5");
 }
 
-/// Need: PKG001 arms carry ad-hoc prose with no catalog row and no
-/// locale-pack template, so an issue-less PKG001 must render its message;
-/// an issue'd PKG001 stays compact (the `package_path_missing` contract in
-/// `crates/faber/tests/run_integration_test.rs` forbids raw io prose).
+/// Package envelope (`E0470`) with no unregistered sub-issue renders its ad-hoc prose;
+/// an issue-bearing package envelope stays compact so raw IO prose never leaks.
 #[test]
-fn plain_render_shows_message_for_issueless_pkg001() {
-    let diagnostic = Diagnostic::error("could not encode FHIR package: boom")
-        .with_code("PKG001")
-        .with_file("foo");
+fn plain_render_shows_message_for_issueless_package_envelope() {
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_diagnostics::DiagnosticId::PackageBuildFailed,
+        "could not encode FHIR package: boom",
+    )
+    .with_file("foo");
 
     let rendered = render_plain(&diagnostic);
 
-    assert!(rendered.contains("error[PKG001]: foo"), "{rendered}");
+    assert!(rendered.contains("error[E0470]: foo"), "{rendered}");
     assert!(rendered.contains(diagnostic.message.as_str()), "{rendered}");
 }
 
 #[test]
-fn plain_render_keeps_compact_header_for_pkg001_with_issue() {
-    let diagnostic = Diagnostic::error("could not encode FHIR package: boom")
-        .with_code("PKG001")
-        .with_file("foo")
-        .with_args(vec![DiagnosticArg::new("issue", "package_path_missing")]);
+fn plain_render_keeps_compact_header_for_package_envelope_with_issue() {
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_diagnostics::DiagnosticId::PackageBuildFailed,
+        "could not encode FHIR package: boom",
+    )
+    .with_file("foo")
+    .with_args(vec![DiagnosticArg::new("issue", "package_path_missing")]);
 
     let rendered = render_plain(&diagnostic);
 
-    assert!(rendered.contains("error[PKG001:package_path_missing]: foo"), "{rendered}");
+    assert!(rendered.contains("error[E0470]: foo"), "{rendered}");
     assert!(!rendered.contains(diagnostic.message.as_str()), "{rendered}");
 }
 
 #[test]
 fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
+    use radix_diagnostics::DiagnosticId;
     let pack = LocalePack::from_toml_str(include_str!("../../../../locale/en/pack.toml")).expect("English locale pack");
-    let pkg_rows: Vec<(&'static str, &'static str)> = radix_diagnostics::DIAGNOSTIC_CODES
-        .iter()
-        .filter_map(|entry| {
-            let legacy = entry.id.legacy_identity();
-            if legacy.code == "PKG001"
-                && let Some(issue) = legacy.issue
-                && pack.diagnostics.contains_key(entry.code)
-            {
-                Some((entry.code, issue))
-            } else {
-                None
-            }
-        })
-        .collect();
-    assert!(!pkg_rows.is_empty(), "PKG001 issue rows exist");
+    let pkg_rows: &[(DiagnosticId, &[&str])] = &[
+        (DiagnosticId::PackageTargetUnsupported, &["target"]),
+        (DiagnosticId::PackageEditionUnsupported, &["edition", "accepted"]),
+        (DiagnosticId::ContractTargetMismatch, &["required", "target"]),
+        (DiagnosticId::InvalidArgs, &["code", "detail"]),
+        (DiagnosticId::DeviceNoneAdmitted, &["code", "detail"]),
+        (DiagnosticId::DeviceUnavailable, &["code", "detail"]),
+        (DiagnosticId::DeviceBudgetExceeded, &["code", "detail"]),
+        (DiagnosticId::DeviceOutOfMemory, &["code", "detail"]),
+        (DiagnosticId::DeviceUnsupported, &["code", "detail"]),
+        (DiagnosticId::DeviceUnsupportedNotYet, &["code", "detail"]),
+        (DiagnosticId::DeviceInvalidHandle, &["code", "detail"]),
+        (DiagnosticId::DeviceInternal, &["code", "detail"]),
+        (DiagnosticId::DeviceKernelFault, &["code", "detail"]),
+        (DiagnosticId::Internal, &["code", "detail"]),
+        (DiagnosticId::Forbidden, &["code", "detail"]),
+        (DiagnosticId::Timeout, &["code", "detail"]),
+        (DiagnosticId::DeviceRunFailed, &["code", "detail"]),
+        (DiagnosticId::KernelTargetRequirementsNotMet, &["kernel", "target", "detail"]),
+        (DiagnosticId::ClusterConfigurationInvalid, &["detail"]),
+        (DiagnosticId::CCompilerUnavailable, &[]),
+        (
+            DiagnosticId::DeviceDependencyCycle,
+            &["writer", "reader", "buffer", "writer_at", "reader_at"],
+        ),
+        (DiagnosticId::DeviceBufferUninitialized, &["buffer"]),
+        (DiagnosticId::DeviceKernelAbiUnsupported, &["kernel", "device"]),
+        (DiagnosticId::DeviceKernelDecompositionUnsupported, &["kernel", "device"]),
+        (DiagnosticId::DeviceTargetLimit, &["device", "reason"]),
+        (DiagnosticId::DeviceRuntimeFailure, &["device", "reason"]),
+        (DiagnosticId::CRuntimeUnavailable, &["detail"]),
+        (DiagnosticId::CCompileFailed, &["step", "compiler", "detail"]),
+        (DiagnosticId::CLinkFailed, &["step", "compiler", "detail"]),
+        (DiagnosticId::WasmBrowserGlueUnresolvedImport, &["module", "field"]),
+        (DiagnosticId::PackageDeviceProvidersInvalid, &["detail"]),
+        (DiagnosticId::PackageDeviceStepsRetired, &["detail"]),
+        (DiagnosticId::PackageSwiftMergeCollision, &["detail"]),
+        (DiagnosticId::InvalidMirRuntimeGenericShapeHasNoStableFormalCarrierWitness, &[]),
+        (DiagnosticId::InvalidMirAppliedClassFieldMaterializationLimitExceeded, &[]),
+        (DiagnosticId::EvmUnsupported, &["shape", "reason"]),
+    ];
 
-    for (flat_code, issue) in pkg_rows {
-        let names: &[&str] = match issue {
-            "package_target_unsupported" => &["target"],
-            "package_edition_unsupported" => &["edition", "accepted"],
-            "contract_target_mismatch" => &["required", "target"],
-            "E_INVALID_ARGS"
-            | "E_DEVICE_NONE_ADMITTED"
-            | "E_DEVICE_UNAVAILABLE"
-            | "E_DEVICE_BUDGET_EXCEEDED"
-            | "E_DEVICE_OUT_OF_MEMORY"
-            | "E_DEVICE_UNSUPPORTED"
-            | "E_DEVICE_UNSUPPORTED_not_yet"
-            | "E_DEVICE_INVALID_HANDLE"
-            | "E_DEVICE_INTERNAL"
-            | "E_DEVICE_KERNEL_FAULT"
-            | "E_INTERNAL"
-            | "E_FORBIDDEN"
-            | "E_TIMEOUT"
-            | "device_run_failed" => &["code", "detail"],
-            "kernel_target_requirements_not_met" => &["kernel", "target", "detail"],
-            "cluster_configuration_invalid" => &["detail"],
-            "c_compiler_unavailable" => &[],
-            "device_dependency_cycle" => &["writer", "reader", "buffer", "writer_at", "reader_at"],
-            "device_buffer_uninitialized" => &["buffer"],
-            "device_kernel_abi_unsupported" | "device_kernel_decomposition_unsupported" => &["kernel", "device"],
-            "device_target_limit" | "device_runtime_failure" => &["device", "reason"],
-            "c_runtime_unavailable" => &["detail"],
-            "c_compile_failed" | "c_link_failed" => &["step", "compiler", "detail"],
-            "wasm_browser_glue_unresolved_import" => &["module", "field"],
-            "package_device_providers_invalid" | "package_device_steps_retired" | "package_swift_merge_collision" => {
-                &["detail"]
-            }
-            // These MIR-lowering refusal rows restate the producer message; their
-            // raising sites pass only the issue identity.
-            "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness"
-            | "invalid_mir_applied_class_field_materialization_limit_exceeded" => &[],
-            "evm_unsupported" => &["shape", "reason"],
-            other => panic!("add the raising-site arguments for {flat_code} (PKG001.{other})"),
-        };
-        let mut args = vec![DiagnosticArg::new("issue", issue)];
-        args.extend(
-            names
-                .iter()
-                .map(|name| DiagnosticArg::new(*name, format!("sample-{name}"))),
-        );
-        let diagnostic = Diagnostic::error("sample package failure")
-            .with_code("PKG001")
+    let mut rendered_count = 0usize;
+    for &(id, names) in pkg_rows {
+        let flat_code = id.code();
+        if !pack.diagnostics.contains_key(flat_code) {
+            continue;
+        }
+        rendered_count += 1;
+        let args: Vec<DiagnosticArg> = names
+            .iter()
+            .map(|name| DiagnosticArg::new(*name, format!("sample-{name}")))
+            .collect();
+        let diagnostic = Diagnostic::from_id_bridged_with_message(id, "sample package failure")
             .with_file("package")
             .with_args(args);
         let rendered = render_plain_with_pack(&diagnostic, &pack)
-            .unwrap_or_else(|error| panic!("{flat_code} (PKG001.{issue}) failed to render: {error}"));
+            .unwrap_or_else(|error| panic!("{flat_code} ({id:?}) failed to render: {error}"));
         assert!(
             !contains_template_hole(&rendered),
-            "{flat_code} (PKG001.{issue}) rendered an unfilled template hole: {rendered}"
+            "{flat_code} ({id:?}) rendered an unfilled template hole: {rendered}"
         );
     }
+    assert!(rendered_count > 0, "package diagnostic rows exist");
 }
 
 #[test]
 fn reduction_prelude_issue_rows_render_in_english_and_latin() {
+    use radix_diagnostics::DiagnosticId;
     let packs = [
         include_str!("../../../../locale/en/pack.toml"),
         include_str!("../../../../locale/la/pack.toml"),
     ];
-    let issues = [
-        "reducta_prelude_requires_term",
-        "reducta_prelude_requires_raw_binder",
-        "reducta_prelude_raw_binder_aliases_authored",
-        "reducta_prelude_requires_initialized_local",
-        "reducta_prelude_requires_authored_final_binder",
+    let ids = [
+        DiagnosticId::ReductionPreludeRequiresTerm,
+        DiagnosticId::ReductionPreludeRequiresRawBinder,
+        DiagnosticId::ReductionPreludeRawBinderAliasesAuthored,
+        DiagnosticId::ReductionPreludeRequiresInitializedLocal,
+        DiagnosticId::ReductionPreludeRequiresAuthoredFinalBinder,
     ];
     for source in packs {
         let pack = LocalePack::from_toml_str(source).expect("locale pack");
-        for issue in issues {
-            let flat_code = radix_diagnostics::lookup_by_legacy("SEM010", Some(issue))
-                .expect("SEM010 prelude issue must be registered")
-                .code();
-            assert!(pack.diagnostics.contains_key(flat_code), "missing {flat_code} (SEM010.{issue})");
-            let diagnostic = Diagnostic::error("fallback")
-                .with_code("SEM010")
-                .with_args(vec![DiagnosticArg::new("issue", issue)]);
+        for id in ids {
+            let flat_code = id.code();
+            assert!(pack.diagnostics.contains_key(flat_code), "missing {flat_code} ({id:?})");
+            let diagnostic = Diagnostic::from_id_bridged_with_message(id, "fallback");
             let rendered = pack
                 .render_diagnostic_text(&diagnostic)
-                .unwrap_or_else(|error| panic!("SEM010.{issue}: {error}"))
-                .expect("issue row");
+                .unwrap_or_else(|error| panic!("{flat_code} ({id:?}): {error}"))
+                .expect("flat row");
             assert!(!rendered.message.is_empty());
-            assert_ne!(rendered.message, diagnostic.message, "SEM010.{issue} used the fallback");
+            assert_ne!(rendered.message, diagnostic.message, "{id:?} used the fallback");
             assert!(!contains_template_hole(&rendered.message));
-            let help = rendered.help.expect("issue help");
+            let help = rendered.help.expect("row help");
             assert!(!help.is_empty());
             assert!(!contains_template_hole(&help));
         }
@@ -228,15 +218,15 @@ fn contains_template_hole(text: &str) -> bool {
     })
 }
 
-const PKG001_ROW_PACK: &str = r#"
+const PKG_ROW_PACK: &str = r#"
 [pack]
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.PKG001]
+[diagnostics.E0470]
 message = "package build failed"
 
-[diagnostics.PKG001.issues.with_row]
+[diagnostics.E0501]
 message = "row for {thing}"
 help = "row help"
 
@@ -246,45 +236,45 @@ exemplars = ["./exemplars/salve-munde.fab"]
 "#;
 
 #[test]
-fn pack_render_shows_pkg001_issue_row_with_args_and_help() {
-    let pack = LocalePack::from_toml_str(PKG001_ROW_PACK).expect("pack");
-    let diagnostic = Diagnostic::error("prose fallback")
-        .with_code("PKG001")
-        .with_file("foo")
-        .with_args(vec![
-            DiagnosticArg::new("issue", "with_row"),
-            DiagnosticArg::new("thing", "cargo"),
-        ]);
+fn pack_render_shows_package_flat_row_with_args_and_help() {
+    let pack = LocalePack::from_toml_str(PKG_ROW_PACK).expect("pack");
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_diagnostics::DiagnosticId::PackageTargetUnsupported,
+        "prose fallback",
+    )
+    .with_file("foo")
+    .with_args(vec![DiagnosticArg::new("thing", "cargo")]);
 
     let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render");
 
-    assert!(rendered.contains("error[PKG001:with_row]: foo: row for cargo"), "{rendered}");
+    assert!(rendered.contains("error[E0501]: foo: row for cargo"), "{rendered}");
     assert!(rendered.contains("= help: row help"), "{rendered}");
 }
 
 #[test]
-fn pack_render_keeps_rowless_and_issueless_pkg001_unchanged() {
-    let pack = LocalePack::from_toml_str(PKG001_ROW_PACK).expect("pack");
-    let rowless = Diagnostic::error("prose fallback")
-        .with_code("PKG001")
-        .with_file("foo")
-        .with_args(vec![DiagnosticArg::new("issue", "no_row")]);
-    let issueless = Diagnostic::error("prose fallback")
-        .with_code("PKG001")
-        .with_file("foo");
+fn pack_render_keeps_rowless_and_issueless_package_envelope_unchanged() {
+    let pack = LocalePack::from_toml_str(PKG_ROW_PACK).expect("pack");
+    let rowless =
+        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::PackageBuildFailed, "prose fallback")
+            .with_file("foo")
+            .with_args(vec![DiagnosticArg::new("issue", "no_row")]);
+    let issueless =
+        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::PackageBuildFailed, "prose fallback")
+            .with_file("foo");
 
     let rowless = render_plain_with_pack(&rowless, &pack).expect("render");
     let issueless = render_plain_with_pack(&issueless, &pack).expect("render");
 
-    assert_eq!(rowless, "error[PKG001:no_row]: foo");
-    assert_eq!(issueless, "error[PKG001]: foo: prose fallback");
+    assert_eq!(rowless, "error[E0470]: foo");
+    assert_eq!(issueless, "error[E0470]: foo: prose fallback");
 }
 
 #[test]
 fn plain_render_omits_the_empty_location_slot_of_a_file_less_diagnostic() {
-    let diagnostic = Diagnostic::error("no file here").with_code("PKG001");
+    let diagnostic =
+        Diagnostic::from_id_bridged_with_message(radix_diagnostics::DiagnosticId::PackageBuildFailed, "no file here");
 
-    assert_eq!(render_plain(&diagnostic), "error[PKG001]: no file here");
+    assert_eq!(render_plain(&diagnostic), "error[E0470]: no file here");
 }
 
 #[test]
@@ -463,9 +453,8 @@ fn expanded_render_wraps_source_line_in_bidi_isolation() {
 #[test]
 fn plain_render_with_pack_uses_explicit_pack_template_text() {
     let pack = token_pack();
-    let diagnostic = Diagnostic::error("PARSE011")
+    let diagnostic = Diagnostic::from_id_bridged(radix_diagnostics::DiagnosticId::FunctionNameAbsent)
         .with_phase(DiagnosticPhase::Parse)
-        .with_code("PARSE011")
         .with_file("token.fab")
         .with_span(Span { start: 0, end: 8 })
         .with_source_line("functio")
@@ -473,7 +462,7 @@ fn plain_render_with_pack_uses_explicit_pack_template_text() {
 
     assert_eq!(
         render_plain_with_pack(&diagnostic, &pack).expect("pack plain render"),
-        "error[PARSE011]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | \u{2068}functio\u{2069}\n  = help: HELP:TY_TEXTUS"
+        "error[E0326]: token.fab:0: MSG:salve:KW_FUNCTIO\n  | \u{2068}functio\u{2069}\n  = help: HELP:TY_TEXTUS"
     );
 }
 
@@ -482,28 +471,27 @@ fn plain_render_with_pack_missing_template_uses_code_only() {
     let pack = token_pack();
     let diagnostic = Diagnostic::warning("target ignored")
         .with_phase(DiagnosticPhase::Tool)
-        .with_code("WARN999")
+        .with_code("ERR037")
         .with_file("tool.fab")
         .with_help("remove it");
 
     assert_eq!(
         render_plain_with_pack(&diagnostic, &pack).expect("missing template falls back to code"),
-        "warning[WARN999]: tool.fab"
+        "warning[ERR037]: tool.fab"
     );
 }
 
 #[test]
 fn expanded_render_with_pack_uses_explicit_pack_template_text() {
     let pack = token_pack();
-    let diagnostic = Diagnostic::error("PARSE011")
+    let diagnostic = Diagnostic::from_id_bridged(radix_diagnostics::DiagnosticId::FunctionNameAbsent)
         .with_phase(DiagnosticPhase::Parse)
-        .with_code("PARSE011")
         .with_file("token.fab")
         .with_args(vec![DiagnosticArg::new("name", "salve")]);
 
     assert_eq!(
         render_expanded_with_pack(&diagnostic, &pack).expect("pack expanded render"),
-        "error[PARSE011] parse token.fab\nphase: parse\nfile: token.fab\nspan: <none>\nmessage: MSG:salve:KW_FUNCTIO\nhelp: HELP:TY_TEXTUS"
+        "error[E0326] parse token.fab\nphase: parse\nfile: token.fab\nspan: <none>\nmessage: MSG:salve:KW_FUNCTIO\nhelp: HELP:TY_TEXTUS"
     );
 }
 
@@ -511,20 +499,19 @@ fn expanded_render_with_pack_uses_explicit_pack_template_text() {
 fn expanded_batch_render_with_pack_keeps_default_text_when_template_missing() {
     let pack = token_pack();
     let diagnostics = vec![
-        Diagnostic::error("PARSE011")
+        Diagnostic::from_id_bridged(radix_diagnostics::DiagnosticId::FunctionNameAbsent)
             .with_phase(DiagnosticPhase::Parse)
-            .with_code("PARSE011")
             .with_file("token.fab")
             .with_args(vec![DiagnosticArg::new("name", "salve")]),
         Diagnostic::warning("target ignored")
             .with_phase(DiagnosticPhase::Tool)
-            .with_code("WARN999")
+            .with_code("ERR037")
             .with_file("tool.fab"),
     ];
 
     assert_eq!(
         render_expanded_diagnostics_with_pack(&diagnostics, &pack).expect("pack expanded batch"),
-        "error[PARSE011] parse token.fab\nphase: parse\nfile: token.fab\nspan: <none>\nmessage: MSG:salve:KW_FUNCTIO\nhelp: HELP:TY_TEXTUS\n\nwarning[WARN999] tool tool.fab\nphase: tool\nfile: tool.fab\nspan: <none>"
+        "error[E0326] parse token.fab\nphase: parse\nfile: token.fab\nspan: <none>\nmessage: MSG:salve:KW_FUNCTIO\nhelp: HELP:TY_TEXTUS\n\nwarning[ERR037] tool tool.fab\nphase: tool\nfile: tool.fab\nspan: <none>"
     );
 }
 
@@ -533,7 +520,7 @@ const MISSING_PLACEHOLDER_PACK: &str = r#"
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.PARSE011]
+[diagnostics.E0326]
 message = "expected {missing}"
 help = "add {missing} here"
 
@@ -550,13 +537,13 @@ fn uncatalogued_codegen_issues_keep_the_backend_message_with_a_pack() {
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.CODEGEN001]
+[diagnostics.E0002]
 message = "localized generic codegen failure"
 help = "localized generic help"
 
-[diagnostics.CODEGEN001.issues.inline_comment_not_preserved]
-message = "localized comment-preservation refusal"
-help = "leave the source unchanged"
+[diagnostics.E0003]
+message = "localized initialization cycle refusal"
+help = "break the cycle"
 
 [llm]
 system_prompt_snippet = "emit Latin Faber"
@@ -565,21 +552,17 @@ exemplars = ["./exemplars/salve-munde.fab"]
     )
     .expect("test pack should validate");
     let backend_message = "unsupported on target c: import (library modules)";
-    let diagnostic = Diagnostic::error(backend_message)
-        .with_phase(DiagnosticPhase::Codegen)
-        .with_code("CODEGEN001")
-        .with_args(vec![DiagnosticArg::new("issue", "c_target_unsupported")]);
+    let diagnostic =
+        Diagnostic::codegen_error(backend_message).with_args(vec![DiagnosticArg::new("issue", "c_target_unsupported")]);
     let rendered = render_expanded_with_pack(&diagnostic, &pack).expect("render backend refusal");
     assert!(rendered.contains(backend_message), "{rendered}");
     assert!(!rendered.contains("localized generic codegen failure"), "{rendered}");
     assert!(!rendered.contains("locale pack missing row"), "{rendered}");
 
-    let known = Diagnostic::error("base message")
-        .with_phase(DiagnosticPhase::Codegen)
-        .with_code("CODEGEN001")
-        .with_args(vec![DiagnosticArg::new("issue", "inline_comment_not_preserved")]);
-    let known_rendered = render_expanded_with_pack(&known, &pack).expect("render known issue");
-    assert!(known_rendered.contains("localized comment-preservation refusal"));
+    let known = Diagnostic::codegen_error("base message")
+        .with_args(vec![DiagnosticArg::new("issue", "c_constant_initialization_cycle")]);
+    let known_rendered = render_expanded_with_pack(&known, &pack).expect("render known codegen id");
+    assert!(known_rendered.contains("localized initialization cycle refusal"));
 }
 
 /// A template placeholder the emit site did not supply must not abort the run
@@ -587,21 +570,23 @@ exemplars = ["./exemplars/salve-munde.fab"]
 #[test]
 fn render_with_pack_falls_back_when_placeholder_is_missing() {
     let pack = LocalePack::from_toml_str(MISSING_PLACEHOLDER_PACK).expect("pack should validate");
-    let diagnostic = Diagnostic::error("expected function name")
-        .with_code("PARSE011")
-        .with_file("bad.fab");
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        radix_diagnostics::DiagnosticId::FunctionNameAbsent,
+        "expected function name",
+    )
+    .with_file("bad.fab");
 
     let plain = render_plain_with_pack(&diagnostic, &pack).expect("missing placeholder falls back");
     assert!(plain.contains("expected function name"), "base message kept: {plain}");
     assert!(
-        plain.contains("[locale pack template missing placeholder: PARSE011.message {missing}]"),
+        plain.contains("[locale pack template missing placeholder: E0326.message {missing}]"),
         "note names the placeholder: {plain}"
     );
 
     let expanded =
         render_expanded_with_pack(&diagnostic, &pack).expect("missing placeholder falls back in expanded mode");
     assert!(
-        expanded.contains("[locale pack template missing placeholder: PARSE011.message {missing}]"),
+        expanded.contains("[locale pack template missing placeholder: E0326.message {missing}]"),
         "{expanded}"
     );
 
@@ -612,8 +597,8 @@ fn render_with_pack_falls_back_when_placeholder_is_missing() {
     assert!(batch.contains("other failure"), "{batch}");
 }
 
-/// A pack that must quote Faber's own braced syntax (LEX003's `u{...}`,
-/// SEM016's `_ { … }`) uses `{{` as the literal-brace escape.
+/// A pack that must quote Faber's own braced syntax (E0075's `u{...}`,
+/// E0538's `_ { … }`) uses `{{` as the literal-brace escape.
 #[test]
 fn render_with_pack_doubled_brace_renders_literal_brace() {
     let pack = LocalePack::from_toml_str(
@@ -622,7 +607,7 @@ fn render_with_pack_doubled_brace_renders_literal_brace() {
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.LEX003]
+[diagnostics.E0075]
 message = "unknown escape {escape}; write u{{...} for a braced hex escape {name}"
 help = "replace {escape} with u{{...}"
 
@@ -633,7 +618,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
     )
     .expect("doubled brace is a legal template");
     let diagnostic = Diagnostic::error("unknown escape")
-        .with_code("LEX003")
+        .with_code("E0075")
         .with_args(vec![
             DiagnosticArg::new("escape", "\\x"),
             DiagnosticArg::new("name", "hex_escape"),
@@ -642,7 +627,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
     let rendered = pack
         .render_diagnostic_text(&diagnostic)
         .expect("doubled brace renders without error")
-        .expect("LEX003 template row");
+        .expect("E0075 template row");
     assert!(
         rendered.message.contains("u{...}"),
         "doubled brace renders one literal brace: {:?}",
@@ -678,7 +663,7 @@ fn render_with_pack_single_brace_placeholder_behavior_is_unchanged() {
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.LEX003]
+[diagnostics.E0075]
 message = "write u{..."
 
 [llm]
@@ -688,11 +673,11 @@ exemplars = ["./exemplars/salve-munde.fab"]
     );
     match unclosed {
         Ok(pack) => {
-            let diagnostic = Diagnostic::error("unclosed").with_code("LEX003");
+            let diagnostic = Diagnostic::error("unclosed").with_code("E0075");
             assert_eq!(
                 pack.render_diagnostic_text(&diagnostic),
                 Err(DiagnosticTemplateRenderError::UnclosedPlaceholder {
-                    code: "LEX003".to_owned(),
+                    code: "E0075".to_owned(),
                     field: TemplateField::Message,
                 }),
                 "a single opening brace is still unclosed"
@@ -700,7 +685,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
         }
         Err(LocalePackLoadError::Validation(issues)) => assert!(
             issues.contains(&LocalePackIssue::UnclosedTemplatePlaceholder {
-                code: "LEX003".to_owned(),
+                code: "E0075".to_owned(),
                 field: TemplateField::Message,
             }),
             "an unclosed single brace must stay a validation error: {issues:?}"
@@ -716,7 +701,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.LEX003]
+[diagnostics.E0075]
 message = "unknown escape {nope}"
 
 [llm]
@@ -725,11 +710,11 @@ exemplars = ["./exemplars/salve-munde.fab"]
 "#,
     )
     .expect("single-brace placeholder is legal");
-    let diagnostic = Diagnostic::error("unknown escape").with_code("LEX003");
+    let diagnostic = Diagnostic::error("unknown escape").with_code("E0075");
     assert_eq!(
         missing.render_diagnostic_text(&diagnostic),
         Err(DiagnosticTemplateRenderError::MissingPlaceholder {
-            code: "LEX003".to_owned(),
+            code: "E0075".to_owned(),
             field: TemplateField::Message,
             placeholder: "nope".to_owned(),
         }),
@@ -737,20 +722,21 @@ exemplars = ["./exemplars/salve-munde.fab"]
     );
 }
 
-/// The issue row owns the prose; the base row is only for code-only diagnostics.
+/// Every diagnostic has a dedicated flat code row; E0079 carries the homoglyph
+/// did-you-mean prose directly without a nested `.issues` subtable.
 #[test]
-fn render_with_pack_uses_issue_row_when_present() {
+fn render_with_pack_uses_flat_row_when_present() {
     let pack = LocalePack::from_toml_str(
         r#"
 [pack]
 id = "la-test"
 fallback = ["la"]
 
-[diagnostics.LEX004]
+[diagnostics.E0076]
 message = "unexpected character"
 help = "remove the character"
 
-[diagnostics.LEX004.issues.homoglyph_did_you_mean]
+[diagnostics.E0079]
 message = "unexpected character: '{char}'; did you mean '{suggestion}'?"
 help = "replace '{char}' with the canonical spelling '{suggestion}'"
 
@@ -760,34 +746,29 @@ exemplars = ["./exemplars/salve-munde.fab"]
 "#,
     )
     .expect("pack should validate");
-    let diagnostic = Diagnostic::error("unexpected character")
+    let diagnostic = Diagnostic::from_id(radix_diagnostics::DiagnosticId::HomoglyphDidYouMean, "unexpected character")
         .with_phase(DiagnosticPhase::Parse)
-        .with_code("LEX004")
-        .with_args(vec![
-            DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
-            DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "⊺"),
-        ]);
+        .with_args(vec![DiagnosticArg::new("char", "ᵗ"), DiagnosticArg::new("suggestion", "⊺")]);
 
     let rendered = pack
         .render_diagnostic_text(&diagnostic)
-        .expect("issue row should render")
-        .expect("LEX004 template row");
+        .expect("flat row should render")
+        .expect("E0079 template row");
     assert_eq!(rendered.message, "unexpected character: 'ᵗ'; did you mean '⊺'?");
     assert_eq!(rendered.help.as_deref(), Some("replace 'ᵗ' with the canonical spelling '⊺'"));
 }
 
-/// A missing issue row must degrade loudly (DEF S14-1): silently rendering the
-/// base row is how the shipped homoglyph prose became invisible.
+/// A translated pack missing a flat diagnostic row degrades loudly by naming
+/// the missing code rather than silently rendering another row.
 #[test]
-fn render_with_pack_names_missing_issue_row_instead_of_silent_base_fallback() {
+fn render_with_pack_names_missing_flat_row_instead_of_silent_fallback() {
     let pack = LocalePack::from_toml_str(
         r#"
 [pack]
-id = "la-test"
-fallback = ["la"]
+id = "en-test"
+fallback = ["en"]
 
-[diagnostics.LEX004]
+[diagnostics.E0076]
 message = "unexpected character"
 help = "remove the character"
 
@@ -797,43 +778,33 @@ exemplars = ["./exemplars/salve-munde.fab"]
 "#,
     )
     .expect("pack should validate");
-    let diagnostic = Diagnostic::error("unexpected character")
+    let diagnostic = Diagnostic::from_id(radix_diagnostics::DiagnosticId::HomoglyphDidYouMean, "unexpected character")
         .with_phase(DiagnosticPhase::Parse)
-        .with_code("LEX004")
-        .with_args(vec![
-            DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
-            DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "⊺"),
-        ]);
+        .with_args(vec![DiagnosticArg::new("char", "ᵗ"), DiagnosticArg::new("suggestion", "⊺")]);
 
     let rendered = pack
         .render_diagnostic_text(&diagnostic)
-        .expect("base row should render")
-        .expect("LEX004 template row");
+        .expect("missing row degrades without error")
+        .expect("translated pack missing-row marker");
     assert!(
-        rendered.message.contains("LEX004.homoglyph_did_you_mean"),
-        "missing issue row must be named in the rendered message: {:?}",
+        rendered.message.contains("E0079"),
+        "missing flat row must be named in the rendered message: {:?}",
         rendered.message
     );
     assert!(
         !rendered.message.contains("did you mean"),
-        "base row must not masquerade as issue prose: {:?}",
+        "missing row must not masquerade as homoglyph prose: {:?}",
         rendered.message
     );
 }
 
-/// Every installed reader pack carries the LEX004 homoglyph did-you-mean row
+/// Every installed reader pack carries the E0079 homoglyph did-you-mean row
 /// and renders it with the emitted `{char}`/`{suggestion}` facts.
 #[test]
 fn every_installed_pack_renders_homoglyph_did_you_mean() {
-    let diagnostic = Diagnostic::error("unexpected character")
+    let diagnostic = Diagnostic::from_id(radix_diagnostics::DiagnosticId::HomoglyphDidYouMean, "unexpected character")
         .with_phase(DiagnosticPhase::Parse)
-        .with_code("LEX004")
-        .with_args(vec![
-            DiagnosticArg::new("issue", "homoglyph_did_you_mean"),
-            DiagnosticArg::new("char", "ᵗ"),
-            DiagnosticArg::new("suggestion", "⊺"),
-        ]);
+        .with_args(vec![DiagnosticArg::new("char", "ᵗ"), DiagnosticArg::new("suggestion", "⊺")]);
 
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let source = std::fs::read_to_string(crate::locale::workspace_locale_pack_path(locale))
@@ -843,18 +814,18 @@ fn every_installed_pack_renders_homoglyph_did_you_mean() {
 
         let rendered = pack
             .render_diagnostic_text(&diagnostic)
-            .unwrap_or_else(|err| panic!("{locale} LEX004 should render: {err:?}"))
-            .expect("LEX004 template row");
+            .unwrap_or_else(|err| panic!("{locale} E0079 should render: {err:?}"))
+            .expect("E0079 template row");
         let has_char = rendered.message.contains("`ᵗ`") || rendered.message.contains("'ᵗ'");
         let has_suggestion = rendered.message.contains("`⊺`") || rendered.message.contains("'⊺'");
         assert!(
             has_char && has_suggestion,
-            "{locale} LEX004 homoglyph_did_you_mean must name the char and the canonical suggestion: {:?}",
+            "{locale} E0079 homoglyph_did_you_mean must name the char and the canonical suggestion: {:?}",
             rendered.message
         );
         assert!(
             !rendered.message.contains("missing row"),
-            "{locale} must carry the homoglyph_did_you_mean row: {:?}",
+            "{locale} must carry the E0079 row: {:?}",
             rendered.message
         );
     }
@@ -873,7 +844,7 @@ functio = "KW_FUNCTIO"
 [types]
 textus = "TY_TEXTUS"
 
-[diagnostics.PARSE011]
+[diagnostics.E0326]
 message = "MSG:{name}:{functio}"
 help = "HELP:{textus}"
 
@@ -1002,15 +973,14 @@ fn extrema_retirement_templates_render_both_glyphs_in_all_locales() {
                 .contains_key(radix_diagnostics::DiagnosticId::ExtremaGlyphRetired.code())
         );
         for (glyph, replacement) in [("⤒", "⊔"), ("⤓", "⊓")] {
-            let diagnostic = radix_diagnostics::Diagnostic::error("retired operator")
-                .with_code("PARSE030")
-                .with_arg("issue", "extrema_glyph_retired")
-                .with_arg("glyph", glyph)
-                .with_arg("replacement", replacement);
+            let diagnostic =
+                radix_diagnostics::Diagnostic::from_id_bridged(radix_diagnostics::DiagnosticId::ExtremaGlyphRetired)
+                    .with_arg("glyph", glyph)
+                    .with_arg("replacement", replacement);
             let rendered = pack
                 .render_diagnostic_text(&diagnostic)
                 .expect("valid template")
-                .expect("PARSE030 row");
+                .expect("ExtremaGlyphRetired row");
             assert!(rendered.message.contains(glyph), "{locale}: {}", rendered.message);
             assert!(rendered.message.contains(replacement), "{locale}: {}", rendered.message);
             let help = rendered.help.expect("migration help");

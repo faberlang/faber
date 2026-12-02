@@ -435,7 +435,7 @@ fn catalog_arity_diagnostic_id(
         "tensor_creata_complete_type_arg_required" => {
             radix_diagnostics::DiagnosticId::TensorCreataCompleteTypeArgRequired
         }
-        _ => radix_diagnostics::lookup_by_legacy("SEM011", Some(slug)).unwrap_or(fallback),
+        _ => fallback,
     }
 }
 

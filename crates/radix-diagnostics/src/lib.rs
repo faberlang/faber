@@ -24,7 +24,6 @@ mod deprecation;
 mod diagnostic;
 mod edition;
 mod fix;
-mod legacy_bridge;
 mod registry;
 mod span;
 mod spec;
@@ -48,8 +47,6 @@ pub use edition::{Edition, EditionParseError};
 pub use fix::{
     DiagnosticFix, FixApplicability, FixValidationError, TextEdit, apply_edits, validate_edits,
 };
-/// Temporary Phase 4–5 transition bridge between [`DiagnosticId`] and legacy `(code, issue)` pairs.
-pub use legacy_bridge::{LegacyDiagnosticIdentity, lookup_by_legacy};
 /// Central flat `[EWI]nnnn` compiler diagnostic code registry and lookup helpers.
 pub use registry::{
     DEPRECATION_SPECS, DIAGNOSTIC_CODES, DiagnosticEntry, DiagnosticId, RETIRED_DIAGNOSTIC_CODES,
@@ -80,10 +77,6 @@ mod edition_tests;
 #[cfg(test)]
 #[path = "fix_test.rs"]
 mod fix_tests;
-
-#[cfg(test)]
-#[path = "legacy_bridge_test.rs"]
-mod legacy_bridge_tests;
 
 #[cfg(test)]
 #[path = "registry_test.rs"]

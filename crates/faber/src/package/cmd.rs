@@ -2795,15 +2795,17 @@ pub fn compile_package_input(
 /// semantic or package failure as recoverable would make the check's success verdict misleading.
 /// Classification uses the code, not localized prose or the diagnostic phase.
 fn is_permissive_check_diagnostic(diag: &radix::module::diagnostics::Diagnostic) -> bool {
+    use radix::module::diagnostics::SemanticErrorKind;
     matches!(
-        diag.code,
-        Some("SEM001" | "SEM002" | "SEM003" | "SEM004" | "SEM006")
-    ) || diag.diagnostic_id().is_some_and(|id| {
-        matches!(
-            id.legacy_identity().code,
-            "SEM001" | "SEM002" | "SEM003" | "SEM004" | "SEM006"
+        diag.semantic_kind(),
+        Some(
+            SemanticErrorKind::VariableUndefined
+                | SemanticErrorKind::TypeUndefined
+                | SemanticErrorKind::FunctionUndefined
+                | SemanticErrorKind::MemberUndefined
+                | SemanticErrorKind::ImportAbsent
         )
-    })
+    )
 }
 
 #[cfg(test)]
