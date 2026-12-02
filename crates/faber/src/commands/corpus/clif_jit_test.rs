@@ -302,7 +302,7 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\necho 'error[TST001:clif-policy] clif target declines: shape' >&2\necho 'compilation failed' >&2\nexit 65\n"
         }
         "engine-refuse" => {
-            "#!/bin/sh\necho 'error[ENGINE001:refused] refusing to run on the MIR interpreter: clif-jit declined: unsupported runtime call' >&2\nexit 69\n"
+            "#!/bin/sh\necho 'error[ENGINE001:refused] refusing to run on the MIR interpreter: clif-jit declined: unsupported runtime call' >&2\necho 'device metal lacks the called capability: needs float64' >&2\nexit 69\n"
         }
         "jit-refuse-reference-run" => {
             "#!/bin/sh\nif [ \"$3\" = interpreter ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
@@ -352,6 +352,10 @@ fn a_running_case_is_judged_against_the_runner_expectation() {
     assert_eq!(row["status"], "pass");
     assert_eq!(row["target"], "clif-jit");
     assert_eq!(row["exit"], 0);
+    assert!(
+        row.get("diagnostics").is_none(),
+        "a pass row carries no diagnostic stream"
+    );
 }
 
 #[cfg(unix)]
@@ -393,6 +397,18 @@ fn an_engine_refusal_matches_its_named_known_failure_pin() {
     let row = run_case(&case, &faber);
     assert_eq!(row["status"], "refused");
     assert_eq!(row["exit"], 69);
+    let diagnostics = row["diagnostics"]
+        .as_str()
+        .expect("a refused row carries the complete diagnostic stream");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: fake-faber subprocess stderr contract pins the recorded code.
+    assert!(
+        diagnostics.contains("error[ENGINE001:refused]"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("device metal lacks the called capability: needs float64"),
+        "{diagnostics}"
+    );
 }
 
 #[cfg(unix)]

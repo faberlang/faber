@@ -335,6 +335,11 @@ fn run_case_on(case: &Case, faber: &Path, device: &str, library_home: Option<&Pa
         "timing_ms": {"read": read_ms, "run": run_ms, "compare": compare_ms, "total": ms(started)}
     });
     super::stamp_refusal(&mut row, refusal);
+    // The retained harness stderr is one summary line, so a refused row must carry the child's
+    // complete diagnostic stream itself: no later artifact can recover these named arguments.
+    if row["status"].as_str() == Some("refused") {
+        row["diagnostics"] = json!(refusal_diagnostics(&output));
+    }
     // Only ordinary cases can take the library detour; a rejection oracle must be judged itself.
     // This lane's own child already carries the compiler's no-entry evidence, so the detour does
     // not need a second runner execution to identify a library-shaped input.
