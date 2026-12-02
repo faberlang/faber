@@ -76,7 +76,6 @@ fn frame_member_only_in_entrypoint_exit_is_a_use() {
     let exitus = Expr {
         id: 0,
         kind: ExprKind::Member(MemberExpr {
-            type_receiver: false,
             object: Box::new(Expr {
                 id: 0,
                 kind: ExprKind::Literal(Literal::Int(1)),

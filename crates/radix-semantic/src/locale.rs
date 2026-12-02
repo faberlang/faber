@@ -44,8 +44,7 @@ use radix_diagnostics::{
     FixApplicability, SemanticErrorKind, WarningKind,
 };
 use radix_intrinsics::{
-    CONSTRUCTOR_INTRINSICS, ConstructorIntrinsic, INTRINSICS, IntrinsicReceiver,
-    SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind, lookup_constructor,
+    INTRINSICS, IntrinsicReceiver, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind,
 };
 use radix_lexer::{
     KeywordGroupSpec, KeywordSpec, TokenKind, keyword_group_specs, keyword_specs,
@@ -56,26 +55,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
-
-/// Look up a type-receiver constructor using the active reader locale.
-///
-/// Latin and absent packs accept canonical registry keys. Other packs accept
-/// only declared surfaces and aliases, not an implicit Latin fallback. This
-/// returns signature metadata only and does not admit or typecheck a call.
-#[must_use]
-pub fn lookup_localized_constructor_intrinsic(
-    pack: Option<&LocalePack>,
-    receiver: IntrinsicReceiver,
-    surface: &str,
-) -> Option<&'static ConstructorIntrinsic> {
-    let canonical = match pack {
-        Some(pack) if pack.metadata.id != "la" => {
-            pack.constructor_intrinsic_canonical(receiver, surface)?
-        }
-        _ => surface,
-    };
-    lookup_constructor(receiver, canonical)
-}
 
 /// Resolve a reader-written conversion policy without validating its conversion.
 /// Input must already be NFKC-normalized, as for [`LocalePack::keyword_latin_key`].
@@ -335,8 +314,6 @@ pub struct LocalePack {
     deprecated_keywords_by_spelling: HashMap<String, DeprecatedSpelling>,
     deprecated_types_by_spelling: HashMap<String, DeprecatedSpelling>,
     deprecated_intrinsics_by_surface:
-        HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>>,
-    deprecated_constructors_by_surface:
         HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>>,
     deprecated_sermo_views_by_surface: HashMap<SermoViewKind, HashMap<String, DeprecatedSpelling>>,
 }
@@ -842,24 +819,6 @@ impl LocalePack {
         })
     }
 
-    /// Look up a deprecated type-receiver constructor intrinsic alias and derive its active replacement.
-    #[must_use]
-    pub fn deprecated_constructor_intrinsic(
-        &self,
-        receiver: IntrinsicReceiver,
-        surface: &str,
-    ) -> Option<DeprecatedSpellingMatch<'_>> {
-        let by_surface = self.deprecated_constructors_by_surface.get(&receiver)?;
-        let entry = lookup_nfkc_deprecated(by_surface, surface)?;
-        let replacement = self.intrinsic_surface(entry.key.as_str());
-        Some(DeprecatedSpellingMatch {
-            alias: entry.alias.as_str(),
-            key: entry.key.as_str(),
-            replacement,
-            retired: entry.retired,
-        })
-    }
-
     /// Look up a deprecated directional sermo view-method alias and derive its active replacement.
     #[must_use]
     pub fn deprecated_sermo_view_method(
@@ -984,24 +943,6 @@ impl LocalePack {
             .map(String::as_str)
     }
 
-    /// Resolve a type-receiver constructor spelling without admitting a value method.
-    /// Only explicit locale rows are considered; callers decide identity fallback.
-    #[must_use]
-    pub fn constructor_intrinsic_canonical(
-        &self,
-        receiver: IntrinsicReceiver,
-        surface: &str,
-    ) -> Option<&str> {
-        CONSTRUCTOR_INTRINSICS.iter().find_map(|entry| {
-            if entry.receiver != receiver {
-                return None;
-            }
-            let binding = self.intrinsics.get(entry.faber_name)?;
-            (binding.canonical == surface || binding.aliases.iter().any(|alias| alias == surface))
-                .then_some(entry.faber_name)
-        })
-    }
-
     /// Resolve one localized view-method spelling to its canonical name on a
     /// directional sermo view (`t.get()` → `accipe` on a `tuus`).
     ///
@@ -1056,8 +997,6 @@ impl LocalePack {
         self.deprecated_types_by_spelling = build_deprecated_spelling_map(&self.deprecated.types);
         self.deprecated_intrinsics_by_surface =
             build_deprecated_intrinsic_by_surface(&self.deprecated.intrinsics);
-        self.deprecated_constructors_by_surface =
-            build_deprecated_constructor_by_surface(&self.deprecated.intrinsics);
         self.deprecated_sermo_views_by_surface =
             build_deprecated_sermo_view_by_surface(&self.deprecated.intrinsics);
     }
@@ -1404,11 +1343,6 @@ fn build_intrinsic_surfaces(
             surfaces.insert(entry.faber_name, binding.canonical.clone());
         }
     }
-    for entry in CONSTRUCTOR_INTRINSICS {
-        if let Some(binding) = intrinsics.get(entry.faber_name) {
-            surfaces.insert(entry.faber_name, binding.canonical.clone());
-        }
-    }
     for entry in SERMO_VIEW_METHODS {
         if let Some(binding) = intrinsics.get(entry.faber_name) {
             surfaces.insert(entry.faber_name, binding.canonical.clone());
@@ -1502,27 +1436,6 @@ fn build_deprecated_intrinsic_by_surface(
     for entry in rows.values() {
         let normalized: String = entry.alias.nfkc().collect();
         for intrinsic in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
-            if intrinsic.faber_name == entry.key {
-                by_family
-                    .entry(intrinsic.receiver)
-                    .or_default()
-                    .entry(normalized.clone())
-                    .or_insert_with(|| entry.clone());
-            }
-        }
-    }
-    by_family
-}
-
-/// Build the (receiver family, NFKC alias) → deprecated constructor intrinsic cache.
-fn build_deprecated_constructor_by_surface(
-    rows: &BTreeMap<String, DeprecatedSpelling>,
-) -> HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> {
-    let mut by_family: HashMap<IntrinsicReceiver, HashMap<String, DeprecatedSpelling>> =
-        HashMap::new();
-    for entry in rows.values() {
-        let normalized: String = entry.alias.nfkc().collect();
-        for intrinsic in CONSTRUCTOR_INTRINSICS {
             if intrinsic.faber_name == entry.key {
                 by_family
                     .entry(intrinsic.receiver)
@@ -2479,7 +2392,6 @@ pub fn latin_locale_pack() -> LocalePack {
         deprecated_keywords_by_spelling: HashMap::new(),
         deprecated_types_by_spelling: HashMap::new(),
         deprecated_intrinsics_by_surface: HashMap::new(),
-        deprecated_constructors_by_surface: HashMap::new(),
         deprecated_sermo_views_by_surface: HashMap::new(),
     };
     pack.rebuild_surfaces();
@@ -3664,10 +3576,8 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
         }
     }
 
-    // Active intrinsic spellings per family/constructor/sermo-view (NFKC-normalized).
+    // Active intrinsic spellings per family/sermo-view (NFKC-normalized).
     let mut active_intrinsics_by_family: HashMap<IntrinsicReceiver, BTreeSet<String>> =
-        HashMap::new();
-    let mut active_constructors_by_family: HashMap<IntrinsicReceiver, BTreeSet<String>> =
         HashMap::new();
     let mut active_sermo_views: HashMap<SermoViewKind, BTreeSet<String>> = HashMap::new();
     for (key, binding) in &pack.intrinsics {
@@ -3678,14 +3588,6 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
         for row in INTRINSICS.iter().chain(STAGED_INDEXED_ROWS) {
             if row.faber_name == key {
                 active_intrinsics_by_family
-                    .entry(row.receiver)
-                    .or_default()
-                    .extend(spellings.iter().cloned());
-            }
-        }
-        for row in CONSTRUCTOR_INTRINSICS {
-            if row.faber_name == key {
-                active_constructors_by_family
                     .entry(row.receiver)
                     .or_default()
                     .extend(spellings.iter().cloned());
@@ -3716,17 +3618,6 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
             if row.faber_name == entry.key {
                 registered = true;
                 if active_intrinsics_by_family
-                    .get(&row.receiver)
-                    .is_some_and(|set| set.contains(&normalized))
-                {
-                    collides = true;
-                }
-            }
-        }
-        for row in CONSTRUCTOR_INTRINSICS {
-            if row.faber_name == entry.key {
-                registered = true;
-                if active_constructors_by_family
                     .get(&row.receiver)
                     .is_some_and(|set| set.contains(&normalized))
                 {
@@ -3769,12 +3660,9 @@ fn validate_deprecated_spellings(pack: &LocalePack, issues: &mut Vec<LocalePackI
 ///
 /// One canonical can have several registry rows, so repeated spellings for that
 /// same canonical are allowed. View-method keys count as known, but their separate
-/// view-scoped reverse cache is not collision-checked here. Constructor names are checked
-/// separately from value methods because they have type receivers.
+/// view-scoped reverse cache is not collision-checked here.
 fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
     let mut surfaces_by_family: HashMap<IntrinsicReceiver, BTreeMap<String, String>> =
-        HashMap::new();
-    let mut constructors_by_family: HashMap<IntrinsicReceiver, BTreeMap<String, String>> =
         HashMap::new();
     for (key, binding) in &pack.intrinsics {
         let mut registered = false;
@@ -3784,23 +3672,6 @@ fn validate_intrinsics(pack: &LocalePack, issues: &mut Vec<LocalePackIssue>) {
             }
             registered = true;
             let scope = surfaces_by_family.entry(entry.receiver).or_default();
-            for surface in std::iter::once(&binding.canonical).chain(binding.aliases.iter()) {
-                if let Some(previous) = scope.insert(surface.clone(), key.clone())
-                    && &previous != key
-                {
-                    issues.push(LocalePackIssue::DuplicateIntrinsicSurface {
-                        receiver: entry.receiver,
-                        surface: surface.clone(),
-                    });
-                }
-            }
-        }
-        for entry in CONSTRUCTOR_INTRINSICS {
-            if entry.faber_name != key {
-                continue;
-            }
-            registered = true;
-            let scope = constructors_by_family.entry(entry.receiver).or_default();
             for surface in std::iter::once(&binding.canonical).chain(binding.aliases.iter()) {
                 if let Some(previous) = scope.insert(surface.clone(), key.clone())
                     && &previous != key
@@ -4408,7 +4279,6 @@ impl LocalePack {
             deprecated_keywords_by_spelling: HashMap::new(),
             deprecated_types_by_spelling: HashMap::new(),
             deprecated_intrinsics_by_surface: HashMap::new(),
-            deprecated_constructors_by_surface: HashMap::new(),
             deprecated_sermo_views_by_surface: HashMap::new(),
         };
         pack.rebuild_surfaces();
@@ -4539,7 +4409,6 @@ impl ReaderPackToml {
             deprecated_keywords_by_spelling: HashMap::new(),
             deprecated_types_by_spelling: HashMap::new(),
             deprecated_intrinsics_by_surface: HashMap::new(),
-            deprecated_constructors_by_surface: HashMap::new(),
             deprecated_sermo_views_by_surface: HashMap::new(),
         };
         pack.rebuild_surfaces();

@@ -887,7 +887,6 @@ impl Parser {
             path = Expr {
                 id: self.next_id(),
                 kind: ExprKind::Member(MemberExpr {
-                    type_receiver: false,
                     object: Box::new(path),
                     member,
                 }),

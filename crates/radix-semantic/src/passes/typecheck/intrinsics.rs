@@ -4198,36 +4198,6 @@ pub(super) fn check_intrinsic_lifecycle(
     rejected
 }
 
-/// Enforce [`radix_intrinsics::IntrinsicLifecycle`] for a resolved [`radix_intrinsics::ConstructorIntrinsic`].
-pub(super) fn check_constructor_intrinsic_lifecycle(
-    checker: &mut TypeChecker<'_>,
-    entry: &radix_intrinsics::ConstructorIntrinsic,
-    call_span: radix_lexer::Span,
-) -> bool {
-    check_intrinsic_lifecycle(checker, entry.lifecycle, call_span)
-}
-
-/// Look up a type-receiver constructor intrinsic under the active locale pack and immediately
-/// enforce its [`radix_intrinsics::IntrinsicLifecycle`].
-///
-/// Returns `Some((entry, rejected))` when `surface` resolves to a catalogued constructor on
-/// `receiver`; `rejected == true` means a retirement hard error has been recorded and the caller
-/// must reject the call with `error_type`.
-pub(super) fn lookup_and_check_constructor_intrinsic(
-    checker: &mut TypeChecker<'_>,
-    receiver: IntrinsicReceiver,
-    surface: &str,
-    call_span: radix_lexer::Span,
-) -> Option<(&'static radix_intrinsics::ConstructorIntrinsic, bool)> {
-    let entry = crate::locale::lookup_localized_constructor_intrinsic(
-        checker.config.locale_pack,
-        receiver,
-        surface,
-    )?;
-    let rejected = check_constructor_intrinsic_lifecycle(checker, entry, call_span);
-    Some((entry, rejected))
-}
-
 #[cfg(test)]
 #[path = "intrinsics_attention_test.rs"]
 mod attention_policy_tests;

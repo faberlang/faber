@@ -3268,15 +3268,6 @@ Using `或取` as a conversio default is rejected with a migration diagnostic. `
 
 ### Call and Member Access
 
-The list type-receiver constructor is `lista.praeimple(count, value)` (English:
-`list.prefill(count, value)`). It takes exactly two arguments: an integer count
-and a value whose type determines the resulting `lista<T>` element type. The
-list type on the binding may specify the element type; neither an applied type
-receiver (`lista<T>.praeimple(count, value)`) nor method type arguments
-(`lista.praeimple<T>(count, value)`) are permitted. An unknown member on the
-list type receiver is `SEM004:unknown_method`. This constructor form is
-specified here but is not yet supported by the frontend.
-
 A `call_expr` may continue with the zero-argument `transpose_suffix` `⊺`
 (U+22BA) after its ordinary primary/member/index chain. This is postfix
 source sugar, not a method spelling: semantic analysis applies the rank-2-only

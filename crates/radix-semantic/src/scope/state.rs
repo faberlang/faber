@@ -867,7 +867,6 @@ pub(super) struct DeclarationMetadata {
 /// Runtime-only resolve/lowering/checker side tables excluded from snapshots.
 #[derive(Clone, Default)]
 pub(super) struct AnalysisSideTables {
-    pub(super) type_receiver_constructor_calls: FxHashSet<radix_hir::HirId>,
     pub(super) mutable_payload_binds: FxHashSet<DefId>,
     pub(super) immutable_payload_binds: FxHashSet<DefId>,
     pub(super) clausura_qualifiers: FxHashMap<radix_hir::HirId, CallableQualifiers>,

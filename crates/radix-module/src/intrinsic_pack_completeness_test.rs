@@ -12,7 +12,7 @@
 
 use super::LocalePack;
 use crate::intrinsics::{INTRINSICS, IntrinsicReceiver};
-use radix_intrinsics::{CONSTRUCTOR_INTRINSICS, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
+use radix_intrinsics::{SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind};
 use std::collections::BTreeSet;
 
 /// Load a pack's **owned** rows from the raw file (no `inherits` merge).
@@ -59,7 +59,6 @@ fn en_pack_intrinsic_keys_match_registry_exactly() {
         .chain(STAGED_INDEXED_ROWS)
         .filter(|entry| !entry.lifecycle.is_retired())
         .map(|entry| entry.faber_name)
-        .chain(CONSTRUCTOR_INTRINSICS.iter().map(|entry| entry.faber_name))
         .chain(SERMO_VIEW_METHODS.iter().map(|entry| entry.faber_name))
         .collect();
     let pack_keys: BTreeSet<&str> = en.intrinsics.keys().map(String::as_str).collect();

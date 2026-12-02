@@ -392,7 +392,6 @@ Keep internationally fixed tokens, acronyms, directives, and standard math/ML in
 - row: ponde - section: intrinsics - surface: defina
 - row: pone - section: intrinsics - surface: insira
 - row: power - section: intrinsics - surface: power
-- row: praeimple - section: intrinsics - surface: inicialize
 - row: prima - section: intrinsics - surface: tome
 - row: primus - section: intrinsics - surface: primeiro
 - row: principium - section: intrinsics - surface: início

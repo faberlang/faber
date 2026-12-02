@@ -397,7 +397,6 @@
 - row: ponde - section: intrinsics - surface: affecter
 - row: pone - section: intrinsics - surface: placer
 - row: power - section: intrinsics - surface: power
-- row: praeimple - section: intrinsics - surface: préremplir
 - row: prima - section: intrinsics - surface: prendre
 - row: primus - section: intrinsics - surface: premier
 - row: principium - section: intrinsics - surface: début

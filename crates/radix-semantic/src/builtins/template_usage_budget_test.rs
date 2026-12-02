@@ -85,7 +85,6 @@ fn member_named_shape_is_not_a_record_reference() {
     let expr = Expr {
         id: 0,
         kind: ExprKind::Member(MemberExpr {
-            type_receiver: false,
             object: Box::new(Expr {
                 id: 0,
                 kind: ExprKind::Literal(Literal::Int(1)),

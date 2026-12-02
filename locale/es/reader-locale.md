@@ -402,7 +402,6 @@ Se prioriza una sola palabra técnica o matemática precisa frente a compuestos 
 - row: ponde - section: intrinsics - surface: fijar
 - row: pone - section: intrinsics - surface: poner
 - row: power - section: intrinsics - surface: power
-- row: praeimple - section: intrinsics - surface: prellenar
 - row: prima - section: intrinsics - surface: tomar
 - row: primus - section: intrinsics - surface: primero
 - row: principium - section: intrinsics - surface: inicio

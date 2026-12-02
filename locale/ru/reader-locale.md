@@ -422,7 +422,6 @@ Single idiomatic Russian engineering and mathematical words are strongly preferr
 - row: ponde - section: intrinsics - surface: установи
 - row: pone - section: intrinsics - surface: положи
 - row: power - section: intrinsics - surface: power
-- row: praeimple - section: intrinsics - surface: предзаполни
 - row: prima - section: intrinsics - surface: возьми
 - row: primus - section: intrinsics - surface: первый
 - row: principium - section: intrinsics - surface: начало

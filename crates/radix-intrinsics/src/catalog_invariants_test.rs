@@ -39,43 +39,14 @@ fn char_classification_receiver_is_isolated_and_methods_are_zero_arity_booleans(
     }
 }
 
+/// The canceled `list.prefill` / `lista.praeimple` constructor must stay absent
+/// from the value-method catalog: it never became a method row and must not
+/// resurface as one after the scaffolding removal.
 #[test]
-fn prefill_constructor_signature_is_not_a_value_method() {
-    let rows = super::CONSTRUCTOR_INTRINSICS;
-    assert_eq!(rows.len(), 1);
-    let row = &rows[0];
-    assert_eq!(row.receiver, IntrinsicReceiver::List);
-    assert_eq!(row.faber_name, "praeimple");
-    assert_eq!(
-        row.params,
-        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner]
-    );
-    assert_eq!(row.return_kind, IntrinsicReturnKind::ArrayInner);
+fn praeimple_constructor_is_not_a_value_method() {
     assert!(lookup_method_named(IntrinsicReceiver::List, "praeimple").is_none());
+    assert!(lookup_method_named(IntrinsicReceiver::Tensor, "praeimple").is_none());
     assert!(lookup_method_named(IntrinsicReceiver::List, "appende").is_some());
-}
-
-#[test]
-fn constructor_lookup_is_separate_from_value_methods() {
-    let row =
-        super::lookup_constructor(IntrinsicReceiver::List, "praeimple").expect("list constructor");
-    assert_eq!(
-        row.params,
-        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::Inner]
-    );
-    assert_eq!(row.return_kind, IntrinsicReturnKind::ArrayInner);
-    assert!(super::lookup_constructor(IntrinsicReceiver::List, "appende").is_none());
-    assert!(super::lookup_constructor(IntrinsicReceiver::Tensor, "praeimple").is_none());
-    assert!(super::lookup_constructor(IntrinsicReceiver::List, "prefill").is_none());
-    assert!(lookup_method_named(IntrinsicReceiver::List, "praeimple").is_none());
-}
-
-#[test]
-fn constructor_names_are_unique_per_receiver() {
-    let mut seen = HashSet::new();
-    for row in super::CONSTRUCTOR_INTRINSICS {
-        assert!(seen.insert((row.receiver, row.faber_name)));
-    }
 }
 
 #[test]

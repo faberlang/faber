@@ -1029,11 +1029,6 @@ impl TypeChecker<'_> {
         ) {
             return ret;
         }
-        if let Some(ret) =
-            self.check_type_receiver_constructor_lifecycle(receiver, &initial_method_name, args)
-        {
-            return ret;
-        }
         // Lowering seeds synthesized `crea` calls with the claimed tensor receiver type.
         // Rechecking the empty literal would instead constrain annotation shape holes to rank 0.
         let receiver_ty = if matches!(receiver.kind, HirExpressionKind::Empty)
@@ -1469,35 +1464,6 @@ impl TypeChecker<'_> {
             receiver.span,
         );
         self.error_type
-    }
-
-    /// Enforce [`radix_intrinsics::IntrinsicLifecycle`] on type-receiver constructor calls
-    /// (for example `lista.praeimple(...)`) before any constructor admission proceeds.
-    ///
-    /// Returns `Some(error_type)` when a retired constructor is rejected; returns `None` when
-    /// the call is not a type-receiver constructor or its lifecycle permits compilation
-    /// (recording any soft deprecation advisory in `self.errors`).
-    fn check_type_receiver_constructor_lifecycle(
-        &mut self,
-        receiver: &HirExpression,
-        method_name: &str,
-        args: &mut [HirCallArg],
-    ) -> Option<TypeId> {
-        let call_id = self.shape_site.call?;
-        if !self.resolver.is_type_receiver_constructor_call(call_id) {
-            return None;
-        }
-        let (_, rejected) = super::intrinsics::lookup_and_check_constructor_intrinsic(
-            self,
-            radix_intrinsics::IntrinsicReceiver::List,
-            method_name,
-            receiver.span,
-        )?;
-        if rejected {
-            self.typecheck_call_arg_exprs(args);
-            return Some(self.error_type);
-        }
-        None
     }
 
     /// Type a catalogued conversation view constructor without executing stream operations.

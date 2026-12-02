@@ -68,20 +68,6 @@ fn linear_lookup_variant_bare(resolver: &Resolver, name: LexSymbol) -> super::Ba
 }
 
 #[test]
-fn constructor_call_claims_are_per_call_and_analysis() {
-    let mut resolver = Resolver::new();
-    let claimed = radix_hir::HirId(1);
-    let other = radix_hir::HirId(2);
-    assert!(!resolver.is_type_receiver_constructor_call(claimed));
-    resolver.record_type_receiver_constructor_call(claimed);
-    resolver.record_type_receiver_constructor_call(claimed);
-    assert!(resolver.is_type_receiver_constructor_call(claimed));
-    assert!(!resolver.is_type_receiver_constructor_call(other));
-    let other_analysis = Resolver::new();
-    assert!(!other_analysis.is_type_receiver_constructor_call(claimed));
-}
-
-#[test]
 fn rejects_duplicate_names_in_same_scope() {
     let mut resolver = Resolver::new();
     let name = LexSymbol(1);

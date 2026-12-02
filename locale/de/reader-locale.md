@@ -402,7 +402,6 @@ Das deutsche Sprachpaket (`de`) bildet Fabers kanonische Sprachoberfläche in id
 - row: ponde - section: intrinsics - surface: setze
 - row: pone - section: intrinsics - surface: einfügen
 - row: power - section: intrinsics - surface: power
-- row: praeimple - section: intrinsics - surface: vorfüllen
 - row: prima - section: intrinsics - surface: nimm
 - row: primus - section: intrinsics - surface: erstes
 - row: principium - section: intrinsics - surface: anfang

@@ -22,12 +22,11 @@ mod registry;
 
 /// Static catalog data and signature recipes, defined in `registry.rs`.
 pub use registry::{
-    ATTENTION_ROWS, CONSTRUCTOR_INTRINSICS, CatalogGenericDefault, CatalogGenericParam,
-    ConstructorIntrinsic, INDEXED_GATHER_ROW, INDEXED_SCATTER_ROW, INTRINSICS, IntrinsicId,
-    IntrinsicLifecycle, IntrinsicMirKind, IntrinsicParamKind, IntrinsicReceiver,
-    IntrinsicReturnKind, MethodIntrinsic, NAMESPACE_INTRINSICS, NamespaceIntrinsic,
-    NamespaceReturnKind, SERMO_VIEW_METHODS, STAGED_INDEXED_ROWS, SermoViewKind, SermoViewMethod,
-    TENSOR_CONSTRUCTOR_ENTRY,
+    ATTENTION_ROWS, CatalogGenericDefault, CatalogGenericParam, INDEXED_GATHER_ROW,
+    INDEXED_SCATTER_ROW, INTRINSICS, IntrinsicId, IntrinsicLifecycle, IntrinsicMirKind,
+    IntrinsicParamKind, IntrinsicReceiver, IntrinsicReturnKind, MethodIntrinsic,
+    NAMESPACE_INTRINSICS, NamespaceIntrinsic, NamespaceReturnKind, SERMO_VIEW_METHODS,
+    STAGED_INDEXED_ROWS, SermoViewKind, SermoViewMethod, TENSOR_CONSTRUCTOR_ENTRY,
 };
 
 use std::collections::HashMap;
@@ -131,22 +130,6 @@ fn first_bucket_row<'a, T>(
         .iter()
         .map(|&position| &catalog[position])
         .find(|entry| keep(entry))
-}
-
-/// Find a unique type-receiver constructor by family and canonical name.
-///
-/// Arity is deliberately not part of lookup so callers can report an arity error.
-/// This only returns signature metadata; it does not admit or lower a call.
-#[must_use]
-pub fn lookup_constructor(
-    receiver: IntrinsicReceiver,
-    name: &str,
-) -> Option<&'static ConstructorIntrinsic> {
-    let mut matches = CONSTRUCTOR_INTRINSICS
-        .iter()
-        .filter(|row| row.receiver == receiver && row.faber_name == name);
-    let row = matches.next()?;
-    matches.next().is_none().then_some(row)
 }
 
 /// Find the unique method row matching a receiver family, canonical name, and value arity.
