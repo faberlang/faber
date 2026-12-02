@@ -367,3 +367,33 @@ fn mixed_output_backward_lowers_or_names_its_refusal_identity() {
         }
     }
 }
+
+#[test]
+fn computed_list_indexes_lower_or_report_the_index_refusal() {
+    // Keep the single-width neighbour separate from the widening arithmetic: a
+    // fix for wide indexes must not break ordinary list indexing.
+    for (index, may_refuse) in [("i", false), ("i * k", true), ("i * k + q", true)] {
+        let source = format!(
+            r#"
+fn lookup(list<f32> a, int i, int k, int q) → f32 {{
+    return a[{index}]
+}}
+"#
+        );
+        let session = crate::test_support::test_session(Target::MirClif);
+        let mut analysis = analyze_source(&session, "index.fab", &source, AnalyzeRequest::default())
+            .expect("index fixture should analyze");
+        if let Err(error) = lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit) {
+            assert!(may_refuse, "ordinary list index must lower: {:?}", error.args);
+            assert!(
+                !error.args.is_empty()
+                    && error
+                        .args
+                        .iter()
+                        .all(|arg| arg.name == "issue" && arg.value == "invalid_mir_array_index_is_not_numerus"),
+                "{index}: unexpected refusal: {:?}",
+                error.args
+            );
+        }
+    }
+}
