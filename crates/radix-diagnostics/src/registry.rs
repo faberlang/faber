@@ -1996,6 +1996,7 @@ define_diagnostic_registry! {
     (RetiredNanValueSpelling, "E1819", Error),
     (FailablePromiseDropped, "E1820", Error),
     (ReductionBinderConversionTargetUnsupportedNotYet, "E1821", Error),
+    (GlyphImaginaryOperandsUnsupported, "E1822", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

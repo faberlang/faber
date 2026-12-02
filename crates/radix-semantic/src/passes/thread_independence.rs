@@ -777,6 +777,9 @@ fn is_access_intrinsic(
     numeric_params: &FxHashMap<Symbol, radix_syntax::NumericParamKind>,
 ) -> bool {
     let raw_name = interner.resolve(name);
+    if raw_name == "__faber_glyph_imaginary" {
+        return argc == 0;
+    }
     let lookup_name = raw_name
         .strip_prefix("__faber_glyph_round:")
         .unwrap_or(raw_name);
@@ -849,6 +852,9 @@ fn is_pure_value_method(
     failable_intrinsic_is_handled: bool,
 ) -> bool {
     let raw_name = interner.resolve(name);
+    if raw_name == "__faber_glyph_imaginary" {
+        return argc == 0;
+    }
     let is_rounding_glyph = raw_name.starts_with("__faber_glyph_round:");
     let lookup_name = raw_name
         .strip_prefix("__faber_glyph_round:")

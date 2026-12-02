@@ -22,6 +22,13 @@ use radix_hir::{
 use radix_lexer::{Span, Symbol};
 use radix_types::{AppliedArg, BitsWidth, ComplexComponentIssue, FuncSig, Primitive, Type, TypeId};
 
+/// Private parser method marker for postfix imaginary rotation (`x ⅈ`).
+pub(super) const GLYPH_IMAGINARY_METHOD: &str = "__faber_glyph_imaginary";
+
+/// Canonical `SEM011` issue key for an invalid postfix `ⅈ` operand or argument list.
+pub(super) const ISSUE_GLYPH_IMAGINARY_OPERANDS_UNSUPPORTED: &str =
+    "glyph_imaginary_operands_unsupported";
+
 /// Canonical `SEM008` issue key for an invalid `complex<T>` component.
 #[must_use]
 pub(crate) fn complex_component_issue_name(issue: ComplexComponentIssue) -> &'static str {
@@ -43,7 +50,7 @@ impl TypeChecker<'_> {
     }
 
     /// Returns the peeled `Type::Complex` `TypeId` if `ty` resolves to a complex type.
-    fn complex_peeled_of(&self, ty: TypeId) -> Option<TypeId> {
+    pub(super) fn complex_peeled_of(&self, ty: TypeId) -> Option<TypeId> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
         let mut current = peeled;
@@ -51,6 +58,56 @@ impl TypeChecker<'_> {
             current = *inner;
         }
         matches!(self.types.get(current), Type::Complex(_)).then_some(current)
+    }
+
+    /// Validate and type postfix `x ⅈ` (`__faber_glyph_imaginary`).
+    ///
+    /// Admits zero-argument calls on a signed binary float (`b ⅈ → complex<T>`) or
+    /// an existing complex value (`z ⅈ → complex<T>`). Rejects explicit arguments or
+    /// unsupported operand types with `E1822` (`GlyphImaginaryOperandsUnsupported`).
+    pub(super) fn check_imaginary_glyph_call(
+        &mut self,
+        receiver_ty: TypeId,
+        explicit_type_args: &[TypeId],
+        args: &mut [radix_hir::HirCallArg],
+        span: Span,
+    ) -> TypeId {
+        if !explicit_type_args.is_empty() || !args.is_empty() {
+            self.typecheck_call_arg_exprs(args);
+            self.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::GlyphImaginaryOperandsUnsupported,
+                span,
+                &[(
+                    "issue",
+                    ISSUE_GLYPH_IMAGINARY_OPERANDS_UNSUPPORTED.to_owned(),
+                )],
+            );
+            return self.error_type;
+        }
+        if self.types.equals(receiver_ty, self.error_type) {
+            return self.error_type;
+        }
+        if let Some(complex_ty) = self.complex_peeled_of(receiver_ty) {
+            return complex_ty;
+        }
+        let resolved = self.resolve_inferred_type(receiver_ty);
+        let (_, peeled) = self.types.peel_access_marker(resolved);
+        let mut current = peeled;
+        while let Type::Alias(_, inner) = self.types.get(current) {
+            current = *inner;
+        }
+        if radix_types::validate_complex_component(self.types, current).is_ok() {
+            return self.types.complex(current);
+        }
+        self.invalid_operand_types_with_args(
+            radix_diagnostics::DiagnosticId::GlyphImaginaryOperandsUnsupported,
+            span,
+            &[(
+                "issue",
+                ISSUE_GLYPH_IMAGINARY_OPERANDS_UNSUPPORTED.to_owned(),
+            )],
+        );
+        self.error_type
     }
 
     /// Admits unary `-z` on `complex<T>`, returning `complex<T>`.

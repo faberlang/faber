@@ -340,12 +340,14 @@ struct HandledConversio<'a> {
 }
 
 impl FunctionBuilder<'_> {
-    /// Prepare postfix imaginary lowering. The parser and type checker do not dispatch here yet.
-    /// The receiver is lowered once; unsupported or unresolved types do not emit partial MIR.
-    #[allow(dead_code)]
+    /// Lower postfix imaginary rotation (`x ⅈ`, `__faber_glyph_imaginary`).
+    ///
+    /// Float receiver `b : T` constructs `complex<T>` `[0.0, b]`; complex receiver
+    /// `z : complex<T>` materializes `z` once and constructs `[-z.im, z.re]`.
+    /// Unsupported or unresolved types return `None` without emitting partial MIR.
     fn lower_imaginary_postfix(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        let receiver_ty = receiver.ty?;
-        let result_ty = expr.ty?;
+        let receiver_ty = self.types.peel_access_marker(receiver.ty?).1;
+        let result_ty = self.types.peel_access_marker(expr.ty?).1;
         let component = self.types.complex_component(result_ty)?;
         if !matches!(radix_types::validate_complex_component(self.types, component), Ok(Some(_))) {
             return None;
@@ -552,6 +554,9 @@ impl FunctionBuilder<'_> {
         conversion: Option<DefId>,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
+        if args.is_empty() && self.resolve_method_name(method) == Some("__faber_glyph_imaginary") {
+            return self.lower_imaginary_postfix(receiver, expr);
+        }
         if let Some(target) = self.genus_method_target(receiver, method) {
             let mut lowered_args = Vec::with_capacity(args.len() + 1);
             lowered_args.push(self.lower_expr_value(receiver)?);

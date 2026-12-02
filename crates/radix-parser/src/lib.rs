@@ -156,6 +156,9 @@ pub struct Parser {
     /// canonical intrinsic spellings are interned alongside it for the
     /// semantic marker rewrite but only this handle is read back.
     transpose_marker_glyph_method: Symbol,
+    /// `ⅈ` postfix method marker, interned once at construction so
+    /// `parse_imaginary_postfix` does no per-occurrence interning.
+    imaginary_marker_glyph_method: Symbol,
     /// Declaration admission policy supplied by the frontend.
     options: ParseOptions,
     /// Whether undeclared source spellings may claim canonical registry keywords.
@@ -495,6 +498,7 @@ impl Parser {
         // spelling exists for the semantic rewrite and is never read back.
         interner.intern("transpose");
         let transpose_marker_glyph_method = interner.intern(expr::GLYPH_TRANSPOSE_METHOD);
+        let imaginary_marker_glyph_method = interner.intern(expr::GLYPH_IMAGINARY_METHOD);
         let mut parser = Self {
             tokens,
             pos: 0,
@@ -504,6 +508,7 @@ impl Parser {
             next_node_id: 0,
             interner,
             transpose_marker_glyph_method,
+            imaginary_marker_glyph_method,
             options,
             keyword_surface,
             wrong_locale_keyword_hints: false,

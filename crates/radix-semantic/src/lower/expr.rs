@@ -89,6 +89,12 @@ type TemplateAuthored = Option<(radix_lexer::Symbol, Vec<(radix_lexer::Symbol, u
 /// the authored glyph instead of the marker.
 const GLYPH_TRANSPOSE_MARKER: &str = "__faber_glyph_transpose";
 
+/// The parser's private method name for the source-only `ⅈ` suffix: `x ⅈ`
+/// parses as a call of this marker method. Lowering keeps the name and records
+/// the call's node id in the presentation `glyph_ids` so re-emission restores
+/// the authored ` ⅈ` glyph instead of the marker.
+const GLYPH_IMAGINARY_MARKER: &str = "__faber_glyph_imaginary";
+
 /// Prefix of the private method name a rounding glyph lowers to; the canonical
 /// twin (`pavimentum`, `tectum`, `rotunda`) rides after the colon. The private
 /// marker spelling lets typecheck reject an ineligible operand (a tensor) by
@@ -1210,7 +1216,10 @@ impl Lowerer<'_> {
                 let member_span = member.member.span;
                 let (recv, name) = self.flatten_dotted_method_callee(member);
                 let name = self.canonicalize_namespace_member(&recv, name);
-                if self.interner.resolve(name) == GLYPH_TRANSPOSE_MARKER {
+                let method_spelling = self.interner.resolve(name);
+                if method_spelling == GLYPH_TRANSPOSE_MARKER
+                    || method_spelling == GLYPH_IMAGINARY_MARKER
+                {
                     self.presentation
                         .exprs
                         .mark(id, radix_hir::HirExprMarkKind::Glyph);

@@ -1,4 +1,4 @@
-//! MIR building block for postfix imaginary multiplication, not yet dispatched from HIR.
+//! MIR lowering tests for postfix imaginary multiplication (`x ⅈ`).
 
 use super::*;
 use radix_hir::{HirId, HirParamMode};

@@ -1960,6 +1960,57 @@ fn postfix_transpose_parses_as_zero_argument_method_marker() {
 }
 
 #[test]
+fn postfix_imaginary_parses_tight_identifier_as_zero_argument_method_marker() {
+    let result = parse_ok_la("sit _ z ← bⅈ");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Call(call) = &var.init.as_deref().expect("initializer").kind else {
+        panic!("expected imaginary call marker");
+    };
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected imaginary member marker");
+    };
+    let ExprKind::Ident(ident) = &member.object.kind else {
+        panic!("expected identifier receiver `b`");
+    };
+    assert_eq!(result.interner.resolve(ident.name), "b");
+    assert_eq!(
+        result.interner.resolve(member.member.name),
+        "__faber_glyph_imaginary"
+    );
+    assert!(call.args.is_empty());
+    assert!(call.type_args.is_empty());
+}
+
+#[test]
+fn postfix_imaginary_binds_tighter_than_unary_negation() {
+    let result = parse_ok_la("sit _ z ← -2.0 ⅈ");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Unary(unary) = &var.init.as_deref().expect("initializer").kind else {
+        panic!("expected outer unary negation around `2.0 ⅈ`");
+    };
+    assert_eq!(unary.op, radix_syntax::UnOp::Neg);
+    let ExprKind::Call(call) = &unary.operand.kind else {
+        panic!("expected imaginary call marker inside unary negation");
+    };
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected imaginary member marker");
+    };
+    assert!(matches!(member.object.kind, ExprKind::Literal(_)));
+    assert_eq!(
+        result.interner.resolve(member.member.name),
+        "__faber_glyph_imaginary"
+    );
+    assert!(call.args.is_empty());
+    assert!(call.type_args.is_empty());
+}
+
+#[test]
 fn retired_transpose_glyph_reports_migration_and_recovers_as_transpose() {
     let result = parse_program_la("sit _ t ← valueᵀ");
     let diagnostic = result

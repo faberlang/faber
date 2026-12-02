@@ -53,6 +53,14 @@ use std::collections::HashSet;
 /// method to the transpose intrinsic. This is not a user-facing method declaration.
 pub(super) const GLYPH_TRANSPOSE_METHOD: &str = "__faber_glyph_transpose";
 
+/// Internal method spelling used to carry the source-only `ⅈ` suffix through syntax.
+///
+/// Parser construction interns this name once; postfix parsing emits a member call
+/// with no arguments. Semantic lowering preserves the marker and records the authored
+/// glyph for presentation; typechecking validates the operand and returns `complex<T>`,
+/// and MIR lowering constructs the rotated complex value directly.
+pub(super) const GLYPH_IMAGINARY_METHOD: &str = "__faber_glyph_imaginary";
+
 /// Select which syntax node wraps a payload after a combined postfix token.
 #[derive(Clone, Copy)]
 enum PostfixFamily {
@@ -1579,12 +1587,13 @@ impl Parser {
     ///
     /// ```text
     ///   postfix := primary suffix*
-    ///   suffix := call | member | index | transpose | gradient | cast
+    ///   suffix := call | member | index | transpose | imaginary | gradient | cast
     ///           | optional-chain | non-null-chain | conversion
     ///   call := [type-args] `(` args `)`
     ///   member := `.` ident
     ///   index := `[` expr `]`
     ///   transpose := `⊺`
+    ///   imaginary := `ⅈ`
     ///   gradient := '∇' ['[' expression (',' expression)* ']']
     ///   cast := `∷` type
     ///   optional-chain := '?.' ident | '?[' expr `]` | '?(' args `)`
@@ -1617,6 +1626,7 @@ impl Parser {
                 || self.check(&TokenKind::Dot)
                 || self.check(&TokenKind::LBracket)
                 || self.check(&TokenKind::Transpose)
+                || self.check(&TokenKind::Imaginary)
                 || matches!(
                     self.peek().kind,
                     TokenKind::RetiredGlyph {
@@ -1663,6 +1673,8 @@ impl Parser {
                 expr = self.parse_transpose_postfix(start, expr);
             } else if self.check(&TokenKind::Transpose) {
                 expr = self.parse_transpose_postfix(start, expr);
+            } else if self.check(&TokenKind::Imaginary) {
+                expr = self.parse_imaginary_postfix(start, expr);
             } else if self.check(&TokenKind::Nabla) {
                 expr = self.parse_gradient_postfix(start, expr)?;
             } else if self.check(&TokenKind::QuestionDot) {
@@ -1864,6 +1876,38 @@ impl Parser {
         // a second string table.
         let method = Ident {
             name: self.transpose_marker_glyph_method,
+            span: glyph_span,
+        };
+        let callee = Expr {
+            id: self.next_id(),
+            kind: ExprKind::Member(MemberExpr {
+                object: Box::new(object),
+                member: method,
+            }),
+            span: start.merge(glyph_span),
+        };
+        Expr {
+            id: self.next_id(),
+            kind: ExprKind::Call(CallExpr {
+                callee: Box::new(callee),
+                type_args: Vec::new(),
+                args: Vec::new(),
+            }),
+            span: start.merge(glyph_span),
+        }
+    }
+
+    /// Consume `ⅈ` and wrap `object` in a zero-argument call of the imaginary marker method.
+    ///
+    /// GRAMMAR: `imaginary_suffix := 'ⅈ'` in `call_expr`.
+    /// The marker member span is the glyph; member and call spans cover the complete
+    /// receiver chain. Typechecking, not parsing, enforces signed binary float or
+    /// complex operand restrictions.
+    fn parse_imaginary_postfix(&mut self, start: Span, object: Expr) -> Expr {
+        let glyph_span = self.current_span();
+        self.advance();
+        let method = Ident {
+            name: self.imaginary_marker_glyph_method,
             span: glyph_span,
         };
         let callee = Expr {

@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+fn scale(f64 a, f64 b) → cf64 {
+    let cf64 single ← bⅈ
+    let cf64 sum ← (a + b)ⅈ
+    return single + sum
+}

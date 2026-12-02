@@ -7986,3 +7986,7 @@ help = "promissum exspecta, redde, aut trade"
 [diagnostics.E1821]
 message = "conversio ligaminis reductionis in scopo {target} non sustinetur"
 help = "conversionem in corpore reductionis exsequere, vel scopum elige qui conversionem ligaminis reductionis demittit"
+
+[diagnostics.E1822]
+message = "`ⅈ` tantum ad fractum binarium signatum vel valorem complexum pertinet"
+help = "applica `ⅈ` ad fractum binarium signatum vel valorem complexum"

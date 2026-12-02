@@ -957,14 +957,36 @@ impl TypeChecker<'_> {
     /// A `SameAsReceiver` float method returns the receiver's type, so a store's width must reach
     /// the literal before method dispatch rather than only constrain the result afterwards.
     /// Recursive same-receiver methods carry that context down a chain such as
-    /// `(8.0).cbrt().abs()`. Returns `None` for a missing expectation, a resolved outer type other
-    /// than `SizedNumeric(Fractus, width)`, a decimal width, or a non-literal receiver chain.
+    /// `(8.0).cbrt().abs()`. For postfix `ⅈ` (`__faber_glyph_imaginary`), a `Type::Complex(T)`
+    /// expectation similarly passes `T` down to an unsized float literal receiver (`let cf32 w ←
+    /// 2.0 ⅈ`) and `complex<T>` down to a nested imaginary literal chain (`let cf32 w ← (2.0 ⅈ)
+    /// ⅈ`). Returns `None` for a missing expectation, an ineligible outer type, a decimal width,
+    /// or a non-literal receiver chain.
     fn float_literal_receiver_expected(
         &mut self,
         receiver: &HirExpression,
+        method_name: &str,
         expected: Option<TypeId>,
     ) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
+        if method_name == super::complex::GLYPH_IMAGINARY_METHOD
+            && let Some(component) = self.complex_component_of(expected)
+        {
+            let component = self.resolve_inferred_type(component);
+            let Type::SizedNumeric(Primitive::Float, width) = *self.types.get(component) else {
+                return None;
+            };
+            if width.is_decimal() {
+                return None;
+            }
+            if self.is_unsized_float_literal_chain(receiver) {
+                return Some(self.numeric_expected_type(component));
+            }
+            if self.is_unsized_imaginary_literal_chain(receiver) {
+                return self.complex_peeled_of(expected);
+            }
+            return None;
+        }
         let Type::SizedNumeric(Primitive::Float, width) = *self.types.get(expected) else {
             return None;
         };
@@ -972,6 +994,23 @@ impl TypeChecker<'_> {
             return None;
         }
         Some(self.numeric_expected_type(expected))
+    }
+
+    /// Recognize an unsized float literal chain rotated by one or more postfix `ⅈ` glyphs,
+    /// optionally negated, so `let cf32 w ← (2.0 ⅈ) ⅈ` threads `cf32` to the inner `2.0 ⅈ`.
+    fn is_unsized_imaginary_literal_chain(&mut self, expr: &HirExpression) -> bool {
+        if let HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) = &expr.kind {
+            return self.is_unsized_imaginary_literal_chain(inner);
+        }
+        if let HirExpressionKind::MethodCall(inner, name, type_args, args, _) = &expr.kind
+            && type_args.is_empty()
+            && args.is_empty()
+            && self.method_display_name(*name) == super::complex::GLYPH_IMAGINARY_METHOD
+        {
+            return self.is_unsized_float_literal_chain(inner)
+                || self.is_unsized_imaginary_literal_chain(inner);
+        }
+        false
     }
 
     /// Recognize a possibly negated float literal under only same-receiver float methods.
@@ -1036,7 +1075,8 @@ impl TypeChecker<'_> {
         {
             claimed
         } else {
-            let receiver_expected = self.float_literal_receiver_expected(receiver, expected);
+            let receiver_expected =
+                self.float_literal_receiver_expected(receiver, &initial_method_name, expected);
             self.check_expr_with_expected(receiver, receiver_expected)
         };
         if let Some(def_id) = self
@@ -1105,6 +1145,13 @@ impl TypeChecker<'_> {
             // pack's surface lets the ordinary intrinsic checker perform its
             // locale mapping while every backend still receives `transpone`.
             self.intrinsic_surface_name(super::tensor_index::TENSOR_TRANSPONE, name)
+        } else if method_name == super::complex::GLYPH_IMAGINARY_METHOD {
+            return self.check_imaginary_glyph_call(
+                receiver_ty,
+                explicit_type_args,
+                args,
+                receiver.span,
+            );
         } else {
             method_name
         };

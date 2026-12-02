@@ -382,3 +382,89 @@ fn glyph_matmul_reference_source_typechecks() {
         assert!(result.is_ok(), "{target:?}: {:?}", result.diagnostics);
     }
 }
+
+// --- `ⅈ` postfix imaginary rotation ---
+
+#[test]
+fn glyph_imaginary_accepts_floats_complex_and_cf32_literal_expectation() {
+    let fixture = crate::test_support::analyze_ok_la(
+        r"@ publica
+functio rotate(f32 b, cf32 z) → cf32 {
+    sit cf32 w ← 2.0 ⅈ
+    sit cf32 twice ← (2.0 ⅈ) ⅈ
+    sit cf32 neg ← -2.0 ⅈ
+    sit cf32 from_b ← b ⅈ
+    sit cf32 from_z ← z ⅈ
+    redde w + twice + neg + from_b + from_z
+}",
+    );
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(func) = &hir.items[0].kind else {
+        panic!("expected function item");
+    };
+    let body = func.body.as_ref().expect("body");
+    let radix_hir::HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("expected local `w`");
+    };
+    let init = local.init.as_ref().expect("init");
+    let radix_hir::HirExpressionKind::MethodCall(recv, method, type_args, args, _) = &init.kind
+    else {
+        panic!("expected MethodCall, got {:?}", init.kind);
+    };
+    assert_eq!(fixture.interner.resolve(*method), "__faber_glyph_imaginary");
+    assert!(type_args.is_empty());
+    assert!(args.is_empty());
+    assert_eq!(
+        recv.ty.map(|ty| fixture.result.types.get(ty)),
+        Some(&crate::Type::SizedNumeric(
+            crate::Primitive::Float,
+            radix_types::NumericWidth::F32
+        ))
+    );
+    assert!(
+        fixture
+            .result
+            .presentation
+            .exprs
+            .has_mark(init.id, radix_hir::HirExprMarkKind::Glyph)
+    );
+}
+
+#[test]
+fn glyph_imaginary_rejects_invalid_operands_with_e1822() {
+    for source in [
+        "incipit { sit _ x ← 1 ⅈ }",
+        "incipit { sit fractus[0, 4, 3] u ← 1.0\n sit _ x ← u ⅈ }",
+        "incipit { sit fractus[8, 0] e ← 1.0\n sit _ x ← e ⅈ }",
+        "incipit { sit exactus<f32> p ← 1.0\n sit _ x ← p ⅈ }",
+        r#"incipit { sit _ x ← "hi" ⅈ }"#,
+    ] {
+        let result = crate::test_support::analyze_source_la(source);
+        let diag = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::GlyphImaginaryOperandsUnsupported))
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected GlyphImaginaryOperandsUnsupported (E1822) for `{source}`, got: {:?}",
+                    result.diagnostics
+                )
+            });
+        assert_eq!(
+            DiagnosticId::GlyphImaginaryOperandsUnsupported.code(),
+            "E1822"
+        );
+        assert!(
+            diag.args
+                .iter()
+                .any(|arg| arg.name == "issue"
+                    && arg.value == "glyph_imaginary_operands_unsupported"),
+            "expected issue arg on E1822 for `{source}`, got: {:?}",
+            diag.args
+        );
+    }
+    assert_eq!(
+        crate::semantic_spec(crate::SemanticErrorKind::OperandTypesInvalid).code,
+        "SEM011"
+    );
+}

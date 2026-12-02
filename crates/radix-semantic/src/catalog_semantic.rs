@@ -1453,6 +1453,9 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "glyph_transpose_suffix_takes_no_arguments" => {
             Some("write ⊺ after the tensor; the suffix takes no arguments".to_owned())
         }
+        "glyph_imaginary_operands_unsupported" => {
+            Some("apply ⅈ to a signed binary float or complex value".to_owned())
+        }
         "gradient_expression_unsupported" => {
             Some("gradient selection (`∇`) is parse-only in Phase 2A; the eligibility/selector rules land with tensor-glyphs 2B".to_owned())
         }

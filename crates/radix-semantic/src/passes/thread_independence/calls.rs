@@ -1393,7 +1393,10 @@ impl CarriedPurity<'_, '_> {
             let spelling = spelling
                 .strip_prefix("__faber_glyph_round:")
                 .unwrap_or(spelling);
-            if spelling == "__faber_glyph_transpose" {
+            if matches!(
+                spelling,
+                "__faber_glyph_transpose" | "__faber_glyph_imaginary"
+            ) {
                 return;
             }
             for family in radix_intrinsics::receivers_for_type_id(resolved, self.types) {
@@ -1759,7 +1762,10 @@ fn analyze_callable_effects_inner(
                         let spelling = spelling
                             .strip_prefix("__faber_glyph_round:")
                             .unwrap_or(spelling);
-                        let mut matched_intrinsic = spelling == "__faber_glyph_transpose";
+                        let mut matched_intrinsic = matches!(
+                            spelling,
+                            "__faber_glyph_transpose" | "__faber_glyph_imaginary"
+                        );
                         if !matched_intrinsic {
                             for family in
                                 radix_intrinsics::receivers_for_type_id(resolved, self.ctx.types)

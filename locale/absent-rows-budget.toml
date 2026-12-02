@@ -208,15 +208,18 @@
 # WordsPagesAngleSyntaxRetired, ParamWordsExtentNotStatic, ParamPagesExtentNotStatic;
 # message + help each) carried by en/la while translated packs budget absent rows.
 # E1820: failable promise discard message and help.
+# 2026-12-02: +2 each for E1822 (GlyphImaginaryOperandsUnsupported,
+# SEM011.glyph_imaginary_operands_unsupported, message + help); en/la carry it,
+# translated packs budget the absent translation.
 [budget]
-ar = 339
-hi = 339
-"th-TH" = 339
-vi = 339
-"zh-Hans" = 339
-"zh-Hant" = 339
-es = 339
-"pt-BR" = 339
-de = 339
-fr = 339
-ru = 339
+ar = 341
+hi = 341
+"th-TH" = 341
+vi = 341
+"zh-Hans" = 341
+"zh-Hant" = 341
+es = 341
+"pt-BR" = 341
+de = 341
+fr = 341
+ru = 341
