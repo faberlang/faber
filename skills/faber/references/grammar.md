@@ -690,7 +690,7 @@ expr`, or the right side of `↤`); at a call site it follows the call. `⇥ E` 
 
 Grounded in `EBNF.md` and probes against the built binary.
 
-- Ranges: `a ‥ b` (exclusive), `a … b` (inclusive), zero-ascending `exclusive n` / `inclusive n` head words, optional `step k` (la `ante` / `usque` / `per`).
+- Ranges: `a ‥ b` (exclusive), `a … b` (inclusive), zero-ascending `exclusive n` / `inclusive n` head words, optional `step k` (la `ante` / `usque` / `per`). Implied-zero loops and reductions ascend from 0: `exclusive n` is empty for n ≤ 0; `inclusive n` is empty for n < 0 and visits 0 once for n = 0. Empty `reduce via` reductions yield the identity for `sum`/`product`/`count`/`all`/`any`, and `none` for `max`/`min`/`first`. An explicit step and the end are each evaluated once at entry; the step must be positive even for an empty range, otherwise it traps with `range step must be positive`. Explicit two-bound ranges remain bidirectional. Examples: `corpus/behavior/implied-range/`, `corpus/behavior/range-head-zero-bounds/`.
   `x ∈ list` is collection membership and `x ∈ lo … hi` is the inclusive bounds check (`lo`
   and `hi` both count); `‥` is half-open; `x ∉ …` negates either. Membership over a
   range checks, emits on Rust, Go, Swift, and TS, and runs on `clif-jit` and in kernels (see

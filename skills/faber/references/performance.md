@@ -291,7 +291,7 @@ across the workgroup; a hand-split form leaves each lane a long chain of
 dependent loads. An RMSNorm statistic over 960 values: `reduce via sum` plus a
 960-lane apply runs in 4.1 us against 7.7 us for the hand-split partials.
 Zero-start ranges have the sugar `reduce via sum inclusive 4` (=
-`from 0 … 4`) and `exclusive n` (= `from 0 ‥ n`). Call-site `coalesce` after
+`from 0 … 4`) and `exclusive n` (= `from 0 ‥ n` for positive n). Unlike explicit two-bound ranges, implied-zero ranges never descend: negative bounds and `exclusive 0` produce empty reductions, while `inclusive 0` visits 0 once. Empty `reduce via` reductions yield the operator identity, or `none` for `max`/`min`/`first`. Call-site `coalesce` after
 a possibly-empty `max`/`min` is legal and canonical, filling only an empty
 source without seeding the fold; `coalesce` on non-optional reductions (such
 as `sum`) or inside the reduction clause is refused. Grouped reductions

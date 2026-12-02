@@ -464,7 +464,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   (exemplar `corpus/reference/concept/summa/summa-en-no-thread.fab`); `thread lane` selects
   the distributed kernel-plan path inside a kernel entry. Never hand-accumulate.
   Zero-start ranges sugar the source: `reduce via sum inclusive 4` is
-  `from 0 … 4` and `reduce via sum exclusive n` is `from 0 ‥ n`
+  `from 0 … 4` and `reduce via sum exclusive n` is `from 0 ‥ n` for positive n. Unlike explicit two-bound ranges, implied-zero ranges never descend: negative bounds and `exclusive 0` produce empty reductions, while `inclusive 0` visits 0 once. Empty `reduce via` reductions yield the operator identity, or `none` for `max`/`min`/`first`
   (`corpus/reference/concept/reducta-range-sugar-en/`). The glyph heads
   `∑ ∏ ∀ ∃` spell `reduce via sum/product/all/any`, `∴ expr` writes the compact
   body (`∑ from xs let x ∴ 2 * x`), and repeatable `if` guards after the binders
