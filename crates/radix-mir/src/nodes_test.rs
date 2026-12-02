@@ -350,3 +350,72 @@ fn host_lane_body_signature_checks_identity_lane_and_ordered_captures() {
     assert!(empty.accepts_body_signature(&body, &[], &[], lane, vacuum));
     assert!(!empty.accepts_body_signature(&body, &args, &capture_types, lane, vacuum));
 }
+
+#[test]
+fn host_lane_call_signature_checks_extent_result_and_destination() {
+    use crate::{
+        MirHostLaneCaptureMode as Mode, MirHostLaneLaunch, MirLocalId, MirOperand, MirParam,
+        MirParamMode, MirPlace,
+    };
+    use radix_types::NumericWidth;
+
+    let mut types = TypeTable::new();
+    let lane = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let other = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let param = |ty, mode| MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty,
+        mode,
+        span: Span::default(),
+    };
+    let launch = MirHostLaneLaunch {
+        body: MirFunctionId(3),
+        captures: vec![Mode::Ref],
+        min_parallel_lanes: 0,
+    };
+    let mut body = entry_candidate(3, vacuum);
+    body.params = vec![
+        param(lane, MirParamMode::Owned),
+        param(other, MirParamMode::Ref),
+    ];
+    let args = [
+        MirOperand::Constant(MirConstant::Int(1)),
+        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+    ];
+    let check = |args: &[MirOperand], arg_types: &[MirType], result, destination| {
+        launch.accepts_call_signature(&body, args, arg_types, result, destination, lane, vacuum)
+    };
+    assert!(check(&args, &[lane, other], vacuum, false));
+    assert!(!check(&args, &[other, other], vacuum, false));
+    assert!(!check(&args, &[lane, other], other, false));
+    assert!(!check(&args, &[lane, other], vacuum, true));
+    assert!(!check(&[], &[], vacuum, false));
+    assert!(!check(&args, &[], vacuum, false));
+    assert!(!check(&args[..1], &[lane, other], vacuum, false));
+    assert!(!check(&args, &[lane], vacuum, false));
+    assert!(!check(&args, &[lane, lane], vacuum, false));
+    assert!(!check(
+        &[args[0].clone(), args[0].clone()],
+        &[lane, other],
+        vacuum,
+        false
+    ));
+
+    let empty = MirHostLaneLaunch {
+        captures: vec![],
+        ..launch
+    };
+    body.params.truncate(1);
+    assert!(empty.accepts_call_signature(&body, &args[..1], &[lane], vacuum, false, lane, vacuum));
+    assert!(!empty.accepts_call_signature(
+        &body,
+        &args,
+        &[lane, other],
+        vacuum,
+        false,
+        lane,
+        vacuum
+    ));
+}

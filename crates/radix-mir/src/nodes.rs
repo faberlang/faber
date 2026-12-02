@@ -1320,6 +1320,34 @@ pub struct MirHostLaneLaunch {
 }
 
 impl MirHostLaneLaunch {
+    /// Check the resolved launch operands, result and body signature.
+    ///
+    /// `operand_types` must contain the resolved type of every operand, including
+    /// the extent. The caller must still validate each operand and resolve the
+    /// body, as well as supply the semantic i64 and vacuum types.
+    #[must_use]
+    pub fn accepts_call_signature(
+        &self,
+        body: &MirFunction,
+        operands: &[MirOperand],
+        operand_types: &[MirType],
+        return_ty: MirType,
+        has_destination: bool,
+        lane_ty: MirType,
+        vacuum_ty: MirType,
+    ) -> bool {
+        let Some((_, captures)) = operands.split_first() else {
+            return false;
+        };
+        let Some((extent_ty, capture_types)) = operand_types.split_first() else {
+            return false;
+        };
+        !has_destination
+            && return_ty.semantic == vacuum_ty.semantic
+            && extent_ty.semantic == lane_ty.semantic
+            && self.accepts_body_signature(body, captures, capture_types, lane_ty, vacuum_ty)
+    }
+
     /// Check the resolved body signature and capture types before launching.
     ///
     /// `lane_ty` and `vacuum_ty` are the semantic types for i64 and vacuum in
