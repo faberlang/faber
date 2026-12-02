@@ -2091,6 +2091,38 @@ fn function_export_valid_generic_param_name_loads() {
     }
 }
 
+#[test]
+fn function_type_static_qualifier_round_trips_in_artifact() {
+    let mut artifact = stub_artifact();
+    let mut types = TypeTable::new();
+    let ret = types.primitive(Primitive::Int);
+    let mut ids = Vec::new();
+    for is_static in [false, true] {
+        ids.push(types.intern(Type::Func(radix_types::FuncSig {
+            type_params: Vec::new(),
+            params: Vec::new(),
+            ret,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static,
+        })));
+    }
+    assert_ne!(ids[0], ids[1]);
+    artifact.types = types.snapshot();
+    let decoded = decode(&encode(&artifact).expect("encode artifact")).expect("decode artifact");
+    let decoded_types = TypeTable::from_snapshot(decoded.types).expect("restore type table");
+    for (id, expected) in ids.into_iter().zip([false, true]) {
+        let Type::Func(sig) = decoded_types.get(id) else {
+            panic!("expected function type");
+        };
+        assert_eq!(sig.is_static, expected);
+    }
+}
+
 /// An inferred set-cell literal (`_ [ … ]`) is rewritten to a `Conversio`
 /// whose node id stays in `presentation.inferred_constructor_ids`. Lowering
 /// keeps the authored `_` record at that node's `AscriptionTarget` slot; the
