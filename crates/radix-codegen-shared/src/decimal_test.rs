@@ -1,7 +1,7 @@
 //! Decimal carrier math pins for codegen tiers (decimal-widths D5).
 
 use super::{
-    ExactDecimal, carrier_in_width, decimal_binop_width, decimal_expr_width,
+    ExactDecimal, carrier_in_width, d64_sqrt_carrier, decimal_binop_width, decimal_expr_width,
     decimal_extremum_operands, decimal_leaf_scale, decimal_literal_payload, decimal_scale_factor,
     decimal_source_width, decimal_text_to_carrier, exact_decimal, is_decimal_computation,
     round_half_even_quotient, yields_exact_decimal_tail,
@@ -12,6 +12,18 @@ use radix_hir::{
 };
 use radix_lexer::{Interner, Span};
 use radix_types::{NumericWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
+
+#[test]
+fn d64_sqrt_carrier_rounds_without_binary_float() {
+    assert_eq!(d64_sqrt_carrier(-1), None);
+    assert_eq!(d64_sqrt_carrier(i64::MIN), None);
+    assert_eq!(d64_sqrt_carrier(0), Some(0));
+    assert_eq!(d64_sqrt_carrier(1), Some(10_000));
+    assert_eq!(d64_sqrt_carrier(2), Some(14_142));
+    assert_eq!(d64_sqrt_carrier(3), Some(17_321));
+    assert_eq!(d64_sqrt_carrier(400_000_000), Some(200_000_000));
+    assert_eq!(d64_sqrt_carrier(i64::MAX), Some(30_370_004_999_760));
+}
 
 #[test]
 fn decimal_scale_factors_match_the_cto_ruling() {

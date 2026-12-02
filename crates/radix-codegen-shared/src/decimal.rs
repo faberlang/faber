@@ -30,6 +30,19 @@ pub fn decimal_scale_factor(width: NumericWidth) -> Option<i128> {
         .and_then(|digits| 10_i128.checked_pow(digits))
 }
 
+/// Compute a nonnegative d64 carrier's square root, rounded to the nearest
+/// carrier unit (ties to even). Negative inputs have no real square root.
+/// This is an arithmetic building block; callers still own domain diagnostics.
+#[must_use]
+pub fn d64_sqrt_carrier(carrier: i64) -> Option<i64> {
+    let scaled = u128::try_from(carrier).ok()? * 100_000_000;
+    let root = scaled.isqrt();
+    // Compare to the exact half-unit midpoint without floating-point rounding.
+    let midpoint = 2 * root + 1;
+    let above_midpoint = 4 * scaled > midpoint * midpoint;
+    Some((root + u128::from(above_midpoint)) as i64)
+}
+
 /// Carrier integer type spelling for a decimal width.
 ///
 /// d64 rides `i64`; other widths return `None`.
