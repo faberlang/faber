@@ -3092,7 +3092,7 @@ fn value_literal_keywords_keep_their_spelling() {
         ("reice verum iace \"bad\"", "verum"),
         ("reice falsum iace \"bad\"", "falsum"),
         ("reice nulla iace \"bad\"", "nulla"),
-        ("reice nonnumerus iace \"bad\"", "nonnumerus"),
+        ("reice NaN iace \"bad\"", "NaN"),
     ] {
         let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");

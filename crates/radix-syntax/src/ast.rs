@@ -1617,7 +1617,7 @@ pub enum ExprKind {
     /// of the same name (binding-wins).
     Empty(Ident),
     /// Value-literal keyword written in source: `verum`/`falsum`, `nulla`
-    /// (or its `nihil` alias) and `nonnumerus`.
+    /// (or its `nihil` alias) and `NaN`.
     ///
     /// Carries the surface spelling so resolution can prefer a user binding
     /// of the same name (binding-wins), exactly like [`ExprKind::Empty`].
@@ -1997,7 +1997,7 @@ pub enum Literal {
     BigInt(Symbol),
     /// Widthless infinity glyph (`∞`); negated via unary syntax for `-∞`.
     Infinity,
-    /// Widthless non-number literal (`nonnumerus` / `nan`).
+    /// Widthless non-number literal (`NaN`).
     NaN,
     /// A math constant glyph (`π`) with its thirty-digit decimal text in the
     /// interner; it lowers as a decimal literal, so each store rounds it once.

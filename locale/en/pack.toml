@@ -76,7 +76,7 @@ falsum = "false"
 # Null value literal (D23.2). The null *type* row lives under [types] below.
 nulla = "null"
 verum = "true"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 aut = "or"
 est = "is"
 et = "and"
@@ -8299,3 +8299,7 @@ help = "Use a non-negative exponent in integer powers."
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
 help = "use an integer literal for the indexed tensor axis"
+
+[diagnostics.E1819]
+message = "`{spelling}` is retired as the NaN value spelling"
+help = "write `NaN`; the NaN value is spelled `NaN` in every locale pack"

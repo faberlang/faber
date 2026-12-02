@@ -70,7 +70,7 @@ reice = "ปฏิเสธ"
 clausura = "ปิดล้อม"
 falsum = "เท็จ"
 verum = "จริง"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 aut = "หรือ"
 est = "เป็น"
 et = "และ"
@@ -7510,3 +7510,7 @@ munita = "เอสเคป"
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` ถูกยกเลิกในฐานะตัวสะกดค่า NaN แล้ว"
+help = "ให้เขียน `NaN`; ค่า NaN สะกดว่า `NaN` เหมือนกันในทุกชุดภาษา"

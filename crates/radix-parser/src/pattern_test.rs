@@ -229,15 +229,32 @@ fn minus_before_a_non_number_is_not_a_pattern() {
 }
 
 #[test]
-fn non_number_in_pattern_position_is_a_nan_literal_not_a_binding() {
-    // D22.3: the NaN keyword claims the literal slot so lowering can reject
+fn nan_in_pattern_position_is_a_nan_literal_not_a_binding() {
+    // D22.3: the NaN literal claims the literal slot so lowering can reject
     // it, instead of silently binding a catch-all name.
-    let result = parse_ok_la("discerne x {\n    casu nonnumerus { tacet }\n}");
+    let result = parse_ok_la("discerne x {\n    casu NaN { tacet }\n}");
     let patterns = discerne_patterns(&result);
     assert!(matches!(
         &patterns[0],
         Pattern::Literal(radix_syntax::Literal::NaN, _)
     ));
+}
+
+#[test]
+fn retired_nan_spellings_in_pattern_position_report_e1819() {
+    for spelling in ["nan", "nonnumerus", "нечисло"] {
+        let result = crate::test_support::parse_program_la(&format!(
+            "discerne x {{\n    casu {spelling} {{ tacet }}\n}}"
+        ));
+        assert!(
+            result.errors.iter().any(|error| {
+                error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::RetiredNanValueSpelling)
+            }),
+            "pattern `{spelling}` must report RetiredNanValueSpelling: {:?}",
+            result.errors
+        );
+    }
 }
 
 #[test]

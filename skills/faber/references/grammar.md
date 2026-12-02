@@ -672,7 +672,7 @@ Posture words go after the parameters; a posture annotation above the declaratio
 - `[ ... ]` — list
 - `{ "key": constant }` — JSON document (`json`); values are JSON constants only
 - `Type { field ← expr }` / `Type { field ↤ expr [via ...] [⊥ ...] }` — class / record / variant construction
-- `∞` — positive infinity; the named NaN literal is `nan` in every shipped pack except the Latin (`la`) pack, where it is `nonnumerus`. Both are contextual floating-point literals: a surrounding `f32` or `f64` supplies the width, bare `float` remains unsized, and neither form has a width suffix. `-∞` is unary negation of `∞`, not a separate literal. An `int` context rejects either form (fail-closed); neither maps to an integer.
+- `∞` — positive infinity; `NaN` — universal NaN literal (spelled `NaN` identically in every locale pack; former `nonnumerus` and lowercase `nan` in value position are retired with `E1819`). Both are contextual floating-point literals: a surrounding `f16`, `bf16`, `f32`, or `f64` supplies the width, bare `float` remains unsized, and neither form has a width suffix. `-∞` is unary negation of `∞`, not a separate literal. An `int` context rejects either form (fail-closed); neither maps to an integer.
 - `"pattern" ↦ regex` — compiled regex from dynamic text, failable at run time; `regex /pattern/` and `_ /pattern/` — inline regex literal (the locale regex type word or `_`, then a raw slash-delimited body; `\/` is the only escape and a slash inside a character class needs it too, so write `[\/]`; no suffix flags, use the inline `(?i)` form)
 
 Bare `{ key ← expr }` / `{ key ↤ expr [via ...] [⊥ ...] }` field literals are legal: they use the expected type or default to an inferred record. They are not the colon-keyed JSON-literal form.

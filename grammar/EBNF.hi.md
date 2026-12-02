@@ -507,7 +507,7 @@ call_marker ::= 'से' | 'चर' | 'स्वामित्व' | 'प्र
 # [248] template_argument
 template_argument ::= 'फैलाओ'? IDENTIFIER ':' expression
 # [249] literal
-literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'nan' | 'π'
+literal ::= NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING | 'सत्य' | 'असत्य' | 'अभाव' | '∞' | 'NaN' | 'π'
 # [250] regex_literal
 regex_literal ::= REGEX_TYPE_WORD REGEX_BODY | '_' REGEX_BODY
 # [251] primary
@@ -1164,7 +1164,6 @@ productions. It is not a second keyword authority.
 | Declarations | `नाम` | import binding name |
 | Boolean | `नहीं` | not |
 | Annotation | `अस्थिर` | availability marker `@ अस्थिर` (en `@ unstable`) |
-| Literals | `nan` | named NaN literal (`nan` outside the Latin pack) |
 | Diagnostics | `दिखाओ` | note |
 | Kernel | `कर्नेल` | kernel declaration head; legacy annotation also accepted |
 | JSON | `null` | JSON null |
@@ -3522,14 +3521,15 @@ Decode a whole buffer at once with `lista<b8> ↦ tensor<E, [shape]> द्व�
 ### Primary Expressions
 
 Non-finite literals are contextual floating-point values: `∞` is positive
-infinity and `nan` is NaN. The named form is `nan` in the
-Latin (`la`) pack and `nan` in every other shipped pack; it is claimed only in
-the literal slot, so a following `(` keeps an ordinary `nan(...)` call. Their
-width follows a surrounding `f32` or `f64` context when present; bare `भिन्न`
-remains unsized, and neither form has a width suffix. A leading `-` is supplied
-by `unary_expr`, so `-∞` is unary negation of `∞`, not a separate token. A
-`numerus` context, `inf` included, rejects both forms (fail-closed); neither
-maps to an integer.
+infinity and `NaN` is NaN. `NaN` is spelled identically in every locale pack
+(former spellings `nonnumerus`, lowercase `nan`, and localized forms are retired
+in value position with `E1819`); it is claimed only in the literal slot, so a
+following `(` keeps an ordinary `NaN(...)` call and a locally bound name keeps
+its binding. Their width follows a surrounding `f16`, `bf16`, `f32`, or `f64`
+context when present; bare `भिन्न` remains unsized, and neither form has a
+width suffix. A leading `-` is supplied by `unary_expr`, so `-∞` is unary
+negation of `∞`, not a separate token. A `numerus` context, `inf` included,
+rejects both forms (fail-closed); neither maps to an integer.
 
 **Capture boundary (`जाल`):** `जाल { … }` (en `trap`) is an expression
 that runs its block and reifies the error channel into a value. The block's

@@ -45,7 +45,7 @@ main {
     assert zero.hypot(zero) ≡ 0.0
 
     let f64 positive_infinity ← ∞
-    let f64 quiet ← nan
+    let f64 quiet ← NaN
     assert positive_infinity.hypot(quiet) ≡ ∞
 
     let f64 one ← 1.0

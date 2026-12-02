@@ -2326,6 +2326,7 @@ pub fn latin_locale_pack() -> LocalePack {
         ("own", "penes"),
         ("copy", "exemplum"),
         ("in", "varia"),
+        ("nonnumerus", "NaN"),
         ("scan", "scan"),
         ("scan_order", "order"),
         ("scan_total", "total"),

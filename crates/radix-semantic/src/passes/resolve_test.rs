@@ -2307,7 +2307,7 @@ fn bound_value_literals_are_the_binding_and_warn() {
         ("verum", "\"v\""),
         ("falsum", "\"f\""),
         ("nulla", "\"n\""),
-        ("nonnumerus", "\"x\""),
+        ("NaN", "\"x\""),
     ] {
         let result = compile_ok(&format!(
             "incipit {{\n  sit textus {keyword} ← {value}\n  sit textus y ← {keyword}\n  nota y\n}}\n"
@@ -2333,7 +2333,7 @@ incipit {
   sit bivalens a ← verum
   sit bivalens b ← falsum
   sit numerus ∪ nihil c ← nulla
-  sit fractus d ← nonnumerus
+  sit fractus d ← NaN
   nota a
   nota b
   nota c
@@ -2434,14 +2434,14 @@ fn en_bound_value_literals_are_the_binding_and_warn() {
 fn probe() → string {
     let string true ← "t"
     let string null ← "n"
-    let float nan ← 1.0
+    let float NaN ← 1.0
     let string pair ← true + null
     return pair
 }
 "#,
         config,
     );
-    for keyword in ["true", "null", "nan"] {
+    for keyword in ["true", "null", "NaN"] {
         assert!(
             value_literal_keyword_arg(&result, keyword),
             "en {keyword}-named binding should warn: {:?}",
@@ -2456,6 +2456,35 @@ fn probe() → string {
         "bound en literals must resolve to the bindings: {:?}",
         result.diagnostics
     );
+}
+
+#[test]
+fn retired_nan_spellings_report_e1819_with_lexical_scoping() {
+    for spelling in ["nan", "nonnumerus", "нечисло"] {
+        let source = format!(
+            "functio bound_use() → fractus {{\n  sit fractus {spelling} ← 1.0\n  redde {spelling}\n}}\nfunctio unbound_use() → fractus {{\n  redde {spelling}\n}}\n"
+        );
+        let result = crate::test_support::analyze_source_la(&source);
+        let retired: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::RetiredNanValueSpelling))
+            .collect();
+        assert_eq!(
+            retired.len(),
+            1,
+            "expected exactly one E1819 for unbound `{spelling}` after earlier scoped binding: {:?}",
+            result.diagnostics
+        );
+        assert!(
+            retired[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "spelling" && arg.value == spelling),
+            "expected spelling arg `{spelling}`, got: {:?}",
+            retired[0].args
+        );
+    }
 }
 
 fn resolve_ok(source: &str) -> (Program, Resolver, Interner) {

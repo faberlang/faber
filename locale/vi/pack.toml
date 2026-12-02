@@ -70,7 +70,7 @@ reice = "từ_chối"
 clausura = "đóng"
 falsum = "sai"
 verum = "đúng"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 aut = "hoặc"
 est = "là"
 et = "và"
@@ -7510,3 +7510,7 @@ munita = "thoát_ký_tự"
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` đã ngừng dùng làm cách viết giá trị NaN"
+help = "hãy viết `NaN`; giá trị NaN được viết là `NaN` trong mọi gói ngôn ngữ"

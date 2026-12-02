@@ -114,7 +114,7 @@ mori = "паника"
 nomen = "имя"
 non = "не"
 nondum = "нестабильный"
-nonnumerus = "нечисло"
+nonnumerus = "NaN"
 nota = "печатай"
 nucleum = "ядро"
 nulla = "нуль"
@@ -7476,3 +7476,7 @@ help = "Используйте неотрицательный показател
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` больше не используется как запись значения NaN"
+help = "пишите `NaN`; значение NaN записывается как `NaN` во всех языковых пакетах"

@@ -183,12 +183,13 @@ pub(crate) fn lint_with_context(
 /// registry spellings do (the `nihil` alias is a type row there, so it is out).
 fn value_literal_spellings(locale_pack: Option<&LocalePack>) -> FxHashSet<String> {
     let Some(pack) = locale_pack else {
-        return ["verum", "falsum", "nulla", "nonnumerus"]
+        return ["verum", "falsum", "nulla", "NaN"]
             .into_iter()
             .map(str::to_owned)
             .collect();
     };
     let mut spellings = FxHashSet::default();
+    spellings.insert("NaN".to_owned());
     for key in VALUE_LITERAL_KEYS {
         let candidates = std::iter::once(pack.contextual_keyword_surface(key)).chain(
             pack.contextual_keyword_aliases(key)

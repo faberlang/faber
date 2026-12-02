@@ -580,11 +580,11 @@ fn const_float_store_policy_clamps_saturating_and_rejects_nan_and_trapping_overf
 
     // NaN on saturating float and out-of-range/non-finite on trapping float error at compile time.
     assert_rejects_with_id_la(
-        "fixum saturatus<f32> K = nonnumerus\n",
+        "fixum saturatus<f32> K = NaN\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     assert_rejects_with_id_la(
-        "fixum saturatus<f32, 0.0 … 1.0> K = nonnumerus\n",
+        "fixum saturatus<f32, 0.0 … 1.0> K = NaN\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     assert_rejects_with_id_la(

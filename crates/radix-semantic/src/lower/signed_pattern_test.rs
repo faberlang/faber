@@ -115,17 +115,17 @@ fn elige_parenthesized_effectful_member_is_not_a_variant_pattern() {
 #[test]
 fn match_parenthesized_nan_still_rejected() {
     assert_rejects_with_id_la(
-        "incipit { elige 1.0 { casu (nonnumerus) { tacet } } }",
+        "incipit { elige 1.0 { casu (NaN) { tacet } } }",
         radix_diagnostics::DiagnosticId::NanPattern,
     );
 }
 
 #[test]
 fn match_parenthesized_shadowed_keyword_is_not_literal_pattern() {
-    for candidate in ["(nonnumerus)", "(-nonnumerus)"] {
+    for candidate in ["(NaN)", "(-NaN)"] {
         assert_rejects_with_id_la(
             &format!(
-                "incipit {{ sit fractus nonnumerus ← 1.0 elige 1.0 {{ casu {candidate} {{ tacet }} }} }}"
+                "incipit {{ sit fractus NaN ← 1.0 elige 1.0 {{ casu {candidate} {{ tacet }} }} }}"
             ),
             radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
         );

@@ -7,7 +7,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "literal"
 canonical = true
 summary = "Non-finite floating-point literals with contextual width, unary negation, and fail-closed integer contexts."
-syntax = "∞ | -∞ | nan"
+syntax = "∞ | -∞ | NaN"
 related = ["fractus", "numerus"]
 locale = "en"
 
@@ -19,15 +19,14 @@ locale = "en"
 # What this teaches:
 #   • `∞` is a positive floating-point literal, typed as f32 or f64 by context.
 #   • `-∞` is unary negation of `∞`, not a second literal token.
-#   • `nan` is the English contextual NaN literal (`nonnumerus` in the Latin
-#     pack) and follows the same float-width law.
+#   • `NaN` is the universal NaN literal in every locale pack and follows the
+#     same float-width law.
 #   • Integer contexts fail closed: neither non-finite literal is a numerus.
 #
 # The rejected forms are deliberately kept as teaching comments rather than
 # executable statements:
 #   let numerus not_an_integer ← ∞
-#   let numerus not_a_number ← nan
-#   let numerus non_numerus_is_not_an_integer ← nonnumerus (la spelling)
+#   let numerus not_a_number ← NaN
 #
 # EXPECTED OUTPUT:
 #   inf
@@ -39,7 +38,7 @@ main {
     let f64 positive ← ∞
     let f32 narrow ← ∞
     let f64 negative ← -∞
-    let f32 quiet ← nan
+    let f32 quiet ← NaN
     print positive
     print narrow
     print negative

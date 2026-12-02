@@ -70,7 +70,7 @@ reice = "拒绝"
 clausura = "闭包"
 falsum = "假"
 verum = "真"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 aut = "或"
 est = "是"
 et = "且"
@@ -7510,3 +7510,7 @@ munita = "转义"
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` 已不再用作 NaN 值的拼写"
+help = "请改写为 `NaN`；NaN 值在所有语言包中统一写作 `NaN`"

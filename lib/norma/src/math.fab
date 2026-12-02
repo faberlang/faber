@@ -166,7 +166,7 @@ fn shift_right(int a, int b) → int {
 # Why: Sine of x radians — exact π/2 reduction, then a series on [-π/4, π/4].
 @ public
 fn sin(float x) → float {
-    if not is_finite(x) then return nan
+    if not is_finite(x) then return NaN
 
     let float a ← x.abs()
 
@@ -191,7 +191,7 @@ fn sin(float x) → float {
 # Why: Cosine of x radians — exact π/2 reduction, then a series on [-π/4, π/4].
 @ public
 fn cos(float x) → float {
-    if not is_finite(x) then return nan
+    if not is_finite(x) then return NaN
 
     let float a ← x.abs()
 
@@ -212,7 +212,7 @@ fn cos(float x) → float {
 # Why: Tangent of x radians — sin/cos of the reduced angle; large (not zero) near poles.
 @ public
 fn tan(float x) → float {
-    if not is_finite(x) then return nan
+    if not is_finite(x) then return NaN
 
     let float a ← x.abs()
 
@@ -262,7 +262,7 @@ fn exp(float x) → float {
 fn ln_impl(float x) → float {
     if is_nan(x) then return x
 
-    if x ≺ 0.0 then return nan
+    if x ≺ 0.0 then return NaN
 
     if x ≡ 0.0 then return -∞
 
@@ -305,7 +305,7 @@ fn log10(float x) → float {
 fn sqrt(float x) → float {
     if is_nan(x) then return x
 
-    if x ≺ 0.0 then return nan
+    if x ≺ 0.0 then return NaN
 
     if x ≡ 0.0 then return x
 
@@ -336,7 +336,7 @@ fn sqrt(float x) → float {
 # exponent, NaN otherwise; exact for small integral exponents (2^3 = 8).
 @ public
 fn pow(float base, float exponent) → float {
-    return base.power(exponent) ⊥ nan
+    return base.power(exponent) ⊥ NaN
 }
 
 # -------------------------------------------------------------------------
@@ -648,7 +648,7 @@ describe "math exp" {
         assert exp_impl(-746.0) ≡ 0.0
         assert exp_impl(∞) ≡ ∞
         assert exp_impl(-∞) ≡ 0.0
-        assert is_nan(exp_impl(nan))
+        assert is_nan(exp_impl(NaN))
     }
 }
 
@@ -673,7 +673,7 @@ describe "math ln and log10" {
 
     test "invalid input is NaN or infinite" {
         assert is_nan(ln_impl(-1.0))
-        assert is_nan(ln_impl(nan))
+        assert is_nan(ln_impl(NaN))
         assert ln_impl(0.0) ≡ -∞
         assert ln_impl(∞) ≡ ∞
         assert is_nan(log10(-1.0))
@@ -692,7 +692,7 @@ describe "math sqrt and pow" {
 
     test "sqrt of negative is NaN" {
         assert is_nan(sqrt(-1.0))
-        assert is_nan(sqrt(nan))
+        assert is_nan(sqrt(NaN))
     }
 
     test "pow over the range" {
@@ -721,9 +721,9 @@ describe "math sqrt and pow" {
     }
 
     test "pow NaN and infinite exponents follow IEEE" {
-        assert pow(nan, 0.0) ≡ 1.0
-        assert pow(1.0, nan) ≡ 1.0
-        assert is_nan(pow(2.0, nan))
+        assert pow(NaN, 0.0) ≡ 1.0
+        assert pow(1.0, NaN) ≡ 1.0
+        assert is_nan(pow(2.0, NaN))
         assert pow(-1.0, ∞) ≡ 1.0
         assert pow(2.0, -∞) ≡ 0.0
         assert pow(0.5, -∞) ≡ ∞

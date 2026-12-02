@@ -105,7 +105,7 @@ functio metiris(Messis m) → fractus {
 }
 
 incipit {
-  sit Messis quiet ← finge Gravitas { pondus = nonnumerus } ∷ Messis
+  sit Messis quiet ← finge Gravitas { pondus = NaN } ∷ Messis
   nota metiris(quiet)
 }
 "#;

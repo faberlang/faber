@@ -114,7 +114,7 @@ mori = "paniquer"
 nomen = "nom"
 non = "non"
 nondum = "instable"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 nota = "afficher"
 nucleum = "noyau"
 nulla = "nul"
@@ -7476,3 +7476,7 @@ help = "Utilisez un exposant positif ou nul pour les puissances entières."
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` est retiré comme écriture de la valeur NaN"
+help = "écrivez `NaN` ; la valeur NaN s'écrit `NaN` dans tous les packs de langue"

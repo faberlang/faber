@@ -308,12 +308,10 @@ intrinsic row), but only add an alias when the locale contract intends to
 accept both spellings. Do not invent fallback
 aliases merely to make a fixture pass.
 
-The stable NaN literal identity (`nonnumerus`) is the `[keywords]` row in every
-pack: every shipped pack except the Latin one spells it `nan`, and the Latin
-(`la`) pack spells it `nonnumerus`. The `∞` literal is a locale-invariant glyph and has no
-pack row (it is the float infinity, not an `inf` value); do not treat either
-named spelling as a cross-pack alias — only the selected pack's spelling
-claims the literal slot.
+The `NaN` value literal is spelled `NaN` identically in every locale pack (former
+spellings `nonnumerus`, lowercase `nan`, and localized forms are retired in value
+position with `E1819`). The `∞` literal is likewise a locale-invariant glyph with
+no pack row (it is the float infinity, not an `inf` value).
 
 ### `[intrinsics]`
 

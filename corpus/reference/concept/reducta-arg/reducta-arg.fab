@@ -45,7 +45,7 @@ incipit {
     nota optimum(a)
     nota infimum(a)
     nota optimum_corpus(a)
-    sit lista<f64> flat_nan ← [nonnumerus, 3.0, 1.0, 3.0]
+    sit lista<f64> flat_nan ← [NaN, 3.0, 1.0, 3.0]
     sit tf64[4] a_nan ← flat_nan ↦ tensor<f64, [4]>
     nota optimum_nan(a_nan)
     sit lista<f32> flat2 ← [1.0, 5.0, 2.0, 5.0, 0.0, 1.0]

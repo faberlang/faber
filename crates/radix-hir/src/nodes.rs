@@ -3514,7 +3514,7 @@ pub enum HirLiteral {
     /// or acts as an unbounded bound in range contexts.
     Infinity,
 
-    /// Widthless non-number literal (`nonnumerus` / `nan`).
+    /// Widthless non-number literal (`NaN`).
     /// Materializes into a concrete IEEE float NaN when claimed by a float context.
     NaN,
 

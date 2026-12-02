@@ -27,6 +27,14 @@ pub(super) fn undefined_identifier_error(
         )
         .with_arg("spelling", spelling.to_owned());
     }
+    if radix_lexer::is_retired_nan_value_spelling(spelling) {
+        return SemanticError::from_id(
+            radix_diagnostics::DiagnosticId::RetiredNanValueSpelling,
+            SemanticErrorKind::VariableUndefined,
+            ident.span,
+        )
+        .with_arg("spelling", spelling.to_owned());
+    }
 
     // A test section's unresolved name may be a private member of its own
     // program section: name that, so the error does not read as a missing

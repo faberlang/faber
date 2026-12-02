@@ -219,9 +219,7 @@ impl super::FaberCodegen<'_> {
             // The exact value as canonical decimal digits.
             HirLiteral::BigInt(digits) => writer.write(digits),
             HirLiteral::Infinity => writer.write("∞"),
-            HirLiteral::NaN => {
-                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nonnumerus))
-            }
+            HirLiteral::NaN => writer.write("NaN"),
             // Authored digit text is what typing reads for decimal widths,
             // so re-emit it verbatim; an f64 re-spelling could round
             // a `decimal` literal or rewrite `1e-5` as `0.00001`.
@@ -230,7 +228,7 @@ impl super::FaberCodegen<'_> {
             }
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => {
                 if value.is_nan() {
-                    writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Nonnumerus));
+                    writer.write("NaN");
                 } else {
                     writer.write(&self.format_float_literal(*value));
                 }
@@ -338,13 +336,11 @@ impl super::FaberCodegen<'_> {
     /// Return a locale-independent float spelling, retaining a decimal point for whole values.
     ///
     /// Finite values use Rust's `f64` display with `.0` added when no point or exponent exists.
-    /// Infinities use `∞`/`-∞`; NaN returns Latin `nonnumerus`. The literal writer handles NaN
-    /// separately to localize it. No authored decimal precision can be recovered from an `f64`.
+    /// Infinities use `∞`/`-∞`; NaN uses the universal `NaN` literal. No authored decimal
+    /// precision can be recovered from an `f64`.
     pub(super) fn format_float_literal(&self, value: f64) -> String {
         if value.is_nan() {
-            return radix_lexer::KeywordId::Nonnumerus
-                .canonical_key()
-                .to_owned();
+            return "NaN".to_owned();
         }
         if value.is_infinite() {
             return if value.is_sign_negative() {

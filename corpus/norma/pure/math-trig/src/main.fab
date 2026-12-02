@@ -26,7 +26,7 @@ main {
     print math.tan(math.PI() / 2.0)
     print math.sin(∞) ≢ math.sin(∞)
     print math.cos(-∞) ≢ math.cos(-∞)
-    print math.tan(nan) ≢ math.tan(nan)
+    print math.tan(NaN) ≢ math.tan(NaN)
 }
 
 +++ text stdout

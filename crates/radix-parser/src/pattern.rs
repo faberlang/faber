@@ -129,6 +129,17 @@ impl Parser {
             return Ok(literal);
         }
 
+        if let TokenKind::Ident(sym) = self.peek().kind
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Dot | TokenKind::LParen | TokenKind::LtAscii
+            )
+            && radix_lexer::is_retired_nan_value_spelling(self.interner.resolve(sym))
+        {
+            let spelling = self.interner.resolve(sym).to_owned();
+            return Err(self.retired_nan_value_error(spelling));
+        }
+
         // Literals and wildcards must win before name classification. The null type is not a
         // null-value literal here: it selects the scrutinee's null union member. A following dot
         // instead keeps even a known type spelling in the unresolved path branch. Reusing the
@@ -394,17 +405,17 @@ impl Parser {
         }
     }
 
-    /// Whether the current identifier claims NaN without a following call parenthesis.
+    /// Whether the current identifier claims the universal `NaN` literal without
+    /// a following call parenthesis.
     ///
-    /// The reader surface gate is the same as expression-primary parsing. Excluding call heads
-    /// leaves a function with this spelling available to expression syntax; it does not make
-    /// calls legal patterns. No identifier is consumed by this predicate.
+    /// Excluding call heads leaves a function with this spelling available to
+    /// expression syntax; it does not make calls legal patterns. No identifier
+    /// is consumed by this predicate.
     fn is_nan_literal_claim(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
-        self.keyword_claim_id(sym) == Some(radix_lexer::KeywordId::Nonnumerus)
-            && self.peek_at(1).kind != TokenKind::LParen
+        self.interner.resolve(sym) == "NaN" && self.peek_at(1).kind != TokenKind::LParen
     }
 }
 

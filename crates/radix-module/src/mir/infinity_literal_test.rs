@@ -16,7 +16,7 @@ fn analyze(source: &str) -> AnalyzedModule {
 
 const SOURCE: &str = r"incipit {
     sit f32 positive ← ∞
-    sit f32 quiet ← nonnumerus
+    sit f32 quiet ← NaN
     sit f32 negative ← -∞
     nota positive
     nota quiet

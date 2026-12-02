@@ -78,13 +78,13 @@ main {
     print ma ⊏ 4.0
 
     # NaN makes all four return false (in left, right, or scalar).
-    let tf32[3] has_nan ↤ [1.0, nan, 3.0]
+    let tf32[3] has_nan ↤ [1.0, NaN, 3.0]
     print has_nan ⊏ hi
     print has_nan ⊑ hi
     print has_nan ⊐ lo
     print has_nan ⊒ lo
-    print hi ⊏ nan
-    print nan ⊑ hi
+    print hi ⊏ NaN
+    print NaN ⊑ hi
 
     # Empty shaped tensor evaluates vacuously to true.
     let tensor<f32, [0]> empty_a ← empty
@@ -96,7 +96,7 @@ main {
     print empty_a ⊏ 0.0
     print 0.0 ⊏ empty_a
     print empty_a.below(empty_b)
-    print empty_a.aboveeq(nan)
+    print empty_a.aboveeq(NaN)
 }
 
 +++ text stdout

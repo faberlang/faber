@@ -3065,6 +3065,12 @@ fn keyword_owner_allows_spec(owner: KeywordOwner, spec: &KeywordSpec) -> bool {
     }
 }
 
+/// Return whether `text` is a retired NaN value spelling (`nan`, `nonnumerus`, or `нечисло`).
+#[must_use]
+pub fn is_retired_nan_value_spelling(text: &str) -> bool {
+    matches!(text, "nan" | "nonnumerus" | "нечисло")
+}
+
 #[cfg(test)]
 #[path = "keywords_test.rs"]
 mod tests;

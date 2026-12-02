@@ -1010,7 +1010,7 @@ main {
         bad_trapping,
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
-    let bad_nan = "genus BadNan {\n    varia saturatus<f32> v = nonnumerus\n}\n";
+    let bad_nan = "genus BadNan {\n    varia saturatus<f32> v = NaN\n}\n";
     assert_id(
         bad_nan,
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,

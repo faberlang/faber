@@ -16,11 +16,11 @@ impl KeywordPack for EnglishNanPack {
     }
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "nan").then_some("nonnumerus")
+        (text == "NaN").then_some("nonnumerus")
     }
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
-        (latin_key == "nonnumerus").then_some("nan")
+        (latin_key == "nonnumerus").then_some("NaN")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -40,11 +40,11 @@ impl KeywordPack for LatinNanPack {
     }
 
     fn keyword_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "nonnumerus").then_some("nonnumerus")
+        (text == "NaN").then_some("nonnumerus")
     }
 
     fn keyword_spelling(&self, latin_key: &str) -> Option<&str> {
-        (latin_key == "nonnumerus").then_some("nonnumerus")
+        (latin_key == "nonnumerus").then_some("NaN")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -92,8 +92,8 @@ fn json_literal_rejects_infinity() {
 }
 
 #[test]
-fn non_number_and_english_nan_claim_only_literal_slots() {
-    let latin = crate::test_support::parse_program_la("nonnumerus + 1.0");
+fn universal_nan_claims_only_literal_slots_across_locales() {
+    let latin = crate::test_support::parse_program_la("NaN + 1.0");
     assert!(latin.success(), "parse errors: {:?}", latin.errors);
     assert!(matches!(
         first_expr(&latin),
@@ -107,7 +107,7 @@ fn non_number_and_english_nan_claim_only_literal_slots() {
             )
     ));
 
-    let english = parse(lex_with_locale_pack("nan + 1.0", &EnglishNanPack));
+    let english = parse(lex_with_locale_pack("NaN + 1.0", &EnglishNanPack));
     assert!(english.success(), "parse errors: {:?}", english.errors);
     assert!(matches!(
         first_expr(&english),
@@ -121,14 +121,44 @@ fn non_number_and_english_nan_claim_only_literal_slots() {
             )
     ));
 
+    let latin_pack = parse(lex_with_locale_pack("NaN + 1.0", &LatinNanPack));
+    assert!(
+        latin_pack.success(),
+        "parse errors: {:?}",
+        latin_pack.errors
+    );
+    assert!(matches!(
+        first_expr(&latin_pack),
+        ExprKind::Binary(bin)
+            if matches!(
+                bin.lhs.kind,
+                ExprKind::KeywordLiteral(radix_syntax::KeywordLiteralExpr {
+                    literal: radix_syntax::Literal::NaN,
+                    ..
+                })
+            )
+    ));
+
     // A call head stays an ordinary identifier rather than becoming a NaN
-    // value. Member names are likewise parsed by the member-name slot.
-    let call = crate::test_support::parse_program_la("nonnumerus(1.0)");
-    assert!(call.success(), "parse errors: {:?}", call.errors);
-    assert!(matches!(first_expr(&call), ExprKind::Call(_)));
-    let member = crate::test_support::parse_program_la("value.nonnumerus()");
-    assert!(member.success(), "parse errors: {:?}", member.errors);
-    assert!(matches!(first_expr(&member), ExprKind::Call(_)));
+    // value or retired spelling error. Member names are parsed by the member slot.
+    for call_src in ["NaN(1.0)", "nan(1.0)", "nonnumerus(1.0)"] {
+        let call = crate::test_support::parse_program_la(call_src);
+        assert!(
+            call.success(),
+            "parse errors for {call_src}: {:?}",
+            call.errors
+        );
+        assert!(matches!(first_expr(&call), ExprKind::Call(_)));
+    }
+    for member_src in ["value.nan()", "value.nonnumerus()"] {
+        let member = crate::test_support::parse_program_la(member_src);
+        assert!(
+            member.success(),
+            "parse errors for {member_src}: {:?}",
+            member.errors
+        );
+        assert!(matches!(first_expr(&member), ExprKind::Call(_)));
+    }
 
     let declaration =
         crate::test_support::parse_program_la("functio nan(numerus x) → numerus { redde x }");
@@ -140,8 +170,14 @@ fn non_number_and_english_nan_claim_only_literal_slots() {
 }
 
 #[test]
-fn nan_is_sealed_against_the_latin_reader_surface() {
-    let result = parse(lex_with_locale_pack("nan", &LatinNanPack));
-    assert!(result.success(), "parse errors: {:?}", result.errors);
-    assert!(matches!(first_expr(&result), ExprKind::Ident(_)));
+fn retired_nan_value_spellings_parse_as_identifiers_for_scoped_resolution() {
+    for spelling in ["nan", "nonnumerus", "нечисло"] {
+        let result = crate::test_support::parse_program_la(spelling);
+        assert!(
+            result.success(),
+            "retired spelling `{spelling}` parses as an identifier for scoped resolution: {:?}",
+            result.errors
+        );
+        assert!(matches!(first_expr(&result), ExprKind::Ident(_)));
+    }
 }

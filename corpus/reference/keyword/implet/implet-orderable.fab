@@ -74,7 +74,7 @@ main {
 
     # Through the contract NaN is the largest float, so `larger` returns it
     # (NaN is never equal to itself). The bare glyph stays IEEE: false.
-    let f64 top ← larger(1.5, nan)
+    let f64 top ← larger(1.5, NaN)
     print top ≢ top
     print top ≻ 1.5
     let tuple<int, string> first ← tuple<int, string> [2, "b"]

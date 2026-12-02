@@ -114,7 +114,7 @@ mori = "panik"
 nomen = "name"
 non = "nicht"
 nondum = "instabil"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 nota = "drucke"
 nucleum = "kern"
 nulla = "null"
@@ -7476,3 +7476,7 @@ help = "Verwende bei Ganzzahlpotenzen einen nicht-negativen Exponenten."
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "`{spelling}` ist als Schreibweise für den NaN-Wert veraltet"
+help = "schreibe `NaN`; der NaN-Wert wird in jedem Sprachpaket `NaN` geschrieben"

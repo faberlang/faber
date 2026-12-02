@@ -70,7 +70,7 @@ reice = "ارفض"
 clausura = "إغلاق"
 falsum = "خطأ"
 verum = "صواب"
-nonnumerus = "nan"
+nonnumerus = "NaN"
 aut = "أو"
 est = "هو"
 et = "و"
@@ -7510,3 +7510,7 @@ munita = "تهريب"
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"
+
+[diagnostics.E1819]
+message = "لم تعد التهجئة `{spelling}` مستخدمة لقيمة NaN"
+help = "اكتب `NaN`؛ تُكتب قيمة NaN بالشكل `NaN` في جميع حزم اللغات"

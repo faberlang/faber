@@ -3540,10 +3540,10 @@ impl Parser {
                     return Err(self.retired_null_value_error());
                 }
                 let ident = self.parse_primary_ident()?;
-                // Locale-aware `nonnumerus` claim: NaN is a literal only in
-                // the primary literal slot. A following `(` keeps the
-                // spelling available for ordinary `nan(...)` calls.
-                if self.keyword_claim_id(ident.name) == Some(radix_lexer::KeywordId::Nonnumerus)
+                // Universal `NaN` value literal: identical in every locale pack
+                // in the primary literal slot. A following `(` keeps `NaN(...)`
+                // available as an ordinary call.
+                if self.interner.resolve(ident.name) == "NaN"
                     && self.peek().kind != TokenKind::LParen
                 {
                     ExprKind::KeywordLiteral(KeywordLiteralExpr {
@@ -4079,6 +4079,17 @@ impl Parser {
             self.peek().span,
         )
         .with_arg("replacement", self.null_value_surface())
+    }
+
+    /// Build the retired-NaN value spelling error (`E1819`).
+    #[inline(never)]
+    pub(super) fn retired_nan_value_error(&self, spelling: String) -> ParseError {
+        ParseError::from_id(
+            DiagnosticId::RetiredNanValueSpelling,
+            ParseErrorKind::PatternInvalid,
+            self.peek().span,
+        )
+        .with_arg("spelling", spelling)
     }
 
     /// Recognize bare Latin `nihil` as a retired null value, unless a value

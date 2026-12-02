@@ -897,7 +897,7 @@ tree_sitter_missing = []
 # | Diagnostics | `scribe` | diagnostic channel |
 # | Diagnostics | `vide` | debug |
 # | Literals | `nulla` | null |
-# | Literals | `nonnumerus` | named NaN literal (`nan` outside the Latin pack) |
+# | Literals | `NaN` | universal NaN literal (identical in every locale pack) |
 # | JSON | `false` | JSON false |
 # | JSON | `null` | JSON null |
 # | JSON | `true` | JSON true |
@@ -1681,7 +1681,7 @@ pattern_atom  := '_' | negated_number | literal | type_pattern | (IDENTIFIER ut_
 # The lexer never signs a number, so a pattern claims a leading `-` directly
 # before a number literal as its sign (`casu -1`). `∞` is a NUMBER, so `-∞` is
 # a negated number. `-` before anything else is not pattern syntax. A NaN
-# literal (`nonnumerus`) in a pattern slot is rejected: NaN never equals itself.
+# literal (`NaN`) in a pattern slot is rejected: NaN never equals itself.
 negated_number := '-' NUMBER
 # Type arguments name a generic member type (`casu lista<numerus>`). `discerne`
 # matches a closed set only (a union's members, an enum's variants), so a type
@@ -1856,10 +1856,10 @@ argument      := template_argument | (call_marker | 'axis')? 'sparge'? expressio
 call_marker   := 'de' | 'varia' | 'own' | 'copy'
 template_argument := 'sparge'? IDENTIFIER ':' expression
 
-# `∞` and `nonnumerus` are non-finite floating-point literals; `nonnumerus`
-# is claimed only in the literal slot (a following `(` keeps it a call).
+# `∞` and `NaN` are non-finite floating-point literals; `NaN` is universal
+# across every locale pack and claimed only in the literal slot (a following `(` keeps it a call).
 literal := NUMBER | STRING | ASCII_STRING | BACKTICK_STRING | OCTETI_STRING
-         | 'verum' | 'falsum' | 'nulla' | '∞' | 'nonnumerus' | 'π'
+         | 'verum' | 'falsum' | 'nulla' | '∞' | 'NaN' | 'π'
 # The inline regex literal (ruling d381ae56): the file locale's regex type
 # word followed by a slash-delimited raw body, or `_` followed by the body
 # when the expected slot supplies the type. A bare `/pattern/` is not legal:

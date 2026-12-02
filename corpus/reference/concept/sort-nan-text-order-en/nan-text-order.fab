@@ -11,7 +11,7 @@ canonical = true
 # NaNs sort above every number by the IEEE total order, -0.0 before +0.0,
 # and text orders by Unicode code point; each list is bound with let.
 main {
-    let list<float> xs ← [2.0, nan, 1.0, -1.0, nan, 0.0]
+    let list<float> xs ← [2.0, NaN, 1.0, -1.0, NaN, 0.0]
     print sort via asc from xs
     print sort via desc from xs
     let list<float> ys ← [0.0, -0.0]

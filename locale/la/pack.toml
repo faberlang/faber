@@ -75,7 +75,7 @@ falsum = "falsum"
 # below).
 nulla = "nulla"
 verum = "verum"
-nonnumerus = "nonnumerus"
+nonnumerus = "NaN"
 aut = "aut"
 est = "est"
 et = "et"
@@ -7988,3 +7988,7 @@ exemplars = ["./exemplars/salve-munde.la.fab"]
 [diagnostics.E1818]
 message = "axis indicis litteralis esse debet"
 help = "litterali numero integro pro axe indicis utere"
+
+[diagnostics.E1819]
+message = "`{spelling}` pro valore NaN abrogatum est"
+help = "scribe `NaN`; valor NaN in omni fasciculo linguae `NaN` scribitur"

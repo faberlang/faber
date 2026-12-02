@@ -10,7 +10,7 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
     sit f32 narrow ← ∞
     sit f64 wide ← ∞
     sit fractus default_width ← ∞
-    sit f32 nan_width ← nonnumerus
+    sit f32 nan_width ← NaN
     sit f32 negated ← -∞
     nota narrow
     nota wide
@@ -75,8 +75,9 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
 fn non_finite_literals_fail_closed_in_integer_contexts() {
     for source in [
         "incipit { sit numerus bad ← ∞ }",
-        "incipit { sit numerus bad ← nonnumerus }",
+        "incipit { sit numerus bad ← NaN }",
         "incipit { sit fractus bad ← nan }",
+        "incipit { sit fractus bad ← nonnumerus }",
     ] {
         let result = test_support::analyze_source_la(source);
         assert!(

@@ -104,7 +104,7 @@ fn instants() → void {
 fn edges() → void {
     print -42 ¶ "x"
     let float zero ← 0.0
-    let float notnum ← nan
+    let float notnum ← NaN
     let float endless ← 1.0 / zero
     print notnum ¶ ".2"
     print endless ¶ ".2"

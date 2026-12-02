@@ -2270,14 +2270,15 @@ Decode a whole buffer at once with `lista<b8> ↦ tensor<E, [shape]> via le|be`
 ### Primary Expressions
 
 Non-finite literals are contextual floating-point values: `∞` is positive
-infinity and `nonnumerus` is NaN. The named form is `nonnumerus` in the
-Latin (`la`) pack and `nan` in every other shipped pack; it is claimed only in
-the literal slot, so a following `(` keeps an ordinary `nan(...)` call. Their
-width follows a surrounding `f32` or `f64` context when present; bare `fractus`
-remains unsized, and neither form has a width suffix. A leading `-` is supplied
-by `unary_expr`, so `-∞` is unary negation of `∞`, not a separate token. A
-`numerus` context, `inf` included, rejects both forms (fail-closed); neither
-maps to an integer.
+infinity and `NaN` is NaN. `NaN` is spelled identically in every locale pack
+(former spellings `nonnumerus`, lowercase `nan`, and localized forms are retired
+in value position with `E1819`); it is claimed only in the literal slot, so a
+following `(` keeps an ordinary `NaN(...)` call and a locally bound name keeps
+its binding. Their width follows a surrounding `f16`, `bf16`, `f32`, or `f64`
+context when present; bare `fractus` remains unsized, and neither form has a
+width suffix. A leading `-` is supplied by `unary_expr`, so `-∞` is unary
+negation of `∞`, not a separate token. A `numerus` context, `inf` included,
+rejects both forms (fail-closed); neither maps to an integer.
 
 **Capture boundary (`capta`):** `capta { … }` (en `trap`) is an expression
 that runs its block and reifies the error channel into a value. The block's
