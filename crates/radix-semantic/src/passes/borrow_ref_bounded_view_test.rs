@@ -1083,7 +1083,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
         );
 
         let escape_return = format!(
-            "fn leak(ref {} p) → ref {} {{\n    mut {} local ← {}\n    ref {} cur ← p\n    ref {} v ← p\n    mut int i ← 0\n    while i ≺ 2 {{\n        v ← cur\n        cur ← local\n        i ← i + 1\n    }}\n    return v\n}}\nmain {{}}\n",
+            "fn leak(ref {} p) → ref {} {{\n    mut {} local ← {}\n    ref {} cur ← p\n    ref {} v ← p\n    for exclusive 2 {{\n        v ← cur\n        cur ← local\n    }}\n    return v\n}}\nmain {{}}\n",
             kind.ty, kind.ty, kind.ty, kind.init, kind.ty, kind.ty
         );
         assert_eq!(
@@ -1101,12 +1101,10 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
     ref list<int, size 4> cur ← a
     ref list<int, size 4> v ← a
     ref list<int, size 4> w ← a
-    mut int i ← 0
-    while i ≺ 3 {
+    for exclusive 3 {
         w ← v
         v ← cur
         cur ← other
-        i ← i + 1
     }
     other[0] ← 9
     print w[0]
@@ -1122,12 +1120,10 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
     mut list<int, size 4> a ← [1, 2]
     mut list<int, size 4> other ← [3, 4]
     ref list<int, size 4> cur ← a
-    mut int i ← 0
-    while i ≺ 2 {
+    for exclusive 2 {
         other[0] ← 9
         print cur[0]
         cur ← other
-        i ← i + 1
     }
 }
 ";

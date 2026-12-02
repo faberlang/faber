@@ -478,12 +478,9 @@ fn reduce_half_pi(float a) → AngleReduction {
         }
     }
 
-    mut int l ← 7
-
-    while l ≻ 0 {
+    for range 7 ‥ 0 let l {
         acc[l - 1] ← acc[l - 1] + (acc[l] ⇒ 24)
         acc[l] ← acc[l] ∧ mask
-        l ← l - 1
     }
 
     # Round to the nearest quadrant; take the fraction as ±(distance) in [0, ½].
@@ -495,9 +492,8 @@ fn reduce_half_pi(float a) → AngleReduction {
     }
 
     mut float f ← 0.0
-    l ← 7
 
-    while l ≻ 0 {
+    for range 7 ‥ 0 let l {
         mut int limb ← acc[l]
 
         if upper {
@@ -505,7 +501,6 @@ fn reduce_half_pi(float a) → AngleReduction {
         }
 
         f ← (f + (limb ↦ float)) * 0.000000059604644775390625
-        l ← l - 1
     }
 
     if upper {
@@ -525,12 +520,10 @@ fn sin_series(float x) → float {
     mut float term ← x
     mut float sum ← x
     let float x2 ← x * x
-    mut float n ← 1.0
 
-    while n ≺ 12.0 {
+    for range 1 ‥ 12 let n ↦ float {
         term ← term * -x2 / (2.0 * n * (2.0 * n + 1.0))
         sum ← sum + term
-        n ← n + 1.0
     }
 
     return sum
@@ -542,12 +535,10 @@ fn cos_series(float x) → float {
     mut float term ← 1.0
     mut float sum ← 1.0
     let float x2 ← x * x
-    mut float n ← 1.0
 
-    while n ≺ 12.0 {
+    for range 1 ‥ 12 let n ↦ float {
         term ← term * -x2 / ((2.0 * n - 1.0) * (2.0 * n))
         sum ← sum + term
-        n ← n + 1.0
     }
 
     return sum
@@ -558,12 +549,10 @@ fn cos_series(float x) → float {
 fn exp_series(float x) → float {
     mut float term ← 1.0
     mut float sum ← 1.0
-    mut float n ← 1.0
 
-    while n ≺ 20.0 {
+    for range 1 ‥ 20 let n ↦ float {
         term ← term * x / n
         sum ← sum + term
-        n ← n + 1.0
     }
 
     return sum
@@ -577,12 +566,10 @@ fn ln_series(float m) → float {
     let float s2 ← s * s
     mut float term ← s
     mut float sum ← s
-    mut float n ← 1.0
 
-    while n ≺ 16.0 {
+    for range 1 ‥ 16 let n ↦ float {
         term ← term * s2
         sum ← sum + term / (2.0 * n + 1.0)
-        n ← n + 1.0
     }
 
     return 2.0 * sum
@@ -592,11 +579,9 @@ fn ln_series(float m) → float {
 @ private
 fn sqrt_newton(float m) → float {
     mut float guess ← (m + 1.0) / 2.0
-    mut int i ← 0
 
-    while i ≺ 6 {
+    for exclusive 6 {
         guess ← (guess + m / guess) / 2.0
-        i ← i + 1
     }
 
     return guess

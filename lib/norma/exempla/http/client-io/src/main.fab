@@ -79,7 +79,7 @@ main {
     mut int pulls ← 0
     mut bool finished ← false
 
-    while pulls ≺ 16 and not finished {
+    for exclusive 16 until finished {
         let client.Chunk chunk ← client.receive_n(stream, 16)
         acc ← acc + chunk.text
         finished ← chunk.done

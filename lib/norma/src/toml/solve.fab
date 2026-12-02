@@ -17,7 +17,7 @@ fn parse(string wire) → value ⇥ string {
     mut list<string> current ← empty
     mut int index ← skip_ignored(wire, 0)
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         if (wire.slice(index, index + 1)) ≡ "[" {
             let cursor.Scan header ← parse_header(wire, index)
             let map<string, value> mark ↤ header.payload ⊥ empty
@@ -95,7 +95,7 @@ fn skip_space(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size and is_space(wire[index ‥ index + 1]) {
+    for ∞ until index ≽ wire_size or not is_space(wire[index ‥ index + 1]) {
         index ← index + 1
     }
 
@@ -107,7 +107,7 @@ fn skip_comment(string wire, int start) → int {
     mut int index ← start
 
     if index ≺ wire_size and wire[index ‥ index + 1] ≡ "#" {
-        while index ≺ wire_size and not is_newline(wire[index ‥ index + 1]) {
+        for ∞ until index ≽ wire_size or is_newline(wire[index ‥ index + 1]) {
             index ← index + 1
         }
     }
@@ -119,7 +119,7 @@ fn skip_ignored(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire[index ‥ index + 1]
 
         if is_space(c) or is_newline(c) {
@@ -172,7 +172,7 @@ fn parse_basic_string(string wire, int start) → cursor.Scan ⇥ string {
     mut string out ← ""
     mut int index ← start + 1
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if c ≡ «"» then return result(out ↦ value, index + 1)
@@ -222,9 +222,8 @@ fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
     }
 
     mut int code ← 0
-    mut int i ← 0
 
-    while i ≺ 4 {
+    for exclusive 4 let i {
         let int ∪ none digit ← hex_value(wire.slice(start + i, start + i + 1))
 
         if digit is none {
@@ -232,7 +231,6 @@ fn parse_unicode(string wire, int start) → cursor.Scan ⇥ string {
         }
 
         code ← code * 16 + (digit ↦ int ⊥ 0)
-        i ← i + 1
     }
 
     if code ≺ 0 or code ≻ 127 {
@@ -247,7 +245,7 @@ fn parse_literal_string(string wire, int start) → cursor.Scan ⇥ string {
     mut string out ← ""
     mut int index ← start + 1
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if c ≡ "'" then return result(out ↦ value, index + 1)
@@ -283,7 +281,7 @@ fn parse_key(string wire, int start) → cursor.Scan ⇥ string {
 
     mut int end ← index
 
-    while end ≺ wire_size and is_bare(wire.slice(end, end + 1)) {
+    for ∞ until end ≽ wire_size or not is_bare(wire.slice(end, end + 1)) {
         end ← end + 1
     }
 
@@ -296,7 +294,7 @@ fn parse_key_path(string wire, int start) → cursor.Scan ⇥ string {
     mut int index ← start
     mut bool more ← true
 
-    while more {
+    for ∞ until not more {
         let cursor.Scan key ← parse_key(wire, index)
         let string name ↤ key.payload ⊥ ""
         keys.append(name)
@@ -320,7 +318,7 @@ fn parse_array(string wire, int start) → cursor.Scan ⇥ string {
 
     if index ≺ wire_size and (wire.slice(index, index + 1)) ≡ "]" then return result(items ↦ value, index + 1)
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let cursor.Scan item ← parse_value(wire, index)
         items.append(item.payload)
         index ← skip_ignored(wire, item.index)
@@ -353,7 +351,7 @@ fn parse_inline_table(string wire, int start) → cursor.Scan ⇥ string {
 
     if index ≺ wire_size and (wire.slice(index, index + 1)) ≡ "}" then return result(fields ↦ value, index + 1)
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let cursor.Scan path ← parse_key_path(wire, index)
         index ← skip_space(wire, path.index)
 
@@ -392,7 +390,7 @@ fn take_digits(string wire, int start) → int ⇥ string {
         throw "norma:toml.parse: expected digit"
     }
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if is_digit(c) {
@@ -429,7 +427,7 @@ fn parse_datetime(string wire, int start) → cursor.Scan ⇥ string {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if is_space(c) or is_newline(c) or c ≡ "#" or c ≡ "," or c ≡ "]" or c ≡ "}" {
@@ -513,7 +511,7 @@ fn parse_prefixed_int(string wire, int token_start, int digits_start, string mar
     mut int acc ← 0
     mut bool any ← false
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if c ≡ "_" {
@@ -665,7 +663,7 @@ fn rest_keys(list<string> path) → list<string> {
     mut list<string> rest ← empty
     mut int i ← 1
 
-    while i ≺ path.length() {
+    for ∞ until i ≽ path.length() {
         rest.append(path.get(i) coalesce "")
         i ← i + 1
     }

@@ -40,7 +40,7 @@ check_only = true
 ฟังก์ชัน ลดลง(จํานวน start) → จํานวน {
     แก้ไขได้ จํานวน current ← start
 
-    ขณะ current ≻ 0 {
+    วน ∞ จนกว่า current ≼ 0 {
         current ← current - 1
     }
 

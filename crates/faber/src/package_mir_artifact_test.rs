@@ -2456,7 +2456,7 @@ fn inter_spatia(list<string> verba) → string {
   if verba.length() ≡ 0 then return ""
   mut string linea ← verba[0]
   mut int i ← 1
-  while i ≺ verba.length() {
+  for ∞ until i ≽ verba.length() {
     linea ← linea + " " + verba[i]
     i ← i + 1
   }

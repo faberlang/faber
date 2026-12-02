@@ -511,7 +511,7 @@ fn a_loop_binders_fact_does_not_outlive_the_loop() {
 fn a_mutable_loop_counter_loses_its_fact_at_a_call() {
     let source = int_fn(
         "numerus x",
-        "    varia numerus k ← 0\n    dum k ≺ 10 {\n        n ← g(k)\n        n ← k\n        k ← k + 1\n    }",
+        "    varia numerus k ← 0\n    itera ∞ donec k ≽ 10 {\n        n ← g(k)\n        n ← k\n        k ← k + 1\n    }",
     );
     let seen = reads(&source, "k");
     // cond, the call argument (still bounded), after the call (killed), `k + 1`.

@@ -554,7 +554,7 @@ fn an_immutable_text_keeps_its_length_bound_across_calls() {
 
 #[test]
 fn a_rebound_binding_loses_its_fact_and_a_loop_that_calls_drops_entry_facts() {
-    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        dum n ≺ 3 {\n            n ← g(n)\n            n ← m\n        }\n    }\n    redde n\n}";
+    let source = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ∞ donec n ≽ 3 {\n            n ← g(n)\n            n ← m\n        }\n    }\n    redde n\n}";
     let seen = reads(source, "m");
     assert_eq!(
         seen.last().cloned().flatten(),

@@ -2,12 +2,12 @@
 embed = true
 term = "rumpe"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "dum_stmt", "si_stmt", "arm", "ergo_joint", "rumpe_stmt", "perge_stmt", "itera_stmt", "sit_decl", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "fac_stmt", "cape_clause", "si_stmt", "arm", "ergo_joint", "rumpe_stmt", "perge_stmt", "itera_stmt", "sit_decl", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "expression", "literal", "nota_stmt"]
 category = "jump"
 canonical = false
-summary = "Break and continue in nested while and for-range loops."
+summary = "Break and continue in nested unbounded and for-range loops."
 syntax = "continue | break inside nested loops"
-related = ["perge", "dum", "itera"]
+related = ["perge", "itera"]
 locale = "en"
 
 +++ faber
@@ -28,15 +28,8 @@ locale = "en"
 # =============================================================================
 
 main {
-    mut int out ← 0
-
-    while out ≺ 3 {
-        out ← out + 1
-        mut int inn ← 0
-
-        while true {
-            inn ← inn + 1
-
+    for range 1 … 3 let out {
+        for range 1 ‥ ∞ let inn {
             if inn ≡ 2 {
                 continue
             }

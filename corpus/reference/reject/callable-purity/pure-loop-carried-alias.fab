@@ -26,7 +26,7 @@ main {
         mut Holder first ← Holder { value = 1 }
         mut Holder second ← Holder { value = 2 }
 
-        while true {
+        for ∞ {
             second.value ↑
             second ← first
             first ← outer

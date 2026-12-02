@@ -146,11 +146,9 @@ functio loop_resource(textus input) → textus {
 }
 
 incipit {
-    varia numerus iteratio ← 0
-    dum iteratio ≺ 2 {
+    itera ab 1 … 2 sit iteratio {
         sit sermo canalis ← ad 'test:loop-resource' ("loop resource")
         nota canalis ↦ textus
-        iteratio ← iteratio + 1
         si iteratio ≡ 1 {
             perge
         }

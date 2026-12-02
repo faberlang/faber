@@ -57,10 +57,8 @@ fn bump(int n) → int {
 
 main {
     mut int total ← 0
-    mut int i ← 0
-    while i ≺ 12 {
+    for exclusive 12 {
         total ← bump(total)
-        i ← i + 1
     }
     mut string raw ← "41"
     mut int parsed ↤ raw

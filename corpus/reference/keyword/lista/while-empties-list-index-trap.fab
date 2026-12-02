@@ -2,12 +2,12 @@
 embed = true
 term = "lista"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "dum_stmt", "si_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "member_suffix", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "itera_stmt", "si_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "list"
 canonical = false
-summary = "A guard proves an index in range only until something can shorten the list: a while loop that empties the list leaves the later index to the run-time check, which aborts."
-syntax = "if i ≺ xs.length() { while … { xs.remove_last() }  xs[i] }"
-related = ["lista", "dum", "range-index-oob", "alias-length-index-trap"]
+summary = "A guard proves an index in range only until something can shorten the list: a loop that empties the list leaves the later index to the run-time check, which aborts."
+syntax = "if i ≺ xs.length() { for ∞ until xs.length() ≼ 0 { xs.remove_last() }  xs[i] }"
+related = ["lista", "itera", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
 [case.expect]
@@ -36,7 +36,7 @@ stderr_contains = "array index out of bounds"
 
 fn at_after_drain(mut list<int> xs, int i) → int {
     if i ≽ 0 and i ≺ xs.length() {
-        while xs.length() ≻ 0 {
+        for ∞ until xs.length() ≼ 0 {
             xs.remove_last()
         }
 

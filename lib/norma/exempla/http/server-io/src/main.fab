@@ -41,11 +41,9 @@ fn arg_at(int index, string fallback) → string {
 # 64 KiB payload via doubling — O(n) copies, not per-byte concat.
 fn stall_frame() → list<b8> {
     mut string block ← "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-    mut int i ← 0
 
-    while i ≺ 10 {
+    for exclusive 10 {
         block ← block + block
-        i ← i + 1
     }
 
     return block ↦ list<b8>
@@ -71,28 +69,23 @@ main {
         let list<b8> frame ← stall_frame()
         print "frame-bytes"
         print frame.length()
-        mut int i ← 0
 
-        while i ≺ n {
+        for exclusive n let i {
             print "write-start"
             print i
             server.write_chunk(stream, frame)
             print "write-done"
             print i
-            i ← i + 1
         }
     }
     else {
-        mut int i ← 0
-
-        while i ≺ n {
+        for exclusive n let i {
             print "write-start"
             print i
             let sse.Event ev ← sse.Event { name = "", data = i ↦ string, id = "", retry = "" }
             server.send_event(stream, ev)
             print "write-done"
             print i
-            i ← i + 1
         }
     }
 

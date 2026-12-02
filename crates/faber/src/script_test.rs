@@ -238,10 +238,8 @@ fn lane(vector<f32, size 3> v, int i) → f32 {
 main {
     let vector<f32, size 3> v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
     mut f32 sum ← 0.0
-    mut int i ← 0
-    while i ≺ 3 {
+    for exclusive 3 let i {
         sum ← sum + lane(v, i)
-        i ← i + 1
     }
     print sum
     print lane(v, 3)

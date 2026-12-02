@@ -76,9 +76,7 @@ fn continue_skips_one_lane_and_is_accepted() {
 #[test]
 fn break_and_continue_in_a_sequential_loop_inside_the_lane_are_accepted() {
     accepted(&lane(
-        "varia i32 n ← 0
-        dum n ≺ 4 {
-            n ← n + 1
+        "itera ab 1 … 4 sit n {
             si n ≡ 2 { perge }
             si n ≡ 3 { rumpe }
         }
@@ -90,9 +88,7 @@ fn break_and_continue_in_a_sequential_loop_inside_the_lane_are_accepted() {
 fn return_inside_a_sequential_loop_inside_the_lane_is_still_refused() {
     refused(
         &lane(
-            "varia i32 n ← 0
-        dum n ≺ 4 {
-            n ← n + 1
+            "itera ab 1 … 4 sit n {
             si n ≡ 2 { redde }
         }
         out[i] ← value",
@@ -117,9 +113,7 @@ fn break_that_targets_a_thread_loop_inside_a_sequential_loop_is_refused() {
         r"@ nucleum
 @ publica
 functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
-    varia i32 round ← 0
-    dum round ≺ 3 {
-        round ← round + 1
+    itera ab 1 … 3 sit round {
         itera ex src apud [i] filum lane sit value {
             si value ≻ 1.0 { rumpe }
             out[i] ← value

@@ -2,7 +2,7 @@
 embed = true
 term = "ref-optional-write"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "dum_stmt", "assignment", "place", "member_suffix", "equality", "equality_tail", "expression", "literal", "typed_constructor", "field_list", "field_init", "nota_stmt", "incipit_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "assignment", "place", "member_suffix", "equality", "equality_tail", "expression", "literal", "typed_constructor", "field_list", "field_init", "nota_stmt", "incipit_stmt"]
 category = "binding"
 summary = "A write through an optional ref cursor is refused once: assign_through_ref."
 syntax = "ref Node ∪ none cur ← head; cur.value ← 99"
@@ -31,7 +31,7 @@ class Node {
 fn bump(Node head) → void {
     ref Node ∪ none cur ← head
 
-    while cur not is none {
+    for ∞ until cur is none {
         cur.value ← 99
         cur ← cur.next
     }

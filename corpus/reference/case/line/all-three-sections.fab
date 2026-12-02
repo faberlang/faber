@@ -12,7 +12,7 @@ import from "norma:console"
 main {
     mut int total ← 0
 
-    while true {
+    for ∞ {
         let string ∪ none next ← console.read_line()
 
         if next ≡ null {

@@ -1151,10 +1151,10 @@ fn readonly_tracks_loop_carried_reference_aliases() {
     for (operation, head, tail) in [
         ("z.value ↑", "", ""),
         ("change(mut z)", "", ""),
-        ("z.value ↑", "while again {", "}"),
+        ("z.value ↑", "for ∞ until not again {", "}"),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← local ref Cell z ← local while again {{ {head} {operation} z ← y y ← x {tail} }} }}"
+            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x, bool again) readonly {{ mut Cell local ← Cell {{}} ref Cell y ← local ref Cell z ← local for ∞ until not again {{ {head} {operation} z ← y y ← x {tail} }} }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(

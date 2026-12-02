@@ -56,7 +56,7 @@ main async {
     mut string text ← ""
     mut bool done ← false
 
-    while not done {
+    for ∞ until done {
         let client.Chunk piece ← http.receive(got_stream)
         text ← text + piece.text
         done ← piece.done

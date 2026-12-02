@@ -49,7 +49,7 @@ main {
     mut string body ← ""
     mut bool done ← false
 
-    while not done {
+    for ∞ until done {
         let client.Chunk chunk ← got.next()
         body ← body + chunk.text
         done ← chunk.done
@@ -78,7 +78,7 @@ main {
     mut string post_body ← ""
     mut bool post_done ← false
 
-    while not post_done {
+    for ∞ until post_done {
         let client.Chunk post_chunk ← got_post.next()
         post_body ← post_body + post_chunk.text
         post_done ← post_chunk.done

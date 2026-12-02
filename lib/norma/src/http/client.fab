@@ -493,12 +493,8 @@ fn body_text(value raw) → string {
 }
 
 fn find_scheme_sep(string url) → int {
-    mut int i ← 0
-
-    while i + 2 ≺ url.length() {
+    for exclusive url.length() - 2 let i {
         if url[i ‥ i + 3] ≡ "://" then return i
-
-        i ← i + 1
     }
 
     return -1
@@ -588,7 +584,7 @@ fn port_of(string hostport, string scheme) → int ∪ none {
         mut int i ← 1
         mut bool closed ← false
 
-        while i ≽ 0 and i ≺ hostport.length() {
+        for ∞ until i ≺ 0 or i ≽ hostport.length() {
             if hostport.slice(i, i + 1) ≡ "]" {
                 closed ← true
                 i ← i + 1
@@ -703,7 +699,7 @@ fn remainder_query(string remainder) → string {
             let int start ← i + 1
             mut int j ← start
 
-            while j ≺ remainder.length() {
+            for ∞ until j ≽ remainder.length() {
                 if remainder[j ‥ j + 1] ≡ "#" then return remainder[start ‥ j]
 
                 j ← j + 1
@@ -729,12 +725,9 @@ fn ascii_lower(string s) → string {
 fn lower_char(string c) → string {
     let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
-    mut int i ← 0
 
-    while i ≺ 26 {
+    for exclusive 26 let i {
         if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
-
-        i ← i + 1
     }
 
     return c

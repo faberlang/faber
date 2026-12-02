@@ -986,13 +986,11 @@ fn row_argmax<size P, size M>(tensor<f32, [P]> rows, tensor<f32, [P, M]> src, mu
     for from rows at [p] thread lane let e {
         mut f32 best ← src[[p, 0]]
         mut i32 bi ← 0
-        mut i32 k ← 1
-        while k ≺ M {
+        for range 1 ‥ M let k {
             if src[[p, k]] ≻ best {
                 best ← src[[p, k]]
                 bi ← k
             }
-            k ← k + 1
         }
         indices[[p]] ← bi
     }
@@ -1049,10 +1047,8 @@ fn checked_mutable_i32_local_reads_remain_in_range_after_a_loop() {
 fn idx<size P, size M>(tensor<f32, [P, M]> dom, mut tensor<i32, [P, M]> out, i32 n) → void {
     for from dom at [p, m] thread lane let e {
         mut i32 bi ← -1
-        mut i32 k ← 0
-        while k ≺ n {
+        for exclusive n let k {
             bi ← k
-            k ← k + 1
         }
         out[[p, m]] ← bi
     }

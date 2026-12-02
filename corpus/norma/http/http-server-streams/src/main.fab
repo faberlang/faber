@@ -29,7 +29,7 @@ fn drain(client.Receive got) → string ⇥ fault.IoFault {
     mut string body ← ""
     mut bool done ← false
 
-    while not done {
+    for ∞ until done {
         let client.Chunk chunk ← got.next()
         body ← body + chunk.text
         done ← chunk.done

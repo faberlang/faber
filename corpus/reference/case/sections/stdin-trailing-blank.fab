@@ -10,7 +10,7 @@ grammar = ["fab_file"]
 main {
     mut int count ← 0
 
-    while true {
+    for ∞ {
         let string ∪ none next ← line
 
         if next ≡ null {

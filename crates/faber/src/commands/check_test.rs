@@ -233,7 +233,7 @@ fn check_lower_accepts_a_program_that_lowers() {
     let file = root.path().join("lowers.fab");
     std::fs::write(
         &file,
-        "+++\nlocale = \"en\"\n+++\nfn f() → int { while true { return 3 } }\nmain { print f() }\n",
+        "+++\nlocale = \"en\"\n+++\nfn f() → int { for ∞ { return 3 } }\nmain { print f() }\n",
     )
     .expect("write source");
     let (ok, stderr) = run_check(&["--lower"], &file);

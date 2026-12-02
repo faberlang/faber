@@ -136,10 +136,8 @@ kernel empty_product(tensor<f32, [0]> xs) → f32 {
 kernel tail(tensor<f64, [2051]> xs) → f64 {
     return reduce via sum from xs at [i] thread lane let x {
         mut f64 t ← x
-        mut i32 j ← 0
-        while j ≺ 2 {
+        for exclusive 2 {
             t ← t + 1.0
-            j ← j + 1
         }
         return t
     }

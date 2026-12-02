@@ -184,11 +184,9 @@ fn folded() → int ⇥ string {
 }
 
 fn hot_cast(int n) → float {
-    mut _ i ← 0
     mut _ acc ← 0.0
-    while i ≺ n {
+    for exclusive n {
         acc ← acc + (n ↦ float)
-        i ← i + 1
     }
     return acc
 }

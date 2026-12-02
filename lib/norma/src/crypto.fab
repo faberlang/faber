@@ -194,7 +194,7 @@ fn pad32(list<b8> data) → list<u8> {
 
     padded.append(128 ∷ u8)
 
-    while padded.length() % 64 ≢ 56 {
+    for ∞ until padded.length() % 64 ≡ 56 {
         padded.append(0 ∷ u8)
     }
 
@@ -356,7 +356,7 @@ fn pad64(list<b8> data) → list<u8> {
 
     padded.append(128 ∷ u8)
 
-    while padded.length() % 128 ≢ 112 {
+    for ∞ until padded.length() % 128 ≡ 112 {
         padded.append(0 ∷ u8)
     }
 
@@ -457,9 +457,8 @@ fn byte_int(list<b8> src, int i) → int {
 @ private
 fn xor_pad(list<b8> key, int block, int mask) → list<b8> {
     mut list<u8> out ← []
-    mut int i ← 0
 
-    while i ≺ block {
+    for exclusive block let i {
         mut int b ← 0
 
         if i ≺ key.length() {
@@ -467,7 +466,6 @@ fn xor_pad(list<b8> key, int block, int mask) → list<b8> {
         }
 
         out.append((b ⊻ mask) ↦ u8 ⊥ 0)
-        i ← i + 1
     }
 
     return out ↦ list<b8>

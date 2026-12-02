@@ -207,24 +207,20 @@ fn equals<K>(K a, K b) → bool {
 @ private
 fn remove_at<K>(mut list<K> index, int positio) → void {
     mut list<K> out ← []
-    mut int i ← 0
 
-    while i ≺ index.length() {
+    for exclusive index.length() let i {
         let K ∪ none extans ← index.get(i)
 
         if extans ≡ null {
-            i ← i + 1
             continue
         }
 
         if i ≢ positio {
             out.append(extans)
         }
-
-        i ← i + 1
     }
 
-    while not index.is_empty() {
+    for ∞ until index.is_empty() {
         index.remove_last()
     }
 

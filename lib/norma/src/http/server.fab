@@ -292,8 +292,8 @@ fn line_has_token(string line, string folded_want) → bool {
     mut int i ← 0
     let int n ← line.length()
 
-    while i ≺ n {
-        while i ≺ n {
+    for ∞ until i ≽ n {
+        for ∞ until i ≽ n {
             let string c ← line[i ‥ i + 1]
 
             if c ≢ " " and c ≢ "\t" and c ≢ "," {
@@ -307,7 +307,7 @@ fn line_has_token(string line, string folded_want) → bool {
 
         mut int j ← i
 
-        while j ≺ n {
+        for ∞ until j ≽ n {
             let string c ← line[j ‥ j + 1]
 
             if c ≡ " " or c ≡ "\t" or c ≡ "," {
@@ -388,12 +388,9 @@ fn ascii_lower(string s) → string {
 fn lower_char(string c) → string {
     let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
-    mut int i ← 0
 
-    while i ≺ 26 {
+    for exclusive 26 let i {
         if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
-
-        i ← i + 1
     }
 
     return c

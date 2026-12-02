@@ -3,13 +3,13 @@ embed = true
 term = "rumpe"
 explains = ["rumpe"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "dum_stmt", "si_stmt", "arm", "rumpe_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "hole_type", "itera_stmt", "si_stmt", "arm", "rumpe_stmt", "assignment", "place", "comparison", "equality", "equality_tail", "additive_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "jump"
 canonical = true
 summary = "Breaks out of the innermost loop."
 syntax = "rumpe"
 aliases = ["break"]
-related = ["perge", "dum"]
+related = ["perge", "itera"]
 locale = "en"
 
 +++ faber
@@ -41,33 +41,23 @@ locale = "en"
 
 main {
     # Break when reaching 5
-    mut int i ← 0
-
-    while i ≺ 10 {
+    for exclusive 10 let i {
         if i ≡ 5 {
             break
         }
 
         print i
-        i ← i + 1
     }
 
     # Break in nested loop
-    mut int exterior ← 0
-
-    while exterior ≺ 3 {
-        mut int interior ← 0
-
-        while interior ≺ 10 {
+    for exclusive 3 let exterior {
+        for exclusive 10 let interior {
             if interior ≡ 2 {
                 break
             }
 
             print "exterior←§, interior←§"(exterior, interior)
-            interior ← interior + 1
         }
-
-        exterior ← exterior + 1
     }
 }
 

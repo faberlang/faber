@@ -147,7 +147,7 @@ fn campus_sparc_interpola_kernel_shape_lowers_and_validates() {
 nucleum cellula(f32 coordinata, i64 ultima) → i64 {
     varia i64 index ← 0
 
-    dum index ≺ ultima et ((index + 1) ↦ f32) ≼ coordinata {
+    itera ante ultima donec ((index + 1) ↦ f32) ≻ coordinata {
         index ← index + 1
     }
 
@@ -231,14 +231,12 @@ nucleum integra_orbitae<magnitudo NR, magnitudo N, magnitudo L>(tensor<f32, [NR,
         varia f32 y ← launches[[index, 1]]
         sit f32 r_max ← ((NR - 1) ↦ f32) * 0.25
         sit f32 lcfs_step ← lcfs[[0]]
-        varia i64 completed ← 0
         sit i64 steps ← 3
 
-        dum completed ≺ steps {
+        itera ante steps sit completed {
             sit i64 j ← completed.maximus(0).minimus(L - 1)
             sit f32 edge ← lcfs[[j]]
             x ← x + edge * 0.5
-            completed ← completed + 1
         }
 
         position_momentum_exitu[[particle]] ← [x, y, r_max, lcfs_step] ↦ vector<f32, magnitudo 4>

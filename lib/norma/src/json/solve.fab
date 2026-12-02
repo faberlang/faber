@@ -98,7 +98,7 @@ fn parse_object(string wire, int start) → cursor.ScanResult ⇥ string {
 
     if index ≺ wire_size and (wire.slice(index, index + 1)) ≡ "}" then return result(fields ↦ value, index + 1)
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         if (wire.slice(index, index + 1)) ≢ «"» {
             throw "expected JSON object key at position §"(index)
         }
@@ -145,7 +145,7 @@ fn parse_array(string wire, int start) → cursor.ScanResult ⇥ string {
 
     if index ≺ wire_size and (wire.slice(index, index + 1)) ≡ "]" then return result(items ↦ value, index + 1)
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let cursor.ScanResult item ← parse_value(wire, index)
         items.append(item.payload)
         index ← lexer.skip_whitespace(wire, item.index)
@@ -173,7 +173,7 @@ fn parse_string(string wire, int start) → cursor.ScanResult ⇥ string {
     mut string decoded ← ""
     mut int index ← start + 1
 
-    while index ≺ wire_size {
+    for ∞ until index ≽ wire_size {
         let string c ← wire.slice(index, index + 1)
 
         if c ≡ «"» then return result(decoded ↦ value, index + 1)
@@ -255,9 +255,8 @@ fn parse_hex_quad(string wire, int start) → int ⇥ string {
     }
 
     mut int scalar ← 0
-    mut int offset ← 0
 
-    while offset ≺ 4 {
+    for exclusive 4 let offset {
         let int ∪ none digit ← lexer.hex_value(wire.slice(start + offset, start + offset + 1))
 
         if digit is none {
@@ -265,7 +264,6 @@ fn parse_hex_quad(string wire, int start) → int ⇥ string {
         }
 
         scalar ← scalar * 16 + digit coalesce 0
-        offset ← offset + 1
     }
 
     return scalar
@@ -362,7 +360,7 @@ fn scan_integer_part(string wire, int start) → int ⇥ string {
             throw "invalid JSON number at position §"(start)
         }
 
-        while index ≺ wire_size and lexer.is_digit(wire[index ‥ index + 1]) {
+        for ∞ until index ≽ wire_size or not lexer.is_digit(wire[index ‥ index + 1]) {
             index ← index + 1
         }
     }
@@ -414,7 +412,7 @@ fn scan_digits(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size and lexer.is_digit(wire[index ‥ index + 1]) {
+    for ∞ until index ≽ wire_size or not lexer.is_digit(wire[index ‥ index + 1]) {
         index ← index + 1
     }
 

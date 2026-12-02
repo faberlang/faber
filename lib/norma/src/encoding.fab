@@ -67,7 +67,7 @@ fn base64(list<b8> data) → string {
     mut int i ← 0
     let int n ← data.length()
 
-    while i + 3 ≼ n {
+    for ∞ until i + 3 ≻ n {
         let int b0 ← byte_at(data, i)
         let int b1 ← byte_at(data, i + 1)
         let int b2 ← byte_at(data, i + 2)
@@ -119,7 +119,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
     mut list<int> sextets ← []
     mut int i ← 0
 
-    while i ≺ data.length() {
+    for ∞ until i ≽ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if c ≡ " " or c ≡ "\n" or c ≡ "\r" or c ≡ "\t" {
@@ -143,7 +143,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
     mut int pads ← 0
 
-    while i ≺ data.length() {
+    for ∞ until i ≽ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if c ≡ "=" {
@@ -161,10 +161,9 @@ fn decode_base64(string data) → list<b8> ⇥ string {
     }
 
     mut list<u8> out ← []
-    mut int j ← 0
     let int n ← sextets.length()
 
-    while j ≺ n {
+    for exclusive n step 4 let j {
         let int s0 ← sextets.get(j) coalesce 0
         let int s1 ← sextets.get(j + 1) coalesce 0
         let int s2 ← sextets.get(j + 2) coalesce 0
@@ -179,8 +178,6 @@ fn decode_base64(string data) → list<b8> ⇥ string {
         if j + 3 ≺ n {
             out.append(triple % 256 ↦ u8 ⊥ 0)
         }
-
-        j ← j + 4
     }
 
     return out ↦ list<b8>
@@ -223,9 +220,8 @@ fn decode_hex(string data) → list<b8> ⇥ string {
     }
 
     mut list<u8> out ← []
-    mut int i ← 0
 
-    while i ≺ data.length() {
+    for exclusive data.length() step 2 let i {
         let int ∪ none hi ← hex_value(data.slice(i, i + 1))
         let int ∪ none lo ← hex_value(data.slice(i + 1, i + 2))
 
@@ -234,7 +230,6 @@ fn decode_hex(string data) → list<b8> ⇥ string {
         }
 
         out.append(((hi ↦ int ⊥ 0) * 16 + (lo ↦ int ⊥ 0)) ↦ u8 ⊥ 0)
-        i ← i + 2
     }
 
     return out ↦ list<b8>
@@ -304,7 +299,7 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
     mut list<u8> out ← []
     mut int i ← 0
 
-    while i ≺ data.length() {
+    for ∞ until i ≽ data.length() {
         let string c ← data.slice(i, i + 1)
 
         if plus_space and c ≡ "+" {

@@ -31,7 +31,7 @@ fn pad2(int n) → string {
 fn pad4(int n) → string {
     mut string out ↤ n
 
-    while out.length() ≺ 4 {
+    for ∞ until out.length() ≽ 4 {
         out ← "0§"(out)
     }
 

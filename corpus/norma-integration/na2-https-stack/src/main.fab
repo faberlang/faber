@@ -41,7 +41,7 @@ fn run_serve() → void {
     fs.write_file(port_path(), port ↦ string)
     mut bool running ← true
 
-    while running {
+    for ∞ until not running {
         let server.Incoming incoming ← listener.accept()
         let string path ← incoming.req.path
 
@@ -73,7 +73,7 @@ fn wait_port() → string {
     let string path ← port_path()
     mut int spins ← 0
 
-    while not fs.exists(path) {
+    for ∞ until fs.exists(path) {
         time.sleep(50)
         spins ← spins + 1
 

@@ -72,7 +72,7 @@ class Deque<T> {
         if not self.head.is_empty() {
             # Rebalance: reverse head into tail so the head-side elements
             # become accessible from the tail end.
-            while not self.head.is_empty() {
+            for ∞ until self.head.is_empty() {
                 let T ∪ none moved ← self.head.remove_last()
 
                 if moved not is none {
@@ -92,7 +92,7 @@ class Deque<T> {
         if not self.tail.is_empty() {
             # Rebalance: reverse tail into head so the tail-side elements
             # become accessible from the head end.
-            while not self.tail.is_empty() {
+            for ∞ until self.tail.is_empty() {
                 let T ∪ none moved ← self.tail.remove_last()
 
                 if moved not is none {
@@ -136,11 +136,10 @@ class Deque<T> {
         mut list<T> out ← []
         # head is stored reversed (its tail is the queue head), so walk it
         # tail-first to emit in head order.
-        mut int i ← self.head.length()
+        let int n ← self.head.length()
 
-        while i ≻ 0 {
-            i ← i - 1
-            out.append(self.head[i])
+        for exclusive n let k {
+            out.append(self.head[n - 1 - k])
         }
 
         out.extend(self.tail)

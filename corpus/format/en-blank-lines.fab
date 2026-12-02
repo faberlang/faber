@@ -20,7 +20,7 @@ fn run(int n) → int {
         total ← 9
     }
 
-    while total ≺ 10 {
+    for ∞ until total ≽ 10 {
         total ← total + 1
 
         print total

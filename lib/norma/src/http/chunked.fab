@@ -30,7 +30,7 @@ fn decode(list<b8> data) → list<b8> ⇥ string {
     mut int i ← 0
     let int n ← data.length()
 
-    while i ≺ n {
+    for ∞ until i ≽ n {
         let int line_end ← find_crlf(data, i)
 
         if line_end ≺ 0 {
@@ -74,7 +74,7 @@ fn hex_string(int n) → string {
     mut string acc ← ""
     mut int v ← n
 
-    while v ≻ 0 {
+    for ∞ until v ≼ 0 {
         let int d ← v % 16
         acc ← digits[d ‥ d + 1] + acc
         v ← v / 16
@@ -96,7 +96,7 @@ fn at_crlf(list<b8> data, int i) → bool {
 fn find_crlf(list<b8> data, int start) → int {
     mut int i ← start
 
-    while i + 1 ≺ data.length() {
+    for ∞ until i + 1 ≽ data.length() {
         if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 then return i
 
         i ← i + 1
@@ -115,7 +115,7 @@ fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
     mut int extent ← 0
     mut int digits ← 0
 
-    while i ≺ end {
+    for ∞ until i ≽ end {
         let int d ← hex_digit(byte_at(data, i))
 
         if d ≺ 0 {
@@ -157,7 +157,7 @@ fn hex_digit(int n) → int {
 fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
     mut int i ← skip_bws(data, start, end)
 
-    while i ≺ end {
+    for ∞ until i ≽ end {
         if byte_at(data, i) ≢ 59 {
             throw "norma:http/chunked.decode: illegal extension"
         }
@@ -170,7 +170,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
 
         i ← i + 1
 
-        while i ≺ end and is_tchar(byte_at(data, i)) {
+        for ∞ until i ≽ end or not is_tchar(byte_at(data, i)) {
             i ← i + 1
         }
 
@@ -189,7 +189,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
             elif is_tchar(byte_at(data, i)) {
                 i ← i + 1
 
-                while i ≺ end and is_tchar(byte_at(data, i)) {
+                for ∞ until i ≽ end or not is_tchar(byte_at(data, i)) {
                     i ← i + 1
                 }
             }
@@ -205,7 +205,7 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
 fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
     mut int i ← start
 
-    while i ≺ end {
+    for ∞ until i ≽ end {
         let int n ← byte_at(data, i)
 
         if n ≡ 13 or n ≡ 10 {
@@ -237,7 +237,7 @@ fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
 fn skip_bws(list<b8> data, int start, int end) → int {
     mut int i ← start
 
-    while i ≺ end {
+    for ∞ until i ≽ end {
         let int n ← byte_at(data, i)
 
         if n ≢ 32 and n ≢ 9 then return i
@@ -292,7 +292,7 @@ fn skip_trailers(list<b8> data, int start) → int ⇥ string {
     mut int i ← start
     let int n ← data.length()
 
-    while i ≺ n {
+    for ∞ until i ≽ n {
         let int line_end ← find_crlf(data, i)
 
         if line_end ≺ 0 {

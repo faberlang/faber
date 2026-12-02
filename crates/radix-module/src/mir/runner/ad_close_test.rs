@@ -46,11 +46,9 @@ functio defice(numerus n) → numerus ⇥ textus {
 
 @ ad 'numeri:cuncti'
 functio cuncti() fiunt → numerus {
-    varia numerus i ← 0
-    dum verum {
+    itera ∞ sit i donec falsum {
         nota "produce §"(i)
         cede i
-        i ← i + 1
     }
 }
 "#;

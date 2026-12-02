@@ -451,7 +451,7 @@ functio incertum() → bivalens {
 }
 incipit {
     sit lista<numerus> source ← own [1, 2, 3]
-    dum incertum() {
+    itera ∞ donec non incertum() {
         sit lista<numerus> moved ← own source
     }
 }

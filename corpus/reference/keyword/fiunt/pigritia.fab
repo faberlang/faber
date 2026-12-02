@@ -35,7 +35,7 @@ locale = "la"
 functio potentiae() fiunt → numerus {
     varia numerus n ← 1
 
-    dum verum {
+    itera ∞ donec falsum {
         nota "produco §"(n)
         cede n
         n ← n * 2

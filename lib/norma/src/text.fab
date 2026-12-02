@@ -27,11 +27,11 @@ locale = "en"
 # Edge: v1 walks the compiler-owned sectio index space.
 @ public
 fn reverse(string s) → string {
-    mut int i ← s.length()
+    let int n ← s.length()
     mut string out ← ""
 
-    while i ≻ 0 {
-        i ← i - 1
+    for exclusive n let k {
+        let int i ← n - 1 - k
         out ← out + s[i ‥ i + 1]
     }
 
@@ -76,7 +76,7 @@ fn count(string s, string pattern) → int {
 
     # Advance by the query length on a match so overlapping occurrences are
     # intentionally not counted.
-    while pos + pattern_length ≼ s.length() {
+    for ∞ until pos + pattern_length ≻ s.length() {
         if s[pos ‥ pos + pattern_length] ≡ pattern {
             count ← count + 1
             pos ← pos + pattern_length
@@ -258,7 +258,7 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
     let string nl ← newline()
     mut int pos ← search_from
 
-    while pos ≺ document.length() {
+    for ∞ until pos ≽ document.length() {
         if document[pos ‥ pos + 1] ≡ nl {
             let int line_start ← pos + 1
 
@@ -290,7 +290,7 @@ fn trim_trailing_newlines(string s) → string {
     mut int len ← s.length()
     let string nl ← newline()
 
-    while len ≻ 0 and s[len - 1 ‥ len] ≡ nl {
+    for ∞ until len ≼ 0 or s[len - 1 ‥ len] ≢ nl {
         len ← len - 1
     }
 
@@ -427,9 +427,8 @@ fn split_n(string s, string separator, int limit) → list<string> {
 
     mut list<string> out ← []
     mut string rest ← s
-    mut int cuts ← 0
 
-    while cuts ≺ limit - 1 {
+    for exclusive limit - 1 {
         let int pos ← index_of(rest, separator)
 
         if pos ≺ 0 {
@@ -439,7 +438,6 @@ fn split_n(string s, string separator, int limit) → list<string> {
 
         out.append(rest[0 ‥ pos])
         rest ← rest[pos + separator.length() ‥ rest.length()]
-        cuts ← cuts + 1
     }
 
     out.append(rest)
@@ -452,12 +450,8 @@ fn index_of(string s, string needle) → int {
 
     if nlen ≡ 0 then return 0
 
-    mut int i ← 0
-
-    while i + nlen ≼ s.length() {
+    for exclusive s.length() - nlen + 1 let i {
         if s[i ‥ i + nlen] ≡ needle then return i
-
-        i ← i + 1
     }
 
     return -1

@@ -81,12 +81,9 @@ fn ascii_lower(string s) → string {
 fn lower_char(string c) → string {
     let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
-    mut int i ← 0
 
-    while i ≺ 26 {
+    for exclusive 26 let i {
         if upper[i ‥ i + 1] ≡ c then return lower[i ‥ i + 1]
-
-        i ← i + 1
     }
 
     return c

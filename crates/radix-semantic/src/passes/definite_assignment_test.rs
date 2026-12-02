@@ -973,7 +973,7 @@ fn handled_assignment_loop_jumps_and_partial_exit() {
     let accepted = crate::test_support::analyze_source_la(
         r#"
 functio pick() → numerus {
-    dum verum {
+    itera ∞ {
         varia numerus x
         fac { x ← 1 } cape err { perge }
         nota x

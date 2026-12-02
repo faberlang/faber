@@ -2,7 +2,7 @@
 embed = true
 term = "↦"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "type_arguments", "type_argument", "shape_suffix", "sit_decl", "redde_stmt", "si_stmt", "arm", "else_arm", "assignment", "place", "dum_stmt", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "bitwise_and_expr", "shift_expr", "optional_suffix", "cast_expr", "inline_default", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "type_arguments", "type_argument", "shape_suffix", "sit_decl", "redde_stmt", "si_stmt", "arm", "else_arm", "assignment", "place", "itera_stmt", "comparison", "equality", "equality_tail", "additive_expr", "multiplicative_expr", "bitwise_and_expr", "shift_expr", "optional_suffix", "cast_expr", "inline_default", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal"]
 category = "conversion"
 canonical = false
 summary = "GGUF/safetensors-style data edge: list<b8> fixture → LE dims + flat lista<f32> → ↦ tensor<f32, [2, 8]>."
@@ -60,19 +60,13 @@ fn powerTwo(int n) → float {
     mut float result ← 1.0
 
     if n ≽ 0 {
-        mut int i ← 0
-
-        while i ≺ n {
+        for exclusive n {
             result ← result * 2.0
-            i ← i + 1
         }
     }
     else {
-        mut int i ← n
-
-        while i ≺ 0 {
+        for exclusive -n {
             result ← result / 2.0
-            i ← i + 1
         }
     }
 
@@ -104,11 +98,9 @@ fn f32le(list<b8> buf, int off) → f32 {
 
 fn decodeFlat(list<b8> buf, int off, int count) → list<f32> {
     mut list<f32> out ← empty
-    mut int i ← 0
 
-    while i ≺ count {
+    for exclusive count let i {
         out.append(f32le(buf, off + i * 4))
-        i ← i + 1
     }
 
     return out

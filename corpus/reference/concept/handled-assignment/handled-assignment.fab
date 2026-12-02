@@ -93,11 +93,9 @@ fn conditional_recover(bool condition, bool fail) → int {
 }
 
 fn loop_exits() → int {
-    mut int count ← 0
     mut int total ← 0
 
-    while count ≺ 2 {
-        count ← count + 1
+    for range 1 … 2 let count {
         let int value
 
         do {
@@ -110,7 +108,7 @@ fn loop_exits() → int {
         total ← total + value
     }
 
-    while true {
+    for ∞ {
         let int value
 
         do {

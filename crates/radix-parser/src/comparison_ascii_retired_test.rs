@@ -68,7 +68,7 @@ fn chained_ascii_comparisons_all_report() {
 fn glyph_comparisons_are_accepted() {
     for source in [
         "incipit { si a ≺ b { nulla } }",
-        "incipit { dum a ≻ b { nulla } }",
+        "incipit { itera ∞ donec a ≼ b { nulla } }",
         "incipit { si a ≼ b { nulla } }",
         "incipit { si a ≽ b { nulla } }",
         "sit _ x ← a ≺ b aut c ≻ d",

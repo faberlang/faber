@@ -9,11 +9,11 @@ fn a_switch_with_a_break_keeps_the_if_chain() {
     // `switch` it would leave the switch instead, so the arm that holds one
     // keeps the whole statement on the chain.
     let code = emitted(
-        "main {\n    mut int n ← 0\n    while n ≺ 3 {\n        n ← n + 1\n        switch n {\n            case 2 { print \"two\" }\n            case 3 { break }\n            default { print \"other\" }\n        }\n    }\n    print n\n}",
+        "main {\n    mut int n ← 0\n    for ∞ until n ≽ 3 {\n        n ← n + 1\n        switch n {\n            case 2 { print \"two\" }\n            case 3 { break }\n            default { print \"other\" }\n        }\n    }\n    print n\n}",
     );
     assert!(!code.contains("switch ("), "{code}");
     assert!(
-        code.contains("} else if (faber_t0 == INT64_C(3)) {"),
+        code.contains("} else if (faber_t1 == INT64_C(3)) {"),
         "{code}"
     );
 }

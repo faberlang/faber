@@ -32,7 +32,7 @@ kernel part_f2_while<size N, size P, size K>(tensor<f32, [K]> gpx, tensor<f32, [
         mut i32 k ← p
         mut f32 acc ← 0.0
 
-        while k ≺ kn {
+        for exclusive kn until k ≽ kn {
             acc ← acc + gpw[[i, k]] * gpx[[k]]
             k ← k + stride
         }

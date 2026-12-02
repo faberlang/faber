@@ -44,7 +44,7 @@ fn wait_port() → string {
     let string path ← port_path()
     mut int spins ← 0
 
-    while not fs.exists(path) {
+    for ∞ until fs.exists(path) {
         time.sleep(50)
         spins ← spins + 1
 

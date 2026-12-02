@@ -155,22 +155,21 @@ fn a_diverging_branch_does_not_kill_the_name_after_the_join() {
 #[test]
 fn moving_an_outer_binding_in_a_while_body_is_moved_in_loop() {
     let body = format!(
-        "{LOCAL}    mut bool c ← true\n    while c {{\n        eat(own a)\n        c ← false\n    }}"
+        "{LOCAL}    mut bool c ← true\n    for ∞ until not c {{\n        eat(own a)\n        c ← false\n    }}"
     );
     assert_eq!(main_body(&body), [Some(DiagnosticId::MovedInLoop)]);
-    let exclusive =
-        "fn f(own list<int> p, bool c) → void {\n    while c {\n        eat(own p)\n    }\n}";
+    let exclusive = "fn f(own list<int> p, bool c) → void {\n    for ∞ until not c {\n        eat(own p)\n    }\n}";
     assert_eq!(func(exclusive), [Some(DiagnosticId::MovedInLoop)]);
 }
 
 #[test]
 fn a_loop_that_reassigns_or_leaves_after_the_move_is_fine() {
     let reassign = format!(
-        "{LOCAL}    mut bool c ← true\n    while c {{\n        eat(own a)\n        a ← [2]\n        c ← false\n    }}"
+        "{LOCAL}    mut bool c ← true\n    for ∞ until not c {{\n        eat(own a)\n        a ← [2]\n        c ← false\n    }}"
     );
     assert_eq!(main_body(&reassign), [] as [Option<DiagnosticId>; 0]);
     let leaves = format!(
-        "{LOCAL}    mut bool c ← true\n    while c {{\n        eat(own a)\n        break\n    }}"
+        "{LOCAL}    mut bool c ← true\n    for ∞ until not c {{\n        eat(own a)\n        break\n    }}"
     );
     assert_eq!(main_body(&leaves), [] as [Option<DiagnosticId>; 0]);
 }
@@ -178,7 +177,7 @@ fn a_loop_that_reassigns_or_leaves_after_the_move_is_fine() {
 #[test]
 fn a_break_in_a_nested_loop_does_not_leave_the_outer_loop() {
     let body = format!(
-        "{LOCAL}    mut bool c ← true\n    mut bool d ← true\n    while c {{\n        eat(own a)\n        while d {{\n            d ← false\n            break\n        }}\n        c ← false\n    }}"
+        "{LOCAL}    mut bool c ← true\n    mut bool d ← true\n    for ∞ until not c {{\n        eat(own a)\n        for ∞ until not d {{\n            d ← false\n            break\n        }}\n        c ← false\n    }}"
     );
     assert_eq!(main_body(&body), [Some(DiagnosticId::MovedInLoop)]);
 }
@@ -186,14 +185,14 @@ fn a_break_in_a_nested_loop_does_not_leave_the_outer_loop() {
 #[test]
 fn a_return_inside_a_closure_does_not_leave_the_loop() {
     let body = format!(
-        "{LOCAL}    mut bool c ← true\n    while c {{\n        eat(own a)\n        let () → int f ← () → int ∴ do {{\n            return 1\n        }}\n        print f()\n        c ← false\n    }}"
+        "{LOCAL}    mut bool c ← true\n    for ∞ until not c {{\n        eat(own a)\n        let () → int f ← () → int ∴ do {{\n            return 1\n        }}\n        print f()\n        c ← false\n    }}"
     );
     assert_eq!(main_body(&body), [Some(DiagnosticId::MovedInLoop)]);
 }
 
 #[test]
 fn a_return_in_a_nested_loop_still_leaves_the_function() {
-    let body = "fn f(own list<int> p, bool c, bool d) → void {\n    while c {\n        eat(own p)\n        while d {\n            return\n        }\n    }\n}";
+    let body = "fn f(own list<int> p, bool c, bool d) → void {\n    for ∞ until not c {\n        eat(own p)\n        for ∞ until not d {\n            return\n        }\n    }\n}";
     assert_eq!(func(body), [] as [Option<DiagnosticId>; 0]);
 }
 

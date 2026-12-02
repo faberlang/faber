@@ -2,7 +2,7 @@
 embed = true
 term = "ref-optional-cursor"
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "dum_stmt", "si_stmt", "arm", "redde_stmt", "assignment", "place", "member_suffix", "equality", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "typed_constructor", "field_list", "field_init", "nota_stmt", "incipit_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "ref_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "si_stmt", "arm", "redde_stmt", "assignment", "place", "member_suffix", "equality", "equality_tail", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "typed_constructor", "field_list", "field_init", "nota_stmt", "incipit_stmt"]
 category = "binding"
 summary = "A ref cursor over T ∪ none walks a read-only linked list: the loop test narrows it, a re-point moves it."
 syntax = "ref <reference type> ∪ none <name> ← <place>"
@@ -49,7 +49,7 @@ class Node {
 fn last(Node head) → int {
     ref Node ∪ none cur ← head
 
-    while cur not is none {
+    for ∞ until cur is none {
         if cur.next is none then return cur.value
 
         cur ← cur.next
@@ -64,7 +64,7 @@ fn length(Node head) → int {
     ref Node ∪ none cur ← head
     mut int count ← 0
 
-    while cur not is none {
+    for ∞ until cur is none {
         count ← count + 1
         cur ← cur.next
     }

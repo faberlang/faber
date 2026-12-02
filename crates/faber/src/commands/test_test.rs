@@ -571,7 +571,7 @@ fn a_failed_case_reports_its_message_and_keeps_the_output_it_printed() {
 #[test]
 fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
     let report = run_english(
-        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    while true { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
+        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    for ∞ until false { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.failed(), 1, "{report:?}");

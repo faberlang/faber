@@ -489,9 +489,8 @@ fn join_two(string base, string segment) → string {
 fn glob(string root, string pattern) → list<string> ⇥ string {
     let list<string> segments ← pattern.split("/")
     mut list<string> candidatos ← [root]
-    mut int index ← 0
 
-    while index ≺ segments.length() {
+    for exclusive segments.length() let index {
         let string segment ← segments.get(index) coalesce ""
 
         if segment ≡ "" {
@@ -525,7 +524,6 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
         }
 
         candidatos ← proximos
-        index ← index + 1
     }
 
     return candidatos
