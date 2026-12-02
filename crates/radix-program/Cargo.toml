@@ -59,6 +59,9 @@ postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 faber = { path = "../faber", default-features = false, features = ["run", "hir-faber"] }
 # RP5: moved mir tests build temp package fixtures (`test_temp_dir`).
 tempfile = "3"
+# The cross-module numeric-kernel corpus test drives the same forked JIT case route `faber test`
+# uses, so its attempt verdicts and captured streams come from the proba execution types.
+proba = { path = "../proba" }
 wasmi = "0.46"
 wasmparser = "0.261"
 

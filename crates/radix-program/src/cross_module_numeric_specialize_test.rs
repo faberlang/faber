@@ -5,8 +5,11 @@
 //! retention of `SEM011 numeric_param_cross_module_unspecialized` on unsupported targets.
 
 use std::fs;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use proba::{AttemptVerdict, CaseExecutor, TestCase};
 use radix_module::Output;
 use radix_module::codegen::Target;
 use radix_module::diagnostics::DiagnosticId;
@@ -17,6 +20,38 @@ use crate::analyze::analyze_package;
 use crate::mir::with_interpreted_lowered_package_mir;
 use crate::rust_target::compile_package_rust;
 use crate::test_support::{test_analysis_seams, test_mir_seams, test_temp_dir};
+
+/// One `faber test`-style JIT case: forks a child that builds the image through
+/// [`faber_cli::package::run_test_case`] and runs it, so a refusal or trap fails instead of
+/// terminating the test process.
+fn run_cpu_jit_case<'mir>(
+    package_dir: &Path,
+    lowered: &'mir crate::mir::LoweredMirUnit<'mir>,
+    function: radix_mir::MirFunctionId,
+) -> proba::Attempt {
+    let validated = &lowered.validated;
+    let interner = &lowered.interner;
+    let session = faber_cli::package::CaseDeviceSession::Cpu {
+        input: package_dir,
+        lowered,
+        workers: None,
+        deterministic_kernels: false,
+        providers_none: false,
+        partitions: NonZeroU32::MIN,
+    };
+    let mut executor = faber_cli::package::JitCaseExecutor::new(
+        |_| Some(function),
+        |entry| faber_cli::package::run_test_case(validated, interner, entry, &session),
+    );
+    let case = TestCase {
+        def_id: radix_module::hir::DefId(0),
+        name: "cross-module-numeric-kernel-cpu".to_owned(),
+        suite_path: String::new(),
+        span: radix_module::lexer::Span::default(),
+        modifiers: Vec::new(),
+    };
+    executor.run_attempt(&case, Some(Duration::from_secs(120)))
+}
 
 fn rust_target() -> Target {
     Target::from_spelling("rust").expect("rust target spelling")
@@ -1045,13 +1080,14 @@ fn package_cross_module_numeric_corpus_helper_lowers() {
 fn package_cross_module_numeric_kernel_corpus_lowers() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/behavior/monomorphization/cross-module-numeric-kernel-helper");
+    let package_dir = dir.clone();
     with_interpreted_lowered_package_mir(
         &Config::default().with_target(Target::MirClif),
         &dir.join("main.fab"),
         &test_mir_seams(),
         |lowered| {
-            let names: Vec<String> = lowered
-                .validated
+            let validated = &lowered.validated;
+            let names: Vec<String> = validated
                 .program()
                 .functions
                 .iter()
@@ -1064,6 +1100,37 @@ fn package_cross_module_numeric_kernel_corpus_lowers() {
                     "expected two concrete {name} instances, got {names:?}"
                 );
             }
+
+            // The CPU code-generation stages: run `main` through the same per-case JIT route
+            // `faber run --target clif-jit --device cpu` takes, with a fresh CPU device session.
+            // A bf16 tensor-element instantiation that KIR validation refuses, or a kernel the
+            // CPU lowering declines, ends the child as a refusal and fails this assertion.
+            // The entry is the runner's synthetic main: no name, no source, no parameters
+            // (`radix_mir::names::MirNames::is_entry_function` minus the alias checks).
+            let main_id = validated
+                .program()
+                .functions
+                .iter()
+                .find(|f| {
+                    f.name.is_none()
+                        && f.source.is_none()
+                        && f.shader_stage.is_none()
+                        && f.params.is_empty()
+                })
+                .map(|f| f.id)
+                .expect("entry main lowers into the merged package MIR");
+            let attempt = run_cpu_jit_case(&package_dir, lowered, main_id);
+            assert!(
+                matches!(attempt.verdict, AttemptVerdict::Completed),
+                "CPU JIT run of the cross-module numeric kernel package did not complete: \nstdout: {:?}\nstderr: {:?}",
+                attempt.stdout,
+                attempt.stderr
+            );
+            assert!(
+                attempt.stdout.contains(&"ok".to_owned()) && !attempt.stdout.contains(&"fail".to_owned()),
+                "CPU JIT run printed the wrong verdict: {:?}",
+                attempt.stdout
+            );
         },
     )
     .expect("cross-module numeric kernel corpus lowering succeeds");

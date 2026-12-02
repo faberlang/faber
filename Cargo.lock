@@ -1575,6 +1575,7 @@ dependencies = [
  "faber",
  "handroll",
  "postcard",
+ "proba",
  "radix-codegen-shared",
  "radix-mir",
  "radix-mir-clif",
