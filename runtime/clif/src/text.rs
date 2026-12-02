@@ -6,7 +6,7 @@ use radix_runtime_contract::trap::{Trap, TrapKind};
 use crate::arena::{Arena, ArenaPointer, out_of_memory};
 use crate::interval::{interval_parts, interval_stride};
 use crate::list::{List, clamp_range, list_new_from};
-use crate::values::{Present, TAG_BITS, TAG_CHAR, TAG_TEXT};
+use crate::values::{Present, TAG_BITS, TAG_CHAR, TAG_INT, TAG_TEXT};
 use crate::{
     emit, exit_contract_trap, exit_trap, index_trap, regex_program, tokens, window_trap_if_negative,
 };
@@ -689,6 +689,44 @@ pub unsafe extern "C" fn __faber_clif_v1_text_test(
         1 => left.ends_with(&*right),
         _ => left.contains(&*right),
     })
+}
+
+/// Find a needle at or after a character offset, returning an optional character index.
+///
+/// # Safety
+///
+/// Both handles address well-formed texts and `arena` is live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_find(
+    arena: *const Arena,
+    handle: *const u8,
+    needle: *const u8,
+    offset: i64,
+) -> *const Present {
+    if offset < 0 {
+        exit_contract_trap(Trap::NegativeIndex, TrapKind::ProgramLogic);
+    }
+    let text = text_str(unsafe { text_bytes(handle) });
+    let needle = text_str(unsafe { text_bytes(needle) });
+    let Ok(offset) = usize::try_from(offset) else {
+        return std::ptr::null();
+    };
+    let byte_offset = if offset == 0 {
+        0
+    } else if let Some((byte, _)) = text.char_indices().nth(offset) {
+        byte
+    } else if text.chars().count() == offset {
+        text.len()
+    } else {
+        return std::ptr::null();
+    };
+    match text[byte_offset..].find(&*needle) {
+        Some(byte) => arena.put(Present {
+            tag: TAG_INT,
+            bits: (offset + text[byte_offset..byte_offset + byte].chars().count()) as i64,
+        }),
+        None => std::ptr::null(),
+    }
 }
 
 /// The pieces of a text between delimiters.

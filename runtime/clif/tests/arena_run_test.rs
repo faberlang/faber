@@ -128,6 +128,10 @@ unsafe extern "C" fn contract_trap_route(arena: *const c_void) -> i32 {
             let text = faber_rt_clif::text_from_utf8(unsafe { &*arena }, b"");
             unsafe { faber_rt_clif::__faber_clif_v1_text_slice(arena, text, -1, 0) };
         }
+        "negative-find" => {
+            let text = faber_rt_clif::text_from_utf8(unsafe { &*arena }, b"");
+            unsafe { faber_rt_clif::__faber_clif_v1_text_find(arena, text, text, -1) };
+        }
         "map" => {
             let map = faber_rt_clif::__faber_clif_v1_map_new(arena, 0);
             unsafe { faber_rt_clif::__faber_clif_v1_map_get(arena, map, 0, 0) };
@@ -164,6 +168,7 @@ fn contract_trap_routes_keep_details_and_plain_user_text() {
             .line(),
         ),
         ("negative-window", Trap::NegativeIndex.line()),
+        ("negative-find", Trap::NegativeIndex.line()),
         ("map", Trap::MapMissingKey.line()),
         (
             "lookalike",

@@ -2336,6 +2336,31 @@ fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
 }
 
 #[test]
+fn text_find_returns_character_indices_and_observes_boundaries() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, "aé漢é".as_bytes());
+    let find = |needle: &str, offset| unsafe {
+        __faber_clif_v1_text_find(arena, text, text_new(arena, needle.as_bytes()), offset)
+            .as_ref()
+            .map(|present| (present.tag, present.bits))
+    };
+    assert_eq!(find("é", 0), Some((TAG_INT, 1)));
+    assert_eq!(find("é", 2), Some((TAG_INT, 3)));
+    assert_eq!(find("漢é", 1), Some((TAG_INT, 2)));
+    assert_eq!(find("x", 0), None);
+    assert_eq!(find("", 4), Some((TAG_INT, 4)));
+    assert_eq!(find("é", 4), None);
+    assert_eq!(find("", 5), None);
+    assert_eq!(find("", i64::MAX), None);
+    let empty = text_new(arena, b"");
+    let found = unsafe { __faber_clif_v1_text_find(arena, empty, empty, 0).as_ref() };
+    assert_eq!(
+        found.map(|value| (value.tag, value.bits)),
+        Some((TAG_INT, 0))
+    );
+}
+
+#[test]
 fn unsigned_tensor_cells_keep_decimal_display_order_and_sum() {
     let arena = crate::test_arena_ptr();
     let high = (1_u64 << 63).cast_signed();
