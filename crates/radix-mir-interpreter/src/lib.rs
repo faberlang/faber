@@ -103,6 +103,11 @@ mod shape_size_test;
 pub mod store;
 mod tensor_lift;
 mod text_slice;
+// The find dispatcher will use this once the MIR collection operation is wired up.
+#[allow(dead_code)]
+mod text_find;
+#[cfg(test)]
+mod text_find_test;
 
 // `Runner` execution methods by concern.
 mod calls;
