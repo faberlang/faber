@@ -851,9 +851,8 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
-        // An all-interval head walks aligned range members: the checker admits
-        // exactly the interval heads whose literal lengths it proved equal, so
-        // lowering settles bounds and strides as constants and shares one index.
+        // An all-interval head shares one index. The checker also admits some
+        // dynamic implied heads, which the static-only range path refuses.
         if sources.len() >= 2
             && sources.len() == bindings.len()
             && sources
@@ -1113,10 +1112,9 @@ impl FunctionBuilder<'_> {
 
     /// Lower aligned range sources with one shared member index and no truncation.
     ///
-    /// Every source is a direct interval whose bounds and stride the checker
-    /// proved literal (its equal-length law refused every other head), so each
-    /// axis settles as constants in source order: `start`, `end`, and the stride
-    /// magnitude. A non-positive literal authored stride traps
+    /// This static path requires direct intervals with constant bounds and
+    /// strides. Each axis settles as constants in source order: `start`, `end`,
+    /// and the stride magnitude. A non-positive literal authored stride traps
     /// `range step must be positive` at entry, even when the walk is empty. The
     /// shared index runs `0 .. length`; binder `k` takes its axis's `k`-th member
     /// `start ± k * stride`, with implied starts always ascending. The loop body
@@ -1124,8 +1122,8 @@ impl FunctionBuilder<'_> {
     ///
     /// # Errors
     /// Non-const bounds or strides, a literal length that overflows the walk
-    /// count, or unequal literal lengths return `None` (the checker's own laws
-    /// refuse those heads; lowering mirrors them rather than inventing a walk).
+    /// count, or unequal literal lengths return `None`. Some dynamic implied
+    /// heads are admitted by the checker but are not yet lowered here.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1199,9 +1197,8 @@ impl FunctionBuilder<'_> {
                 ascending: *implied_start || start_value <= end_value,
                 length,
             });
-            if authored && stride <= 0 {
-                break;
-            }
+            // Inspect every axis before emitting a trap. A later dynamic bound or
+            // stride must not be silently skipped by the static-only path.
         }
         // An authored stride is validated positive at entry, even when the walk
         // is empty: the trap precedes the loop so no member is ever produced.

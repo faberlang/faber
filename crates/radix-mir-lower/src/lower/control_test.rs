@@ -3294,6 +3294,54 @@ fn implied_lockstep_nonpositive_strides_trap_before_any_member() {
 }
 
 #[test]
+fn invalid_lockstep_stride_does_not_hide_a_later_dynamic_axis() {
+    for dynamic_step in [false, true] {
+        let mut types = TypeTable::new();
+        let numerus = types.primitive(Primitive::Int);
+        let interval = types.intervallum(numerus);
+        let vacuum = types.primitive(Primitive::Void);
+        let mut builder = FunctionBuilder::new(&types);
+        builder.add_param(DefId(71), Symbol(72), numerus, HirParamMode::Owned, Span::default());
+        let entry = builder.fresh_block(Span::default());
+        builder.switch_to(entry);
+        let first = stepped_lockstep_source(0, -2, 3, numerus, interval);
+        let mut later = implied_lockstep_source(2, HirRangeKind::Exclusive, HirId(4), numerus, interval);
+        let dynamic = HirExpression {
+            id: HirId(7),
+            kind: HirExpressionKind::Path(DefId(71)),
+            ty: Some(numerus),
+            span: Span::default(),
+        };
+        if let HirExpressionKind::Range { end, step, .. } = &mut later.kind {
+            if dynamic_step {
+                *step = Some(Box::new(dynamic));
+            } else {
+                *end = Box::new(dynamic);
+            }
+        }
+        let body = HirBlock::simple(Vec::new(), None, Span::default());
+        let expr =
+            HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
+        let result = builder.lower_itera_lockstep_expr(
+            &[first, later],
+            &[],
+            &[(BINDER, ITEM), (DefId(32), Symbol(8))],
+            &body,
+            &expr,
+        );
+        assert!(result.is_none(), "the static path must not skip later evaluation");
+        let expected = if dynamic_step {
+            "unsupported_mir_lowering_iteration_lockstep_range_stride_before_mir_lowering_not_yet"
+        } else {
+            "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
+        };
+        assert_eq!(builder.errors[0].issue, expected);
+        assert!(builder.blocks[entry.0 as usize].statements.is_empty());
+        assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+    }
+}
+
+#[test]
 fn range_first_lowering_builds_optional_counter_for_both_forms() {
     use radix_hir::HirReductionOp;
     use radix_mir::MirOptionOp;
