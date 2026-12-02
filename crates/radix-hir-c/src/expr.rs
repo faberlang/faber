@@ -2392,6 +2392,18 @@ impl Emitter<'_> {
                 bindings.push_str(&self.bind(operand)?);
             }
         }
+        // An installed handler or the enclosing function's error channel receives
+        // the mismatch, so its text must outlive this statement: the arena owns a
+        // copy of the formatted reason. Without a destination the run traps with
+        // the same words from the stack buffer.
+        let catchable = self.channels.last().is_some()
+            || self
+                .current
+                .and_then(|current| self.functions.get(&current))
+                .is_some_and(|current| current.err.is_some());
+        if catchable {
+            self.support.need(Helper::Arena);
+        }
         let mut guard = String::new();
         for group in groups {
             if group.len() < 2 {
@@ -2422,13 +2434,18 @@ impl Emitter<'_> {
             self.temps += 1;
             guard.push_str(&format!("int64_t {cell} = {}; ", extents[0]));
             for other in &extents[1..] {
-                self.support.need(Helper::Trap);
-                guard.push_str(&format!(
-                    "if ({cell} != {other}) {{ char faber_reason[128]; \
-                     (void)snprintf(faber_reason, sizeof faber_reason, \
-                     \"tensor runtime shape mismatch: %\" PRId64 \" != %\" PRId64, \
-                     {cell}, {other}); faber_trap(faber_reason); }} "
-                ));
+                let reason = format!(
+                    "char faber_reason[128]; (void)snprintf(faber_reason, \
+                     sizeof faber_reason, \"tensor runtime shape mismatch: %\" \
+                     PRId64 \" != %\" PRId64, {cell}, {other}); "
+                );
+                let route = if catchable {
+                    self.fault_route("faber_text_copy(faber_a, faber_reason, strlen(faber_reason))")
+                } else {
+                    self.support.need(Helper::Trap);
+                    "faber_trap(faber_reason);".to_owned()
+                };
+                guard.push_str(&format!("if ({cell} != {other}) {{ {reason}{route} }} "));
             }
         }
         Ok((bindings, guard))

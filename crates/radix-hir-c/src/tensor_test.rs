@@ -406,6 +406,36 @@ fn a_size_generic_call_fails_the_run_when_its_argument_extents_disagree() {
 }
 
 #[test]
+fn a_size_generic_call_mismatch_reaches_the_catch_handler() {
+    let code = crate::test_support::program(
+        "size_generic_mismatch_catch.fab",
+        &crate::test_support::inline(
+            "fn same_rows<size N>(ref tf32[size N, 2] left, ref tf32[size N, 2] right) → int {\n    print \"entered\"\n    return left.length()\n}\nfn runtime_extent(int value) → int {\n    return value\n}\nmain {\n    let int n ← runtime_extent(2)\n    let int m ← runtime_extent(3)\n    let list<f32> flat_left ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> flat_right ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n    let tf32[size n, 2] left ← flat_left ↦ tensor<f32, [size n, 2]>\n    let tf32[size m, 2] right ← flat_right ↦ tensor<f32, [size m, 2]>\n    do {\n        print same_rows(left, left)\n        print same_rows(left, right)\n    }\n    catch err {\n        print \"shape mismatch\"\n    }\n}",
+        ),
+    );
+    assert_eq!(
+        run_c_code(&code),
+        "entered\n4\nshape mismatch\n",
+        "the shape guard must reach the handler instead of trapping"
+    );
+}
+
+#[test]
+fn a_size_generic_mismatch_propagates_through_a_failable_caller() {
+    let code = crate::test_support::program(
+        "size_generic_mismatch_forwarded.fab",
+        &crate::test_support::inline(
+            "fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {\n    return a[[0]] + b[[0]]\n}\nfn outer(int n, int m) → f32 ⇥ string {\n    let size N ← n\n    let size M ← m\n    let tensor<f32, [size N]> a ← tf32[size N] {}\n    let tensor<f32, [size M]> b ← tf32[size M] {}\n    return first_sum(a, b)\n}\nmain {\n    do {\n        print outer(2, 3)\n    }\n    catch err {\n        print err\n    }\n}",
+        ),
+    );
+    assert_eq!(
+        run_c_code(&code),
+        "tensor runtime shape mismatch: 2 != 3\n",
+        "a caller's channel must receive the message after the callee returns"
+    );
+}
+
+#[test]
 fn runtime_size_lift_constructs_empty_and_filled_tensors_with_a_guarded_extent() {
     let code = crate::test_support::program(
         "tensor_runtime_extent.fab",
