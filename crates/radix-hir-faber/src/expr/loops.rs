@@ -937,6 +937,23 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
+    /// Emit a reduction or scan directive without localizing its mode word.
+    pub(crate) fn write_reduction_thread_clause(
+        &self,
+        authored: Option<radix_hir::HirFilumDirective>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        if let Some(mode) = authored {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Filum));
+            writer.write(match mode {
+                radix_hir::HirFilumDirective::Lane => " lane",
+                radix_hir::HirFilumDirective::Ordered => " ordered",
+            });
+        }
+    }
+
     /// Emit the authored thread directive clause, if present.
     pub(super) fn write_thread_clause(
         &self,

@@ -141,8 +141,8 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ");
             self.write_expr_prec_env(group, 12, env, writer);
         }
-        self.write_thread_clause(
-            thread_clause.then_some(radix_hir::HirFilumMode::Lane),
+        self.write_reduction_thread_clause(
+            thread_clause.then_some(radix_hir::HirFilumDirective::Lane),
             env.surface,
             writer,
         );
@@ -420,7 +420,11 @@ impl crate::FaberCodegen<'_> {
             writer.write(env.surface.contextual_keyword(id));
         }
         // The grammar requires `thread lane` on every scan, so the clause is unconditional.
-        self.write_thread_clause(Some(radix_hir::HirFilumMode::Lane), env.surface, writer);
+        self.write_reduction_thread_clause(
+            Some(radix_hir::HirFilumDirective::Lane),
+            env.surface,
+            writer,
+        );
         writer.write(" ");
         writer.write(loop_binder_keyword(false, env.surface));
         writer.write(" ");

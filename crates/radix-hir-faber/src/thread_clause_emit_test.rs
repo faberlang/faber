@@ -103,3 +103,22 @@ fn a_localized_surface_emits_the_authored_group_word() {
     assert!(emitted.contains("luồng group"), "{emitted:?}");
     assert!(!emitted.contains("luồng lane"), "{emitted:?}");
 }
+
+#[test]
+fn reduction_thread_clause_emits_ordered_as_a_literal() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let codegen = FaberCodegen::new(&types, &interner);
+    for (directive, expected) in [
+        (
+            Some(radix_hir::HirFilumDirective::Ordered),
+            " luồng ordered",
+        ),
+        (Some(radix_hir::HirFilumDirective::Lane), " luồng lane"),
+        (None, ""),
+    ] {
+        let mut writer = CodeWriter::new();
+        codegen.write_reduction_thread_clause(directive, &LocalizedSurface, &mut writer);
+        assert_eq!(writer.finish(), expected);
+    }
+}
