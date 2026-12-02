@@ -16,6 +16,23 @@ pub(super) struct AuthoredDiscipline {
     pub is_async: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct StaticSignatureConflicts {
+    pub capture: bool,
+    pub asynchronous: bool,
+}
+
+impl AuthoredDiscipline {
+    /// Pair checks apply only to an authored static mark, not an inferred one.
+    #[allow(dead_code)] // Consumed by the authored static verifier.
+    pub fn static_signature_conflicts(self) -> StaticSignatureConflicts {
+        StaticSignatureConflicts {
+            capture: self.is_static && self.is_capturing,
+            asynchronous: self.is_static && self.is_async,
+        }
+    }
+}
+
 impl From<&HirFunction> for AuthoredDiscipline {
     fn from(function: &HirFunction) -> Self {
         Self {

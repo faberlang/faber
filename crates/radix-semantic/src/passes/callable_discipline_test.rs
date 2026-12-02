@@ -1,5 +1,30 @@
-use super::callable_discipline::collect;
+use super::callable_discipline::{AuthoredDiscipline, StaticSignatureConflicts, collect};
 use crate::test_support::analyze_source_la;
+
+#[test]
+fn static_signature_pair_checks_require_an_authored_static_mark() {
+    for is_static in [false, true] {
+        for is_capturing in [false, true] {
+            for is_async in [false, true] {
+                for is_pure in [false, true] {
+                    let marks = AuthoredDiscipline {
+                        is_static,
+                        is_capturing,
+                        is_async,
+                        is_pure,
+                    };
+                    assert_eq!(
+                        marks.static_signature_conflicts(),
+                        StaticSignatureConflicts {
+                            capture: is_static && is_capturing,
+                            asynchronous: is_static && is_async,
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
 
 #[test]
 fn collects_authored_function_and_closure_marks() {
@@ -15,6 +40,13 @@ incipit {
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     let marks = collect(fixture.hir.as_ref().unwrap(), &fixture.resolver);
+    assert!(
+        marks
+            .declarations
+            .values()
+            .chain(marks.closures.values())
+            .all(|m| { m.static_signature_conflicts() == StaticSignatureConflicts::default() })
+    );
     assert!(
         marks
             .declarations
