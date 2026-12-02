@@ -3097,12 +3097,12 @@ fn check_list_extend(
     vacuum
 }
 
-/// Check vector multiplication by an element scalar or a same-type peer vector.
+/// Check a range clamp against a scalar bound or another range.
 ///
-/// Returns the resolved receiver, preserving literal or parametric width even
-/// after a peer mismatch diagnostic. A non-vector receiver returns `error_type`
-/// silently; wrong arity diagnoses and returns `error_type` before indexing args.
-/// The operand is synthesized without an expected type to distinguish scalars.
+/// The operand is synthesized without an expected type to distinguish the two.
+/// Returns the bound or receiver range type, respectively, after assignment
+/// checking; invalid receivers, unsupported bounds, and error operands return
+/// `error_type`. Wrong arity is diagnosed before checking the operand.
 fn check_intervallum_clamp(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -3198,6 +3198,10 @@ fn check_range_inclusion(
     checker.bool_type()
 }
 
+/// Check vector multiplication by an element scalar or a same-type peer vector.
+///
+/// Returns the resolved receiver, preserving its width even after a peer mismatch.
+/// A non-vector receiver returns `error_type` silently; wrong arity is diagnosed.
 fn check_vector_multiplicata(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
