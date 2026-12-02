@@ -493,6 +493,26 @@ fn seam2_inventory_distinguishes_wire_tags_from_unclassified_literals() {
 }
 
 #[test]
+fn seam2_inventory_classifies_each_literal_occurrence() {
+    let source = r#"#[serde(rename = "octeti")] match key { "octeti" => "runtime" }"#;
+    let spans = rust_string_literals_with_spans(source);
+    assert_eq!(
+        literal_occurrence_categories(source, &spans, false),
+        ["literal-wire-tag", "literal-candidate", "literal-candidate"]
+    );
+    assert_eq!(
+        literal_occurrence_categories(source, &spans, true),
+        ["literal-allowlisted-file"; 3]
+    );
+    let source = "é #[serde(rename = r#\"octeti\"#)] match key { \"octeti\" => {} }";
+    let spans = rust_string_literals_with_spans(source);
+    assert_eq!(
+        literal_occurrence_categories(source, &spans, false),
+        ["literal-wire-tag", "literal-candidate"]
+    );
+}
+
+#[test]
 fn seam2_inventory_numbers_repeated_literals_on_the_same_line() {
     let literals = rust_string_literals("let x = (\"same\", \"same\", \"other\");");
     assert_eq!(
@@ -563,17 +583,24 @@ fn english_zone_latin_string_literals_follow_seam2_ratchet() {
         let Ok(source) = fs::read_to_string(&path) else {
             continue;
         };
-        let literals: Vec<_> = rust_string_literals(&source)
-            .into_iter()
-            .filter(|(_, literal)| la_only.contains(literal))
+        let spans = rust_string_literals_with_spans(&source);
+        let literals: Vec<_> = spans
+            .iter()
+            .filter(|(_, literal, _, _)| la_only.contains(literal))
+            .map(|(line, literal, _, _)| (*line, literal.clone()))
             .collect();
         if std::env::var_os("SEAM2_INVENTORY").is_some() {
-            let lines: Vec<_> = source.lines().collect();
-            for (line, ordinal, literal) in numbered_literals(&literals) {
-                let source_line = lines.get(line.saturating_sub(1)).copied().unwrap_or("");
-                let category =
-                    literal_inventory_category(allowlist.contains(rel.as_str()), source_line);
-                println!("SEAM2\t{category}\t{rel}:{line}#{ordinal}\t{literal}");
+            let mut occurrences = BTreeMap::new();
+            let categories =
+                literal_occurrence_categories(&source, &spans, allowlist.contains(rel.as_str()));
+            for ((line, literal, _, _), category) in spans.iter().zip(categories) {
+                if la_only.contains(literal) {
+                    let ordinal = occurrences
+                        .entry((*line, literal.as_str()))
+                        .or_insert(0_usize);
+                    *ordinal += 1;
+                    println!("SEAM2\t{category}\t{rel}:{line}#{ordinal}\t{literal}");
+                }
             }
         }
         if allowlist.contains(rel.as_str()) {
@@ -620,6 +647,26 @@ fn numbered_identifiers(names: &[String]) -> Vec<(usize, &str)> {
             let ordinal = occurrences.entry(name.as_str()).or_default();
             *ordinal += 1;
             (*ordinal, name.as_str())
+        })
+        .collect()
+}
+
+fn literal_occurrence_categories(
+    source: &str,
+    spans: &[(usize, String, usize, usize)],
+    allowlisted: bool,
+) -> Vec<&'static str> {
+    let mut previous_end = 0;
+    spans
+        .iter()
+        .map(|(_, _, start, end)| {
+            let line_start = source[..*start].rfind('\n').map_or(0, |pos| pos + 1);
+            let category = literal_inventory_category(
+                allowlisted,
+                &source[previous_end.max(line_start)..*start],
+            );
+            previous_end = *end;
+            category
         })
         .collect()
 }
@@ -856,16 +903,49 @@ fn redirect_messages(path: &Path) -> Vec<(String, String)> {
 /// Byte strings (`b"…"`, `br#"…"#`) and `char` literals (`'"'`) are skipped cleanly
 /// so their quotes never desynchronize the scan.
 fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
+    rust_string_literals_with_spans(source)
+        .into_iter()
+        .map(|(line, literal, _, _)| (line, literal))
+        .collect()
+}
+
+#[derive(Clone)]
+struct PositionedChars<'a> {
+    chars: std::iter::Peekable<std::str::Chars<'a>>,
+    offset: usize,
+}
+
+impl Iterator for PositionedChars<'_> {
+    type Item = char;
+    fn next(&mut self) -> Option<char> {
+        let ch = self.chars.next()?;
+        self.offset += ch.len_utf8();
+        Some(ch)
+    }
+}
+
+impl PositionedChars<'_> {
+    fn peek(&mut self) -> Option<&char> {
+        self.chars.peek()
+    }
+}
+
+fn rust_string_literals_with_spans(source: &str) -> Vec<(usize, String, usize, usize)> {
     let mut literals = Vec::new();
     let mut line = 1;
-    let mut chars = source.chars().peekable();
+    let mut chars = PositionedChars {
+        chars: source.chars().peekable(),
+        offset: 0,
+    };
     let mut in_string = false;
     let mut in_line_comment = false;
     let mut block_comment_depth = 0_usize;
     let mut prev_ident = false;
     let mut current = String::new();
     let mut start_line = 1;
+    let mut start_offset = 0;
     while let Some(ch) = chars.next() {
+        let offset = chars.offset - ch.len_utf8();
         if ch == '\n' {
             line += 1;
             in_line_comment = false;
@@ -886,7 +966,12 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
         if in_string {
             match ch {
                 '"' => {
-                    literals.push((start_line, std::mem::take(&mut current)));
+                    literals.push((
+                        start_line,
+                        std::mem::take(&mut current),
+                        start_offset,
+                        chars.offset,
+                    ));
                     in_string = false;
                     prev_ident = false;
                 }
@@ -919,6 +1004,7 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
             '"' => {
                 in_string = true;
                 start_line = line;
+                start_offset = offset;
                 prev_ident = false;
             }
             '\'' => {
@@ -942,7 +1028,7 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
             'r' if !was_ident && matches!(chars.peek(), Some(&'"' | &'#')) => {
                 let raw_start = line;
                 if let Some(content) = read_raw_string(&mut chars, &mut line) {
-                    literals.push((raw_start, content));
+                    literals.push((raw_start, content, offset, chars.offset));
                     prev_ident = false;
                 }
             }
@@ -952,7 +1038,7 @@ fn rust_string_literals(source: &str) -> Vec<(usize, String)> {
     literals
 }
 
-fn skip_quoted_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, line: &mut usize) {
+fn skip_quoted_literal(chars: &mut PositionedChars<'_>, line: &mut usize) {
     while let Some(c) = chars.next() {
         if c == '\n' {
             *line += 1;
@@ -968,7 +1054,7 @@ fn skip_quoted_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, lin
     }
 }
 
-fn skip_char_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, line: &mut usize) {
+fn skip_char_literal(chars: &mut PositionedChars<'_>, line: &mut usize) {
     let mut lookahead = chars.clone();
     let Some(first) = lookahead.next() else {
         return;
@@ -998,10 +1084,7 @@ fn skip_char_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, line:
     }
 }
 
-fn read_raw_string(
-    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    line: &mut usize,
-) -> Option<String> {
+fn read_raw_string(chars: &mut PositionedChars<'_>, line: &mut usize) -> Option<String> {
     let mut lookahead = chars.clone();
     let mut hashes = 0_usize;
     while lookahead.peek() == Some(&'#') {

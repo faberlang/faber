@@ -155,8 +155,9 @@ declarations of the same name within each file and add a fifth field with the
 matched spelling pairs or rowless stems. `literal-candidate` is counted by the
 ratchet and requires contextual classification; `literal-allowlisted-file`
 shows otherwise hidden candidates without treating the file-wide exemption as
-proof. `literal-wire-tag` highlights a same-line serde rename for review but
-does not exempt it from the budget. `enum-latin-only-candidate` exposes a blind
+proof. `literal-wire-tag` highlights a serde rename in the same-line segment
+preceding that literal, after any preceding scanned literal; it is a reporting
+heuristic, not a Rust attribute parser, and does not exempt it from the budget. `enum-latin-only-candidate` exposes a blind
 spot for review; it is not a gate. `enum-mixed`, `identifier-mixed`, and
 `identifier-rowless` enumerate the existing ratchet findings. Run the same
 command in a public export to inventory its distinct tree. A report is a
