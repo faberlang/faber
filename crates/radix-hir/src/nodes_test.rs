@@ -4,6 +4,23 @@
 use super::HirBinOp;
 
 #[test]
+fn reduction_thread_directive_serialization_distinguishes_modes() {
+    use super::HirFilumDirective;
+
+    for (directive, encoded) in [
+        (HirFilumDirective::Lane, "\"Lane\""),
+        (HirFilumDirective::Ordered, "\"Ordered\""),
+    ] {
+        assert_eq!(serde_json::to_string(&directive).unwrap(), encoded);
+        assert_eq!(
+            serde_json::from_str::<HirFilumDirective>(encoded).unwrap(),
+            directive
+        );
+    }
+    assert!(serde_json::from_str::<HirFilumDirective>("\"Group\"").is_err());
+}
+
+#[test]
 fn annotation_queries_use_canonical_typed_keys() {
     use super::{HirAnnotation, HirAnnotationField, HirAnnotationValue};
     use radix_lexer::{Interner, Span};

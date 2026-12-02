@@ -2176,6 +2176,18 @@ pub struct HirReductionLockstep {
     pub raw_binding: Option<(DefId, Symbol)>,
 }
 
+/// Authored thread directive for a reduction or scan.
+///
+/// `Ordered` fixes the combination order without constraining contraction in
+/// the body. Cooperative groups are loop directives, not reduction directives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HirFilumDirective {
+    /// Use the default combination order.
+    Lane,
+    /// Use a defined combination order.
+    Ordered,
+}
+
 /// Authored thread execution mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HirFilumMode {
