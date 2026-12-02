@@ -20,29 +20,25 @@
 //! skips when the runtime reports no Metal device (`error[E0477]`), failing
 //! instead when `FABER_REQUIRE_METAL` is set so an unavailable device cannot
 //! count as proof. Recorded device: Apple M5 Max (32-core GPU, Metal 4), both
-//! rows `bad 0`.
+//! rows exit 0 and print `bad 0`.
 //!
 //! `dynamic-trapping-tensor-gather` stores the same runtime id straight into a
-//! `trapping<i32, 0 ‥ 4>` cell. Its device rows are ignored because the fixture
-//! does not reach the device lane yet: MIR lowering refuses its host check's
-//! `let int e ← idx[[t]]` binding with `error[E0470]` (phase `mir`, span over the
-//! `idx[[t]]` element read, no message) before any device starts. The minimal
-//! repro is a host `let int` binding initialized directly from an `i32` tensor
-//! element read, which fails to lower even for a kernel-free program:
+//! `trapping<i32, 0 ‥ 4>` cell, so the checked store is the kernel under test.
+//! Its host check binds the `i32` element read into an intermediate `i32` cell
+//! before widening into the `int` counter cell; a direct `let int e ← idx[[t]]`
+//! is still refused by MIR lowering with `error[E0470]` (phase `mir`, span over
+//! the `idx[[t]]` element read), before any device starts, so the fixture routes
+//! the read explicitly. The trapping store and its bounds guard are unchanged.
+//! The fixture keeps its `[build] target = "rust"` pin, which keeps the checked
+//! store away from the AMD and WGSL backends that have no checked-store guard;
+//! Metal does lower the guard, so these direct rows execute it. Both device rows
+//! print the fixture's `bad 0` stdout oracle; the recorded device is Apple M5 Max
+//! (32-core GPU, Metal 4).
 //!
-//! ```text
-//! main {
-//!     mut tensor<i32, [4]> t ← ti32[4] {}
-//!     t[[0]] ← 7
-//!     let int x ← t[[0]]
-//!     print "§(x)"
-//! }
-//! ```
-//!
-//! Binding the same read through an intermediate `i32` cell and then into the
-//! `int` cell lowers and runs, so the gap is the direct element-read widening,
-//! not the trapping store or the device guard. The fixture keeps its Rust pin
-//! and its `let int` host check unchanged.
+//! Recorded on studio-01 (Apple M5 Max, Metal 4): all four commands exit 0.
+//! The CPU rows report the selected cpu backend on studio-01; the Metal rows
+//! report the selected metal backend on Apple M5 Max. Each row's stdout ends with
+//! the case's `bad 0` oracle.
 
 #![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
 
@@ -121,14 +117,12 @@ fn ranged_gather_runs_on_the_metal_device() {
 }
 
 #[test]
-#[ignore = "the fixture's host check binds `let int e ← idx[[t]]`, which MIR lowering refuses with E0470 before any device starts"]
 fn trapping_gather_runs_on_the_cpu_device() {
     assert_device_row(TRAPPING, "cpu");
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "the fixture's host check binds `let int e ← idx[[t]]`, which MIR lowering refuses with E0470 before any device starts"]
 fn trapping_gather_runs_on_the_metal_device() {
     assert_device_row(TRAPPING, "metal");
 }
