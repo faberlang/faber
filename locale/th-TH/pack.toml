@@ -2106,11 +2106,11 @@ help = "ประกาศตัวแปรก่อนใช้{?suggestion|; 
 
 [diagnostics.E0507]
 message = "`{word}` ถูกบดบังโดย {binding_kind} `{binding}`"
-help = "เปลี่ยนชื่อการผูก หรือนำเข้า namespace ของคอนโซล (`{importa} {ex} \"norma:console\"` แล้วใช้ `console.print(...)`)"
+help = "เปลี่ยนชื่อการผูก หรือสำหรับ `{nota}` ให้นำเข้า namespace ของคอนโซล (`{importa} {ex} \"norma:console\"` แล้วใช้ `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "ตัวระบุไม่รู้จัก"
-help = "`{spelling}` เป็นคำสั่งแสดงผล ไม่ใช่ฟังก์ชัน: นำเข้า namespace ของคอนโซล (`{importa} {ex} \"norma:console\"` แล้วเขียน `console.print(...)`) หรือผูกค่าก่อน (`{sit} _ x ← …` แล้วเขียน `{spelling} x`)"
+help = "`{spelling}` เป็นคำสั่งแสดงผล ไม่ใช่ฟังก์ชัน: สำหรับ `{nota}` ให้นำเข้า namespace ของคอนโซล (`{importa} {ex} \"norma:console\"` แล้วเขียน `console.print(...)`) หรือผูกค่าก่อน (`{sit} _ x ← …` แล้วเขียน `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` เป็นแบบส่วนตัวของโมดูลในส่วนโปรแกรมที่ส่วนทดสอบนี้สังกัดอยู่"

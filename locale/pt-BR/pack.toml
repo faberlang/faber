@@ -2277,11 +2277,11 @@ help = "declare a variável antes de usá-la{?suggestion|; você quis dizer |?}"
 
 [diagnostics.E0507]
 message = "`{word}` é ocultado por {binding_kind} `{binding}`"
-help = "renomeie a vinculação ou importe o espaço de nomes do console (`{importa} {ex} \"norma:console\"` e depois `console.print(...)`)"
+help = "renomeie a vinculação ou, para `{nota}`, importe o espaço de nomes do console (`{importa} {ex} \"norma:console\"` e depois `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "identificador desconhecido"
-help = "`{spelling}` é a instrução de saída, não uma função: importe o espaço de nomes do console (`{importa} {ex} \"norma:console\"` e escreva `console.print(...)`), ou vincule o valor antes (`{sit} _ x ← …` e depois `{spelling} x`)"
+help = "`{spelling}` é a instrução de saída, não uma função: para `{nota}`, importe o espaço de nomes do console (`{importa} {ex} \"norma:console\"` e escreva `console.print(...)`), ou vincule o valor antes (`{sit} _ x ← …` e depois `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` é privado ao módulo na seção de programa à qual esta seção de teste pertence"

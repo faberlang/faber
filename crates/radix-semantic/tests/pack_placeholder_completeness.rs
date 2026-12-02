@@ -682,3 +682,46 @@ fn reducta_param_requires_expected_type_renders_in_both_packs() {
         );
     }
 }
+
+#[test]
+fn output_guidance_qualifies_console_print_in_translated_packs() {
+    for locale in installed_locale_registry().all_ids() {
+        if locale == "en" || locale == "la" {
+            continue;
+        }
+        let pack = load_pack(locale);
+        let print = &pack.keywords.get("nota").unwrap().canonical;
+        for id in [DiagnosticId::OutputWordShadowed, DiagnosticId::WriteCallee] {
+            let diagnostic = Diagnostic::from_id_bridged(id)
+                .with_arg("word", "warn")
+                .with_arg("binding", "warn")
+                .with_arg("binding_kind", "variable")
+                .with_arg("spelling", "warn");
+            let help = pack
+                .render_diagnostic_text(&diagnostic)
+                .unwrap()
+                .unwrap()
+                .help
+                .unwrap();
+            assert!(
+                help.contains(&format!("`{print}`")),
+                "{locale} {id:?}: {help}"
+            );
+            assert!(
+                help.contains("console.print(...)"),
+                "{locale} {id:?}: {help}"
+            );
+        }
+        let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::BuiltinWordShadowed)
+            .with_arg("word", "warn")
+            .with_arg("rename", "");
+        let help = pack
+            .render_diagnostic_text(&diagnostic)
+            .unwrap()
+            .unwrap()
+            .help
+            .unwrap();
+        assert!(!help.contains("console.print"), "{locale}: {help}");
+        assert!(!help.contains("x.warn"), "{locale}: {help}");
+    }
+}

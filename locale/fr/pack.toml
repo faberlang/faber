@@ -2277,11 +2277,11 @@ help = "déclarez la variable avant de l'utiliser{?suggestion| ; vouliez-vous di
 
 [diagnostics.E0507]
 message = "`{word}` est masqué par {binding_kind} `{binding}`"
-help = "renommez la liaison ou importez l'espace de noms console (`{importa} {ex} \"norma:console\"`, puis `console.print(...)`)"
+help = "renommez la liaison ou, pour `{nota}`, importez l'espace de noms console (`{importa} {ex} \"norma:console\"`, puis `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "identifiant inconnu"
-help = "`{spelling}` est l'instruction de sortie, pas une fonction : importez l'espace de noms console (`{importa} {ex} \"norma:console\"`, puis écrivez `console.print(...)`), ou liez d'abord la valeur (`{sit} _ x ← …`, puis `{spelling} x`)"
+help = "`{spelling}` est l'instruction de sortie, pas une fonction : pour `{nota}`, importez l'espace de noms console (`{importa} {ex} \"norma:console\"`, puis écrivez `console.print(...)`), ou liez d'abord la valeur (`{sit} _ x ← …`, puis `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` est privé au module dans la section programme à laquelle appartient cette section de test"

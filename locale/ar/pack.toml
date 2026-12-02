@@ -2106,11 +2106,11 @@ help = "صرِّح عن المتغير قبل استخدامه{?suggestion|؛ ه
 
 [diagnostics.E0507]
 message = "`{word}` محجوب بواسطة {binding_kind} `{binding}`"
-help = "أعد تسمية الربط، أو استورد فضاء أسماء وحدة التحكم (`{importa} {ex} \"norma:console\"`، ثم `console.print(...)`)"
+help = "أعد تسمية الربط، أو، لـ `{nota}` فقط، استورد فضاء أسماء وحدة التحكم (`{importa} {ex} \"norma:console\"`، ثم `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "معرّف غير معروف"
-help = "`{spelling}` جملة إخراج وليست دالة: استورد فضاء أسماء وحدة التحكم (`{importa} {ex} \"norma:console\"`، ثم اكتب `console.print(...)`)، أو اربط القيمة أولًا (`{sit} _ x ← …`، ثم `{spelling} x`)"
+help = "`{spelling}` جملة إخراج وليست دالة: لـ `{nota}` فقط، استورد فضاء أسماء وحدة التحكم (`{importa} {ex} \"norma:console\"`، ثم اكتب `console.print(...)`)، أو اربط القيمة أولًا (`{sit} _ x ← …`، ثم `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` خاص بالوحدة في قسم البرنامج الذي ينتمي إليه قسم الاختبار هذا"

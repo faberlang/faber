@@ -2277,11 +2277,11 @@ help = "deklariere die Variable vor der Verwendung{?suggestion|; meintest du |?}
 
 [diagnostics.E0507]
 message = "`{word}` wird durch {binding_kind} `{binding}` verdeckt"
-help = "benenne die Bindung um oder importiere den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"`, dann `console.print(...)`)"
+help = "benenne die Bindung um oder importiere für `{nota}` den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"`, dann `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "unbekannter Bezeichner"
-help = "`{spelling}` ist die Ausgabeanweisung, keine Funktion: importiere den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"` und schreibe `console.print(...)`) oder binde den Wert zuerst (`{sit} _ x ← …`, dann `{spelling} x`)"
+help = "`{spelling}` ist die Ausgabeanweisung, keine Funktion: importiere für `{nota}` den Konsolen-Namensraum (`{importa} {ex} \"norma:console\"` und schreibe `console.print(...)`) oder binde den Wert zuerst (`{sit} _ x ← …`, dann `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` ist modulprivat in dem Programmabschnitt, zu dem dieser Testabschnitt gehört"

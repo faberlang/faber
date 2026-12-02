@@ -2106,11 +2106,11 @@ help = "請在使用前先宣告變數{?suggestion|；你是指 |？}"
 
 [diagnostics.E0507]
 message = "`{word}` 被 {binding_kind} `{binding}` 遮蔽"
-help = "請重新命名該繫結，或匯入 console 命名空間（`{importa} {ex} \"norma:console\"`，然後呼叫 `console.print(...)`）"
+help = "請重新命名該繫結，或僅對 `{nota}` 匯入 console 命名空間（`{importa} {ex} \"norma:console\"`，然後呼叫 `console.print(...)`）"
 
 [diagnostics.E0508]
 message = "未知的識別字"
-help = "`{spelling}` 是輸出陳述式而非函式：請匯入 console 命名空間（`{importa} {ex} \"norma:console\"`，再寫 `console.print(...)`），或先繫結該值（`{sit} _ x ← …`，再寫 `{spelling} x`）"
+help = "`{spelling}` 是輸出陳述式而非函式：對於 `{nota}`，請匯入 console 命名空間（`{importa} {ex} \"norma:console\"`，再寫 `console.print(...)`），或先繫結該值（`{sit} _ x ← …`，再寫 `{spelling} x`）"
 
 [diagnostics.E0509]
 message = "`{name}` 在此測試區段所屬的程式區段中為模組私有"

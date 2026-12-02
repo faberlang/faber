@@ -2106,11 +2106,11 @@ help = "请在使用前先声明该变量{?suggestion|；你是否是指 |？}"
 
 [diagnostics.E0507]
 message = "`{word}` 被 {binding_kind} `{binding}` 遮蔽"
-help = "请重命名该绑定，或导入控制台命名空间（`{importa} {ex} \"norma:console\"`，然后调用 `console.print(...)`）"
+help = "请重命名该绑定，或仅对 `{nota}` 导入控制台命名空间（`{importa} {ex} \"norma:console\"`，然后调用 `console.print(...)`）"
 
 [diagnostics.E0508]
 message = "未知标识符"
-help = "`{spelling}` 是输出语句，而非函数：请导入控制台命名空间（`{importa} {ex} \"norma:console\"`，然后写作 `console.print(...)`），或先绑定该值（`{sit} _ x ← …`，再写 `{spelling} x`）"
+help = "`{spelling}` 是输出语句，而非函数：对于 `{nota}`，请导入控制台命名空间（`{importa} {ex} \"norma:console\"`，然后写作 `console.print(...)`），或先绑定该值（`{sit} _ x ← …`，再写 `{spelling} x`）"
 
 [diagnostics.E0509]
 message = "`{name}` 在此测试节所属的程序节中为模块私有"

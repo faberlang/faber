@@ -2106,11 +2106,11 @@ help = "khai báo biến trước khi sử dụng{?suggestion|; ý bạn là |?}
 
 [diagnostics.E0507]
 message = "`{word}` bị che khuất bởi {binding_kind} `{binding}`"
-help = "đổi tên liên kết, hoặc nhập không gian tên console (`{importa} {ex} \"norma:console\"`, rồi gọi `console.print(...)`)"
+help = "đổi tên liên kết, hoặc với `{nota}`, nhập không gian tên console (`{importa} {ex} \"norma:console\"`, rồi gọi `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "định danh không xác định"
-help = "`{spelling}` là câu lệnh xuất, không phải hàm: hãy nhập không gian tên console (`{importa} {ex} \"norma:console\"`, rồi viết `console.print(...)`), hoặc gán giá trị trước (`{sit} _ x ← …`, rồi `{spelling} x`)"
+help = "`{spelling}` là câu lệnh xuất, không phải hàm: với `{nota}`, hãy nhập không gian tên console (`{importa} {ex} \"norma:console\"`, rồi viết `console.print(...)`), hoặc gán giá trị trước (`{sit} _ x ← …`, rồi `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` là riêng tư trong mô-đun của phần chương trình mà phần kiểm thử này thuộc về"
