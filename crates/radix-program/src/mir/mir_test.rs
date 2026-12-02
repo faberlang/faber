@@ -892,13 +892,13 @@ fn record_field_string(
 // (mandatory compilation-mode identity in the toolchain section), and
 // 10 → 11 (complete compiled device-function provenance), and 11 → 12
 // (word-origin division/remainder routes), and 12 → 13 (the lane-lifted
-// `MirVectorOp::Math` variant). No dual-format
-// reader exists; non-current images fail admission closed.
+// `MirVectorOp::Math` variant); later schema additions ratcheted the pin to
+// 26. No dual-format reader exists; non-current images fail admission closed.
 #[test]
-fn package_mir_artifact_version_is_13_for_lane_math() {
+fn package_mir_artifact_version_is_26_for_lane_math() {
     assert_eq!(
-        PACKAGE_MIR_ARTIFACT_VERSION, 14,
-        "the carried semantics schema requires the FMIR artifact version 13 clean break"
+        PACKAGE_MIR_ARTIFACT_VERSION, 26,
+        "the carried semantics schema requires the current FMIR artifact version clean break"
     );
 }
 
