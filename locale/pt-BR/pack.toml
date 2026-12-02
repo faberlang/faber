@@ -7474,3 +7474,6 @@ help = "Use uma contagem de deslocamento dentro da largura do tipo."
 [diagnostics.ERR037]
 message = "falha na potência inteira: expoente negativo"
 help = "Use um expoente não negativo em potências inteiras."
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

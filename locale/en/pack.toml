@@ -8296,3 +8296,7 @@ help = "Use a shift count within the width of the type."
 [diagnostics.ERR037]
 message = "integer power failed: negative exponent"
 help = "Use a non-negative exponent in integer powers."
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"
+help = "use an integer literal for the indexed tensor axis"

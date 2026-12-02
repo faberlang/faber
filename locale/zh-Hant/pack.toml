@@ -7508,3 +7508,6 @@ coetus = "分組"
 nominatus = "命名分組"
 munita = "跳脫"
 
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

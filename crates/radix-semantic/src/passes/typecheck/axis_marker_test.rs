@@ -111,3 +111,139 @@ fn softmax_axis_rank_one_last_is_accepted() {
 }";
     let _ = analyze_ok_la(source);
 }
+
+#[test]
+fn axis_indexed_gather_scatter_checks() {
+    let prefix = "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, numerus k) → tf32[2, 3] {\n";
+    let source = |body: &str| format!("{prefix} {body}\n}}");
+    let _ = analyze_ok_la(&source(
+        "sit tf32[2, 4] y ← x.gather(axis 1, ids)\n redde x.scatter<via sum>(axis 1, ids, updates)",
+    ));
+    for (body, expected) in [
+        (
+            "redde x.scatter(1, ids, updates)",
+            radix_diagnostics::DiagnosticId::AxisMarkerRequired,
+        ),
+        (
+            "redde x.scatter(axis 1, axis ids, updates)",
+            radix_diagnostics::DiagnosticId::AxisMarkerUnexpected,
+        ),
+        (
+            "redde x.scatter<via bogus>(axis 1, ids, updates)",
+            radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
+        ),
+        (
+            "redde x.scatter(axis k, ids, updates)",
+            radix_diagnostics::DiagnosticId::IndexedAxisNotConstant,
+        ),
+    ] {
+        assert_rejects_with_id_la(&source(body), expected);
+    }
+}
+
+#[test]
+fn axis_indexed_gather_rejects_float_ids_and_old_gather_rejects_i32() {
+    for source in [
+        "functio f(tf32[2, 3] x, tensor<f32, [4]> ids) → tf32[2, 4] { redde x.gather(axis 1, ids) }",
+        "functio f(tf32[2, 3] x, tensor<i32, [4]> ids) → tf32[4, 3] { redde x.gather(ids) }",
+        "functio f(tf32[2, 3] x, tensor<i32, [2, 2]> ids) → tf32[2, 4] { redde x.gather(axis 1, ids) }",
+        "functio f(tf32[2, 3] x, lista<i32> ids) → tf32[2, 4] { redde x.gather(axis 1, ids) }",
+    ] {
+        assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+        );
+    }
+}
+
+#[test]
+fn axis_indexed_scatter_policy_domain_forwarding() {
+    let sig = "(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3]";
+    for policy in ["sum", "product", "max", "min"] {
+        let direct =
+            format!("functio f{sig} {{ redde x.scatter<via {policy}>(axis 1, ids, updates) }}");
+        let forwarded = format!(
+            "functio f<via V ∈ [{policy}]>{sig} {{ redde x.scatter<via V>(axis 1, ids, updates) }}"
+        );
+        let _ = analyze_ok_la(&direct);
+        let _ = analyze_ok_la(&forwarded);
+    }
+    let hole = format!("functio f{sig} {{ redde x.scatter<via _>(axis 1, ids, updates) }}");
+    assert_rejects_with_id_la(&hole, radix_diagnostics::DiagnosticId::PolicyHoleUnsolved);
+    let bad = format!(
+        "functio f<via V ∈ [sum, bogus]>{sig} {{ redde x.scatter<via V>(axis 1, ids, updates) }}"
+    );
+    assert_rejects_with_id_la(&bad, radix_diagnostics::DiagnosticId::PolicyDomainNotSubset);
+    let bad_direct =
+        format!("functio f{sig} {{ redde x.scatter<via bogus>(axis 1, ids, updates) }}");
+    assert_rejects_with_id_la(
+        &bad_direct,
+        radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
+    );
+}
+
+#[test]
+fn axis_indexed_scatter_forwarded_policy_call_checks_substitution() {
+    let source = r"functio inner<via V ∈ [sum]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
+    redde x.scatter<via V>(axis 1, ids, updates)
+}
+functio outer<via W ∈ [sum]>(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
+    redde inner<via W>(x, ids, updates)
+}
+functio caller(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates) → tf32[2, 3] {
+    redde outer<via sum>(x, ids, updates)
+}";
+    let _ = analyze_ok_la(source);
+    assert_rejects_with_id_la(
+        &source.replace("outer<via sum>(x", "outer<via bogus>(x"),
+        radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
+    );
+}
+
+#[test]
+fn axis_indexed_english_surfaces_and_rejections() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap();
+    let check = |body: &str| {
+        let source = format!(
+            "fn f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, int k) → tf32[2, 3] {{ {body} }}\nmain {{}}"
+        );
+        let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(pack.clone());
+        crate::test_support::analyze_source_with_config(&source, config)
+    };
+    assert!(check("let tf32[2, 4] y ← x.gather(axis 1, ids)\n return x.scatter<via sum>(axis 1, ids, updates)").is_ok());
+    for (body, expected) in [
+        (
+            "return x.scatter(1, ids, updates)",
+            radix_diagnostics::DiagnosticId::AxisMarkerRequired,
+        ),
+        (
+            "return x.scatter(axis 1, axis ids, updates)",
+            radix_diagnostics::DiagnosticId::AxisMarkerUnexpected,
+        ),
+        (
+            "return x.scatter<via bogus>(axis 1, ids, updates)",
+            radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
+        ),
+        (
+            "return x.scatter(axis k, ids, updates)",
+            radix_diagnostics::DiagnosticId::IndexedAxisNotConstant,
+        ),
+        (
+            "return x.scatter(axis 1, ids)",
+            radix_diagnostics::DiagnosticId::UnknownMethod,
+        ),
+    ] {
+        let result = check(body);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(expected)),
+            "{body}: {:?}",
+            result.diagnostics
+        );
+    }
+}

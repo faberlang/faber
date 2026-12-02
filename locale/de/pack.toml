@@ -7474,3 +7474,6 @@ help = "Verwende eine Schiebeanzahl innerhalb der Bitbreite des Typs."
 [diagnostics.ERR037]
 message = "Ganzzahlpotenz fehlgeschlagen: negativer Exponent"
 help = "Verwende bei Ganzzahlpotenzen einen nicht-negativen Exponenten."
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

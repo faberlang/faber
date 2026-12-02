@@ -357,12 +357,22 @@ fn lookup_intrinsic_row(
     } else {
         receiver_ty
     };
-    lookup_method_for_type(lookup_ty, method, arg_count).or_else(|| {
-        receiver_families(receiver_ty)
-            .iter()
-            .find_map(|family| lookup_method_named(*family, method))
-            .filter(|entry| !entry.generic.is_empty())
-    })
+    lookup_method_for_type(lookup_ty, method, arg_count)
+        .or_else(|| {
+            matches!(lookup_ty, Type::Tensor(..))
+                .then(|| {
+                    radix_intrinsics::STAGED_INDEXED_ROWS
+                        .iter()
+                        .find(|row| row.faber_name == method && row.arg_count == arg_count)
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            receiver_families(receiver_ty)
+                .iter()
+                .find_map(|family| lookup_method_named(*family, method))
+                .filter(|entry| !entry.generic.is_empty())
+        })
 }
 
 fn lookup_intrinsic_row_for_id(
@@ -983,7 +993,7 @@ pub(super) fn check_intrinsic_method_call(
     }
     if matches!(
         IntrinsicId::from_canonical_key(entry.faber_name),
-        Some(IntrinsicId::Rope) | Some(IntrinsicId::Softmax)
+        Some(IntrinsicId::Rope) | Some(IntrinsicId::Softmax) | Some(IntrinsicId::Scatter)
     ) && reject_tensor_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
@@ -996,6 +1006,44 @@ pub(super) fn check_intrinsic_method_call(
         && reject_sort_policy_args(checker, entry, explicit_type_args, args, span)
     {
         return Some(checker.error_type);
+    }
+    // Scatter's value arguments need structural ID checking rather than generic
+    // signature assignment, but its explicit argument must still have via sort.
+    if entry.faber_name == "scatter"
+        && let Some(&ty) = explicit_type_args.first()
+    {
+        let is_hole = match checker.types.get(ty) {
+            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
+                radix_types::parse_explicit_policy(interner.resolve(*symbol)) == Some("_")
+            }),
+            _ => false,
+        };
+        // No scatter operand or result carries the policy, so this hole cannot
+        // acquire a witness from the call signature.
+        if is_hole {
+            checker
+                .invalid_operand_types(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved, span);
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
+        let is_policy = match checker.types.get(ty) {
+            Type::Param(symbol) => checker.interner.is_some_and(|interner| {
+                radix_types::parse_explicit_policy(interner.resolve(*symbol)).is_some()
+            }),
+            _ => false,
+        };
+        if !is_policy {
+            checker.invalid_operand_types_with_args(
+                radix_diagnostics::DiagnosticId::GenericTypeArgSort,
+                span,
+                &[
+                    ("param", "policy".to_owned()),
+                    ("expected", "a policy argument".to_owned()),
+                ],
+            );
+            checker.typecheck_call_arg_exprs(args);
+            return Some(checker.error_type);
+        }
     }
     if entry.generic.is_empty() && !explicit_type_args.is_empty() {
         checker.invalid_operand_types(
@@ -1683,7 +1731,7 @@ fn check_registered_intrinsic(
     // Tensor index-vector slots accept integer lists whose values fit i64.
     // Structural checking preserves sized integer elements; ordinary assignment
     // to `lista<numerus>` would reject them or force a different element type.
-    let result = if !entry.generic.is_empty() {
+    let result = if !entry.generic.is_empty() && entry.faber_name != "scatter" {
         // Catalog generics use the shared signature binder. Nongeneric rows
         // retain the specialized paths so receiver-owned shape parameters are
         // not mistaken for call-local variables.
@@ -1866,6 +1914,18 @@ fn check_registered_intrinsic(
     for (index, arg) in args.iter().enumerate() {
         let declared = entry.axis_arg == Some(index);
         checker.check_axis_marker(arg, declared);
+    }
+    if matches!(entry.faber_name, "gather" | "scatter")
+        && entry.axis_arg == Some(0)
+        && args
+            .first()
+            .is_some_and(|arg| super::tensor_index::static_number_literal(&arg.expr).is_none())
+    {
+        checker.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::IndexedAxisNotConstant,
+            args[0].span,
+        );
     }
     let result = if matches!(entry.return_kind, IntrinsicReturnKind::GenericType) {
         validate_generic_typus_tensor(
@@ -3467,6 +3527,22 @@ fn check_tensor_method_args(
                     }
                 } else {
                     check_integer_index_vector_arg(tc, arg, span);
+                }
+            } else if *kind == IntrinsicParamKind::TensorIntegerIds {
+                let arg_ty = tc.check_expr(&mut arg.expr);
+                let resolved = tc.resolve_inferred_type(arg_ty);
+                let valid = match tc.types.get(resolved).clone() {
+                    Type::Tensor(element, shape) => {
+                        let element = tc.resolve_inferred_type(element);
+                        let shape = tc.resolve_index(shape);
+                        matches!(tc.types.get(element), Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32))
+                            && matches!(tc.types.get_index(shape), IndexExpr::Tuple(dims) if dims.len() == 1)
+                    }
+                    Type::Error => true,
+                    _ => false,
+                };
+                if !valid {
+                    tc.invalid_operand_types(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch, arg.span);
                 }
             } else if *kind == IntrinsicParamKind::IntIndex && arg_is_symbolic_size(tc, &arg.expr) {
                 // A body-visible size parameter carries a rigid Type::Param marker.

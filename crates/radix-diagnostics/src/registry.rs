@@ -1995,6 +1995,7 @@ define_diagnostic_registry! {
     (WordsPagesAngleSyntaxRetired, "E1815", Error),
     (ParamWordsExtentNotStatic, "E1816", Error),
     (ParamPagesExtentNotStatic, "E1817", Error),
+    (IndexedAxisNotConstant, "E1818", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

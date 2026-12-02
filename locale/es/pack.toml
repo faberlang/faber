@@ -7474,3 +7474,6 @@ help = "Usa una cantidad de desplazamiento dentro del ancho del tipo."
 [diagnostics.ERR037]
 message = "falló la potencia entera: exponente negativo"
 help = "Usa un exponente no negativo en potencias enteras."
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

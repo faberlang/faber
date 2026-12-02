@@ -309,3 +309,21 @@ fn gather_fixture_resolves_gather_recipe() {
     );
     plan.validate().expect("the resolved plan validates");
 }
+
+#[test]
+fn indexed_methods_without_air_fail_closed_in_mir() {
+    for (body, result) in [
+        ("table.gather(axis 1, ids)", "tf32[2, 4]"),
+        ("table.scatter(axis 1, ids, updates)", "tf32[2, 3]"),
+    ] {
+        let source = format!(
+            "functio f(tf32[2, 3] table, tensor<u32, [4]> ids, tf32[2, 4] updates) → {result} {{ redde {body} }}\nincipit {{ nota 1 }}"
+        );
+        let analysis =
+            analyze_source(&runner_session(), "indexed.fab", &source, AnalyzeRequest::default()).expect("frontend");
+        assert!(
+            crate::mir::lower_analyzed_unit(analysis.application_view(), MirLoweringOptions::default()).is_err(),
+            "{body} must not reach old MIR implementations"
+        );
+    }
+}

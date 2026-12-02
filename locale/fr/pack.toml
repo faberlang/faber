@@ -7474,3 +7474,6 @@ help = "Utilisez un nombre de décalages dans la largeur du type."
 [diagnostics.ERR037]
 message = "échec de puissance entière : exposant négatif"
 help = "Utilisez un exposant positif ou nul pour les puissances entières."
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

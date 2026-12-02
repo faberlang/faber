@@ -7508,3 +7508,6 @@ coetus = "समूह"
 nominatus = "नामित"
 munita = "एस्केप"
 
+
+[diagnostics.E1818]
+message = "the indexed tensor axis must be a literal"

@@ -282,6 +282,20 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
             };
             constrain_gather_result_shape(checker, receiver_ty, ids_ty, result_shape, span);
         }
+        Some(IntrinsicId::Gather) if args.len() == 2 => {
+            if let (Some(axis), Some(ids_ty)) =
+                (static_number_literal(&args[0].expr), args[1].expr.ty)
+            {
+                constrain_indexed_gather_result_shape(
+                    checker,
+                    receiver_ty,
+                    ids_ty,
+                    result_shape,
+                    axis,
+                    span,
+                );
+            }
+        }
         _ => {}
     }
 }
@@ -604,6 +618,40 @@ fn constrain_gather_result_shape(
         .types
         .intern_index(IndexExpr::Tuple(vec![*rows, *columns]));
     checker.constrain_index_equal(result_shape, result, span);
+}
+
+/// Replace the selected receiver extent with the rank-one ID extent.
+fn constrain_indexed_gather_result_shape(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    ids_ty: TypeId,
+    result_shape: IndexId,
+    axis: u64,
+    span: Span,
+) {
+    let (Some(receiver_shape), Some(ids_shape)) = (
+        tensor_shape_id(checker, receiver_ty),
+        tensor_shape_id(checker, ids_ty),
+    ) else {
+        return;
+    };
+    let receiver_shape = checker.resolve_index(receiver_shape);
+    let ids_shape = checker.resolve_index(ids_shape);
+    let IndexExpr::Tuple(mut dims) = checker.types.get_index(receiver_shape).clone() else {
+        return;
+    };
+    let IndexExpr::Tuple(ids) = checker.types.get_index(ids_shape).clone() else {
+        return;
+    };
+    let ([extent], Ok(axis)) = (ids.as_slice(), usize::try_from(axis)) else {
+        return;
+    };
+    let Some(dim) = dims.get_mut(axis) else {
+        return;
+    };
+    *dim = *extent;
+    let shape = checker.types.intern_index(IndexExpr::Tuple(dims));
+    checker.constrain_index_equal(result_shape, shape, span);
 }
 
 /// Constrain `result_shape` to the transpose of `receiver`'s shape.
@@ -2636,7 +2684,7 @@ fn format_static_index(indices: &[i128]) -> String {
 }
 
 /// Read exactly an unsigned HIR integer-literal node; all other forms are unknown.
-fn static_number_literal(expr: &HirExpression) -> Option<u64> {
+pub(super) fn static_number_literal(expr: &HirExpression) -> Option<u64> {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => Some(*value),
         _ => None,

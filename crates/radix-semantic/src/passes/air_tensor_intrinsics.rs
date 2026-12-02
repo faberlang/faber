@@ -56,6 +56,7 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     IntrinsicId::RmsNorm,
     IntrinsicId::Rope,
     IntrinsicId::Gather,
+    IntrinsicId::Scatter,
     // Higher-order callbacks need their own AIR checks; name admission alone cannot
     // establish that a combine is an AIR function or an eligible capture-free closure.
     IntrinsicId::Reduce,

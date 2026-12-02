@@ -610,6 +610,8 @@ const AIR_LANE_CLASSES: &[&str] = &[
     "AIR.summa_axis",
     "AIR.reducta",
     "AIR.cumulata",
+    // Indexed scatter has an AIR contract but no ordinary MIR method owner.
+    "AIR.scatter",
     "AIR.mappata",
     "AIR.filtrata",
 ];
