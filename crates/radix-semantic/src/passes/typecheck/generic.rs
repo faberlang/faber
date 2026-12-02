@@ -3470,10 +3470,10 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::SymbolicDecimal { width, scale } => {
             check_index(*width, seen_indices).or_else(|| check_index(*scale, seen_indices))
         }
-        radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
-            .or_else(|| check_type(*value, seen_types, seen_indices)),
-        radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)
-            .or_else(|| check_type(*value, seen_types, seen_indices)),
+        radix_types::Type::Map(key, value) | radix_types::Type::Ledger(key, value) => {
+            check_type(*key, seen_types, seen_indices)
+                .or_else(|| check_type(*value, seen_types, seen_indices))
+        }
         radix_types::Type::Record(fields) => fields
             .values()
             .find_map(|field| check_type(*field, seen_types, seen_indices)),
@@ -3533,12 +3533,12 @@ fn first_index_arithmetic_error_in_index(
         IndexExpr::Tuple(dims) => dims
             .iter()
             .find_map(|dim| first_index_arithmetic_error_in_index(*dim, types, seen_indices)),
-        IndexExpr::Affine { base, .. } => radix_types::evaluate_index_dimension(id, types)
+        IndexExpr::Affine { base, .. }
+        | IndexExpr::Divide {
+            numerator: base, ..
+        } => radix_types::evaluate_index_dimension(id, types)
             .err()
             .or_else(|| first_index_arithmetic_error_in_index(*base, types, seen_indices)),
-        IndexExpr::Divide { numerator, .. } => radix_types::evaluate_index_dimension(id, types)
-            .err()
-            .or_else(|| first_index_arithmetic_error_in_index(*numerator, types, seen_indices)),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             radix_types::evaluate_index_dimension(id, types)
                 .err()
