@@ -1733,6 +1733,7 @@ fn rewrite_generic_identity<'a>(
     for site in &mut lowered.tensor_edge_policy_metadata.generic_tensor_policies {
         site.source = rewrite_def(site.source);
     }
+    rewrite_axis_permutation_sources(&mut lowered.tensor_edge_policy_metadata, &rewrite_def);
     for mono in &mut lowered.monomorphizations {
         mono.key.source = rewrite_def(mono.key.source);
     }
@@ -1917,6 +1918,15 @@ fn merge_imported_device_registrations(
     }
 }
 
+fn rewrite_axis_permutation_sources(
+    metadata: &mut MirTensorEdgePolicyMetadata,
+    rewrite: &impl Fn(DefId) -> DefId,
+) {
+    for site in &mut metadata.generic_axis_permutations {
+        site.source = rewrite(site.source);
+    }
+}
+
 /// Union complete provider/site rows while preserving the existing vector order.
 ///
 /// Equality of whole rows suppresses duplicates; differing rows are not reconciled by key here.
@@ -1942,6 +1952,11 @@ fn merge_tensor_edge_policy_metadata(
     for site in &incoming.generic_tensor_policies {
         if !target.generic_tensor_policies.contains(site) {
             target.generic_tensor_policies.push(*site);
+        }
+    }
+    for site in &incoming.generic_axis_permutations {
+        if !target.generic_axis_permutations.contains(site) {
+            target.generic_axis_permutations.push(site.clone());
         }
     }
 }

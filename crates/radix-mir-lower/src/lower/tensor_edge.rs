@@ -224,6 +224,17 @@ pub struct MirTensorPolicyTemplate {
     pub op: MirTensorPolicyOp,
 }
 
+/// Pre-substitution axis correspondence at a template-local destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirAxisPermutationTemplate {
+    /// Template source identity, rewritten to the package namespace at link.
+    pub source: DefId,
+    /// Function-local destination of the permutation operation.
+    pub destination: MirTempId,
+    /// Target axes expressed as source-axis indices.
+    pub permutation: Vec<usize>,
+}
+
 /// Provider catalog and template sites needed to resolve deferred generic `limes`, sort, and tensor-policy calls.
 ///
 /// `LoweredMirUnit` carries these beside the MIR program and generic templates. Package linking
@@ -247,6 +258,20 @@ pub struct MirTensorEdgePolicyMetadata {
     pub generic_sorts: Vec<MirSortDirectionTemplate>,
     /// Deferred tensor rope/softmax policy sites retained for generic templates with `<via>` parameters.
     pub generic_tensor_policies: Vec<MirTensorPolicyTemplate>,
+    /// Pre-substitution axis correspondences retained with generic templates.
+    pub generic_axis_permutations: Vec<MirAxisPermutationTemplate>,
+}
+
+impl MirTensorEdgePolicyMetadata {
+    /// Find a correspondence only when all rows for this site agree.
+    pub fn axis_permutation(&self, source: DefId, destination: MirTempId) -> Option<&[usize]> {
+        let mut rows = self
+            .generic_axis_permutations
+            .iter()
+            .filter(|site| site.source == source && site.destination == destination);
+        let first = rows.next()?.permutation.as_slice();
+        rows.all(|site| site.permutation == first).then_some(first)
+    }
 }
 
 /// Expand a placeholder `MirCollectionOp::Sort` writing to `destination` into a stable

@@ -142,9 +142,9 @@ use state::{
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
-    MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
-    MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
-    MirTensorPolicyOp, MirTensorPolicyTemplate,
+    MirAxisPermutationTemplate, MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata,
+    MirTensorEdgePolicyProvider, MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity,
+    MirTensorLimesTemplate, MirTensorPolicyOp, MirTensorPolicyTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -800,6 +800,7 @@ pub fn lower_analyzed_unit(
                 generic_limes: tensor_limes_templates,
                 generic_sorts: sort_direction_templates,
                 generic_tensor_policies: tensor_policy_templates,
+                generic_axis_permutations: Vec::new(),
             },
             validated,
             companions: radix_mir::device::MirCompanionMap::default(),

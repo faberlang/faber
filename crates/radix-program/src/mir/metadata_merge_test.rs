@@ -66,3 +66,32 @@ fn overflowing_metadata_shift_fails_closed() {
     );
     assert!(merged.is_empty(), "a failed merge inserts no partial rows");
 }
+
+#[test]
+fn metadata_merge_axis_correspondence_rewrites_and_refuses_conflicts() {
+    use radix_mir::MirTempId;
+    use radix_mir_lower::lower::MirAxisPermutationTemplate;
+
+    let site = MirAxisPermutationTemplate {
+        source: DefId(7),
+        destination: MirTempId(3),
+        permutation: vec![1, 0],
+    };
+    let mut incoming = MirTensorEdgePolicyMetadata::default();
+    incoming.generic_axis_permutations.push(site);
+    rewrite_axis_permutation_sources(&mut incoming, &|id| {
+        if id == DefId(7) { DefId(17) } else { id }
+    });
+    let mut merged = MirTensorEdgePolicyMetadata::default();
+    merge_tensor_edge_policy_metadata(&mut merged, &incoming);
+    merge_tensor_edge_policy_metadata(&mut merged, &incoming);
+    assert_eq!(merged.generic_axis_permutations.len(), 1);
+    assert_eq!(
+        merged.axis_permutation(DefId(17), MirTempId(3)),
+        Some(&[1, 0][..])
+    );
+    assert_eq!(merged.axis_permutation(DefId(7), MirTempId(3)), None);
+    incoming.generic_axis_permutations[0].permutation = vec![0, 1];
+    merge_tensor_edge_policy_metadata(&mut merged, &incoming);
+    assert_eq!(merged.axis_permutation(DefId(17), MirTempId(3)), None);
+}
