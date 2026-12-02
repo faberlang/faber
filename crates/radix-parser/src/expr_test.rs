@@ -2507,6 +2507,32 @@ fn list_type_receiver_claim_is_limited_to_member_calls() {
 }
 
 #[test]
+fn list_type_receiver_generic_method_arguments_remain_visible_to_typecheck() {
+    let result = parse_ok_la("sit _ x ← lista.praeimple<numerus>(3, 7)");
+    let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected binding");
+    };
+    let ExprKind::Call(call) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected call");
+    };
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected member");
+    };
+    assert!(member.type_receiver);
+    assert_eq!(call.type_args.len(), 1);
+    assert_eq!(call.args.len(), 2);
+}
+
+#[test]
+fn list_type_receiver_does_not_accept_applied_receiver() {
+    let result = parse_program_la("sit _ x ← lista<numerus>.praeimple(3, 7)");
+    assert!(
+        !result.success(),
+        "applied type receiver must not parse as a call"
+    );
+}
+
+#[test]
 fn list_type_receiver_uses_localized_type_identity() {
     struct EnglishPack;
     impl radix_lexer::KeywordPack for EnglishPack {
