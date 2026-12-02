@@ -31,6 +31,8 @@ pub mod base64;
 pub mod fx;
 /// JSON parsed into a value model that compares by meaning (exact decimals, unordered keys).
 pub mod json;
+/// Fixed-width multi-limb integer and raw-bits helpers (`1..=65535` bits).
+pub mod wide_limbs;
 /// Convenience exports of the hash state, builder, and collection aliases owned by [`fx`].
 pub use fx::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 

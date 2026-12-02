@@ -45,11 +45,11 @@ fn non_native_scalar_carrier_validates_and_selects_each_band() {
             _ => None,
         };
         assert_eq!(
-            super::non_native_scalar_carrier(NumericWidth::UnsignedBits(bits)),
+            super::non_native_scalar_carrier(NumericWidth::UnsignedBits(u16::from(bits))),
             expected
         );
         assert_eq!(
-            super::non_native_scalar_carrier(NumericWidth::SignedBits(bits)),
+            super::non_native_scalar_carrier(NumericWidth::SignedBits(u16::from(bits))),
             if bits == 1 { None } else { expected },
         );
     }

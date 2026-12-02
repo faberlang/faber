@@ -127,6 +127,27 @@ impl TypeChecker<'_> {
             operand.ty = Some(dec_ty);
             return dec_ty;
         }
+        // Similarly, `-2^(W-1)` for a wide signed slot (e.g. `i128::MIN`, `i256::MIN`)
+        // fits the slot even though its positive magnitude `2^(W-1)` does not.
+        if let HirExpressionKind::Literal(HirLiteral::BigInt(digits)) = &operand.kind
+            && let Some(slot) = self.expected_number_literal_type(expected)
+            && let Some(width) = match self.types.get(self.resolve_inferred_type(slot)) {
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                    if w.is_wide_int() && w.is_signed_int() =>
+                {
+                    Some(*w)
+                }
+                _ => None,
+            }
+            && let Some(value) = radix_types::big_literal::parse_big_literal(digits)
+            && width.contains_magnus(&(-value))
+        {
+            let inf = self.inf_type();
+            self.check_expr_with_expected(operand, Some(inf));
+            return slot;
+        }
         if let Some(result) = self.bits_negation(operand, None, expected) {
             self.check_expr(operand);
             return result;
@@ -560,8 +581,8 @@ impl TypeChecker<'_> {
         if let Some(result) = self.check_special_scalar_binary(op, lhs_ty, rhs_ty, lhs.span) {
             return result;
         }
-        self.bitwise_range_type(op, lhs, rhs, lhs_ty, rhs_ty, expected, lhs.span)
-            .or_else(|| self.word_ring_shift(op, lhs, lhs_ty, rhs_ty))
+        self.word_ring_shift(op, lhs, lhs_ty, rhs_ty)
+            .or_else(|| self.bitwise_range_type(op, lhs, rhs, lhs_ty, rhs_ty, expected, lhs.span))
             .unwrap_or_else(|| self.integer_bin(lhs_ty, rhs_ty, lhs.span))
     }
 

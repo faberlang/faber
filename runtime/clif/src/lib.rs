@@ -40,6 +40,10 @@ mod regex_rt;
 #[allow(dead_code)]
 #[path = "../../rust/src/format.rs"]
 mod rust_format;
+mod wide_limbs;
+#[allow(dead_code, clippy::all, clippy::pedantic)]
+#[path = "../../../crates/handroll/src/wide_limbs/mod.rs"]
+mod wide_limbs_core;
 // The `¶` runtime tests stay beside their module but are declared from this
 // host file, so `format_spec.rs` itself stays free of test-only `mod`
 // declarations: the radix-types parity test includes that file by path (the
@@ -86,6 +90,7 @@ pub use numeric::*;
 pub use tensor::{__faber_clif_v1_tensor_create, __faber_clif_v1_tensor_lift};
 pub use text::*;
 pub use values::*;
+pub use wide_limbs::*;
 
 #[allow(unused_imports)]
 pub(crate) use crate::list::{list_mut, list_new_from, list_ref};
@@ -97,7 +102,8 @@ pub(crate) use crate::text::{text_bytes, text_new, text_str};
 pub(crate) use crate::values::{
     TAG_BITS, TAG_BOOL, TAG_CHAR, TAG_COMPLEX, TAG_DEC, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS,
     TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH, TAG_OPT, TAG_REGEX, TAG_STRUCT, TAG_TENSOR,
-    TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WORDS, is_float_tag, record_text,
+    TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WIDE_BITS, TAG_WIDE_INT,
+    TAG_WORDS, is_float_tag, record_text,
 };
 
 #[cfg(test)]

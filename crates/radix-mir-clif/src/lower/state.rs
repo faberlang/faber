@@ -133,6 +133,7 @@ pub(super) struct FunctionAbi<V> {
     ret_rep: Rep,
     return_rounding: ReturnRounding,
     error_exit: ErrorExit,
+    wide_sret: Option<V>,
 }
 
 impl<V: Copy> FunctionAbi<V> {
@@ -150,7 +151,19 @@ impl<V: Copy> FunctionAbi<V> {
             ret_rep,
             return_rounding,
             error_exit,
+            wide_sret: None,
         }
+    }
+
+    /// Attach the hidden caller-owned stack return pointer for wide fixed-width returns.
+    pub(super) fn with_wide_sret(mut self, wide_sret: Option<V>) -> Self {
+        self.wide_sret = wide_sret;
+        self
+    }
+
+    /// Caller-owned stack return slot for wide fixed-width returns (`W > 64`), if present.
+    pub(super) fn wide_sret(&self) -> Option<V> {
+        self.wide_sret
     }
 
     /// Hidden arena parameter bound at entry parameter 0.

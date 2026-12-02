@@ -2,7 +2,7 @@
 
 use super::{
     IntFamily, NumericShape, either_policy, family_mismatch_issue, float_f64_shape,
-    numeric_bin_shapes_conflict, u64_signed_width_pair,
+    numeric_bin_shapes_conflict,
 };
 use crate::passes::typecheck::ops::{
     NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, POLICY_FLOAT_FAMILY_MISMATCH,
@@ -119,11 +119,6 @@ fn family_mismatch_issue_preserves_diagnostic_precedence() {
 
 #[test]
 fn width_and_policy_predicates_classify_pairs_symmetrically() {
-    assert!(u64_signed_width_pair(NumericWidth::U64, NumericWidth::I32));
-    assert!(u64_signed_width_pair(NumericWidth::I64, NumericWidth::U64));
-    assert!(!u64_signed_width_pair(NumericWidth::U64, NumericWidth::U32));
-    assert!(!u64_signed_width_pair(NumericWidth::I32, NumericWidth::I64));
-
     let f32_plain = shape(Primitive::Float, Some(NumericWidth::F32), IntFamily::Plain);
     let f64_plain = shape(Primitive::Float, Some(NumericWidth::F64), IntFamily::Plain);
     let f32_policy = shape(

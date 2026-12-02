@@ -787,7 +787,7 @@ impl<'a> ClifCapability<'a> {
             Type::Ref(SemanticMutability::Mutable, inner) => self.mutable_reference_gap(*inner),
             Type::Ref(_, inner) | Type::Promise(inner) => self.type_gap(MirType::semantic(*inner)),
             Type::ModularWord(width) | Type::SaturatingWord(width)
-                if width.integer_range().is_some() =>
+                if width.integer_range().is_some() || width.is_wide_int() =>
             {
                 None
             }

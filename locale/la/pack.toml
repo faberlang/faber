@@ -3103,7 +3103,7 @@ help = "litterali integro aut parametro generico magnitudinis in ambitu praesent
 
 [diagnostics.E0703]
 message = "latitudo integri parametrici invalida"
-help = "utere `2..=64` pro signato aut `1..=64` pro insignato"
+help = "utere `2..=65535` pro signato aut `1..=65535` pro insignato"
 
 [diagnostics.E0704]
 message = "cavum modi inferendi in signatura functionis non licet"
@@ -5464,10 +5464,6 @@ help = "auge capacitatem `{textus}<{magnitudo} N>` aut brevia litteralem; adhibe
 [diagnostics.E1295]
 message = "subscriptum iunctae indicem constantem tempore compilationis requirit"
 help = "adhibe indicem litteralem integrum, ut `pair[0]` aut `pair[1]`"
-
-[diagnostics.E1296]
-message = "`u64` et integer signatus coniunctionem sine damno in arithmetica non habent"
-help = "converte alteram partem per `↦` ut ambo operandi `u64` aut ambo signati sint (`a ↦ i64`), aut iunge eos exacte per `a ↦ inf`"
 
 [diagnostics.E1297]
 message = "typus praedefinitus `{rejected}` non est latitudo integri insignati fixa pro parametro insignato `{param}`"

@@ -12,7 +12,7 @@ no_expected = "traps-by-design"
 
 [case.expect]
 exit = 70
-stderr_contains = "integer overflow"
+stderr_contains = "does not fit in `u64`"
 
 +++ faber
 fn store_sum(wrapping<u64> a, wrapping<u64> b) → void {

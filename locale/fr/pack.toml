@@ -5423,10 +5423,6 @@ help = "augmentez la capacité de {textus}<{magnitudo} N> ou raccourcissez le li
 message = "l'indiçage d'un tuple requiert un indice constant connu à la compilation"
 help = "utilisez un indice entier littéral tel que pair[0] ou pair[1]"
 
-[diagnostics.E1296]
-message = "u64 et un entier signé n'ont pas de type commun sans perte en arithmétique"
-help = "convertissez un côté avec `↦` pour que les deux opérandes soient u64 ou tous deux signés (`a ↦ i64`), ou unifiez-les exactement avec `a ↦ inf`"
-
 [diagnostics.E1297]
 message = "le type par défaut {rejected} n'est pas une largeur d'entier non signé fixe pour le paramètre non signé {param}"
 help = "utilisez une largeur d'entier non signé fixe (u8, u16, u32 ou u64) comme valeur par défaut pour un paramètre générique non signé"

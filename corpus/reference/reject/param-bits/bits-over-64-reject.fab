@@ -4,8 +4,8 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_bits_type", "figura"]
 category = "bits"
 canonical = false
-summary = "`bits[65]` is rejected because parameterized raw-bits widths must lie in `1..=64`."
-syntax = "bits[65] — rejected"
+summary = "`bits[65536]` is rejected because parameterized raw-bits widths must lie in `1..=65535`."
+syntax = "bits[65536] — rejected"
 related = ["param-bits", "bits"]
 locale = "en"
 no_expected = "rejects"
@@ -15,4 +15,4 @@ diagnostic = "E1798"
 check_only = true
 
 +++ faber
-fn bad(bits[65] x) {}
+fn bad(bits[65536] x) {}

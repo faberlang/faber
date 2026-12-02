@@ -31,8 +31,6 @@ pub const EXACT_MIN: i128 = i64::MIN as i128;
 /// Inclusive upper bound shared by bounded signed and unsigned expression results.
 pub const EXACT_MAX: i128 = u64::MAX as i128;
 
-// Reuse the runtime trap text so interpreter overflow agrees with other execution paths.
-const OVERFLOW: &str = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
 /// Trap text for a zero divisor in an applicable integer operation.
 const DIVISION: &str = trap_text::NUMERUS_DIVISION_FAILED;
 /// Trap text for a shift count below zero; oversized positive counts use the rules below.
@@ -66,6 +64,16 @@ pub fn exact_carrier(value: i128, width: NumericWidth) -> Option<Value> {
         Ok(v) if v < 0 || width != NumericWidth::U64 => Value::Int(v),
         _ => Value::UInt(value as u64),
     })
+}
+
+/// Choose a bounded runner carrier when `value` fits `[i64::MIN, u64::MAX]`,
+/// or canonical `Value::Magnus` when it overflows the 64-bit carrier range (#5622).
+pub fn exact_carrier_or_magnus(value: i128, width: NumericWidth) -> Value {
+    if let Some(carrier) = exact_carrier(value, width) {
+        carrier
+    } else {
+        inf::from_magnus(handroll::Magnus::from_i128(value))
+    }
 }
 
 /// Divide toward negative infinity rather than Rust's truncation toward zero.
@@ -194,6 +202,7 @@ pub fn exact_int_binop(
     span: Span,
 ) -> Option<Result<Value, RunnerError>> {
     if width == NumericWidth::Inf
+        || width.is_wide_int()
         || matches!((left, right), (Value::Magnus(_), _) | (_, Value::Magnus(_)))
     {
         return Some(inf::binop(
@@ -204,47 +213,46 @@ pub fn exact_int_binop(
         ));
     }
     let (a, b) = (int_value(left)?, int_value(right)?);
-    Some(exact_op(op, a, b, span).and_then(|value| {
-        value
-            .and_then(|value| exact_carrier(value, width))
-            .ok_or_else(|| RunnerError::internal(span, OVERFLOW))
-    }))
+    Some(match exact_op(op, a, b, span) {
+        Err(err) => Err(err),
+        Ok(Some(value)) => Ok(exact_carrier_or_magnus(value, width)),
+        Ok(None) => inf::binop(
+            op,
+            &handroll::Magnus::from_i128(a),
+            &handroll::Magnus::from_i128(b),
+            span,
+        ),
+    })
 }
 
-/// Negate an integer, delegating `Inf` width or `Magnus` input to bignum evaluation.
-/// `None` means a non-integer carrier; successful bounded results use `exact_carrier`.
-///
-/// # Errors
-///
-/// Returns `Some(Err(_))` when the bounded negation lies outside the exact range.
+/// Negate an integer exactly across arbitrary static widths (#5622).
+/// `None` means a non-integer carrier; overflow beyond 64 bits promotes to `Magnus`
+/// until the destination store enforces width/policy.
 pub fn exact_neg(
     value: &Value,
     width: NumericWidth,
-    span: Span,
+    _span: Span,
 ) -> Option<Result<Value, RunnerError>> {
-    if width == NumericWidth::Inf || matches!(value, Value::Magnus(_)) {
+    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::Magnus(_)) {
         return Some(Ok(inf::neg(&inf::to_magnus(value)?)));
     }
     let a = int_value(value)?;
-    Some(exact_carrier(-a, width).ok_or_else(|| RunnerError::internal(span, OVERFLOW)))
+    Some(Ok(exact_carrier_or_magnus(-a, width)))
 }
 
-/// Compute infinite two's-complement complement as `-x - 1`.
-/// `None` means a non-integer carrier; `Inf` width or `Magnus` input delegates to bignums.
-///
-/// # Errors
-///
-/// Returns `Some(Err(_))` if the bounded result lies outside the exact range.
+/// Compute infinite two's-complement complement as `-x - 1` across arbitrary widths (#5622).
+/// `None` means a non-integer carrier; overflow beyond 64 bits promotes to `Magnus`
+/// until the destination store enforces width/policy.
 pub fn exact_bitnot(
     value: &Value,
     width: NumericWidth,
-    span: Span,
+    _span: Span,
 ) -> Option<Result<Value, RunnerError>> {
-    if width == NumericWidth::Inf || matches!(value, Value::Magnus(_)) {
+    if width == NumericWidth::Inf || width.is_wide_int() || matches!(value, Value::Magnus(_)) {
         return Some(Ok(inf::bit_not(&inf::to_magnus(value)?)));
     }
     let a = int_value(value)?;
-    Some(exact_carrier(-a - 1, width).ok_or_else(|| RunnerError::internal(span, OVERFLOW)))
+    Some(Ok(exact_carrier_or_magnus(-a - 1, width)))
 }
 
 /// Compare a bounded runner integer with binary64 without first rounding the integer.

@@ -242,8 +242,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(result_rep)?);
-        let bits = self.element_bits(stored, result_rep);
-        self.call_runtime(&abi::LIST_PUSH, &[result, tag, bits])?;
+        self.push_list_element(result, tag, stored, result_rep)?;
         let next = self.builder.ins().iadd_imm_s(index, 1);
         self.builder.ins().jump(header, &[BlockArg::Value(next)]);
         self.builder.switch_to_block(exit);

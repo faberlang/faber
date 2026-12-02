@@ -5423,10 +5423,6 @@ help = "aumente a capacidade de {textus}<{magnitudo} N> ou encurte o literal; us
 message = "o subscrito de tupla exige um índice constante em tempo de compilação"
 help = "use um índice inteiro literal como pair[0] ou pair[1]"
 
-[diagnostics.E1296]
-message = "u64 e um inteiro com sinal não têm junção sem perda na aritmética"
-help = "converta um dos lados com `↦` para que ambos os operandos sejam u64 ou ambos tenham sinal (`a ↦ i64`), ou junte-os exatamente com `a ↦ inf`"
-
 [diagnostics.E1297]
 message = "o tipo padrão {rejected} não é uma largura de inteiro sem sinal fixa para o parâmetro sem sinal {param}"
 help = "use uma largura de inteiro sem sinal fixa (u8, u16, u32 ou u64) como padrão para um parâmetro genérico sem sinal"

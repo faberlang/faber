@@ -4,15 +4,16 @@ use radix_runtime_contract::trap::text as trap_text;
 
 use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_new_from, list_ref};
-use crate::map::{Map, map_find, map_index_insert, map_key_hash};
+use crate::map::{Map, map_find, map_index_insert, map_key_hash, map_new_from_entries};
 use crate::numeric::{f64_to_f32, i64_to_f64};
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_BITS, TAG_BOOL,
     TAG_CHAR, TAG_COMPLEX, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST,
-    TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_WORDS,
-    is_float_tag,
+    TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_WIDE_BITS,
+    TAG_WIDE_INT, TAG_WORDS, is_float_tag,
 };
+use crate::wide_limbs::alloc_present_wide;
 use crate::{exact_trap, inf};
 
 /// A list or map element as an open-data element: a box of its tagged payload,
@@ -21,6 +22,12 @@ use crate::{exact_trap, inf};
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
+        TAG_WIDE_INT | TAG_WIDE_BITS => {
+            return (
+                TAG_OPT,
+                unsafe { alloc_present_wide(arena, tag, bits as *const u8, 0) } as i64,
+            );
+        }
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
         TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
         | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_WORDS | TAG_COMPLEX => (tag, bits),
@@ -50,14 +57,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
             // maps; boxing only this producer made nested values unreadable.
             (
                 tag,
-                arena.put(Map {
-                    set: map.set,
-                    ledger: map.ledger,
-                    entries: ArenaBuf::from_slice(arena, map.entries.as_slice()),
-                    slots: ArenaBuf::new(),
-                    index_mask: 0,
-                    indexed_len: 0,
-                }) as i64,
+                map_new_from_entries(arena, map.set, map.ledger, map.entries.as_slice()) as i64,
             )
         }
         _ => exact_trap(trap_text::OPEN_DATA_UNAVAILABLE),
@@ -210,14 +210,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_convert(
         };
         entries.push((key_tag, key_bits, value_tag, value_bits));
     }
-    arena.put(Map {
-        set: false,
-        ledger: false,
-        entries: ArenaBuf::from_slice(arena, &entries),
-        slots: ArenaBuf::new(),
-        index_mask: 0,
-        indexed_len: 0,
-    })
+    map_new_from_entries(arena, false, false, &entries)
 }
 
 /// Convert every element in an open-data list to one target payload kind. `name` is required for
@@ -370,6 +363,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
         set: false,
         ledger: false,
         entries: ArenaBuf::new(),
+        wide_storage: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
         indexed_len: 0,
@@ -449,14 +443,7 @@ fn scalar_map_from(arena: *const Arena, map: &Map, kind: i32) -> *mut Map {
         };
         entries.push((key_tag, key_bits, value_tag, value_bits));
     }
-    arena.put(Map {
-        set: false,
-        ledger: false,
-        entries: ArenaBuf::from_slice(arena, &entries),
-        slots: ArenaBuf::new(),
-        index_mask: 0,
-        indexed_len: 0,
-    })
+    map_new_from_entries(arena, false, false, &entries)
 }
 
 /// An open-data map of scalar values as a fresh typed map, or null on a key/value mismatch.
@@ -541,14 +528,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map(
         };
         entries.push((key_tag, key_bits, value_tag, value_bits));
     }
-    arena.put(Map {
-        set: source.set,
-        ledger: source.ledger,
-        entries: ArenaBuf::from_slice(arena, &entries),
-        slots: ArenaBuf::new(),
-        index_mask: 0,
-        indexed_len: 0,
-    })
+    map_new_from_entries(arena, source.set, source.ledger, &entries)
 }
 
 /// An open-data list of records of one nominal genus, or null on any mismatch.
@@ -721,14 +701,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_json_record_map(
         };
         entries.push((key_tag, key_bits, TAG_STRUCT, record as i64));
     }
-    arena.put(Map {
-        set: false,
-        ledger: false,
-        entries: ArenaBuf::from_slice(arena, &entries),
-        slots: ArenaBuf::new(),
-        index_mask: 0,
-        indexed_len: 0,
-    })
+    map_new_from_entries(arena, false, false, &entries)
 }
 
 /// An open-data list whose elements are scalar lists, materialized as a list of typed lists.

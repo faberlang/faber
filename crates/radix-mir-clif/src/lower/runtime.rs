@@ -117,8 +117,7 @@ impl FunctionLower<'_, '_> {
         };
         let (value, rep) = self.operand_narrow(argument)?;
         if let (Some(sink), Some(item)) = (self.abi.collector(), value) {
-            let bits = self.element_bits(item, rep);
-            self.cede_to_sink(sink, rep, bits)?;
+            self.cede_to_sink(sink, rep, item)?;
         }
         self.define_result(destination, value, rep)
     }

@@ -376,6 +376,9 @@ pub fn to_float(value: &Magnus, width: NumericWidth) -> f64 {
 /// rather than an error. No magnitude ceiling is checked. Current bounded widths are at most
 /// 64 bits, so their inclusive range size and sign reinterpretation fit the `i128` intermediates.
 pub fn wrap_to_width(value: &Magnus, width: NumericWidth) -> Value {
+    if width.is_wide_int() {
+        return from_magnus(width.wrap_magnus(value).unwrap_or_else(|| value.clone()));
+    }
     let Some((lo, hi)) = width.integer_range() else {
         return from_magnus(value.clone());
     };
@@ -403,9 +406,12 @@ pub fn wrap_to_width(value: &Magnus, width: NumericWidth) -> Value {
 /// Clamp to a bounded integer width and return its saturating-word carrier.
 ///
 /// A magnitude outside `i128` clamps by sign without narrowing first. Bounded outputs use `UInt`
-/// at `U64` and `Int` at smaller word widths. Widths without an `integer_range` return an
-/// unchanged, canonically carried copy. No magnitude ceiling is checked.
+/// at `U64`, `Int` at smaller word widths, and canonical `from_magnus` at wide widths (`> 64`).
+/// Non-fixed widths return an unchanged, canonically carried copy.
 pub fn clamp_to_width(value: &Magnus, width: NumericWidth) -> Value {
+    if width.is_wide_int() {
+        return from_magnus(width.clamp_magnus(value).unwrap_or_else(|| value.clone()));
+    }
     let Some((lo, hi)) = width.integer_range() else {
         return from_magnus(value.clone());
     };

@@ -28,6 +28,10 @@ fn concrete_param_int_hir_lowering_and_refusals() {
         (false, 1, NumericWidth::UnsignedBits(1)),
         (true, 64, NumericWidth::I64),
         (false, 64, NumericWidth::U64),
+        (true, 128, NumericWidth::SignedBits(128)),
+        (false, 256, NumericWidth::UnsignedBits(256)),
+        (true, 65535, NumericWidth::SignedBits(65535)),
+        (false, 65535, NumericWidth::UnsignedBits(65535)),
     ] {
         let ty = lowerer.lower_type(&expr(signed, ShapeExpr::Literal(bits)));
         assert_eq!(
@@ -43,7 +47,7 @@ fn concrete_param_int_hir_lowering_and_refusals() {
         ),
         (
             false,
-            ShapeExpr::Literal(65),
+            ShapeExpr::Literal(65536),
             DiagnosticId::ParamIntInvalidWidth,
         ),
         (
@@ -126,6 +130,9 @@ fn concrete_and_symbolic_param_bits_hir_lowering_and_refusals() {
         (32, radix_types::BitsWidth::B32),
         (63, radix_types::BitsWidth::Width(63)),
         (64, radix_types::BitsWidth::B64),
+        (128, radix_types::BitsWidth::Width(128)),
+        (1024, radix_types::BitsWidth::Width(1024)),
+        (65535, radix_types::BitsWidth::Width(65535)),
     ] {
         let ty = lowerer.lower_type(&expr(ShapeExpr::Literal(bits)));
         assert_eq!(lowerer.types.get(ty), &Type::Bits(expected));
@@ -133,7 +140,7 @@ fn concrete_and_symbolic_param_bits_hir_lowering_and_refusals() {
 
     for (width, issue) in [
         (ShapeExpr::Literal(0), "param_bits_invalid_width"),
-        (ShapeExpr::Literal(65), "param_bits_invalid_width"),
+        (ShapeExpr::Literal(65536), "param_bits_invalid_width"),
         (ShapeExpr::Infer, "param_bits_extent_not_static"),
     ] {
         let ty = lowerer.lower_type(&expr(width));

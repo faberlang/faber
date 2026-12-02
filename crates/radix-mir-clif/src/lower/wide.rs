@@ -171,14 +171,23 @@ fn u64_to_unbounded_int(table: &TypeTable, conversion: &radix_mir::MirConversion
     )
 }
 
-/// Whether a runtime call is a checked store of a `u64` into a slot carried as `u64` (`c ↑`).
+/// Whether a runtime call is a checked store of a `u64` or wide integer into a slot carried as `u64` (`c ↑`).
 fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> bool {
     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
         return false;
     };
+    let source_wide = matches!(
+        resolve(table, conversion.source_ty.semantic_id()),
+        Type::SizedNumeric(Primitive::Int, w)
+            | Type::ModularWord(w)
+            | Type::SaturatingWord(w)
+            | Type::RangedInt { width: w, .. }
+            | Type::WitnessRangedInt { width: w, .. }
+            if w.is_wide_int()
+    );
     conversion.store.is_some()
         && call.args.len() == 1
-        && is_u64_sized(table, conversion.source_ty)
+        && (is_u64_sized(table, conversion.source_ty) || source_wide)
         && is_u64_carried(table, conversion.target_ty)
 }
 
@@ -1333,7 +1342,17 @@ impl FunctionLower<'_, '_> {
             MirBinOp::BitXor => self.builder.ins().bxor(a, b),
             MirBinOp::Shl => return self.wide_shift_left(a, b),
             MirBinOp::Shr => return self.wide_shift_right(a, b),
-            _ => {
+            MirBinOp::Eq
+            | MirBinOp::NotEq
+            | MirBinOp::Lt
+            | MirBinOp::Gt
+            | MirBinOp::LtEq
+            | MirBinOp::GtEq
+            | MirBinOp::And
+            | MirBinOp::Or
+            | MirBinOp::Coalesce
+            | MirBinOp::DivWord(_)
+            | MirBinOp::ModWord(_) => {
                 return Err(crate::lower::decline_not_yet!(
                     "integer_operation",
                     "integer operation"

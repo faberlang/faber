@@ -148,6 +148,12 @@ fn display_bits(pattern: u64, width: radix_types::BitsWidth) -> String {
     format!("0x{pattern:0digits$x}")
 }
 
+/// Hexadecimal display of a wide (`> 64`-bit) raw-bits value carried in `Magnus`.
+fn display_bits_magnus(value: &Magnus, width: radix_types::BitsWidth) -> String {
+    let limbs = handroll::wide_limbs::limbs_from_magnus_wrapping(value, width.bits_u16());
+    handroll::wide_limbs::bits_format_hex(&limbs, width.bits_u16())
+}
+
 static NO_TUPLE_FIELDS: std::sync::LazyLock<FieldTupleParts> =
     std::sync::LazyLock::new(FxHashMap::default);
 
@@ -2762,7 +2768,9 @@ impl Value {
             Value::UInt(v) => order
                 .bits
                 .map_or_else(|| v.to_string(), |width| display_bits(*v, width)),
-            Value::Magnus(v) => v.to_string(),
+            Value::Magnus(v) => order
+                .bits
+                .map_or_else(|| v.to_string(), |width| display_bits_magnus(v, width)),
             Value::Dec(carrier, scale) => crate::decimal::format(*carrier, *scale),
             Value::Float(v) => display_float_at_width(*v, float_width),
             Value::Complex(re, im) => {
@@ -3567,18 +3575,65 @@ fn bits_mask(width: radix_types::BitsWidth) -> u64 {
     }
 }
 
-/// `¬x` on a `bN`: flips exactly N bits.
+/// Decode a raw-bits value of width `W > 64` into fixed-length `ceil(W / 64)` limbs.
+fn wide_bits_limbs(
+    value: &Value,
+    width: radix_types::BitsWidth,
+    span: Span,
+) -> Result<Box<[u64]>, RunnerError> {
+    let bits = width.bits_u16();
+    let magnus = match value {
+        Value::UInt(v) => Magnus::from_u64(*v),
+        Value::Int(v) if *v >= 0 => Magnus::from_u64(v.cast_unsigned()),
+        Value::Magnus(m) if !m.is_negative() => (**m).clone(),
+        Value::Int(_) | Value::Magnus(_) => {
+            return Err(RunnerError::internal(
+                span,
+                "bits operand is not zero-extended",
+            ));
+        }
+        _ => return Err(RunnerError::internal(span, "bits operand requires bN")),
+    };
+    if !handroll::wide_limbs::magnus_fits_unsigned(&magnus, bits) {
+        return Err(RunnerError::internal(
+            span,
+            "bits operand exceeds its width",
+        ));
+    }
+    Ok(handroll::wide_limbs::limbs_from_magnus_wrapping(
+        &magnus, bits,
+    ))
+}
+
+/// Re-encode fixed-width masked limbs into a runner value (`UInt` when fitting `u64`, else `Magnus`).
+fn value_from_wide_bits_limbs(limbs: &[u64], bits: u16) -> Value {
+    if limbs.iter().skip(1).all(|&w| w == 0) {
+        Value::UInt(limbs.first().copied().unwrap_or(0))
+    } else {
+        Value::Magnus(Rc::new(handroll::wide_limbs::limbs_to_magnus_unsigned(
+            limbs, bits,
+        )))
+    }
+}
+
+/// `¬x` on a `bits[W]`: flips exactly `W` bits.
 pub fn bits_not(
     value: &Value,
     width: radix_types::BitsWidth,
     span: Span,
 ) -> Result<Value, RunnerError> {
+    if width.is_wide() {
+        let bits = width.bits_u16();
+        let limbs = wide_bits_limbs(value, width, span)?;
+        let out = handroll::wide_limbs::bits_not(&limbs, bits);
+        return Ok(value_from_wide_bits_limbs(&out, bits));
+    }
     let pattern = bits_pattern(value, width, span)?;
     Ok(Value::UInt(!pattern & bits_mask(width)))
 }
 
-/// `∧ ∨ ⊻ ⇐ ⇒` on a `bN`: every result stays inside N bits. A shift count of
-/// N or more gives all zeros (the count is not wrapped); a negative count is
+/// `∧ ∨ ⊻ ⇐ ⇒` on a `bits[W]`: every result stays inside `W` bits. A shift count of
+/// `W` or more gives all zeros (the count is not wrapped); a negative count is
 /// a run-time error; a right shift fills with zeros. Pattern operands must already
 /// fit the width; malformed carriers and unsupported operators return errors at `span`.
 pub fn bits_binop(
@@ -3588,6 +3643,41 @@ pub fn bits_binop(
     width: radix_types::BitsWidth,
     span: Span,
 ) -> Result<Value, RunnerError> {
+    if width.is_wide() {
+        let bits = width.bits_u16();
+        let left = wide_bits_limbs(left, width, span)?;
+        let out = match op {
+            MirBinOp::BitAnd | MirBinOp::BitOr | MirBinOp::BitXor => {
+                let right = wide_bits_limbs(right, width, span)?;
+                match op {
+                    MirBinOp::BitAnd => handroll::wide_limbs::bits_and(&left, &right, bits),
+                    MirBinOp::BitOr => handroll::wide_limbs::bits_or(&left, &right, bits),
+                    _ => handroll::wide_limbs::bits_xor(&left, &right, bits),
+                }
+            }
+            MirBinOp::Shl | MirBinOp::Shr => {
+                let count: u64 = match right {
+                    Value::Int(c) if *c < 0 => {
+                        return Err(RunnerError::internal(span, NEGATIVE_BITS_SHIFT));
+                    }
+                    Value::Int(c) => c.cast_unsigned(),
+                    Value::UInt(c) => *c,
+                    Value::Magnus(m) if m.is_negative() => {
+                        return Err(RunnerError::internal(span, NEGATIVE_BITS_SHIFT));
+                    }
+                    Value::Magnus(_) => u64::MAX,
+                    _ => return Err(RunnerError::internal(span, "shift count requires numerus")),
+                };
+                if op == MirBinOp::Shl {
+                    handroll::wide_limbs::bits_shl(&left, count, bits)
+                } else {
+                    handroll::wide_limbs::bits_shr(&left, count, bits)
+                }
+            }
+            _ => return Err(RunnerError::internal(span, "invalid bits bitwise operator")),
+        };
+        return Ok(value_from_wide_bits_limbs(&out, bits));
+    }
     let left = bits_pattern(left, width, span)?;
     let pattern = match op {
         MirBinOp::BitAnd | MirBinOp::BitOr | MirBinOp::BitXor => {
@@ -3602,6 +3692,10 @@ pub fn bits_binop(
             let count = match right {
                 Value::Int(count) => i128::from(*count),
                 Value::UInt(count) => i128::from(*count),
+                Value::Magnus(m) if m.is_negative() => {
+                    return Err(RunnerError::internal(span, NEGATIVE_BITS_SHIFT));
+                }
+                Value::Magnus(_) => i128::MAX,
                 _ => return Err(RunnerError::internal(span, "shift count requires numerus")),
             };
             if count < 0 {
@@ -4032,9 +4126,15 @@ pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
     if !value.is_finite() {
         return false;
     }
+    if width.is_wide_int() {
+        let Ok(exact) = Magnus::from_f64(value) else {
+            return false;
+        };
+        return width.contains_magnus(&exact);
+    }
     let (lo, hi) = int_width_range(width);
     // f64 -> i128 `as` is exact for |v| < 2^127 and saturates beyond it, which
-    // is far outside every integer width's range.
+    // is far outside every <=64-bit integer width's range.
     let truncated = value.trunc() as i128;
     (lo..=hi).contains(&truncated)
 }
@@ -4043,10 +4143,15 @@ pub fn float_truncation_fits_width(value: f64, width: NumericWidth) -> bool {
 /// `as` semantics (clamping). Callers own the range check: `fractus ↦ numerus`
 /// only reaches this after [`float_truncation_fits_width`]. Without that precheck, this
 /// helper silently clamps infinities/out-of-range values and maps NaN to zero.
-/// Bounded unsigned widths return `UInt`, signed widths return `Int`; other widths use
-/// the i64 fallback rather than decimal or arbitrary-precision conversion.
+/// Bounded unsigned widths return `UInt`, signed widths return `Int`, and wide widths
+/// (`> 64` bits) return canonical `Int`/`UInt`/`Magnus`.
 #[must_use]
 pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
+    if width.is_wide_int() {
+        return Magnus::from_f64(value)
+            .map(crate::inf::from_magnus)
+            .unwrap_or(Value::Int(0));
+    }
     match width {
         NumericWidth::I8 => Value::Int(i64::from(value as i8)),
         NumericWidth::I16 => Value::Int(i64::from(value as i16)),

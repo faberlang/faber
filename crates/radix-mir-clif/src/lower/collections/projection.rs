@@ -200,7 +200,7 @@ impl FunctionLower<'_, '_> {
         let (key_ty, value_ty) = self.map_types(ty)?;
         let (key, key_rep) = self.element_operand(index, key_ty)?;
         let tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits(key, key_rep);
+        let key = self.element_bits_unpinned(key, key_rep);
         // EDGE: an open-data map built by the host (a leaf reply record) keeps its values
         // raw-tagged, while native code stores each `value` as a box. The open read boxes
         // a raw entry and passes a boxed one through, so both read as the same `value`.

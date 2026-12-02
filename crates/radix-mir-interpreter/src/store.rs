@@ -177,9 +177,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             };
         }
         let (policy, width, ranged) = self.integer_slot(target)?;
-        // A canonical `inf` beyond the 64-bit carriers fits no bounded slot. A trapping slot traps
-        // with the store identity (value, type, position); the policy words reduce/clamp the exact
-        // value.
+        // A canonical `Magnus` value (from `inf` or wide/exact intermediate arithmetic):
+        // check against the declared width (including wide widths up to 65535 bits),
+        // or apply wrap/clamp policy.
         if let Value::Magnus(big) = value {
             if let Some((lo, hi)) = ranged {
                 return Some(match policy {
@@ -197,15 +197,33 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             return Some(match policy {
                 SlotPolicy::Trapping => {
-                    Err(self.store_trap(site, big.to_string(), big.is_negative(), width, span))
+                    if width.contains_magnus(big) {
+                        Ok(crate::inf::from_magnus((**big).clone()))
+                    } else {
+                        Err(self.store_trap(site, big.to_string(), big.is_negative(), width, span))
+                    }
                 }
                 SlotPolicy::Wrapping => Ok(crate::inf::wrap_to_width(big, width)),
                 SlotPolicy::Saturating => Ok(crate::inf::clamp_to_width(big, width)),
             });
         }
         let exact = int_value(value)?;
+        if ranged.is_none() && width.is_wide_int() {
+            let big = handroll::Magnus::from_i128(exact);
+            return Some(match policy {
+                SlotPolicy::Trapping => {
+                    if width.contains_magnus(&big) {
+                        Ok(crate::inf::from_magnus(big))
+                    } else {
+                        Err(self.store_trap(site, exact.to_string(), exact < 0, width, span))
+                    }
+                }
+                SlotPolicy::Wrapping => Ok(crate::inf::wrap_to_width(&big, width)),
+                SlotPolicy::Saturating => Ok(crate::inf::clamp_to_width(&big, width)),
+            });
+        }
         // A ranged cell applies its policy to its own range; a plain cell to its width.
-        // `integer_slot` never yields `inf` (no range), so the width range is always `Some`.
+        // `integer_slot` never yields `inf` (no range), and wide unranged slots are handled above.
         let (lo, hi) = match ranged {
             Some(range) => range,
             None => width.integer_range()?,
@@ -456,7 +474,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 Some((SlotPolicy::Trapping, NumericWidth::I64, None))
             }
             // Unbounded `inf` has no width boundary to check at an implicit store.
-            Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
+            Type::SizedNumeric(Primitive::Int, width) if width.is_fixed_int() => {
                 Some((SlotPolicy::Trapping, *width, None))
             }
             Type::ModularWord(width) => Some((SlotPolicy::Wrapping, *width, None)),
@@ -495,7 +513,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             SlotPolicy::Wrapping => IntPolicy::Wrapping,
             SlotPolicy::Saturating => IntPolicy::Saturating,
         };
-        let ty = format!("{}<{}, witness range>", policy.word(), width.rust_type());
+        let ty = format!("{}<{}, witness range>", policy.word(), width.faber_marker());
         self.store_trap_in(site, value, negative, &ty, width.is_unsigned_int(), span)
     }
 
@@ -510,7 +528,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         (lo, hi): (i128, i128),
         span: Span,
     ) -> RunnerError {
-        let ty = format!("trapping<{}, {lo}‥{}>", width.rust_type(), hi + 1);
+        let ty = format!("trapping<{}, {lo}‥{}>", width.faber_marker(), hi + 1);
         self.store_trap_in(site, value, negative, &ty, width.is_unsigned_int(), span)
     }
 
@@ -527,7 +545,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             site,
             value,
             negative,
-            width.rust_type(),
+            &width.faber_marker(),
             width.is_unsigned_int(),
             span,
         )

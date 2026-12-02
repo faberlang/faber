@@ -197,6 +197,8 @@
 # 2026-12-02: +8 each for E1809..E1812 (StaticAllocationForbidden, StaticCallForbidden,
 # StaticCaptureForbidden, StaticAsyncForbidden; message + help each); en/la carry them,
 # translated packs budget the absent translations.
+# 2026-12-02: retired E1296 (U64SignedArithmeticRequiresConversion, message + help);
+# dropped from all 13 packs (no absent-rows budget changes needed).
 [budget]
 ar = 324
 hi = 324

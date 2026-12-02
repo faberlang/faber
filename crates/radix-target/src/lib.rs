@@ -139,6 +139,19 @@ pub enum Target {
     MirFmirBinary,
 }
 
+/// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntWidthAdmission {
+    /// Admits all static widths (`1..=65535`), both non-native and wide.
+    All,
+    /// Admits non-native (`< 64`) and wide up to 128 bits (`<= 128`); refuses `> 128`.
+    UpTo128,
+    /// Admits native (`8/16/32/64`) and wide (`65..=65535`); refuses non-native (`< 64`).
+    NativeAndWide,
+    /// Admits native (`8/16/32/64`) only.
+    NativeOnly,
+}
+
 /// Package MIR preparation policy selected for runner-artifact checks.
 ///
 /// [`Target::package_mir_artifact_route`] returns this selector so product checking uses the same
@@ -484,6 +497,41 @@ impl Target {
     pub fn supports_resource_identity(self) -> bool {
         self.is_faber_execution_target()
             || matches!(self, Self::HirFhir | Self::MirFmir | Self::MirFmirBinary)
+    }
+
+    /// Static integer width admission policy for non-native (`< 64`) and wide (`> 64`) widths.
+    ///
+    /// Exhaustively enumerates every [`Target`] variant so adding a new backend forces an
+    /// explicit integer-width admission decision.
+    #[must_use]
+    pub const fn int_width_admission(self) -> IntWidthAdmission {
+        match self {
+            Self::HirFaber
+            | Self::HirFhir
+            | Self::MirStepper
+            | Self::MirFmir
+            | Self::MirFmirBinary => IntWidthAdmission::All,
+            Self::HirRust => IntWidthAdmission::UpTo128,
+            Self::MirClif => IntWidthAdmission::NativeAndWide,
+            Self::HirTypeScript
+            | Self::HirGo
+            | Self::HirSwift
+            | Self::HirPython
+            | Self::HirHaskell
+            | Self::HirPascal
+            | Self::HirCobol
+            | Self::HirFortran
+            | Self::HirOdin
+            | Self::HirC
+            | Self::MirWasm
+            | Self::MirAmd
+            | Self::MirMetal
+            | Self::MirWgsl
+            | Self::MirSexp
+            | Self::MirBasic
+            | Self::MirEvm
+            | Self::MirScena => IntWidthAdmission::NativeOnly,
+        }
     }
 
     /// Whether shared emission gates admit ranged integer store policies for this target.

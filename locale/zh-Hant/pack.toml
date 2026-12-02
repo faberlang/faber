@@ -5252,10 +5252,6 @@ help = "請增加 {textus}<{magnitudo} N> 的容量或縮短字面值；若不�
 message = "元組下標需要編譯期常數索引"
 help = "請使用字面整數索引，例如 pair[0] 或 pair[1]"
 
-[diagnostics.E1296]
-message = "u64 與有號整數在算術運算中沒有無損合併型別"
-help = "請以 `↦` 轉換其中一側使兩運算元皆為 u64 或皆為有號整數（`a ↦ i64`），或以 `a ↦ inf` 精確合併兩者"
-
 [diagnostics.E1297]
 message = "預設型別 {rejected} 不是無號參數 {param} 的固定無號整數位寬"
 help = "請使用固定無號整數位寬（u8、u16、u32 或 u64）作為無號泛型參數的預設值"

@@ -48,7 +48,7 @@ impl FunctionLower<'_, '_> {
         let (key_ty, value_ty) = self.map_types(self.operand_type(receiver)?)?;
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits(key, key_rep);
+        let key = self.element_bits_unpinned(key, key_rep);
         let result_rep = rep_of(self.state.input.types, self.place_type(destination)?)?;
         let open_values = matches!(
             resolve(self.state.input.types, value_ty.semantic_id()),
@@ -95,7 +95,7 @@ impl FunctionLower<'_, '_> {
         };
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits(key, key_rep);
+        let key = self.element_bits_unpinned(key, key_rep);
         let symbol = if op == MirCollectionOp::Delete {
             &abi::MAP_REMOVE
         } else {
@@ -119,10 +119,8 @@ impl FunctionLower<'_, '_> {
         let (key, key_rep) = self.element_operand(key, key_ty)?;
         let (value, value_rep) = self.element_operand(value, value_ty)?;
         let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-        let key = self.element_bits(key, key_rep);
         let value_tag = self.cell_tag_value(value_rep, value_ty)?;
-        let value = self.element_bits(value, value_rep);
-        self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, value_tag, value])?;
+        self.set_map_entry(handle, key_tag, key, key_rep, value_tag, value, value_rep)?;
         Ok(())
     }
 
@@ -145,10 +143,9 @@ impl FunctionLower<'_, '_> {
         };
         let (value, rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(rep, element)?;
-        let bits = self.element_bits(value, rep);
         let zero_tag = self.builder.ins().iconst(types::I32, 0);
         let zero = self.builder.ins().iconst(types::I64, 0);
-        self.call_runtime(&abi::MAP_SET, &[handle, tag, bits, zero_tag, zero])?;
+        self.set_map_entry(handle, tag, value, rep, zero_tag, zero, Rep::Int)?;
         Ok(())
     }
 

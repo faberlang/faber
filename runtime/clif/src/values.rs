@@ -7,9 +7,13 @@ use radix_runtime_contract::trap::text as trap_text;
 
 use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_new_from, list_order, list_ref};
-use crate::map::{Map, map_equal, map_text_in};
+use crate::map::{Map, map_equal, map_new_from_entries, map_text_in};
 use crate::numeric::f64_to_f32;
 use crate::text::{text_bytes, text_new, text_str, text_string};
+use crate::wide_limbs::{
+    __faber_clif_v1_wide_limbs_box, alloc_present_wide, append_to_storage, rebase_wide_ptr,
+    try_overwrite_in_place, wide_handle_words,
+};
 use crate::{bits_text, complex, dec, emit, exact_trap, inf, ins, regex_rt, tokens, words};
 
 pub(crate) const TAG_INT: i32 = 0;
@@ -62,12 +66,20 @@ pub(crate) const TAG_TENSOR_VALUE: i32 = 22;
 pub(crate) const TAG_UNIT: i32 = 20;
 pub(crate) const TAG_WORDS: i32 = 25;
 pub(crate) const TAG_COMPLEX: i32 = 29;
+pub(crate) const TAG_WIDE_INT: i32 = 30;
+pub(crate) const TAG_WIDE_BITS: i32 = 31;
 
 /// A present optional payload.
+#[repr(C)]
 pub struct Present {
     pub(crate) tag: i32,
     pub(crate) bits: i64,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<Present>() == 16);
+    assert!(std::mem::align_of::<Present>() == 8);
+};
 
 /// Read a nullable runtime cell without exposing its allocation layout.
 ///
@@ -99,6 +111,8 @@ pub struct Record {
     pub(crate) fields: ArenaBuf<FaberClifRecordField>,
     /// Canonical field indexes in first-write order, used for literal display order.
     pub(crate) display_order: ArenaBuf<usize>,
+    /// Record-owned contiguous storage for wide fixed-width field values (`W > 64`).
+    pub(crate) wide_storage: ArenaBuf<u64>,
     pub(crate) name: *const u8,
     pub(crate) variant: bool,
 }
@@ -154,6 +168,7 @@ pub(crate) fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_INS => unsafe { ins::text(bits as *const u8) },
         TAG_WORDS => unsafe { words::words_text(bits as *const u8) },
         TAG_COMPLEX => unsafe { complex::complex_text(bits as *const u8) },
+        TAG_WIDE_INT | TAG_WIDE_BITS => unsafe { crate::wide_limbs::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
         TAG_LIST | TAG_TENSOR_VALUE => {
@@ -237,24 +252,32 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
     match tag {
         TAG_MAP | TAG_LEDGER => {
             let source = unsafe { &*(bits as *const Map) };
+            // `map_new_from_entries` copies wide keys and values directly into the
+            // new container's own `wide_storage`.
             let entries: Vec<(i32, i64, i32, i64)> = source
                 .entries
                 .as_slice()
                 .iter()
                 .map(|&(kt, kb, vt, vb)| {
-                    (kt, duplicate(arena, kt, kb), vt, duplicate(arena, vt, vb))
+                    let key_bits = if kt == TAG_WIDE_INT || kt == TAG_WIDE_BITS {
+                        kb
+                    } else {
+                        duplicate(arena, kt, kb)
+                    };
+                    let val_bits = if vt == TAG_WIDE_INT || vt == TAG_WIDE_BITS {
+                        vb
+                    } else {
+                        duplicate(arena, vt, vb)
+                    };
+                    (kt, key_bits, vt, val_bits)
                 })
                 .collect();
-            arena.put(Map {
-                set: source.set,
-                ledger: source.ledger,
-                entries: ArenaBuf::from_slice(arena, &entries),
-                slots: ArenaBuf::new(),
-                index_mask: 0,
-                indexed_len: 0,
-            }) as i64
+            map_new_from_entries(arena, source.set, source.ledger, &entries) as i64
         }
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
+            Some(present) if present.tag == TAG_WIDE_INT || present.tag == TAG_WIDE_BITS => unsafe {
+                alloc_present_wide(arena, present.tag, present.bits as *const u8, 0) as i64
+            },
             Some(present) => arena.put(Present {
                 tag: present.tag,
                 bits: duplicate(arena, present.tag, present.bits),
@@ -263,34 +286,79 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
         },
         TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
+            // `list_new_from` copies wide elements directly into the new list's `wide_storage`.
             let items: Vec<(i32, i64)> = source
                 .items
                 .as_slice()
                 .iter()
-                .map(|&(tag, bits)| (tag, duplicate(arena, tag, bits)))
+                .map(|&(tag, bits)| {
+                    if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
+                        (tag, bits)
+                    } else {
+                        (tag, duplicate(arena, tag, bits))
+                    }
+                })
                 .collect();
             list_new_from(arena, &items) as i64
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
-            let fields: Vec<FaberClifRecordField> = source
-                .fields
-                .as_slice()
-                .iter()
-                .map(|field| FaberClifRecordField {
-                    name: field.name,
-                    tag: field.tag,
-                    initialized: field.initialized,
-                    bits: duplicate(arena, field.tag, field.bits),
-                })
-                .collect();
+            let mut wide_words = 0_usize;
+            for field in source.fields.as_slice() {
+                if field.initialized != 0
+                    && (field.tag == TAG_WIDE_INT || field.tag == TAG_WIDE_BITS)
+                {
+                    wide_words += unsafe { wide_handle_words(field.bits as *const u8) };
+                }
+            }
+            let mut wide_storage = if wide_words > 0 {
+                ArenaBuf::with_capacity(arena, wide_words)
+            } else {
+                ArenaBuf::new()
+            };
+            let mut fields: ArenaBuf<FaberClifRecordField> =
+                ArenaBuf::with_capacity(arena, source.fields.len());
+            for field in source.fields.as_slice() {
+                let bits = if field.initialized != 0
+                    && (field.tag == TAG_WIDE_INT || field.tag == TAG_WIDE_BITS)
+                {
+                    let (slot_ptr, rebased) = unsafe {
+                        append_to_storage(arena, &mut wide_storage, field.bits as *const u8, 0)
+                    };
+                    if let Some(rebase) = rebased {
+                        for existing in fields.as_mut_slice() {
+                            if existing.initialized != 0
+                                && (existing.tag == TAG_WIDE_INT || existing.tag == TAG_WIDE_BITS)
+                            {
+                                rebase_wide_ptr(&mut existing.bits, rebase);
+                            }
+                        }
+                    }
+                    slot_ptr as i64
+                } else {
+                    duplicate(arena, field.tag, field.bits)
+                };
+                fields.push(
+                    arena,
+                    FaberClifRecordField {
+                        name: field.name,
+                        tag: field.tag,
+                        initialized: field.initialized,
+                        bits,
+                    },
+                );
+            }
             arena.put(Record {
-                fields: ArenaBuf::from_slice(arena, &fields),
+                fields,
                 display_order: ArenaBuf::from_slice(arena, source.display_order.as_slice()),
+                wide_storage,
                 name: source.name,
                 variant: source.variant,
             }) as i64
         }
+        TAG_WIDE_INT | TAG_WIDE_BITS => unsafe {
+            __faber_clif_v1_wide_limbs_box(arena, bits as *const u8) as i64
+        },
         _ => bits,
     }
 }
@@ -317,6 +385,23 @@ pub extern "C" fn __faber_clif_v1_opt_some(
     bits: i64,
 ) -> *const Present {
     arena.put(Present { tag, bits })
+}
+
+/// Box a present optional or union payload carrying a fixed-width wide value (`W > 64`)
+/// directly inside one optional-owned `Present + inline wide limbs` allocation.
+///
+/// # Safety
+///
+/// `arena` is live and `src` is null or points to an initialized wide value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_opt_some_wide(
+    arena: *const Arena,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) -> *const Present {
+    let dst_bits = u16::try_from(bits).unwrap_or(0);
+    unsafe { alloc_present_wide(arena, tag, src, dst_bits) }
 }
 
 /// Payload bits of a present optional; none ends the run.
@@ -420,6 +505,31 @@ pub unsafe extern "C" fn __faber_clif_v1_record_new(
     arena.put(Record {
         fields: ArenaBuf::new(),
         display_order: ArenaBuf::new(),
+        wide_storage: ArenaBuf::new(),
+        name,
+        variant: variant != 0,
+    })
+}
+
+/// New empty record with pre-reserved field capacity and record-owned contiguous wide storage.
+///
+/// # Safety
+///
+/// `name` addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_new_wide(
+    arena: *const Arena,
+    name: *const u8,
+    variant: i32,
+    field_capacity: i64,
+    wide_words: i64,
+) -> *mut Record {
+    let field_cap = usize::try_from(field_capacity).unwrap_or(0);
+    let word_cap = usize::try_from(wide_words).unwrap_or(0);
+    arena.put(Record {
+        fields: ArenaBuf::with_capacity(arena, field_cap),
+        display_order: ArenaBuf::with_capacity(arena, field_cap),
+        wide_storage: ArenaBuf::with_capacity(arena, word_cap),
         name,
         variant: variant != 0,
     })
@@ -491,6 +601,72 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
     );
 }
 
+/// Store a wide fixed-width field into `record` using record-owned `wide_storage`.
+/// Overwrites initialized wide fields in place with zero arena allocation.
+///
+/// # Safety
+///
+/// `record` is a live runtime record, `field` is a well-formed text, and `src` points
+/// to an initialized wide value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_set_wide(
+    arena: *const Arena,
+    record: *mut Record,
+    index: i64,
+    field: *const u8,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let record = unsafe { &mut *record };
+    let index = usize::try_from(index).unwrap_or(0);
+    let dst_bits = u16::try_from(bits).unwrap_or(0);
+    if let Some(existing) = record.fields.as_mut_slice().get_mut(index)
+        && existing.initialized != 0
+        && (existing.tag == TAG_WIDE_INT || existing.tag == TAG_WIDE_BITS)
+        && unsafe { try_overwrite_in_place(existing.bits as *mut u8, src, dst_bits) }
+    {
+        existing.name = field;
+        existing.tag = tag;
+        return;
+    }
+    if record.fields.len() <= index {
+        record.fields.resize(
+            arena,
+            index + 1,
+            FaberClifRecordField {
+                name: field,
+                tag: 0,
+                initialized: 0,
+                bits: 0,
+            },
+        );
+    }
+    if record.fields[index].initialized == 0 {
+        record.display_order.push(arena, index);
+    }
+    let (slot_ptr, rebased) =
+        unsafe { append_to_storage(arena, &mut record.wide_storage, src, dst_bits) };
+    if let Some(rebase) = rebased {
+        for existing in record.fields.as_mut_slice() {
+            if existing.initialized != 0
+                && (existing.tag == TAG_WIDE_INT || existing.tag == TAG_WIDE_BITS)
+            {
+                rebase_wide_ptr(&mut existing.bits, rebase);
+            }
+        }
+    }
+    record.fields.set(
+        index,
+        FaberClifRecordField {
+            name: field,
+            tag,
+            initialized: 1,
+            bits: slot_ptr as i64,
+        },
+    );
+}
+
 /// Field bits at `index`.
 ///
 /// # Safety
@@ -553,6 +729,9 @@ pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_WORDS => unsafe { words::words_eq(left as *const u8, right as *const u8) },
         TAG_COMPLEX => unsafe { complex::complex_eq(left as *const u8, right as *const u8) },
+        TAG_WIDE_INT | TAG_WIDE_BITS => unsafe {
+            crate::wide_limbs::equal(left as *const u8, right as *const u8)
+        },
         TAG_MATCH => regex_rt::match_element_equal(left, right),
         TAG_REGEX => regex_rt::regex_element_equal(left, right),
         TAG_MAP | TAG_LEDGER => unsafe {
@@ -600,6 +779,9 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
         },
         TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) },
         TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) },
+        TAG_WIDE_INT | TAG_WIDE_BITS => unsafe {
+            crate::wide_limbs::order(left as *const u8, right as *const u8)
+        },
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) },
         TAG_INT => left.cmp(&right),
         tag if tag == TAG_U64 || is_bits_tag(tag) => {
@@ -617,6 +799,9 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
 
 pub(crate) fn present_box(arena: *const Arena, item: Option<(i32, i64)>) -> *const Present {
     match item {
+        Some((tag, bits)) if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS => unsafe {
+            alloc_present_wide(arena, tag, bits as *const u8, 0)
+        },
         Some((tag, bits)) => arena.put(Present { tag, bits }),
         None => std::ptr::null(),
     }

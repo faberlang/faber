@@ -962,8 +962,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_list_element(list, tag, value, rep)?;
         }
         self.call_runtime(symbol, &[descriptor, length, list])
     }

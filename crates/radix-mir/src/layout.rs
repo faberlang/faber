@@ -88,6 +88,13 @@ pub enum MirScalarLayout {
     /// unchanged. A consumer that does not carry decimals must refuse it by
     /// name.
     D64,
+    /// Unsigned 128-bit integer (`u128` / `unsigned[65..=128]` / `bits[65..=128]`).
+    /// Appended so the serde index of every earlier variant is unchanged (#5622).
+    U128,
+    /// Fixed-width wide integer or raw-bits value above 128 bits (`129..=65535`),
+    /// carried as fixed-count `[u64; ceil(W / 64)]` value limbs. Appended so the
+    /// serde index of every earlier variant is unchanged (#5622).
+    WideLimbs,
 }
 
 /// One physical representation fact: the carrier a type occupies. The table
@@ -346,8 +353,8 @@ impl MirDeviceVectorLayout {
             | MirScalarLayout::U64
             | MirScalarLayout::F64
             | MirScalarLayout::D64 => 8,
-            MirScalarLayout::I128 => 16,
-            MirScalarLayout::Magnus => 0,
+            MirScalarLayout::I128 | MirScalarLayout::U128 => 16,
+            MirScalarLayout::Magnus | MirScalarLayout::WideLimbs => 0,
         }
     }
 }
@@ -744,7 +751,7 @@ impl MirLayoutKind {
     /// and void/never carry no value.
     fn fixed_scalar(self) -> Option<MirScalarLayout> {
         match self {
-            Self::Scalar(MirScalarLayout::Magnus)
+            Self::Scalar(MirScalarLayout::Magnus | MirScalarLayout::WideLimbs)
             | Self::Aggregate(_)
             | Self::DeviceView(_)
             | Self::DeviceVector(_)
@@ -792,13 +799,15 @@ impl MirScalarLayout {
             Self::F64 => "f64",
             Self::Magnus => "magnus",
             Self::D64 => "d64",
+            Self::U128 => "u128",
+            Self::WideLimbs => "wide_limbs",
         }
     }
 
-    /// Storage size in bits. `Magnus` reports 0, not its (nonexistent) size,
-    /// so a device consumer can never mistake it for a sized element: every
-    /// device and native gate rejects `Magnus` before reading this, and
-    /// `MirLayoutKind::size_bits` is `None` for it.
+    /// Storage size in bits. `Magnus` and `WideLimbs` report 0, not a native
+    /// scalar width, so a device consumer can never mistake them for a fixed
+    /// device register element: every device and native gate rejects them
+    /// before reading this, and `MirLayoutKind::size_bits` is `None` for them.
     #[must_use]
     pub fn size_bits(self) -> u16 {
         match self {
@@ -807,12 +816,9 @@ impl MirScalarLayout {
             Self::I16 | Self::U16 | Self::F16 | Self::Bf16 => 16,
             Self::I32 | Self::U32 | Self::F32 => 32,
             Self::I64 | Self::U64 | Self::F64 | Self::D64 => 64,
-            Self::I128 => 128,
-            // Unsized heap carrier: no fixed width. Reported as 0 so a device
-            // consumer can never mistake it for a sized element; every
-            // device and native gate rejects `Magnus` before reading this,
-            // and `MirLayoutKind::size_bits` is `None`.
-            Self::Magnus => 0,
+            Self::I128 | Self::U128 => 128,
+            // Unsized heap carrier or multi-limb wide carrier: no single scalar register size.
+            Self::Magnus | Self::WideLimbs => 0,
         }
     }
 
@@ -824,13 +830,13 @@ impl MirScalarLayout {
     }
 
     /// A fixed-width integer carrier. `Bool`, the floats, the `Magnus`
-    /// bignum and the `D64` decimal cell are not sized integers.
+    /// bignum, `WideLimbs` and the `D64` decimal cell are not sized scalar integers.
     #[must_use]
     pub fn is_integer(self) -> bool {
         self.integer_bits().is_some()
     }
 
-    /// A signed fixed-width integer (no unsigned 128-bit carrier exists).
+    /// A signed fixed-width native scalar integer.
     #[must_use]
     pub fn is_signed_integer(self) -> bool {
         matches!(
@@ -839,10 +845,13 @@ impl MirScalarLayout {
         )
     }
 
-    /// An unsigned fixed-width integer.
+    /// An unsigned fixed-width native scalar integer.
     #[must_use]
     pub fn is_unsigned_integer(self) -> bool {
-        matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
+        matches!(
+            self,
+            Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::U128
+        )
     }
 
     /// An IEEE float layout (bf16 included); `d64` is a decimal layout, not
@@ -852,8 +861,8 @@ impl MirScalarLayout {
         matches!(self, Self::F16 | Self::Bf16 | Self::F32 | Self::F64)
     }
 
-    /// Bit width when a fixed-width integer; `None` for bool, the floats,
-    /// `Magnus` and `D64`.
+    /// Bit width when a fixed-width native scalar integer; `None` for bool, the floats,
+    /// `Magnus`, `WideLimbs`, and `D64`.
     #[must_use]
     pub fn integer_bits(self) -> Option<u16> {
         match self {
@@ -861,15 +870,16 @@ impl MirScalarLayout {
             Self::I16 | Self::U16 => Some(16),
             Self::I32 | Self::U32 => Some(32),
             Self::I64 | Self::U64 => Some(64),
-            Self::I128 => Some(128),
-            // `Magnus` is an integer of no fixed width: not a sized integer.
+            Self::I128 | Self::U128 => Some(128),
+            // `Magnus` and `WideLimbs` are not native single-register integers.
             Self::Bool
             | Self::F16
             | Self::Bf16
             | Self::F32
             | Self::F64
             | Self::Magnus
-            | Self::D64 => None,
+            | Self::D64
+            | Self::WideLimbs => None,
         }
     }
 
@@ -1379,7 +1389,8 @@ fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option
             Type::Alias(_, target) => ty = *target,
             Type::SizedNumeric(Primitive::Int, width) => break non_native_int_width(*width),
             Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) => {
-                break Some((*bits, false));
+                #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+                break Some((*bits as u8, false));
             }
             _ => break None,
         }
@@ -1549,15 +1560,30 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         // `decimal[W, S]` carries the same scalar layout while enforcing exact
         // `(W, S)` bounds at stores and conversions.
         (Primitive::Int, NumericWidth::D64 | NumericWidth::DecimalBits(_)) => MirScalarLayout::D64,
-        // A standalone non-native fixed-width integer occupies its next native
-        // register (#2561 Phase 2 wave 1): the K-bit store policy is a store
-        // rule, not a layout fact. Only `numerus` admits these widths; an
-        // out-of-range width falls through to the loud arm below.
-        (Primitive::Int, NumericWidth::SignedBits(bits)) if (2..=63).contains(&bits) => {
-            non_native_int_carrier(bits, true)
+        // Standalone non-native sub-64 and wide fixed-width integers (#2561, #5622):
+        // sub-64 occupies its next native register; 65..=128 occupies I128/U128;
+        // 129..=65535 occupies fixed-count WideLimbs.
+        (Primitive::Int, NumericWidth::SignedBits(bits)) if (2..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (2..=63)")]
+            non_native_int_carrier(bits as u8, true)
         }
-        (Primitive::Int, NumericWidth::UnsignedBits(bits)) if (1..=63).contains(&bits) => {
-            non_native_int_carrier(bits, false)
+        (Primitive::Int, NumericWidth::SignedBits(bits)) if (65..=128).contains(&bits) => {
+            MirScalarLayout::I128
+        }
+        (Primitive::Int, NumericWidth::SignedBits(bits)) if bits > 128 => {
+            MirScalarLayout::WideLimbs
+        }
+        (Primitive::Int, NumericWidth::UnsignedBits(bits)) if (1..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+            non_native_int_carrier(bits as u8, false)
+        }
+        (Primitive::Int, NumericWidth::UnsignedBits(bits)) if (65..=128).contains(&bits) => {
+            MirScalarLayout::U128
+        }
+        (Primitive::Int, NumericWidth::UnsignedBits(bits)) if bits > 128 => {
+            MirScalarLayout::WideLimbs
         }
         (prim, width) => {
             let family = match prim {
@@ -1570,7 +1596,7 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
                 vec![
                     ("reason", "no_named_layout_arm".to_owned()),
                     ("family", family.to_owned()),
-                    ("width", width.faber_marker().to_owned()),
+                    ("width", width.faber_marker().into_owned()),
                 ],
             );
         }
@@ -1580,13 +1606,20 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
 
 /// The admitted non-native packed-integer width of `width` as `(bits, signed)`
 /// (`u1`–`u63`, `i2`–`i63` excluding `{8, 16, 32}`); `None` for every other
-/// width, including a malformed out-of-range `SignedBits`/`UnsignedBits` that
-/// the frontend never interns.
+/// width, including wide (`> 64`) or malformed out-of-range widths.
 #[must_use]
 pub fn non_native_int_width(width: NumericWidth) -> Option<(u8, bool)> {
     match width {
-        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) => Some((bits, true)),
-        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) => Some((bits, false)),
+        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (2..=63)")]
+            Some((bits as u8, true))
+        }
+        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+            Some((bits as u8, false))
+        }
         _ => None,
     }
 }
@@ -1610,15 +1643,22 @@ pub fn non_native_int_carrier(bits: u8, signed: bool) -> MirScalarLayout {
     }
 }
 
-/// A `bits[W]` bit word is an unsigned scalar in its next native register (`1..=8 → U8`,
-/// `9..=16 → U16`, `17..=32 → U32`, `33..=64 → U64`).
+/// A `bits[W]` bit word occupies its next native unsigned carrier up to 128 bits
+/// (`1..=8 → U8`, `9..=16 → U16`, `17..=32 → U32`, `33..=64 → U64`, `65..=128 → U128`)
+/// and `WideLimbs` for `129..=65535`.
 fn bits_layout(width: BitsWidth) -> LayoutResolution {
     let scalar = match width {
         BitsWidth::B8 => MirScalarLayout::U8,
         BitsWidth::B16 => MirScalarLayout::U16,
         BitsWidth::B32 => MirScalarLayout::U32,
         BitsWidth::B64 => MirScalarLayout::U64,
-        BitsWidth::Width(bits) if (1..=63).contains(&bits) => non_native_int_carrier(bits, false),
+        BitsWidth::Width(bits) if (1..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+            non_native_int_carrier(bits as u8, false)
+        }
+        BitsWidth::Width(bits) if (65..=128).contains(&bits) => MirScalarLayout::U128,
+        BitsWidth::Width(bits) if bits > 128 => MirScalarLayout::WideLimbs,
         BitsWidth::Width(bits) => {
             return LayoutResolution::MissingFact(
                 format!("bits[{bits}] has no named layout arm"),
@@ -1634,8 +1674,8 @@ fn bits_layout(width: BitsWidth) -> LayoutResolution {
 }
 
 /// The layout of a `modulus`/`saturating`/ranged word: the scalar of its
-/// width. A non-native width resolves to its next native carrier exactly like
-/// the bare scalar (#2561 Phase 2 wave 1); the exact K-bit store policy is a
+/// width. A non-native or wide width resolves to its carrier exactly like
+/// the bare scalar (#2561, #5622); the exact K-bit store policy is a
 /// store rule. A float width has no named word arm and fails loudly (the
 /// fallthrough law).
 fn int_layout(width: NumericWidth) -> LayoutResolution {
@@ -1648,12 +1688,20 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
         NumericWidth::U16 => MirScalarLayout::U16,
         NumericWidth::U32 => MirScalarLayout::U32,
         NumericWidth::U64 => MirScalarLayout::U64,
-        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) => {
-            non_native_int_carrier(bits, true)
+        NumericWidth::SignedBits(bits) if (2..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (2..=63)")]
+            non_native_int_carrier(bits as u8, true)
         }
-        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) => {
-            non_native_int_carrier(bits, false)
+        NumericWidth::SignedBits(bits) if (65..=128).contains(&bits) => MirScalarLayout::I128,
+        NumericWidth::SignedBits(bits) if bits > 128 => MirScalarLayout::WideLimbs,
+        NumericWidth::UnsignedBits(bits) if (1..=63).contains(&bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+            non_native_int_carrier(bits as u8, false)
         }
+        NumericWidth::UnsignedBits(bits) if (65..=128).contains(&bits) => MirScalarLayout::U128,
+        NumericWidth::UnsignedBits(bits) if bits > 128 => MirScalarLayout::WideLimbs,
         NumericWidth::F16
         | NumericWidth::BF16
         | NumericWidth::F32
@@ -1668,7 +1716,7 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
                 vec![
                     ("reason", "no_named_layout_arm".to_owned()),
                     ("family", "modulus".to_owned()),
-                    ("width", width.faber_marker().to_owned()),
+                    ("width", width.faber_marker().into_owned()),
                 ],
             );
         }

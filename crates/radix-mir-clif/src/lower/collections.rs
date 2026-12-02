@@ -81,16 +81,22 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Absolute, Rep::Inf) => {
                 self.collection_absolute_inf(destination, handle)
             }
+            (MirCollectionOp::Absolute, Rep::WideInt(width)) => {
+                self.collection_absolute_wide(destination, handle, width)
+            }
             (MirCollectionOp::Absolute, Rep::Float) => {
                 self.collection_absolute_float(destination, handle)
             }
             (MirCollectionOp::Signum, Rep::Int) => self.collection_signum_int(destination, handle),
             (MirCollectionOp::Signum, Rep::Inf) => self.collection_sign_inf(destination, handle),
+            (MirCollectionOp::Signum, Rep::WideInt(width)) => {
+                self.collection_sign_wide(destination, handle, width)
+            }
             (
                 MirCollectionOp::Minimum | MirCollectionOp::Maximum,
-                Rep::Int | Rep::Float | Rep::Inf,
+                Rep::Int | Rep::Float | Rep::Inf | Rep::WideInt(_),
             ) => self.collection_minimum_scalar(destination, op, args, handle, rep),
-            (MirCollectionOp::Compare, Rep::Int | Rep::Float | Rep::Text) => {
+            (MirCollectionOp::Compare, Rep::Int | Rep::Float | Rep::Text | Rep::WideInt(_)) => {
                 self.collection_compare_scalar(destination, args, handle, rep)
             }
             (MirCollectionOp::Signum, Rep::Float) => {
@@ -99,9 +105,10 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::ScalarMath(function), Rep::Float | Rep::Int) => {
                 self.collection_scalar_math(destination, handle, rep, function)
             }
-            (MirCollectionOp::Approximate, Rep::Float | Rep::Int | Rep::Dec | Rep::Inf) => {
-                self.collection_approximate_scalar(destination, args)
-            }
+            (
+                MirCollectionOp::Approximate,
+                Rep::Float | Rep::Int | Rep::Dec | Rep::Inf | Rep::WideInt(_),
+            ) => self.collection_approximate_scalar(destination, args),
             (MirCollectionOp::Atan2, Rep::Float) => {
                 self.collection_atan2_scalar(destination, args, handle)
             }

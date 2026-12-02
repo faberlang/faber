@@ -9,7 +9,7 @@
 use crate as root;
 use crate::{
     complex, dec, dynamic, format_rt, inf, ins, interval, list, map, numeric, pages, producer,
-    regex_rt, sermo, tensor, text, values, words,
+    regex_rt, sermo, tensor, text, values, wide_limbs, words,
 };
 
 macro_rules! sym {
@@ -429,5 +429,36 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(tensor, __faber_clif_v1_tensor_pin),
         sym!(tensor, __faber_clif_v1_device_flush),
         sym!(tensor, __faber_clif_v1_device_finish),
+        sym!(list, __faber_clif_v1_list_new_wide),
+        sym!(list, __faber_clif_v1_list_push_wide),
+        sym!(list, __faber_clif_v1_list_set_wide),
+        sym!(map, __faber_clif_v1_map_new_wide),
+        sym!(map, __faber_clif_v1_map_set_wide),
+        sym!(values, __faber_clif_v1_opt_some_wide),
+        sym!(values, __faber_clif_v1_record_new_wide),
+        sym!(values, __faber_clif_v1_record_set_wide),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_box),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_copy),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_i64),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_u64),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_i128),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_dec),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_inf),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_to_inf),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_binop),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_unop),
+        sym!(wide_limbs, __faber_clif_v1_wide_bits_binop),
+        sym!(wide_limbs, __faber_clif_v1_wide_bits_not),
+        sym!(wide_limbs, __faber_clif_v1_wide_bits_shift),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_reinterpret),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_store),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_to_narrow_store),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_cmp),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_text),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_to_float),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_from_float),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_parse),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_cmp_float),
+        sym!(wide_limbs, __faber_clif_v1_wide_limbs_format),
     ]
 }

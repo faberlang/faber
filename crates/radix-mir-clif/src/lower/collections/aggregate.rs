@@ -32,16 +32,25 @@ impl FunctionLower<'_, '_> {
         if aggregate.kind == MirAggregateKind::Matrix {
             self.matrix_construct_cells(aggregate.ty, items)?;
         }
-        let list = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
+        let list = if let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(element_rep)
+            && !items.is_empty()
+        {
+            let count = i64::try_from(items.len()).unwrap_or(0);
+            let words = count.saturating_mul(crate::lower::wide_limbs::wide_slot_words(bits));
+            let cap_val = self.builder.ins().iconst(types::I64, count);
+            let words_val = self.builder.ins().iconst(types::I64, words);
+            self.call_runtime(&abi::LIST_NEW_WIDE, &[cap_val, words_val])?
+                .ok_or_else(|| Decline::new("list new wide result"))?
+        } else {
+            self.call_runtime(&abi::LIST_NEW, &[])?
+                .ok_or_else(|| Decline::new("list new result"))?
+        };
         for item in items {
             match item {
                 MirAggregateItem::Operand(operand) => {
                     let (value, rep) = self.element_operand(operand, element)?;
                     let tag = self.cell_tag_value(element_rep, element)?;
-                    let bits = self.element_bits(value, rep);
-                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+                    self.push_list_element(list, tag, value, rep)?;
                 }
                 MirAggregateItem::Spread(operand) => {
                     let (source, rep) = self.scalar(operand)?;
@@ -88,9 +97,27 @@ impl FunctionLower<'_, '_> {
         if items.len() != elements.len() {
             return Err(Decline::new("tuple arity"));
         }
-        let list = self
-            .call_runtime(&abi::LIST_NEW, &[])?
-            .ok_or_else(|| Decline::new("list new result"))?;
+        let mut wide_words = 0_i64;
+        for &element in &elements {
+            if let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(element))
+                && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
+            {
+                wide_words =
+                    wide_words.saturating_add(crate::lower::wide_limbs::wide_slot_words(bits));
+            }
+        }
+        let list = if wide_words > 0 {
+            let cap_val = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(elements.len()).unwrap_or(0));
+            let words_val = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::LIST_NEW_WIDE, &[cap_val, words_val])?
+                .ok_or_else(|| Decline::new("tuple list new wide result"))?
+        } else {
+            self.call_runtime(&abi::LIST_NEW, &[])?
+                .ok_or_else(|| Decline::new("list new result"))?
+        };
         for (item, element) in items.iter().zip(elements) {
             let MirAggregateItem::Operand(operand) = item else {
                 return Err(crate::lower::decline_not_yet!(
@@ -101,8 +128,7 @@ impl FunctionLower<'_, '_> {
             let element_ty = MirType::semantic(element);
             let (value, rep) = self.element_operand(operand, element_ty)?;
             let tag = self.cell_tag_value(rep, element_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_list_element(list, tag, value, rep)?;
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Tuple {
@@ -209,15 +235,67 @@ impl FunctionLower<'_, '_> {
             is_set,
         );
         let flag = self.builder.ins().iconst(types::I32, kind);
-        let map = self
-            .call_runtime(&abi::MAP_NEW, &[flag])?
-            .ok_or_else(|| Decline::new("map new result"))?;
+        let (entry_count, wide_words) = self.map_wide_storage_hint(aggregate, is_set, dynamic);
+        let map = if wide_words > 0 {
+            let cap_val = self.builder.ins().iconst(types::I64, entry_count);
+            let words_val = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::MAP_NEW_WIDE, &[flag, cap_val, words_val])?
+                .ok_or_else(|| Decline::new("map new wide result"))?
+        } else {
+            self.call_runtime(&abi::MAP_NEW, &[flag])?
+                .ok_or_else(|| Decline::new("map new result"))?
+        };
         if is_set {
             self.populate_set_entries(map, aggregate)?;
         } else {
             self.populate_map_entries(map, aggregate, dynamic)?;
         }
         self.define_map_destination(destination, map, is_set, dynamic)
+    }
+
+    fn map_wide_storage_hint(
+        &self,
+        aggregate: &MirAggregate,
+        is_set: bool,
+        dynamic: bool,
+    ) -> (i64, i64) {
+        if dynamic {
+            return (0, 0);
+        }
+        if is_set {
+            let Type::Set(element) = resolve(self.state.input.types, aggregate.ty.semantic_id())
+            else {
+                return (0, 0);
+            };
+            let words_per = rep_of(self.state.input.types, MirType::semantic(*element))
+                .ok()
+                .and_then(crate::lower::wide_limbs::wide_rep_bits)
+                .map_or(0, crate::lower::wide_limbs::wide_slot_words);
+            let count = match &aggregate.fields {
+                MirAggregateFields::Ordered(items) => i64::try_from(items.len()).unwrap_or(0),
+                _ => 0,
+            };
+            return (count, count.saturating_mul(words_per));
+        }
+        let Ok((key_ty, value_ty)) = self.map_types(aggregate.ty) else {
+            return (0, 0);
+        };
+        let key_words = rep_of(self.state.input.types, key_ty)
+            .ok()
+            .and_then(crate::lower::wide_limbs::wide_rep_bits)
+            .map_or(0, crate::lower::wide_limbs::wide_slot_words);
+        let val_words = rep_of(self.state.input.types, value_ty)
+            .ok()
+            .and_then(crate::lower::wide_limbs::wide_rep_bits)
+            .map_or(0, crate::lower::wide_limbs::wide_slot_words);
+        let count = match &aggregate.fields {
+            MirAggregateFields::Keyed(entries) => i64::try_from(entries.len()).unwrap_or(0),
+            _ => 0,
+        };
+        (
+            count,
+            count.saturating_mul(key_words.saturating_add(val_words)),
+        )
     }
 
     fn populate_set_entries(&mut self, map: Value, aggregate: &MirAggregate) -> Lowered<()> {
@@ -234,10 +312,9 @@ impl FunctionLower<'_, '_> {
             };
             let (value, rep) = self.element_operand(operand, element)?;
             let tag = self.cell_tag_value(rep, element)?;
-            let bits = self.element_bits(value, rep);
             let zero_tag = self.builder.ins().iconst(types::I32, 0);
             let zero = self.builder.ins().iconst(types::I64, 0);
-            self.call_runtime(&abi::MAP_SET, &[map, tag, bits, zero_tag, zero])?;
+            self.set_map_entry(map, tag, value, rep, zero_tag, zero, Rep::Int)?;
         }
         Ok(())
     }
@@ -263,10 +340,8 @@ impl FunctionLower<'_, '_> {
             let (key, key_rep) = self.element_operand(&entry.key, key_ty)?;
             let (value, value_rep) = self.element_operand(&entry.value, value_ty)?;
             let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-            let key = self.element_bits(key, key_rep);
             let value_tag = self.cell_tag_value(value_rep, value_ty)?;
-            let value = self.element_bits(value, value_rep);
-            self.call_runtime(&abi::MAP_SET, &[map, key_tag, key, value_tag, value])?;
+            self.set_map_entry(map, key_tag, key, key_rep, value_tag, value, value_rep)?;
         }
         Ok(())
     }
@@ -304,28 +379,40 @@ impl FunctionLower<'_, '_> {
         let fields = self
             .anonymous_fields(aggregate.ty)
             .ok_or_else(|| Decline::new("record type"))?;
+        let mut wide_words = 0_i64;
+        for (_, field_ty) in &fields {
+            if let Ok(rep) = rep_of(self.state.input.types, MirType::semantic(*field_ty))
+                && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
+            {
+                wide_words =
+                    wide_words.saturating_add(crate::lower::wide_limbs::wide_slot_words(bits));
+            }
+        }
         let name = self.text_literal(b"")?;
         let variant_flag = self.builder.ins().iconst(types::I32, 0);
-        let record = self
-            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-            .ok_or_else(|| Decline::new("record new result"))?;
+        let record = if wide_words > 0 {
+            let cap = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(fields.len()).unwrap_or(0));
+            let words = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::RECORD_NEW_WIDE, &[name, variant_flag, cap, words])?
+                .ok_or_else(|| Decline::new("record new wide result"))?
+        } else {
+            self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+                .ok_or_else(|| Decline::new("record new result"))?
+        };
         for item in supplied {
-            let field = self.state.input.interner.resolve(item.name);
+            let field = self.state.input.interner.resolve(item.name).to_owned();
             let (position, (_, field_ty)) = fields
                 .iter()
                 .enumerate()
-                .find(|(_, (name, _))| name == field)
+                .find(|(_, (name, _))| name == &field)
                 .ok_or_else(|| Decline::new("record field missing from type"))?;
             let field_ty = MirType::semantic(*field_ty);
             let (value, rep) = self.element_operand(&item.value, field_ty)?;
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-            );
-            let text = self.text_literal(field.as_bytes())?;
             let tag = self.cell_tag_value(rep, field_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+            self.set_record_field(record, position, &field, tag, value, rep, false)?;
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Record {
@@ -365,11 +452,34 @@ impl FunctionLower<'_, '_> {
             .get(&def)
             .cloned()
             .unwrap_or_else(|| format!("def{}", def.0));
+        let mut wide_words = 0_i64;
+        for field in &order {
+            let field_ty = if variant {
+                self.variant_slot_for_type(aggregate.ty, def, *field)?.1
+            } else {
+                self.field_slot(aggregate.ty, *field)?.1
+            };
+            if let Ok(rep) = rep_of(self.state.input.types, field_ty)
+                && let Some(bits) = crate::lower::wide_limbs::wide_rep_bits(rep)
+            {
+                wide_words =
+                    wide_words.saturating_add(crate::lower::wide_limbs::wide_slot_words(bits));
+            }
+        }
         let name = self.text_literal(name.as_bytes())?;
         let variant_flag = self.builder.ins().iconst(types::I32, i64::from(variant));
-        let record = self
-            .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
-            .ok_or_else(|| Decline::new("record new result"))?;
+        let record = if wide_words > 0 {
+            let cap = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(order.len()).unwrap_or(0));
+            let words = self.builder.ins().iconst(types::I64, wide_words);
+            self.call_runtime(&abi::RECORD_NEW_WIDE, &[name, variant_flag, cap, words])?
+                .ok_or_else(|| Decline::new("record new wide result"))?
+        } else {
+            self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+                .ok_or_else(|| Decline::new("record new result"))?
+        };
         for (position, field) in order.iter().enumerate() {
             let field_ty = if variant {
                 self.variant_slot_for_type(aggregate.ty, def, *field)?.1
@@ -377,15 +487,9 @@ impl FunctionLower<'_, '_> {
                 self.field_slot(aggregate.ty, *field)?.1
             };
             let (value, rep) = self.struct_field_value(supplied, *field, field_ty, variant)?;
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-            );
-            let text = self.state.input.interner.resolve(*field).to_owned();
-            let text = self.text_literal(text.as_bytes())?;
+            let field_name = self.state.input.interner.resolve(*field).to_owned();
             let tag = self.cell_tag_value(rep, field_ty)?;
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+            self.set_record_field(record, position, &field_name, tag, value, rep, false)?;
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Record {

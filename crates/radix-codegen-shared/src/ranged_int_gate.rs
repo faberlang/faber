@@ -21,7 +21,7 @@ const WITNESS_ISSUE: &str = "ranged_witness_store_not_built";
 /// Find the lowest arena-indexed `RangedInt`, returning only its diagnostic policy and width.
 ///
 /// `None` means no such entry exists; concrete lower and upper bounds are not rendered.
-fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
+fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, std::borrow::Cow<'static, str>)> {
     (0..types.type_count()).find_map(|index| {
         #[expect(
             clippy::cast_possible_truncation,

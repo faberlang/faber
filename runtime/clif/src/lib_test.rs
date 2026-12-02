@@ -288,6 +288,7 @@ fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
         set: false,
         ledger: false,
         entries: ArenaBuf::from_slice(arena, &[(TAG_TEXT, key as i64, TAG_INT, 5)]),
+        wide_storage: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
         indexed_len: 0,
@@ -340,6 +341,7 @@ fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
             }],
         ),
         display_order: ArenaBuf::from_slice(arena, &[0]),
+        wide_storage: ArenaBuf::new(),
         name: record_name,
         variant: false,
     });
@@ -1387,6 +1389,7 @@ fn anonymous_record_display_has_no_leading_name_separator() {
         variant: false,
         fields: ArenaBuf::new(),
         display_order: ArenaBuf::new(),
+        wide_storage: ArenaBuf::new(),
     };
     let fields = ArenaBuf::from_slice(
         arena,
@@ -1402,6 +1405,7 @@ fn anonymous_record_display_has_no_leading_name_separator() {
         variant: false,
         fields,
         display_order: ArenaBuf::from_slice(arena, &[0]),
+        wide_storage: ArenaBuf::new(),
     };
     assert_eq!(record_text(&empty), "{}");
     assert_eq!(record_text(&one_field), "{ field = 9 }");

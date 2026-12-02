@@ -220,8 +220,14 @@ impl FunctionLower<'_, '_> {
             if call::pointer_param(self.state.input.types, function, index) {
                 let address = self.builder.declare_var(types::I64);
                 self.builder.def_var(address, value);
-                let loaded = self.builder.ins().load(cl, MemFlagsData::new(), value, 0);
-                self.builder.def_var(variable, loaded);
+                if super::wide_limbs::is_wide_rep(rep) {
+                    let local_place = super::MirPlace::local(param.local);
+                    let local_ptr = self.copy_wide_into_place(&local_place, value, rep)?;
+                    self.builder.def_var(variable, local_ptr);
+                } else {
+                    let loaded = self.builder.ins().load(cl, MemFlagsData::new(), value, 0);
+                    self.builder.def_var(variable, loaded);
+                }
                 self.slots
                     .push_pointer_param(Slot::Local(param.local), address);
             } else {

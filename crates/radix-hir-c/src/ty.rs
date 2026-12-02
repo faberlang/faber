@@ -1393,7 +1393,7 @@ impl TensorElem {
             Self::Float => "f64".to_owned(),
             Self::Float32 => "f32".to_owned(),
             Self::Sized(width) | Self::Modular(width) => width.marker().to_owned(),
-            Self::Bits(width) => width.faber_marker().to_owned(),
+            Self::Bits(width) => width.faber_marker().into_owned(),
             Self::Opt => "opt_i64".to_owned(),
             Self::Genus(def_id) => format!("genus_{def_id}"),
         }

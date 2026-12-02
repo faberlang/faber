@@ -235,7 +235,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             .effective(self.types, return_ty.semantic_id())
             .unwrap_or(NumericWidth::I64);
         // Bignum accumulation still enforces the runner resource ceiling.
-        if (width == NumericWidth::Inf || values.iter().any(|v| matches!(v, Value::Magnus(_))))
+        if (width == NumericWidth::Inf
+            || width.is_wide_int()
+            || values.iter().any(|v| matches!(v, Value::Magnus(_))))
             && !values.iter().any(|v| matches!(v, Value::Float(_)))
         {
             let mut total = handroll::Magnus::zero();

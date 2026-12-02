@@ -22,8 +22,12 @@ use crate::decimal_format::DecimalFormat;
 use crate::float_format::FloatFormat;
 use crate::index::{IndexExpr, IndexId};
 use crate::{FloatPolicy, InferVar, IntPolicy, MarkerFamily, Primitive, Type, TypeId, TypeTable};
+use handroll::{Magnus, wide_limbs};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+
+/// Maximum static bit width admitted for parameterized `signed[W]`, `unsigned[W]`, and `bits[W]`.
+pub const MAX_STATIC_BIT_WIDTH: u16 = u16::MAX;
 
 /// Locale-neutral marker for a fixed-width number or the unbounded integer.
 ///
@@ -40,18 +44,18 @@ pub enum NumericWidth {
     I32,
     /// Signed 64-bit integer; effective width of bare `numerus`.
     I64,
-    /// Non-native signed integer width (`i2`–`i63` excluding `i8`, `i16`, `i32`).
-    SignedBits(u8),
+    /// Non-standard signed integer width (`2..=65535` excluding `8`, `16`, `32`, `64`).
+    SignedBits(u16),
     /// Unsigned 8-bit integer.
     U8,
     /// Unsigned 16-bit integer.
     U16,
     /// Unsigned 32-bit integer.
     U32,
-    /// Unsigned 64-bit integer; no bounded signed widening target.
+    /// Unsigned 64-bit integer.
     U64,
-    /// Non-native unsigned integer width (`u1`–`u63` excluding `u8`, `u16`, `u32`).
-    UnsignedBits(u8),
+    /// Non-standard unsigned integer width (`1..=65535` excluding `8`, `16`, `32`, `64`).
+    UnsignedBits(u16),
     /// Binary16 float with 11 significand bits and maximum finite exponent 15.
     F16,
     /// Bfloat16 float with 8 significand bits and maximum finite exponent 127.
@@ -78,10 +82,12 @@ pub enum NumericWidth {
 }
 
 /// A computed numeric width constant, represented without losing integer precision or NaN bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WidthConstant {
-    /// A signed or unsigned integer endpoint (including `u64::MAX`).
+    /// A signed or unsigned integer endpoint fitting `i128` (including `u64::MAX` and `i128::MIN/MAX`).
     Integer(i128),
+    /// A signed or unsigned integer endpoint beyond `i128` (e.g. `u128::MAX`, `i256::MIN/MAX`).
+    BigInteger(Magnus),
     /// An IEEE binary64 carrier encoding of a float endpoint or canonical quiet NaN.
     FloatBits(u64),
 }
@@ -96,6 +102,19 @@ pub fn width_constant(width: NumericWidth, member: &str) -> Option<WidthConstant
         return match member {
             "MIN" => Some(WidthConstant::Integer(min)),
             "MAX" => Some(WidthConstant::Integer(max)),
+            _ => None,
+        };
+    }
+    if let Some((min, max)) = width.integer_bounds_magnus() {
+        return match member {
+            "MIN" => Some(
+                min.to_i128()
+                    .map_or(WidthConstant::BigInteger(min), WidthConstant::Integer),
+            ),
+            "MAX" => Some(
+                max.to_i128()
+                    .map_or(WidthConstant::BigInteger(max), WidthConstant::Integer),
+            ),
             _ => None,
         };
     }
@@ -115,11 +134,11 @@ pub fn width_constant(width: NumericWidth, member: &str) -> Option<WidthConstant
     Some(WidthConstant::FloatBits(bits))
 }
 
-/// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`, or parameterized `bits[1]`..`bits[64]`).
+/// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`, `b128`, `b256`, `b512`, or `bits[1..=65535]`).
 ///
 /// Bits are not numbers: a `bits[W]` is exactly `W` bits with no arithmetic and no
-/// numeric widening. The byte-aligned shorthands (`b8`, `b16`, `b32`, `b64`) are
-/// canonical aliases for `bits[8]`, `bits[16]`, `bits[32]`, and `bits[64]`.
+/// numeric widening. The power-of-two shorthands (`b8`, `b16`, `b32`, `b64`, `b128`,
+/// `b256`, `b512`) are canonical aliases for `bits[8]` .. `bits[512]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BitsWidth {
     /// Raw 8-bit container with no signed interpretation.
@@ -130,9 +149,9 @@ pub enum BitsWidth {
     B32,
     /// Raw 64-bit container with no signed interpretation.
     B64,
-    /// Non-byte-aligned raw-bits width (`bits[1]`–`bits[63]` excluding `8`, `16`, `32`).
+    /// Parameterized raw-bits width (`bits[1]`–`bits[65535]` excluding `8`, `16`, `32`, `64`).
     /// Appended to preserve earlier serialized discriminants; construct via [`Self::from_bits`].
-    Width(u8),
+    Width(u16),
 }
 
 /// Canonical marker table for raw-bits widths `0..=64` (`b8`/`b16`/`b32`/`b64` for byte-aligned
@@ -161,8 +180,8 @@ impl Ord for BitsWidth {
 }
 
 impl BitsWidth {
-    /// Parse strictly byte-aligned shorthands `b8`, `b16`, `b32`, or `b64` with no
-    /// whitespace or case folding. Non-byte widths use `bits[W]`, not bare `bN` markers.
+    /// Parse power-of-two raw-bits shorthands (`b8`, `b16`, `b32`, `b64`, `b128`, `b256`, `b512`)
+    /// with no whitespace or case folding. Other widths use `bits[W]`.
     #[must_use]
     pub fn from_marker(marker: &str) -> Option<Self> {
         match marker {
@@ -170,32 +189,35 @@ impl BitsWidth {
             "b16" => Some(Self::B16),
             "b32" => Some(Self::B32),
             "b64" => Some(Self::B64),
+            "b128" => Some(Self::Width(128)),
+            "b256" => Some(Self::Width(256)),
+            "b512" => Some(Self::Width(512)),
             _ => None,
         }
     }
 
-    /// Construct the canonical raw-bits width for `bits` in `1..=64`, normalizing
+    /// Construct the canonical raw-bits width for `bits` in `1..=65535`, normalizing
     /// `{8, 16, 32, 64}` to `B8`/`B16`/`B32`/`B64`.
     #[must_use]
-    pub const fn from_bits(bits: u8) -> Option<Self> {
+    pub const fn from_bits(bits: u16) -> Option<Self> {
         match bits {
+            0 => None,
             8 => Some(Self::B8),
             16 => Some(Self::B16),
             32 => Some(Self::B32),
             64 => Some(Self::B64),
-            1..=63 => Some(Self::Width(bits)),
-            _ => None,
+            _ => Some(Self::Width(bits)),
         }
     }
 
-    /// Validate a concrete parameterized raw-bits width (`1..=64`).
+    /// Validate a concrete parameterized raw-bits width (`1..=65535`).
     pub fn parameterized_bits(bits: u64) -> Result<Self, WidthLowerIssue> {
-        let bits = u8::try_from(bits).map_err(|_| WidthLowerIssue::ParamBitsInvalidWidth)?;
+        let bits = u16::try_from(bits).map_err(|_| WidthLowerIssue::ParamBitsInvalidWidth)?;
         Self::from_bits(bits).ok_or(WidthLowerIssue::ParamBitsInvalidWidth)
     }
 
     /// Validate a raw-bits extent index (`bits[W]`). Returns `Ok(None)` for static
-    /// symbolic extents, `Ok(Some(width))` for concrete `1..=64`, or a structured error.
+    /// symbolic extents, `Ok(Some(width))` for concrete `1..=65535`, or a structured error.
     pub fn parameterized_bits_index(
         index: IndexId,
         types: &TypeTable,
@@ -225,21 +247,15 @@ impl BitsWidth {
         }
     }
 
-    /// Number of bits in the container (`1..=64`).
+    /// Number of bits in the container (`1..=65535`).
     #[must_use]
     pub const fn bits(self) -> u32 {
-        match self {
-            Self::B8 => 8,
-            Self::B16 => 16,
-            Self::B32 => 32,
-            Self::B64 => 64,
-            Self::Width(n) => n as u32,
-        }
+        self.bits_u16() as u32
     }
 
-    /// Number of bits in the container as `u8` (`1..=64`).
+    /// Number of bits in the container as `u16` (`1..=65535`).
     #[must_use]
-    pub const fn bits_u8(self) -> u8 {
+    pub const fn bits_u16(self) -> u16 {
         match self {
             Self::B8 => 8,
             Self::B16 => 16,
@@ -249,19 +265,48 @@ impl BitsWidth {
         }
     }
 
-    /// Whether this width is one of the four byte-aligned widths (`8`, `16`, `32`, `64`).
+    /// Number of bits in the container as `u8` when `<= 64` (saturates to `u8::MAX` above 255).
+    #[must_use]
+    pub const fn bits_u8(self) -> u8 {
+        let bits = self.bits_u16();
+        if bits <= u8::MAX as u16 {
+            bits as u8
+        } else {
+            u8::MAX
+        }
+    }
+
+    /// Number of 64-bit limbs needed to store this raw-bits value (`ceil(W / 64)`).
+    #[must_use]
+    pub const fn limb_count(self) -> usize {
+        wide_limbs::limb_count(self.bits_u16())
+    }
+
+    /// Whether this width is one of the four 64-bit-and-under byte-aligned widths (`8`, `16`, `32`, `64`).
     #[must_use]
     pub const fn is_byte_aligned(self) -> bool {
         matches!(self, Self::B8 | Self::B16 | Self::B32 | Self::B64)
     }
 
-    /// Whether this width is non-byte-aligned (`1..=63` excluding `8`, `16`, `32`).
+    /// Whether this width is outside `{b8, b16, b32, b64}` (either non-byte-aligned or wide `> 64`).
     #[must_use]
     pub const fn is_non_byte(self) -> bool {
         matches!(self, Self::Width(_))
     }
 
-    /// Unsigned bitmask covering the low `self.bits()` bits (`u64::MAX` for 64).
+    /// Whether this width exceeds 64 bits (`65..=65535`).
+    #[must_use]
+    pub const fn is_wide(self) -> bool {
+        self.bits_u16() > 64
+    }
+
+    /// Whether this width exceeds 128 bits (`129..=65535`), requiring fixed-limb carriers.
+    #[must_use]
+    pub const fn is_over_128(self) -> bool {
+        self.bits_u16() > 128
+    }
+
+    /// Unsigned bitmask covering the low `self.bits()` bits (`u64::MAX` for `>= 64`).
     #[must_use]
     pub const fn mask_u64(self) -> u64 {
         let bits = self.bits();
@@ -272,17 +317,49 @@ impl BitsWidth {
         }
     }
 
+    /// Unsigned bitmask covering the low `self.bits()` bits (`u128::MAX` for `>= 128`).
+    #[must_use]
+    pub const fn mask_u128(self) -> u128 {
+        let bits = self.bits();
+        if bits >= 128 {
+            u128::MAX
+        } else {
+            (1_u128 << bits) - 1
+        }
+    }
+
     /// Signed-carrier bitmask covering the low `self.bits()` bits (overflow-safe for `63` and `64`).
     #[must_use]
     pub const fn mask_i64(self) -> i64 {
         self.mask_u64().cast_signed()
     }
 
-    /// Source marker spelling (`b8`..`b64` for byte-aligned widths, `bits[W]` otherwise).
+    /// Canonical bare shorthand (`b8`, `b16`, `b32`, `b64`, `b128`, `b256`, `b512`), if one exists.
     #[must_use]
-    pub fn faber_marker(self) -> &'static str {
-        let idx = usize::from(self.bits_u8());
-        BITS_WIDTH_MARKERS.get(idx).copied().unwrap_or("bits[?]")
+    pub const fn shorthand_marker(self) -> Option<&'static str> {
+        match self {
+            Self::B8 => Some("b8"),
+            Self::B16 => Some("b16"),
+            Self::B32 => Some("b32"),
+            Self::B64 => Some("b64"),
+            Self::Width(128) => Some("b128"),
+            Self::Width(256) => Some("b256"),
+            Self::Width(512) => Some("b512"),
+            Self::Width(_) => None,
+        }
+    }
+
+    /// Source marker spelling (`b8`..`b512` for power-of-two shorthands, `bits[W]` otherwise).
+    #[must_use]
+    pub fn faber_marker(self) -> Cow<'static, str> {
+        if let Some(short) = self.shorthand_marker() {
+            return Cow::Borrowed(short);
+        }
+        let bits = self.bits_u16();
+        if let Some(&static_marker) = BITS_WIDTH_MARKERS.get(usize::from(bits)) {
+            return Cow::Borrowed(static_marker);
+        }
+        Cow::Owned(format!("bits[{bits}]"))
     }
 }
 
@@ -362,14 +439,15 @@ fn parse_prefixed_int_width(name: &str) -> Option<(bool, u64)> {
 }
 
 /// Return `Some((signed, count))` when `name` is an integer-width-shaped spelling (`i0`, `i1`,
-/// `u0`, `i65+`, `u65+`) outside the admitted bit-width set (`i2..=i64`, `u1..=u64`).
+/// `u0`, `i65`, `u65`, …) outside the admitted bare shorthand set (`i2..=i64`, `u1..=u64`,
+/// plus power-of-two wide shorthands `i128`/`u128`, `i256`/`u256`, `i512`/`u512`).
 #[must_use]
 pub fn parse_out_of_range_int_width(name: &str) -> Option<(bool, u64)> {
     let (signed, count) = parse_prefixed_int_width(name)?;
     let valid = if signed {
-        (2..=64).contains(&count)
+        (2..=64).contains(&count) || matches!(count, 128 | 256 | 512)
     } else {
-        (1..=64).contains(&count)
+        (1..=64).contains(&count) || matches!(count, 128 | 256 | 512)
     };
     (!valid).then_some((signed, count))
 }
@@ -658,9 +736,9 @@ impl NumericWidth {
         }
     }
 
-    /// Validate a concrete parameterized integer extent without truncating it to a byte.
+    /// Validate a concrete parameterized integer extent (`2..=65535` signed, `1..=65535` unsigned).
     pub fn parameterized_integer(bits: u64, signed: bool) -> Result<Self, WidthLowerIssue> {
-        let bits = u8::try_from(bits).map_err(|_| WidthLowerIssue::ParamIntInvalidWidth)?;
+        let bits = u16::try_from(bits).map_err(|_| WidthLowerIssue::ParamIntInvalidWidth)?;
         let width = if signed {
             Self::signed_int(bits)
         } else {
@@ -672,7 +750,7 @@ impl NumericWidth {
     /// Return the extent of a fixed integer width with the requested signedness.
     /// Invalid manually constructed widths and non-integer widths are rejected.
     #[must_use]
-    pub fn parameterized_integer_extent(self, signed: bool) -> Option<u8> {
+    pub fn parameterized_integer_extent(self, signed: bool) -> Option<u16> {
         if (signed && !self.is_signed_int()) || (!signed && !self.is_unsigned_int()) {
             return None;
         }
@@ -681,29 +759,29 @@ impl NumericWidth {
         Some(bits)
     }
 
-    /// Construct the canonical signed integer width for `bits` in `2..=64`, or `None`.
+    /// Construct the canonical signed integer width for `bits` in `2..=65535`, or `None`.
     #[must_use]
-    pub const fn signed_int(bits: u8) -> Option<Self> {
+    pub const fn signed_int(bits: u16) -> Option<Self> {
         match bits {
+            0 | 1 => None,
             8 => Some(Self::I8),
             16 => Some(Self::I16),
             32 => Some(Self::I32),
             64 => Some(Self::I64),
-            2..=63 => Some(Self::SignedBits(bits)),
-            _ => None,
+            _ => Some(Self::SignedBits(bits)),
         }
     }
 
-    /// Construct the canonical unsigned integer width for `bits` in `1..=64`, or `None`.
+    /// Construct the canonical unsigned integer width for `bits` in `1..=65535`, or `None`.
     #[must_use]
-    pub const fn unsigned_int(bits: u8) -> Option<Self> {
+    pub const fn unsigned_int(bits: u16) -> Option<Self> {
         match bits {
+            0 => None,
             8 => Some(Self::U8),
             16 => Some(Self::U16),
             32 => Some(Self::U32),
             64 => Some(Self::U64),
-            1..=63 => Some(Self::UnsignedBits(bits)),
-            _ => None,
+            _ => Some(Self::UnsignedBits(bits)),
         }
     }
 
@@ -851,17 +929,49 @@ impl NumericWidth {
         }
     }
 
-    /// Whether this is a non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`
+    /// Whether this is a sub-64 non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`
     /// excluding `{8, 16, 32}`).
     #[must_use]
     pub const fn is_non_native_int(self) -> bool {
-        matches!(self, Self::SignedBits(_) | Self::UnsignedBits(_))
+        matches!(self, Self::SignedBits(bits) | Self::UnsignedBits(bits) if bits < 64)
     }
 
-    /// Bit width of a fixed signed or unsigned integer (`1..=64`); `None` for floats,
+    /// Whether this is a wide fixed integer width above 64 bits (`65..=65535`).
+    #[must_use]
+    pub const fn is_wide_int(self) -> bool {
+        matches!(self, Self::SignedBits(bits) | Self::UnsignedBits(bits) if bits > 64)
+    }
+
+    /// Whether this is a wide fixed integer width above 128 bits (`129..=65535`),
+    /// requiring fixed-count multi-limb carriers.
+    #[must_use]
+    pub const fn is_over_128_int(self) -> bool {
+        matches!(self, Self::SignedBits(bits) | Self::UnsignedBits(bits) if bits > 128)
+    }
+
+    /// Whether this is any fixed signed or unsigned integer width (`1..=65535`), excluding
+    /// `inf`, `d64`, and floats.
+    #[must_use]
+    pub const fn is_fixed_int(self) -> bool {
+        matches!(
+            self,
+            Self::I8
+                | Self::I16
+                | Self::I32
+                | Self::I64
+                | Self::SignedBits(_)
+                | Self::U8
+                | Self::U16
+                | Self::U32
+                | Self::U64
+                | Self::UnsignedBits(_)
+        )
+    }
+
+    /// Bit width of a fixed signed or unsigned integer (`1..=65535`); `None` for floats,
     /// decimal `d64`, and `inf`.
     #[must_use]
-    pub const fn int_bit_width(self) -> Option<u8> {
+    pub const fn int_bit_width(self) -> Option<u16> {
         match self {
             Self::I8 | Self::U8 => Some(8),
             Self::I16 | Self::U16 => Some(16),
@@ -879,19 +989,31 @@ impl NumericWidth {
         }
     }
 
-    /// Next native register width (`8`, `16`, `32`, or `64` bits) that holds a standalone
-    /// scalar of this fixed integer width; `None` for non-integer widths.
+    /// Number of 64-bit limbs required to hold this fixed integer width (`ceil(W / 64)`),
+    /// or `None` for non-integer / unbounded widths.
+    #[must_use]
+    pub const fn int_limb_count(self) -> Option<usize> {
+        let Some(bits) = self.int_bit_width() else {
+            return None;
+        };
+        Some(wide_limbs::limb_count(bits))
+    }
+
+    /// Next native register width (`8`, `16`, `32`, `64`, or `128` bits) that holds a standalone
+    /// scalar of this fixed integer width; `None` for non-integer widths and widths `> 128`.
     #[must_use]
     pub const fn native_carrier_bits(self) -> Option<u8> {
         let Some(bits) = self.int_bit_width() else {
             return None;
         };
-        Some(match bits {
-            0..=8 => 8,
-            9..=16 => 16,
-            17..=32 => 32,
-            _ => 64,
-        })
+        match bits {
+            0..=8 => Some(8),
+            9..=16 => Some(16),
+            17..=32 => Some(32),
+            33..=64 => Some(64),
+            65..=128 => Some(128),
+            _ => None,
+        }
     }
 
     /// Recognize an exact primitive width marker that exposes numeric constants.
@@ -936,10 +1058,16 @@ impl NumericWidth {
             ("i16", Primitive::Int) => Ok(Self::I16),
             ("i32", Primitive::Int) => Ok(Self::I32),
             ("i64", Primitive::Int) => Ok(Self::I64),
+            ("i128", Primitive::Int) => Ok(Self::SignedBits(128)),
+            ("i256", Primitive::Int) => Ok(Self::SignedBits(256)),
+            ("i512", Primitive::Int) => Ok(Self::SignedBits(512)),
             ("u8", Primitive::Int) => Ok(Self::U8),
             ("u16", Primitive::Int) => Ok(Self::U16),
             ("u32", Primitive::Int) => Ok(Self::U32),
             ("u64", Primitive::Int) => Ok(Self::U64),
+            ("u128", Primitive::Int) => Ok(Self::UnsignedBits(128)),
+            ("u256", Primitive::Int) => Ok(Self::UnsignedBits(256)),
+            ("u512", Primitive::Int) => Ok(Self::UnsignedBits(512)),
             // Decimal carriers belong to integer despite their fractional scale;
             // binary-float markers still require the float family.
             ("d64", Primitive::Int) => Ok(Self::D64),
@@ -952,12 +1080,14 @@ impl NumericWidth {
             ("f32", Primitive::Float) => Ok(Self::F32),
             ("f64", Primitive::Float) => Ok(Self::F64),
             (
-                "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "inf",
+                "i8" | "i16" | "i32" | "i64" | "i128" | "i256" | "i512" | "u8" | "u16" | "u32"
+                | "u64" | "u128" | "u256" | "u512" | "inf",
                 Primitive::Float,
             ) => Err(WidthError::IntOnFloat),
             _ => {
                 if let Some((signed, count)) = parse_prefixed_int_width(marker)
-                    && let Ok(bits) = u8::try_from(count)
+                    && count <= 64
+                    && let Ok(bits) = u16::try_from(count)
                 {
                     let parsed = if signed {
                         Self::signed_int(bits)
@@ -977,7 +1107,7 @@ impl NumericWidth {
         }
     }
 
-    /// Whether this is one of the fixed signed widths `i2` through `i64`; excludes `inf`.
+    /// Whether this is one of the fixed signed widths `signed[2..=65535]`; excludes `inf`.
     #[must_use]
     pub fn is_signed_int(self) -> bool {
         matches!(
@@ -986,7 +1116,7 @@ impl NumericWidth {
         )
     }
 
-    /// Whether this is one of the fixed unsigned widths `u1` through `u64`.
+    /// Whether this is one of the fixed unsigned widths `unsigned[1..=65535]`.
     #[must_use]
     pub fn is_unsigned_int(self) -> bool {
         matches!(
@@ -995,7 +1125,8 @@ impl NumericWidth {
         )
     }
 
-    /// Maximum of a fixed unsigned width; `None` for signed, float, decimal, and `inf` widths.
+    /// Maximum of a fixed unsigned width (`<= 64` bits); `None` for wider, signed, float,
+    /// decimal, and `inf` widths.
     #[must_use]
     pub fn unsigned_max(self) -> Option<u64> {
         match self {
@@ -1024,50 +1155,75 @@ impl NumericWidth {
         self == Self::Inf
     }
 
+    /// Canonical bare shorthand marker (`i2..=i64`, `i128`, `i256`, `i512`, `u1..=u64`,
+    /// `u128`, `u256`, `u512`, `f16`, `bf16`, `f32`, `f64`, `d64`, `inf`), or `None` for
+    /// parameterized widths without a bare shorthand (e.g. `signed[200]`, `float[4, 3]`).
+    #[must_use]
+    pub fn shorthand_marker(self) -> Option<&'static str> {
+        match self {
+            Self::I8 => Some("i8"),
+            Self::I16 => Some("i16"),
+            Self::I32 => Some("i32"),
+            Self::I64 => Some("i64"),
+            Self::SignedBits(128) => Some("i128"),
+            Self::SignedBits(256) => Some("i256"),
+            Self::SignedBits(512) => Some("i512"),
+            Self::SignedBits(bits) => SIGNED_BIT_MARKERS.get(usize::from(bits)).copied(),
+            Self::U8 => Some("u8"),
+            Self::U16 => Some("u16"),
+            Self::U32 => Some("u32"),
+            Self::U64 => Some("u64"),
+            Self::UnsignedBits(128) => Some("u128"),
+            Self::UnsignedBits(256) => Some("u256"),
+            Self::UnsignedBits(512) => Some("u512"),
+            Self::UnsignedBits(bits) => UNSIGNED_BIT_MARKERS.get(usize::from(bits)).copied(),
+            Self::F16 => Some("f16"),
+            Self::BF16 => Some("bf16"),
+            Self::F32 => Some("f32"),
+            Self::F64 => Some("f64"),
+            Self::FloatBits(_) | Self::DecimalBits(_) => None,
+            Self::D64 => Some("d64"),
+            Self::Inf => Some("inf"),
+        }
+    }
+
     /// Return the marker's Rust-like spelling, also used for diagnostics and source display.
     ///
     /// Despite the name, this is not a target-support or Rust primitive-type guarantee:
-    /// `bf16`, `d64`, `inf`, and non-native bit widths (`u6`, `i4`, …) are returned verbatim
-    /// and require consumer-specific carriers.
+    /// `bf16`, `d64`, `inf`, non-native bit widths (`u6`, `i4`, …), and wide widths
+    /// (`i256`, `signed[200]`, …) require consumer-specific carriers.
     #[must_use]
     pub fn rust_type(self) -> &'static str {
+        if let Some(short) = self.shorthand_marker() {
+            return short;
+        }
         match self {
-            Self::I8 => "i8",
-            Self::I16 => "i16",
-            Self::I32 => "i32",
-            Self::I64 => "i64",
-            Self::SignedBits(bits) => SIGNED_BIT_MARKERS
-                .get(usize::from(bits))
-                .copied()
-                .unwrap_or("i64"),
-            Self::U8 => "u8",
-            Self::U16 => "u16",
-            Self::U32 => "u32",
-            Self::U64 => "u64",
-            Self::UnsignedBits(bits) => UNSIGNED_BIT_MARKERS
-                .get(usize::from(bits))
-                .copied()
-                .unwrap_or("u64"),
-            Self::F16 => "f16",
-            Self::BF16 => "bf16",
-            Self::F32 => "f32",
-            Self::F64 => "f64",
+            Self::SignedBits(bits) if bits <= 128 => "i128",
+            Self::UnsignedBits(bits) if bits <= 128 => "u128",
+            Self::SignedBits(_) => "i64",
+            Self::UnsignedBits(_) => "u64",
             Self::FloatBits(_) => "fractus",
-            Self::D64 => "d64",
             Self::DecimalBits(_) => Primitive::Decimal.canonical_name(),
-            Self::Inf => "inf",
+            _ => "i64",
         }
     }
 
     /// Faber width marker spelling for pretty-print.
     #[must_use]
-    pub fn faber_marker(self) -> &'static str {
-        self.rust_type()
+    pub fn faber_marker(self) -> Cow<'static, str> {
+        if let Some(short) = self.shorthand_marker() {
+            return Cow::Borrowed(short);
+        }
+        match self {
+            Self::SignedBits(bits) => Cow::Owned(format!("signed[{bits}]")),
+            Self::UnsignedBits(bits) => Cow::Owned(format!("unsigned[{bits}]")),
+            _ => Cow::Borrowed(self.rust_type()),
+        }
     }
 
     /// Locale-aware Faber type spelling for diagnostics and formatting (`"float"` / `"decimal"`
-    /// for `en`, `"fractus"` / `"decimalis"` for `la`). Standard markers return a borrowed static
-    /// string; parameterized floats and decimals allocate their bracketed spelling.
+    /// for `en`, `"fractus"` / `"decimalis"` for `la`). Standard markers and shorthands return a
+    /// borrowed static string; parameterized floats and decimals allocate their bracketed spelling.
     #[must_use]
     pub fn faber_spelling_with_heads(
         self,
@@ -1077,7 +1233,27 @@ impl NumericWidth {
         match self {
             Self::FloatBits(format) => Cow::Owned(format.format_spelling(float_head)),
             Self::DecimalBits(format) => Cow::Owned(format.format_spelling(decimal_head)),
-            _ => Cow::Borrowed(self.faber_marker()),
+            _ => self.faber_marker(),
+        }
+    }
+
+    /// Locale-aware Faber integer/float spelling (`signed`/`unsigned`/`float` for `en`,
+    /// `signatus`/`insignatus`/`fractus` for `la`).
+    #[must_use]
+    pub fn faber_spelling_localized(
+        self,
+        signed_head: &str,
+        unsigned_head: &str,
+        float_head: &str,
+    ) -> Cow<'static, str> {
+        if let Some(short) = self.shorthand_marker() {
+            return Cow::Borrowed(short);
+        }
+        match self {
+            Self::SignedBits(bits) => Cow::Owned(format!("{signed_head}[{bits}]")),
+            Self::UnsignedBits(bits) => Cow::Owned(format!("{unsigned_head}[{bits}]")),
+            Self::FloatBits(format) => Cow::Owned(format.format_spelling(float_head)),
+            _ => self.faber_marker(),
         }
     }
 
@@ -1102,7 +1278,7 @@ impl NumericWidth {
     }
 
     /// Family-local widening rank: a larger rank is strictly wider.
-    fn signed_rank(self) -> Option<u8> {
+    fn signed_rank(self) -> Option<u16> {
         if self.is_signed_int() {
             self.int_bit_width()
         } else {
@@ -1111,7 +1287,7 @@ impl NumericWidth {
     }
 
     /// Family-local widening rank: a larger rank is strictly wider.
-    fn unsigned_rank(self) -> Option<u8> {
+    fn unsigned_rank(self) -> Option<u16> {
         if self.is_unsigned_int() {
             self.int_bit_width()
         } else {
@@ -2469,7 +2645,7 @@ pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWid
         Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
         Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::SizedNumeric(Primitive::Int, width)
-            if width.integer_range().is_some() || width.is_unbounded() =>
+            if width.is_fixed_int() || width.is_unbounded() =>
         {
             Some(*width)
         }
@@ -2644,11 +2820,14 @@ pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
 pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Primitive(Primitive::Int | Primitive::Signed) => true,
-        // `u64` and `inf` do not fit the `i64` index boundary.
+        // `u64`, wide integers (`> 64` bits), `d64`, and `inf` do not fit the `i64` index boundary.
         Type::SizedNumeric(Primitive::Int, width)
         | Type::RangedInt { width, .. }
         | Type::WitnessRangedInt { width, .. } => {
-            *width != NumericWidth::U64 && !width.is_decimal() && !width.is_unbounded()
+            *width != NumericWidth::U64
+                && !width.is_wide_int()
+                && !width.is_decimal()
+                && !width.is_unbounded()
         }
         Type::Alias(_, inner) => is_integer_index_scalar(types, *inner),
         _ => false,
@@ -2983,11 +3162,11 @@ impl NumericWidth {
         false
     }
 
-    /// Return inclusive finite bounds for a fixed signed or unsigned integer width.
+    /// Return inclusive finite bounds for a fixed signed or unsigned integer width that fit `i128`.
     ///
-    /// All endpoints fit `i128`, including `u64::MAX`. Returns `None` for binary floats,
-    /// scaled decimal, and `inf`; the last is an integer without finite width bounds,
-    /// not an invalid or unresolved marker.
+    /// Covers `signed[2..=128]` and `unsigned[1..=127]`. Returns `None` for wider fixed integers
+    /// (`unsigned[128]` and widths `> 128`), binary floats, scaled decimal, and `inf`; callers
+    /// handling arbitrary fixed widths use [`Self::contains_magnus`] / [`Self::integer_bounds_magnus`].
     #[must_use]
     pub fn integer_range(self) -> Option<(i128, i128)> {
         let range = match self {
@@ -2995,7 +3174,8 @@ impl NumericWidth {
             Self::I16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
             Self::I32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
             Self::I64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
-            Self::SignedBits(bits) if (2..=63).contains(&bits) => {
+            Self::SignedBits(128) => (i128::MIN, i128::MAX),
+            Self::SignedBits(bits) if (2..=127).contains(&bits) && bits != 64 => {
                 let half = 1i128 << (bits - 1);
                 (-half, half - 1)
             }
@@ -3003,10 +3183,81 @@ impl NumericWidth {
             Self::U16 => (0, i128::from(u16::MAX)),
             Self::U32 => (0, i128::from(u32::MAX)),
             Self::U64 => (0, i128::from(u64::MAX)),
-            Self::UnsignedBits(bits) if (1..=63).contains(&bits) => (0, (1i128 << bits) - 1),
+            Self::UnsignedBits(bits) if (1..=127).contains(&bits) && bits != 64 => {
+                (0, (1i128 << bits) - 1)
+            }
             _ => return None,
         };
         Some(range)
+    }
+
+    /// Return exact arbitrary-precision inclusive `(min, max)` bounds for any fixed integer width
+    /// (`signed[2..=65535]`, `unsigned[1..=65535]`), or `None` for floats, `d64`, and `inf`.
+    #[must_use]
+    pub fn integer_bounds_magnus(self) -> Option<(Magnus, Magnus)> {
+        if let Some((lo, hi)) = self.integer_range() {
+            return Some((Magnus::from_i128(lo), Magnus::from_i128(hi)));
+        }
+        let bits = self.int_bit_width()?;
+        if matches!(self, Self::SignedBits(b) | Self::UnsignedBits(b) if matches!(b, 0 | 64)) {
+            return None;
+        }
+        if self.is_signed_int() {
+            if bits < 2 {
+                return None;
+            }
+            let half = Magnus::one().shl(u64::from(bits - 1)).ok()?;
+            Some((-half.clone(), half - Magnus::one()))
+        } else if self.is_unsigned_int() {
+            if bits < 1 {
+                return None;
+            }
+            let bound = Magnus::one().shl(u64::from(bits)).ok()?;
+            Some((Magnus::zero(), bound - Magnus::one()))
+        } else {
+            None
+        }
+    }
+
+    /// Test in O(1) bit-length time whether an exact `Magnus` fits in this fixed integer width.
+    /// Returns `false` for non-integer widths; returns `true` for `Inf`.
+    #[must_use]
+    pub fn contains_magnus(self, value: &Magnus) -> bool {
+        if self == Self::Inf {
+            return true;
+        }
+        let Some(bits) = self.int_bit_width() else {
+            return false;
+        };
+        if self.is_signed_int() {
+            wide_limbs::magnus_fits_signed(value, bits)
+        } else if self.is_unsigned_int() {
+            wide_limbs::magnus_fits_unsigned(value, bits)
+        } else {
+            false
+        }
+    }
+
+    /// Clamp an exact `Magnus` to this fixed integer width, or return `None` for non-fixed widths.
+    #[must_use]
+    pub fn clamp_magnus(self, value: &Magnus) -> Option<Magnus> {
+        let bits = self.int_bit_width()?;
+        Some(wide_limbs::clamp_magnus_to_width(
+            value,
+            bits,
+            self.is_signed_int(),
+        ))
+    }
+
+    /// Wrap an exact `Magnus` modulo `2^W` for this fixed integer width, or return `None`.
+    #[must_use]
+    pub fn wrap_magnus(self, value: &Magnus) -> Option<Magnus> {
+        let bits = self.int_bit_width()?;
+        Some(wide_limbs::wrap_magnus_to_width(
+            value,
+            bits,
+            self.is_signed_int(),
+        ))
     }
 
     /// Return the intersection of this finite integer width and inclusive bounds.
@@ -3020,17 +3271,13 @@ impl NumericWidth {
         Some((lo.max(width_lo), hi.min(width_hi)))
     }
 
-    /// Whether two finite integer ranges require a magnitude check on explicit conversion.
+    /// Whether two finite integer widths require a magnitude check on explicit conversion.
     ///
     /// Returns `true` when the target fails to contain the source's full range. Returns
-    /// `false` if either width lacks finite integer bounds, including `inf`; this is not
-    /// an admissibility or value-level success predicate for those pairs.
+    /// `false` if either width is not a fixed integer, including `inf`.
     #[must_use]
     pub fn is_checked_integer_conversio(from: Self, to: Self) -> bool {
-        match (from.integer_range(), to.integer_range()) {
-            (Some((from_lo, from_hi)), Some((to_lo, to_hi))) => from_lo < to_lo || from_hi > to_hi,
-            _ => false,
-        }
+        from.is_fixed_int() && to.is_fixed_int() && !Self::is_widening_assignable(from, to)
     }
 
     /// Return target `(lower, upper)` bounds that actually restrict the source integer range.

@@ -22,14 +22,31 @@ fn u8_table_matches_ruling_19() {
 }
 
 #[test]
-fn sixty_four_bit_cap_keeps_the_sign() {
-    assert_eq!(r::smallest_width(r::sub(of(U64), of(U64))), I64);
-    assert_eq!(r::smallest_width(r::add(of(U64), of(U64))), U64);
-    assert_eq!(r::smallest_width(r::mul(of(U64), of(U64))), U64);
-    assert_eq!(r::smallest_width(r::add(of(I64), of(I64))), I64);
-    assert_eq!(r::smallest_width(r::sub(of(U64), (1, 1))), I64);
+fn power_of_two_widening_keeps_exact_intervals() {
+    use crate::NumericWidth::{SignedBits, UnsignedBits};
+    use crate::numeric_range::ExactRange;
+
+    assert_eq!(r::smallest_width(r::sub(of(U64), of(U64))), SignedBits(128));
+    assert_eq!(
+        r::smallest_width(r::add(of(U64), of(U64))),
+        UnsignedBits(128)
+    );
+    assert_eq!(r::smallest_width(r::add(of(U64), of(I8))), SignedBits(128));
+    assert_eq!(r::smallest_width(r::add(of(I64), of(I64))), SignedBits(128));
+    assert_eq!(r::smallest_width(r::sub(of(U64), (1, 1))), SignedBits(128));
     assert_eq!(r::smallest_width(r::sub(of(U32), of(U32))), I64);
     assert_eq!(r::smallest_width(r::sub(of(U16), of(U16))), I32);
+    assert_eq!(r::smallest_width(r::add(of(U16), of(U16))), U32);
+
+    let u64_r = ExactRange::from_width(U64).unwrap();
+    let u128_r = ExactRange::from_width(UnsignedBits(128)).unwrap();
+    let i128_r = ExactRange::from_width(SignedBits(128)).unwrap();
+    let i256_r = ExactRange::from_width(SignedBits(256)).unwrap();
+    assert_eq!(u64_r.mul(&u64_r).smallest_width(), UnsignedBits(128));
+    assert_eq!(u128_r.add(&u128_r).smallest_width(), UnsignedBits(256));
+    assert_eq!(u128_r.sub(&u128_r).smallest_width(), SignedBits(256));
+    assert_eq!(i128_r.add(&i128_r).smallest_width(), SignedBits(256));
+    assert_eq!(i256_r.add(&i256_r).smallest_width(), SignedBits(512));
 }
 
 #[test]
@@ -51,8 +68,14 @@ fn remainder_and_shift_ranges() {
     assert_eq!(r::smallest_width(r::floor_rem(of(U8), (10, 10))), U8);
     assert_eq!(r::floor_rem(of(I8), (-7, 7)), (-6, 6));
     assert_eq!(r::smallest_width(r::shl(of(U8), (4, 4))), U16);
-    assert_eq!(r::smallest_width(r::shl(of(U8), of(U8))), U64);
-    assert_eq!(r::smallest_width(r::shl(of(I8), of(U8))), I64);
+    assert_eq!(
+        r::smallest_width(r::shl(of(U8), of(U8))),
+        NumericWidth::UnsignedBits(128)
+    );
+    assert_eq!(
+        r::smallest_width(r::shl(of(I8), of(U8))),
+        NumericWidth::SignedBits(128)
+    );
 }
 
 #[test]
@@ -81,6 +104,43 @@ fn abs_and_power_ranges_are_exact() {
     assert_eq!(r::pow_const((-3, 2), -1), (1, 1));
     assert_eq!(r::pow_const(of(U8), 1_000), (0, i128::MAX));
     assert_eq!(r::smallest_width(r::pow_const(of(U8), 3)), U32);
-    assert_eq!(r::smallest_width(r::pow_unbounded(of(I8))), I64);
+    assert_eq!(
+        r::smallest_width(r::pow_unbounded(of(I8))),
+        NumericWidth::SignedBits(128)
+    );
     assert_eq!(r::smallest_width(r::pow_unbounded(of(U8))), U64);
+}
+
+#[test]
+fn exact_range_shl_never_under_approximates_runtime_shifts() {
+    use r::ExactRange;
+
+    let one = ExactRange::from_int_range((1, 1));
+    let u8_r = ExactRange::from_width(U8).expect("u8");
+    let i8_r = ExactRange::from_width(I8).expect("i8");
+    let u16_r = ExactRange::from_width(U16).expect("u16");
+    let i64_r = ExactRange::from_width(I64).expect("i64");
+
+    // `1 << u8` reaches `2^255`, requiring `u256` (never capped at `u128`).
+    assert_eq!(
+        one.shl(&u8_r).expect("1 << u8").smallest_width(),
+        NumericWidth::UnsignedBits(256)
+    );
+    // `u8 << u8` reaches `255 * 2^255`, requiring `u512`.
+    assert_eq!(
+        u8_r.shl(&u8_r).expect("u8 << u8").smallest_width(),
+        NumericWidth::UnsignedBits(512)
+    );
+    // `i8 << u8` spans `[-128 * 2^255, 127 * 2^255]`, requiring `i512`.
+    assert_eq!(
+        i8_r.shl(&u8_r).expect("i8 << u8").smallest_width(),
+        NumericWidth::SignedBits(512)
+    );
+    // Runtime shifts whose upper bound exceeds `MAX_STATIC_BIT_WIDTH` return `None`
+    // so callers widen to unbounded `inf` instead of truncating.
+    assert_eq!(one.shl(&u16_r), None);
+    assert_eq!(one.shl(&i64_r), None);
+    // Shifting zero always stays zero.
+    let zero = ExactRange::from_int_range((0, 0));
+    assert_eq!(zero.shl(&i64_r).expect("0 << i64").smallest_width(), U8);
 }

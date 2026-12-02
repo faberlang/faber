@@ -108,7 +108,7 @@ fn list_sugar_accepts_bits_without_extending_other_prefixes() {
             assert!(!is_numeric_width_type_sugar(&other), "{other}");
         }
     }
-    for unknown in ["lb7", "lb128", "lB8", "llb8", "linf"] {
+    for unknown in ["lb7", "lb1024", "lB8", "llb8", "linf"] {
         assert_eq!(lista_sugar_width_marker(unknown), None);
         assert!(!is_numeric_width_type_sugar(unknown));
     }
@@ -1073,6 +1073,9 @@ fn raw_bits_markers_have_container_widths_but_no_numeric_width_entry() {
         ("b16", BitsWidth::B16),
         ("b32", BitsWidth::B32),
         ("b64", BitsWidth::B64),
+        ("b128", BitsWidth::Width(128)),
+        ("b256", BitsWidth::Width(256)),
+        ("b512", BitsWidth::Width(512)),
     ] {
         assert_eq!(BitsWidth::from_marker(marker), Some(bits));
         assert_eq!(bits.faber_marker(), marker);
@@ -1086,7 +1089,7 @@ fn raw_bits_markers_have_container_widths_but_no_numeric_width_entry() {
             Err(WidthError::UnrecognizedMarker)
         );
     }
-    for marker in ["b1", "b7", "b128", "B8", "b8x"] {
+    for marker in ["b1", "b7", "b1024", "B8", "b8x"] {
         assert_eq!(BitsWidth::from_marker(marker), None, "{marker}");
     }
 }
@@ -1699,13 +1702,15 @@ fn parameterized_integer_issue_identities() {
 #[test]
 fn parameterized_integer_width_bounds_and_aliases() {
     use crate::WidthLowerIssue;
-    for bits in 0..=65 {
+    for bits in [
+        0_u64, 1, 2, 7, 8, 16, 32, 63, 64, 65, 128, 200, 256, 512, 1024, 65535,
+    ] {
         for signed in [false, true] {
             let actual = NumericWidth::parameterized_integer(bits, signed);
             let expected = if signed {
-                NumericWidth::signed_int(bits as u8)
+                NumericWidth::signed_int(bits as u16)
             } else {
-                NumericWidth::unsigned_int(bits as u8)
+                NumericWidth::unsigned_int(bits as u16)
             };
             assert_eq!(
                 actual,
@@ -1713,7 +1718,7 @@ fn parameterized_integer_width_bounds_and_aliases() {
             );
         }
     }
-    for bits in [256, 257, u64::MAX] {
+    for bits in [65536, 100_000, u64::MAX] {
         for signed in [false, true] {
             assert_eq!(
                 NumericWidth::parameterized_integer(bits, signed),
@@ -1730,6 +1735,18 @@ fn parameterized_integer_width_bounds_and_aliases() {
         Ok(NumericWidth::U64)
     );
     assert_eq!(
+        NumericWidth::parameterized_integer(128, true),
+        Ok(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        NumericWidth::parameterized_integer(256, false),
+        Ok(NumericWidth::UnsignedBits(256))
+    );
+    assert_eq!(
+        NumericWidth::parameterized_integer(65535, true),
+        Ok(NumericWidth::SignedBits(65535))
+    );
+    assert_eq!(
         NumericWidth::parameterized_integer(1, false),
         Ok(NumericWidth::UnsignedBits(1))
     );
@@ -1742,9 +1759,12 @@ fn parameterized_integer_width_bounds_and_aliases() {
 #[test]
 fn parameterized_integer_extent_checks_sign_and_bounds() {
     for signed in [true, false] {
-        for bits in 1..=64 {
+        for bits in [1_u64, 2, 8, 16, 32, 63, 64, 65, 128, 200, 256, 512, 65535] {
             if let Ok(width) = NumericWidth::parameterized_integer(bits, signed) {
-                assert_eq!(width.parameterized_integer_extent(signed), Some(bits as u8));
+                assert_eq!(
+                    width.parameterized_integer_extent(signed),
+                    Some(bits as u16)
+                );
                 assert_eq!(width.parameterized_integer_extent(!signed), None);
             }
         }
@@ -1752,9 +1772,7 @@ fn parameterized_integer_extent_checks_sign_and_bounds() {
     for width in [
         NumericWidth::SignedBits(0),
         NumericWidth::SignedBits(1),
-        NumericWidth::SignedBits(65),
         NumericWidth::UnsignedBits(0),
-        NumericWidth::UnsignedBits(65),
         NumericWidth::F64,
         NumericWidth::Inf,
     ] {
@@ -1771,7 +1789,10 @@ fn parameterized_integer_index_validation() {
         (1, true, Err(WidthLowerIssue::ParamIntInvalidWidth)),
         (1, false, Ok(Some(NumericWidth::UnsignedBits(1)))),
         (64, true, Ok(Some(NumericWidth::I64))),
-        (65, false, Err(WidthLowerIssue::ParamIntInvalidWidth)),
+        (65, false, Ok(Some(NumericWidth::UnsignedBits(65)))),
+        (128, true, Ok(Some(NumericWidth::SignedBits(128)))),
+        (65535, false, Ok(Some(NumericWidth::UnsignedBits(65535)))),
+        (65536, false, Err(WidthLowerIssue::ParamIntInvalidWidth)),
         (u64::MAX, true, Err(WidthLowerIssue::ParamIntInvalidWidth)),
     ] {
         let index = types.intern_index(IndexExpr::Literal(bits));
@@ -1794,6 +1815,14 @@ fn parameterized_integer_index_validation() {
             IndexExpr::Affine {
                 base: eight,
                 offset: 57,
+            },
+            false,
+            Ok(Some(NumericWidth::UnsignedBits(65))),
+        ),
+        (
+            IndexExpr::Affine {
+                base: eight,
+                offset: 65528,
             },
             false,
             Err(WidthLowerIssue::ParamIntInvalidWidth),

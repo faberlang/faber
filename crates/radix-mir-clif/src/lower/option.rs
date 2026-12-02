@@ -33,7 +33,7 @@ impl FunctionLower<'_, '_> {
         {
             return Err(Decline::new("coalesce fallback representation"));
         }
-        let fallback = self.element_bits(rhs.0, result);
+        let fallback = self.element_bits_unpinned(rhs.0, result);
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[lhs.0, fallback])?
             .ok_or_else(|| Decline::new("coalesce result"))?;
@@ -193,7 +193,7 @@ impl FunctionLower<'_, '_> {
                 }
                 let (key, key_rep) = self.element_operand(index, key_ty)?;
                 let tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
+                let key = self.element_bits_unpinned(key, key_rep);
                 self.call_runtime(&abi::MAP_GET_OPT, &[payload, tag, key])?
                     .ok_or_else(|| Decline::new("chain index result"))?
             }
@@ -238,6 +238,20 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Allocate a tagged present box, storing fixed-width wide payloads directly inside
+    /// optional-owned inline storage (`OPT_SOME_WIDE`) rather than calling `WIDE_LIMBS_BOX`.
+    fn wrap_some_with_tag(&mut self, tag: Value, value: Value, rep: Rep) -> Lowered<Value> {
+        if let Some(bits) = super::wide_limbs::wide_rep_bits(rep) {
+            let bits_val = self.builder.ins().iconst(types::I32, i64::from(bits));
+            return self
+                .call_runtime(&abi::OPT_SOME_WIDE, &[tag, value, bits_val])?
+                .ok_or_else(|| Decline::new("optional wide box result"));
+        }
+        let bits = self.element_bits(value, rep);
+        self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
+            .ok_or_else(|| Decline::new("optional box result"))
+    }
+
     /// Allocate a tagged present box preserving type-specific cell tags (e.g. `TAG_U64`).
     pub(super) fn wrap_some_typed(
         &mut self,
@@ -246,9 +260,7 @@ impl FunctionLower<'_, '_> {
         ty: MirType,
     ) -> Lowered<Value> {
         let tag = self.cell_tag_value(rep, ty)?;
-        let bits = self.element_bits(value, rep);
-        self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
-            .ok_or_else(|| Decline::new("optional box result"))
+        self.wrap_some_with_tag(tag, value, rep)
     }
 
     /// Derive the cell tag for a boxed constant operand, keeping `TAG_U64` on unsigned literals,
@@ -327,9 +339,7 @@ impl FunctionLower<'_, '_> {
             MirOperand::Constant(constant) => {
                 let tag = self.constant_box_tag(constant, rep, source_ty, expected_opt_ty)?;
                 let tag = self.builder.ins().iconst(types::I32, tag);
-                let bits = self.element_bits(value, rep);
-                self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
-                    .ok_or_else(|| Decline::new("optional box result"))
+                self.wrap_some_with_tag(tag, value, rep)
             }
         }
     }
@@ -340,9 +350,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(rep)?);
-        let bits = self.element_bits(value, rep);
-        self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
-            .ok_or_else(|| Decline::new("optional box result"))
+        self.wrap_some_with_tag(tag, value, rep)
     }
 
     /// Bridge carriers/numeric handles/optional boxes; none unwrapping traps.
@@ -366,6 +374,20 @@ impl FunctionLower<'_, '_> {
             self.decimal_operand(value, have, true)
         } else if have == Rep::Int && want == Rep::Inf {
             self.inf_operand(value, have)
+        } else if matches!(have, Rep::WideInt(_)) && want == Rep::Inf {
+            self.inf_operand(value, have)
+        } else if let Rep::WideInt(w) = want
+            && matches!(have, Rep::Int | Rep::Inf | Rep::WideInt(_))
+        {
+            let bits = w
+                .int_bit_width()
+                .ok_or_else(|| Decline::new("wide integer coercion width missing"))?;
+            self.wide_limbs_operand(value, have, bits, w.is_signed_int(), false)
+        } else if let Rep::Bits(w) = want
+            && w.is_wide()
+            && matches!(have, Rep::Int | Rep::Inf | Rep::Bits(_))
+        {
+            self.wide_limbs_operand(value, have, w.bits_u16(), false, true)
         } else if want == Rep::Opt && have != Rep::Unit {
             self.wrap_some(value, have)
         } else if have == Rep::Opt && want != Rep::Unit {

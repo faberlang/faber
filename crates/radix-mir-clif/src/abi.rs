@@ -129,6 +129,10 @@ pub const TAG_WORDS: i64 = 25;
 pub const TAG_PAGES: i64 = 28;
 /// Tagged-cell discriminator for a `complex<T>` handle.
 pub const TAG_COMPLEX: i64 = 29;
+/// Tagged-cell discriminator for a fixed-width wide integer (`signed[65..=65535]` / `unsigned[65..=65535]`).
+pub const TAG_WIDE_INT: i64 = 30;
+/// Tagged-cell discriminator for a fixed-width wide raw-bits value (`bits[65..=65535]`).
+pub const TAG_WIDE_BITS: i64 = 31;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -147,7 +151,7 @@ pub const TAG_BITS: i64 = 4;
 /// excluding `8`, `16`, `32`), encoded as `TAG_BITS_WIDTH_BASE + W` (`101..=163`).
 pub const TAG_BITS_WIDTH_BASE: i64 = 100;
 
-/// Encode a raw-bits width (`1..=64`) into its tagged-cell discriminator.
+/// Encode a raw-bits width (`1..=65535`) into its tagged-cell discriminator.
 #[must_use]
 pub const fn bits_tag(width: radix_types::BitsWidth) -> i64 {
     match width {
@@ -155,6 +159,7 @@ pub const fn bits_tag(width: radix_types::BitsWidth) -> i64 {
         radix_types::BitsWidth::B16 => TAG_BITS + 1,
         radix_types::BitsWidth::B32 => TAG_BITS + 2,
         radix_types::BitsWidth::B64 => TAG_BITS + 3,
+        radix_types::BitsWidth::Width(bits) if bits > 64 => TAG_WIDE_BITS,
         radix_types::BitsWidth::Width(bits) => TAG_BITS_WIDTH_BASE + bits as i64,
     }
 }
@@ -4195,7 +4200,225 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_PIN,
     device::DEVICE_FLUSH,
     device::DEVICE_FINISH,
+    LIST_NEW_WIDE,
+    LIST_PUSH_WIDE,
+    LIST_SET_WIDE,
+    MAP_NEW_WIDE,
+    MAP_SET_WIDE,
+    OPT_SOME_WIDE,
+    RECORD_NEW_WIDE,
+    RECORD_SET_WIDE,
+    WIDE_LIMBS_BOX,
+    WIDE_LIMBS_COPY,
+    WIDE_LIMBS_FROM_I64,
+    WIDE_LIMBS_FROM_U64,
+    WIDE_LIMBS_FROM_I128,
+    WIDE_LIMBS_FROM_DEC,
+    WIDE_LIMBS_FROM_INF,
+    WIDE_LIMBS_TO_INF,
+    WIDE_LIMBS_BINOP,
+    WIDE_LIMBS_UNOP,
+    WIDE_BITS_BINOP,
+    WIDE_BITS_NOT,
+    WIDE_BITS_SHIFT,
+    WIDE_LIMBS_REINTERPRET,
+    WIDE_LIMBS_STORE,
+    WIDE_LIMBS_TO_NARROW_STORE,
+    WIDE_LIMBS_CMP,
+    WIDE_LIMBS_TEXT,
+    WIDE_LIMBS_TO_FLOAT,
+    WIDE_LIMBS_FROM_FLOAT,
+    WIDE_LIMBS_PARSE,
+    WIDE_LIMBS_CMP_FLOAT,
+    WIDE_LIMBS_FORMAT,
 ];
+
+/// New empty list with pre-reserved item capacity and list-owned wide storage: `(item_cap, wide_words) -> list`.
+pub const LIST_NEW_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_new_wide",
+    params: &[I64, I64],
+    ret: Some(I64),
+};
+/// Append one fixed-width wide value into a list's own wide storage: `(list, tag, src, bits)`.
+pub const LIST_PUSH_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_push_wide",
+    params: &[I64, I32, I64, I32],
+    ret: None,
+};
+/// Overwrite a wide value in a list in place (zero allocation when slot already owns wide storage): `(list, index, tag, src, bits)`.
+pub const LIST_SET_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_set_wide",
+    params: &[I64, I64, I32, I64, I32],
+    ret: None,
+};
+/// New empty map/set/ledger with pre-reserved entry capacity and map-owned wide storage: `(set_flag, entry_cap, wide_words) -> map`.
+pub const MAP_NEW_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_new_wide",
+    params: &[I32, I64, I64],
+    ret: Some(I64),
+};
+/// Insert or overwrite a map/set/ledger entry whose key (`key_bits > 0`) and/or value (`val_bits > 0`) is wide: `(map, key_tag, key, key_bits, val_tag, val, val_bits)`.
+pub const MAP_SET_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_set_wide",
+    params: &[I64, I32, I64, I32, I32, I64, I32],
+    ret: None,
+};
+/// Box a present optional or union payload carrying a fixed-width wide value directly inside one optional-owned allocation: `(tag, src, bits) -> present`.
+pub const OPT_SOME_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_opt_some_wide",
+    params: &[I32, I64, I32],
+    ret: Some(Ptr),
+};
+/// New empty record with pre-reserved field capacity and record-owned wide storage: `(name, variant, field_cap, wide_words) -> record`.
+pub const RECORD_NEW_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_record_new_wide",
+    params: &[Ptr, I32, I64, I64],
+    ret: Some(I64),
+};
+/// Store or overwrite a wide field directly in a record's own wide storage: `(record, index, field, tag, src, bits)`.
+pub const RECORD_SET_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_record_set_wide",
+    params: &[I64, I64, Ptr, I32, I64, I32],
+    ret: None,
+};
+/// Box a stack-carried wide value into the arena at an escape boundary: `(src) -> handle`.
+pub const WIDE_LIMBS_BOX: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_box",
+    params: &[I64],
+    ret: Some(I64),
+};
+/// Copy a fixed-width wide value into a destination stack slot: `(dst, src, dst_bits)`.
+pub const WIDE_LIMBS_COPY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_copy",
+    params: &[Ptr, I64, I32],
+    ret: None,
+};
+/// Construct a wide-limbs value from a signed `i64` into stack slot `out`: `(out, value, bits, signed, is_bits)`.
+pub const WIDE_LIMBS_FROM_I64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_i64",
+    params: &[Ptr, I64, I32, I32, I32],
+    ret: None,
+};
+/// Construct a wide-limbs value from an unsigned `u64` into stack slot `out`: `(out, value, bits, signed, is_bits)`.
+pub const WIDE_LIMBS_FROM_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_u64",
+    params: &[Ptr, I64, I32, I32, I32],
+    ret: None,
+};
+/// Construct a wide-limbs value from a signed 128-bit pair into stack slot `out`: `(out, lo, hi, bits, signed, is_bits)`.
+pub const WIDE_LIMBS_FROM_I128: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_i128",
+    params: &[Ptr, I64, I64, I32, I32, I32],
+    ret: None,
+};
+/// Construct a wide-limbs value from decimal digits into stack slot `out`: `(out, ptr, len, bits, signed, is_bits)`.
+pub const WIDE_LIMBS_FROM_DEC: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_dec",
+    params: &[Ptr, Ptr, I64, I32, I32, I32],
+    ret: None,
+};
+/// Convert an `inf` handle into a wide-limbs integer in stack slot `out` under policy: `(out, inf, bits, signed, policy, trap_ptr, trap_len)`.
+pub const WIDE_LIMBS_FROM_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_inf",
+    params: &[Ptr, I64, I32, I32, I32, Ptr, I64],
+    ret: None,
+};
+/// Convert a wide-limbs value into an `inf` handle: `(handle) -> inf`.
+pub const WIDE_LIMBS_TO_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_to_inf",
+    params: &[I64],
+    ret: Some(I64),
+};
+/// Exact integer binary op on wide-limbs values into stack slot `out`: `(out, op, lhs, rhs, dst_bits, dst_signed)`.
+pub const WIDE_LIMBS_BINOP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_binop",
+    params: &[Ptr, I32, I64, I64, I32, I32],
+    ret: None,
+};
+/// Exact integer unary op on a wide-limbs value into stack slot `out`: `(out, op, operand, dst_bits, dst_signed)`.
+pub const WIDE_LIMBS_UNOP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_unop",
+    params: &[Ptr, I32, I64, I32, I32],
+    ret: None,
+};
+/// Masked bitwise binary op on wide `bits[W]` values into stack slot `out`: `(out, op, lhs, rhs, bits)`.
+pub const WIDE_BITS_BINOP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_bits_binop",
+    params: &[Ptr, I32, I64, I64, I32],
+    ret: None,
+};
+/// Masked bitwise complement on a wide `bits[W]` value into stack slot `out`: `(out, operand, bits)`.
+pub const WIDE_BITS_NOT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_bits_not",
+    params: &[Ptr, I64, I32],
+    ret: None,
+};
+/// Masked logical shift on a wide `bits[W]` value into stack slot `out`: `(out, op, operand, count_lo, count_hi, bits)`.
+pub const WIDE_BITS_SHIFT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_bits_shift",
+    params: &[Ptr, I32, I64, I64, I64, I32],
+    ret: None,
+};
+/// Reinterpret fixed-width bits into stack slot `out`: `(out, operand, dst_bits, dst_signed, dst_is_bits)`.
+pub const WIDE_LIMBS_REINTERPRET: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_reinterpret",
+    params: &[Ptr, I64, I32, I32, I32],
+    ret: None,
+};
+/// Checked/wrapping/saturating store into a wide destination stack slot `out`: `(out, operand, dst_bits, dst_signed, policy, trap_ptr, trap_len)`.
+pub const WIDE_LIMBS_STORE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_store",
+    params: &[Ptr, I64, I32, I32, I32, Ptr, I64],
+    ret: None,
+};
+/// Checked/wrapping/saturating store from a wide value into `<= 64`-bit bounds `[lo, hi]`: returns low half (`WIDE_HI` carries high half).
+pub const WIDE_LIMBS_TO_NARROW_STORE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_to_narrow_store",
+    params: &[I64, I64, I64, I64, I64, I32, Ptr, I64],
+    ret: Some(I64),
+};
+/// Compare two wide-limbs values: `(lhs, rhs) -> -1 | 0 | 1`.
+pub const WIDE_LIMBS_CMP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_cmp",
+    params: &[I64, I64],
+    ret: Some(I32),
+};
+/// Render a wide-limbs value to arena text: `(handle) -> text`.
+pub const WIDE_LIMBS_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_text",
+    params: &[I64],
+    ret: Some(I64),
+};
+/// Convert a wide-limbs integer to float: `(handle, narrow) -> f64`.
+pub const WIDE_LIMBS_TO_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_to_float",
+    params: &[I64, I32],
+    ret: Some(F64),
+};
+/// Convert a float to a wide-limbs integer in stack slot `out`: `(out, value, mode, dst_bits, dst_signed)`.
+pub const WIDE_LIMBS_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_from_float",
+    params: &[Ptr, F64, I32, I32, I32],
+    ret: None,
+};
+/// Parse text into a wide-limbs integer in stack slot `out`: `(out, text, radix, dst_bits, dst_signed)`.
+pub const WIDE_LIMBS_PARSE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_parse",
+    params: &[Ptr, I64, I32, I32, I32],
+    ret: None,
+};
+/// Compare a wide-limbs integer against a binary64 float: `(handle, value) -> -1 | 0 | 1 | 2`.
+pub const WIDE_LIMBS_CMP_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_cmp_float",
+    params: &[I64, F64],
+    ret: Some(I32),
+};
+/// Format a wide-limbs integer with a validated format spec: `(handle, spec) -> text`.
+pub const WIDE_LIMBS_FORMAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_wide_limbs_format",
+    params: &[I64, I64],
+    ret: Some(I64),
+};
 
 #[cfg(test)]
 #[path = "abi_char_classification_test.rs"]

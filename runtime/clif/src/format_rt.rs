@@ -103,6 +103,15 @@ pub unsafe extern "C" fn __faber_clif_v1_format_dec(
 /// # Safety
 ///
 /// `value` is an inf handle and `spec` a validated spec text.
+pub(crate) unsafe fn format_magnus_with_spec(
+    arena: *const super::Arena,
+    big: &crate::magnus::Magnus,
+    spec: *const u8,
+) -> *const u8 {
+    let layout = unsafe { layout(spec) };
+    text_new(arena, render_magnus(big, &layout).as_bytes())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_format_inf(
     arena: *const super::Arena,

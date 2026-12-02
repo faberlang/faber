@@ -120,6 +120,19 @@ impl Arena {
         count
     }
 
+    /// Test-only: total bump bytes currently committed across all chunks.
+    #[cfg(test)]
+    pub(crate) fn used_bytes(&self) -> usize {
+        let mut total = 0;
+        // SAFETY: single-threaded test; walk the live chunk chain.
+        let mut chunk = unsafe { *self.current.get() };
+        while let Some(found) = unsafe { chunk.as_ref() } {
+            total += found.used;
+            chunk = found.previous;
+        }
+        total
+    }
+
     /// Bump-allocate `size` bytes at `align`; a new chunk when the current one
     /// cannot serve the request.
     pub(crate) fn alloc_raw(&self, size: usize, align: usize) -> *mut u8 {

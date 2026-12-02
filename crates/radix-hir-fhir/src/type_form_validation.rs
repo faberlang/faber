@@ -1805,7 +1805,7 @@ fn validate_type_form(
                         validate_policy_range(form, ty, site, check_symbol)?;
                     }
                     // Ensure these policy carriers have an integer width.
-                    if width.integer_range().is_none() {
+                    if !width.is_fixed_int() {
                         return Err(type_presentation_issue("policy_range_witness", site));
                     }
                 }

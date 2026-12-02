@@ -961,10 +961,12 @@ pub struct FunctionProvenanceTableWire {
 /// parameterized `bits[W]` (`BitsWidth::Width`, `Type::SymbolicBits`,
 /// and additive `IndexExpr::Add`/`Subtract`), per-binder raw-element bindings
 /// on lockstep reductions (`HirReductionLockstep::raw_binding`, `#2780`),
-/// and parameterized fixed-point decimals (`NumericWidth::DecimalBits`,
+/// parameterized fixed-point decimals (`NumericWidth::DecimalBits`,
 /// `Primitive::Decimal`, `Type::SymbolicDecimal`,
-/// `HirTypeParamConstraint::Decimal`, `#5613`).
-pub const SCHEMA_VERSION: u32 = 128;
+/// `HirTypeParamConstraint::Decimal`, `#5613`),
+/// and wide static integer/bits widths up to 65535 (`u16` payloads on
+/// `NumericWidth::SignedBits`, `NumericWidth::UnsignedBits`, `BitsWidth::Width`, `#5622`).
+pub const SCHEMA_VERSION: u32 = 129;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

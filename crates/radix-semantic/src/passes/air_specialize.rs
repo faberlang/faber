@@ -669,7 +669,7 @@ fn numeric_instance_name(
                     radix_types::IndexExpr::Literal(n) => format!("p{n}"),
                     _ => format!("t{}", ty.0),
                 },
-                Type::Bits(width) => width.faber_marker().to_owned(),
+                Type::Bits(width) => width.faber_marker().into_owned(),
                 _ => radix_types::effective_width(types, ty).map_or_else(
                     || format!("t{}", ty.0),
                     |w| match w {
@@ -682,7 +682,7 @@ fn numeric_instance_name(
                             fmt.exp_bits(),
                             fmt.mant_bits()
                         ),
-                        _ => w.faber_marker().to_owned(),
+                        _ => w.faber_marker().into_owned(),
                     },
                 ),
             }),

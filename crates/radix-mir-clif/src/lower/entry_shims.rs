@@ -112,6 +112,12 @@ pub(super) fn define_entry_shims(
         builder.switch_to_block(run);
         let mut status = builder.ins().iconst(types::I32, 0);
         if let Some(entry) = entry {
+            let entry_wide_bits = state
+                .input
+                .entry
+                .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
+                .and_then(|f| rep_of(state.input.types, f.return_ty).ok())
+                .and_then(super::wide_limbs::wide_rep_bits);
             let returns_status = state
                 .module
                 .declarations()
@@ -121,7 +127,20 @@ pub(super) fn define_entry_shims(
                 .first()
                 .is_some_and(|param| param.value_type == types::I64);
             let entry_ref = state.module.declare_func_in_func(entry, builder.func);
-            let call = builder.ins().call(entry_ref, &[arena]);
+            let call = if let Some(width_bits) = entry_wide_bits {
+                let limb_count = handroll::wide_limbs::limb_count(width_bits);
+                let total_bytes = u32::try_from(8 + limb_count * 8).unwrap_or(24);
+                let slot =
+                    builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                        cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                        total_bytes,
+                        3,
+                    ));
+                let sret = builder.ins().stack_addr(state.pointer, slot, 0);
+                builder.ins().call(entry_ref, &[arena, sret])
+            } else {
+                builder.ins().call(entry_ref, &[arena])
+            };
             if returns_status {
                 let code = builder.inst_results(call)[0];
                 let zero = builder.ins().iconst(types::I64, 0);
@@ -278,14 +297,30 @@ fn define_value_shim(
         let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
         builder.ins().call(set_ref, &args);
         let entry_ref = state.module.declare_func_in_func(entry, builder.func);
-        let call = builder.ins().call(entry_ref, &[arena]);
-        let value = builder.inst_results(call)[0];
-        let bits = match rep {
-            Rep::Float => builder
-                .ins()
-                .bitcast(types::I64, MemFlagsData::new(), value),
-            Rep::Bool => builder.ins().uextend(types::I64, value),
-            _ => value,
+        let bits = if let Some(width_bits) = super::wide_limbs::wide_rep_bits(rep) {
+            let limb_count = handroll::wide_limbs::limb_count(width_bits);
+            let total_bytes = u32::try_from(8 + limb_count * 8).unwrap_or(24);
+            let slot = builder.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                total_bytes,
+                3,
+            ));
+            let sret = builder.ins().stack_addr(state.pointer, slot, 0);
+            builder.ins().call(entry_ref, &[arena, sret]);
+            let box_id = state.runtime_id(&abi::WIDE_LIMBS_BOX)?;
+            let box_ref = state.module.declare_func_in_func(box_id, builder.func);
+            let boxed = builder.ins().call(box_ref, &[arena, sret]);
+            builder.inst_results(boxed)[0]
+        } else {
+            let call = builder.ins().call(entry_ref, &[arena]);
+            let value = builder.inst_results(call)[0];
+            match rep {
+                Rep::Float => builder
+                    .ins()
+                    .bitcast(types::I64, MemFlagsData::new(), value),
+                Rep::Bool => builder.ins().uextend(types::I64, value),
+                _ => value,
+            }
         };
         let tag = builder.ins().iconst(types::I64, tag);
         builder.ins().store(MemFlagsData::new(), tag, out, 0);

@@ -12,7 +12,7 @@ use crate::arena::ArenaPointer;
 use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 use std::cmp::Ordering;
 
-fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
+pub(crate) fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
     arena.put_drop(value).cast::<u8>()
 }
 

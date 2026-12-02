@@ -3407,7 +3407,7 @@ help = "use an integer literal or an in-scope size generic"
 
 [diagnostics.E0703]
 message = "invalid parameterized integer width"
-help = "use 2..=64 for signed or 1..=64 for unsigned"
+help = "use 2..=65535 for signed or 1..=65535 for unsigned"
 
 [diagnostics.E0704]
 message = "a policy inference hole is not allowed in a function signature"
@@ -5775,10 +5775,6 @@ help = "increase the {textus}<{magnitudo} N> capacity or shorten the literal; us
 message = "tuple subscript requires compile-time constant index"
 help = "use a literal integer index such as pair[0] or pair[1]"
 
-[diagnostics.E1296]
-message = "u64 and a signed integer have no lossless join in arithmetic"
-help = "convert one side with `↦` so both operands are u64 or both are signed (`a ↦ i64`), or join them exactly with `a ↦ inf`"
-
 [diagnostics.E1297]
 message = "default type {rejected} is not a fixed unsigned integer width for unsigned parameter {param}"
 help = "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
@@ -7777,7 +7773,7 @@ help = "remove `{captura}` from this declaration"
 
 [diagnostics.E1796]
 message = "parameterized {bits} expects one bracketed width, got {count}"
-help = "write `{bits}[W]` with one width in `1..=64`"
+help = "write `{bits}[W]` with one width in `1..=65535`"
 
 [diagnostics.E1797]
 message = "parameterized {bits} width must be static"
@@ -7785,11 +7781,11 @@ help = "use an integer literal or an in-scope size generic"
 
 [diagnostics.E1798]
 message = "invalid parameterized {bits} width"
-help = "use a width in `1..=64`"
+help = "use a width in `1..=65535`"
 
 [diagnostics.E1799]
 message = "bare `{bits}` is not a concrete type"
-help = "write `{bits}[W]` with an explicit width in `1..=64`, or use `b8`, `b16`, `b32`, or `b64`"
+help = "write `{bits}[W]` with an explicit width in `1..=65535`, or use `b8`, `b16`, `b32`, `b64`, `b128`, `b256`, or `b512`"
 
 [diagnostics.E1800]
 message = "target does not support non-byte-aligned `{bits}[W]` yet"

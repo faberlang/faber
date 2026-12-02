@@ -5423,10 +5423,6 @@ help = "die Kapazität von {textus}<{magnitudo} N> erhöhen oder das Literal kü
 message = "Tupel-Indexzugriff erfordert einen konstanten Index zur Kompilierzeit"
 help = "einen literalen Ganzzahlindex wie pair[0] oder pair[1] verwenden"
 
-[diagnostics.E1296]
-message = "u64 und eine vorzeichenbehaftete Ganzzahl besitzen keine verlustfreie Vereinigung in der Arithmetik"
-help = "eine Seite mit `↦` konvertieren, sodass beide Operanden u64 oder beide vorzeichenbehaftet sind (`a ↦ i64`), oder sie mit `a ↦ inf` exakt zusammenführen"
-
 [diagnostics.E1297]
 message = "Standardtyp {rejected} ist keine feste vorzeichenlose Ganzzahlbreite für den vorzeichenlosen Parameter {param}"
 help = "eine feste vorzeichenlose Ganzzahlbreite (u8, u16, u32 oder u64) als Standardwert für einen vorzeichenlosen generischen Parameter verwenden"

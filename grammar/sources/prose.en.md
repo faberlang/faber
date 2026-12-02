@@ -1462,12 +1462,13 @@ remain unknown type names. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf`
 common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
 Parameterized integers are written `signatus[W]` / `insignatus[W]` (en
-`signed[W]` / `unsigned[W]`). Their static size width is in `2..=64` for
-signed and `1..=64` for unsigned; static size expressions and size generics are
-accepted. `i2`..`i64` and `u1`..`u64` are aliases for the corresponding widths.
-Bare `signed` and `unsigned` default to `i64` and `u64` on the host, but are
-refused in kernel signatures and bodies and as witnesses for `<signed I>` and
-`<unsigned U>`. Symbolic widths are also refused in kernels.
+`signed[W]` / `unsigned[W]`). Their static size width is in `2..=65535` for
+signed and `1..=65535` for unsigned; static size expressions and size generics are
+accepted. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
+`i128`/`u128`, `i256`/`u256`, and `i512`/`u512` are canonical aliases for the
+corresponding widths. Bare `signed` and `unsigned` default to `i64` and `u64`
+on the host, but are refused in kernel signatures and bodies and as witnesses
+for `<signed I>` and `<unsigned U>`. Symbolic widths are also refused in kernels.
 
 Parameterized decimals are written `decimalis[W, S]` / `decimalis[S]` (en
 `decimal[W, S]` / `decimal[S]`, where `decimal[S]` ≡ `decimal[64, S]`). Bounds:

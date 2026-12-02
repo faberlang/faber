@@ -715,7 +715,7 @@ impl FunctionLower<'_, '_> {
     /// Hand one `cede` to the generator's sink: a nonzero sink is the eager collector list, and
     /// sink 0 means the body runs as a resumable producer, so the value goes to the runtime
     /// yield, which returns once the consumer resumes the body.
-    pub(super) fn cede_to_sink(&mut self, sink: Value, rep: Rep, bits: Value) -> Lowered<()> {
+    pub(super) fn cede_to_sink(&mut self, sink: Value, rep: Rep, item: Value) -> Lowered<()> {
         let push = self.builder.create_block();
         let hand_off = self.builder.create_block();
         let after = self.builder.create_block();
@@ -726,10 +726,11 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(rep)?);
-        self.call_runtime(&abi::LIST_PUSH, &[sink, tag, bits])?;
+        self.push_list_element(sink, tag, item, rep)?;
         self.builder.ins().jump(after, &[]);
 
         self.builder.switch_to_block(hand_off);
+        let bits = self.element_bits(item, rep);
         self.call_runtime(&abi::PRODUCER_YIELD, &[bits])?;
         self.builder.ins().jump(after, &[]);
 

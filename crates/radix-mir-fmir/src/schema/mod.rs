@@ -136,7 +136,8 @@ mod host_execution_project_test;
 // Version 24 adds parameterized decimal types (`DecimalBits`, `SymbolicDecimal`, `Primitive::Decimal`)
 // and `MirConstant::Decimal`.
 // Version 25 adds shaped sign and rounding `MirMathFunction` variants (`Sign`, `Floor`, `Ceiling`, `Round`, `Truncate`).
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 25;
+// Version 26 lifts static integer/bits widths to `u16` (`<= 65535`) and adds `MirScalarLayout::U128`/`WideLimbs` (#5622).
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 26;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

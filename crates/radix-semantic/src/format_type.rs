@@ -278,13 +278,20 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         // Width markers already identify the numeric family; do not invent a wrapper spelling.
         // An unexpected primitive/width pairing remains a display fallback, not a repaired type.
         Type::SizedNumeric(prim, width) => match prim {
-            Primitive::Int | Primitive::Float => width.display_marker().into_owned(),
+            Primitive::Int => width
+                .faber_spelling_localized(
+                    type_word(TypeBindingKind::Primitive(Primitive::Signed)),
+                    type_word(TypeBindingKind::Primitive(Primitive::Unsigned)),
+                    type_word(TypeBindingKind::Primitive(Primitive::Float)),
+                )
+                .into_owned(),
+            Primitive::Float => width.display_marker().into_owned(),
             _ => type_word(TypeBindingKind::Primitive(Primitive::Unknown)).to_owned(),
         },
 
         Type::Bits(width) => {
-            if width.is_byte_aligned() {
-                width.faber_marker().to_owned()
+            if let Some(short) = width.shorthand_marker() {
+                short.to_owned()
             } else {
                 let head = type_word(TypeBindingKind::ParamBits);
                 format!("{head}[{}]", width.bits())

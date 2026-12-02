@@ -48,8 +48,8 @@ impl FunctionBuilder<'_> {
                 if let Ok(value) = i64::try_from(*value) {
                     return Some(MirOperand::Constant(MirConstant::Int(value)));
                 }
-                // An `inf` slot or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
-                if self.literal_ty_is_unbounded(ty) || ty.is_some_and(|ty| {
+                // An `inf`, wide integer (`> 64`), or `unsigned U` parameter holds the upper half of u64 exactly as `UInt`.
+                if self.literal_ty_is_unbounded(ty) || self.literal_ty_is_wide_int(ty) || ty.is_some_and(|ty| {
                     matches!(
                         self.normalized_type(ty),
                         Type::Param(sym)
@@ -195,8 +195,34 @@ impl FunctionBuilder<'_> {
                 | Type::ModularWord(NumericWidth::U64)
                 | Type::SaturatingWord(NumericWidth::U64)
                 | Type::RangedInt { width: NumericWidth::U64, .. }
+                | Type::WitnessRangedInt { width: NumericWidth::U64, .. }
                 // A raw-bits cell always holds the zero-extended unsigned pattern.
                 | Type::Bits(_) => return true,
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                | Type::RangedInt { width: w, .. }
+                | Type::WitnessRangedInt { width: w, .. }
+                    if w.is_unsigned_int() && w.is_wide_int() =>
+                {
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether a literal's type is a wide fixed-width integer (`> 64` bits).
+    pub(super) fn literal_ty_is_wide_int(&self, ty: Option<TypeId>) -> bool {
+        let Some(mut ty) = ty else { return false };
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                | Type::RangedInt { width: w, .. }
+                | Type::WitnessRangedInt { width: w, .. } => return w.is_wide_int(),
                 _ => return false,
             }
         }

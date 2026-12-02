@@ -147,7 +147,7 @@ pub fn checked_site_text(
                 .and_then(|slot| interner.map(|interner| interner.resolve(slot).to_owned()));
             format!(
                 "a value{}",
-                store_trap_suffix(store, slot.as_deref(), width.rust_type(), false)
+                store_trap_suffix(store, slot.as_deref(), &width.faber_marker(), false)
             )
         }
         (MirIntrinsic::Convert(conversion), CheckedSiteKind::Conversion) => {

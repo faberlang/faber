@@ -12,51 +12,70 @@
 
 use crate::CodegenError;
 use radix_diagnostics::DiagnosticArg;
-use radix_target::Target;
+use radix_target::{IntWidthAdmission, Target};
 use radix_types::TypeTable;
 
 const ISSUE: &str = "non_native_int_width_target_unsupported";
+const WIDE_INT_ISSUE: &str = "wide_int_width_target_unsupported_not_yet";
 
-/// Target identities exempt from the non-native integer width rejection, named
-/// once and shared: the two Phase 1 artifact targets, the Rust emitter, and the
-/// executable MIR / FMIR targets.
-const NON_NATIVE_INT_ADMITS: &[Target] = &[
-    Target::HirFaber,
-    Target::HirFhir,
-    Target::HirRust,
-    Target::MirStepper,
-    Target::MirFmir,
-    Target::MirFmirBinary,
-];
-
-/// Target identities exempt from the non-native integer width rejection.
-fn target_admits_non_native_int(target: Target) -> bool {
-    NON_NATIVE_INT_ADMITS.contains(&target)
-}
-
-/// Reject an authored non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`)
-/// on a target outside the admission list.
+/// Reject a wide static integer width (`65..=65535`) on a target that lacks a carrier.
+///
+/// Artifact targets (`HirFaber`, `HirFhir`) and the host MIR backends (`MirStepper`,
+/// `MirFmir`, `MirFmirBinary`, `MirClif`) admit all widths up to 65535. `HirRust`
+/// admits up to 128 bits (`i128`/`u128`/`signed[65..=127]`/`unsigned[65..=127]`) and
+/// refuses wider widths by name. Every other target refuses widths above 64 bits.
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] with issue `non_native_int_width_target_unsupported`,
+/// Returns [`CodegenError`] with issue `wide_int_width_target_unsupported_not_yet`,
 /// the width marker, and the target's debug spelling when refused.
-pub fn reject_non_native_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
-    if target_admits_non_native_int(target) {
-        return Ok(());
-    }
-    let Some(width) = types.first_authored_non_native_int() else {
+pub fn reject_wide_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
+    let width = match target.int_width_admission() {
+        IntWidthAdmission::All | IntWidthAdmission::NativeAndWide => return Ok(()),
+        IntWidthAdmission::UpTo128 => types.first_over_128_int(),
+        IntWidthAdmission::NativeOnly => types.first_wide_int(),
+    };
+    let Some(width) = width else {
         return Ok(());
     };
-    let marker = width.faber_marker().to_owned();
+    let marker = width.faber_marker().into_owned();
     Err(CodegenError::not_yet(
-        format!("the non-native integer width `{marker}` has no carrier on the {target:?} target"),
+        format!("the wide integer width `{marker}` has no carrier on the {target:?} target"),
         vec![
-            DiagnosticArg::new("issue", ISSUE),
+            DiagnosticArg::new("issue", WIDE_INT_ISSUE),
             DiagnosticArg::new("type", marker),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
     ))
+}
+
+/// Reject an authored non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`)
+/// or unsupported wide integer width (`> 64`) on a target outside the admission list.
+///
+/// # Errors
+///
+/// Returns [`CodegenError`] with issue `non_native_int_width_target_unsupported_not_yet` or
+/// `wide_int_width_target_unsupported_not_yet`, the width marker, and the target's debug
+/// spelling when refused.
+pub fn reject_non_native_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
+    if matches!(
+        target.int_width_admission(),
+        IntWidthAdmission::NativeAndWide | IntWidthAdmission::NativeOnly
+    ) && let Some(width) = types.first_authored_non_native_int()
+    {
+        let marker = width.faber_marker().into_owned();
+        return Err(CodegenError::not_yet(
+            format!(
+                "the non-native integer width `{marker}` has no carrier on the {target:?} target"
+            ),
+            vec![
+                DiagnosticArg::new("issue", ISSUE),
+                DiagnosticArg::new("type", marker),
+                DiagnosticArg::new("target", format!("{target:?}")),
+            ],
+        ));
+    }
+    reject_wide_int_type(types, target)
 }
 
 #[cfg(test)]

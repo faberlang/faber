@@ -1020,11 +1020,13 @@ fn integer_payload_carrier(payload: MirScalarLayout) -> Option<(MirScalarLayout,
         // `Magnus` is unbounded: it has no fixed carrier to widen into.
         MirScalarLayout::Bool
         | MirScalarLayout::I128
+        | MirScalarLayout::U128
         | MirScalarLayout::F16
         | MirScalarLayout::Bf16
         | MirScalarLayout::F32
         | MirScalarLayout::F64
         | MirScalarLayout::Magnus
+        | MirScalarLayout::WideLimbs
         | MirScalarLayout::D64 => None,
     }
 }
@@ -1066,11 +1068,13 @@ fn integer_layout_bounds(layout: MirScalarLayout) -> Option<(i128, i128)> {
         // `Magnus` has no layout bounds (unbounded).
         MirScalarLayout::Bool
         | MirScalarLayout::I128
+        | MirScalarLayout::U128
         | MirScalarLayout::F16
         | MirScalarLayout::Bf16
         | MirScalarLayout::F32
         | MirScalarLayout::F64
         | MirScalarLayout::Magnus
+        | MirScalarLayout::WideLimbs
         | MirScalarLayout::D64 => None,
     }
 }

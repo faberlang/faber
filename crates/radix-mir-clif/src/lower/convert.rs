@@ -42,7 +42,7 @@ use super::{
 
 /// How an integer cell treats an out-of-range value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IntPolicy {
+pub(crate) enum IntPolicy {
     /// Keep the value and report failure when it falls outside the target interval.
     Trap,
     /// Retain low bits, sign-extending them again for a signed target.
@@ -75,8 +75,10 @@ pub(crate) struct IntKind {
 /// pair and carrier-range restrictions before a `Plan` can be emitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Num {
-    /// A fixed-width integer with checked, wrapping, or saturating target policy.
+    /// A fixed-width integer with checked, wrapping, or saturating target policy (`<= 64` bits).
     Int(IntKind),
+    /// A wide fixed-width integer (`65..=65535` bits) carried via fixed-limb handles.
+    WideInt(IntPolicy, NumericWidth),
     /// A declared float width carried as `f64` by lowering.
     Float(NumericWidth),
     /// A declared float cell whose explicit conversion policy remains observable.
@@ -203,6 +205,28 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
     }
     if let Some(kind) = int_kind(table, id) {
         return Some(Num::Int(kind));
+    }
+    match resolve(table, id) {
+        Type::SizedNumeric(Primitive::Int, width) if width.is_wide_int() => {
+            return Some(Num::WideInt(IntPolicy::Trap, *width));
+        }
+        Type::ModularWord(width) if width.is_wide_int() => {
+            return Some(Num::WideInt(IntPolicy::Wrap, *width));
+        }
+        Type::SaturatingWord(width) if width.is_wide_int() => {
+            return Some(Num::WideInt(IntPolicy::Saturate, *width));
+        }
+        Type::RangedInt { policy, width, .. } | Type::WitnessRangedInt { policy, width, .. }
+            if width.is_wide_int() =>
+        {
+            let policy = match policy {
+                radix_types::IntPolicy::Trapping => IntPolicy::Trap,
+                radix_types::IntPolicy::Wrapping => IntPolicy::Wrap,
+                radix_types::IntPolicy::Saturating => IntPolicy::Saturate,
+            };
+            return Some(Num::WideInt(policy, *width));
+        }
+        _ => {}
     }
     match resolve(table, id) {
         Type::Primitive(Primitive::Float) => Some(Num::Float(NumericWidth::F64)),
@@ -375,6 +399,17 @@ pub(crate) fn numeric_conversion(
         (Num::Dec(decimal), Num::Bits(width)) | (Num::Bits(width), Num::Dec(decimal)) => {
             decimal.decimal_bit_width() == u8::try_from(width.bits()).ok()
         }
+        (
+            Num::WideInt(..),
+            Num::WideInt(..) | Num::Int(_) | Num::Inf | Num::Float(_) | Num::Text | Num::Bool,
+        )
+        | (Num::Int(_) | Num::Inf | Num::Float(_) | Num::Text | Num::Bool, Num::WideInt(..)) => {
+            true
+        }
+        (Num::WideInt(_, width), Num::Bits(bits)) | (Num::Bits(bits), Num::WideInt(_, width)) => {
+            width.int_bit_width() == Some(bits.bits_u16())
+        }
+        (Num::Bits(from), Num::Bits(to)) if from.is_wide() && to.is_wide() && from == to => true,
         _ => false,
     };
     let supported = supported
@@ -1659,6 +1694,7 @@ impl FunctionLower<'_, '_> {
         let (converted, failed) = self.numeric_value(plan, conversion, value, wide)?;
         let want = match plan.target {
             Num::Int(_) => Rep::Int,
+            Num::WideInt(_, width) => Rep::WideInt(width),
             Num::Float(_) | Num::PolicyFloat(..) | Num::RangedFloat(..) => Rep::Float,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
@@ -2564,9 +2600,7 @@ impl FunctionLower<'_, '_> {
             .unwrap_or_else(|| format!("def{}", def.0));
         let name = self.text_literal(name.as_bytes())?;
         let variant = self.builder.ins().iconst(types::I32, 0);
-        let record = self
-            .call_runtime(&abi::RECORD_NEW, &[name, variant])?
-            .ok_or_else(|| Decline::new("valor genus record result"))?;
+        let record = self.new_record_for_struct(name, variant, def)?;
 
         // A wrong source tag still needs a valid map handle for the generated lookups. The
         // separate tag flag sends that path through conversion failure after the record is built.
@@ -2635,6 +2669,10 @@ impl FunctionLower<'_, '_> {
                         .ok_or_else(|| Decline::new("valor primitive default"))?,
                     Self::cell_tag(self.state.input.types, field_rep, field_ty)?,
                 ),
+                _ if super::wide_limbs::is_wide_rep(field_rep) => (
+                    self.wide_zero_default(field_rep)?,
+                    Self::cell_tag(self.state.input.types, field_rep, field_ty)?,
+                ),
                 _ => {
                     return Err(crate::lower::decline_not_yet!(
                         "runtime_call_convert_runtime_explicit_valor_struct",
@@ -2690,15 +2728,17 @@ impl FunctionLower<'_, '_> {
             let use_input = self.builder.ins().band(present, tag_matches);
             let field_value = self.builder.ins().select(use_input, input_field, default);
 
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("valor genus field index"))?,
-            );
-            let field_name = self.state.input.interner.resolve(*field).as_bytes();
-            let field_name = self.text_literal(field_name)?;
+            let field_name = self.state.input.interner.resolve(*field).to_owned();
             let tag = self.cell_tag_value(field_rep, field_ty)?;
-            let bits = self.element_bits(field_value, field_rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, field_name, tag, bits])?;
+            self.set_record_field(
+                record,
+                position,
+                &field_name,
+                tag,
+                field_value,
+                field_rep,
+                false,
+            )?;
         }
         let source_record_bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[value, null])?
@@ -3125,6 +3165,7 @@ impl FunctionLower<'_, '_> {
                     depth,
                 },
             )?;
+            let target_rep = rep_of(self.state.input.types, field_ty)?;
             let field_default = defaults
                 .iter()
                 .find(|row| row.def_id == def)
@@ -3132,9 +3173,13 @@ impl FunctionLower<'_, '_> {
             let (bits, tag, field_failed) = if let Some(default) = field_default {
                 let absent_default = self.builder.ins().icmp(IntCC::NotEqual, absent, zero8);
                 let (default_value, default_rep) = self.scalar(&default.value)?;
-                let target_rep = rep_of(self.state.input.types, field_ty)?;
                 let default_value = self.coerce(default_value, default_rep, target_rep)?;
-                let default_bits = self.element_bits(default_value, target_rep);
+                let default_bits = if crate::lower::wide_limbs::wide_rep_bits(target_rep).is_some()
+                {
+                    self.element_bits_unpinned(default_value, target_rep)
+                } else {
+                    self.element_bits(default_value, target_rep)
+                };
                 let default_tag = self.cell_tag_value(target_rep, field_ty)?;
                 let bits = self
                     .builder
@@ -3149,12 +3194,8 @@ impl FunctionLower<'_, '_> {
                 (bits, tag, field_failed)
             };
             failed = self.builder.ins().bor(failed, field_failed);
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-            );
-            let text = self.text_literal(self.state.input.interner.resolve(*field).as_bytes())?;
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+            let field_name = self.state.input.interner.resolve(*field).to_owned();
+            self.set_record_decoded_field(record, position, &field_name, tag, bits, target_rep)?;
         }
         Ok((record, failed))
     }
@@ -5693,6 +5734,7 @@ impl FunctionLower<'_, '_> {
             Rep::Text => self.call_runtime(&abi::FORMAT_TEXT, &[value, spec])?,
             Rep::Dec => self.call_runtime(&abi::FORMAT_DEC, &[value, spec])?,
             Rep::Inf => self.call_runtime(&abi::FORMAT_INF, &[value, spec])?,
+            Rep::WideInt(_) => self.call_runtime(&abi::WIDE_LIMBS_FORMAT, &[value, spec])?,
             Rep::Ins => self.call_runtime(&abi::FORMAT_INS, &[value, spec])?,
             _ => {
                 return Err(crate::lower::decline_not_yet!(

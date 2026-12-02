@@ -10,7 +10,7 @@ use crate::types::{Primitive, Type};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind};
-use radix_types::NumericWidth::{self, I64, Inf, U64};
+use radix_types::NumericWidth::{self, Inf};
 use radix_types::TypeId;
 use radix_types::numeric_width::numerus_integer_width;
 
@@ -107,10 +107,10 @@ fn a_constant_expression_beyond_every_64_bit_type_is_out_of_range_unless_an_inf_
 }
 
 #[test]
-fn a_constant_beyond_u64_beside_a_bounded_operand_is_out_of_range() {
-    assert_rejects(
-        &format!("incipit {{\nsit u8 b ← 1\nnota b + {TWO_TO_64}\n}}\n"),
-        DiagnosticId::IntLiteralOutOfRange,
+fn a_constant_beyond_u64_beside_a_bounded_operand_widens_to_u128() {
+    assert_eq!(
+        width_of("sit u8 b ← 1", &format!("b + {TWO_TO_64}")),
+        Some(NumericWidth::UnsignedBits(128))
     );
 }
 
@@ -216,27 +216,42 @@ fn policy_words_and_inf_join_by_value() {
 }
 
 #[test]
-fn u64_minus_u64_stays_i64() {
+fn u64_arithmetic_widens_to_power_of_two_wide_widths() {
     let decls = "sit u64 a ← 7\nsit u64 b ← 5";
-    assert_eq!(width_of(decls, "a - b"), Some(I64));
-    assert_eq!(width_of(decls, "a + b"), Some(U64));
-    assert_eq!(width_of(decls, "a * b"), Some(U64));
-}
-
-#[test]
-fn a_bounded_operand_expression_keeps_the_64_bit_cap() {
-    let decls = "sit i64 a ← 7";
-    assert_eq!(width_of(decls, "a * a"), Some(I64));
-    assert_eq!(width_of(decls, "a + 1"), Some(I64));
-}
-
-#[test]
-fn u64_with_a_signed_operand_is_still_an_error_with_both_fixes() {
-    assert_rejects(
-        "functio f(u64 a, i8 b) → numerus { sit _ r ← a + b\nredde 0 }\n",
-        DiagnosticId::U64SignedArithmeticRequiresConversion,
+    assert_eq!(
+        width_of(decls, "a - b"),
+        Some(NumericWidth::SignedBits(128))
     );
-    // `a ↦ inf` is the lossless fix the ruling names.
+    assert_eq!(
+        width_of(decls, "a + b"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a * b"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+}
+
+#[test]
+fn a_bounded_operand_expression_widens_beyond_64_bits() {
+    let decls = "sit i64 a ← 7";
+    assert_eq!(
+        width_of(decls, "a * a"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a + 1"),
+        Some(NumericWidth::SignedBits(128))
+    );
+}
+
+#[test]
+fn u64_with_a_signed_operand_widens_to_i128_and_inf_still_works() {
+    let decls = "sit u64 a ← 7\nsit i8 b ← -1";
+    assert_eq!(
+        width_of(decls, "a + b"),
+        Some(NumericWidth::SignedBits(128))
+    );
     test_support::assert_accepts_la(
         "functio f(u64 a, i8 b) → numerus {\nsit _ r ← (a ↦ inf) + b\nnota r\nredde 0 }\n",
     );

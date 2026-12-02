@@ -926,10 +926,6 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
         "numeric_arithmetic_operands_identical" => {
             Some("convert operands explicitly before applying this numeric operator".to_owned())
         }
-        "u64_signed_arithmetic_requires_conversion" => Some(
-            "convert one side with `↦` so both operands are u64 or both are signed (`a ↦ i64`), or join them exactly with `a ↦ inf`"
-                .to_owned(),
-        ),
         "numeric_family_crossing_requires_conversio" => Some(
             "convert one operand explicitly with `↦`; a written constant may stand beside any number"
                 .to_owned(),

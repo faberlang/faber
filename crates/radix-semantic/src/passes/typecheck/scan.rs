@@ -440,14 +440,26 @@ fn scan_key_interval(
                         .and_then(NumericWidth::integer_range)
                 }
             } else {
-                checker.value_range(key, key.ty)
+                checker
+                    .value_range(key, key.ty)
+                    .and_then(|r| r.to_int_range())
             }
         }
-        HirExpressionKind::Binary(op, lhs, rhs) => TypeChecker::binary_value_range(
-            *op,
-            scan_key_interval(checker, lhs, coordinates, dimensions)?,
-            scan_key_interval(checker, rhs, coordinates, dimensions)?,
-        ),
+        HirExpressionKind::Binary(op, lhs, rhs) => {
+            let lhs = radix_types::numeric_range::ExactRange::from_int_range(scan_key_interval(
+                checker,
+                lhs,
+                coordinates,
+                dimensions,
+            )?);
+            let rhs = radix_types::numeric_range::ExactRange::from_int_range(scan_key_interval(
+                checker,
+                rhs,
+                coordinates,
+                dimensions,
+            )?);
+            TypeChecker::binary_value_range(*op, &lhs, &rhs).and_then(|r| r.to_int_range())
+        }
         HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, operand) => {
             scan_key_interval(checker, operand, coordinates, dimensions)
                 .map(radix_types::numeric_range::neg)
@@ -456,7 +468,9 @@ fn scan_key_interval(
             scan_key_interval(checker, operand, coordinates, dimensions)
                 .map(radix_types::numeric_range::bit_not)
         }
-        _ if scan_key_is_stored_boundary(key) => checker.value_range(key, key.ty),
+        _ if scan_key_is_stored_boundary(key) => checker
+            .value_range(key, key.ty)
+            .and_then(|r| r.to_int_range()),
         _ => None,
     }
 }

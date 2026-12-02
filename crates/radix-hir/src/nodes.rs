@@ -1982,11 +1982,34 @@ impl HirExpression {
         };
         let kind = match value {
             WidthConstant::Integer(value) => {
-                let Ok(magnitude) = u64::try_from(value.unsigned_abs()) else {
-                    return false;
+                let mag = value.unsigned_abs();
+                let literal = match u64::try_from(mag) {
+                    Ok(magnitude) => HirExpressionKind::Literal(HirLiteral::Int(magnitude)),
+                    Err(_) => HirExpressionKind::Literal(HirLiteral::BigInt(
+                        mag.to_string().into_boxed_str(),
+                    )),
                 };
-                let literal = HirExpressionKind::Literal(HirLiteral::Int(magnitude));
                 if value < 0 {
+                    HirExpressionKind::Unary(
+                        HirUnOp::Neg,
+                        Box::new(HirExpression {
+                            id: inner_id,
+                            kind: literal,
+                            ty: Some(ty),
+                            span: self.span,
+                        }),
+                    )
+                } else {
+                    literal
+                }
+            }
+            WidthConstant::BigInteger(value) => {
+                let neg = value.is_negative();
+                let mag = value.abs();
+                let literal = HirExpressionKind::Literal(HirLiteral::BigInt(
+                    mag.to_string().into_boxed_str(),
+                ));
+                if neg {
                     HirExpressionKind::Unary(
                         HirUnOp::Neg,
                         Box::new(HirExpression {

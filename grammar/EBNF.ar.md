@@ -1046,11 +1046,11 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `REGEX_TYPE_WORD` | `capture-pending` | the file locale's regex type word (English `regex`); the lexer opens a raw body at `/` only after this spelling or `_`; not a lexer token |
 | `REGEX_BODY` | `capture-pending` | scan.rs scan_slash; raw body between slashes, only after the regex type word or `_`; TokenKind::RegexString |
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
-| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i2..i64 / u1..u64 (excluding i1; non-native widths u1..u63 / i2..i63 are storage-only bit-packed in tensors and sit in the next native register as scalars) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i2..i64 / u1..u64 (modulus; no d64, no float); every integer width i2..i64 / u1..u64 and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
+| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i2..i64 / u1..u64 plus power-of-two wide shorthands i128/u128, i256/u256, i512/u512 (excluding i1; non-native sub-64 widths u1..u63 / i2..i63 are storage-only bit-packed in tensors and sit in the next native register as scalars; wide widths above 64 lower via native 128-bit registers or fixed-count [u64; ceil(W / 64)] limbs) and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width (modulus; no d64, no float); every integer width and float width f16..f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
 | `WORDS_SUGAR` | `capture-pending` | parser type-position identifier w1..w32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers w1/w2 stay unreserved); long form verba<magnitudo N> (en words<size N>); not a lexer token |
 | `PAGES_SUGAR` | `capture-pending` | parser type-position identifier p1..p32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers p1/p2 stay unreserved); long form paginae<magnitudo N> (en pages<size N>); not a lexer token |
 | `COMPLEX_WIDTH_SUGAR` | `capture-pending` | parser type-position identifier cf32 or cf64 (locale-invariant, type-position and call/braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token |
-| `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token |
+| `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64/b128/b256/b512: lb8..lb512 denote lista<b8>..lista<b512>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |
 | `VECTOR_WIDTH_SUGAR` | `capture-pending` | parser type-position v + WIDTH_MARKER; not a lexer token |
@@ -2714,12 +2714,13 @@ remain unknown type names. `inf` takes no prefix: `linf`, `tinf`, `sinf`, `vinf`
 common names, and a tensor, sparsa, vector or matrix element may not be `inf`).
 
 Parameterized integers are written `بإشارة[W]` / `بلا_إشارة[W]` (en
-`signed[W]` / `unsigned[W]`). Their static size width is in `2..=64` for
-signed and `1..=64` for unsigned; static size expressions and size generics are
-accepted. `i2`..`i64` and `u1`..`u64` are aliases for the corresponding widths.
-Bare `signed` and `unsigned` default to `i64` and `u64` on the host, but are
-refused in kernel signatures and bodies and as witnesses for `<signed I>` and
-`<unsigned U>`. Symbolic widths are also refused in kernels.
+`signed[W]` / `unsigned[W]`). Their static size width is in `2..=65535` for
+signed and `1..=65535` for unsigned; static size expressions and size generics are
+accepted. `i2`..`i64`, `u1`..`u64`, and the power-of-two wide shorthands
+`i128`/`u128`, `i256`/`u256`, and `i512`/`u512` are canonical aliases for the
+corresponding widths. Bare `signed` and `unsigned` default to `i64` and `u64`
+on the host, but are refused in kernel signatures and bodies and as witnesses
+for `<signed I>` and `<unsigned U>`. Symbolic widths are also refused in kernels.
 
 Parameterized decimals are written `عشري[W, S]` / `عشري[S]` (en
 `decimal[W, S]` / `decimal[S]`, where `decimal[S]` ≡ `decimal[64, S]`). Bounds:

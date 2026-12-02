@@ -433,10 +433,10 @@ impl TypeChecker<'_> {
             return static_float_literal_value(expr)
                 .is_none_or(|value| !radix_types::numeric_width::float_overflows(width, value));
         }
-        let Some((lo, hi)) = width.integer_range() else {
+        if !width.is_fixed_int() {
             return true;
-        };
-        integer_range::const_int_value(expr).is_some_and(|value| (lo..=hi).contains(&value))
+        }
+        integer_range::const_int_exact(expr).is_some_and(|value| width.contains_magnus(&value))
     }
 
     /// Filter an enclosing type hint for a numeric literal's family.

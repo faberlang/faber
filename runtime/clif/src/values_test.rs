@@ -52,3 +52,795 @@ fn duplicate_nested_list_copies_inner_storage() {
         );
     }
 }
+
+#[repr(C, align(8))]
+struct TestWideSlot<const LIMBS: usize> {
+    header: u64,
+    limbs: [u64; LIMBS],
+}
+
+impl<const LIMBS: usize> TestWideSlot<LIMBS> {
+    const fn zeroed() -> Self {
+        Self {
+            header: 0,
+            limbs: [0; LIMBS],
+        }
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut u8 {
+        std::ptr::from_mut(self).cast::<u8>()
+    }
+
+    fn as_ptr(&self) -> *const u8 {
+        std::ptr::from_ref(self).cast::<u8>()
+    }
+}
+
+#[inline(never)]
+unsafe fn build_wide_aggregates_on_stack(arena: *const Arena) -> (*mut Record, *mut List) {
+    use crate::list::{__faber_clif_v1_list_new_wide, __faber_clif_v1_list_push_wide};
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_dec, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let mut u256_slot = TestWideSlot::<4>::zeroed();
+    let mut i256_slot = TestWideSlot::<4>::zeroed();
+    let dec_pos = b"340282366920938463463374607431768211556"; // 2^128 + 100
+    let dec_neg = b"-340282366920938463463374607431768211500"; // -(2^128 + 44)
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            u256_slot.as_mut_ptr(),
+            dec_pos.as_ptr(),
+            i64::try_from(dec_pos.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            i256_slot.as_mut_ptr(),
+            dec_neg.as_ptr(),
+            i64::try_from(dec_neg.len()).unwrap_or(0),
+            256,
+            1,
+            0,
+        );
+    }
+
+    let rec_name = text_new(arena, b"Pair");
+    let field_a = text_new(arena, b"a");
+    let field_b = text_new(arena, b"b");
+    let record = unsafe { __faber_clif_v1_record_new_wide(arena, rec_name, 0, 2, 10) };
+    unsafe {
+        __faber_clif_v1_record_set_wide(
+            arena,
+            record,
+            0,
+            field_a,
+            TAG_WIDE_INT,
+            u256_slot.as_ptr(),
+            256,
+        );
+        __faber_clif_v1_record_set_wide(
+            arena,
+            record,
+            1,
+            field_b,
+            TAG_WIDE_INT,
+            i256_slot.as_ptr(),
+            256,
+        );
+    }
+
+    let list = __faber_clif_v1_list_new_wide(arena, 2, 10);
+    unsafe {
+        __faber_clif_v1_list_push_wide(arena, list, TAG_WIDE_INT, u256_slot.as_ptr(), 256);
+        __faber_clif_v1_list_push_wide(arena, list, TAG_WIDE_INT, i256_slot.as_ptr(), 256);
+
+        // Clobber stack locals before returning to ensure aggregates hold owned copies,
+        // never escaping stack pointers.
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            u256_slot.as_mut_ptr(),
+            999,
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            i256_slot.as_mut_ptr(),
+            888,
+            256,
+            1,
+            0,
+        );
+    }
+    (record, list)
+}
+
+#[test]
+fn wide_aggregate_lifetime_and_value_copy_preserve_independent_storage() {
+    use crate::list::{__faber_clif_v1_list_get, __faber_clif_v1_list_set_wide};
+    use crate::wide_limbs::__faber_clif_v1_wide_limbs_from_u64;
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+    let (record, list) = unsafe { build_wide_aggregates_on_stack(arena_ptr) };
+
+    unsafe {
+        let rec_a = __faber_clif_v1_record_get(arena_ptr, record, 0) as *const u8;
+        let rec_b = __faber_clif_v1_record_get(arena_ptr, record, 1) as *const u8;
+        let list_0 = __faber_clif_v1_list_get(arena_ptr, list, 0) as *const u8;
+        let list_1 = __faber_clif_v1_list_get(arena_ptr, list, 1) as *const u8;
+        assert_eq!(
+            crate::wide_limbs::text(rec_a),
+            "340282366920938463463374607431768211556"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(rec_b),
+            "-340282366920938463463374607431768211500"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(list_0),
+            "340282366920938463463374607431768211556"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(list_1),
+            "-340282366920938463463374607431768211500"
+        );
+
+        // Deep-duplicate both aggregates and overwrite the duplicates in place; originals
+        // must remain unaffected (independent owned storage, zero aliasing).
+        let rec_dup =
+            __faber_clif_v1_duplicate(arena_ptr, TAG_STRUCT, record as i64) as *mut Record;
+        let list_dup = __faber_clif_v1_duplicate(arena_ptr, TAG_LIST, list as i64) as *mut List;
+        let mut replacement = TestWideSlot::<4>::zeroed();
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            replacement.as_mut_ptr(),
+            42,
+            256,
+            0,
+            0,
+        );
+        let field_a = text_new(arena_ptr, b"a");
+        __faber_clif_v1_record_set_wide(
+            arena_ptr,
+            rec_dup,
+            0,
+            field_a,
+            TAG_WIDE_INT,
+            replacement.as_ptr(),
+            256,
+        );
+        __faber_clif_v1_list_set_wide(
+            arena_ptr,
+            list_dup,
+            0,
+            TAG_WIDE_INT,
+            replacement.as_ptr(),
+            256,
+        );
+
+        let dup_a = __faber_clif_v1_record_get(arena_ptr, rec_dup, 0) as *const u8;
+        let dup_0 = __faber_clif_v1_list_get(arena_ptr, list_dup, 0) as *const u8;
+        assert_eq!(crate::wide_limbs::text(dup_a), "42");
+        assert_eq!(crate::wide_limbs::text(dup_0), "42");
+        assert_eq!(
+            crate::wide_limbs::text(rec_a),
+            "340282366920938463463374607431768211556"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(list_0),
+            "340282366920938463463374607431768211556"
+        );
+    }
+}
+
+#[test]
+fn wide_aggregate_repeated_overwrites_allocate_zero_arena_bytes() {
+    use crate::list::{
+        __faber_clif_v1_list_get, __faber_clif_v1_list_new_wide, __faber_clif_v1_list_push_wide,
+        __faber_clif_v1_list_set_wide,
+    };
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_binop, __faber_clif_v1_wide_limbs_from_dec,
+        __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+    let rec_name = text_new(arena_ptr, b"Box256");
+    let field_x = text_new(arena_ptr, b"x");
+
+    let mut base = TestWideSlot::<4>::zeroed();
+    let mut step = TestWideSlot::<4>::zeroed();
+    let mut current = TestWideSlot::<4>::zeroed();
+    let dec_base = b"340282366920938463463374607431768211456"; // 2^128
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            base.as_mut_ptr(),
+            dec_base.as_ptr(),
+            i64::try_from(dec_base.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+    }
+
+    let record = unsafe { __faber_clif_v1_record_new_wide(arena_ptr, rec_name, 0, 1, 5) };
+    let list = __faber_clif_v1_list_new_wide(arena_ptr, 1, 5);
+    unsafe {
+        __faber_clif_v1_record_set_wide(
+            arena_ptr,
+            record,
+            0,
+            field_x,
+            TAG_WIDE_INT,
+            base.as_ptr(),
+            256,
+        );
+        __faber_clif_v1_list_push_wide(arena_ptr, list, TAG_WIDE_INT, base.as_ptr(), 256);
+    }
+
+    let allocs_before = arena.allocations();
+    let bytes_before = arena.used_bytes();
+
+    for iter in 0..1000_i64 {
+        unsafe {
+            __faber_clif_v1_wide_limbs_from_u64(
+                std::ptr::null(),
+                step.as_mut_ptr(),
+                iter,
+                256,
+                0,
+                0,
+            );
+            __faber_clif_v1_wide_limbs_binop(
+                std::ptr::null(),
+                current.as_mut_ptr(),
+                0, // Add
+                base.as_ptr(),
+                step.as_ptr(),
+                256,
+                0,
+            );
+            __faber_clif_v1_record_set_wide(
+                arena_ptr,
+                record,
+                0,
+                field_x,
+                TAG_WIDE_INT,
+                current.as_ptr(),
+                256,
+            );
+            __faber_clif_v1_list_set_wide(arena_ptr, list, 0, TAG_WIDE_INT, current.as_ptr(), 256);
+        }
+    }
+
+    assert_eq!(
+        arena.allocations(),
+        allocs_before,
+        "1,000 repeated record/list wide overwrites must make zero arena allocations"
+    );
+    assert_eq!(
+        arena.used_bytes(),
+        bytes_before,
+        "1,000 repeated record/list wide overwrites must allocate zero arena bytes"
+    );
+
+    unsafe {
+        let rec_x = __faber_clif_v1_record_get(arena_ptr, record, 0) as *const u8;
+        let list_0 = __faber_clif_v1_list_get(arena_ptr, list, 0) as *const u8;
+        assert_eq!(
+            crate::wide_limbs::text(rec_x),
+            "340282366920938463463374607431768212455"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(list_0),
+            "340282366920938463463374607431768212455"
+        );
+    }
+}
+
+#[inline(never)]
+unsafe fn build_wide_map_and_set_on_stack(arena_ptr: *const Arena) -> (*mut Map, *mut Map) {
+    use crate::map::{__faber_clif_v1_map_new_wide, __faber_clif_v1_map_set_wide};
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_dec, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let mut key_slot = TestWideSlot::<4>::zeroed();
+    let mut val_slot = TestWideSlot::<4>::zeroed();
+    let mut extra_slot = TestWideSlot::<4>::zeroed();
+    let dec_key = b"340282366920938463463374607431768211463"; // 2^128 + 7
+    let dec_val = b"-340282366920938463463374607431768211500"; // -(2^128 + 44)
+    let dec_extra = b"340282366920938463463374607431768211555"; // 2^128 + 99
+
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            key_slot.as_mut_ptr(),
+            dec_key.as_ptr(),
+            i64::try_from(dec_key.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            val_slot.as_mut_ptr(),
+            dec_val.as_ptr(),
+            i64::try_from(dec_val.len()).unwrap_or(0),
+            256,
+            1,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            extra_slot.as_mut_ptr(),
+            dec_extra.as_ptr(),
+            i64::try_from(dec_extra.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+    }
+
+    let map = __faber_clif_v1_map_new_wide(arena_ptr, 0, 1, 10);
+    let set = __faber_clif_v1_map_new_wide(arena_ptr, 1, 2, 10);
+    unsafe {
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            map,
+            TAG_WIDE_INT,
+            key_slot.as_ptr() as i64,
+            256,
+            TAG_WIDE_INT,
+            val_slot.as_ptr() as i64,
+            256,
+        );
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            set,
+            TAG_WIDE_INT,
+            key_slot.as_ptr() as i64,
+            256,
+            0,
+            0,
+            0,
+        );
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            set,
+            TAG_WIDE_INT,
+            extra_slot.as_ptr() as i64,
+            256,
+            0,
+            0,
+            0,
+        );
+
+        // Clobber stack locals before returning to prove Map and Set own their wide storage.
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            key_slot.as_mut_ptr(),
+            999,
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            val_slot.as_mut_ptr(),
+            888,
+            256,
+            1,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            extra_slot.as_mut_ptr(),
+            777,
+            256,
+            0,
+            0,
+        );
+    }
+    (map, set)
+}
+
+#[test]
+fn wide_map_and_set_lifetime_and_value_copy_preserve_independent_storage() {
+    use crate::map::{
+        __faber_clif_v1_map_get, __faber_clif_v1_map_get_opt, __faber_clif_v1_map_has,
+        __faber_clif_v1_map_new_wide, __faber_clif_v1_map_set_wide, __faber_clif_v1_set_algebra,
+    };
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_dec, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+    let (map, set) = unsafe { build_wide_map_and_set_on_stack(arena_ptr) };
+
+    let mut probe_key = TestWideSlot::<4>::zeroed();
+    let mut probe_extra = TestWideSlot::<4>::zeroed();
+    let dec_key = b"340282366920938463463374607431768211463"; // 2^128 + 7
+    let dec_extra = b"340282366920938463463374607431768211555"; // 2^128 + 99
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            probe_key.as_mut_ptr(),
+            dec_key.as_ptr(),
+            i64::try_from(dec_key.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            probe_extra.as_mut_ptr(),
+            dec_extra.as_ptr(),
+            i64::try_from(dec_extra.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+
+        let val_ptr =
+            __faber_clif_v1_map_get(arena_ptr, map, TAG_WIDE_INT, probe_key.as_ptr() as i64)
+                as *const u8;
+        assert_eq!(
+            crate::wide_limbs::text(val_ptr),
+            "-340282366920938463463374607431768211500"
+        );
+        assert_eq!(
+            __faber_clif_v1_map_has(arena_ptr, set, TAG_WIDE_INT, probe_key.as_ptr() as i64),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_map_has(arena_ptr, set, TAG_WIDE_INT, probe_extra.as_ptr() as i64),
+            1
+        );
+
+        // Snapshot optional value before overwriting map in place: Present must stay isolated.
+        let opt_snapshot =
+            __faber_clif_v1_map_get_opt(arena_ptr, map, TAG_WIDE_INT, probe_key.as_ptr() as i64);
+        assert!(!opt_snapshot.is_null());
+
+        // Deep-duplicate map and overwrite duplicate in place; original must remain unaffected.
+        let map_dup = __faber_clif_v1_duplicate(arena_ptr, TAG_MAP, map as i64) as *mut Map;
+        let mut replacement = TestWideSlot::<4>::zeroed();
+        __faber_clif_v1_wide_limbs_from_u64(
+            std::ptr::null(),
+            replacement.as_mut_ptr(),
+            42,
+            256,
+            1,
+            0,
+        );
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            map_dup,
+            TAG_WIDE_INT,
+            probe_key.as_ptr() as i64,
+            256,
+            TAG_WIDE_INT,
+            replacement.as_ptr() as i64,
+            256,
+        );
+        let dup_val =
+            __faber_clif_v1_map_get(arena_ptr, map_dup, TAG_WIDE_INT, probe_key.as_ptr() as i64)
+                as *const u8;
+        assert_eq!(crate::wide_limbs::text(dup_val), "42");
+        assert_eq!(
+            crate::wide_limbs::text(val_ptr),
+            "-340282366920938463463374607431768211500"
+        );
+
+        // Overwrite original map in place and verify previously extracted optional snapshot is unchanged.
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            map,
+            TAG_WIDE_INT,
+            probe_key.as_ptr() as i64,
+            256,
+            TAG_WIDE_INT,
+            replacement.as_ptr() as i64,
+            256,
+        );
+        let snap_cell = optional_cell(opt_snapshot).expect("present snapshot");
+        assert_eq!(
+            crate::wide_limbs::text(snap_cell.1 as *const u8),
+            "-340282366920938463463374607431768211500"
+        );
+
+        // Set algebra copies wide elements into independent owned storage.
+        let other_set = __faber_clif_v1_map_new_wide(arena_ptr, 1, 1, 5);
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            other_set,
+            TAG_WIDE_INT,
+            replacement.as_ptr() as i64,
+            256,
+            0,
+            0,
+            0,
+        );
+        let union_set = __faber_clif_v1_set_algebra(arena_ptr, set, other_set, 0);
+        assert_eq!(
+            __faber_clif_v1_map_has(
+                arena_ptr,
+                union_set,
+                TAG_WIDE_INT,
+                probe_key.as_ptr() as i64
+            ),
+            1
+        );
+        assert_eq!(
+            __faber_clif_v1_map_has(
+                arena_ptr,
+                union_set,
+                TAG_WIDE_INT,
+                replacement.as_ptr() as i64
+            ),
+            1
+        );
+    }
+}
+
+#[test]
+fn wide_map_and_set_repeated_overwrites_allocate_zero_arena_bytes() {
+    use crate::map::{
+        __faber_clif_v1_map_get, __faber_clif_v1_map_has, __faber_clif_v1_map_len,
+        __faber_clif_v1_map_new_wide, __faber_clif_v1_map_set_wide,
+    };
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_binop, __faber_clif_v1_wide_limbs_from_dec,
+        __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+
+    let mut key = TestWideSlot::<4>::zeroed();
+    let mut base = TestWideSlot::<4>::zeroed();
+    let mut step = TestWideSlot::<4>::zeroed();
+    let mut current = TestWideSlot::<4>::zeroed();
+    let dec_key = b"340282366920938463463374607431768211463"; // 2^128 + 7
+    let dec_base = b"340282366920938463463374607431768211456"; // 2^128
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            key.as_mut_ptr(),
+            dec_key.as_ptr(),
+            i64::try_from(dec_key.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            base.as_mut_ptr(),
+            dec_base.as_ptr(),
+            i64::try_from(dec_base.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+    }
+
+    let map = __faber_clif_v1_map_new_wide(arena_ptr, 0, 1, 10);
+    let set = __faber_clif_v1_map_new_wide(arena_ptr, 1, 1, 5);
+    unsafe {
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            map,
+            TAG_WIDE_INT,
+            key.as_ptr() as i64,
+            256,
+            TAG_WIDE_INT,
+            base.as_ptr() as i64,
+            256,
+        );
+        __faber_clif_v1_map_set_wide(
+            arena_ptr,
+            set,
+            TAG_WIDE_INT,
+            key.as_ptr() as i64,
+            256,
+            0,
+            0,
+            0,
+        );
+    }
+
+    let allocs_before = arena.allocations();
+    let bytes_before = arena.used_bytes();
+
+    for iter in 0..1000_i64 {
+        unsafe {
+            __faber_clif_v1_wide_limbs_from_u64(
+                std::ptr::null(),
+                step.as_mut_ptr(),
+                iter,
+                256,
+                0,
+                0,
+            );
+            __faber_clif_v1_wide_limbs_binop(
+                std::ptr::null(),
+                current.as_mut_ptr(),
+                0, // Add
+                base.as_ptr(),
+                step.as_ptr(),
+                256,
+                0,
+            );
+            __faber_clif_v1_map_set_wide(
+                arena_ptr,
+                map,
+                TAG_WIDE_INT,
+                key.as_ptr() as i64,
+                256,
+                TAG_WIDE_INT,
+                current.as_ptr() as i64,
+                256,
+            );
+            __faber_clif_v1_map_set_wide(
+                arena_ptr,
+                set,
+                TAG_WIDE_INT,
+                key.as_ptr() as i64,
+                256,
+                0,
+                0,
+                0,
+            );
+        }
+    }
+
+    assert_eq!(
+        arena.allocations(),
+        allocs_before,
+        "1,000 repeated map/set wide overwrites must make zero arena allocations"
+    );
+    assert_eq!(
+        arena.used_bytes(),
+        bytes_before,
+        "1,000 repeated map/set wide overwrites must allocate zero arena bytes"
+    );
+
+    unsafe {
+        assert_eq!(__faber_clif_v1_map_len(arena_ptr, map), 1);
+        assert_eq!(__faber_clif_v1_map_len(arena_ptr, set), 1);
+        assert_eq!(
+            __faber_clif_v1_map_has(arena_ptr, set, TAG_WIDE_INT, key.as_ptr() as i64),
+            1
+        );
+        let final_val =
+            __faber_clif_v1_map_get(arena_ptr, map, TAG_WIDE_INT, key.as_ptr() as i64) as *const u8;
+        assert_eq!(
+            crate::wide_limbs::text(final_val),
+            "340282366920938463463374607431768212455"
+        );
+    }
+}
+
+#[inline(never)]
+unsafe fn build_wide_optional_on_stack(arena_ptr: *const Arena) -> *const Present {
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_from_dec, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let mut slot = TestWideSlot::<4>::zeroed();
+    let dec = b"340282366920938463463374607431768211475"; // 2^128 + 19
+    unsafe {
+        __faber_clif_v1_wide_limbs_from_dec(
+            std::ptr::null(),
+            slot.as_mut_ptr(),
+            dec.as_ptr(),
+            i64::try_from(dec.len()).unwrap_or(0),
+            256,
+            0,
+            0,
+        );
+        let opt = __faber_clif_v1_opt_some_wide(arena_ptr, TAG_WIDE_INT, slot.as_ptr(), 256);
+        // Clobber stack local before returning to prove optional owns its inline limbs.
+        __faber_clif_v1_wide_limbs_from_u64(std::ptr::null(), slot.as_mut_ptr(), 999, 256, 0, 0);
+        opt
+    }
+}
+
+#[test]
+fn wide_optional_lifetime_value_copy_and_repeated_replacement_use_optional_owned_storage() {
+    use crate::wide_limbs::{
+        __faber_clif_v1_wide_limbs_binop, __faber_clif_v1_wide_limbs_from_u64,
+    };
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+
+    let allocs_before_build = arena.allocations();
+    let initial = unsafe { build_wide_optional_on_stack(arena_ptr) };
+    assert_eq!(
+        arena.allocations() - allocs_before_build,
+        1,
+        "optional wide construction must perform exactly one optional-owned allocation"
+    );
+
+    unsafe {
+        let cell = optional_cell(initial).expect("present wide optional");
+        assert_eq!(cell.0, TAG_WIDE_INT);
+        assert_eq!(
+            cell.1 as usize,
+            (initial as usize) + std::mem::size_of::<Present>(),
+            "wide limbs must live inline inside the Present allocation"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(cell.1 as *const u8),
+            "340282366920938463463374607431768211475"
+        );
+
+        let allocs_before_dup = arena.allocations();
+        let dup = __faber_clif_v1_duplicate(arena_ptr, TAG_OPT, initial as i64) as *const Present;
+        assert_eq!(
+            arena.allocations() - allocs_before_dup,
+            1,
+            "duplicating a wide optional must perform one optional-owned allocation"
+        );
+        assert_ne!(dup, initial);
+        let dup_cell = optional_cell(dup).expect("duplicated present wide optional");
+        assert_eq!(
+            dup_cell.1 as usize,
+            (dup as usize) + std::mem::size_of::<Present>()
+        );
+        assert_eq!(
+            crate::wide_limbs::text(dup_cell.1 as *const u8),
+            "340282366920938463463374607431768211475"
+        );
+
+        // Repeated optional replacement preserves earlier copies and performs exactly one
+        // optional-owned allocation per replacement (zero separate WIDE_LIMBS_BOX calls).
+        let mut one = TestWideSlot::<4>::zeroed();
+        let mut next = TestWideSlot::<4>::zeroed();
+        __faber_clif_v1_wide_limbs_from_u64(std::ptr::null(), one.as_mut_ptr(), 1, 256, 0, 0);
+
+        let saved = initial;
+        let mut current = initial;
+        let allocs_before_loop = arena.allocations();
+        for _ in 0..1000 {
+            let cur_ptr = __faber_clif_v1_opt_bits(arena_ptr, current) as *const u8;
+            __faber_clif_v1_wide_limbs_binop(
+                std::ptr::null(),
+                next.as_mut_ptr(),
+                0, // Add
+                cur_ptr,
+                one.as_ptr(),
+                256,
+                0,
+            );
+            current = __faber_clif_v1_opt_some_wide(arena_ptr, TAG_WIDE_INT, next.as_ptr(), 256);
+        }
+        assert_eq!(
+            arena.allocations() - allocs_before_loop,
+            1000,
+            "1,000 repeated optional wide replacements must make zero separate wide-box allocations"
+        );
+
+        let saved_ptr = __faber_clif_v1_opt_bits(arena_ptr, saved) as *const u8;
+        let final_ptr = __faber_clif_v1_opt_bits(arena_ptr, current) as *const u8;
+        assert_eq!(
+            crate::wide_limbs::text(saved_ptr),
+            "340282366920938463463374607431768211475"
+        );
+        assert_eq!(
+            crate::wide_limbs::text(final_ptr),
+            "340282366920938463463374607431768212475"
+        );
+    }
+}

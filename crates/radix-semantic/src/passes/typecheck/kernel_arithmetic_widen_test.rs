@@ -176,7 +176,10 @@ fn host_u8_plus_i32_result_type_is_unchanged() {
 fn kernel_u64_plus_signed_refuses() {
     for probe in ["sit _ r ← big + marks[[i]]", "sit _ r ← marks[[i]] + big"] {
         let source = lane_probe("sit u64 big ← 8", probe);
-        rejects_sem011(&source, DiagnosticId::U64SignedArithmeticRequiresConversion);
+        rejects_sem011(
+            &source,
+            DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
+        );
     }
 }
 

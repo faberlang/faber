@@ -184,8 +184,8 @@ impl TypeChecker<'_> {
         slot: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
-        // Short-circuit the full-width case: shifting a u64 by 64 is invalid.
-        let fits = magnitude.is_some_and(|value| width.bits() == 64 || value >> width.bits() == 0);
+        // Short-circuit widths >= 64: any u64 fits in 64+ bits.
+        let fits = magnitude.is_some_and(|value| width.bits() >= 64 || value >> width.bits() == 0);
         if !fits {
             self.error_id(
                 SemanticErrorKind::TypeMismatch,
@@ -195,6 +195,27 @@ impl TypeChecker<'_> {
         }
         // A refused literal still takes the cell's type, so the store checks
         // that follow do not pile mismatches on the named refusal.
+        self.bits_type_of(slot)
+    }
+
+    /// Validates an arbitrary-precision nonnegative literal for a wide `bits[W]` slot.
+    pub(super) fn bits_big_literal_type(
+        &mut self,
+        digits: &str,
+        width: BitsWidth,
+        slot: TypeId,
+        span: radix_lexer::Span,
+    ) -> TypeId {
+        let fits = radix_types::big_literal::parse_big_literal(digits).is_some_and(|value| {
+            !value.is_negative() && value.bit_len() <= u64::from(width.bits_u16())
+        });
+        if !fits {
+            self.error_id(
+                SemanticErrorKind::TypeMismatch,
+                radix_diagnostics::DiagnosticId::BitsLiteralOutOfRange,
+                span,
+            );
+        }
         self.bits_type_of(slot)
     }
 
@@ -410,7 +431,7 @@ impl TypeChecker<'_> {
             }
             Type::SizedNumeric(Primitive::Int, w) if w.int_bit_width().is_some() => {
                 let bits = u32::from(w.int_bit_width().unwrap_or(0));
-                if lists && (w.is_non_native_int() || width.is_non_byte()) {
+                if lists && (w.is_non_native_int() || w.is_wide_int() || width.is_non_byte()) {
                     Some(BitsConversionPeer::NonRaw)
                 } else {
                     Some(same(bits))
@@ -596,16 +617,19 @@ impl TypeChecker<'_> {
             Type::SizedNumeric(_, width) => width.is_unbounded(),
             _ => false,
         };
-        let is_fixed_binary_peer =
-            |this: &Self, resolved: TypeId, in_list: bool| match this.types.get(resolved) {
-                Type::Bits(_) => true,
-                Type::SizedNumeric(_, width) => {
-                    !width.is_unbounded()
-                        && !(in_list && (width.is_decimal() || width.is_non_native_int()))
-                }
-                Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
-                _ => false,
-            };
+        let is_fixed_binary_peer = |this: &Self, resolved: TypeId, in_list: bool| match this
+            .types
+            .get(resolved)
+        {
+            Type::Bits(_) => true,
+            Type::SizedNumeric(_, width) => {
+                !width.is_unbounded()
+                    && !(in_list
+                        && (width.is_decimal() || width.is_non_native_int() || width.is_wide_int()))
+            }
+            Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
+            _ => false,
+        };
 
         if scalar_param {
             if list_param {

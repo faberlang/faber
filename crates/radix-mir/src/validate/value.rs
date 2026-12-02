@@ -1673,7 +1673,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
         // Sized numerics spell as their bare width marker (`i32`, `f32`,
         // `b8`), not the wrapped `number<W>` form.
         Type::SizedNumeric(prim, width) => match prim {
-            Primitive::Int | Primitive::Float => width.faber_marker().to_owned(),
+            Primitive::Int | Primitive::Float => width.faber_marker().into_owned(),
             _ => "ignotum".to_owned(),
         },
         Type::Tensor(elem, shape) => format!(

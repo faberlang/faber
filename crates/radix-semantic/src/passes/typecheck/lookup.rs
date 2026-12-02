@@ -893,10 +893,10 @@ impl TypeChecker<'_> {
                     // Literal range follows the declared width: 0..=2^W-1
                     // (unsigned) or 0..=2^(W-1)-1 (signed; a negative literal
                     // is a unary minus over its magnitude).
-                    // (u64 max+1 cannot be spelled under the u64 lexer carrier.)
-                    let in_range = width
-                        .integer_range()
-                        .is_some_and(|(_, hi)| i128::from(*value) <= hi);
+                    let in_range = width.is_wide_int()
+                        || width
+                            .integer_range()
+                            .is_some_and(|(_, hi)| i128::from(*value) <= hi);
                     if !in_range {
                         self.error_id(
                             SemanticErrorKind::TypeMismatch,
@@ -909,7 +909,7 @@ impl TypeChecker<'_> {
                 } else if self.literal_exceeds_signed_number_domain(literal_ty, *value) {
                     // The lexer now carries a u64 magnitude, so the signed
                     // number cap that used to be lexical lives here: magnitudes
-                    // above i64::MAX need a `u64` or unbounded `inf` target.
+                    // above i64::MAX need a `u64`, a wide integer, or unbounded `inf` target.
                     self.error_id(
                         SemanticErrorKind::TypeMismatch,
                         radix_diagnostics::DiagnosticId::IntLiteralOutOfRange,
@@ -924,8 +924,17 @@ impl TypeChecker<'_> {
                 if let Some(slot) = expected
                     && let Some(width) = self.bits_width_of(slot)
                 {
-                    // Beyond `u64`: fits no `bN`.
-                    return self.bits_literal_type(None, width, slot, span);
+                    return self.bits_big_literal_type(digits, width, slot, span);
+                }
+                if let Some(slot) = member
+                    && let Some(width) = self.bits_width_of(slot)
+                {
+                    return self.bits_big_literal_type(digits, width, slot, span);
+                }
+                if let Some(slot) = expected
+                    && self.is_symbolic_or_param_bits_type(slot)
+                {
+                    return self.numeric_expected_type(self.resolve_inferred_type(slot));
                 }
                 self.big_integer_literal_type(digits, span, expected)
             }
@@ -978,10 +987,36 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         expected: Option<TypeId>,
     ) -> TypeId {
-        if let Some(slot) = self.expected_number_literal_type(expected)
-            && self.is_inf_type(slot)
-        {
-            return slot;
+        if let Some(slot) = self.expected_number_literal_type(expected) {
+            if self.is_inf_type(slot) {
+                return slot;
+            }
+            let resolved = self.resolve_inferred_type(slot);
+            if let Some(width) = match self.types.get(resolved) {
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::ModularWord(w)
+                | Type::SaturatingWord(w)
+                    if w.is_wide_int() =>
+                {
+                    Some(*w)
+                }
+                _ => None,
+            } && let Some(value) = radix_types::big_literal::parse_big_literal(digits)
+            {
+                if width.contains_magnus(&value) {
+                    return slot;
+                }
+                if matches!(self.types.get(resolved), Type::ModularWord(_)) {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::ModularWordLiteralOutOfRange,
+                        span,
+                    );
+                    return self.error_type;
+                }
+                self.number_literal_out_of_range(span);
+                return self.error_type;
+            }
         }
         if let Some(float_ty) = self.expected_float_slot_type(expected)
             && let Some(value) = radix_types::big_literal::parse_big_literal(digits)
@@ -1093,7 +1128,7 @@ impl TypeChecker<'_> {
     ///
     /// Decimal widths are excluded because their scaled carrier requires its
     /// own admission path. `None` permits the caller's default integer type.
-    fn expected_number_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
+    pub(super) fn expected_number_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
@@ -1203,7 +1238,9 @@ impl TypeChecker<'_> {
             // carrier can spell; larger `BigInt` literals use separate exact
             // integer/float admission rather than this magnitude cap.
             Type::SizedNumeric(Primitive::Int, width) => {
-                !matches!(width, NumericWidth::U64 | NumericWidth::Inf) && value > i64::MAX as u64
+                !matches!(width, NumericWidth::U64 | NumericWidth::Inf)
+                    && !width.is_wide_int()
+                    && value > i64::MAX as u64
             }
             _ => false,
         }

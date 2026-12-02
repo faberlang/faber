@@ -340,8 +340,7 @@ impl FunctionLower<'_, '_> {
         let offset = self.builder.ins().iadd(base, column);
         let result = if let Some(value) = store {
             let tag = self.cell_tag_value(element_rep, element)?;
-            let bits = self.element_bits(value, element_rep);
-            self.call_runtime(&abi::LIST_SET, &[handle, offset, tag, bits])?;
+            self.set_list_element(handle, offset, tag, value, element_rep)?;
             zero
         } else {
             let bits = self

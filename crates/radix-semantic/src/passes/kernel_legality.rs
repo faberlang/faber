@@ -588,7 +588,7 @@ pub fn check_with_eligible_helpers_for_target(
                 sink.report(
                     ISSUE_PACKED_TENSOR_WRITE,
                     call.call_span,
-                    &[("type", width.faber_marker()), ("site", "parameter")],
+                    &[("type", &width.faber_marker()), ("site", "parameter")],
                 );
             }
         }

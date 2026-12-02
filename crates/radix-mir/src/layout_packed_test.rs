@@ -49,7 +49,10 @@ fn standalone_scalars_map_to_their_next_native_register() {
             width.faber_marker()
         );
         assert_eq!(
-            non_native_int_carrier(width.int_bit_width().unwrap(), signed),
+            non_native_int_carrier(
+                u8::try_from(width.int_bit_width().unwrap()).unwrap(),
+                signed
+            ),
             carrier,
             "carrier helper agrees for {}",
             width.faber_marker()
@@ -122,7 +125,7 @@ fn packed_tensors_resolve_packed_int_elements() {
         assert_eq!(
             view.element,
             MirDeviceViewElement::PackedInt {
-                bits: width.int_bit_width().unwrap(),
+                bits: u8::try_from(width.int_bit_width().unwrap()).unwrap(),
                 signed,
             },
             "tensor<{}>",

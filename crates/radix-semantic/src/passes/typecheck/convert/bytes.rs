@@ -772,9 +772,9 @@ impl TypeChecker<'_> {
 /// Bit width of a non-native packed integer element (`u1`..`u63`, `i2`..`i63` excluding `{8, 16, 32}`).
 fn packed_tensor_element_bits(ty: &Type) -> Option<u8> {
     match ty {
-        Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => {
-            width.int_bit_width()
-        }
+        Type::SizedNumeric(Primitive::Int, width) if width.is_non_native_int() => width
+            .int_bit_width()
+            .and_then(|bits| u8::try_from(bits).ok()),
         _ => None,
     }
 }

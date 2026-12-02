@@ -115,6 +115,14 @@ impl FunctionLower<'_, '_> {
         }
         if conversion.store.is_none()
             && shape.is_none()
+            && witness_bounds.is_none()
+            && let Some(destination) = destination
+            && self.try_wide_limbs_explicit_convert(destination, conversion, argument)?
+        {
+            return Ok(());
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
             && (super::tensor_identity_conversion(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
@@ -607,11 +615,23 @@ impl FunctionLower<'_, '_> {
                     .fields
                     .get(def)
                     .is_some_and(|fields| {
+                        let has_wide = fields.values().any(|field_ty| {
+                            rep_of(self.state.input.types, *field_ty)
+                                .ok()
+                                .and_then(super::wide_limbs::wide_rep_bits)
+                                .is_some()
+                        });
                         fields.values().all(|field_ty| {
                             matches!(
                                 resolve(self.state.input.types, field_ty.semantic_id()),
                                 Type::Array(_) | Type::Map(..) | Type::Set(_)
-                            )
+                            ) || (has_wide
+                                && rep_of(self.state.input.types, *field_ty).ok().is_some_and(
+                                    |rep| {
+                                        matches!(rep, Rep::Int | Rep::Float | Rep::Bool)
+                                            || super::wide_limbs::wide_rep_bits(rep).is_some()
+                                    },
+                                ))
                         })
                     })
             {
@@ -640,7 +660,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
-            let bits = self.element_bits(value, rep);
+            let bits = self.element_bits_unpinned(value, rep);
             let boxed = self
                 .call_runtime(&abi::DYN_BOX, &[tag, bits])?
                 .ok_or_else(|| Decline::new("open data result"))?;
@@ -882,7 +902,7 @@ impl FunctionLower<'_, '_> {
                 .slot
                 .map(|slot| self.state.input.interner.resolve(slot));
             let suffix =
-                radix_mir::store_trap::store_trap_suffix(site, slot, width.rust_type(), false);
+                radix_mir::store_trap::store_trap_suffix(site, slot, &width.faber_marker(), false);
             let data = self.state.string_data(suffix.as_bytes())?;
             let global = self
                 .state
@@ -900,6 +920,21 @@ impl FunctionLower<'_, '_> {
         }
         let (value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
+        if matches!(rep, Rep::WideInt(_)) || matches!(slot_rep, Rep::WideInt(_)) {
+            if slot_rep == Rep::Inf {
+                let big = self.inf_operand(value, rep)?;
+                self.builder.def_var(variable, big);
+                return Ok(());
+            }
+            return self.wide_limbs_implicit_store(
+                site,
+                conversion.target_ty,
+                value,
+                rep,
+                variable,
+                destination,
+            );
+        }
         if rep == Rep::Inf && slot_rep == Rep::Int {
             return self.inf_int_store(site, conversion.target_ty, value, variable, destination);
         }
@@ -1284,7 +1319,7 @@ impl FunctionLower<'_, '_> {
         let limit = self.builder.ins().f64const(f64::INFINITY);
         let is_infinite = self.builder.ins().fcmp(FloatCC::Equal, magnitude, limit);
         let failed = self.builder.ins().bor(nan, is_infinite);
-        self.trap_float_store_cond(failed, value, site, width.rust_type())
+        self.trap_float_store_cond(failed, value, site, &width.faber_marker())
     }
 
     /// Jump to a cold block calling `TRAP_FLOAT_STORE` when `failed` is nonzero.
@@ -1414,7 +1449,7 @@ impl FunctionLower<'_, '_> {
         let suffix = radix_mir::store_trap::store_trap_suffix(
             site,
             slot.as_deref(),
-            width.rust_type(),
+            &width.faber_marker(),
             false,
         );
         let data = self.state.string_data(suffix.as_bytes())?;
@@ -1796,10 +1831,11 @@ impl FunctionLower<'_, '_> {
         let slot = site
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
+        let fallback_width = width.faber_marker();
         let suffix = radix_mir::store_trap::store_trap_suffix(
             site,
             slot.as_deref(),
-            ranged_type.unwrap_or_else(|| width.rust_type()),
+            ranged_type.unwrap_or(&fallback_width),
             false,
         );
         let trap = self.builder.create_block();

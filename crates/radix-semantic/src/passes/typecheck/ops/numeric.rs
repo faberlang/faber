@@ -486,7 +486,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Reject integer/decimal/float crossings and device `u64`/signed pairs.
+    /// Reject integer/decimal/float crossings and device float widening to `f64`.
     fn reject_arithmetic_family_crossing(
         &mut self,
         lhs_shape: NumericShape,
@@ -496,8 +496,7 @@ impl TypeChecker<'_> {
         // A shared storage primitive does not authorize mixing integer, decimal,
         // and float values. A device body also refuses implicit widening into
         // `f64`: a kernel computes floats at their written width, so `f64` input
-        // must be a written conversion, and keeps the `u64`/signed refusal that
-        // host typing reaches through the range path.
+        // must be a written conversion.
         if lhs_shape.prim != rhs_shape.prim || lhs_shape.is_decimal() != rhs_shape.is_decimal() {
             let issue = if self.body.posture.is_device_function()
                 && float_f64_shape(lhs_shape, rhs_shape)
@@ -507,18 +506,6 @@ impl TypeChecker<'_> {
                 radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion
             };
             self.invalid_operand_types(issue, span);
-            return Some(self.error_type);
-        }
-        if self.body.posture.is_device_function()
-            && lhs_shape.without_integer_policy().family == IntFamily::Plain
-            && rhs_shape.without_integer_policy().family == IntFamily::Plain
-            && let (Some(lw), Some(rw)) = (lhs_shape.width, rhs_shape.width)
-            && u64_signed_width_pair(lw, rw)
-        {
-            self.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-                span,
-            );
             return Some(self.error_type);
         }
         None
@@ -1033,12 +1020,6 @@ pub(super) fn float_f64_shape(lhs: NumericShape, rhs: NumericShape) -> bool {
     [lhs, rhs]
         .iter()
         .any(|shape| shape.prim == Primitive::Float && shape.width == Some(NumericWidth::F64))
-}
-
-/// Test whether one plain width is `u64` while the other is a signed integer.
-pub(super) fn u64_signed_width_pair(lhs: NumericWidth, rhs: NumericWidth) -> bool {
-    (lhs == NumericWidth::U64 && rhs.is_signed_int())
-        || (rhs == NumericWidth::U64 && lhs.is_signed_int())
 }
 
 /// Test whether either already-classified operand is a policy-float cell.

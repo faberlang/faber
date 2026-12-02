@@ -307,13 +307,21 @@ impl FunctionLower<'_, '_> {
             wanted.push(rep);
         }
         let result_rep = rep_of(table, MirType::semantic(signature.ret))?;
-        if let Some(cl) = result_rep.cl_type() {
+        let wide_sret_bits = super::wide_limbs::wide_rep_bits(result_rep);
+        if wide_sret_bits.is_some() {
+            abi_signature.params.push(AbiParam::new(self.state.pointer));
+        } else if let Some(cl) = result_rep.cl_type() {
             abi_signature.returns.push(AbiParam::new(cl));
         }
-        let mut values = Vec::with_capacity(args.len() + 2);
+        let mut values = Vec::with_capacity(args.len() + 3);
         values.push(self.abi.arena());
         values.push(environment);
         let returns = self.call_arguments(&flags, args, &wanted, None, &mut values)?;
+        let wide_sret = wide_sret_bits.map(|bits| {
+            let sret = self.alloc_wide_stack_slot(bits);
+            values.push(sret);
+            sret
+        });
         let signature_ref = self.builder.import_signature(abi_signature);
         self.publish_tensors();
         let call = self
@@ -322,7 +330,9 @@ impl FunctionLower<'_, '_> {
             .call_indirect(signature_ref, pointer, &values);
         self.read_back_arguments(args, &returns)?;
         let results = self.builder.inst_results(call).to_vec();
-        Ok(results.first().map(|result| (*result, result_rep)))
+        Ok(wide_sret
+            .or_else(|| results.first().copied())
+            .map(|result| (result, result_rep)))
     }
 
     /// Adapt a call destination with projections by receiving into a fresh temporary first.
@@ -423,18 +433,12 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.element_operand(&item.value, capture.ty)?
             };
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("capture index"))?,
-            );
             let text = self.state.input.interner.resolve(capture.name).to_owned();
-            let text = self.text_literal(text.as_bytes())?;
             let tag = self
                 .builder
                 .ins()
                 .iconst(types::I32, Self::element_tag(rep)?);
-            let bits = self.element_bits(value, rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
+            self.set_record_field(record, position, &text, tag, value, rep, false)?;
         }
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Record {
@@ -473,8 +477,7 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I32, Self::element_tag(rep)?);
-        let bits = self.element_bits(value, rep);
-        self.call_runtime(&abi::LIST_PUSH, &[cell, tag, bits])?;
+        self.push_list_element(cell, tag, value, rep)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::List {
             return Err(Decline::new("shared cell destination"));

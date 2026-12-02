@@ -22,11 +22,19 @@ enum IntFamily {
 impl IntFamily {
     fn from_type(ty: &Type) -> Option<Self> {
         match ty {
-            Type::Primitive(Primitive::Int) | Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => {
-                Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
+            Type::Primitive(Primitive::Int) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
+            Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. }
+                if !width.is_wide_int() && !width.is_unbounded() =>
+            {
+                if *width == NumericWidth::U64 {
+                    Some(Self::Unsigned { bits: 64, max: u64::MAX })
+                } else {
+                    Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
+                }
             }
             // Exact narrow integers and saturating words compute in the 64-bit
             // exact carrier; the store checks or saturates the destination slot.
+            // Wide integers (`> 64` bits) return `None` so they bypass 64-bit guards.
             Type::SizedNumeric(
                 Primitive::Int,
                 NumericWidth::I8
@@ -35,9 +43,7 @@ impl IntFamily {
                 | NumericWidth::I64
                 | NumericWidth::U8
                 | NumericWidth::U16
-                | NumericWidth::U32
-                | NumericWidth::SignedBits(_)
-                | NumericWidth::UnsignedBits(_),
+                | NumericWidth::U32,
             )
             | Type::SaturatingWord(
                 NumericWidth::I8
@@ -46,10 +52,14 @@ impl IntFamily {
                 | NumericWidth::I64
                 | NumericWidth::U8
                 | NumericWidth::U16
-                | NumericWidth::U32
-                | NumericWidth::SignedBits(_)
-                | NumericWidth::UnsignedBits(_),
+                | NumericWidth::U32,
             ) => Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX }),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::SignedBits(b) | NumericWidth::UnsignedBits(b))
+            | Type::SaturatingWord(NumericWidth::SignedBits(b) | NumericWidth::UnsignedBits(b))
+                if *b <= 64 =>
+            {
+                Some(Self::Signed { bits: 64, min: i64::MIN, max: i64::MAX })
+            }
             Type::SizedNumeric(Primitive::Int, NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64) => {
                 Some(Self::Unsigned { bits: 64, max: u64::MAX })
             }
@@ -79,12 +89,11 @@ impl IntFamily {
 fn integer_type_can_be_negative(ty: &Type) -> bool {
     match ty {
         Type::Primitive(Primitive::Int) => true,
-        Type::SizedNumeric(Primitive::Int, width) => {
-            matches!(
-                width,
-                NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
-            )
-        }
+        Type::SizedNumeric(Primitive::Int, width)
+        | Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => width.is_signed_int() || width.is_unbounded(),
         _ => false,
     }
 }
@@ -93,13 +102,15 @@ fn integer_type_can_be_negative(ty: &Type) -> bool {
 ///
 /// Bare `numerus` is signed, so it is not unsigned here.
 fn integer_type_is_unsigned(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::SizedNumeric(
-            Primitive::Int,
-            NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
-        )
-    )
+    match ty {
+        Type::Primitive(Primitive::Unsigned) => true,
+        Type::SizedNumeric(Primitive::Int, width)
+        | Type::ModularWord(width)
+        | Type::SaturatingWord(width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => width.is_unsigned_int(),
+        _ => false,
+    }
 }
 
 impl FunctionBuilder<'_> {
@@ -193,6 +204,14 @@ impl FunctionBuilder<'_> {
                 Type::ModularWord(_)
                 | Type::SaturatingWord(NumericWidth::U64)
                 | Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => place_ty,
+                Type::SizedNumeric(Primitive::Int, w)
+                | Type::SaturatingWord(w)
+                | Type::RangedInt { width: w, .. }
+                | Type::WitnessRangedInt { width: w, .. }
+                    if w.is_wide_int() || w.is_unbounded() =>
+                {
+                    place_ty
+                }
                 _ => MirType::semantic(self.types.primitive(Primitive::Int)),
             }
         } else {

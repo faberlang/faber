@@ -93,11 +93,11 @@ fn family_crossing_needs_a_conversion() {
 }
 
 #[test]
-fn u64_with_a_signed_element_has_no_lossless_join() {
-    operands_invalid(
-        "functio f(tensor<u64, [2]> a, tensor<i64, [2]> b) → tensor<i64, [2]> { redde a + b }",
-        DiagnosticId::U64SignedArithmeticRequiresConversion,
+fn u64_with_a_signed_element_widens_losslessly_to_i128() {
+    let fixture = crate::test_support::analyze_ok_la(
+        "functio f(tensor<u64, [2]> a, tensor<i64, [2]> b) → tensor<i128, [2]> { redde a + b }",
     );
+    assert!(fixture.is_ok());
 }
 
 #[test]

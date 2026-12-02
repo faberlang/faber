@@ -10,6 +10,9 @@ fn validate_param_int_indices_concrete_and_symbolic() {
         (1, false, NumericWidth::UnsignedBits(1)),
         (64, true, NumericWidth::I64),
         (64, false, NumericWidth::U64),
+        (128, true, NumericWidth::SignedBits(128)),
+        (256, false, NumericWidth::UnsignedBits(256)),
+        (65535, true, NumericWidth::SignedBits(65535)),
     ] {
         let index = types.intern_index(IndexExpr::Literal(bits));
         let ty = validate_param_int_indices(index, signed, &mut types)
@@ -18,7 +21,7 @@ fn validate_param_int_indices_concrete_and_symbolic() {
         assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
         assert_eq!(ty, types.sized_numeric(Primitive::Int, expected));
     }
-    for (bits, signed) in [(1, true), (0, false), (65, false), (u64::MAX, true)] {
+    for (bits, signed) in [(1, true), (0, false), (65536, false), (u64::MAX, true)] {
         let index = types.intern_index(IndexExpr::Literal(bits));
         assert_eq!(
             validate_param_int_indices(index, signed, &mut types),
@@ -80,7 +83,7 @@ fn lower_param_int_extent_building_block() {
                 .expect("concrete integer type");
         assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
     }
-    for (bits, signed) in [(1, true), (65, false)] {
+    for (bits, signed) in [(1, true), (65536, false)] {
         assert!(matches!(
             lower_param_int_type_expr(&ShapeExpr::Literal(bits), signed, &resolver, &mut types),
             Err(TypeLowerError::Issue("param_int_invalid_width"))
@@ -126,7 +129,7 @@ fn lower_param_int_declaration_types() {
             .expect("concrete declaration type");
         assert_eq!(types.get(ty), &Type::SizedNumeric(Primitive::Int, expected));
     }
-    for (signed, bits) in [(true, 1), (false, 65)] {
+    for (signed, bits) in [(true, 1), (false, 65536)] {
         assert!(matches!(
             lower_type_expr(&expr(signed, bits), &resolver, &interner, &mut types),
             Err(TypeLowerError::Issue("param_int_invalid_width"))

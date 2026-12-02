@@ -5252,10 +5252,6 @@ help = "tăng sức chứa {textus}<{magnitudo} N> hoặc rút ngắn hằng; d�
 message = "chỉ số bộ giá trị đòi hỏi hằng số tại thời điểm biên dịch"
 help = "dùng chỉ số nguyên dạng hằng như pair[0] hoặc pair[1]"
 
-[diagnostics.E1296]
-message = "u64 và số nguyên có dấu không có kiểu hợp chung bảo toàn trong phép toán số học"
-help = "chuyển đổi một vế bằng `↦` để cả hai toán hạng đều là u64 hoặc đều có dấu (`a ↦ i64`), hoặc hợp nhất chính xác bằng `a ↦ inf`"
-
 [diagnostics.E1297]
 message = "kiểu mặc định {rejected} không phải là độ rộng số nguyên không dấu cố định cho tham số không dấu {param}"
 help = "dùng độ rộng số nguyên không dấu cố định (u8, u16, u32 hoặc u64) làm mặc định cho tham số tổng quát không dấu"

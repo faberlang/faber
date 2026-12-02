@@ -5,20 +5,25 @@ use radix_runtime_contract::trap::{Trap, TrapKind};
 
 use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::interval::{interval_parts, interval_stride};
-use crate::map::{Map, map_find_hashed, map_index_insert, map_key_hash};
+use crate::map::{Map, map_find_hashed, map_index_insert, map_key_hash, rebase_map_entries};
 use crate::numeric::return_wide;
 use crate::text::{text_bytes, text_new};
 use crate::values::{
-    Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_U64, element_equal,
-    element_order, is_float_tag, list_text_in, present_box,
+    Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_U64, TAG_WIDE_BITS,
+    TAG_WIDE_INT, element_equal, element_order, is_float_tag, list_text_in, present_box,
+};
+use crate::wide_limbs::{
+    append_to_storage, rebase_wide_ptr, try_overwrite_in_place, wide_handle_words,
 };
 use crate::{
     emit, exact_trap, exit_contract_trap, index_out_of_bounds, tokens, window_trap_if_negative,
 };
 
-/// A runtime list: tagged 64-bit elements (see `abi::TAG_*` in the generator).
+/// A runtime list: tagged 64-bit elements (see `abi::TAG_*` in the generator),
+/// plus list-owned contiguous wide-limb storage for fixed-width elements (`W > 64`).
 pub struct List {
     pub(crate) items: ArenaBuf<(i32, i64)>,
+    pub(crate) wide_storage: ArenaBuf<u64>,
 }
 
 /// Arena-owned descriptor for a checked, non-owning window into a byte list.
@@ -231,7 +236,10 @@ impl ByteListView<'_> {
                 for &byte in &bytes[start..end] {
                     items.push(arena, (TAG_BITS, i64::from(byte)));
                 }
-                arena.put(List { items })
+                arena.put(List {
+                    items,
+                    wide_storage: ArenaBuf::new(),
+                })
             }
         }
     }
@@ -436,8 +444,39 @@ pub(crate) unsafe fn list_mut<'a>(handle: *mut List) -> &'a mut List {
 }
 
 pub(crate) fn list_new_from(arena: *const Arena, items: &[(i32, i64)]) -> *mut List {
+    let mut wide_words = 0_usize;
+    for &(tag, bits) in items {
+        if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
+            wide_words += unsafe { wide_handle_words(bits as *const u8) };
+        }
+    }
+    if wide_words == 0 {
+        return arena.put(List {
+            items: ArenaBuf::from_slice(arena, items),
+            wide_storage: ArenaBuf::new(),
+        });
+    }
+    let mut owned_items = ArenaBuf::with_capacity(arena, items.len());
+    let mut wide_storage = ArenaBuf::with_capacity(arena, wide_words);
+    for &(tag, bits) in items {
+        if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
+            let (slot_ptr, rebased) =
+                unsafe { append_to_storage(arena, &mut wide_storage, bits as *const u8, 0) };
+            if let Some(rebase) = rebased {
+                for (item_tag, item_bits) in owned_items.as_mut_slice() {
+                    if *item_tag == TAG_WIDE_INT || *item_tag == TAG_WIDE_BITS {
+                        rebase_wide_ptr(item_bits, rebase);
+                    }
+                }
+            }
+            owned_items.push(arena, (tag, slot_ptr as i64));
+        } else {
+            owned_items.push(arena, (tag, bits));
+        }
+    }
     arena.put(List {
-        items: ArenaBuf::from_slice(arena, items),
+        items: owned_items,
+        wide_storage,
     })
 }
 
@@ -453,7 +492,10 @@ pub(crate) fn list_prefilled(
 ) -> Option<*mut List> {
     let count = usize::try_from(count).ok()?;
     let items = ArenaBuf::filled(arena, count, value);
-    Some(arena.put(List { items }))
+    Some(arena.put(List {
+        items,
+        wide_storage: ArenaBuf::new(),
+    }))
 }
 
 /// New empty list.
@@ -480,7 +522,27 @@ pub extern "C" fn __faber_clif_v1_list_with_capacity(
         .unwrap_or(0)
         .min(LIST_CAPACITY_HINT_MAX);
     let items = ArenaBuf::with_capacity(arena, capacity);
-    arena.put(List { items })
+    arena.put(List {
+        items,
+        wide_storage: ArenaBuf::new(),
+    })
+}
+
+/// New empty list with pre-reserved item capacity and contiguous wide-limb storage (`u64` words).
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_list_new_wide(
+    arena: *const Arena,
+    item_capacity: i64,
+    wide_words: i64,
+) -> *mut List {
+    let item_cap = usize::try_from(item_capacity)
+        .unwrap_or(0)
+        .min(LIST_CAPACITY_HINT_MAX);
+    let word_cap = usize::try_from(wide_words).unwrap_or(0);
+    arena.put(List {
+        items: ArenaBuf::with_capacity(arena, item_cap),
+        wide_storage: ArenaBuf::with_capacity(arena, word_cap),
+    })
 }
 
 /// Append one element.
@@ -498,6 +560,34 @@ pub unsafe extern "C" fn __faber_clif_v1_list_push(
     unsafe { list_mut(list) }.items.push(arena, (tag, bits));
 }
 
+/// Append one fixed-width wide element directly into the list's own `wide_storage`
+/// without boxing a separate arena object per element.
+///
+/// # Safety
+///
+/// `list` is a live runtime list and `src` points to an initialized wide value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_push_wide(
+    arena: *const Arena,
+    list: *mut List,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let list = unsafe { list_mut(list) };
+    let dst_bits = u16::try_from(bits).unwrap_or(0);
+    let (slot_ptr, rebased) =
+        unsafe { append_to_storage(arena, &mut list.wide_storage, src, dst_bits) };
+    if let Some(rebase) = rebased {
+        for (item_tag, item_bits) in list.items.as_mut_slice() {
+            if *item_tag == TAG_WIDE_INT || *item_tag == TAG_WIDE_BITS {
+                rebase_wide_ptr(item_bits, rebase);
+            }
+        }
+    }
+    list.items.push(arena, (tag, slot_ptr as i64));
+}
+
 /// Append every element of `source` to `list`.
 ///
 /// # Safety
@@ -510,9 +600,30 @@ pub unsafe extern "C" fn __faber_clif_v1_list_extend(
     source: *const List,
 ) {
     let copied = unsafe { list_ref(source) }.items.as_slice().to_vec();
-    unsafe { list_mut(list) }
-        .items
-        .extend_from_slice(arena, &copied);
+    let dest = unsafe { list_mut(list) };
+    if !copied
+        .iter()
+        .any(|&(tag, _)| tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS)
+    {
+        dest.items.extend_from_slice(arena, &copied);
+        return;
+    }
+    for (tag, bits) in copied {
+        if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
+            let (slot_ptr, rebased) =
+                unsafe { append_to_storage(arena, &mut dest.wide_storage, bits as *const u8, 0) };
+            if let Some(rebase) = rebased {
+                for (item_tag, item_bits) in dest.items.as_mut_slice() {
+                    if *item_tag == TAG_WIDE_INT || *item_tag == TAG_WIDE_BITS {
+                        rebase_wide_ptr(item_bits, rebase);
+                    }
+                }
+            }
+            dest.items.push(arena, (tag, slot_ptr as i64));
+        } else {
+            dest.items.push(arena, (tag, bits));
+        }
+    }
 }
 
 /// Number of elements.
@@ -666,6 +777,47 @@ pub unsafe extern "C" fn __faber_clif_v1_list_set(
         Some(slot) => *slot = (tag, bits),
         None => index_out_of_bounds(index),
     }
+}
+
+/// Overwrite a wide fixed-width element at `index` in place with zero arena allocation
+/// whenever the existing slot already owns a compatible wide buffer.
+///
+/// # Safety
+///
+/// `list` is a live runtime list and `src` points to an initialized wide value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_set_wide(
+    arena: *const Arena,
+    list: *mut List,
+    index: i64,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let list = unsafe { list_mut(list) };
+    let Ok(at) = usize::try_from(index) else {
+        index_out_of_bounds(index);
+    };
+    let Some(&(old_tag, old_bits)) = list.items.as_slice().get(at) else {
+        index_out_of_bounds(index);
+    };
+    let dst_bits = u16::try_from(bits).unwrap_or(0);
+    if (old_tag == TAG_WIDE_INT || old_tag == TAG_WIDE_BITS)
+        && unsafe { try_overwrite_in_place(old_bits as *mut u8, src, dst_bits) }
+    {
+        list.items.as_mut_slice()[at].0 = tag;
+        return;
+    }
+    let (slot_ptr, rebased) =
+        unsafe { append_to_storage(arena, &mut list.wide_storage, src, dst_bits) };
+    if let Some(rebase) = rebased {
+        for (item_tag, item_bits) in list.items.as_mut_slice() {
+            if *item_tag == TAG_WIDE_INT || *item_tag == TAG_WIDE_BITS {
+                rebase_wide_ptr(item_bits, rebase);
+            }
+        }
+    }
+    list.items.as_mut_slice()[at] = (tag, slot_ptr as i64);
 }
 
 /// Structural equality of two lists or tuples.
@@ -1207,6 +1359,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_to_set(
         set: true,
         ledger: false,
         entries: ArenaBuf::new(),
+        wide_storage: ArenaBuf::new(),
         slots: ArenaBuf::new(),
         index_mask: 0,
         indexed_len: 0,
@@ -1214,8 +1367,19 @@ pub unsafe extern "C" fn __faber_clif_v1_list_to_set(
     for &(tag, bits) in &unsafe { list_ref(list) }.items {
         let hash = map_key_hash(tag, bits);
         if map_find_hashed(&set, hash, tag, bits).is_none() {
+            let stored = if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
+                let (slot_ptr, rebased) = unsafe {
+                    append_to_storage(arena, &mut set.wide_storage, bits as *const u8, 0)
+                };
+                if let Some(rebase) = rebased {
+                    rebase_map_entries(set.entries.as_mut_slice(), rebase);
+                }
+                slot_ptr as i64
+            } else {
+                bits
+            };
             let position = set.entries.len();
-            set.entries.push(arena, (tag, bits, 0, 0));
+            set.entries.push(arena, (tag, stored, 0, 0));
             map_index_insert(arena, &mut set, hash, position);
         }
     }

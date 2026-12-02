@@ -95,6 +95,9 @@ impl FunctionLower<'_, '_> {
         if let Some(cl) = rep.cl_type() {
             let variable = self.builder.declare_var(cl);
             self.slots.declare_value(slot, variable, rep, ty);
+            if let Some(bits) = super::wide_limbs::wide_rep_bits(rep) {
+                self.declare_wide_stack_slot(slot, bits);
+            }
             if rep == Rep::Tensor {
                 self.device.roots.register_tensor_slot(slot);
             } else if rep == Rep::Tuple
@@ -121,6 +124,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Match
             | Rep::Dec
             | Rep::Inf
+            | Rep::WideInt(_)
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::Words
@@ -710,6 +714,7 @@ impl FunctionLower<'_, '_> {
             Rep::Match => abi::TAG_MATCH,
             Rep::Dec => abi::TAG_DEC,
             Rep::Inf => abi::TAG_INF,
+            Rep::WideInt(_) => abi::TAG_WIDE_INT,
             Rep::Ins => abi::TAG_INS,
             Rep::Bits(width) => abi::bits_tag(width),
             Rep::Words => abi::TAG_WORDS,
@@ -766,6 +771,10 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Tensor {
             self.call_unrooted(&abi::device::TENSOR_PIN, &[value])
                 .expect("tensor pin symbol");
+        } else if super::wide_limbs::is_wide_rep(rep)
+            && let Ok(Some(boxed)) = self.call_runtime(&abi::WIDE_LIMBS_BOX, &[value])
+        {
+            return boxed;
         }
         self.element_bits_unpinned(value, rep)
     }

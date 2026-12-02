@@ -5423,10 +5423,6 @@ help = "aumenta la capacidad de {textus}<{magnitudo} N> o acorta el literal; usa
 message = "el subíndice de tupla requiere un índice constante en tiempo de compilación"
 help = "usa un índice entero literal como pair[0] o pair[1]"
 
-[diagnostics.E1296]
-message = "u64 y un entero con signo no tienen unión sin pérdida en aritmética"
-help = "convierte un lado con `↦` para que ambos operandos sean u64 o ambos tengan signo (`a ↦ i64`), o únelos exactamente con `a ↦ inf`"
-
 [diagnostics.E1297]
 message = "el tipo predeterminado {rejected} no es un ancho entero sin signo fijo para el parámetro sin signo {param}"
 help = "usa un ancho entero sin signo fijo (u8, u16, u32 o u64) como predeterminado para un parámetro genérico sin signo"

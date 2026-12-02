@@ -495,7 +495,7 @@ pub use ledger_gate::reject_ledger_type;
 /// List-window admission, owned by [`list_window_gate`].
 pub use list_window_gate::reject_list_window;
 /// Non-native bit-packed integer admission, owned by [`non_native_int_gate`].
-pub use non_native_int_gate::reject_non_native_int_type;
+pub use non_native_int_gate::{reject_non_native_int_type, reject_wide_int_type};
 /// Page-buffer type admission, owned by [`pages_gate`].
 pub use pages_gate::reject_pages_type;
 /// Parameterized fixed-point decimal admission, owned by [`param_decimal_gate`].

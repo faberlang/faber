@@ -135,12 +135,10 @@ fn range_product_partial_hir_conversion_heads() {
     let program = parsed.program.take().unwrap();
     let mut interner = parsed.interner;
     let analysis = radix_semantic::analyze(&program, &PassConfig::base(), &mut interner);
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
-    );
+    assert!(analysis.diagnostics.iter().any(|d| {
+        d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch)
+    }));
     let emitted = FaberCodegen::new(&analysis.types, &interner)
         .generate(
             analysis.hir.as_ref().unwrap(),
@@ -161,19 +159,19 @@ fn range_product_partial_hir_conversion_heads() {
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
     let program = reparsed.program.take().unwrap();
     let reanalyzed = radix_semantic::analyze(&program, &PassConfig::base(), &mut reparsed.interner);
-    let issues = |analysis: &radix_semantic::SemanticResult| {
-        let mut issues: Vec<String> = analysis
+    let codes = |analysis: &radix_semantic::SemanticResult| {
+        let mut codes: Vec<&'static str> = analysis
             .diagnostics
             .iter()
-            .filter_map(|d| d.issue().map(str::to_owned))
+            .filter_map(|d| d.diagnostic_id.map(radix_diagnostics::DiagnosticId::code))
             .collect();
-        issues.sort_unstable();
-        issues.dedup();
-        issues
+        codes.sort_unstable();
+        codes.dedup();
+        codes
     };
     assert_eq!(
-        issues(&reanalyzed),
-        issues(&analysis),
+        codes(&reanalyzed),
+        codes(&analysis),
         "{:?}\n{emitted}",
         reanalyzed.diagnostics
     );

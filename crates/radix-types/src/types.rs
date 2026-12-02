@@ -146,6 +146,14 @@ pub struct TypeTable {
     /// First interned non-native integer width (`u1`..`u63`, `i2`..`i63` excluding
     /// `{8, 16, 32}`), if any. Snapshot restore recomputes from the types arena.
     first_authored_non_native_int: Option<NumericWidth>,
+    /// First interned wide integer width (`> 64` bits), if any. Snapshot restore recomputes.
+    first_wide_int: Option<NumericWidth>,
+    /// First interned wide integer width above 128 bits (`> 128`), if any.
+    first_over_128_int: Option<NumericWidth>,
+    /// First interned wide raw-bits width (`> 64` bits), if any.
+    first_wide_bits: Option<BitsWidth>,
+    /// First interned wide raw-bits width above 128 bits (`> 128`), if any.
+    first_over_128_bits: Option<BitsWidth>,
     /// Raw-bits widths interned through [`Self::intern`] (bit `W - 1` for
     /// `bits[W]`, `W ∈ 1..=64`). The `lista<b8>` the `octeti` word names is seeded
     /// without setting a bit, so a module that never writes a raw-bits type has none.
@@ -341,6 +349,10 @@ impl TypeTable {
             first_authored_words: None,
             first_authored_pages: None,
             first_authored_non_native_int: None,
+            first_wide_int: None,
+            first_over_128_int: None,
+            first_wide_bits: None,
+            first_over_128_bits: None,
             authored_bits: 0,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),
@@ -379,6 +391,12 @@ impl TypeTable {
     pub fn intern(&mut self, ty: Type) -> TypeId {
         if let Type::Bits(width) = &ty {
             self.authored_bits |= Self::bits_mask(*width);
+            if width.is_wide() && self.first_wide_bits.is_none() {
+                self.first_wide_bits = Some(*width);
+            }
+            if width.is_over_128() && self.first_over_128_bits.is_none() {
+                self.first_over_128_bits = Some(*width);
+            }
         }
         self.intern_unmarked(ty)
     }
@@ -398,25 +416,57 @@ impl TypeTable {
     /// probe used by backend rejection.
     #[must_use]
     pub fn first_authored_bits(&self) -> Option<BitsWidth> {
-        if self.authored_bits == 0 {
-            return None;
+        if self.authored_bits != 0 {
+            let width = u16::try_from(self.authored_bits.trailing_zeros() + 1).ok()?;
+            return BitsWidth::from_bits(width);
         }
-        let width = u8::try_from(self.authored_bits.trailing_zeros() + 1).ok()?;
-        BitsWidth::from_bits(width)
+        self.first_wide_bits
     }
 
     /// The narrowest non-byte-aligned raw-bits width (`bits[1]`..`bits[63]` excluding
-    /// `8`, `16`, `32`) a module wrote through [`Self::intern`], or `None` when only
-    /// byte-aligned widths (`b8`, `b16`, `b32`, `b64`) were authored. O(1) probe.
+    /// `8`, `16`, `32`) or wide raw-bits width (`> 64`) a module wrote through [`Self::intern`],
+    /// or `None` when only `b8`, `b16`, `b32`, `b64` were authored. O(1) probe.
     #[must_use]
     pub fn first_non_byte_bits(&self) -> Option<BitsWidth> {
         const BYTE_MASK: u64 = (1_u64 << 7) | (1_u64 << 15) | (1_u64 << 31) | (1_u64 << 63);
         let non_byte = self.authored_bits & !BYTE_MASK;
-        if non_byte == 0 {
-            return None;
+        if non_byte != 0 {
+            let width = u16::try_from(non_byte.trailing_zeros() + 1).ok()?;
+            return BitsWidth::from_bits(width);
         }
-        let width = u8::try_from(non_byte.trailing_zeros() + 1).ok()?;
-        BitsWidth::from_bits(width)
+        self.first_wide_bits
+    }
+
+    /// First interned wide raw-bits width (`> 64` bits), if any.
+    #[must_use]
+    pub fn first_wide_bits(&self) -> Option<BitsWidth> {
+        self.first_wide_bits
+    }
+
+    /// First interned wide raw-bits width above 128 bits (`> 128`), if any.
+    #[must_use]
+    pub fn first_over_128_bits(&self) -> Option<BitsWidth> {
+        self.first_over_128_bits
+    }
+
+    /// First non-byte-aligned raw-bits width excluding `{8, 16, 32, 64, 128}` (for targets
+    /// like Rust that admit `b8`, `b16`, `b32`, `b64`, and `b128`).
+    #[must_use]
+    pub fn first_non_byte_up_to_128_bits(&self) -> Option<BitsWidth> {
+        const BYTE_MASK: u64 = (1_u64 << 7) | (1_u64 << 15) | (1_u64 << 31) | (1_u64 << 63);
+        let non_byte = self.authored_bits & !BYTE_MASK;
+        if non_byte != 0 {
+            let width = u16::try_from(non_byte.trailing_zeros() + 1).ok()?;
+            return BitsWidth::from_bits(width);
+        }
+        let first_wide = self.first_wide_bits?;
+        if first_wide.bits_u16() != 128 {
+            return Some(first_wide);
+        }
+        self.types.iter().find_map(|ty| match ty {
+            Type::Bits(width) if width.bits_u16() > 64 && width.bits_u16() != 128 => Some(*width),
+            _ => None,
+        })
     }
 
     /// Intern without recording an authored raw-bits width.
@@ -450,6 +500,28 @@ impl TypeTable {
             && let Some(width) = Self::non_native_int_width(&ty)
         {
             self.first_authored_non_native_int = Some(width);
+        }
+        if self.first_wide_int.is_none()
+            && let Some(width) = Self::wide_int_width(&ty)
+        {
+            self.first_wide_int = Some(width);
+        }
+        if self.first_over_128_int.is_none()
+            && let Some(width) = Self::over_128_int_width(&ty)
+        {
+            self.first_over_128_int = Some(width);
+        }
+        if self.first_wide_bits.is_none()
+            && let Type::Bits(width) = &ty
+            && width.is_wide()
+        {
+            self.first_wide_bits = Some(*width);
+        }
+        if self.first_over_128_bits.is_none()
+            && let Type::Bits(width) = &ty
+            && width.is_over_128()
+        {
+            self.first_over_128_bits = Some(*width);
         }
         let id = TypeId(self.types.len() as u32);
         self.types.push(ty.clone());
@@ -496,6 +568,36 @@ impl TypeTable {
         }
     }
 
+    fn wide_int_width(ty: &Type) -> Option<NumericWidth> {
+        match ty {
+            Type::SizedNumeric(Primitive::Int, width)
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. }
+                if width.is_wide_int() =>
+            {
+                Some(*width)
+            }
+            _ => None,
+        }
+    }
+
+    fn over_128_int_width(ty: &Type) -> Option<NumericWidth> {
+        match ty {
+            Type::SizedNumeric(Primitive::Int, width)
+            | Type::ModularWord(width)
+            | Type::SaturatingWord(width)
+            | Type::RangedInt { width, .. }
+            | Type::WitnessRangedInt { width, .. }
+                if width.is_over_128_int() =>
+            {
+                Some(*width)
+            }
+            _ => None,
+        }
+    }
+
     /// First interned non-native integer width (`u1`..`u63`, `i2`..`i63` excluding
     /// `{8, 16, 32}`), if any.
     ///
@@ -503,6 +605,18 @@ impl TypeTable {
     #[must_use]
     pub fn first_authored_non_native_int(&self) -> Option<NumericWidth> {
         self.first_authored_non_native_int
+    }
+
+    /// First interned wide integer width (`> 64` bits), if any.
+    #[must_use]
+    pub fn first_wide_int(&self) -> Option<NumericWidth> {
+        self.first_wide_int
+    }
+
+    /// First interned wide integer width above 128 bits (`> 128`), if any.
+    #[must_use]
+    pub fn first_over_128_int(&self) -> Option<NumericWidth> {
+        self.first_over_128_int
     }
 
     /// First interned [`Type::PolicyFloat`] cell, if any.
@@ -705,6 +819,10 @@ impl TypeTable {
         let mut first_authored_words = None;
         let mut first_authored_pages = None;
         let mut first_authored_non_native_int = None;
+        let mut first_wide_int = None;
+        let mut first_over_128_int = None;
+        let mut first_wide_bits = None;
+        let mut first_over_128_bits = None;
         // The arena cannot tell an authored `b8` from the seeded `octeti` byte
         // list, so the snapshot carries which widths were authored.
         let authored_bits = snapshot.authored_bits;
@@ -731,6 +849,28 @@ impl TypeTable {
             {
                 first_authored_non_native_int = Some(width);
             }
+            if first_wide_int.is_none()
+                && let Some(width) = Self::wide_int_width(ty)
+            {
+                first_wide_int = Some(width);
+            }
+            if first_over_128_int.is_none()
+                && let Some(width) = Self::over_128_int_width(ty)
+            {
+                first_over_128_int = Some(width);
+            }
+            if first_wide_bits.is_none()
+                && let Type::Bits(width) = ty
+                && width.is_wide()
+            {
+                first_wide_bits = Some(*width);
+            }
+            if first_over_128_bits.is_none()
+                && let Type::Bits(width) = ty
+                && width.is_over_128()
+            {
+                first_over_128_bits = Some(*width);
+            }
         }
         let interval_step_one = snapshot
             .indices
@@ -753,6 +893,10 @@ impl TypeTable {
             first_authored_words,
             first_authored_pages,
             first_authored_non_native_int,
+            first_wide_int,
+            first_over_128_int,
+            first_wide_bits,
+            first_over_128_bits,
             authored_bits,
             default_record_holes: FxHashSet::default(),
             default_empty_record_holes: FxHashSet::default(),

@@ -1086,9 +1086,15 @@ fn named_fact_store_does_not_bypass_operand_type_checks() {
         let source = format!(
             "incipit {{ fixum u64 a = {a}\nfixum i32 b = 2\nsit modulus<u8> x ← {expression}\nnota x\n}}"
         );
+        let _ = test_support::analyze_ok_la(&source);
+    }
+    for (a, expression) in [("1", "a + b"), ("10000000000000", "a * a * b")] {
+        let source = format!(
+            "incipit {{ fixum u64 a = {a}\nfixum b8 b = 2\nsit modulus<u8> x ← {expression}\nnota x\n}}"
+        );
         assert_id(
             &source,
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+            radix_diagnostics::DiagnosticId::BitsArithmeticRefused,
         );
     }
 }

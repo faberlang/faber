@@ -1,0 +1,3363 @@
+use radix_lexer::{Interner, Span};
+use radix_mir::{
+    MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirFunction, MirFunctionId, MirLocal,
+    MirLocalId, MirOperand, MirParam, MirParamMode, MirPlace, MirPlaceBase, MirProgram,
+    MirProjection, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+};
+use radix_types::{NumericWidth, Primitive, TypeTable};
+
+use crate::lower::ProgramInput;
+use crate::lower::jit::lower_program_jit_value;
+
+unsafe extern "C" fn trap_value(_arena: *mut std::ffi::c_void, _text: *const u8, _len: i64) {}
+
+unsafe extern "C" fn call_boundary_value(_arena: *const std::ffi::c_void) {}
+
+unsafe extern "C" fn bare_int_set_tokens(
+    _arena: *mut std::ffi::c_void,
+    _t: *const u8,
+    _tl: i64,
+    _f: *const u8,
+    _fl: i64,
+    _n: *const u8,
+    _nl: i64,
+    _u: *const u8,
+    _ul: i64,
+) {
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TestWideHeader {
+    bits: u16,
+    limb_count: u16,
+    signed: u8,
+    is_bits: u8,
+    pad: u16,
+}
+
+unsafe fn test_wide_write(dst: *mut u8, bits: u16, signed: bool, is_bits: bool, limbs: &[u64]) {
+    let count = handroll::wide_limbs::limb_count(bits);
+    let header = TestWideHeader {
+        bits,
+        limb_count: u16::try_from(count).expect("limb_count"),
+        signed: u8::from(signed),
+        is_bits: u8::from(is_bits),
+        pad: 0,
+    };
+    // SAFETY: Caller provides a stack slot sized for header + `count` u64 limbs.
+    unsafe {
+        dst.cast::<TestWideHeader>().write(header);
+        let payload = dst.add(std::mem::size_of::<TestWideHeader>()).cast::<u64>();
+        for i in 0..count {
+            payload.add(i).write(limbs.get(i).copied().unwrap_or(0));
+        }
+    }
+}
+
+unsafe fn test_wide_read<'a>(src: *const u8) -> (TestWideHeader, &'a [u64]) {
+    // SAFETY: Caller passes a pointer to an initialized test wide stack slot.
+    unsafe {
+        let header = *src.cast::<TestWideHeader>();
+        let payload = src.add(std::mem::size_of::<TestWideHeader>()).cast::<u64>();
+        let limbs = std::slice::from_raw_parts(payload, usize::from(header.limb_count));
+        (header, limbs)
+    }
+}
+
+unsafe extern "C" fn test_wide_copy(
+    arena: *const std::ffi::c_void,
+    dst: *mut u8,
+    src: *const u8,
+    dst_bits: i32,
+) {
+    assert!(arena.is_null(), "wide copy must not require an arena");
+    if dst.is_null() || src.is_null() || std::ptr::eq(dst.cast_const(), src) {
+        return;
+    }
+    let dst_bits = u16::try_from(dst_bits).expect("dst_bits");
+    // SAFETY: Stack slots allocated by lowered CLIF functions.
+    let (h, limbs) = unsafe { test_wide_read(src) };
+    // SAFETY: Stack slot allocated by lowered CLIF functions.
+    unsafe {
+        test_wide_write(
+            dst,
+            h.bits.min(dst_bits),
+            h.signed != 0,
+            h.is_bits != 0,
+            limbs,
+        )
+    };
+}
+
+unsafe extern "C" fn test_wide_from_u64(
+    arena: *const std::ffi::c_void,
+    out: *mut u8,
+    value: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    assert!(arena.is_null(), "wide from_u64 must not require an arena");
+    let bits = u16::try_from(bits).expect("bits");
+    let limbs = handroll::wide_limbs::limbs_from_u64_buf(value.cast_unsigned(), bits);
+    // SAFETY: Stack slot allocated by lowered CLIF functions.
+    unsafe { test_wide_write(out, bits, signed != 0, is_bits != 0, &limbs) };
+}
+
+unsafe extern "C" fn test_wide_from_dec(
+    arena: *const std::ffi::c_void,
+    out: *mut u8,
+    ptr: *const u8,
+    len: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    assert!(arena.is_null(), "wide from_dec must not require an arena");
+    let bits = u16::try_from(bits).expect("bits");
+    let len = usize::try_from(len).expect("len");
+    // SAFETY: Constant bytes embedded in the JIT data section.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let text = std::str::from_utf8(bytes).expect("utf8 decimal");
+    let limbs =
+        handroll::wide_limbs::limbs_parse_decimal_wrapping(text, bits).expect("valid decimal");
+    // SAFETY: Stack slot allocated by lowered CLIF functions.
+    unsafe { test_wide_write(out, bits, signed != 0, is_bits != 0, &limbs) };
+}
+
+unsafe extern "C" fn test_wide_binop(
+    arena: *const std::ffi::c_void,
+    out: *mut u8,
+    op: i32,
+    lhs: *const u8,
+    rhs: *const u8,
+    dst_bits: i32,
+    dst_signed: i32,
+) {
+    assert!(arena.is_null(), "wide binop must not require an arena");
+    assert_eq!(op, 0, "test only exercises add");
+    let dst_bits = u16::try_from(dst_bits).expect("dst_bits");
+    // SAFETY: Stack slots allocated by lowered CLIF functions.
+    let (lh, ll) = unsafe { test_wide_read(lhs) };
+    // SAFETY: Stack slots allocated by lowered CLIF functions.
+    let (rh, rl) = unsafe { test_wide_read(rhs) };
+    let sum = handroll::wide_limbs::limbs_add(
+        ll,
+        lh.bits,
+        lh.signed != 0,
+        rl,
+        rh.bits,
+        rh.signed != 0,
+        dst_bits,
+    );
+    // SAFETY: Stack slot allocated by lowered CLIF functions.
+    unsafe { test_wide_write(out, dst_bits, dst_signed != 0, false, &sum) };
+}
+
+unsafe extern "C" fn test_wide_cmp(
+    arena: *const std::ffi::c_void,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i32 {
+    assert!(arena.is_null(), "wide cmp must not require an arena");
+    // SAFETY: Stack slots allocated by lowered CLIF functions.
+    let (lh, ll) = unsafe { test_wide_read(lhs) };
+    // SAFETY: Stack slots allocated by lowered CLIF functions.
+    let (rh, rl) = unsafe { test_wide_read(rhs) };
+    match handroll::wide_limbs::limbs_cmp_int(
+        ll,
+        lh.bits,
+        lh.signed != 0,
+        rl,
+        rh.bits,
+        rh.signed != 0,
+    ) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+#[test]
+fn wide_sret_return_and_mut_param_writeback_execute_without_boxing() {
+    let mut types = TypeTable::new();
+    let u256_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let u256_ty = MirType::semantic(u256_id);
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let span = Span::default();
+    let mut interner = Interner::new();
+    let mut next_val = 0_u32;
+    let mut val = |kind: MirValueKind, ty: MirType| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue { id, ty, kind, span }
+    };
+
+    // f1(mut target: u256, delta: u256) -> u256:
+    //   target = target + delta
+    //   return target + delta
+    let helper = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("bump_u256")),
+        params: vec![
+            MirParam {
+                local: MirLocalId(0),
+                name: Some(interner.intern("target")),
+                ty: u256_ty,
+                mode: MirParamMode::MutRef,
+                span,
+            },
+            MirParam {
+                local: MirLocalId(1),
+                name: Some(interner.intern("delta")),
+                ty: u256_ty,
+                mode: MirParamMode::Owned,
+                span,
+            },
+        ],
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("target")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("delta")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: u256_ty,
+                span,
+            },
+        ],
+        return_ty: u256_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            },
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(1)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            },
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(1)))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f0() -> i64:
+    //   let mut x: u256 = 2^128
+    //   let d: u256 = 100
+    //   let ret: u256 = bump_u256(&mut x, d)
+    //   return if (x == 2^128 + 100 && ret == 2^128 + 200) { 1 } else { 0 }
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("x")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("d")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("ret")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: Some(interner.intern("exp_x")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: Some(interner.intern("exp_ret")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: bool_ty,
+                span,
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211456".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(100))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            ],
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211556".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211656".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(0)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Eq,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                },
+                                bool_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(1)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(1)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![entry, helper],
+    };
+    let structs = crate::StructMeta::default();
+    // Intentionally omit `WIDE_LIMBS_BOX` and pass a null arena pointer to prove neither
+    // the sret return nor the mutable-parameter write-back allocates or boxes in the arena.
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_COPY.name,
+            test_wide_copy as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            test_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            test_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            test_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, test_wide_cmp as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("wide sret + mut-param lowers without WIDE_LIMBS_BOX");
+    let mut cell = [0_i64; 2];
+    // SAFETY: No arena-allocating runtime helper is invoked by `entry` or `helper`.
+    let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+}
+
+#[repr(C)]
+struct TestWideRecord {
+    header: radix_runtime_contract::clif_shapes::FaberClifRecordHeader,
+    fields_vec: Vec<radix_runtime_contract::clif_shapes::FaberClifRecordField>,
+    wide_storage: Vec<u64>,
+}
+
+struct TestWideList {
+    items: Vec<(i32, i64)>,
+    wide_storage: Vec<u64>,
+}
+
+#[derive(Default)]
+struct WideAggregateProbe {
+    records: Vec<Box<TestWideRecord>>,
+    lists: Vec<Box<TestWideList>>,
+    maps: Vec<Box<TestWideMap>>,
+    optionals: Vec<Box<TestWidePresent>>,
+    overwrite_allocs: usize,
+    in_place_record_overwrites: usize,
+    in_place_list_overwrites: usize,
+    in_place_map_overwrites: usize,
+    in_place_set_reuses: usize,
+    opt_wide_allocs: usize,
+}
+
+#[repr(C)]
+struct TestWidePresent {
+    tag: i32,
+    bits: i64,
+    inline_words: [u64; 5], // header + up to 256-bit limbs
+}
+
+struct TestWideMap {
+    is_set: bool,
+    entries: Vec<(i32, i64, i32, i64)>,
+    wide_storage: Vec<u64>,
+}
+
+unsafe extern "C" fn agg_wide_copy(
+    _arena: *const std::ffi::c_void,
+    dst: *mut u8,
+    src: *const u8,
+    dst_bits: i32,
+) {
+    unsafe { test_wide_copy(std::ptr::null(), dst, src, dst_bits) };
+}
+
+unsafe extern "C" fn agg_wide_from_u64(
+    _arena: *const std::ffi::c_void,
+    out: *mut u8,
+    value: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    unsafe { test_wide_from_u64(std::ptr::null(), out, value, bits, signed, is_bits) };
+}
+
+unsafe extern "C" fn agg_wide_from_dec(
+    _arena: *const std::ffi::c_void,
+    out: *mut u8,
+    ptr: *const u8,
+    len: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    unsafe { test_wide_from_dec(std::ptr::null(), out, ptr, len, bits, signed, is_bits) };
+}
+
+unsafe extern "C" fn agg_wide_binop(
+    _arena: *const std::ffi::c_void,
+    out: *mut u8,
+    op: i32,
+    lhs: *const u8,
+    rhs: *const u8,
+    dst_bits: i32,
+    dst_signed: i32,
+) {
+    unsafe { test_wide_binop(std::ptr::null(), out, op, lhs, rhs, dst_bits, dst_signed) };
+}
+
+unsafe extern "C" fn agg_wide_cmp(
+    _arena: *const std::ffi::c_void,
+    lhs: *const u8,
+    rhs: *const u8,
+) -> i32 {
+    unsafe { test_wide_cmp(std::ptr::null(), lhs, rhs) }
+}
+
+unsafe extern "C" fn agg_record_new_wide(
+    arena: *mut std::ffi::c_void,
+    _name: *const u8,
+    _variant: i32,
+    field_cap: i64,
+    wide_words: i64,
+) -> *mut TestWideRecord {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let cap = usize::try_from(field_cap).unwrap_or(0);
+    let words = usize::try_from(wide_words).unwrap_or(0);
+    let mut rec = Box::new(TestWideRecord {
+        header: radix_runtime_contract::clif_shapes::FaberClifRecordHeader {
+            fields: std::ptr::null_mut(),
+            len: 0,
+            capacity: cap,
+        },
+        fields_vec: Vec::with_capacity(cap),
+        wide_storage: Vec::with_capacity(words),
+    });
+    rec.header.fields = rec.fields_vec.as_mut_ptr();
+    let ptr = (&raw mut *rec);
+    probe.records.push(rec);
+    ptr
+}
+
+unsafe extern "C" fn agg_record_set_wide(
+    arena: *mut std::ffi::c_void,
+    record: *mut TestWideRecord,
+    index: i64,
+    field: *const u8,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let rec = unsafe { &mut *record };
+    let idx = usize::try_from(index).expect("field index");
+    let dst_bits = u16::try_from(bits).expect("bits");
+    let (h, limbs) = unsafe { test_wide_read(src) };
+    let limbs_copy = limbs.to_vec();
+    if let Some(existing) = rec.fields_vec.get_mut(idx)
+        && existing.initialized != 0
+    {
+        unsafe {
+            test_wide_write(
+                existing.bits as *mut u8,
+                dst_bits,
+                h.signed != 0,
+                h.is_bits != 0,
+                &limbs_copy,
+            );
+        }
+        existing.tag = tag;
+        probe.in_place_record_overwrites += 1;
+        return;
+    }
+    if rec.fields_vec.len() <= idx {
+        rec.fields_vec.resize(
+            idx + 1,
+            radix_runtime_contract::clif_shapes::FaberClifRecordField {
+                name: field,
+                tag: 0,
+                initialized: 0,
+                bits: 0,
+            },
+        );
+    }
+    let words = 1 + handroll::wide_limbs::limb_count(dst_bits);
+    let start = rec.wide_storage.len();
+    let old_cap = rec.wide_storage.capacity();
+    rec.wide_storage.resize(start + words, 0);
+    if rec.wide_storage.capacity() != old_cap {
+        probe.overwrite_allocs += 1;
+    }
+    let slot_ptr = unsafe { rec.wide_storage.as_mut_ptr().add(start).cast::<u8>() };
+    unsafe {
+        test_wide_write(
+            slot_ptr,
+            dst_bits,
+            h.signed != 0,
+            h.is_bits != 0,
+            &limbs_copy,
+        )
+    };
+    rec.fields_vec[idx] = radix_runtime_contract::clif_shapes::FaberClifRecordField {
+        name: field,
+        tag,
+        initialized: 1,
+        bits: slot_ptr as i64,
+    };
+    rec.header.fields = rec.fields_vec.as_mut_ptr();
+    rec.header.len = rec.fields_vec.len();
+    rec.header.capacity = rec.fields_vec.capacity();
+}
+
+unsafe extern "C" fn agg_record_get(
+    _arena: *mut std::ffi::c_void,
+    record: *const TestWideRecord,
+    index: i64,
+) -> i64 {
+    let rec = unsafe { &*record };
+    let idx = usize::try_from(index).unwrap_or(usize::MAX);
+    rec.fields_vec.get(idx).map_or(0, |f| f.bits)
+}
+
+unsafe extern "C" fn agg_list_new_wide(
+    arena: *mut std::ffi::c_void,
+    item_cap: i64,
+    wide_words: i64,
+) -> *mut TestWideList {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let cap = usize::try_from(item_cap).unwrap_or(0);
+    let words = usize::try_from(wide_words).unwrap_or(0);
+    let mut list = Box::new(TestWideList {
+        items: Vec::with_capacity(cap),
+        wide_storage: Vec::with_capacity(words),
+    });
+    let ptr = &raw mut *list;
+    probe.lists.push(list);
+    ptr
+}
+
+unsafe extern "C" fn agg_list_push_wide(
+    arena: *mut std::ffi::c_void,
+    list: *mut TestWideList,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let list = unsafe { &mut *list };
+    let dst_bits = u16::try_from(bits).expect("bits");
+    let (h, limbs) = unsafe { test_wide_read(src) };
+    let limbs_copy = limbs.to_vec();
+    let words = 1 + handroll::wide_limbs::limb_count(dst_bits);
+    let start = list.wide_storage.len();
+    let old_cap = list.wide_storage.capacity();
+    list.wide_storage.resize(start + words, 0);
+    if list.wide_storage.capacity() != old_cap {
+        probe.overwrite_allocs += 1;
+    }
+    let slot_ptr = unsafe { list.wide_storage.as_mut_ptr().add(start).cast::<u8>() };
+    unsafe {
+        test_wide_write(
+            slot_ptr,
+            dst_bits,
+            h.signed != 0,
+            h.is_bits != 0,
+            &limbs_copy,
+        )
+    };
+    list.items.push((tag, slot_ptr as i64));
+}
+
+unsafe extern "C" fn agg_list_set_wide(
+    arena: *mut std::ffi::c_void,
+    list: *mut TestWideList,
+    index: i64,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let list = unsafe { &mut *list };
+    let idx = usize::try_from(index).expect("list index");
+    let dst_bits = u16::try_from(bits).expect("bits");
+    let (h, limbs) = unsafe { test_wide_read(src) };
+    let limbs_copy = limbs.to_vec();
+    let existing = list.items.get_mut(idx).expect("in-bounds list index");
+    unsafe {
+        test_wide_write(
+            existing.1 as *mut u8,
+            dst_bits,
+            h.signed != 0,
+            h.is_bits != 0,
+            &limbs_copy,
+        );
+    }
+    existing.0 = tag;
+    probe.in_place_list_overwrites += 1;
+}
+
+unsafe extern "C" fn agg_list_get(
+    _arena: *mut std::ffi::c_void,
+    list: *const TestWideList,
+    index: i64,
+) -> i64 {
+    let list = unsafe { &*list };
+    let idx = usize::try_from(index).expect("list index");
+    list.items[idx].1
+}
+
+#[test]
+fn wide_aggregate_struct_and_list_lifetime_and_repeated_overwrite_execute_without_boxing() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let u256_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let u256_ty = MirType::semantic(u256_id);
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let list_u256_id = types.array(u256_id);
+    let list_u256_ty = MirType::semantic(list_u256_id);
+    let rec_def = radix_hir::DefId(77);
+    let x_sym = interner.intern("x");
+    let rec_ty = MirType::semantic(types.intern(radix_types::Type::Struct(rec_def)));
+    let span = Span::default();
+
+    let mut structs = crate::StructMeta::default();
+    structs.names.insert(rec_def, "WideBox".to_owned());
+    structs.order.insert(rec_def, vec![x_sym]);
+    structs
+        .fields
+        .insert(rec_def, [(x_sym, u256_ty)].into_iter().collect());
+
+    let mut next_val = 0_u32;
+    let mut val = |kind: MirValueKind, ty: MirType| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue { id, ty, kind, span }
+    };
+
+    // f1() -> WideBox: build WideBox { x: 2^128 + 10 }, clobber local `v = 999`, return record.
+    let build_record = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("build_wide_record")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("v")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("r")),
+                ty: rec_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        return_ty: rec_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211466".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(1)),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Struct(rec_def),
+                            ty: rec_ty,
+                            fields: radix_mir::MirAggregateFields::Named(vec![
+                                radix_mir::MirNamedOperand {
+                                    name: x_sym,
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                },
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                // Mutate stack local before returning to prove aggregate copied the limbs.
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f2() -> [u256]: build [2^128 + 10], clobber local `v = 999`, return list.
+    let build_list = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(interner.intern("build_wide_list")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("v")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("xs")),
+                ty: list_u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        return_ty: list_u256_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211466".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(1)),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Array,
+                            ty: list_u256_ty,
+                            fields: radix_mir::MirAggregateFields::Ordered(vec![
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Place(
+                                    MirPlace::local(MirLocalId(0)),
+                                )),
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f0() -> i64:
+    //   let mut r = build_wide_record()
+    //   let mut xs = build_wide_list()
+    //   let one: u256 = 1
+    //   let mut i: i64 = 0
+    //   while i < 1000 { r.x = r.x + one; xs[0] = xs[0] + one; i = i + 1 }
+    //   return if r.x == 2^128 + 1010 && xs[0] == 2^128 + 1010 { 1 } else { 0 }
+    let r_field = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Field(x_sym)],
+    };
+    let xs_zero = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(1)),
+        projections: vec![MirProjection::Index(MirOperand::Constant(
+            MirConstant::Int(0),
+        ))],
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("r")),
+                ty: rec_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("xs")),
+                ty: list_u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("one")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: Some(interner.intern("i")),
+                ty: i64_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: Some(interner.intern("expected")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(4),
+                ty: bool_ty,
+                span,
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            callee: MirCallee::Function(MirFunctionId(2)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(2)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768212466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            // Loop header (block 1)
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1000)),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            // Loop body (block 2): overwrite r.x and xs[0] in place 1,000 times
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(r_field.clone()),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                },
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: r_field.clone(),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(2)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(xs_zero.clone()),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                },
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: xs_zero.clone(),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Temp(MirTempId(2))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            // Check r.x == expected (block 3)
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(3)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(r_field),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(3)),
+                        then_block: MirBlockId(4),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            // Check xs[0] == expected (block 4)
+            MirBlock {
+                id: MirBlockId(4),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(4)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(xs_zero),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(4)),
+                        then_block: MirBlockId(5),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(5),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(6),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![entry, build_record, build_list],
+    };
+    // Intentionally omit `WIDE_LIMBS_BOX` to prove struct/list construction and 1,000
+    // projected overwrites never box wide values individually in the arena.
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::WIDE_LIMBS_COPY.name, agg_wide_copy as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            agg_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            agg_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            agg_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, agg_wide_cmp as *const u8),
+        (
+            crate::abi::RECORD_NEW_WIDE.name,
+            agg_record_new_wide as *const u8,
+        ),
+        (
+            crate::abi::RECORD_SET_WIDE.name,
+            agg_record_set_wide as *const u8,
+        ),
+        (crate::abi::RECORD_GET.name, agg_record_get as *const u8),
+        (
+            crate::abi::LIST_NEW_WIDE.name,
+            agg_list_new_wide as *const u8,
+        ),
+        (
+            crate::abi::LIST_PUSH_WIDE.name,
+            agg_list_push_wide as *const u8,
+        ),
+        (
+            crate::abi::LIST_SET_WIDE.name,
+            agg_list_set_wide as *const u8,
+        ),
+        (crate::abi::LIST_GET.name, agg_list_get as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("wide struct + list aggregate program lowers without WIDE_LIMBS_BOX");
+    let mut probe = WideAggregateProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+    assert_eq!(probe.overwrite_allocs, 0);
+    assert_eq!(probe.in_place_record_overwrites, 1000);
+    assert_eq!(probe.in_place_list_overwrites, 1000);
+}
+
+unsafe fn agg_map_find_wide(map: &TestWideMap, key: *const u8) -> Option<usize> {
+    map.entries.iter().position(|&(_, kb, _, _)| {
+        // SAFETY: Both pointers refer to initialized `TestWideHeader` slots.
+        unsafe { test_wide_cmp(std::ptr::null(), kb as *const u8, key) == 0 }
+    })
+}
+
+unsafe extern "C" fn agg_map_new_wide(
+    arena: *mut std::ffi::c_void,
+    set: i32,
+    entry_cap: i64,
+    wide_words: i64,
+) -> *mut TestWideMap {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let cap = usize::try_from(entry_cap).unwrap_or(0);
+    let words = usize::try_from(wide_words).unwrap_or(0);
+    let mut map = Box::new(TestWideMap {
+        is_set: set == 1,
+        entries: Vec::with_capacity(cap),
+        wide_storage: Vec::with_capacity(words),
+    });
+    let ptr = &raw mut *map;
+    probe.maps.push(map);
+    ptr
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn agg_map_set_wide(
+    arena: *mut std::ffi::c_void,
+    map: *mut TestWideMap,
+    key_tag: i32,
+    key: i64,
+    key_bits: i32,
+    val_tag: i32,
+    val: i64,
+    val_bits: i32,
+) {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let map = unsafe { &mut *map };
+    let key_w = u16::try_from(key_bits).expect("key_bits");
+    let val_w = u16::try_from(val_bits).expect("val_bits");
+    if let Some(at) = unsafe { agg_map_find_wide(map, key as *const u8) } {
+        if val_w == 0 {
+            probe.in_place_set_reuses += 1;
+            return;
+        }
+        let (h, limbs) = unsafe { test_wide_read(val as *const u8) };
+        let limbs_copy = limbs.to_vec();
+        let existing_val_ptr = map.entries[at].3 as *mut u8;
+        unsafe {
+            test_wide_write(
+                existing_val_ptr,
+                val_w,
+                h.signed != 0,
+                h.is_bits != 0,
+                &limbs_copy,
+            );
+        }
+        map.entries[at].2 = val_tag;
+        probe.in_place_map_overwrites += 1;
+        return;
+    }
+
+    let mut stored_key = key;
+    if key_w > 0 {
+        let (h, limbs) = unsafe { test_wide_read(key as *const u8) };
+        let limbs_copy = limbs.to_vec();
+        let words = 1 + handroll::wide_limbs::limb_count(key_w);
+        let start = map.wide_storage.len();
+        let old_cap = map.wide_storage.capacity();
+        map.wide_storage.resize(start + words, 0);
+        if map.wide_storage.capacity() != old_cap {
+            probe.overwrite_allocs += 1;
+        }
+        let slot_ptr = unsafe { map.wide_storage.as_mut_ptr().add(start).cast::<u8>() };
+        unsafe {
+            test_wide_write(slot_ptr, key_w, h.signed != 0, h.is_bits != 0, &limbs_copy);
+        }
+        stored_key = slot_ptr as i64;
+    }
+    let mut stored_val = val;
+    if val_w > 0 {
+        let (h, limbs) = unsafe { test_wide_read(val as *const u8) };
+        let limbs_copy = limbs.to_vec();
+        let words = 1 + handroll::wide_limbs::limb_count(val_w);
+        let start = map.wide_storage.len();
+        let old_cap = map.wide_storage.capacity();
+        map.wide_storage.resize(start + words, 0);
+        if map.wide_storage.capacity() != old_cap {
+            probe.overwrite_allocs += 1;
+        }
+        let slot_ptr = unsafe { map.wide_storage.as_mut_ptr().add(start).cast::<u8>() };
+        unsafe {
+            test_wide_write(slot_ptr, val_w, h.signed != 0, h.is_bits != 0, &limbs_copy);
+        }
+        stored_val = slot_ptr as i64;
+    }
+    debug_assert!(!map.is_set || val_w == 0);
+    map.entries.push((key_tag, stored_key, val_tag, stored_val));
+}
+
+unsafe extern "C" fn agg_map_get(
+    _arena: *mut std::ffi::c_void,
+    map: *const TestWideMap,
+    _key_tag: i32,
+    key: i64,
+) -> i64 {
+    let map = unsafe { &*map };
+    let at = unsafe { agg_map_find_wide(map, key as *const u8) }.expect("map key exists");
+    map.entries[at].3
+}
+
+unsafe extern "C" fn agg_map_has(
+    _arena: *mut std::ffi::c_void,
+    map: *const TestWideMap,
+    _key_tag: i32,
+    key: i64,
+) -> i8 {
+    let map = unsafe { &*map };
+    i8::from(unsafe { agg_map_find_wide(map, key as *const u8) }.is_some())
+}
+
+#[test]
+fn wide_map_and_set_lifetime_and_repeated_overwrite_execute_without_boxing() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let u256_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let u256_ty = MirType::semantic(u256_id);
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let map_u256_ty = MirType::semantic(types.map(u256_id, u256_id));
+    let set_u256_ty = MirType::semantic(types.set(u256_id));
+    let span = Span::default();
+
+    let mut next_val = 0_u32;
+    let mut val = |kind: MirValueKind, ty: MirType| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue { id, ty, kind, span }
+    };
+
+    // f1() -> Map<u256, u256>: build { (2^128 + 7): (2^128 + 10) }, clobber locals, return map.
+    let build_map = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("build_wide_map")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("k")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("v")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("m")),
+                ty: map_u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        return_ty: map_u256_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211463".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211466".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(2)),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Map,
+                            ty: map_u256_ty,
+                            fields: radix_mir::MirAggregateFields::Keyed(vec![
+                                radix_mir::MirKeyValueOperand {
+                                    key: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                },
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(888))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f2() -> Set<u256>: build { 2^128 + 7 }, clobber local `k = 999`, return set.
+    let build_set = MirFunction {
+        id: MirFunctionId(2),
+        source: None,
+        name: Some(interner.intern("build_wide_set")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("k")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("s")),
+                ty: set_u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        return_ty: set_u256_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211463".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Construct {
+                        destination: MirPlace::local(MirLocalId(1)),
+                        aggregate: radix_mir::MirAggregate {
+                            kind: radix_mir::MirAggregateKind::Set,
+                            ty: set_u256_ty,
+                            fields: radix_mir::MirAggregateFields::Ordered(vec![
+                                radix_mir::MirAggregateItem::Operand(MirOperand::Place(
+                                    MirPlace::local(MirLocalId(0)),
+                                )),
+                            ]),
+                        },
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f0() -> i64:
+    //   let mut m = build_wide_map()
+    //   let mut s = build_wide_set()
+    //   let k: u256 = 2^128 + 7
+    //   let one: u256 = 1
+    //   let mut i: i64 = 0
+    //   while i < 1000 { m[k] = m[k] + one; s.append(k); i = i + 1 }
+    //   return if (m[k] == 2^128 + 1010 && s.contains(k)) { 1 } else { 0 }
+    let map_at_k = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vec![MirProjection::Index(MirOperand::Place(MirPlace::local(
+            MirLocalId(2),
+        )))],
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("m")),
+                ty: map_u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("s")),
+                ty: set_u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("k")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: Some(interner.intern("one")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: Some(interner.intern("i")),
+                ty: i64_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(5),
+                name: Some(interner.intern("expected")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: bool_ty,
+                span,
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            callee: MirCallee::Function(MirFunctionId(2)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(2)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211463".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(5)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768212466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1000)),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(map_at_k.clone()),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                },
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: map_at_k.clone(),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: None,
+                            call: radix_mir::MirRuntimeCall {
+                                intrinsic: radix_mir::MirIntrinsic::Collection(
+                                    radix_mir::MirCollectionOp::Append,
+                                ),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                ],
+                                return_ty: void_ty,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(2)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(map_at_k),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(2)),
+                        then_block: MirBlockId(4),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(4),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::temp(MirTempId(3))),
+                        call: radix_mir::MirRuntimeCall {
+                            intrinsic: radix_mir::MirIntrinsic::Collection(
+                                radix_mir::MirCollectionOp::Contains,
+                            ),
+                            args: vec![
+                                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            ],
+                            return_ty: bool_ty,
+                        },
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(3)),
+                        then_block: MirBlockId(5),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(5),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(6),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![entry, build_map, build_set],
+    };
+    let structs = crate::StructMeta::default();
+    // Intentionally omit `WIDE_LIMBS_BOX`, `MAP_NEW`, and `MAP_SET` to prove wide map/set
+    // construction, membership checks, and 1,000 overwrites never box wide values individually.
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::WIDE_LIMBS_COPY.name, agg_wide_copy as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            agg_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            agg_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            agg_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, agg_wide_cmp as *const u8),
+        (crate::abi::MAP_NEW_WIDE.name, agg_map_new_wide as *const u8),
+        (crate::abi::MAP_SET_WIDE.name, agg_map_set_wide as *const u8),
+        (crate::abi::MAP_GET.name, agg_map_get as *const u8),
+        (crate::abi::MAP_HAS.name, agg_map_has as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("wide map + set aggregate program lowers without WIDE_LIMBS_BOX");
+    let mut probe = WideAggregateProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+    assert_eq!(probe.overwrite_allocs, 0);
+    assert_eq!(probe.in_place_map_overwrites, 1000);
+    assert_eq!(probe.in_place_set_reuses, 1000);
+}
+
+unsafe extern "C" fn agg_opt_some_wide(
+    arena: *mut std::ffi::c_void,
+    tag: i32,
+    src: *const u8,
+    bits: i32,
+) -> *const TestWidePresent {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let dst_bits = u16::try_from(bits).expect("opt wide bits");
+    let (h, limbs) = unsafe { test_wide_read(src) };
+    let limbs_copy = limbs.to_vec();
+    let mut cell = Box::new(TestWidePresent {
+        tag,
+        bits: 0,
+        inline_words: [0; 5],
+    });
+    let inline_ptr = cell.inline_words.as_mut_ptr().cast::<u8>();
+    unsafe {
+        test_wide_write(
+            inline_ptr,
+            dst_bits,
+            h.signed != 0,
+            h.is_bits != 0,
+            &limbs_copy,
+        );
+    }
+    cell.bits = inline_ptr as i64;
+    let ptr = &raw const *cell;
+    probe.optionals.push(cell);
+    probe.opt_wide_allocs += 1;
+    ptr
+}
+
+unsafe extern "C" fn agg_opt_bits(
+    _arena: *mut std::ffi::c_void,
+    handle: *const TestWidePresent,
+) -> i64 {
+    unsafe { &*handle }.bits
+}
+
+unsafe extern "C" fn agg_opt_bits_or(
+    _arena: *mut std::ffi::c_void,
+    handle: *const TestWidePresent,
+    fallback: i64,
+) -> i64 {
+    unsafe { handle.as_ref() }.map_or(fallback, |present| present.bits)
+}
+
+#[test]
+fn wide_optional_lifetime_and_repeated_replacement_execute_without_boxing() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let u256_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let u256_ty = MirType::semantic(u256_id);
+    let opt_u256_ty = MirType::semantic(types.option(u256_id));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let span = Span::default();
+
+    let mut next_val = 0_u32;
+    let mut val = |kind: MirValueKind, ty: MirType| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue { id, ty, kind, span }
+    };
+
+    // f1() -> Option<u256>: build Some(2^128 + 10), clobber local `v = 999`, return opt.
+    let build_opt = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: Some(interner.intern("build_wide_opt")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("v")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("opt")),
+                ty: opt_u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: Vec::new(),
+        return_ty: opt_u256_ty,
+        error_ty: None,
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                "340282366920938463463374607431768211466".to_owned(),
+                            ))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(1)),
+                        value: val(
+                            MirValueKind::Option(radix_mir::MirOptionOp::Some(MirOperand::Place(
+                                MirPlace::local(MirLocalId(0)),
+                            ))),
+                            opt_u256_ty,
+                        ),
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(0)),
+                        value: val(
+                            MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                            u256_ty,
+                        ),
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(1),
+                )))),
+                span,
+            },
+            span,
+        }],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // f0() -> i64:
+    //   let mut opt = build_wide_opt()
+    //   let saved = opt
+    //   let one: u256 = 1
+    //   let mut i: i64 = 0
+    //   while i < 1000 { opt = Some(unwrap(opt) + one); i = i + 1 }
+    //   let none_opt: Option<u256> = None
+    //   let coalesced: u256 = none_opt ?? expected_final
+    //   return if (unwrap(saved) == 2^128 + 10 && unwrap(opt) == coalesced) { 1 } else { 0 }
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("opt")),
+                ty: opt_u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("saved")),
+                ty: opt_u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("one")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: Some(interner.intern("i")),
+                ty: i64_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: Some(interner.intern("expected_init")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(5),
+                name: Some(interner.intern("expected_final")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(6),
+                name: Some(interner.intern("none_opt")),
+                ty: opt_u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(3),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(4),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(5),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(6),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(7),
+                ty: bool_ty,
+                span,
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Call {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            callee: MirCallee::Function(MirFunctionId(1)),
+                            args: Vec::new(),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Place(MirPlace::local(
+                                    MirLocalId(0),
+                                ))),
+                                opt_u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(2)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(5)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768212466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(6)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::None),
+                                opt_u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1000)),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    mode: radix_mir::MirOptionUnwrapMode::Assert,
+                                }),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(2)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Temp(MirTempId(1)),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                },
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::Some(
+                                    MirOperand::Temp(MirTempId(2)),
+                                )),
+                                opt_u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(3)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(3))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(3)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    mode: radix_mir::MirOptionUnwrapMode::Assert,
+                                }),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(4)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Eq,
+                                    lhs: MirOperand::Temp(MirTempId(3)),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                },
+                                bool_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(4)),
+                        then_block: MirBlockId(4),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(4),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(5)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::Unwrap {
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    mode: radix_mir::MirOptionUnwrapMode::Assert,
+                                }),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(6)),
+                            value: val(
+                                MirValueKind::Option(radix_mir::MirOptionOp::Coalesce {
+                                    value: MirOperand::Place(MirPlace::local(MirLocalId(6))),
+                                    fallback: MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                                }),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(7)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Eq,
+                                    lhs: MirOperand::Temp(MirTempId(5)),
+                                    rhs: MirOperand::Temp(MirTempId(6)),
+                                },
+                                bool_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(7)),
+                        then_block: MirBlockId(5),
+                        else_block: MirBlockId(6),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(5),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(6),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![entry, build_opt],
+    };
+    let structs = crate::StructMeta::default();
+    // Intentionally omit `WIDE_LIMBS_BOX` and `OPT_SOME` to prove wide optional construction,
+    // coalescing, and 1,000 replacements use optional-owned inline storage exclusively.
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (crate::abi::WIDE_LIMBS_COPY.name, agg_wide_copy as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            agg_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            agg_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            agg_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, agg_wide_cmp as *const u8),
+        (
+            crate::abi::OPT_SOME_WIDE.name,
+            agg_opt_some_wide as *const u8,
+        ),
+        (crate::abi::OPT_BITS.name, agg_opt_bits as *const u8),
+        (crate::abi::OPT_BITS_OR.name, agg_opt_bits_or as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("wide optional program lowers without WIDE_LIMBS_BOX or OPT_SOME");
+    let mut probe = WideAggregateProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+    assert_eq!(probe.opt_wide_allocs, 1001);
+}
+
+unsafe extern "C" fn agg_wide_from_i64(
+    _arena: *const std::ffi::c_void,
+    out: *mut u8,
+    value: i64,
+    bits: i32,
+    signed: i32,
+    is_bits: i32,
+) {
+    let dst_bits = u16::try_from(bits).expect("bits");
+    let count = handroll::wide_limbs::limb_count(dst_bits);
+    let mut limbs = vec![0_u64; count];
+    if value < 0 {
+        limbs.fill(u64::MAX);
+    }
+    limbs[0] = value.cast_unsigned();
+    if is_bits != 0
+        && let Some(top) = limbs.last_mut()
+    {
+        *top &= handroll::wide_limbs::top_limb_mask(dst_bits);
+    }
+    // SAFETY: Caller supplies a stack slot sized for `dst_bits`.
+    unsafe { test_wide_write(out, dst_bits, signed != 0, is_bits != 0, &limbs) };
+}
+
+unsafe extern "C" fn agg_map_new(arena: *mut std::ffi::c_void, set: i32) -> *mut TestWideMap {
+    unsafe { agg_map_new_wide(arena, set, 0, 0) }
+}
+
+unsafe extern "C" fn agg_map_has_text(
+    _arena: *mut std::ffi::c_void,
+    map: *const TestWideMap,
+    _key_tag: i32,
+    key: i64,
+) -> i8 {
+    let map = unsafe { &*map };
+    let target =
+        unsafe { std::slice::from_raw_parts((key as *const u8).add(8), *(key as *const usize)) };
+    let found = map.entries.iter().any(|&(_, kb, _, _)| {
+        let existing =
+            unsafe { std::slice::from_raw_parts((kb as *const u8).add(8), *(kb as *const usize)) };
+        existing == target
+    });
+    i8::from(found)
+}
+
+unsafe extern "C" fn agg_map_get_open_text(
+    arena: *mut std::ffi::c_void,
+    map: *const TestWideMap,
+    _key_tag: i32,
+    key: i64,
+) -> *const TestWidePresent {
+    let map = unsafe { &*map };
+    let target =
+        unsafe { std::slice::from_raw_parts((key as *const u8).add(8), *(key as *const usize)) };
+    for &(_, kb, vt, vb) in &map.entries {
+        let existing =
+            unsafe { std::slice::from_raw_parts((kb as *const u8).add(8), *(kb as *const usize)) };
+        if existing == target {
+            if i64::from(vt) == crate::abi::TAG_WIDE_INT
+                || i64::from(vt) == crate::abi::TAG_WIDE_BITS
+            {
+                return unsafe { agg_opt_some_wide(arena, vt, vb as *const u8, 256) };
+            }
+            let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+            let cell = Box::new(TestWidePresent {
+                tag: vt,
+                bits: vb,
+                inline_words: [0; 5],
+            });
+            let ptr = &raw const *cell;
+            probe.optionals.push(cell);
+            return ptr;
+        }
+    }
+    std::ptr::null()
+}
+
+unsafe extern "C" fn agg_dyn_box(
+    arena: *mut std::ffi::c_void,
+    tag: i32,
+    bits: i64,
+) -> *const TestWidePresent {
+    let probe = unsafe { &mut *arena.cast::<WideAggregateProbe>() };
+    let cell = Box::new(TestWidePresent {
+        tag,
+        bits,
+        inline_words: [0; 5],
+    });
+    let ptr = &raw const *cell;
+    probe.optionals.push(cell);
+    ptr
+}
+
+unsafe extern "C" fn agg_union_has_tag(
+    _arena: *mut std::ffi::c_void,
+    handle: *const TestWidePresent,
+    tag: i32,
+) -> i8 {
+    i8::from(unsafe { handle.as_ref() }.is_some_and(|p| p.tag == tag))
+}
+
+unsafe extern "C" fn agg_union_is_struct(
+    _arena: *mut std::ffi::c_void,
+    _handle: *const TestWidePresent,
+    _name: *const u8,
+) -> i8 {
+    0
+}
+
+unsafe extern "C" fn agg_trap_conversion(
+    _arena: *mut std::ffi::c_void,
+    _text: *const u8,
+    _len: i64,
+) {
+}
+
+#[test]
+fn wide_valor_struct_conversion_and_repeated_replacement_execute_without_boxing() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let u256_id = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    let u256_ty = MirType::semantic(u256_id);
+    let text_id = types.primitive(Primitive::String);
+    let text_ty = MirType::semantic(text_id);
+    let valor_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let map_ty = MirType::semantic(types.map(text_id, u256_id));
+    let i64_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let rec_def = radix_hir::DefId(88);
+    let x_sym = interner.intern("x");
+    let rec_ty = MirType::semantic(types.intern(radix_types::Type::Struct(rec_def)));
+    let span = Span::default();
+
+    let mut structs = crate::StructMeta::default();
+    structs.names.insert(rec_def, "WideValorBox".to_owned());
+    structs.order.insert(rec_def, vec![x_sym]);
+    structs
+        .fields
+        .insert(rec_def, [(x_sym, u256_ty)].into_iter().collect());
+
+    let mut next_val = 0_u32;
+    let mut val = |kind: MirValueKind, ty: MirType| {
+        let id = MirValueId(next_val);
+        next_val += 1;
+        MirValue { id, ty, kind, span }
+    };
+
+    let r_field = MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(3)),
+        projections: vec![MirProjection::Field(x_sym)],
+    };
+
+    // main() -> i64:
+    //   let mut src: u256 = 2^128 + 10
+    //   let m: Map<text, u256> = { "x": src }
+    //   src = 999
+    //   let v: valor = convert(m -> valor)
+    //   let mut r: WideValorBox = convert(v -> WideValorBox)
+    //   for i in 0..1000 { r.x = r.x + 1 }
+    //   return if r.x == 2^128 + 1010 { 1 } else { 0 }
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: Some(interner.intern("main")),
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: Some(interner.intern("src")),
+                ty: u256_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: Some(interner.intern("m")),
+                ty: map_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: Some(interner.intern("v")),
+                ty: valor_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(3),
+                name: Some(interner.intern("r")),
+                ty: rec_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(4),
+                name: Some(interner.intern("one")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(5),
+                name: Some(interner.intern("i")),
+                ty: i64_ty,
+                mutable: true,
+                span,
+            },
+            MirLocal {
+                id: MirLocalId(6),
+                name: Some(interner.intern("expected")),
+                ty: u256_ty,
+                mutable: false,
+                span,
+            },
+        ],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: bool_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: u256_ty,
+                span,
+            },
+            MirTemp {
+                id: MirTempId(2),
+                ty: bool_ty,
+                span,
+            },
+        ],
+        return_ty: i64_ty,
+        error_ty: None,
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768211466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(1)),
+                            aggregate: radix_mir::MirAggregate {
+                                kind: radix_mir::MirAggregateKind::Map,
+                                ty: map_ty,
+                                fields: radix_mir::MirAggregateFields::Keyed(vec![
+                                    radix_mir::MirKeyValueOperand {
+                                        key: MirOperand::Constant(MirConstant::String(x_sym)),
+                                        value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                    },
+                                ]),
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(999))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: radix_mir::MirRuntimeCall {
+                                intrinsic: radix_mir::MirIntrinsic::Convert(
+                                    radix_mir::MirConversion {
+                                        store: None,
+                                        flavor: radix_mir::MirConversionFlavor::Runtime,
+                                        source_ty: map_ty,
+                                        target_ty: valor_ty,
+                                        params: Vec::new(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    },
+                                ),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                                return_ty: valor_ty,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(3))),
+                            call: radix_mir::MirRuntimeCall {
+                                intrinsic: radix_mir::MirIntrinsic::Convert(
+                                    radix_mir::MirConversion {
+                                        store: None,
+                                        flavor: radix_mir::MirConversionFlavor::Runtime,
+                                        source_ty: valor_ty,
+                                        target_ty: rec_ty,
+                                        params: Vec::new(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    },
+                                ),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                                return_ty: rec_ty,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(4)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(5)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(6)),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Constant(MirConstant::Magnus(
+                                    "340282366920938463463374607431768212466".to_owned(),
+                                ))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(0)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Lt,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                                rhs: MirOperand::Constant(MirConstant::Int(1000)),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(0)),
+                        then_block: MirBlockId(2),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(1)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(r_field.clone()),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                },
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: r_field.clone(),
+                            value: val(
+                                MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+                                u256_ty,
+                            ),
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(5)),
+                            value: val(
+                                MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(5))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                i64_ty,
+                            ),
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::temp(MirTempId(2)),
+                        value: val(
+                            MirValueKind::Binary {
+                                op: MirBinOp::Eq,
+                                lhs: MirOperand::Place(r_field),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(6))),
+                            },
+                            bool_ty,
+                        ),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(MirTempId(2)),
+                        then_block: MirBlockId(4),
+                        else_block: MirBlockId(5),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(4),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(5),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let _ = text_ty;
+    let program = MirProgram {
+        functions: vec![entry],
+    };
+    // Intentionally omit `WIDE_LIMBS_BOX`, `RECORD_NEW`, and `RECORD_SET` to prove open-data
+    // record conversion and 1,000 repeated field overwrites stay in record-owned storage.
+    let runtime_syms = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+        (
+            crate::abi::TRAP_CONVERSION.name,
+            agg_trap_conversion as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_COPY.name, agg_wide_copy as *const u8),
+        (
+            crate::abi::WIDE_LIMBS_FROM_I64.name,
+            agg_wide_from_i64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_U64.name,
+            agg_wide_from_u64 as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_FROM_DEC.name,
+            agg_wide_from_dec as *const u8,
+        ),
+        (
+            crate::abi::WIDE_LIMBS_BINOP.name,
+            agg_wide_binop as *const u8,
+        ),
+        (crate::abi::WIDE_LIMBS_CMP.name, agg_wide_cmp as *const u8),
+        (
+            crate::abi::RECORD_NEW_WIDE.name,
+            agg_record_new_wide as *const u8,
+        ),
+        (
+            crate::abi::RECORD_SET_WIDE.name,
+            agg_record_set_wide as *const u8,
+        ),
+        (crate::abi::RECORD_GET.name, agg_record_get as *const u8),
+        (crate::abi::MAP_NEW.name, agg_map_new as *const u8),
+        (crate::abi::MAP_NEW_WIDE.name, agg_map_new_wide as *const u8),
+        (crate::abi::MAP_SET_WIDE.name, agg_map_set_wide as *const u8),
+        (crate::abi::MAP_HAS.name, agg_map_has_text as *const u8),
+        (
+            crate::abi::MAP_GET_OPEN.name,
+            agg_map_get_open_text as *const u8,
+        ),
+        (crate::abi::DYN_BOX.name, agg_dyn_box as *const u8),
+        (
+            crate::abi::UNION_HAS_TAG.name,
+            agg_union_has_tag as *const u8,
+        ),
+        (
+            crate::abi::UNION_IS_STRUCT.name,
+            agg_union_is_struct as *const u8,
+        ),
+        (crate::abi::OPT_BITS_OR.name, agg_opt_bits_or as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &runtime_syms)
+        .expect("valor -> wide struct conversion lowers without WIDE_LIMBS_BOX or RECORD_SET");
+    let mut probe = WideAggregateProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 1]);
+    assert_eq!(probe.overwrite_allocs, 0);
+    assert_eq!(probe.in_place_record_overwrites, 1000);
+}

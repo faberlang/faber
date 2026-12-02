@@ -1,4 +1,4 @@
-use super::reject_non_native_int_type;
+use super::{reject_non_native_int_type, reject_wide_int_type};
 use radix_target::Target;
 use radix_types::{NumericWidth, Primitive, TypeTable};
 
@@ -83,4 +83,70 @@ fn clif_gate_rejects_packed_width_boundaries_with_type_and_target() {
             );
         }
     }
+}
+
+#[test]
+fn wide_int_gate_admits_host_all_and_rust_up_to_128_and_refuses_other_targets() {
+    let mut i128_types = TypeTable::new();
+    let _ = i128_types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(128));
+
+    for admitted in [
+        Target::HirFaber,
+        Target::HirFhir,
+        Target::HirRust,
+        Target::MirStepper,
+        Target::MirFmir,
+        Target::MirFmirBinary,
+        Target::MirClif,
+    ] {
+        assert!(
+            reject_non_native_int_type(&i128_types, admitted).is_ok(),
+            "expected {admitted:?} to admit i128"
+        );
+    }
+
+    for refused in [
+        Target::MirMetal,
+        Target::HirTypeScript,
+        Target::HirGo,
+        Target::HirSwift,
+        Target::HirPython,
+        Target::HirC,
+        Target::HirHaskell,
+        Target::MirWasm,
+    ] {
+        let err = reject_non_native_int_type(&i128_types, refused)
+            .expect_err("secondary/device target must refuse i128");
+        assert!(
+            err.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "wide_int_width_target_unsupported_not_yet"
+            }),
+            "unexpected args for {refused:?}: {:?}",
+            err.args
+        );
+    }
+
+    let mut u256_types = TypeTable::new();
+    let _ = u256_types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(256));
+    assert!(reject_non_native_int_type(&u256_types, Target::MirClif).is_ok());
+    assert!(reject_non_native_int_type(&u256_types, Target::MirStepper).is_ok());
+    assert!(reject_non_native_int_type(&u256_types, Target::HirFaber).is_ok());
+    let rust_err = reject_non_native_int_type(&u256_types, Target::HirRust)
+        .expect_err("HirRust must refuse >128-bit integer widths");
+    assert!(
+        rust_err.args.iter().any(|arg| {
+            arg.name == "issue" && arg.value == "wide_int_width_target_unsupported_not_yet"
+        }),
+        "unexpected args for HirRust u256: {:?}",
+        rust_err.args
+    );
+    let direct_wide_err = reject_wide_int_type(&u256_types, Target::HirRust)
+        .expect_err("reject_wide_int_type must refuse HirRust u256");
+    assert!(
+        direct_wide_err.args.iter().any(|arg| {
+            arg.name == "issue" && arg.value == "wide_int_width_target_unsupported_not_yet"
+        }),
+        "unexpected direct wide gate args for HirRust u256: {:?}",
+        direct_wide_err.args
+    );
 }

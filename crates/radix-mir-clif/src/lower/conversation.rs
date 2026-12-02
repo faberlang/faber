@@ -379,6 +379,7 @@ impl FunctionLower<'_, '_> {
         self.write_back_pointer_params()?;
         let mut results = vec![self.builder.ins().iconst(types::I8, 1)];
         if !self.abi.is_generator()
+            && self.abi.wide_sret().is_none()
             && let Some(zero) = self.zero(self.abi.ret_rep())
         {
             results.push(zero);

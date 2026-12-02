@@ -204,7 +204,7 @@ fn constant_argument_carries_the_parameter_type() {
 }
 
 // ---------------------------------------------------------------------------
-// 9. Ruling 8 extended: a typed u64 and a typed signed value never join
+// 9. Issue #5622: typed u64 and typed signed values join losslessly at i128
 // ---------------------------------------------------------------------------
 
 const U64_AND_I8: &str = "sit u64 a ← 18446744073709551615\n\
@@ -215,37 +215,22 @@ fn with_mix(body: &str) -> String {
 }
 
 #[test]
-fn u64_with_a_signed_type_does_not_join_in_a_conditional() {
-    assert_rejects_with_id_la(
-        &with_mix("sit _ x ← c ✓ a ✗ b\nnota x"),
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-    );
+fn u64_with_a_signed_type_joins_in_a_conditional() {
+    assert_accepts_la(&with_mix("sit _ x ← c ✓ a ✗ b\nnota x"));
 }
 
 #[test]
-fn u64_with_a_signed_type_does_not_join_in_bitwise_operators() {
+fn u64_with_a_signed_type_joins_in_bitwise_operators() {
     for op in ["∧", "∨", "⊻"] {
-        assert_rejects_with_id_la(
-            &with_mix(&format!("sit _ x ← a {op} b\nnota x")),
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-        );
+        assert_accepts_la(&with_mix(&format!("sit _ x ← a {op} b\nnota x")));
     }
-    assert_rejects_with_id_la(
-        &with_mix("sit i64 x ← a ∨ b\nnota x"),
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-    );
+    assert_accepts_la(&with_mix("sit i64 x ← a ∨ b\nnota x"));
 }
 
 #[test]
-fn u64_with_a_signed_type_does_not_join_in_a_collection_literal() {
-    assert_rejects_with_id_la(
-        &with_mix("sit _ xs ← [a, b]\nnota xs"),
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-    );
-    assert_rejects_with_id_la(
-        &with_mix("sit _ t ← reducta via summa ex [a, b] sit v { redde v }\nnota t"),
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-    );
+fn u64_with_a_signed_type_joins_in_a_collection_literal() {
+    assert_accepts_la(&with_mix("sit _ xs ← [a, b]\nnota xs"));
+    assert_accepts_la(&with_mix("sit _ xs ← [b, a]\nnota xs"));
 }
 
 #[test]
@@ -260,12 +245,8 @@ fn u64_with_an_untyped_constant_still_joins() {
         "sit _ xs ← [x, 0]\nnota xs",
         "sit _ xs ← [0, 1, x]\nnota xs",
         "sit _ y ← c ✓ 0 ✗ x\nnota y",
+        "sit _ xs ← [x, -1]\nnota xs",
     ] {
         assert_accepts_la(&format!("incipit {{\n{head}{body}\n}}\n"));
     }
-    // A negative constant with `u64` has no 64-bit type holding both.
-    assert_rejects_with_id_la(
-        &format!("incipit {{\n{head}sit _ xs ← [x, -1]\nnota xs\n}}\n"),
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-    );
 }

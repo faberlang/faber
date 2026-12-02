@@ -131,7 +131,7 @@ pub(super) fn argument_site(name: Option<Symbol>) -> StoreSite {
     }
 }
 
-/// An integer slot: policy family, declared width and its exact range.
+/// An integer slot: policy family, declared width and optional narrowed bounds.
 #[derive(Clone, Copy)]
 pub(super) struct IntSlot {
     /// Policy family of the slot: plain (trapping), `wrapping`, or
@@ -139,14 +139,14 @@ pub(super) struct IntSlot {
     pub(super) family: IntFamily,
     /// Declared bit width of the carrier.
     width: NumericWidth,
-    /// Exact inclusive bounds the slot holds: the width's full range,
-    /// narrowed by a `lo‥hi` cell when the slot is ranged.
-    range: IntRange,
+    /// Explicit `lo‥hi` bounds when the slot is a constant-ranged cell
+    /// (`policy<W, lo‥hi>`). `None` means the slot accepts the full range of `width`.
+    ranged_bounds: Option<IntRange>,
     /// Whether the type is a ranged cell (`policy<W, lo‥hi>`), even if its bounds happen
     /// to equal the carrier's full range. Ranged wrapping cells cannot use word-ring marking.
     pub(super) ranged: bool,
-    /// Inclusive symbolic ends when the range names size witnesses. The `range`
-    /// above stays the width's full range; a witness slot accepts no constant at
+    /// Inclusive symbolic ends when the range names size witnesses. The `ranged_bounds`
+    /// above stays `None`; a witness slot accepts no constant at
     /// compile time and every store into it is checked against these ends at run
     /// time, except a store whose source already inhabits the same witness.
     pub(super) witness: Option<(radix_types::IndexId, radix_types::IndexId)>,
@@ -155,13 +155,46 @@ pub(super) struct IntSlot {
 impl IntSlot {
     /// Whether the exact value lies inside the slot's range.
     fn holds(self, value: i128) -> bool {
-        self.range.0 <= value && value <= self.range.1
+        if let Some((lo, hi)) = self.ranged_bounds {
+            return lo <= value && value <= hi;
+        }
+        if let Some((lo, hi)) = self.width.integer_range() {
+            return lo <= value && value <= hi;
+        }
+        self.width
+            .contains_magnus(&radix_types::Magnus::from_i128(value))
     }
 
-    /// Spelling used in diagnostics, `u8` or `saturating<u8>`.
+    /// Whether an arbitrary-precision exact value lies inside the slot's range.
+    fn holds_magnus(self, value: &radix_types::Magnus) -> bool {
+        if let Some((lo, hi)) = self.ranged_bounds {
+            return value.to_i128().is_some_and(|v| lo <= v && v <= hi);
+        }
+        self.width.contains_magnus(value)
+    }
+
+    /// Exact static value interval of this slot across all `1..=65535` widths.
+    fn exact_range(self) -> Option<radix_types::numeric_range::ExactRange> {
+        if let Some(bounds) = self.ranged_bounds {
+            return Some(radix_types::numeric_range::ExactRange::from_int_range(
+                bounds,
+            ));
+        }
+        radix_types::numeric_range::ExactRange::from_width(self.width)
+    }
+
+    /// Whether every value representable by `self` lies inside `dst`'s static bounds.
+    fn subset_of(self, dst: Self) -> bool {
+        let (Some(src_range), Some(dst_range)) = (self.exact_range(), dst.exact_range()) else {
+            return false;
+        };
+        src_range.lo >= dst_range.lo && src_range.hi <= dst_range.hi
+    }
+
+    /// Spelling used in diagnostics, `u8`, `i128`, `signed[200]`, or `saturating<u8>`.
     fn spelling(self) -> String {
-        let width = format!("{:?}", self.width).to_lowercase();
-        if self.ranged {
+        let width = self.width.faber_marker().into_owned();
+        if let Some((lo, hi)) = self.ranged_bounds {
             let word = match self.family {
                 IntFamily::Modular => "wrapping",
                 IntFamily::Saturating => "saturating",
@@ -171,7 +204,7 @@ impl IntSlot {
                 | IntFamily::IntegerParam(..)
                 | IntFamily::DecimalParam(_) => "trapping",
             };
-            return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
+            return format!("{word}<{width}, {lo} … {hi}>");
         }
         match self.family {
             IntFamily::Plain => width,
@@ -662,7 +695,7 @@ impl TypeChecker<'_> {
             return None;
         }
         let fits = match (self.types.witness_ranged_parts(src_int_ty), dst.witness) {
-            (_, None) => src.range.0 >= dst.range.0 && src.range.1 <= dst.range.1,
+            (_, None) => src.subset_of(dst),
             (Some((_, _, src_lo, src_hi)), Some((dst_lo, dst_hi))) => {
                 self.types.index_equals(src_lo, dst_lo) && self.types.index_equals(src_hi, dst_hi)
             }
@@ -849,7 +882,7 @@ impl TypeChecker<'_> {
             let range_fits = if dst.witness.is_some() {
                 same_witness
             } else {
-                src.range.0 >= dst.range.0 && src.range.1 <= dst.range.1
+                src.subset_of(dst)
             };
             if !range_fits {
                 return None;
@@ -1569,10 +1602,9 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// An `i64`-typed expression at the 64-bit cap (`i64 + i64`) stored into an
-    /// `i64` slot: the types agree but the value may not fit, so the store
-    /// still needs its check. `None` when the expression is
-    /// proven to fit or the slot is not a plain `i64`.
+    /// A plain-integer expression whose static interval overflows its own carrier width
+    /// (for example at the 65535-bit static cap): the types agree but the value may not
+    /// fit, so the store still needs its check. `None` when the expression is proven to fit.
     fn capped_store_target(
         &self,
         expr: &HirExpression,
@@ -1581,8 +1613,13 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let (_, src) = self.store_int_slot(ty)?;
         let (dst_ty, dst) = self.store_int_target(slot_ty)?;
-        let plain_i64 = |s: IntSlot| s.family == IntFamily::Plain && s.width == NumericWidth::I64;
-        (plain_i64(src) && plain_i64(dst) && self.exceeds_i64(expr, ty)).then_some(dst_ty)
+        (src.family == IntFamily::Plain
+            && dst.family == IntFamily::Plain
+            && src.width == dst.width
+            && !src.ranged
+            && !dst.ranged
+            && self.exceeds_width(expr, ty, src.width))
+        .then_some(dst_ty)
     }
 
     /// The `signed I` / `unsigned U` slot a computed value of that same parameter lands in.
@@ -1646,16 +1683,18 @@ impl TypeChecker<'_> {
         // out of it is the checked narrowing of
         // `store_narrowing_target`, which answers it before this lookup.
         let width = shape.width?;
-        let width_range = width.integer_range()?;
+        if !width.is_fixed_int() {
+            return None;
+        }
         let ranged_parts = self.types.ranged_int_parts(ty);
         let witness_parts = self.types.witness_ranged_parts(ty);
-        let range = ranged_parts.map_or(width_range, |(_, _, lo, hi)| (lo, hi));
+        let ranged_bounds = ranged_parts.map(|(_, _, lo, hi)| (lo, hi));
         Some((
             ty,
             IntSlot {
                 family: shape.family,
                 width,
-                range,
+                ranged_bounds,
                 ranged: ranged_parts.is_some() || witness_parts.is_some(),
                 witness: witness_parts.map(|(_, _, lo, hi)| (lo, hi)),
             },
@@ -1820,21 +1859,19 @@ impl TypeChecker<'_> {
                 &expr.kind,
                 HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) if big_literal(inner)
             );
-        if literal_shaped {
-            // A (negated) literal beyond `u64` fits no bounded
+        if literal_shaped && !slot.width.is_wide_int() {
+            // A (negated) literal beyond `u64` fits no <=64-bit bounded
             // slot; the literal rule reports it (`number_literal_out_of_range`).
             return None;
         }
-        if let Some(value) = exact.to_i128()
-            && slot.holds(value)
-        {
+        if slot.holds_magnus(&exact) {
             // Typed named operands must be checked before replacing their expression.
             if slot.family != IntFamily::Plain
                 && super::integer_range::const_int_exact(expr).is_none()
             {
                 self.check_const_operand(expr);
             }
-            return self.fold_word_slot_constant(expr, value, slot_int_ty, slot);
+            return self.fold_word_slot_constant(expr, &exact, slot_int_ty, slot);
         }
         if site.compile_time || slot.family == IntFamily::Plain {
             self.check_const_operand(expr);
@@ -1863,7 +1900,7 @@ impl TypeChecker<'_> {
                 self.check_const_operand(expr);
             }
             let applied = Self::apply_slot_policy(&exact, slot);
-            return self.rewrite_as_slot_literal(expr, applied, slot_int_ty);
+            return self.rewrite_as_slot_literal(expr, &applied, slot_int_ty);
         }
         // It is checked as a plain `int` and wrapped.
         let ty = self.check_const_operand(expr);
@@ -2009,20 +2046,28 @@ impl TypeChecker<'_> {
     /// Apply a word slot's inclusive range policy to an arbitrary-precision constant.
     ///
     /// Call only with a bounded wrapping or saturating slot from `store_int_target`.
-    /// Saturation clamps to either endpoint; wrapping uses a nonnegative remainder of
-    /// `value - lo` modulo the range length, so negative values and signed ranges work too.
-    /// Valid integer carriers have at most 64-bit ranges, whose length fits in `i128`.
-    fn apply_slot_policy(value: &radix_types::Magnus, slot: IntSlot) -> i128 {
+    /// Saturation clamps to either endpoint; wrapping reduces modulo the carrier width
+    /// or explicit range length, so negative values and wide widths work cleanly.
+    fn apply_slot_policy(value: &radix_types::Magnus, slot: IntSlot) -> radix_types::Magnus {
         use radix_types::Magnus;
-        let (lo, hi) = slot.range;
-        let (lo_m, hi_m) = (Magnus::from_i128(lo), Magnus::from_i128(hi));
-        if slot.family == IntFamily::Saturating {
-            let clamped = value.clone().clamp(lo_m, hi_m);
-            return clamped.to_i128().unwrap_or(lo);
+        if let Some((lo, hi)) = slot.ranged_bounds {
+            let (lo_m, hi_m) = (Magnus::from_i128(lo), Magnus::from_i128(hi));
+            if slot.family == IntFamily::Saturating {
+                return value.clone().clamp(lo_m, hi_m);
+            }
+            let span = Magnus::from_i128(hi - lo + 1);
+            let offset = (value - &lo_m).mod_floor(&span).unwrap_or_default();
+            return &lo_m + &offset;
         }
-        let span = Magnus::from_i128(hi - lo + 1);
-        let offset = (value - &lo_m).mod_floor(&span).unwrap_or_default();
-        lo + offset.to_i128().unwrap_or(0)
+        if slot.family == IntFamily::Saturating {
+            slot.width
+                .clamp_magnus(value)
+                .unwrap_or_else(|| value.clone())
+        } else {
+            slot.width
+                .wrap_magnus(value)
+                .unwrap_or_else(|| value.clone())
+        }
     }
 
     /// A constant-only expression that fits a `wrapping` or `saturating` slot
@@ -2035,16 +2080,19 @@ impl TypeChecker<'_> {
     fn fold_word_slot_constant(
         &mut self,
         expr: &mut HirExpression,
-        value: i128,
+        value: &radix_types::Magnus,
         slot_ty: TypeId,
         slot: IntSlot,
     ) -> Option<TypeId> {
         let bare = match &expr.kind {
             HirExpressionKind::Literal(_) => true,
-            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match inner.kind {
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
                 HirExpressionKind::Literal(HirLiteral::Int(magnitude)) => {
-                    slot.holds(i128::from(magnitude))
+                    slot.holds_magnus(&radix_types::Magnus::from_u64(*magnitude))
                 }
+                HirExpressionKind::Literal(HirLiteral::BigInt(digits)) => digits
+                    .parse::<radix_types::Magnus>()
+                    .is_ok_and(|magnitude| slot.holds_magnus(&magnitude)),
                 HirExpressionKind::Literal(_) => true,
                 _ => false,
             },
@@ -2058,19 +2106,25 @@ impl TypeChecker<'_> {
 
     /// Replace a constant expression by the literal of `value`, typed as the slot.
     ///
-    /// `None` means its unsigned magnitude cannot be represented by the HIR `u64` literal;
-    /// the expression is then unchanged. On success the outer ID and span survive, while
-    /// a negative value receives a fresh inner literal ID. `Some(slot_ty)` records handling.
+    /// Magnitudes within `u64` emit `HirLiteral::Int`; larger magnitudes emit
+    /// `HirLiteral::BigInt`. On success the outer ID and span survive, while
+    /// a negative value receives a fresh inner literal ID.
     fn rewrite_as_slot_literal(
         &mut self,
         expr: &mut HirExpression,
-        value: i128,
+        value: &radix_types::Magnus,
         slot_ty: TypeId,
     ) -> Option<TypeId> {
-        let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
+        let negative = value.is_negative();
+        let abs = value.abs();
+        let literal = if let Some(magnitude) = abs.to_u64() {
+            HirLiteral::Int(magnitude)
+        } else {
+            HirLiteral::BigInt(abs.to_string().into_boxed_str())
+        };
         let span = expr.span;
-        let kind = HirExpressionKind::Literal(HirLiteral::Int(magnitude));
-        expr.kind = if value < 0 {
+        let kind = HirExpressionKind::Literal(literal);
+        expr.kind = if negative {
             HirExpressionKind::Unary(
                 radix_hir::HirUnOp::Neg,
                 Box::new(HirExpression {

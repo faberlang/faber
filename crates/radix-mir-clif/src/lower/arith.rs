@@ -79,10 +79,11 @@ impl FunctionLower<'_, '_> {
                 // WHY: the default-tolerance rule is one rule for every integer pair (bounded,
                 // word or unbounded); an `inf` on either side joins its peer exactly through
                 // the unbounded runtime test instead of rounding through a float carrier.
-                let either_inf = matches!(a_rep, Rep::Inf) || matches!(b_rep, Rep::Inf);
+                let either_inf = matches!(a_rep, Rep::Inf | Rep::WideInt(_))
+                    || matches!(b_rep, Rep::Inf | Rep::WideInt(_));
                 let equal = if default_tolerance
-                    && matches!(a_rep, Rep::Int | Rep::Inf)
-                    && matches!(b_rep, Rep::Int | Rep::Inf)
+                    && matches!(a_rep, Rep::Int | Rep::Inf | Rep::WideInt(_))
+                    && matches!(b_rep, Rep::Int | Rep::Inf | Rep::WideInt(_))
                 {
                     if either_inf {
                         let a = self.inf_operand(a, a_rep)?;
@@ -192,6 +193,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn inf_operand(&mut self, value: Value, rep: Rep) -> Lowered<Value> {
         let result = match rep {
             Rep::Inf => return Ok(value),
+            Rep::WideInt(_) => self.call_runtime(&abi::WIDE_LIMBS_TO_INF, &[value])?,
             Rep::Int if self.is_wide(value) => {
                 let (low, high) = self.split_wide(value);
                 self.call_runtime(&abi::INF_WIDE, &[low, high])?
@@ -1047,6 +1049,22 @@ impl FunctionLower<'_, '_> {
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
         }
+        if (matches!(a_rep, Rep::WideInt(_))
+            || matches!(b_rep, Rep::WideInt(_))
+            || matches!(result, Rep::WideInt(_)))
+            && op != MirBinOp::Coalesce
+            && a_rep != Rep::Opt
+            && b_rep != Rep::Opt
+        {
+            return self.wide_limbs_binary(op, (a, a_rep), (b, b_rep), result);
+        }
+        if let Rep::Bits(width) = a_rep
+            && width.is_wide()
+            && op != MirBinOp::Coalesce
+            && b_rep != Rep::Opt
+        {
+            return self.wide_bits_binary(op, a, (b, b_rep), width);
+        }
         if modular_operand
             && matches!(op, MirBinOp::Div | MirBinOp::Mod)
             && a_rep == Rep::Int
@@ -1168,6 +1186,7 @@ impl FunctionLower<'_, '_> {
             | Rep::Match
             | Rep::Dec
             | Rep::Inf
+            | Rep::WideInt(_)
             | Rep::Ins
             | Rep::Bits(_)
             | Rep::List

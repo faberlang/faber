@@ -1693,7 +1693,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::SymbolicSigned { width } => {
             if let Some(w) = types
                 .eval_index(width, env.shape)
-                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(|bits| u16::try_from(bits).ok())
                 .and_then(radix_types::NumericWidth::signed_int)
             {
                 return resolve_type(
@@ -1705,7 +1705,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             }
             let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
-                IndexExpr::Literal(bits) => u8::try_from(bits)
+                IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
                     .and_then(radix_types::NumericWidth::signed_int)
                     .map(|w| Type::SizedNumeric(radix_types::Primitive::Int, w)),
@@ -1717,7 +1717,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::SymbolicUnsigned { width } => {
             if let Some(w) = types
                 .eval_index(width, env.shape)
-                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(|bits| u16::try_from(bits).ok())
                 .and_then(radix_types::NumericWidth::unsigned_int)
             {
                 return resolve_type(
@@ -1729,7 +1729,7 @@ fn instantiate_type_id<W: InstantiateWalk>(
             }
             let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
-                IndexExpr::Literal(bits) => u8::try_from(bits)
+                IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
                     .and_then(radix_types::NumericWidth::unsigned_int)
                     .map(|w| Type::SizedNumeric(radix_types::Primitive::Int, w)),
@@ -1741,14 +1741,14 @@ fn instantiate_type_id<W: InstantiateWalk>(
         Type::SymbolicBits { width } => {
             if let Some(bits) = types
                 .eval_index(width, env.shape)
-                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(|bits| u16::try_from(bits).ok())
                 .and_then(radix_types::BitsWidth::from_bits)
             {
                 return resolve_type(types, &Type::Bits(bits), span, index);
             }
             let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
-                IndexExpr::Literal(bits) => u8::try_from(bits)
+                IndexExpr::Literal(bits) => u16::try_from(bits)
                     .ok()
                     .and_then(radix_types::BitsWidth::from_bits)
                     .map(Type::Bits),

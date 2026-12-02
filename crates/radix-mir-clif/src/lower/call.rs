@@ -176,7 +176,11 @@ impl ModuleState<'_> {
         if function.error_ty.is_some() {
             signature.returns.push(AbiParam::new(types::I8));
         }
-        if let Some(cl) = rep.cl_type() {
+        if super::wide_limbs::is_wide_rep(rep) {
+            // Wide fixed-width returns use a caller-owned stack slot pointer appended after user
+            // parameters (sret), avoiding arena allocation on function return.
+            signature.params.push(AbiParam::new(self.pointer));
+        } else if let Some(cl) = rep.cl_type() {
             signature.returns.push(AbiParam::new(cl));
         }
         if let Some(error_ty) = function.error_ty {
@@ -323,23 +327,32 @@ impl FunctionLower<'_, '_> {
         {
             return Err(Decline::new("u64 call result without exact flow"));
         }
-        let mut values = Vec::with_capacity(args.len() + 2);
+        let mut values = Vec::with_capacity(args.len() + 3);
         values.push(self.abi.arena());
         values.extend(environment);
         let by_address = self.address_flags(id);
         let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        let wide_sret = super::wide_limbs::wide_rep_bits(result_rep).map(|bits| {
+            let sret = match destination {
+                Some(dest) => self.wide_dest_stack_addr(dest, bits),
+                None => self.alloc_wide_stack_slot(bits),
+            };
+            values.push(sret);
+            sret
+        });
         self.publish_tensors();
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
         if let Some(destination) = destination
-            && let Some(result) = results.first()
+            && let Some(result) = wide_sret.or_else(|| results.first().copied())
         {
             // WHY: MIR widens implicitly by slot type; a `T` result stored in a `T ∪ none` slot
             // must be boxed here, as indirect and failable calls already do.
             let (variable, slot_rep) = self.place_slot(destination)?;
-            let result = self.coerce(*result, result_rep, slot_rep)?;
+            let result = self.coerce(result, result_rep, slot_rep)?;
             let result = self.pattern_result(destination, result);
+            let result = self.copy_wide_into_place(destination, result, slot_rep)?;
             self.define_slot(variable, result);
         }
         Ok(())
@@ -407,15 +420,22 @@ impl FunctionLower<'_, '_> {
             .collect::<Lowered<_>>()?;
         let result_rep = rep_of(self.state.input.types, function.return_ty)?;
         let reference = self.function_ref(id)?;
-        let mut values = Vec::with_capacity(args.len() + 2);
+        let mut values = Vec::with_capacity(args.len() + 3);
         values.push(self.abi.arena());
         let by_address = self.address_flags(id);
         let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        let wide_sret = super::wide_limbs::wide_rep_bits(result_rep).map(|bits| {
+            let sret = self.alloc_wide_stack_slot(bits);
+            values.push(sret);
+            sret
+        });
         self.publish_tensors();
         let call = self.builder.ins().call(reference, &values);
         let results = self.builder.inst_results(call).to_vec();
         self.read_back_arguments(args, &returns)?;
-        Ok(results.first().map(|result| (*result, result_rep)))
+        Ok(wide_sret
+            .or_else(|| results.first().copied())
+            .map(|result| (result, result_rep)))
     }
 
     /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
@@ -1151,6 +1171,7 @@ impl FunctionLower<'_, '_> {
         {
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
+            let result = self.copy_wide_into_place(destination, result, slot_rep)?;
             self.define_slot(variable, result);
         }
         Ok(())
@@ -1222,6 +1243,14 @@ impl FunctionLower<'_, '_> {
             TryTarget::Indirect(..) => None,
         };
         let returns = self.call_arguments(&by_address, args, &param_reps, direct, &mut values)?;
+        let wide_sret = super::wide_limbs::wide_rep_bits(result_rep).map(|bits| {
+            let sret = match destination {
+                Some(dest) => self.wide_dest_stack_addr(dest, bits),
+                None => self.alloc_wide_stack_slot(bits),
+            };
+            values.push(sret);
+            sret
+        });
         let error_target = self.block(error_block)?;
         let call_block = self.builder.create_block();
         if let Some(shape_error) = self.device.shape_error.take_for_try_call() {
@@ -1278,12 +1307,16 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(succeeded);
         self.read_back_arguments(args, &returns)?;
         if let (Some(destination), true) = (destination, result_rep != Rep::Unit) {
-            let result = *results
-                .get(1)
-                .ok_or_else(|| Decline::new("failable call result"))?;
+            let result = match wide_sret {
+                Some(sret) => sret,
+                None => *results
+                    .get(1)
+                    .ok_or_else(|| Decline::new("failable call result"))?,
+            };
             let (variable, slot_rep) = self.place_slot(destination)?;
             let result = self.coerce(result, result_rep, slot_rep)?;
             let result = self.pattern_result(destination, result);
+            let result = self.copy_wide_into_place(destination, result, slot_rep)?;
             self.define_slot(variable, result);
         }
         self.builder.ins().jump(ok_target, &[]);
@@ -1401,7 +1434,9 @@ impl FunctionLower<'_, '_> {
         let result = rep_of(types_table, MirType::semantic(signature.ret))?;
         let error = rep_of(types_table, MirType::semantic(err))?;
         abi_signature.returns.push(AbiParam::new(types::I8));
-        if let Some(cl) = result.cl_type() {
+        if super::wide_limbs::is_wide_rep(result) {
+            abi_signature.params.push(AbiParam::new(self.state.pointer));
+        } else if let Some(cl) = result.cl_type() {
             abi_signature.returns.push(AbiParam::new(cl));
         }
         abi_signature.returns.push(AbiParam::new(types::I64));
@@ -2089,14 +2124,8 @@ impl FunctionLower<'_, '_> {
                 }
                 _ => return Err(Decline::new("unsupported sermo frame field")),
             };
-            let position = self.builder.ins().iconst(
-                types::I64,
-                i64::try_from(position).map_err(|_| Decline::new("sermo frame field index"))?,
-            );
-            let field_text = self.text_literal(field_name.as_bytes())?;
             let tag = self.cell_tag_value(field_rep, field_ty)?;
-            let bits = self.element_bits(value, field_rep);
-            self.call_runtime(&abi::RECORD_SET, &[record, position, field_text, tag, bits])?;
+            self.set_record_field(record, position, &field_name, tag, value, field_rep, false)?;
         }
         let some = self.wrap_some(record, Rep::Record)?;
         self.builder.def_var(variable, some);
@@ -2360,12 +2389,16 @@ impl FunctionLower<'_, '_> {
     /// Publish mutable slots through saved addresses before return.
     pub(super) fn write_back_pointer_params(&mut self) -> Lowered<()> {
         for (slot, address) in self.slots.pointer_params_snapshot() {
-            let (variable, _) = self.slot(slot)?;
+            let (variable, rep) = self.slot(slot)?;
             let value = self.builder.use_var(variable);
             let address = self.builder.use_var(address);
-            self.builder
-                .ins()
-                .store(MemFlagsData::new(), value, address, 0);
+            if let Some(bits) = super::wide_limbs::wide_rep_bits(rep) {
+                self.copy_wide_to_addr(address, value, bits)?;
+            } else {
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), value, address, 0);
+            }
         }
         Ok(())
     }
@@ -2473,16 +2506,24 @@ impl FunctionLower<'_, '_> {
                     .copied()
                     .ok_or_else(|| Decline::new("reference parameter"))?;
                 let writes_back = matches!(arg, MirOperand::Place(_) | MirOperand::Temp(_));
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    8,
-                    3,
-                ));
                 let pointer = self.state.pointer;
-                let address = self.builder.ins().stack_addr(pointer, slot, 0);
-                self.builder
-                    .ins()
-                    .store(MemFlagsData::new(), value, address, 0);
+                let (slot, address) = if let Some(bits) = super::wide_limbs::wide_rep_bits(rep) {
+                    let slot = self.alloc_wide_stack_slot_raw(bits);
+                    let address = self.builder.ins().stack_addr(pointer, slot, 0);
+                    self.copy_wide_to_addr(address, value, bits)?;
+                    (slot, address)
+                } else {
+                    let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
+                        StackSlotKind::ExplicitSlot,
+                        8,
+                        3,
+                    ));
+                    let address = self.builder.ins().stack_addr(pointer, slot, 0);
+                    self.builder
+                        .ins()
+                        .store(MemFlagsData::new(), value, address, 0);
+                    (slot, address)
+                };
                 values.push(address);
                 if writes_back {
                     let plan = self.copy_out_plan(callee, position, arg)?;
@@ -2507,7 +2548,11 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("unit parameter"))?;
             let pointer = self.state.pointer;
             let address = self.builder.ins().stack_addr(pointer, *slot, 0);
-            let value = self.builder.ins().load(cl, MemFlagsData::new(), address, 0);
+            let value = if super::wide_limbs::is_wide_rep(*rep) {
+                address
+            } else {
+                self.builder.ins().load(cl, MemFlagsData::new(), address, 0)
+            };
             // Mutable u64 arguments cross the ABI as bit patterns; restore them unsigned.
             let unsigned_u64 = *rep == Rep::Int && self.u64_sized_operand(&args[*position]);
             match &args[*position] {
@@ -2520,6 +2565,7 @@ impl FunctionLower<'_, '_> {
                     } else {
                         self.fit_int(value, wide && rep == Rep::Int)?
                     };
+                    let value = self.copy_wide_into_place(place, value, slot_rep)?;
                     self.define_slot(variable, value);
                 }
                 MirOperand::Place(place) => {
@@ -2536,6 +2582,8 @@ impl FunctionLower<'_, '_> {
                     } else {
                         self.fit_int(value, wide && rep == Rep::Int)?
                     };
+                    let temp_place = MirPlace::temp(*id);
+                    let value = self.copy_wide_into_place(&temp_place, value, slot_rep)?;
                     self.define_slot(variable, value);
                 }
                 _ => {

@@ -53,17 +53,35 @@ fn mixed_widths_join_by_range_not_by_identity() {
     let decls = "sit u8 a ← 1\nsit i16 b ← 1";
     assert_eq!(width_of(decls, "a + b"), Some(I32));
     let decls = "sit i32 a ← 1\nsit i64 b ← 1";
-    assert_eq!(width_of(decls, "a + b"), Some(I64));
+    assert_eq!(
+        width_of(decls, "a + b"),
+        Some(NumericWidth::SignedBits(128))
+    );
 }
 
 #[test]
-fn sixty_four_bit_cap_keeps_the_sign() {
+fn wide_widening_past_64_bits_keeps_the_sign() {
     let decls = "sit u64 a ← 1\nsit u64 b ← 1";
-    assert_eq!(width_of(decls, "a - b"), Some(I64));
-    assert_eq!(width_of(decls, "a + b"), Some(U64));
-    assert_eq!(width_of(decls, "a * b"), Some(U64));
-    assert_eq!(width_of(decls, "a + 1"), Some(U64));
-    assert_eq!(width_of(decls, "a - 1"), Some(I64));
+    assert_eq!(
+        width_of(decls, "a - b"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a + b"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a * b"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a + 1"),
+        Some(NumericWidth::UnsignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a - 1"),
+        Some(NumericWidth::SignedBits(128))
+    );
     let decls = "sit u32 a ← 1\nsit u32 b ← 1";
     assert_eq!(width_of(decls, "a - b"), Some(I64));
 }
@@ -110,40 +128,56 @@ fn branch_join_is_the_smallest_type_holding_both() {
 }
 
 #[test]
-fn u64_with_signed_typed_operand_rejects() {
-    for op in ["+", "-", "*", "/", "%"] {
-        test_support::assert_analysis_rejects_with_id_la(
-            &format!("functio f(u64 a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-        );
-    }
-    test_support::assert_analysis_rejects_with_id_la(
-        "functio f(i64 a, u64 b) {\n    sit _ r ← a + b\n}\n",
-        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+fn u64_with_signed_typed_operand_widens_to_i128() {
+    let decls = "sit u64 a ← 10\nsit i32 b ← -1";
+    assert_eq!(
+        width_of(decls, "a + b"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a - b"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a * b"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a / b"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(width_of(decls, "a % b"), Some(NumericWidth::I32));
+    let decls64 = "sit i64 a ← -1\nsit u64 b ← 10";
+    assert_eq!(
+        width_of(decls64, "a + b"),
+        Some(NumericWidth::SignedBits(128))
     );
 }
 
 #[test]
-fn u64_with_signed_bitwise_operand_rejects() {
+fn u64_with_signed_bitwise_operand_widens_losslessly() {
+    let decls = "sit u64 a ← 10\nsit i32 b ← -1";
+    assert_eq!(width_of(decls, "a ∧ b"), Some(U64));
+    for op in ["∨", "⊻"] {
+        assert_eq!(
+            width_of(decls, &format!("a {op} b")),
+            Some(NumericWidth::SignedBits(128))
+        );
+    }
+    let mod_decls = "sit modulus<u64> a ← 10\nsit i32 b ← -1";
     for op in ["∧", "∨", "⊻"] {
-        test_support::assert_analysis_rejects_with_id_la(
-            &format!("functio f(u64 a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-        );
-        test_support::assert_analysis_rejects_with_id_la(
-            &format!("functio f(modulus<u64> a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-        );
+        test_support::assert_analysis_accepts_la(&format!(
+            "incipit {{\n{mod_decls}\nsit _ r ← a {op} b\n}}\n"
+        ));
     }
 }
 
 #[test]
-fn u64_range_endpoint_beside_signed_typed_endpoint_rejects() {
+fn u64_range_endpoint_beside_signed_typed_endpoint_joins_to_i128() {
     for (a, b) in [("u64 a", "numerus b"), ("i32 a", "u64 b")] {
-        test_support::assert_analysis_rejects_with_id_la(
-            &format!("functio f({a}, {b}) {{\n    sit _ r ← a‥b\n}}\n"),
-            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
-        );
+        test_support::assert_analysis_accepts_la(&format!(
+            "functio f({a}, {b}) {{\n    sit _ r ← a‥b\n}}\n"
+        ));
     }
     test_support::assert_analysis_accepts_la("functio f(u64 a) {\n    sit _ r ← 0‥a\n}\n");
 }
@@ -173,7 +207,7 @@ fn modular_and_saturating_words_land_plain_in_inferred_slots() {
 fn signed_negation_grows() {
     assert_eq!(width_of(I8S, "-a"), Some(I16));
     let decls = "sit i64 a ← 1";
-    assert_eq!(width_of(decls, "-a"), Some(I64));
+    assert_eq!(width_of(decls, "-a"), Some(NumericWidth::SignedBits(128)));
     assert_eq!(width_of(U8S, "a + b + a"), Some(U32));
 }
 
@@ -194,7 +228,10 @@ fn failable_value_twins_type_by_range_like_their_operators() {
     assert_eq!(width_of(U8S, "a.divisa(b)"), Some(U8));
     assert_eq!(width_of(U8S, "a.divisa(2)"), Some(U8));
     assert_eq!(width_of(U8S, "a.sinistrata(1)"), Some(U16));
-    assert_eq!(width_of(U8S, "a.sinistrata(b)"), Some(U64));
+    assert_eq!(
+        width_of(U8S, "a.sinistrata(b)"),
+        Some(NumericWidth::UnsignedBits(512))
+    );
     let decls = "sit i8 a ← 100\nsit i8 b ← 3";
     assert_eq!(width_of(decls, "a.divisa(b)"), Some(I16));
     assert_eq!(width_of(decls, "a.divisa(-1)"), Some(I16));
@@ -203,10 +240,16 @@ fn failable_value_twins_type_by_range_like_their_operators() {
     let decls = "sit i32 a ← 100000\nsit i32 b ← 3";
     assert_eq!(width_of(decls, "a.sinistrata(20)"), Some(I64));
     assert_eq!(width_of(decls, "a.divisa(b)"), Some(I64));
-    // The 64-bit widths and unbounded carriers keep the registry result.
+    // 64-bit widths now widen to 128-bit power-of-two containers; unbounded stays inf.
     let decls = "sit i64 a ← 1\nsit i64 b ← 1";
-    assert_eq!(width_of(decls, "a.divisa(b)"), Some(I64));
-    assert_eq!(width_of(decls, "a.sinistrata(20)"), Some(I64));
+    assert_eq!(
+        width_of(decls, "a.divisa(b)"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "a.sinistrata(20)"),
+        Some(NumericWidth::SignedBits(128))
+    );
     let decls = "sit inf a ← 1\nsit inf b ← 1";
     assert_eq!(width_of(decls, "a.divisa(b)"), Some(NumericWidth::Inf));
     assert_eq!(width_of(decls, "a.sinistrata(2)"), Some(NumericWidth::Inf));
@@ -289,4 +332,24 @@ fn word_value_method_comparisons_remain_valid() {
             test_support::assert_accepts_la(&source);
         }
     }
+}
+
+#[test]
+fn runtime_left_shift_widens_without_under_approximating() {
+    assert_eq!(
+        width_of("varia u8 sh ← 128\n", "1 ⇐ sh"),
+        Some(NumericWidth::UnsignedBits(256))
+    );
+    assert_eq!(
+        width_of("varia u8 a ← 1\nvaria u8 sh ← 128\n", "a ⇐ sh"),
+        Some(NumericWidth::UnsignedBits(512))
+    );
+    assert_eq!(
+        width_of("varia u16 sh ← 128\n", "1 ⇐ sh"),
+        Some(NumericWidth::Inf)
+    );
+    assert_eq!(
+        width_of("varia numerus sh ← 128\n", "1 ⇐ sh"),
+        Some(NumericWidth::Inf)
+    );
 }

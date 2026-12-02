@@ -399,7 +399,7 @@ impl Emitter<'_> {
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.marker().to_owned()
             }
-            Elem::Bits(width) => width.faber_marker().to_owned(),
+            Elem::Bits(width) => width.faber_marker().into_owned(),
             Elem::OptionalInt => "opt_i64".to_owned(),
             // Keep tensor families apart from same-width scalar cells.
             Elem::Tensor(element) => format!("tensor_{}", element.family().marker()),

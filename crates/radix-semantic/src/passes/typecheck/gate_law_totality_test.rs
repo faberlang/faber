@@ -33,7 +33,6 @@ use radix_diagnostics::DiagnosticId;
 use crate::test_support;
 
 const EXACT_EQ: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
-const ARITH_U64_SIGNED: DiagnosticId = DiagnosticId::U64SignedArithmeticRequiresConversion;
 const ARITH_FAMILY_CROSSING: DiagnosticId = DiagnosticId::NumericFamilyCrossingRequiresConversion;
 
 const fn join() -> Pin {
@@ -186,13 +185,13 @@ const TABLE: [[Pin; 9]; 9] = [
         join(),
         join(),
     ],
-    // + - * / % — d11-6 U3: integer widths join by the range rule; float and
-    // decimal widths join by the lossless lattice; `u64` with a signed typed
-    // operand (ruling 8) and any number-family crossing (ruling 16) reject.
+    // + - * / % — integer widths join by the exact range rule (#5622 widens
+    // u64 with signed operands to i128); float and decimal widths join by the
+    // lossless lattice; number-family crossings (ruling 16) reject.
     [
         join(),
         join(),
-        reject(ARITH_U64_SIGNED),
+        join(),
         reject(ARITH_FAMILY_CROSSING),
         reject(ARITH_FAMILY_CROSSING),
         join(),
@@ -303,7 +302,7 @@ fn gate_law_table_is_total() {
             }
         }
     }
-    assert_eq!((joins, rejects), (71, 10));
+    assert_eq!((joins, rejects), (72, 9));
 }
 
 /// Live reprobe: every cell's probe must meet its pin against the current

@@ -293,13 +293,42 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             );
         }
         match value {
-            // Canonical `Magnus` values are outside both 64-bit carriers, so none fit a bounded
-            // integer width; accepting the host carrier would bypass magnitude checking.
-            Value::Magnus(_) => self.recover_or_fail(
-                recovery,
-                span,
-                trap_text::conversion_out_of_range("numerus", "numerus"),
-            ),
+            // Canonical `Magnus` values are outside both 64-bit carriers: wide widths (`> 64`)
+            // admit those inside their range, while <=64-bit widths fail closed.
+            Value::Magnus(big) => {
+                if width.contains_magnus(&big) {
+                    Ok(crate::inf::from_magnus((*big).clone()))
+                } else {
+                    self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_out_of_range("numerus", "numerus"),
+                    )
+                }
+            }
+            Value::Str(text) if width.is_wide_int() => {
+                let radix = match self.numerus_radix(params) {
+                    Some(2) => handroll::Radix::Bin,
+                    Some(8) => handroll::Radix::Oct,
+                    Some(16) => handroll::Radix::Hex,
+                    _ => handroll::Radix::Dec,
+                };
+                match handroll::Magnus::parse_radix(&text, radix) {
+                    Ok(parsed) if width.contains_magnus(&parsed) => {
+                        Ok(crate::inf::from_magnus(parsed))
+                    }
+                    Ok(_) => self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
+                    ),
+                    Err(_) => self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+                    ),
+                }
+            }
             Value::Str(text) => match self.parse_textus_numerus(&text, params) {
                 // Parsing into the wider carrier must not admit text outside the destination
                 // width, but must preserve the unsigned upper half through `u64::MAX`.
@@ -342,6 +371,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
                 Ok(Value::Int(v))
             }
+            Value::UInt(v) if width.is_wide_int() => Ok(Value::UInt(v)),
             Value::UInt(v) if width.is_unsigned_int() => {
                 let (_, hi) = int_width_range(width);
                 if v as u128 <= hi as u128 {
@@ -2187,6 +2217,9 @@ pub(super) fn numerus_fits_width(v: i64, width: NumericWidth) -> bool {
 
 /// Whether an exact integer lies in the declared width's range.
 fn exact_fits_width(v: i128, width: NumericWidth) -> bool {
+    if width.is_wide_int() {
+        return width.contains_magnus(&handroll::Magnus::from_i128(v));
+    }
     let (lo, hi) = int_width_range(width);
     (lo..=hi).contains(&v)
 }

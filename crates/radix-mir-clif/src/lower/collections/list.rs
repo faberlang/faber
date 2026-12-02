@@ -231,8 +231,7 @@ impl FunctionLower<'_, '_> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits(value, item_rep);
-        self.call_runtime(&abi::LIST_PUSH, &[handle, tag, bits])?;
+        self.push_list_element(handle, tag, value, item_rep)?;
         Ok(())
     }
 
@@ -250,7 +249,7 @@ impl FunctionLower<'_, '_> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits(value, item_rep);
+        let bits = self.element_bits_unpinned(value, item_rep);
         let found = self.call_runtime(&abi::LIST_CONTAINS, &[handle, tag, bits])?;
         self.finish_collection(destination, (found, Rep::Bool))
     }
@@ -333,7 +332,7 @@ impl FunctionLower<'_, '_> {
         let element = self.element_type(self.operand_type(receiver)?)?;
         let (value, item_rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(item_rep, element)?;
-        let bits = self.element_bits(value, item_rep);
+        let bits = self.element_bits_unpinned(value, item_rep);
         let appended = self.call_runtime(&abi::LIST_APPENDED, &[handle, tag, bits])?;
         self.finish_collection(destination, (appended, Rep::List))
     }

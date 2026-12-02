@@ -168,3 +168,45 @@ fn non_byte_bits_are_admitted_on_native_and_ir_targets_and_refused_elsewhere() {
         );
     }
 }
+
+#[test]
+fn wide_bits_admitted_on_host_and_128_on_rust_but_refused_on_metal_and_secondary_targets() {
+    let mut b128_types = TypeTable::new();
+    let _b128 = b128_types.bits(BitsWidth::Width(128));
+    for admitted in [
+        Target::HirFaber,
+        Target::HirRust,
+        Target::MirStepper,
+        Target::MirFmir,
+        Target::MirFmirBinary,
+        Target::MirClif,
+    ] {
+        assert!(
+            reject_bits_type(&b128_types, admitted).is_ok(),
+            "expected {admitted:?} to admit b128"
+        );
+    }
+    for refused in [
+        Target::MirMetal,
+        Target::HirC,
+        Target::HirGo,
+        Target::HirTypeScript,
+        Target::MirWasm,
+    ] {
+        let err = reject_bits_type(&b128_types, refused)
+            .expect_err(&format!("expected {refused:?} to refuse b128"));
+        assert!(
+            err.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "wide_bits_target_unsupported_not_yet"
+            }),
+            "expected wide_bits_target_unsupported_not_yet for {refused:?}, got {err:?}"
+        );
+    }
+
+    let mut b256_types = TypeTable::new();
+    let _b256 = b256_types.bits(BitsWidth::Width(256));
+    assert!(reject_bits_type(&b256_types, Target::MirClif).is_ok());
+    assert!(reject_bits_type(&b256_types, Target::MirStepper).is_ok());
+    assert!(reject_bits_type(&b256_types, Target::HirRust).is_err());
+    assert!(reject_bits_type(&b256_types, Target::MirMetal).is_err());
+}

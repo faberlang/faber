@@ -75,6 +75,7 @@ mod state;
 mod stepped;
 mod store;
 mod wide;
+mod wide_limbs;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     MemberTest, byte_element, bytes_tensor_conversion, bytes_u64_read,
@@ -248,6 +249,8 @@ pub(crate) enum Rep {
     Dec,
     /// Unbounded integer handle.
     Inf,
+    /// Fixed-width wide integer handle (`signed[65..=65535]` / `unsigned[65..=65535]`).
+    WideInt(NumericWidth),
     /// Instant handle with nanosecond count and precision.
     Ins,
     /// Device-bridge tensor registry handle; nonzero `i64`, zero only before binding.
@@ -271,6 +274,7 @@ impl Rep {
             | Self::Match
             | Self::Dec
             | Self::Inf
+            | Self::WideInt(_)
             | Self::Ins
             | Self::Bits(_)
             | Self::Words
@@ -544,6 +548,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             }
             NumericWidth::D64 | NumericWidth::DecimalBits(_) => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
+            width if width.is_wide_int() => Ok(Rep::WideInt(*width)),
             // A packed element or scalar crosses as its widened integer carrier; the K-bit
             // range ruling lives at the tensor cell stores the bridge and the interpreter
             // both check, not in the carrier.
@@ -555,6 +560,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         },
         Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {
             Ok(Rep::Inf)
+        }
+        Type::ModularWord(width) | Type::SaturatingWord(width) if width.is_wide_int() => {
+            Ok(Rep::WideInt(*width))
         }
         Type::ModularWord(width) | Type::SaturatingWord(width)
             if width.integer_range().is_some() =>
@@ -661,8 +669,10 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
             let (bits, signed) = radix_mir::non_native_int_width(*width)?;
             abi::device::packed_kind_code(bits, signed)
         }
-        Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) => {
-            abi::device::packed_kind_code(*bits, false)
+        Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) =>
+        {
+            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
+            abi::device::packed_kind_code(*bits as u8, false)
         }
         Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => {
             abi::device::packed_float_kind_code(
@@ -1006,6 +1016,8 @@ struct FunctionLower<'f, 'a> {
     call_refs: CallRefCache<FuncRef>,
     /// Lazy stepped-cursor walks and static conversation (`sermo`) protocol facts.
     protocol: ProtocolState,
+    /// Dedicated stack slots holding fixed-width wide integer / wide bits values by slot.
+    wide_stack_slots: FxHashMap<Slot, (StackSlot, u16)>,
 }
 
 /// Seal all synthetic edges before defining the declared body.
@@ -1076,7 +1088,13 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         } else {
             BodyMode::Ordinary
         };
-        let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit);
+        let wide_sret = if !function.is_generator && wide_limbs::is_wide_rep(ret_rep) {
+            entry_params.last().copied()
+        } else {
+            None
+        };
+        let abi = FunctionAbi::new(arena, body_mode, ret_rep, return_rounding, error_exit)
+            .with_wide_sret(wide_sret);
         let mut lower = FunctionLower {
             builder,
             state,
@@ -1088,6 +1106,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             device: DeviceLowerState::default(),
             call_refs: CallRefCache::default(),
             protocol: ProtocolState::default(),
+            wide_stack_slots: FxHashMap::default(),
         };
         lower.run(function, entry)?;
         lower.builder.seal_all_blocks();
@@ -1209,8 +1228,25 @@ impl FunctionLower<'_, '_> {
             MirPlaceBase::Local(_) => None,
         };
         let (computed, rep) = match (&value.kind, target_rep) {
+            (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width))
+                if width.is_wide() =>
+            {
+                (
+                    Some(self.wide_limbs_constant(constant, width.bits_u16(), false, true)?),
+                    Rep::Bits(width),
+                )
+            }
             (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width)) => {
                 (Some(self.bits_constant(constant)?), Rep::Bits(width))
+            }
+            (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::WideInt(width)) => {
+                let bits = width
+                    .int_bit_width()
+                    .ok_or_else(|| Decline::new("wide constant width missing"))?;
+                (
+                    Some(self.wide_limbs_constant(constant, bits, width.is_signed_int(), false)?),
+                    Rep::WideInt(width),
+                )
             }
             _ => self.value(value, wrapping_reduction)?,
         };
@@ -1221,7 +1257,9 @@ impl FunctionLower<'_, '_> {
             self.device.roots.record_block_tensor(handle);
         }
         let computed = match computed {
-            Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
+            Some(computed)
+                if rep == Rep::Int && !matches!(target_rep, Rep::Inf | Rep::WideInt(_)) =>
+            {
                 let wide = place.projections.is_empty()
                     && self.int_carriers.is_wide_slot(Self::base_slot(place));
                 let target_type = self.place_type(place)?;
@@ -1343,6 +1381,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
+            let computed = self.copy_wide_into_place(place, computed, slot_rep)?;
             self.define_slot(variable, computed);
         }
         Ok(())
@@ -1515,6 +1554,16 @@ impl FunctionLower<'_, '_> {
                     let negated = negated.ok_or_else(|| Decline::new("inf result"))?;
                     return Ok((Some(negated), Rep::Inf));
                 }
+                if let Rep::WideInt(width) = rep_of(self.state.input.types, value.ty)? {
+                    let (computed, rep) = self.wide_limbs_unary(*op, operand, width)?;
+                    return Ok((Some(computed), rep));
+                }
+                if let Rep::Bits(width) = rep_of(self.state.input.types, value.ty)?
+                    && width.is_wide()
+                {
+                    let (computed, rep) = self.wide_bits_unary(*op, operand, width)?;
+                    return Ok((Some(computed), rep));
+                }
                 let (computed, rep) = self.unary(*op, operand, cap)?;
                 Ok((Some(computed), rep))
             }
@@ -1581,12 +1630,17 @@ impl FunctionLower<'_, '_> {
                     && let (Some(value), have) = self.returned_value(operand)?
                 {
                     let value = self.coerce(value, have, self.abi.ret_rep())?;
-                    let value = if self.abi.return_rounding() == ReturnRounding::F32 {
-                        self.round_f32(value)
+                    if let Some(sret) = self.abi.wide_sret() {
+                        let bits = wide_limbs::wide_rep_bits(self.abi.ret_rep()).unwrap_or(128);
+                        self.copy_wide_to_addr(sret, value, bits)?;
                     } else {
-                        value
-                    };
-                    results.push(value);
+                        let value = if self.abi.return_rounding() == ReturnRounding::F32 {
+                            self.round_f32(value)
+                        } else {
+                            value
+                        };
+                        results.push(value);
+                    }
                 }
                 if self.abi.is_failable() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
@@ -1679,6 +1733,32 @@ impl FunctionLower<'_, '_> {
                     let order = self
                         .call_runtime(&abi::INF_COMPARE, &[value, literal])?
                         .ok_or_else(|| Decline::new("inf comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
+                }
+                (Rep::WideInt(w), Rep::Int | Rep::Inf | Rep::WideInt(_)) => {
+                    let bits = w
+                        .int_bit_width()
+                        .ok_or_else(|| Decline::new("wide switch width missing"))?;
+                    let literal = self.wide_limbs_operand(
+                        literal,
+                        literal_rep,
+                        bits,
+                        w.is_signed_int(),
+                        false,
+                    )?;
+                    let order = self
+                        .call_runtime(&abi::WIDE_LIMBS_CMP, &[value, literal])?
+                        .ok_or_else(|| Decline::new("wide comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
+                }
+                (Rep::Bits(w), Rep::Int | Rep::Inf | Rep::Bits(_)) if w.is_wide() => {
+                    let literal =
+                        self.wide_limbs_operand(literal, literal_rep, w.bits_u16(), false, true)?;
+                    let order = self
+                        .call_runtime(&abi::WIDE_LIMBS_CMP, &[value, literal])?
+                        .ok_or_else(|| Decline::new("wide bits comparison result"))?;
                     let zero = self.builder.ins().iconst(types::I32, 0);
                     self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }

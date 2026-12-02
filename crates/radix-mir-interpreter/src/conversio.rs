@@ -332,15 +332,45 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.convert_to_octeti_from(value, source_ty, params, span)
             }
             // `uN ↦ bits[N]` and `bits[N] ↦ bits[N]` at one width keep the pattern
-            // masked to `N` bits; bits live as unsigned cells.
-            Type::Bits(width) => match value {
-                Value::UInt(v) => Ok(Value::UInt(v & width.mask_u64())),
-                Value::Int(v) => Ok(Value::UInt(v.cast_unsigned() & width.mask_u64())),
-                other => Err(RunnerError::not_yet(
-                    span,
-                    &format!("runtime conversio to bits from {other:?}"),
-                )),
-            },
+            // masked to `N` bits; bits live as unsigned cells (or nonnegative Magnus > 64 bits).
+            Type::Bits(width) => {
+                if width.is_wide() {
+                    let Some(m) = crate::inf::to_magnus(&value) else {
+                        return Err(RunnerError::not_yet(
+                            span,
+                            &format!("runtime conversio to bits from {value:?}"),
+                        ));
+                    };
+                    let limbs =
+                        handroll::wide_limbs::limbs_from_magnus_wrapping(&m, width.bits_u16());
+                    if limbs.iter().skip(1).all(|&w| w == 0) {
+                        Ok(Value::UInt(limbs.first().copied().unwrap_or(0)))
+                    } else {
+                        Ok(Value::Magnus(Rc::new(
+                            handroll::wide_limbs::limbs_to_magnus_unsigned(
+                                &limbs,
+                                width.bits_u16(),
+                            ),
+                        )))
+                    }
+                } else {
+                    match value {
+                        Value::UInt(v) => Ok(Value::UInt(v & width.mask_u64())),
+                        Value::Int(v) => Ok(Value::UInt(v.cast_unsigned() & width.mask_u64())),
+                        Value::Magnus(m) => {
+                            let limbs = handroll::wide_limbs::limbs_from_magnus_wrapping(
+                                &m,
+                                width.bits_u16(),
+                            );
+                            Ok(Value::UInt(limbs.first().copied().unwrap_or(0)))
+                        }
+                        other => Err(RunnerError::not_yet(
+                            span,
+                            &format!("runtime conversio to bits from {other:?}"),
+                        )),
+                    }
+                }
+            }
             Type::Primitive(Primitive::Ascii) => self.convert_to_ascii(value, recovery, span),
             Type::Primitive(Primitive::Char) => {
                 self.convert_to_littera(value, params, recovery, span)
@@ -683,9 +713,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             (Type::Bits(width), Type::SizedNumeric(Primitive::Int, signed))
                 if is_signed_width(*signed) =>
             {
-                let pattern = bits_pattern(value)?;
-                let shift = 64 - width.bits();
-                Some(Value::Int((pattern << shift).cast_signed() >> shift))
+                if width.is_wide() {
+                    let m = crate::inf::to_magnus(value)?;
+                    let limbs =
+                        handroll::wide_limbs::limbs_from_magnus_wrapping(&m, width.bits_u16());
+                    let signed_val =
+                        handroll::wide_limbs::limbs_to_magnus_signed(&limbs, width.bits_u16());
+                    Some(crate::inf::from_magnus(signed_val))
+                } else {
+                    let pattern = bits_pattern(value)?;
+                    let shift = 64 - width.bits();
+                    Some(Value::Int((pattern << shift).cast_signed() >> shift))
+                }
             }
             (Type::Bits(width), Type::SizedNumeric(Primitive::Int, decimal))
                 if decimal.decimal_bit_width() == u8::try_from(width.bits()).ok() =>
@@ -716,13 +755,29 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             (Type::SizedNumeric(Primitive::Int, signed), Type::Bits(width))
                 if is_signed_width(*signed) =>
             {
-                let Value::Int(v) = value else { return None };
-                let mask = if width.bits() == 64 {
-                    u64::MAX
+                if width.is_wide() {
+                    let m = crate::inf::to_magnus(value)?;
+                    let limbs =
+                        handroll::wide_limbs::limbs_from_magnus_wrapping(&m, width.bits_u16());
+                    if limbs.iter().skip(1).all(|&w| w == 0) {
+                        Some(Value::UInt(limbs.first().copied().unwrap_or(0)))
+                    } else {
+                        Some(Value::Magnus(Rc::new(
+                            handroll::wide_limbs::limbs_to_magnus_unsigned(
+                                &limbs,
+                                width.bits_u16(),
+                            ),
+                        )))
+                    }
                 } else {
-                    (1u64 << width.bits()) - 1
-                };
-                Some(Value::UInt(v.cast_unsigned() & mask))
+                    let Value::Int(v) = value else { return None };
+                    let mask = if width.bits() == 64 {
+                        u64::MAX
+                    } else {
+                        (1u64 << width.bits()) - 1
+                    };
+                    Some(Value::UInt(v.cast_unsigned() & mask))
+                }
             }
             (Type::SizedNumeric(Primitive::Float, float), Type::Bits(width)) => {
                 pattern_from_float(value, *float, *width)

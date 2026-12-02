@@ -46,19 +46,28 @@ fn op(op: MirBinOp, a: &Value, b: &Value) -> Result<Value, RunnerError> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_bounded_result_width_keeps_the_64_bit_cap() {
-    // The bignum path is selected by the `inf` result width or a Magnus
-    // operand, never by magnitude: bounded arithmetic still traps at the cap.
-    let error = exact_int_binop(
+fn bounded_arithmetic_evaluates_exact_past_64_bits_until_store() {
+    // Issue #5622: host integer arithmetic evaluates exact values across arbitrary
+    // static widths and enforces width/policy only at the destination store.
+    let sum = exact_int_binop(
         &Value::UInt(u64::MAX),
-        &Value::Int(1),
+        &Value::UInt(u64::MAX),
         MirBinOp::Add,
-        NumericWidth::I64,
+        NumericWidth::UnsignedBits(128),
         Span::default(),
     )
     .expect("integer carriers")
-    .expect_err("u64::MAX + 1 traps in a bounded expression");
-    assert_eq!(error.issue, "runner_numerus_overflow");
+    .expect("u64::MAX + u64::MAX evaluates exact without mid-expression trap");
+    let avg = exact_int_binop(
+        &sum,
+        &Value::Int(2),
+        MirBinOp::Div,
+        NumericWidth::UnsignedBits(128),
+        Span::default(),
+    )
+    .expect("integer carriers")
+    .expect("exact quotient");
+    assert_eq!(avg, Value::UInt(u64::MAX));
 }
 
 // ---------------------------------------------------------------------------

@@ -82,7 +82,7 @@ macro_rules! define_diagnostic_registry {
 }
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
-pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990", "E1158"];
+pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990", "E1158", "E1296"];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
 ///
@@ -1476,7 +1476,6 @@ define_diagnostic_registry! {
     (StringIndexMustBeIntOrRange, "E1293", Error),
     (StringLiteralTooLong, "E1294", Error),
     (TupleIndexMustBeConstant, "E1295", Error),
-    (U64SignedArithmeticRequiresConversion, "E1296", Error),
     (UnsignedParamDefaultNotUnsigned, "E1297", Error),
     (UnsignedParamNegationRefused, "E1298", Error),
     (UnsignedParamTypeArgNotUnsigned, "E1299", Error),

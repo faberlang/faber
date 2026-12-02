@@ -19,12 +19,15 @@ use radix_types::{BitsWidth, Primitive, Type, TypeId, TypeTable};
 
 const ISSUE: &str = "bits_type_unsupported_on_target";
 const NON_BYTE_BITS_ISSUE: &str = "non_byte_bits_target_unsupported_not_yet";
+const WIDE_BITS_ISSUE: &str = "wide_bits_target_unsupported_not_yet";
 
 /// Level of raw-bits admission on a target.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BitsAdmission {
     None,
-    ByteAlignedOnly,
+    ByteAlignedUpTo64,
+    ByteAlignedUpTo128,
+    UpTo64,
     All,
 }
 
@@ -40,16 +43,16 @@ fn target_bits_admission(target: Target) -> BitsAdmission {
         | Target::MirStepper
         | Target::MirFmir
         | Target::MirFmirBinary
-        | Target::MirClif
-        | Target::MirMetal => BitsAdmission::All,
-        Target::HirRust
-        | Target::HirTypeScript
+        | Target::MirClif => BitsAdmission::All,
+        Target::MirMetal => BitsAdmission::UpTo64,
+        Target::HirRust => BitsAdmission::ByteAlignedUpTo128,
+        Target::HirTypeScript
         | Target::HirGo
         | Target::HirC
         | Target::HirSwift
         | Target::HirPython
         | Target::MirSexp
-        | Target::MirWasm => BitsAdmission::ByteAlignedOnly,
+        | Target::MirWasm => BitsAdmission::ByteAlignedUpTo64,
         _ => BitsAdmission::None,
     }
 }
@@ -63,9 +66,10 @@ fn target_bits_admission(target: Target) -> BitsAdmission {
 /// # Errors
 ///
 /// Returns [`CodegenError`] with issue `bits_type_unsupported_on_target` (or
-/// `non_byte_bits_target_unsupported_not_yet` for non-byte `bits[W]` on a target
-/// that only admits byte-aligned `b8..b64`), the marker, and the target's debug
-/// spelling when an authored width is refused.
+/// `non_byte_bits_target_unsupported_not_yet` for non-byte `bits[W]` /
+/// `wide_bits_target_unsupported_not_yet` for wide `bits[W]` beyond the target's
+/// maximum width), the marker, and the target's debug spelling when an authored
+/// width is refused.
 pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     match target_bits_admission(target) {
         BitsAdmission::None => {
@@ -83,7 +87,20 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
                 ],
             ))
         }
-        BitsAdmission::ByteAlignedOnly => {
+        BitsAdmission::ByteAlignedUpTo64 => {
+            if let Some(width) = types.first_wide_bits() {
+                let marker = width.faber_marker();
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the wide raw-bits type `{marker}` is not yet supported on the {target:?} target"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", WIDE_BITS_ISSUE),
+                        DiagnosticArg::new("type", marker),
+                        DiagnosticArg::new("target", format!("{target:?}")),
+                    ],
+                ));
+            }
             if let Some(width) = types.first_non_byte_bits() {
                 let marker = width.faber_marker();
                 return Err(CodegenError::not_yet(
@@ -92,6 +109,51 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
                     ),
                     vec![
                         DiagnosticArg::new("issue", NON_BYTE_BITS_ISSUE),
+                        DiagnosticArg::new("type", marker),
+                        DiagnosticArg::new("target", format!("{target:?}")),
+                    ],
+                ));
+            }
+            Ok(())
+        }
+        BitsAdmission::ByteAlignedUpTo128 => {
+            if let Some(width) = types.first_over_128_bits() {
+                let marker = width.faber_marker();
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the wide raw-bits type `{marker}` is not yet supported on the {target:?} target"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", WIDE_BITS_ISSUE),
+                        DiagnosticArg::new("type", marker),
+                        DiagnosticArg::new("target", format!("{target:?}")),
+                    ],
+                ));
+            }
+            if let Some(width) = types.first_non_byte_up_to_128_bits() {
+                let marker = width.faber_marker();
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the non-byte-aligned raw-bits type `{marker}` is not yet supported on the {target:?} target"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", NON_BYTE_BITS_ISSUE),
+                        DiagnosticArg::new("type", marker),
+                        DiagnosticArg::new("target", format!("{target:?}")),
+                    ],
+                ));
+            }
+            Ok(())
+        }
+        BitsAdmission::UpTo64 => {
+            if let Some(width) = types.first_wide_bits() {
+                let marker = width.faber_marker();
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the wide raw-bits type `{marker}` is not yet supported on the {target:?} target"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", WIDE_BITS_ISSUE),
                         DiagnosticArg::new("type", marker),
                         DiagnosticArg::new("target", format!("{target:?}")),
                     ],
@@ -135,7 +197,7 @@ fn element_bits(types: &TypeTable, ty: TypeId) -> (bool, Option<u32>) {
 fn element_label(types: &TypeTable, ty: TypeId) -> String {
     let ty = types.peel_access_marker(ty).1;
     match types.get(ty) {
-        Type::Bits(width) => width.faber_marker().to_owned(),
+        Type::Bits(width) => width.faber_marker().into_owned(),
         Type::SizedNumeric(_, width) => format!("{width:?}").to_lowercase(),
         Type::Primitive(primitive) => format!("{primitive:?}").to_lowercase(),
         other => format!("{other:?}"),

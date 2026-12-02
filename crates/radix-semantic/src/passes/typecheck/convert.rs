@@ -256,32 +256,32 @@ enum NumericFactFamily {
     /// Trapping signed integers, ranked by width.
     SignedInt {
         /// Bit width, or no proof for a symbolic width.
-        rank: Option<u8>,
+        rank: Option<u16>,
     },
     /// Trapping unsigned integers; widening to signed needs a strictly higher rank.
     UnsignedInt {
         /// Bit width, or no proof for a symbolic width.
-        rank: Option<u8>,
+        rank: Option<u16>,
     },
     /// Unsigned wrapping words, kept separate from trapping values for `∷`.
     Modular {
         /// Unsigned carrier rank, independent of the trapping family's policy.
-        rank: u8,
+        rank: u16,
     },
     /// Signed wrapping words, with the same width ordering as signed integers.
     ModularSigned {
         /// Signed carrier rank; the enclosing family records wrapping behavior.
-        rank: u8,
+        rank: u16,
     },
     /// Signed saturating words; equal width does not imply another policy's family.
     SaturatingSigned {
         /// Signed carrier rank; the enclosing family records saturating behavior.
-        rank: u8,
+        rank: u16,
     },
     /// Unsigned saturating words, widened only within this family by `admits`.
     SaturatingUnsigned {
         /// Unsigned carrier rank; the enclosing family records saturating behavior.
-        rank: u8,
+        rank: u16,
     },
     /// Floating point; `rank` is `None` for `bf16`, which carries no
     /// exactness proof here.
@@ -353,18 +353,18 @@ impl NumericFactFamily {
     }
 }
 
-/// Lossless-widening rank of a signed integer width (`i2`..`i64` by bit width);
+/// Lossless-widening rank of a signed integer width (`i2`..`signed[65535]` by bit width);
 /// `None` for every other width.
-fn signed_width_rank(width: NumericWidth) -> Option<u8> {
+fn signed_width_rank(width: NumericWidth) -> Option<u16> {
     width
         .is_signed_int()
         .then(|| width.int_bit_width())
         .flatten()
 }
 
-/// Lossless-widening rank of an unsigned integer width (`u1`..`u64` by bit width);
+/// Lossless-widening rank of an unsigned integer width (`u1`..`unsigned[65535]` by bit width);
 /// `None` for every other width.
-fn unsigned_width_rank(width: NumericWidth) -> Option<u8> {
+fn unsigned_width_rank(width: NumericWidth) -> Option<u16> {
     width
         .is_unsigned_int()
         .then(|| width.int_bit_width())

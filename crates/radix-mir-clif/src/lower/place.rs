@@ -43,11 +43,10 @@ impl FunctionLower<'_, '_> {
             value
         };
         let tag = self.cell_tag_value(rep, cell_ty)?;
-        let bits = self.element_bits(value, rep);
         match last {
             MirProjection::MatrixCell { row, column } => {
                 let index = self.matrix_cell_index(container_ty, *row, *column)?;
-                self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+                self.set_list_element(handle, index, tag, value, rep)?;
             }
             MirProjection::ComplexPart(part) => {
                 if handle_rep != Rep::Complex {
@@ -92,7 +91,7 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("lane of a non-vector"));
                 }
                 let lane = self.builder.ins().iconst(types::I64, i64::from(*lane));
-                self.call_runtime(&abi::LIST_SET, &[handle, lane, tag, bits])?;
+                self.set_list_element(handle, lane, tag, value, rep)?;
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
                 if handle_rep == Rep::Map =>
@@ -100,8 +99,7 @@ impl FunctionLower<'_, '_> {
                 let (key_ty, _) = self.map_types(container_ty)?;
                 let (key, key_rep) = self.element_operand(last_index, key_ty)?;
                 let key_tag = self.cell_tag_value(key_rep, key_ty)?;
-                let key = self.element_bits(key, key_rep);
-                self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, tag, bits])?;
+                self.set_map_entry(handle, key_tag, key, key_rep, tag, value, rep)?;
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
                 if handle_rep == Rep::Tensor =>
@@ -109,6 +107,7 @@ impl FunctionLower<'_, '_> {
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
+                let bits = self.element_bits(value, rep);
                 self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
@@ -118,12 +117,13 @@ impl FunctionLower<'_, '_> {
                 let (index_val, index_rep) = self.scalar(last_index)?;
                 let index = self.integer_index_for_operand(last_index, index_val, index_rep)?;
                 if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
+                    let bits = self.element_bits(value, rep);
                     let cell = self
                         .call_runtime(cell_abi, &[handle, index])?
                         .ok_or_else(|| Decline::new("typed list cell result"))?;
                     self.builder.ins().store(MemFlagsData::new(), bits, cell, 0);
                 } else {
-                    self.call_runtime(&abi::LIST_SET, &[handle, index, tag, bits])?;
+                    self.set_list_element(handle, index, tag, value, rep)?;
                 }
             }
             MirProjection::Field(name) => {
@@ -132,14 +132,14 @@ impl FunctionLower<'_, '_> {
                 }
                 let (position, _) = self.field_slot(container_ty, *name)?;
                 let field = self.state.input.interner.resolve(*name).to_owned();
-                self.inline_record_set(handle, position, &field, tag, bits)?;
+                self.set_record_field(handle, position, &field, tag, value, rep, true)?;
             }
             MirProjection::SharedCell => {
                 if handle_rep != Rep::List {
                     return Err(Decline::new("cell projection of a non-cell"));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                self.call_runtime(&abi::LIST_SET, &[handle, zero, tag, bits])?;
+                self.set_list_element(handle, zero, tag, value, rep)?;
             }
             MirProjection::VariantField { variant, field } => {
                 if handle_rep != Rep::Record {
@@ -147,7 +147,7 @@ impl FunctionLower<'_, '_> {
                 }
                 let (position, _) = self.variant_slot_for_type(container_ty, *variant, *field)?;
                 let name = self.state.input.interner.resolve(*field).to_owned();
-                self.inline_record_set(handle, position, &name, tag, bits)?;
+                self.set_record_field(handle, position, &name, tag, value, rep, true)?;
             }
             MirProjection::ClosureCapture {
                 environment,
@@ -167,7 +167,7 @@ impl FunctionLower<'_, '_> {
                     ));
                 }
                 let name = self.capture_name(*environment, position)?;
-                self.inline_record_set(handle, position, &name, tag, bits)?;
+                self.set_record_field(handle, position, &name, tag, value, rep, true)?;
             }
         }
         if self.element_read_copies(&container)? {

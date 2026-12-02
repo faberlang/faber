@@ -5252,10 +5252,6 @@ help = "请增大 {textus}<{magnitudo} N> 的容量或缩短字面量；如不�
 message = "元组下标访问需要编译期常量索引"
 help = "请使用字面量整数索引，例如 pair[0] 或 pair[1]"
 
-[diagnostics.E1296]
-message = "u64 与有符号整数在算术运算中没有无损公共类型"
-help = "请使用 `↦` 转换其中一侧，使双方均为 u64 或均为有符号整数（`a ↦ i64`），或使用 `a ↦ inf` 进行精确合并"
-
 [diagnostics.E1297]
 message = "默认类型 {rejected} 不是无符号参数 {param} 的固定无符号整数位宽"
 help = "请使用固定无符号整数位宽（u8、u16、u32 或 u64）作为无符号泛型参数的默认值"

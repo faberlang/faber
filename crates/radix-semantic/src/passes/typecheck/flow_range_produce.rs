@@ -446,6 +446,7 @@ impl TypeChecker<'_> {
         let absolute = self.declared_cell_range(expr).unwrap_or_else(|| {
             let (lo, hi) = self
                 .value_range(expr, self.value_type(expr))
+                .and_then(|r| r.to_int_range())
                 .map_or((None, None), |(lo, hi)| (finite(lo), finite(hi)));
             IntRange {
                 lo: lo.map(|value| Endpoint::new(BoundKey::Const(value), false)),

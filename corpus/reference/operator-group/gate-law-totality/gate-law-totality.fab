@@ -29,8 +29,8 @@ locale = "en"
 # Common mistakes:
 #   • Expecting `≡` to cross number families — bare integer widths compare by value.
 #   • Expecting `+` to cross number families — integer widths join (`u8 + u16`
-#     is exact, and range-checked where the result is stored), but int with
-#     float or decimal, and `u64` with a signed integer, need `↦` first.
+#     and `u64 + i8` are exact, widening by powers of two and range-checked
+#     where the result is stored), but int with float or decimal needs `↦`.
 #     Ordering and value equality compare across families with no `↦`, and
 #     compare exactly (`9007199254740993 ≅ 9007199254740992.0` is falsum).
 #   • Expecting decimal `≅`/`≈` to stay carrier-blind — the d64-scale join
@@ -50,7 +50,7 @@ locale = "en"
 #                     ≡/≢   ≅/≇   ≈/≉    <     ≼     >     ≽    arith   ↦
 # P1 int identical     J     J     J     J     J     J     J     J       J
 # P2 int cross-width   J     J     J     J     J     J     J     J       J
-# P3 signed×unsigned   J     J     J     J     J     J     J   R-u64³    J
+# P3 signed×unsigned   J     J     J     J     J     J     J     J       J
 # P4 int×f32           R-eq  J     J     J     J     J     J    R-fam    J
 # P5 int×f64           R-eq  J     J     J     J     J     J    R-fam    J
 # P6 f32×f64           R-eq  J     J     J     J     J     J     J       J
@@ -59,8 +59,6 @@ locale = "en"
 # P9 decimal×fractus   R-eq  R-eq²  R-eq²  R-ord R-ord R-ord R-ord R-fam    J
 #
 # R-eq    SEM010:equality_exact_types_required
-# R-u64³  SEM011:u64_signed_arithmetic_requires_conversion (a `u64` beside a
-#         signed integer has no lossless join; convert one side with `↦`)
 # R-fam   SEM011:numeric_family_crossing_requires_conversio (integer, decimal
 #         and float never mix implicitly in arithmetic or at a store; an
 #         untyped constant beside a number takes its family)

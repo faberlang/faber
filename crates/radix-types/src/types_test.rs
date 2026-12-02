@@ -47,9 +47,9 @@ fn concrete_parameterized_integer_interns_and_checks_extents() {
         types.concrete_parameterized_integer(one, true),
         Err(WidthLowerIssue::ParamIntInvalidWidth)
     );
-    let sixty_five = types.intern_index(IndexExpr::Literal(65));
+    let over_max = types.intern_index(IndexExpr::Literal(65536));
     assert_eq!(
-        types.concrete_parameterized_integer(sixty_five, false),
+        types.concrete_parameterized_integer(over_max, false),
         Err(WidthLowerIssue::ParamIntInvalidWidth)
     );
     let base = types.intern_index(IndexExpr::Literal(8));
@@ -157,22 +157,24 @@ fn concrete_parameterized_integer_matches_all_shorthand_widths() {
 
     let mut types = TypeTable::new();
     for signed in [true, false] {
-        for bits in 0..=65 {
+        for bits in [
+            0_u64, 1, 2, 7, 8, 16, 32, 63, 64, 65, 128, 256, 512, 65535, 65536,
+        ] {
             let index = types.intern_index(IndexExpr::Literal(bits));
             let expected_width = match (signed, bits) {
-                (true, 2..=64) => Some(match bits {
+                (true, 2..=65535) => Some(match bits {
                     8 => NumericWidth::I8,
                     16 => NumericWidth::I16,
                     32 => NumericWidth::I32,
                     64 => NumericWidth::I64,
-                    _ => NumericWidth::SignedBits(bits as u8),
+                    _ => NumericWidth::SignedBits(bits as u16),
                 }),
-                (false, 1..=64) => Some(match bits {
+                (false, 1..=65535) => Some(match bits {
                     8 => NumericWidth::U8,
                     16 => NumericWidth::U16,
                     32 => NumericWidth::U32,
                     64 => NumericWidth::U64,
-                    _ => NumericWidth::UnsignedBits(bits as u8),
+                    _ => NumericWidth::UnsignedBits(bits as u16),
                 }),
                 _ => None,
             };
@@ -307,11 +309,11 @@ fn symbolic_signed_unsigned_ctors_canonicalize_and_intern() {
         types.get(invalid_signed),
         &Type::SymbolicSigned { width: one }
     );
-    let sixty_five = types.intern_index(IndexExpr::Literal(65));
-    let invalid_unsigned = types.symbolic_unsigned(sixty_five);
+    let over_max = types.intern_index(IndexExpr::Literal(65536));
+    let invalid_unsigned = types.symbolic_unsigned(over_max);
     assert_eq!(
         types.get(invalid_unsigned),
-        &Type::SymbolicUnsigned { width: sixty_five }
+        &Type::SymbolicUnsigned { width: over_max }
     );
 
     // Hash distinguishes Signed vs Unsigned and preserves snapshot bounds.
@@ -3515,7 +3517,18 @@ fn parameterized_bits_widths_masks_ordering_and_symbolic_linear_equality() {
     use crate::{BitsWidth, IndexExpr, Type, add_index_terms, index_terms_linear_equal};
 
     assert_eq!(BitsWidth::from_bits(0), None);
-    assert_eq!(BitsWidth::from_bits(65), None);
+    assert_eq!(BitsWidth::from_bits(65), Some(BitsWidth::Width(65)));
+    assert_eq!(BitsWidth::from_bits(128), Some(BitsWidth::Width(128)));
+    assert_eq!(BitsWidth::from_bits(256), Some(BitsWidth::Width(256)));
+    assert_eq!(BitsWidth::from_bits(512), Some(BitsWidth::Width(512)));
+    assert_eq!(BitsWidth::from_bits(65535), Some(BitsWidth::Width(65535)));
+    assert_eq!(BitsWidth::from_marker("b128"), Some(BitsWidth::Width(128)));
+    assert_eq!(BitsWidth::from_marker("b256"), Some(BitsWidth::Width(256)));
+    assert_eq!(BitsWidth::from_marker("b512"), Some(BitsWidth::Width(512)));
+    assert_eq!(BitsWidth::Width(128).faber_marker(), "b128");
+    assert_eq!(BitsWidth::Width(256).faber_marker(), "b256");
+    assert_eq!(BitsWidth::Width(512).faber_marker(), "b512");
+    assert_eq!(BitsWidth::Width(1024).faber_marker(), "bits[1024]");
     assert_eq!(BitsWidth::from_bits(1), Some(BitsWidth::Width(1)));
     assert_eq!(BitsWidth::from_bits(4), Some(BitsWidth::Width(4)));
     assert_eq!(BitsWidth::from_bits(8), Some(BitsWidth::B8));

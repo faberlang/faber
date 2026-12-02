@@ -113,6 +113,7 @@ impl FunctionLower<'_, '_> {
             Rep::Match => self.call_runtime(&abi::MATCH_TEXT, &[value])?,
             Rep::Dec => self.call_runtime(&abi::DEC_TEXT, &[value])?,
             Rep::Inf => self.call_runtime(&abi::INF_TEXT, &[value])?,
+            Rep::WideInt(_) => self.call_runtime(&abi::WIDE_LIMBS_TEXT, &[value])?,
             Rep::Ins => self.call_runtime(&abi::INS_TEXT, &[value])?,
             Rep::Int if self.is_wide(value) => self.text_from_wide(value)?,
             Rep::Int => self.call_runtime(&abi::TEXT_FROM_I64, &[value])?,
@@ -142,6 +143,9 @@ impl FunctionLower<'_, '_> {
             Rep::Map | Rep::Set => {
                 let mode = self.builder.ins().iconst(types::I32, i64::from(dynamic));
                 self.call_runtime(&abi::TEXT_FROM_MAP, &[value, mode])?
+            }
+            Rep::Bits(width) if width.is_wide() => {
+                self.call_runtime(&abi::WIDE_LIMBS_TEXT, &[value])?
             }
             Rep::Bits(width) => {
                 let bits = self
@@ -640,7 +644,7 @@ impl FunctionLower<'_, '_> {
                     .ins()
                     .call(reference, &[self.abi.arena(), stream, value, mode]);
             }
-            Rep::Regex | Rep::Match | Rep::Dec | Rep::Inf | Rep::Ins => {
+            Rep::Regex | Rep::Match | Rep::Dec | Rep::Inf | Rep::WideInt(_) | Rep::Ins => {
                 let text = self.render_text(value, rep)?;
                 let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
                 self.builder

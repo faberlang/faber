@@ -77,6 +77,82 @@ impl FunctionLower<'_, '_> {
         self.finish_collection(destination, (Some(value), Rep::Inf))
     }
 
+    /// Absolute value of a wide integer through the fixed-limb runtime helper.
+    pub(super) fn collection_absolute_wide(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+        width: radix_types::NumericWidth,
+    ) -> Lowered<()> {
+        let dest_width = destination
+            .and_then(|place| self.place_type(place).ok())
+            .and_then(
+                |ty| match resolve(self.state.input.types, ty.semantic_id()) {
+                    Type::SizedNumeric(Primitive::Int, w)
+                    | Type::ModularWord(w)
+                    | Type::SaturatingWord(w)
+                    | Type::RangedInt { width: w, .. }
+                    | Type::WitnessRangedInt { width: w, .. }
+                        if w.is_wide_int() =>
+                    {
+                        Some(*w)
+                    }
+                    _ => None,
+                },
+            )
+            .unwrap_or(width);
+        let width_bits = dest_width
+            .int_bit_width()
+            .ok_or_else(|| Decline::new("wide scalar op width missing"))?;
+        let out = self.alloc_wide_stack_slot(width_bits);
+        let op = self.builder.ins().iconst(types::I32, 2);
+        let bits = self.builder.ins().iconst(types::I32, i64::from(width_bits));
+        let signed = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(dest_width.is_signed_int()));
+        self.call_unrooted(&abi::WIDE_LIMBS_UNOP, &[out, op, handle, bits, signed])?;
+        self.finish_collection(destination, (Some(out), Rep::WideInt(dest_width)))
+    }
+
+    /// Sign of a wide integer (`-1`, `0`, `1`) through the fixed-limb runtime helper.
+    pub(super) fn collection_sign_wide(
+        &mut self,
+        destination: Option<&MirPlace>,
+        handle: Value,
+        width: radix_types::NumericWidth,
+    ) -> Lowered<()> {
+        let dest_width = destination
+            .and_then(|place| self.place_type(place).ok())
+            .and_then(
+                |ty| match resolve(self.state.input.types, ty.semantic_id()) {
+                    Type::SizedNumeric(Primitive::Int, w)
+                    | Type::ModularWord(w)
+                    | Type::SaturatingWord(w)
+                    | Type::RangedInt { width: w, .. }
+                    | Type::WitnessRangedInt { width: w, .. }
+                        if w.is_wide_int() =>
+                    {
+                        Some(*w)
+                    }
+                    _ => None,
+                },
+            )
+            .unwrap_or(width);
+        let width_bits = dest_width
+            .int_bit_width()
+            .ok_or_else(|| Decline::new("wide scalar op width missing"))?;
+        let out = self.alloc_wide_stack_slot(width_bits);
+        let op = self.builder.ins().iconst(types::I32, 3);
+        let bits = self.builder.ins().iconst(types::I32, i64::from(width_bits));
+        let signed = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(dest_width.is_signed_int()));
+        self.call_unrooted(&abi::WIDE_LIMBS_UNOP, &[out, op, handle, bits, signed])?;
+        self.finish_collection(destination, (Some(out), Rep::WideInt(dest_width)))
+    }
+
     /// The runtime's three-way inf order is already -1, 0 or 1.
     pub(super) fn collection_sign_inf(
         &mut self,
@@ -140,10 +216,18 @@ impl FunctionLower<'_, '_> {
         let [_, other] = args else {
             return Err(Decline::new("minimum arity"));
         };
-        let (other, other_rep) = self.scalar(other)?;
-        if other_rep != rep {
-            return Err(Decline::new("minimum operand representation"));
-        }
+        let (other, other_rep) = self.scalar_wide(other)?;
+        let other = match (rep, other_rep) {
+            (Rep::WideInt(_), Rep::WideInt(_)) => other,
+            (Rep::WideInt(w), Rep::Int) => {
+                let bits = w
+                    .int_bit_width()
+                    .ok_or_else(|| Decline::new("wide scalar operand width missing"))?;
+                self.wide_limbs_operand(other, other_rep, bits, w.is_signed_int(), false)?
+            }
+            (a, b) if a == b => other,
+            _ => return Err(Decline::new("minimum operand representation")),
+        };
         let smallest = op == MirCollectionOp::Minimum;
         let picked = match (rep, smallest) {
             // The unbounded runtime's three-way order selects the exact operand.
@@ -151,6 +235,19 @@ impl FunctionLower<'_, '_> {
                 let order = self
                     .call_runtime(&abi::INF_COMPARE, &[handle, other])?
                     .ok_or_else(|| Decline::new("inf order result"))?;
+                let zero = self.builder.ins().iconst(types::I32, 0);
+                let cc = if smallest {
+                    IntCC::SignedGreaterThan
+                } else {
+                    IntCC::SignedLessThan
+                };
+                let take_other = self.builder.ins().icmp(cc, order, zero);
+                self.builder.ins().select(take_other, other, handle)
+            }
+            (Rep::WideInt(_), _) => {
+                let order = self
+                    .call_runtime(&abi::WIDE_LIMBS_CMP, &[handle, other])?
+                    .ok_or_else(|| Decline::new("wide order result"))?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
                 let cc = if smallest {
                     IntCC::SignedGreaterThan
@@ -188,14 +285,28 @@ impl FunctionLower<'_, '_> {
         let [_, other] = args else {
             return Err(Decline::new("compare arity"));
         };
-        let (other, other_rep) = self.scalar(other)?;
-        if other_rep != rep {
-            return Err(Decline::new("compare operand representation"));
-        }
+        let (other, other_rep) = self.scalar_wide(other)?;
+        let other = match (rep, other_rep) {
+            (Rep::WideInt(_), Rep::WideInt(_)) => other,
+            (Rep::WideInt(w), Rep::Int) => {
+                let bits = w
+                    .int_bit_width()
+                    .ok_or_else(|| Decline::new("wide scalar operand width missing"))?;
+                self.wide_limbs_operand(other, other_rep, bits, w.is_signed_int(), false)?
+            }
+            (a, b) if a == b => other,
+            _ => return Err(Decline::new("compare operand representation")),
+        };
         let ordering = match rep {
             Rep::Text => self
                 .call_runtime(&abi::TEXT_CMP, &[handle, other])?
                 .ok_or_else(|| Decline::new("compare result"))?,
+            Rep::WideInt(_) => {
+                let order = self
+                    .call_runtime(&abi::WIDE_LIMBS_CMP, &[handle, other])?
+                    .ok_or_else(|| Decline::new("wide compare result"))?;
+                self.builder.ins().sextend(types::I64, order)
+            }
             Rep::Int => {
                 let less = self
                     .builder

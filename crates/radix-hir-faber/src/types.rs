@@ -264,17 +264,11 @@ impl super::FaberCodegen<'_> {
                 }
             }
 
-            // Bare width marker (`u8`, `f32`, `d64`, `inf`): valid in every
-            // locale and every type position. The wrapped `number<u8>` /
-            // `float<f32>` spellings are retired; the policy words
-            // (`trapping`, `wrapping`, `saturating`) keep their own heads.
+            // Bare width marker (`u8`, `i128`, `f32`, `d64`, `inf`) or localized
+            // `signed[W]`/`unsigned[W]` for non-shorthand widths: valid in every
+            // locale and every type position.
             Type::SizedNumeric(prim, width) => match prim {
-                Primitive::Int => width
-                    .faber_spelling_with_heads(
-                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
-                        surface.type_surface(TypeBindingKind::ParamDecimal),
-                    )
-                    .into_owned(),
+                Primitive::Int => Self::int_width_to_faber(*width, surface),
                 Primitive::Float => width
                     .faber_spelling(
                         surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
@@ -288,22 +282,26 @@ impl super::FaberCodegen<'_> {
             Type::ModularWord(width) => format!(
                 "{}<{}>",
                 surface.contextual_keyword(radix_lexer::KeywordId::Modulus),
-                width.faber_marker()
+                Self::int_width_to_faber(*width, surface)
             ),
 
-            // A bare byte-aligned marker (`b8..b64`) or localized parameterized `bits[W]`.
-            Type::Bits(width) => match width {
-                BitsWidth::Width(bits) => format!(
-                    "{}[{bits}]",
-                    surface.type_surface(TypeBindingKind::ParamBits)
-                ),
-                _ => width.faber_marker().to_owned(),
-            },
+            // A bare shorthand marker (`b8`..`b512`) or localized parameterized `bits[W]`.
+            Type::Bits(width) => {
+                if let Some(short) = width.shorthand_marker() {
+                    short.to_owned()
+                } else {
+                    format!(
+                        "{}[{}]",
+                        surface.type_surface(TypeBindingKind::ParamBits),
+                        width.bits()
+                    )
+                }
+            }
 
             Type::SaturatingWord(width) => format!(
                 "{}<{}>",
                 surface.type_surface(TypeBindingKind::SaturatingWord),
-                width.faber_marker()
+                Self::int_width_to_faber(*width, surface)
             ),
 
             Type::RangedInt {
@@ -1010,20 +1008,29 @@ impl super::FaberCodegen<'_> {
             // Lowering's fail-closed bail-out keeps the authored level over an
             // Error witness; render it like the canonical path.
             Type::Error => Ok("<error>".to_owned()),
-            Type::SizedNumeric(_, width) => {
+            Type::SizedNumeric(prim, width) => {
                 Self::expect_no_form_args(form)?;
-                Ok(width.faber_marker().to_owned())
+                Ok(match prim {
+                    Primitive::Float => width
+                        .faber_spelling(
+                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
+                        )
+                        .into_owned(),
+                    _ => Self::int_width_to_faber(*width, surface),
+                })
             }
-            // Bits markers (`b8`..`b64`) are bare, locale-neutral tokens; non-byte `bits[W]`
-            // uses the localized `bits` type head.
+            // Bits shorthand markers (`b8`..`b512`) are bare, locale-neutral tokens;
+            // other `bits[W]` widths use the localized `bits` type head.
             Type::Bits(width) => {
                 Self::expect_no_form_args(form)?;
-                Ok(match width {
-                    BitsWidth::Width(bits) => format!(
-                        "{}[{bits}]",
-                        surface.type_surface(TypeBindingKind::ParamBits)
-                    ),
-                    _ => width.faber_marker().to_owned(),
+                Ok(if let Some(short) = width.shorthand_marker() {
+                    short.to_owned()
+                } else {
+                    format!(
+                        "{}[{}]",
+                        surface.type_surface(TypeBindingKind::ParamBits),
+                        width.bits()
+                    )
                 })
             }
             // Words short sugar (`w1`..`w32`) is bare, locale-neutral.
@@ -1188,12 +1195,7 @@ impl super::FaberCodegen<'_> {
             Type::SizedNumeric(prim, width) => {
                 Self::expect_no_form_args(form)?;
                 match prim {
-                    Primitive::Int => Ok(width
-                        .faber_spelling_with_heads(
-                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
-                            surface.type_surface(TypeBindingKind::ParamDecimal),
-                        )
-                        .into_owned()),
+                    Primitive::Int => Ok(Self::int_width_to_faber(*width, surface)),
                     Primitive::Float => Ok(width
                         .faber_spelling(
                             surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
@@ -1365,7 +1367,7 @@ impl super::FaberCodegen<'_> {
                 // retired `bytes<N>`/`bytes<N>` word carried none. Both
                 // re-emit as the list form.
                 let element = if form.args.is_empty() {
-                    BitsWidth::B8.faber_marker().to_owned()
+                    BitsWidth::B8.faber_marker().into_owned()
                 } else {
                     self.single_type_form_child(form, names, surface)?
                 };
@@ -1847,7 +1849,7 @@ impl super::FaberCodegen<'_> {
             && child.head == HirTypeFormHead::Semantic(TypeFormLevel::SHORT)
             && let Type::Bits(width) = self.types.get(child.ty)
         {
-            return Ok(width.faber_marker().to_owned());
+            return Ok(width.faber_marker().into_owned());
         }
         self.fused_child_marker(child)
     }
@@ -1864,7 +1866,7 @@ impl super::FaberCodegen<'_> {
             ));
         }
         match self.types.get(child.ty) {
-            Type::SizedNumeric(_, width) => Ok(width.faber_marker().to_owned()),
+            Type::SizedNumeric(_, width) => Ok(width.faber_marker().into_owned()),
             _ => Err(malformed_type_form(
                 "fused short root child must be a sized numeric width".to_owned(),
             )),
@@ -1991,13 +1993,39 @@ impl super::FaberCodegen<'_> {
 
     /// Assemble a localized integer policy head with its locale-independent width marker.
     /// `None` omits the range argument; `Some` is already-rendered range text and is not validated.
+    /// Render an integer width as a bare shorthand (`u8`, `i128`, `u256`, `d64`, `inf`) or
+    /// localized `signed[W]`/`unsigned[W]` lazily (only consulting the surface when needed).
+    fn int_width_to_faber(
+        width: radix_types::NumericWidth,
+        surface: &impl KeywordSurface,
+    ) -> String {
+        if let Some(short) = width.shorthand_marker() {
+            return short.to_owned();
+        }
+        match width {
+            radix_types::NumericWidth::DecimalBits(format) => {
+                format.format_spelling(surface.type_surface(TypeBindingKind::ParamDecimal))
+            }
+            radix_types::NumericWidth::SignedBits(w) => format!(
+                "{}[{w}]",
+                surface.type_surface(TypeBindingKind::ParamSigned)
+            ),
+            radix_types::NumericWidth::UnsignedBits(w) => format!(
+                "{}[{w}]",
+                surface.type_surface(TypeBindingKind::ParamUnsigned)
+            ),
+            _ => width.faber_marker().into_owned(),
+        }
+    }
+
     fn policy_type_to_faber(
         policy: radix_types::IntPolicy,
         width: radix_types::NumericWidth,
         range: Option<&str>,
         surface: &impl KeywordSurface,
     ) -> String {
-        Self::policy_type_to_faber_marker(policy, width.faber_marker(), range, surface)
+        let marker = Self::int_width_to_faber(width, surface);
+        Self::policy_type_to_faber_marker(policy, &marker, range, surface)
     }
 
     /// Assemble a localized integer policy head with an explicit width marker spelling.

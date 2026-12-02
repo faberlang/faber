@@ -1809,9 +1809,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     }
 }
 
-/// Whether an unsigned `bN` pattern fits `width` (64 bits holds any `u64`).
+/// Whether an unsigned `bN` pattern fits `width` (`>= 64` bits holds any `u64`).
 fn bits_pattern_fits_width(pattern: u64, width: radix_types::BitsWidth) -> bool {
-    width.bits() == 64 || pattern < (1u64 << width.bits())
+    width.bits() >= 64 || pattern < (1u64 << width.bits())
 }
 
 /// Preserve literal dense-tensor extents, otherwise infer one dimension from the flat count.

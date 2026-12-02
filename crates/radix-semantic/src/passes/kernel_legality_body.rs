@@ -219,7 +219,7 @@ impl KernelWalk<'_, '_> {
                 self.sink.report(
                     ISSUE_PACKED_TENSOR_WRITE,
                     param.span,
-                    &[("type", width.faber_marker()), ("site", "parameter")],
+                    &[("type", &width.faber_marker()), ("site", "parameter")],
                 );
             }
         }
@@ -636,7 +636,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
                     self.sink.report(
                         ISSUE_PACKED_TENSOR_WRITE,
                         target.span,
-                        &[("type", width.faber_marker()), ("site", "write")],
+                        &[("type", &width.faber_marker()), ("site", "write")],
                     );
                 }
                 walk_expr(self, expr);
