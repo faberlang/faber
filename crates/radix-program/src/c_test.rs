@@ -382,8 +382,8 @@ fn two_units_spelling_one_c_file_name_refuse_by_name() {
     let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
         .expect_err("a unit file collision must refuse");
     assert_eq!(
-        issue_of(&diagnostics),
-        "package_c_unit_file_collision",
+        diagnostics.first().and_then(|d| d.issue()),
+        Some("package_c_unit_file_collision"),
         "{diagnostics:#?}"
     );
 }
@@ -411,8 +411,8 @@ fn case_only_unit_file_collisions_refuse_portable_builds() {
     let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
         .expect_err("case-only generated file names must refuse before writing");
     assert_eq!(
-        issue_of(&diagnostics),
-        "package_c_unit_file_collision",
+        diagnostics.first().and_then(|d| d.issue()),
+        Some("package_c_unit_file_collision"),
         "{diagnostics:#?}"
     );
 }
