@@ -71,7 +71,14 @@ functio outer() → numerus {
     let hir = fixture.hir.as_ref().unwrap();
     let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
     let authored = super::super::signatures::collect(hir, &fixture.resolver);
-    let allocating = allocating_bodies(hir, &fixture.types, &facts, &fixture.interner, &authored);
+    let allocating = allocating_bodies(
+        hir,
+        &fixture.types,
+        &fixture.resolver,
+        &facts,
+        &fixture.interner,
+        &authored,
+    );
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
@@ -116,13 +123,64 @@ functio nested() → vacuum {
     let hir = fixture.hir.as_ref().unwrap();
     let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
     let authored = super::super::signatures::collect(hir, &fixture.resolver);
-    let allocating = allocating_bodies(hir, &fixture.types, &facts, &fixture.interner, &authored);
+    let allocating = allocating_bodies(
+        hir,
+        &fixture.types,
+        &fixture.resolver,
+        &facts,
+        &fixture.interner,
+        &authored,
+    );
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
             assert_eq!(
                 allocating.contains(&CallableKey::Function(item.def_id)),
                 name == "copied" || name == "grow" || name == "capture",
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn allocation_sites_include_interface_boxing_but_not_passthrough() {
+    let fixture = analyze_source_la(
+        r"
+implendum Lectum { functio lege() → numerus }
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() → numerus { redde ego.paginae }
+}
+functio boxed_local(Liber l) → vacuum { sit Lectum p ← l }
+functio boxed_return(Liber l) → Lectum { redde l }
+functio boxed_assign(varia Liber l, varia Lectum p) → vacuum { varia Lectum q ← p
+    q ← l }
+functio passthrough(Lectum p) → Lectum { sit Lectum q ← p
+    redde q }
+functio nested(Liber l) → vacuum {
+    sit (Liber) → Lectum f ← (Liber x) → Lectum ∴ x
+}
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
+    let authored = super::super::signatures::collect(hir, &fixture.resolver);
+    let allocating = allocating_bodies(
+        hir,
+        &fixture.types,
+        &fixture.resolver,
+        &facts,
+        &fixture.interner,
+        &authored,
+    );
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            assert_eq!(
+                allocating.contains(&CallableKey::Function(item.def_id)),
+                name.starts_with("boxed_"),
                 "{name}"
             );
         }

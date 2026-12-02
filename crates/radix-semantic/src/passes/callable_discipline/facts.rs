@@ -130,6 +130,7 @@ mod tests;
 pub(super) fn allocating_bodies(
     hir: &HirModule,
     types: &TypeTable,
+    resolver: &crate::Resolver,
     facts: &super::ModuleFacts,
     interner: &radix_lexer::Interner,
     authored: &super::AuthoredCallables,
@@ -137,6 +138,9 @@ pub(super) fn allocating_bodies(
     let mut result = handroll::FxHashSet::default();
     let mut scanner = AllocationScanner {
         types,
+        resolver,
+        bindings: FxHashMap::default(),
+        return_ty: None,
         facts,
         interner,
         authored,
@@ -146,7 +150,7 @@ pub(super) fn allocating_bodies(
         match &item.kind {
             HirItemKind::Function(func) => {
                 if let Some(body) = &func.body {
-                    scanner.found = func.is_async;
+                    scanner.start_body(func);
                     scanner.visit_block(body);
                     if scanner.found {
                         result.insert(CallableKey::Function(item.def_id));
@@ -156,7 +160,7 @@ pub(super) fn allocating_bodies(
             HirItemKind::Struct(s) => {
                 for method in &s.methods {
                     if let Some(body) = &method.func.body {
-                        scanner.found = method.func.is_async;
+                        scanner.start_body(&method.func);
                         scanner.visit_block(body);
                         if scanner.found {
                             result.insert(CallableKey::Method(item.def_id, method.func.name));
@@ -172,6 +176,9 @@ pub(super) fn allocating_bodies(
 
 struct AllocationScanner<'a> {
     types: &'a TypeTable,
+    resolver: &'a crate::Resolver,
+    bindings: FxHashMap<radix_hir::DefId, crate::TypeId>,
+    return_ty: Option<crate::TypeId>,
     facts: &'a super::ModuleFacts,
     interner: &'a radix_lexer::Interner,
     authored: &'a super::AuthoredCallables,
@@ -179,6 +186,43 @@ struct AllocationScanner<'a> {
 }
 
 impl HirVisitor for AllocationScanner<'_> {
+    fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+        if let Some(ty) = local.ty {
+            self.bindings.insert(local.def_id, ty);
+            if let Some(init) = &local.init {
+                self.check_boxing(ty, init);
+            }
+            let marked = local.init.as_ref().is_some_and(|init| {
+                matches!(
+                    init.kind,
+                    HirExpressionKind::Marked {
+                        marker: radix_hir::HirArgMarker::Copy,
+                        ..
+                    }
+                )
+            });
+            if self.types.peel_access_marker(ty).0 == Some(crate::AccessMarker::Copy)
+                && !marked
+                && crate::passes::kernel_legality_types::allocating_family(
+                    ty, self.types, self.facts,
+                )
+                .is_some()
+            {
+                self.found = true;
+            }
+        }
+        radix_hir::visit::walk_local(self, local);
+    }
+
+    fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
+        if let radix_hir::HirStatementKind::Return(Some(expr)) = &stmt.kind
+            && let Some(ty) = self.return_ty
+        {
+            self.check_boxing(ty, expr);
+        }
+        radix_hir::visit::walk_stmt(self, stmt);
+    }
+
     fn visit_expr(&mut self, expr: &HirExpression) {
         use radix_hir::{HirArgMarker, HirBinOp};
         if matches!(expr.kind, HirExpressionKind::Closure(..)) {
@@ -191,6 +235,11 @@ impl HirVisitor for AllocationScanner<'_> {
                 self.found = true;
             }
             return;
+        }
+        if let HirExpressionKind::Assign(target, value) = &expr.kind
+            && let Some(ty) = target.ty
+        {
+            self.check_boxing(ty, value);
         }
         let args = match &expr.kind {
             HirExpressionKind::Call(_, _, args, _)
@@ -261,6 +310,24 @@ impl HirVisitor for AllocationScanner<'_> {
 }
 
 impl AllocationScanner<'_> {
+    fn start_body(&mut self, func: &radix_hir::HirFunction) {
+        self.found = func.is_async;
+        self.return_ty = func.ret_ty;
+        self.bindings.clear();
+        for param in &func.params {
+            self.bindings.insert(param.def_id, param.ty);
+        }
+    }
+
+    fn check_boxing(&mut self, ty: crate::TypeId, source: &HirExpression) {
+        if super::alloc::is_interface_boxing(ty, source, self.types, self.resolver, &self.bindings)
+            && crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
+                .is_some()
+        {
+            self.found = true;
+        }
+    }
+
     // The verifier resolves struct and interface methods before intrinsic growth.
     fn is_struct_or_interface(&self, mut ty: crate::TypeId) -> bool {
         loop {

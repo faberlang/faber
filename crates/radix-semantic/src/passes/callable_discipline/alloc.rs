@@ -46,61 +46,22 @@ impl StaticVerifier<'_> {
         }
     }
 
-    fn is_interface_type(&self, mut ty: TypeId) -> bool {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
-                Type::Applied(base, _) => ty = *base,
-                Type::Interface(_) => return true,
-                _ => return false,
-            }
-        }
-    }
-
-    fn is_none_or_error_type(&self, mut ty: TypeId) -> bool {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::None | Primitive::Never) | Type::Error => return true,
-                _ => return false,
-            }
-        }
-    }
-
     /// Reject implicit boxing of a concrete value into an interface carrier.
-    ///
-    /// Typecheck overwrites `Path.ty` with the expected slot type during store
-    /// checking, so consult the binding's own declared type first to distinguish
-    /// passing an existing interface value from boxing a concrete class instance.
     pub(super) fn check_interface_boxing(
         &mut self,
         target_ty: TypeId,
         source: &HirExpression,
         span: Span,
     ) {
-        if !self.is_interface_type(target_ty) {
-            return;
-        }
-        if matches!(source.kind, HirExpressionKind::Struct(..)) {
+        if is_interface_boxing(
+            target_ty,
+            source,
+            self.types,
+            self.resolver,
+            &self.binding_types,
+        ) {
             self.check_allocating_type(target_ty, span);
-            return;
         }
-        let source_ty = match &source.kind {
-            HirExpressionKind::Path(def_id) => self
-                .binding_types
-                .get(def_id)
-                .copied()
-                .or_else(|| self.resolver.get_symbol(*def_id).and_then(|s| s.ty))
-                .or(source.ty),
-            _ => source.ty,
-        };
-        let Some(src) = source_ty else {
-            return;
-        };
-        if self.is_interface_type(src) || self.is_none_or_error_type(src) {
-            return;
-        }
-        self.check_allocating_type(target_ty, span);
     }
 
     pub(super) fn check_copy_args(&mut self, args: &[HirCallArg]) {
@@ -120,6 +81,54 @@ impl StaticVerifier<'_> {
     ) {
         for (&param_ty, arg) in param_types.iter().zip(args.iter()) {
             self.check_interface_boxing(param_ty, &arg.expr, arg.span);
+        }
+    }
+}
+
+/// Type checking can overwrite a path's type with the expected interface type.
+/// Prefer its binding type when deciding whether an interface box is needed.
+pub(super) fn is_interface_boxing(
+    target: TypeId,
+    source: &HirExpression,
+    types: &crate::TypeTable,
+    resolver: &crate::Resolver,
+    bindings: &handroll::FxHashMap<DefId, TypeId>,
+) -> bool {
+    fn is_interface(mut ty: TypeId, types: &crate::TypeTable) -> bool {
+        loop {
+            match types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
+                Type::Applied(base, _) => ty = *base,
+                Type::Interface(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+    if !is_interface(target, types) {
+        return false;
+    }
+    if matches!(source.kind, HirExpressionKind::Struct(..)) {
+        return true;
+    }
+    let source_ty = match &source.kind {
+        HirExpressionKind::Path(def) => bindings
+            .get(def)
+            .copied()
+            .or_else(|| resolver.get_symbol(*def).and_then(|s| s.ty))
+            .or(source.ty),
+        _ => source.ty,
+    };
+    let Some(mut src) = source_ty else {
+        return false;
+    };
+    if is_interface(src, types) {
+        return false;
+    }
+    loop {
+        match types.get(src) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => src = *inner,
+            Type::Primitive(Primitive::None | Primitive::Never) | Type::Error => return false,
+            _ => return true,
         }
     }
 }
