@@ -13,7 +13,6 @@ use crate::diagnostics::{DiagnosticPhase, Severity};
 use crate::lexer::{LexErrorKind, LocaleSuggestion, Span, lex};
 use crate::parser::{ParseError, ParseErrorKind};
 use crate::semantic::{SemanticError, SemanticErrorKind, WarningKind};
-use crate::test_support::assert_diagnostic_args_eq;
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId, get_line_at_offset};
 
 #[test]
@@ -39,12 +38,8 @@ fn lex_error_normalization_carries_identity_and_facts_only() {
         &diagnostic,
         Severity::Error,
         DiagnosticPhase::Lex,
-        "LEX007",
-        Some("inline_hash_after_code"),
-        &[
-            DiagnosticArg::new("issue", "inline_hash_after_code"),
-            DiagnosticArg::new("comment", " explains"),
-        ],
+        DiagnosticId::InlineHashAfterCode,
+        &[DiagnosticArg::new("comment", " explains")],
     );
     assert_eq!(diagnostic.lex_kind(), Some(LexErrorKind::InlineComment));
     assert_eq!(diagnostic.file, "inline.fab");
@@ -58,12 +53,11 @@ fn lex_error_conversion_preserves_typed_kind_round_trip() {
     use crate::lexer::LexError;
     use radix_diagnostics::PhaseErrorKind;
 
-    let err = LexError {
-        kind: LexErrorKind::UnterminatedString,
-        span: Span { start: 0, end: 1 },
-        args: vec![DiagnosticArg::new("issue", "unterminated_string_literal")],
-        diagnostic_id: None,
-    };
+    let err = LexError::from_id(
+        DiagnosticId::UnterminatedStringLiteral,
+        LexErrorKind::UnterminatedString,
+        Span { start: 0, end: 1 },
+    );
 
     let diagnostic = Diagnostic::from_lex_error("roundtrip.fab", "\"\n", &err);
 
@@ -72,7 +66,7 @@ fn lex_error_conversion_preserves_typed_kind_round_trip() {
         diagnostic.error_kind,
         Some(PhaseErrorKind::Lex(LexErrorKind::UnterminatedString))
     );
-    assert_eq!(diagnostic.code, Some("LEX001"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::UnterminatedStringLiteral));
     assert_eq!(diagnostic.phase, DiagnosticPhase::Lex);
     // Catalog code remains for human/docs; typed kind is the identity carrier.
     assert_eq!(err.kind, diagnostic.lex_kind().expect("typed kind preserved"));
@@ -83,9 +77,12 @@ fn parser_lex_bridge_normalization_preserves_lexer_identity() {
     use radix_diagnostics::PhaseErrorKind;
 
     let source = "// removed\n";
-    let mut err = ParseError::structured(ParseErrorKind::LexError, Span { start: 0, end: 2 });
+    let mut err = ParseError::from_id(
+        DiagnosticId::CStyleLineComment,
+        ParseErrorKind::LexError,
+        Span { start: 0, end: 2 },
+    );
     err.error_kind = Some(PhaseErrorKind::Lex(LexErrorKind::CommentSyntaxInvalid));
-    err = err.with_arg("issue", "c_style_line_comment");
 
     let diagnostic = from_parse_error("bridge.fab", source, &err);
 
@@ -93,9 +90,8 @@ fn parser_lex_bridge_normalization_preserves_lexer_identity() {
         &diagnostic,
         Severity::Error,
         DiagnosticPhase::Lex,
-        "LEX006",
-        Some("c_style_line_comment"),
-        &[DiagnosticArg::new("issue", "c_style_line_comment")],
+        DiagnosticId::CStyleLineComment,
+        &[],
     );
     assert_eq!(diagnostic.lex_kind(), Some(LexErrorKind::CommentSyntaxInvalid));
 }
@@ -103,9 +99,12 @@ fn parser_lex_bridge_normalization_preserves_lexer_identity() {
 #[test]
 fn parse_error_normalization_carries_identity_and_named_args_only() {
     let source = "functio f(tensor<f32> value) → vacuum {}\n";
-    let err = ParseError::structured(ParseErrorKind::Expected, Span { start: 20, end: 21 })
-        .with_arg("issue", "tensor_figura_after_element")
-        .with_arg("expected", "Figura shape");
+    let err = ParseError::from_id(
+        DiagnosticId::TensorShapeAfterElement,
+        ParseErrorKind::Expected,
+        Span { start: 20, end: 21 },
+    )
+    .with_arg("expected", "Figura shape");
 
     let diagnostic = from_parse_error("type-shape.fab", source, &err);
 
@@ -113,12 +112,8 @@ fn parse_error_normalization_carries_identity_and_named_args_only() {
         &diagnostic,
         Severity::Error,
         DiagnosticPhase::Parse,
-        "PARSE001",
-        Some("tensor_figura_after_element"),
-        &[
-            DiagnosticArg::new("issue", "tensor_figura_after_element"),
-            DiagnosticArg::new("expected", "Figura shape"),
-        ],
+        DiagnosticId::TensorShapeAfterElement,
+        &[DiagnosticArg::new("expected", "Figura shape")],
     );
     assert_eq!(diagnostic.file, "type-shape.fab");
     assert_eq!(diagnostic.span, Some(Span { start: 20, end: 21 }));
@@ -140,7 +135,7 @@ fn parse_error_conversion_preserves_typed_kind_round_trip() {
         diagnostic.error_kind,
         Some(PhaseErrorKind::Parse(ParseErrorKind::FunctionNameAbsent))
     );
-    assert_eq!(diagnostic.code, Some("PARSE011"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::FunctionNameAbsent));
     assert_eq!(diagnostic.phase, DiagnosticPhase::Parse);
     assert_eq!(err.kind, diagnostic.parse_kind().expect("typed kind preserved"));
 }
@@ -148,10 +143,13 @@ fn parse_error_conversion_preserves_typed_kind_round_trip() {
 #[test]
 fn semantic_error_normalization_carries_identity_and_named_args_only() {
     let source = "nota greting\n";
-    let err = SemanticError::structured(SemanticErrorKind::VariableUndefined, Span { start: 5, end: 12 })
-        .with_arg("issue", "unknown_identifier")
-        .with_arg("spelling", "greting")
-        .with_arg("suggestion", "greeting");
+    let err = SemanticError::from_id(
+        DiagnosticId::UnknownIdentifier,
+        SemanticErrorKind::VariableUndefined,
+        Span { start: 5, end: 12 },
+    )
+    .with_arg("spelling", "greting")
+    .with_arg("suggestion", "greeting");
 
     let diagnostic = from_semantic_error("semantic-name.fab", source, &err);
 
@@ -159,10 +157,8 @@ fn semantic_error_normalization_carries_identity_and_named_args_only() {
         &diagnostic,
         Severity::Error,
         DiagnosticPhase::Analysis,
-        "SEM001",
-        Some("unknown_identifier"),
+        DiagnosticId::UnknownIdentifier,
         &[
-            DiagnosticArg::new("issue", "unknown_identifier"),
             DiagnosticArg::new("spelling", "greting"),
             DiagnosticArg::new("suggestion", "greeting"),
         ],
@@ -177,8 +173,11 @@ fn semantic_error_normalization_carries_identity_and_named_args_only() {
 fn semantic_error_conversion_preserves_typed_kind_round_trip() {
     use radix_diagnostics::PhaseErrorKind;
 
-    let err = SemanticError::structured(SemanticErrorKind::TypeMismatch, Span { start: 0, end: 1 })
-        .with_arg("issue", "type_mismatch");
+    let err = SemanticError::from_id(
+        DiagnosticId::TypeMismatch,
+        SemanticErrorKind::TypeMismatch,
+        Span { start: 0, end: 1 },
+    );
 
     let diagnostic = Diagnostic::from_semantic_error("type-mismatch.fab", "?\n", &err);
 
@@ -187,7 +186,7 @@ fn semantic_error_conversion_preserves_typed_kind_round_trip() {
         diagnostic.error_kind,
         Some(PhaseErrorKind::Semantic(SemanticErrorKind::TypeMismatch))
     );
-    assert_eq!(diagnostic.code, Some("SEM010"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::TypeMismatch));
     assert_eq!(diagnostic.phase, DiagnosticPhase::Analysis);
     assert_eq!(err.kind, diagnostic.semantic_kind().expect("typed kind preserved"));
 }
@@ -227,7 +226,13 @@ fn semantic_warning_normalization_keeps_warning_severity_without_prose() {
 
     let diagnostic = from_semantic_error("warning.fab", "?\n", &err);
 
-    assert_transport(&diagnostic, Severity::Warning, DiagnosticPhase::Analysis, "WARN005", None, &[]);
+    assert_transport(
+        &diagnostic,
+        Severity::Warning,
+        DiagnosticPhase::Analysis,
+        DiagnosticId::WarnUnnecessaryCast,
+        &[],
+    );
 }
 
 #[test]
@@ -246,8 +251,7 @@ fn locale_suggestion_normalization_preserves_facts_without_warning_prose() {
         &diagnostic,
         Severity::Warning,
         DiagnosticPhase::Tool,
-        "LOCALE002",
-        None,
+        DiagnosticId::LocaleKeywordSuggestion,
         &[
             DiagnosticArg::new("pack", "vi"),
             DiagnosticArg::new("spelling", "ham"),
@@ -318,8 +322,7 @@ fn mixed_script_advisory_normalizes_to_nonfatal_warning() {
         &diagnostic,
         Severity::Warning,
         DiagnosticPhase::Tool,
-        "LOCALE004",
-        None,
+        DiagnosticId::MixedScriptIdentifier,
         &[
             DiagnosticArg::new("identifier", "аdd"),
             DiagnosticArg::new("scripts", "Cyrillic, Latin"),
@@ -349,29 +352,33 @@ fn mixed_script_compile_yields_warning_and_still_parses_and_analyzes() {
     let warnings: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("LOCALE004"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::MixedScriptIdentifier))
         .collect();
     assert_eq!(warnings.len(), 2, "definition and call each advise: {:?}", result.diagnostics);
     assert_eq!(warnings[0].severity, Severity::Warning);
 }
 
-/// Assert conversion identity on the structured surfaces: code + issue + args.
+/// Assert conversion identity on the structured surfaces: `DiagnosticId` + args.
 ///
-/// Catalog identity is `code` and optional `issue` (arg / `issue()`), not
-/// `message` or `help`. Renderer owns user-facing template text.
+/// Catalog identity is `diagnostic_id`, not `message` or `help`. Renderer owns
+/// user-facing template text.
 fn assert_transport(
     diagnostic: &Diagnostic,
     severity: Severity,
     phase: DiagnosticPhase,
-    code: &'static str,
-    issue: Option<&str>,
+    id: DiagnosticId,
     args: &[DiagnosticArg],
 ) {
     assert_eq!(diagnostic.severity, severity);
     assert_eq!(diagnostic.phase, phase);
-    assert_eq!(diagnostic.code, Some(code));
-    assert_eq!(diagnostic.issue(), issue);
-    assert_diagnostic_args_eq(diagnostic, args);
+    assert_eq!(diagnostic.diagnostic_id, Some(id));
+    let non_issue_args: Vec<&DiagnosticArg> = diagnostic
+        .args
+        .iter()
+        .filter(|arg| arg.name != "issue")
+        .collect();
+    let expected_args: Vec<&DiagnosticArg> = args.iter().collect();
+    assert_eq!(non_issue_args, expected_args);
 }
 
 #[test]
@@ -384,13 +391,15 @@ fn phase_converters_attach_central_diagnostic_ids() {
     let lex_diag = from_lex_error("a.fab", "x # y", &lex_err);
     assert_eq!(lex_diag.diagnostic_id(), Some(DiagnosticId::InlineHashAfterCode));
 
-    let parse_err =
-        ParseError::structured(ParseErrorKind::Expected, Span::new(0, 1)).with_arg("issue", "expected_identifier");
+    let parse_err = ParseError::from_id(DiagnosticId::ExpectedIdentifier, ParseErrorKind::Expected, Span::new(0, 1));
     let parse_diag = from_parse_error("a.fab", "x", &parse_err);
     assert_eq!(parse_diag.diagnostic_id(), Some(DiagnosticId::ExpectedIdentifier));
 
-    let sem_err = SemanticError::structured(SemanticErrorKind::VariableUndefined, Span::new(0, 1))
-        .with_arg("issue", "unknown_identifier");
+    let sem_err = SemanticError::from_id(
+        DiagnosticId::UnknownIdentifier,
+        SemanticErrorKind::VariableUndefined,
+        Span::new(0, 1),
+    );
     let sem_diag = from_semantic_error("a.fab", "x", &sem_err);
     assert_eq!(sem_diag.diagnostic_id(), Some(DiagnosticId::UnknownIdentifier));
 

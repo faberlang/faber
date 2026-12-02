@@ -60,10 +60,7 @@ incipit {
     };
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "kernel_unknown_module")
+            diagnostic.diagnostic_id == Some(crate::diagnostics::DiagnosticId::SemanticKernelUnknownModule008)
                 && diagnostic
                     .args
                     .iter()

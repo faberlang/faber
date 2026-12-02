@@ -13,7 +13,7 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::diagnostics::DiagnosticArg;
+use crate::diagnostics::{DiagnosticArg, DiagnosticId};
 use crate::driver::{
     AnalyzeRequest, ModuleCompileRequest, PackageKernelTemplateAdmissions, analyze_source,
     analyze_source_with_kernel_template_admissions,
@@ -55,8 +55,6 @@ fn main() → void {
 }
 "#;
 
-const ORPHAN_ISSUE: &str = "nucleum_orphaned_annotation";
-
 fn arg_value<'a>(args: &'a [DiagnosticArg], name: &str) -> Option<&'a str> {
     args.iter()
         .find(|arg| arg.name == name)
@@ -92,7 +90,7 @@ fn uninstantiated_generic_annotation_fails_check_with_named_orphan_issue() {
     // The orphan issue being first is itself the ordering proof: the generic
     // zero-kernel codegen diagnostic carries a different issue identity
     // (hygiene: `non_renderer_tests_do_not_assert_diagnostic_text`).
-    assert_eq!(arg_value(&first.args, "issue"), Some(ORPHAN_ISSUE), "{first:?}");
+    assert_eq!(first.diagnostic_id, Some(DiagnosticId::KernelOrphanedAnnotation), "{first:?}");
 }
 
 #[test]
@@ -135,7 +133,7 @@ fn concrete_local_generic_stays_green_at_check() {
             assert!(
                 unit.diagnostics
                     .iter()
-                    .all(|diag| arg_value(&diag.args, "issue") != Some(ORPHAN_ISSUE)),
+                    .all(|diag| diag.diagnostic_id != Some(DiagnosticId::KernelOrphanedAnnotation)),
                 "no orphan diagnostic for the concrete local generic: {:?}",
                 unit.diagnostics
             );
@@ -157,7 +155,7 @@ fn orphan_is_not_reported_as_the_generic_zero_kernel_codegen_message_first() {
     let result = compile(&session, "orphan-generic.fab", ORPHAN_GENERIC, ModuleCompileRequest::default());
     assert!(!result.success(), "orphan must fail closed");
     let first = result.diagnostics.first().expect("at least one diagnostic");
-    assert_eq!(arg_value(&first.args, "issue"), Some(ORPHAN_ISSUE), "{first:?}");
+    assert_eq!(first.diagnostic_id, Some(DiagnosticId::KernelOrphanedAnnotation), "{first:?}");
 }
 
 /// A `@ kernel` generic method on a class, sharing its name with a top-level
@@ -195,7 +193,7 @@ fn package_admissions(entries: &[(&str, VisibilityTier)]) -> PackageKernelTempla
 fn orphan_issue_count(diagnostics: &[crate::diagnostics::Diagnostic]) -> usize {
     diagnostics
         .iter()
-        .filter(|diag| arg_value(&diag.args, "issue") == Some(ORPHAN_ISSUE))
+        .filter(|diag| diag.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation))
         .count()
 }
 

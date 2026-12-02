@@ -6,6 +6,7 @@
 //! `Genus { ... }` and `Genus { ... } ex source` require every instance field
 //! to be visible at the site.
 
+use crate::diagnostics::DiagnosticId;
 use crate::import_resolve::library_home_test_support;
 use crate::services::{CheckDiagnosticsResult, check_diagnostics_for_source_with_locale_pack};
 use std::fs;
@@ -116,14 +117,13 @@ fn check_cross_package(body: &str) -> CheckDiagnosticsResult {
     check_diagnostics_for_source_with_locale_pack(&path.display().to_string(), &source, false, Some(&la_pack()), None)
 }
 
-fn assert_issue(result: &CheckDiagnosticsResult, issue: &str, owner: &str) {
-    assert!(!result.success, "expected {issue}: {:?}", result.diagnostics);
+fn assert_id(result: &CheckDiagnosticsResult, id: DiagnosticId, owner: &str) {
+    assert!(!result.success, "expected {id:?}: {:?}", result.diagnostics);
     let diag = result
         .diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some(issue))
-        .unwrap_or_else(|| panic!("missing {issue}: {:?}", result.diagnostics));
-    assert_eq!(diag.code, Some("SEM063"), "{diag:?}");
+        .find(|diag| diag.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("missing {id:?}: {:?}", result.diagnostics));
     assert!(
         diag.args
             .iter()
@@ -152,69 +152,69 @@ fn internal_members_and_construction_admit_the_same_package() {
 
 #[test]
 fn internal_members_and_construction_reject_another_package() {
-    assert_issue(
+    assert_id(
         &check_cross_package("  sit probe.Domestica d ← probe.fac_domesticam()\n  nota d.domesticum"),
-        "member_interna_read",
+        DiagnosticId::MemberInternalRead,
         "Domestica",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package("  varia probe.Domestica d ← probe.fac_domesticam()\n  d.domesticum ← 4"),
-        "member_interna_write",
+        DiagnosticId::MemberInternalWrite,
         "Domestica",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package("  sit probe.Domestica d ← probe.fac_domesticam()\n  d.domestica()"),
-        "member_interna_call",
+        DiagnosticId::MemberInternalCall,
         "Domestica",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package("  sit probe.Domestica d ← probe.Domestica { domesticum = 2, apertum = 3 }"),
-        "member_interna_construct",
+        DiagnosticId::MemberInternalConstruct,
         "Domestica",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package(
             "  sit probe.Domestica d ← probe.fac_domesticam()\n  sit probe.Domestica e ← probe.Domestica { apertum = 9 } ex d",
         ),
-        "member_interna_construct",
+        DiagnosticId::MemberInternalConstruct,
         "Domestica",
     );
 }
 
 #[test]
 fn private_members_and_construction_reject_every_importer() {
-    assert_issue(
+    assert_id(
         &check_same_package("  sit probe.Arca a ← probe.fac_arcam()\n  nota a.secretum"),
-        "member_private_read",
+        DiagnosticId::MemberPrivateRead,
         "Arca",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package("  varia probe.Arca a ← probe.fac_arcam()\n  a.secretum ← 4"),
-        "member_private_write",
+        DiagnosticId::MemberPrivateWrite,
         "Arca",
     );
-    assert_issue(
+    assert_id(
         &check_same_package("  sit probe.Arca a ← probe.fac_arcam()\n  a.occulta()"),
-        "member_private_call",
+        DiagnosticId::MemberPrivateCall,
         "Arca",
     );
-    assert_issue(
+    assert_id(
         &check_same_package("  sit probe.Arca a ← probe.Arca { secretum = 1, domesticum = 2, apertum = 3 }"),
-        "member_private_construct",
+        DiagnosticId::MemberPrivateConstruct,
         "Arca",
     );
-    assert_issue(
+    assert_id(
         &check_same_package(
             "  sit probe.Arca a ← probe.fac_arcam()\n  sit probe.Arca b ← probe.Arca { apertum = 9 } ex a",
         ),
-        "member_private_construct",
+        DiagnosticId::MemberPrivateConstruct,
         "Arca",
     );
-    assert_issue(
+    assert_id(
         &check_cross_package(
             "  sit probe.Arca a ← probe.fac_arcam()\n  sit probe.Arca b ← probe.Arca { apertum = 9 } ex a",
         ),
-        "member_private_construct",
+        DiagnosticId::MemberPrivateConstruct,
         "Arca",
     );
 }

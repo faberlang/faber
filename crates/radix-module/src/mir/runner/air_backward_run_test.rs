@@ -112,10 +112,7 @@ fn monolithic_decoder_backward_original_glyph_diagnostic() {
     let retired = diagnostics
         .iter()
         .filter(|d| {
-            d.code.as_deref() == Some("PARSE030")
-                && d.args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "dot_glyph_retired")
+            d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::DotGlyphRetired)
                 && d.args.iter().any(|a| a.name == "glyph" && a.value == "·")
                 && d.args
                     .iter()

@@ -932,12 +932,10 @@ fn reversed_interface_posture_words_are_a_named_parse_error() {
 }";
     let parsed = crate::parser::parse(crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack()));
     assert!(
-        parsed.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "callable_posture_order_reversed")
-        }),
+        parsed
+            .errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::CallablePostureOrderReversed)),
         "expected the posture-order diagnostic: {:?}",
         parsed.errors
     );

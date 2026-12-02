@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use radix_module::Output;
 use radix_module::codegen::{Target, generate_from_analyzed};
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use radix_module::locale::{KeywordSurface, LocalePack};
 #[cfg(feature = "interpreter")]
@@ -228,68 +229,57 @@ fn reject_until_and_retired_range_corpus_cases_match_declared_diagnostics() {
         (
             "corpus/reference/reject/itera-donec/multi-head-reject.fab",
             "en",
-            "SEM008",
-            "itera_donec_multi_head_refused",
+            DiagnosticId::ForLoopUntilMultiHeadRefused,
         ),
         (
             "corpus/reference/reject/itera-donec/thread-reject.fab",
             "en",
-            "SEM008",
-            "itera_donec_filum_refused",
+            DiagnosticId::ForLoopUntilThreadRefused,
         ),
         (
             "corpus/reference/reject/itera-donec/reduction-reject.fab",
             "en",
-            "PARSE001",
-            "reducta_donec_refused",
+            DiagnosticId::ReduceUntilRefused,
         ),
         (
             "corpus/reference/reject/itera-donec/non-bool-reject.fab",
             "en",
-            "SEM010",
-            "expression_type_mismatch",
+            DiagnosticId::ExpressionTypeMismatch,
         ),
         (
             "corpus/reference/reject/itera-donec/if-before-until-reject.fab",
             "en",
-            "PARSE001",
-            "itera_donec_after_si",
+            DiagnosticId::ForLoopUntilAfterFilter,
         ),
         (
             "corpus/reference/reject/itera-donec/duplicate-until-reject.fab",
             "en",
-            "PARSE001",
-            "itera_duplicate_donec",
+            DiagnosticId::ForLoopDuplicateUntil,
         ),
         (
             "corpus/reference/reject/itera-donec/duplicate-if-reject.fab",
             "en",
-            "PARSE001",
-            "itera_duplicate_si",
+            DiagnosticId::ForLoopDuplicateFilter,
         ),
         (
             "corpus/reference/reject/range-keyword-retired/until-retired.fab",
             "en",
-            "PARSE022",
-            "block_absent",
+            DiagnosticId::BlockAbsent,
         ),
     ];
 
-    for (rel_path, locale, expected_code, expected_issue) in cases {
+    for (rel_path, locale, expected_id) in cases {
         let (_header, source, _stdout) = read_fab_sections(rel_path);
         let Err(diags) = analyze_with_locale(rel_path, &source, locale) else {
             panic!("{rel_path} unexpectedly passed analysis");
         };
         let matched = diags
             .iter()
-            .any(|diag| diag.code.as_deref() == Some(expected_code) && diag.issue() == Some(expected_issue));
+            .any(|diag| diag.diagnostic_id == Some(expected_id));
         assert!(
             matched,
-            "{rel_path}: expected {expected_code}:{expected_issue}, got {:?}",
-            diags
-                .iter()
-                .map(|d| (&d.code, d.issue()))
-                .collect::<Vec<_>>()
+            "{rel_path}: expected {expected_id:?}, got {:?}",
+            diags.iter().map(|d| d.diagnostic_id).collect::<Vec<_>>()
         );
     }
 }

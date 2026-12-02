@@ -5,6 +5,7 @@
 //! the existing spellings are sugar for the whole-width range (one type
 //! identity, not a new family).
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 
@@ -48,25 +49,18 @@ fn assert_accepts(diagnostics: &[crate::Diagnostic]) {
     );
 }
 
-fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) -> bool {
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
 }
 
-fn assert_issue(diagnostics: &[crate::Diagnostic], issue: &str) {
-    assert!(
-        has_issue(diagnostics, issue),
-        "expected error issue {issue:?}, got: {diagnostics:?}",
-    );
+fn assert_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) {
+    assert!(has_id(diagnostics, id), "expected error {id:?}, got: {diagnostics:?}",);
 }
 
-fn refused(source: &str, issue: &str) {
-    assert_issue(&english(source), issue);
+fn refused(source: &str, id: DiagnosticId) {
+    assert_id(&english(source), id);
 }
 
 #[test]
@@ -234,7 +228,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_word_required",
+        DiagnosticId::RangedPolicyWordRequired,
     );
 }
 
@@ -255,10 +249,9 @@ main {
         "a one-sided range is refused: {diagnostics:?}"
     );
     assert!(
-        diagnostics.iter().any(|d| d
-            .args
+        diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "range_bound_required")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::RangeBoundRequired)),
         "refused by name: {diagnostics:?}"
     );
 }
@@ -272,7 +265,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_range_empty",
+        DiagnosticId::RangedPolicyRangeEmpty,
     );
     refused(
         r"
@@ -281,7 +274,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_range_empty",
+        DiagnosticId::RangedPolicyRangeEmpty,
     );
 }
 
@@ -294,7 +287,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_range_outside_width",
+        DiagnosticId::RangedPolicyRangeOutsideWidth,
     );
     refused(
         r"
@@ -303,7 +296,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_range_outside_width",
+        DiagnosticId::RangedPolicyRangeOutsideWidth,
     );
 }
 
@@ -316,7 +309,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_unsigned_negative_bound",
+        DiagnosticId::RangedPolicyUnsignedNegativeBound,
     );
 }
 
@@ -349,7 +342,7 @@ main {
     print x
 }
 ",
-        "ranged_policy_width_unsupported",
+        DiagnosticId::RangedPolicyWidthUnsupported,
     );
 }
 
@@ -362,7 +355,7 @@ fn bound(int n) → void {
     print x
 }
 ",
-        "ranged_policy_bound_value_name",
+        DiagnosticId::RangedPolicyBoundValueName,
     );
 }
 
@@ -405,7 +398,7 @@ fn launch(trapping<f32, 0‥1> lane) → void {
 }
 ",
     );
-    assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
+    assert_id(&diagnostics, DiagnosticId::KernelRangedPolicyNotBuilt);
 }
 
 #[test]

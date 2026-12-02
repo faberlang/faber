@@ -424,10 +424,11 @@ fn the_twelve_section_conformance_examples_split_as_specified() {
     assert!(split.test.is_none());
 
     // 9. A compile-time reject: the expectation lives in the header.
-    let split = split_frontmatter(
-        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"PARSE001:adfirma_else_rejected\"]\n\n+++ faber\nmain {\n    assert 1 ≡ 1 else \"m\"\n}\n",
-    )
-    .expect("example 9 splits");
+    let reject_source = format!(
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"{}\"]\n\n+++ faber\nmain {{\n    assert 1 ≡ 1 else \"m\"\n}}\n",
+        crate::diagnostics::DiagnosticId::AssertElseRejected.code()
+    );
+    let split = split_frontmatter(&reject_source).expect("example 9 splits");
     assert!(split.body.contains("else"));
 
     // 10. Latin: the header locale applies to every Faber section.

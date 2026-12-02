@@ -5,6 +5,7 @@
 //! all eight installed packs. The `locale_pack_completeness` prefix puts these
 //! tests under `scripta/check-reader-pack-completeness`.
 
+use crate::diagnostics::DiagnosticId;
 use crate::locale::{LocalePack, installed_locale_registry};
 use std::collections::BTreeMap;
 
@@ -119,24 +120,13 @@ fn owned_installed_pack_toml(locale: &str) -> toml::Value {
     toml::from_str(&source).unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"))
 }
 
-fn issue_row_field<'a>(pack: &'a toml::Value, locale: &str, code: &str, issue: &str, field: &str) -> &'a str {
-    let flat = crate::diagnostics::lookup_by_legacy(code, Some(issue))
-        .map(crate::diagnostics::DiagnosticId::code)
-        .and_then(|flat_code| {
-            pack.get("diagnostics")
-                .and_then(|v| v.get(flat_code))
-                .and_then(|v| v.get(field))
-                .and_then(toml::Value::as_str)
-        });
-    flat.or_else(|| {
-        pack.get("diagnostics")
-            .and_then(|v| v.get(code))
-            .and_then(|v| v.get("issues"))
-            .and_then(|v| v.get(issue))
-            .and_then(|v| v.get(field))
-            .and_then(toml::Value::as_str)
-    })
-    .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}.issues.{issue}].{field}"))
+fn diagnostic_row_field<'a>(pack: &'a toml::Value, locale: &str, id: DiagnosticId, field: &str) -> &'a str {
+    let code = id.code();
+    pack.get("diagnostics")
+        .and_then(|v| v.get(code))
+        .and_then(|v| v.get(field))
+        .and_then(toml::Value::as_str)
+        .unwrap_or_else(|| panic!("{locale}: missing [diagnostics.{code}].{field} ({id:?})"))
 }
 
 #[test]
@@ -163,7 +153,7 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
             }
         };
 
-        let missing_help = issue_row_field(&raw_pack, locale, "PARSE030", "conversio_via_missing_hint", "help");
+        let missing_help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaMissingHint, "help");
         assert!(
             missing_help.contains(via),
             "{locale}: missing_hint help lacks `{via}`: {missing_help:?}"
@@ -172,16 +162,16 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
             let surface = keyword(&pack, locale, key);
             assert!(
                 missing_help.contains(surface),
-                "{locale}: conversio_via_missing_hint help lacks `{key}` surface `{surface}`: {missing_help:?}"
+                "{locale}: ConversionViaMissingHint help lacks `{key}` surface `{surface}`: {missing_help:?}"
             );
         }
         assert_no_stale_words(
-            "PARSE030.conversio_via_missing_hint.help",
+            "ConversionViaMissingHint.help",
             missing_help,
             &["hex", "bin", "oct", "be", "le", "code"],
         );
 
-        let unknown_help = issue_row_field(&raw_pack, locale, "SEM016", "conversio_via_unknown_hint", "help");
+        let unknown_help = diagnostic_row_field(&raw_pack, locale, DiagnosticId::ConversionViaUnknownHint, "help");
         assert!(
             unknown_help.contains(via),
             "{locale}: unknown_hint help lacks `{via}`: {unknown_help:?}"
@@ -190,12 +180,13 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
             let surface = keyword(&pack, locale, key);
             assert!(
                 unknown_help.contains(surface),
-                "{locale}: conversio_via_unknown_hint help lacks `{key}` surface `{surface}`: {unknown_help:?}"
+                "{locale}: ConversionViaUnknownHint help lacks `{key}` surface `{surface}`: {unknown_help:?}"
             );
         }
-        assert_no_stale_words("SEM016.conversio_via_unknown_hint.help", unknown_help, POLICY_KEYS);
+        assert_no_stale_words("ConversionViaUnknownHint.help", unknown_help, POLICY_KEYS);
 
-        let rounding_help = issue_row_field(&raw_pack, locale, "SEM016", "float_to_integer_requires_rounding", "help");
+        let rounding_help =
+            diagnostic_row_field(&raw_pack, locale, DiagnosticId::FloatToIntegerRequiresRounding, "help");
         assert!(
             rounding_help.contains(via),
             "{locale}: rounding help lacks `{via}`: {rounding_help:?}"
@@ -204,52 +195,52 @@ fn locale_pack_completeness_conversion_policy_diagnostics_name_pack_spellings() 
             let surface = keyword(&pack, locale, key);
             assert!(
                 rounding_help.contains(surface),
-                "{locale}: float_to_integer_requires_rounding help lacks `{key}` surface `{surface}`: {rounding_help:?}"
+                "{locale}: FloatToIntegerRequiresRounding help lacks `{key}` surface `{surface}`: {rounding_help:?}"
             );
         }
         assert_no_stale_words(
-            "SEM016.float_to_integer_requires_rounding.help",
+            "FloatToIntegerRequiresRounding.help",
             rounding_help,
             &["floor", "ceil", "trunc", "half_even"],
         );
 
-        for (code, issue, keys) in [
-            ("PARSE030", "conversio_hint_type_argument", &["le", "hex", "code"][..]),
-            ("PARSE030", "conversio_hint_tail_argument", &["le"][..]),
-            ("SEM016", "bits_via_clause_required", &["le"][..]),
-            ("SEM016", "list_b8_to_tensor_record_big_endian", &["le"][..]),
-            ("SEM016", "code_hint_pair_mismatch", &["code"][..]),
+        for (id, keys) in [
+            (DiagnosticId::ConversionHintTypeArgument, &["le", "hex", "code"][..]),
+            (DiagnosticId::ConversionHintTailArgument, &["le"][..]),
+            (DiagnosticId::BitsViaClauseRequired, &["le"][..]),
+            (DiagnosticId::ListB8ToTensorRecordBigEndian, &["le"][..]),
+            (DiagnosticId::CodeHintPairMismatch, &["code"][..]),
         ] {
-            let help = issue_row_field(&raw_pack, locale, code, issue, "help");
-            assert!(help.contains(via), "{locale}: {code}.{issue}.help lacks `{via}`: {help:?}");
+            let help = diagnostic_row_field(&raw_pack, locale, id, "help");
+            assert!(help.contains(via), "{locale}: {id:?}.help lacks `{via}`: {help:?}");
             for &key in keys {
                 let surface = keyword(&pack, locale, key);
                 assert!(
                     help.contains(surface),
-                    "{locale}: {code}.{issue}.help lacks `{key}` surface `{surface}`: {help:?}"
+                    "{locale}: {id:?}.help lacks `{key}` surface `{surface}`: {help:?}"
                 );
             }
-            assert_no_stale_words(&format!("{code}.{issue}.help"), help, keys);
+            assert_no_stale_words(&format!("{id:?}.help"), help, keys);
         }
 
-        for (code, issue, keys) in [
-            ("PARSE030", "conversio_via_missing_hint", &[][..]),
-            ("SEM016", "bits_via_clause_not_allowed", &[][..]),
-            ("SEM016", "bits_via_clause_required", &["le", "be"][..]),
-            ("SEM016", "list_b8_to_tensor_record_big_endian", &["le", "be"][..]),
-            ("SEM016", "code_hint_pair_mismatch", &["code"][..]),
-            ("SEM016", "conversio_via_bits_retired", &[][..]),
+        for (id, keys) in [
+            (DiagnosticId::ConversionViaMissingHint, &[][..]),
+            (DiagnosticId::BitsViaClauseNotAllowed, &[][..]),
+            (DiagnosticId::BitsViaClauseRequired, &["le", "be"][..]),
+            (DiagnosticId::ListB8ToTensorRecordBigEndian, &["le", "be"][..]),
+            (DiagnosticId::CodeHintPairMismatch, &["code"][..]),
+            (DiagnosticId::ConversionViaBitsRetired, &[][..]),
         ] {
-            let msg = issue_row_field(&raw_pack, locale, code, issue, "message");
-            assert!(msg.contains(via), "{locale}: {code}.{issue}.message lacks `{via}`: {msg:?}");
+            let msg = diagnostic_row_field(&raw_pack, locale, id, "message");
+            assert!(msg.contains(via), "{locale}: {id:?}.message lacks `{via}`: {msg:?}");
             for &key in keys {
                 let surface = keyword(&pack, locale, key);
                 assert!(
                     msg.contains(surface),
-                    "{locale}: {code}.{issue}.message lacks `{key}` surface `{surface}`: {msg:?}"
+                    "{locale}: {id:?}.message lacks `{key}` surface `{surface}`: {msg:?}"
                 );
             }
-            assert_no_stale_words(&format!("{code}.{issue}.message"), msg, keys);
+            assert_no_stale_words(&format!("{id:?}.message"), msg, keys);
         }
     }
 }

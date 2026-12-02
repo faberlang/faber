@@ -3,6 +3,7 @@
 use super::import_contract_for_file;
 use super::package_identity_facts_for_path;
 use super::reader_locale_from_manifest;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::file_interface::{
     FileExportKind, InterfaceBodyChannel, InterfaceDeviceRole, InterfaceDeviceVisibility, InterfaceIndexSnapshot,
@@ -355,19 +356,21 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result.diagnostics.iter().any(|d| {
             d.is_error()
                 && matches!(
-                    d.issue(),
+                    d.diagnostic_id,
                     Some(
-                        "expression_type_mismatch"
-                            | "initializer_annotation_mismatch"
-                            | "return_type_mismatch"
-                            | "numeric_operands_required"
+                        DiagnosticId::ExpressionTypeMismatch
+                            | DiagnosticId::ExpressionTypeMismatchArity
+                            | DiagnosticId::InitializerAnnotationMismatch
+                            | DiagnosticId::ReturnTypeMismatch
+                            | DiagnosticId::SemanticNumericOperandsRequired
+                            | DiagnosticId::SemanticNumericOperandsRequired011
                     )
                 )
         }),
@@ -375,7 +378,7 @@ fn imported_shapes() → matrix<f32, [3, 3]> {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue()))
+            .map(|d| d.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -613,7 +616,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_interna_cross_package")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportInternalCrossPackage)),
         "interna member must surface as a cross-package seam error: {:?}",
         result.diagnostics
     );
@@ -677,7 +680,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -798,14 +801,14 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("qualified_type_not_exported")),
+        !result.diagnostics.iter().any(|d| matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticQualifiedTypeNotExported | DiagnosticId::SemanticQualifiedTypeNotExported008)
+        )),
         "SEM002.qualified_type_not_exported must not fire for an imported publica alias"
     );
 }
@@ -873,7 +876,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_interna_cross_package")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportInternalCrossPackage)),
         "interna alias must surface as a cross-package seam error: {:?}",
         result.diagnostics
     );
@@ -942,7 +945,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_module_private")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportModulePrivate)),
         "unmarked alias must surface as an import_module_private seam error: {:?}",
         result.diagnostics
     );
@@ -987,14 +990,14 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("qualified_type_not_exported")),
+        !result.diagnostics.iter().any(|d| matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticQualifiedTypeNotExported | DiagnosticId::SemanticQualifiedTypeNotExported008)
+        )),
         "SEM002.qualified_type_not_exported must not fire for the imported alias"
     );
 }
@@ -1161,7 +1164,7 @@ incipit fiet {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1223,7 +1226,7 @@ functio caller() fiet → vacuum ⇥ textus {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1298,14 +1301,14 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("unknown_qualified_type")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownQualifiedType)),
         "SEM002.unknown_qualified_type must not fire for imported triga types"
     );
 }
@@ -1380,7 +1383,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -1499,14 +1502,14 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
-        !result.diagnostics.iter().any(|d| {
-            d.issue()
-                .is_some_and(|issue| issue.starts_with("file_interface_import_failed"))
-        }),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceImportFailed)),
         "file_interface_import_failed must not fire: {:?}",
         result.diagnostics
     );
@@ -1582,21 +1585,21 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     // P2 residual: skipped poison export must be observable (WARN014), not silent.
     let skip = result
         .diagnostics
         .iter()
-        .find(|d| d.issue() == Some("file_interface_export_skipped") && d.code == Some("WARN014"));
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped));
     assert!(
         skip.is_some(),
         "expected file_interface_export_skipped for pange, diagnostics={:?}",
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let skip = skip.expect("skip diagnostic");
@@ -1695,12 +1698,12 @@ incipit {
         !result
             .diagnostics
             .iter()
-            .any(|d| { d.code == Some("WARN014") && d.issue() == Some("file_interface_export_skipped") }),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
         "no export may be skipped when the referenced nominal is local-unmarked: {:?}",
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1798,13 +1801,12 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result.diagnostics.iter().any(|d| {
-            d.code == Some("WARN014")
-                && d.issue() == Some("file_interface_export_skipped")
+            d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)
                 && d.args
                     .iter()
                     .any(|arg| arg.name == "export" && arg.value == "scene_node")
@@ -1943,13 +1945,12 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result.diagnostics.iter().any(|d| {
-            d.code == Some("WARN014")
-                && d.issue() == Some("file_interface_export_skipped")
+            d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)
                 && d.args
                     .iter()
                     .any(|arg| arg.name == "export" && arg.value == "mount")
@@ -2131,19 +2132,22 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN014") && d.issue() == Some("file_interface_export_skipped")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
         "no export may be skipped on the package-form sibling shape: {:?}",
         result.diagnostics
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.code == Some("SEM010")),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.semantic_kind() == Some(crate::semantic::SemanticErrorKind::TypeMismatch)),
         "no false SEM010 may surface on the package-form sibling shape: {:?}",
         result.diagnostics
     );
@@ -2197,20 +2201,20 @@ main async {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|d| format!("{:?}", (d.code, d.issue(), d.args.clone())).contains("IoFault")),
+            .any(|d| format!("{:?}", (d.diagnostic_id, d.args.clone())).contains("IoFault")),
         "IoFault in the imported fs signature must resolve without a direct \
          `norma:fault` import; diagnostics={:?}",
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -2251,7 +2255,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     for wrapper in ["write_file_durably", "write_bytes_durably"] {
@@ -2259,12 +2263,12 @@ main {
             !result
                 .diagnostics
                 .iter()
-                .any(|d| format!("{:?}", (d.code, d.issue(), d.args.clone())).contains(wrapper)),
+                .any(|d| format!("{:?}", (d.diagnostic_id, d.args.clone())).contains(wrapper)),
             "{wrapper} must resolve in the imported `norma:fs` interface; diagnostics={:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.code, d.issue(), d.args.clone()))
+                .map(|d| (d.diagnostic_id, d.args.clone()))
                 .collect::<Vec<_>>()
         );
     }
@@ -2363,13 +2367,13 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let skipped = result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("WARN014") && d.issue() == Some("file_interface_export_skipped"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped))
         .map(|d| {
             d.args
                 .iter()
@@ -2429,14 +2433,14 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
-        !result.diagnostics.iter().any(|d| {
-            d.issue()
-                .is_some_and(|issue| issue.starts_with("file_interface_export_skipped"))
-        }),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::FileInterfaceExportSkipped)),
         "must not hollow-skip json exports: {:?}",
         result.diagnostics
     );
@@ -2630,7 +2634,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -2808,14 +2812,14 @@ fn probe(string selector) → string {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("unknown_qualified_type")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownQualifiedType)),
         "SEM002.unknown_qualified_type must not fire for the imported web.Scope type"
     );
 }
@@ -2944,7 +2948,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -3048,7 +3052,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -3204,16 +3208,19 @@ fn valid_tag_name(string name) → bool {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.code == Some("SEM014")),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.semantic_kind() == Some(crate::semantic::SemanticErrorKind::TypeAnnotationAbsent)),
         "no SEM014 may fire for the en-surface `contains` call: {:?}",
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -3264,7 +3271,7 @@ functio via() → leaf.Point {
         "prepared analyze diagnostics must be error-free: {:?}",
         unit.diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -3369,7 +3376,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -3406,7 +3413,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -3439,15 +3446,17 @@ incipit {
     );
     assert!(!result.success, "invented library surface must fail");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == Some("SEM002") || d.code == Some("SEM004")),
+        result.diagnostics.iter().any(|d| matches!(
+            d.semantic_kind(),
+            Some(
+                crate::semantic::SemanticErrorKind::TypeUndefined | crate::semantic::SemanticErrorKind::MemberUndefined
+            )
+        )),
         "expected SEM002/SEM004, diagnostics={:?}",
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -3829,7 +3838,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -4337,9 +4346,8 @@ fn prepare_program_module_fails_closed_on_unparsable_library() {
         ),
         Err(diagnostic) => *diagnostic,
     };
-    assert_eq!(diagnostic.code, Some("IMP001"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::ImportedLibraryParseFailure));
     assert!(matches!(diagnostic.phase, crate::diagnostics::DiagnosticPhase::Parse));
-    assert_eq!(diagnostic.issue(), Some("imported_library_parse_failure"));
     assert!(
         diagnostic
             .args
@@ -4536,7 +4544,7 @@ fn library_bindings_route_reports_missing_source_read() {
         None,
     );
     assert!(result.output.is_none(), "a missing source must not produce output");
-    crate::test_support::assert_has_error_issue(&result.diagnostics, "IO001", "source_read_failed");
+    crate::test_support::assert_has_error_id(&result.diagnostics, DiagnosticId::SourceReadFailed);
 }
 
 #[test]
@@ -4554,18 +4562,17 @@ fn unresolved_norma_import_is_unknown_library_module_before_emit() {
         assert!(result.output.is_none(), "unknown provider import must not emit for {target:?}");
         assert!(
             result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.issue() == Some("unknown_library_module")
-                    && diagnostic.code == Some("PKG001")
+                diagnostic.diagnostic_id == Some(DiagnosticId::UnknownLibraryModule)
                     && diagnostic
                         .args
                         .iter()
                         .any(|arg| arg.name == "specifier" && arg.value == "norma:nonexistent")
             }),
-            "expected PKG001 unknown_library_module for {target:?}, got {:?}",
+            "expected UnknownLibraryModule for {target:?}, got {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+                .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
                 .collect::<Vec<_>>()
         );
     }
@@ -4592,14 +4599,14 @@ fn resolvable_norma_import_is_not_unknown_library_module() {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
             .collect::<Vec<_>>()
     );
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("unknown_library_module")),
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::UnknownLibraryModule)),
         "resolvable Norma module must not be reported as unknown"
     );
 }
@@ -4636,19 +4643,20 @@ fn english_session_fallback() -> crate::driver::Config {
 }
 
 /// Assert the compile stopped with no output on an error-severity `LOCALE003`
-/// carrying the named issue: the previously swallowed resolver error, now the
+/// carrying the expected `DiagnosticId`: the previously swallowed resolver error, now the
 /// leading failure.
-fn assert_locale003_error(result: &crate::CompileResult, issue: &str, label: &str) {
+fn assert_locale003_error(result: &crate::CompileResult, id: DiagnosticId, label: &str) {
     assert!(result.output.is_none(), "{label}: a failing declaration must not emit");
     assert!(
-        result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.is_error() && diagnostic.code == Some("LOCALE003") && diagnostic.issue() == Some(issue)
-        }),
-        "{label}: expected error-severity LOCALE003/{issue}, got {:?}",
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.severity))
+            .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id)),
+        "{label}: expected error-severity {id:?}, got {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.severity))
             .collect::<Vec<_>>()
     );
 }
@@ -4666,7 +4674,7 @@ fn program_compile_fails_closed_on_non_string_frontmatter_locale() {
     // swallow read the English body under the session pack and compiled
     // silently; the fix must surface the LOCALE003 not_a_string error.
     let result = compile_with_config(english_session_fallback(), "+++\nlocale = 7\n+++\n\n@ public\nfn salve() { }\n");
-    assert_locale003_error(&result, "not_a_string", "non-string locale");
+    assert_locale003_error(&result, DiagnosticId::NotAString, "non-string locale");
 }
 
 #[test]
@@ -4678,7 +4686,7 @@ fn program_compile_fails_closed_on_invalid_frontmatter_locale_ids() {
     ] {
         let source = format!("+++\nlocale = {locale}\n+++\n\n@ public\nfn salve() {{ }}\n");
         let result = compile_with_config(english_session_fallback(), &source);
-        assert_locale003_error(&result, "invalid_id", label);
+        assert_locale003_error(&result, DiagnosticId::InvalidId, label);
     }
 }
 
@@ -4688,7 +4696,7 @@ fn program_compile_fails_closed_on_unloadable_frontmatter_locale() {
         english_session_fallback(),
         "+++\nlocale = \"zh-Hant\"\n+++\n\n@ public\nfn salve() { }\n",
     );
-    assert_locale003_error(&result, "load_failed", "unloadable locale");
+    assert_locale003_error(&result, DiagnosticId::LoadFailed, "unloadable locale");
 }
 
 #[test]
@@ -4700,7 +4708,7 @@ fn program_compile_fails_closed_without_any_pack_source() {
     config.locale_root = None;
     let config = config.with_locale_pack(en_locale_pack());
     let result = compile_with_config(config, "+++\nlocale = \"la\"\n+++\n\n@ public\nfn salve() { }\n");
-    assert_locale003_error(&result, "no_root", "no pack source");
+    assert_locale003_error(&result, DiagnosticId::NoRoot, "no pack source");
 }
 
 #[test]
@@ -4715,7 +4723,7 @@ fn program_compile_fails_closed_on_malformed_root_pack() {
     fs::write(broken.join("pack.toml"), "not [ a valid pack").expect("malformed pack");
     let config = english_session_fallback().with_locale_root(home);
     let result = compile_with_config(config, "+++\nlocale = \"la\"\n+++\n\n@ public\nfn salve() { }\n");
-    assert_locale003_error(&result, "load_failed", "malformed root pack");
+    assert_locale003_error(&result, DiagnosticId::LoadFailed, "malformed root pack");
 }
 
 // The compile target is `HirRust` (the file's shared `compile*` helpers), so
@@ -4826,7 +4834,7 @@ fn provider_unit_analysis_derives_locale_root_from_session_config() {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -4865,7 +4873,7 @@ fn provider_unit_analysis_resolves_declared_locale_through_loader_without_root()
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -5035,7 +5043,7 @@ functio nomen_tag(textus nomen) → bivalens {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(crate::Output::Rust(output)) = result.output else {
@@ -5118,8 +5126,7 @@ fn provider_carriage_keeps_unexported_generic_kernel_fail_closed() {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == Some("ADM001")
-                && diagnostic.issue() == Some("nucleum_orphaned_annotation")),
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation)),
         "expected the named orphan issue: {diagnostics:?}"
     );
 
@@ -5260,10 +5267,10 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
     )
     .expect("analyze default");
     assert!(
-        !analyzed_default
-            .diagnostics
-            .iter()
-            .any(|d| matches!(d.issue(), Some("unused_import" | "unused_function"))),
+        !analyzed_default.diagnostics.iter().any(|d| matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::WarnUnusedImport002 | DiagnosticId::WarnUnusedFunction003)
+        )),
         "default prepared module must suppress WARN002/WARN003 for stage-bound entry: {:?}",
         analyzed_default.diagnostics
     );
@@ -5297,7 +5304,7 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
         analyzed_explicit
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "explicit target_bindings omitting Vertex must emit WARN003: {:?}",
         analyzed_explicit.diagnostics
     );
@@ -5330,7 +5337,7 @@ fn prepare_program_module_loads_advisory_stage_bindings_for_default_config_and_s
         analyzed_rust
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "explicit rust target must emit WARN003 for wgsl-only Vertex stage: {:?}",
         analyzed_rust.diagnostics
     );
@@ -5385,10 +5392,7 @@ incipit {{
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.code.as_deref() == Some("SEM010")
-                    && d.args
-                        .iter()
-                        .any(|a| a.name == "issue" && a.value == "pure_capture_mutation_forbidden")),
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::PureCaptureMutationForbidden)),
             "{method}: {diagnostics:?}"
         );
     }

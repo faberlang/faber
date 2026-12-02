@@ -116,10 +116,9 @@ fn lockstep_list_head_with_range_keeps_semantic_refusal() {
     let result = compile_cli_source("go-lockstep-mixed.fab", source, Target::HirGo);
     assert!(!result.success());
     assert!(
-        result.diagnostics.iter().any(|d| d
-            .args
-            .iter()
-            .any(|a| a.name == "issue" && a.value == "itera_lockstep_mixed_source_modes")),
+        result.diagnostics.iter().any(|d| {
+            d.diagnostic_id == Some(radix_module::diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes)
+        }),
         "{:?}",
         result.diagnostics
     );

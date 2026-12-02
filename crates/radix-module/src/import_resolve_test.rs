@@ -598,7 +598,7 @@ main {
             .diagnostics
             .iter()
             .filter(|diag| diag.is_error())
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

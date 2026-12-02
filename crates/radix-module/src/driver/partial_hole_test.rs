@@ -3,8 +3,9 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::ModuleCompileRequest;
-use crate::test_support::{assert_compile_fails_with_issue, test_session};
+use crate::test_support::{assert_compile_fails_with_id, test_session};
 
 const HOLE_LIST: &str =
     "+++\nlocale = \"en\"\n+++\n\nmain {\n    let list<_> a ← list<_>[1, 2]\n    print a.length()\n}\n";
@@ -51,11 +52,11 @@ const NO_ELEMENT_LIST: &str =
 #[test]
 fn partial_hole_list_with_no_element_is_named() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "partial-hole-list-no-element.fab",
         NO_ELEMENT_LIST,
-        "cannot_infer_empty_list_element_type",
+        DiagnosticId::CannotInferEmptyListElementType,
     );
 }
 
@@ -64,10 +65,10 @@ const HOLE_TUPLE_ELEMENT_MISMATCH: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n
 #[test]
 fn partial_hole_tuple_element_mismatch_is_named() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "partial-hole-tuple-mismatch.fab",
         HOLE_TUPLE_ELEMENT_MISMATCH,
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
 }

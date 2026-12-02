@@ -32,7 +32,7 @@ fn corpus_numeric_list_case_emits_checked_narrowing() {
         compiled
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(radix_module::Output::TypeScript(output)) = compiled.output else {

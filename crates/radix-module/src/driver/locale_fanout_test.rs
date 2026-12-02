@@ -11,6 +11,7 @@
 //! 4. **Full fan-out** — every input locale × every output locale (7×7 = 49 pairs)
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::reemit_faber;
 use crate::driver::{Config, Session};
 use crate::locale::LocalePack;
@@ -188,7 +189,7 @@ fn phase4_full_cross_locale_fanout() {
                     .diagnostics
                     .iter()
                     .filter(|d| d.is_error())
-                    .map(|d| format!("{:?}:{:?}", d.code, d.issue()))
+                    .map(|d| format!("{:?}", d.diagnostic_id))
                     .collect();
                 failures.push(format!("{input_locale} → {output_locale}: {}", errors.join("; ")));
             }
@@ -417,7 +418,7 @@ fn en_empty_marker_rejects_after_alias_removal() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM001") && d.issue() == Some("unknown_identifier")),
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
         "en `vacua` must fail as an unknown identifier, got: {:?}",
         result.diagnostics
     );
@@ -440,10 +441,10 @@ fn assert_bare_none_value_named_error(locale: &str, body: &str, replacement: &st
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|d| d.is_error() && d.code == Some("PARSE030") && d.issue() == Some("retired_null_value_spelling"))
+        .find(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::RetiredNullValueSpelling))
         .unwrap_or_else(|| {
             panic!(
-                "{locale} bare `nihil` value must give retired_null_value_spelling, got: {:?}",
+                "{locale} bare `nihil` value must give RetiredNullValueSpelling, got: {:?}",
                 result.diagnostics
             )
         });

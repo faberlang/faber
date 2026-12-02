@@ -4,9 +4,30 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::Config;
 use crate::driver::LocalePackLoader;
 use crate::driver::ModuleCompileRequest;
+
+#[cfg(feature = "hir-rust")]
+fn is_locale_diagnostic(d: &crate::diagnostics::Diagnostic) -> bool {
+    matches!(
+        d.diagnostic_id,
+        Some(
+            DiagnosticId::LibraryLocalePackLoadFailed
+                | DiagnosticId::LocaleKeywordSuggestion
+                | DiagnosticId::SourceReadsAsOtherLocale
+                | DiagnosticId::InvalidId
+                | DiagnosticId::LoadFailed
+                | DiagnosticId::NoRoot
+                | DiagnosticId::NotAString
+                | DiagnosticId::OutsideRoot
+                | DiagnosticId::Unresolved
+                | DiagnosticId::MixedScriptIdentifier
+                | DiagnosticId::LocaleSpellingDeprecated
+        )
+    )
+}
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -56,10 +77,9 @@ fn broken(int value) → int {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("SEM008"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::UndefinedName))
         .expect("undefined name diagnostic");
 
-    assert_eq!(diagnostic.issue(), Some("undefined_name"));
     assert_eq!(diagnostic.line, Some(6));
     assert_eq!(diagnostic.source_line.as_deref(), Some("    return missing"));
     assert_eq!(diagnostic.file, "locale.fab");
@@ -78,10 +98,7 @@ fn compile_frontmatter_locale_overrides_session_pack() {
 
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "frontmatter locale 'la' should be used, not session zh pack (no locale diagnostics expected)"
     );
 }
@@ -116,7 +133,7 @@ fn compile_rejects_unknown_frontmatter_locale() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::LoadFailed))
     );
 }
 
@@ -132,8 +149,8 @@ fn locale_unknown_diagnostic_carries_the_locale_id_it_names() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|d| d.code == Some("LOCALE003"))
-        .expect("LOCALE003 for an unknown frontmatter locale");
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::LoadFailed))
+        .expect("LoadFailed for an unknown frontmatter locale");
     assert_eq!(
         diagnostic
             .args
@@ -171,7 +188,7 @@ fn compile_rejects_frontmatter_locale_without_locale_root() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NoRoot))
     );
 }
 
@@ -186,7 +203,7 @@ fn compile_rejects_frontmatter_locale_with_parent_traversal() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidId))
     );
 }
 
@@ -201,7 +218,7 @@ fn compile_rejects_frontmatter_locale_empty() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidId))
     );
 }
 
@@ -216,7 +233,7 @@ fn compile_rejects_frontmatter_locale_absolute_path() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidId))
     );
 }
 
@@ -231,7 +248,7 @@ fn compile_rejects_frontmatter_locale_absolute_path_deep() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidId))
     );
 }
 
@@ -246,7 +263,7 @@ fn compile_rejects_frontmatter_locale_with_path_separator() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidId))
     );
 }
 
@@ -261,7 +278,7 @@ fn compile_rejects_non_string_frontmatter_locale() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NotAString))
     );
 }
 
@@ -274,18 +291,18 @@ fn locale_unknown_diagnostics_render_through_the_en_pack() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locale/en/pack.toml"),
     )
     .expect("en pack");
-    for (id, issue, expect) in [
+    for (id, expected_diag_id, expect) in [
         (
             "../../etc/passwd",
-            "invalid_id",
+            DiagnosticId::InvalidId,
             "`../../etc/passwd` is not a valid locale identifier",
         ),
-        ("", "invalid_id", "is not a valid locale identifier"),
-        ("zz-nope", "no_root", "`zz-nope` but no language-pack root"),
+        ("", DiagnosticId::InvalidId, "is not a valid locale identifier"),
+        ("zz-nope", DiagnosticId::NoRoot, "`zz-nope` but no language-pack root"),
     ] {
         let source = format!("+++\nlocale = \"{id}\"\n+++\n\nfn salve() {{ }}");
         let mut config = Config::default().with_target(Target::HirRust);
-        if issue == "no_root" {
+        if expected_diag_id == DiagnosticId::NoRoot {
             config.locale_root = None;
         }
         let session = crate::driver::Session::new(config);
@@ -293,8 +310,8 @@ fn locale_unknown_diagnostics_render_through_the_en_pack() {
         let diagnostic = result
             .diagnostics
             .iter()
-            .find(|d| d.code == Some("LOCALE003"))
-            .unwrap_or_else(|| panic!("no LOCALE003 for {id:?}: {:?}", result.diagnostics));
+            .find(|d| d.diagnostic_id == Some(expected_diag_id))
+            .unwrap_or_else(|| panic!("no {expected_diag_id:?} for {id:?}: {:?}", result.diagnostics));
         assert!(
             diagnostic
                 .args
@@ -307,7 +324,7 @@ fn locale_unknown_diagnostics_render_through_the_en_pack() {
             .render_diagnostic_text(diagnostic)
             .expect("renders without a missing placeholder")
             .expect("pack row");
-        assert!(rendered.message.contains(expect), "{issue}: {}", rendered.message);
+        assert!(rendered.message.contains(expect), "{expected_diag_id:?}: {}", rendered.message);
     }
 }
 
@@ -475,8 +492,8 @@ exemplars = ["example"]
     };
     let locale002 = diagnostics
         .iter()
-        .find(|d| d.code == Some("LOCALE002") && d.issue() == Some("source_reads_as_other_locale"))
-        .expect("untagged Latin source should emit LOCALE002");
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale))
+        .expect("untagged Latin source should emit SourceReadsAsOtherLocale");
     assert_eq!(
         locale002
             .args
@@ -502,8 +519,8 @@ exemplars = ["example"]
     };
     let zh_locale002 = zh_tie_diags
         .iter()
-        .find(|d| d.code == Some("LOCALE002") && d.issue() == Some("source_reads_as_other_locale"))
-        .expect("untagged Chinese tie source should emit LOCALE002");
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale))
+        .expect("untagged Chinese tie source should emit SourceReadsAsOtherLocale");
     assert_eq!(
         zh_locale002
             .args
@@ -550,14 +567,15 @@ fn resolve_peeled_edition_precedence_and_validation() {
     );
     assert!(diags.is_empty());
 
-    // Unknown string frontmatter edition emits PKG001 package_edition_unsupported.
+    // Unknown string frontmatter edition emits PackageEditionUnsupported.
     let bad_src = "+++\nedition = \"2026\"\n+++\n\nfunctio main() {}\n";
     let peeled_bad = peel_raw_source("unit.fab", bad_src).expect("peel bad");
     let mut bad_diags = Vec::new();
     assert!(resolve_peeled_edition(&default_session, &peeled_bad, "unit.fab", &mut bad_diags).is_err());
-    let diag = bad_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    let diag = bad_diags
+        .first()
+        .expect("PackageEditionUnsupported diagnostic");
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageEditionUnsupported));
     assert!(
         diag.args
             .iter()
@@ -569,21 +587,23 @@ fn resolve_peeled_edition_precedence_and_validation() {
             .any(|arg| arg.name == "accepted" && arg.value == Edition::accepted_names())
     );
 
-    // Non-string frontmatter edition emits PKG001 package_edition_unsupported.
+    // Non-string frontmatter edition emits PackageEditionUnsupported.
     let int_src = "+++\nedition = 2026\n+++\n\nfunctio main() {}\n";
     let peeled_int = peel_raw_source("unit.fab", int_src).expect("peel int");
     let mut int_diags = Vec::new();
     assert!(resolve_peeled_edition(&default_session, &peeled_int, "unit.fab", &mut int_diags).is_err());
-    let diag = int_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    let diag = int_diags
+        .first()
+        .expect("PackageEditionUnsupported diagnostic");
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageEditionUnsupported));
 
     // Invalid frontmatter edition is still diagnosed even when explicit CLI `--edition` is set.
     let mut explicit_bad_diags = Vec::new();
     assert!(resolve_peeled_edition(&explicit_balbus, &peeled_bad, "unit.fab", &mut explicit_bad_diags).is_err());
-    let diag = explicit_bad_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    let diag = explicit_bad_diags
+        .first()
+        .expect("PackageEditionUnsupported diagnostic");
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageEditionUnsupported));
 }
 
 #[test]
@@ -650,7 +670,7 @@ fn edition_flows_end_to_end_through_lex_parse_semantic_and_driver() {
     assert!(
         err_diags
             .iter()
-            .any(|diag| diag.code == Some("PKG001") && diag.issue() == Some("package_edition_unsupported")),
-        "expected PKG001:package_edition_unsupported, got: {err_diags:?}"
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::PackageEditionUnsupported)),
+        "expected PackageEditionUnsupported, got: {err_diags:?}"
     );
 }

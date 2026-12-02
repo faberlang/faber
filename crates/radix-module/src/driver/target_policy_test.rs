@@ -81,48 +81,28 @@ fn rust_do_catch_does_not_emit_unsupported_error() {
 fn rust_if_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { si verum { } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.issue() != Some("rust_target_cape_unsupported")),
-        "si cape should emit; got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "si cape should emit; got: {errors:?}");
 }
 
 #[test]
 fn rust_while_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { dum verum { perge } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.issue() != Some("rust_target_cape_unsupported")),
-        "dum cape should emit; got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "dum cape should emit; got: {errors:?}");
 }
 
 #[test]
 fn rust_for_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { itera ex items sit n { tacet } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.issue() != Some("rust_target_cape_unsupported")),
-        "itera cape should emit; got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "itera cape should emit; got: {errors:?}");
 }
 
 #[test]
 fn rust_switch_with_catch_has_no_unsupported_error() {
     let (program, _) = parse_program("functio f() → vacuum { elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.issue() != Some("rust_target_cape_unsupported")),
-        "elige cape should emit; got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "elige cape should emit; got: {errors:?}");
 }
 
 #[test]
@@ -130,12 +110,7 @@ fn rust_mixed_catch_forms_have_no_unsupported_error() {
     let (program, _) =
         parse_program("functio f() → vacuum { si verum { tacet } elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    assert!(
-        errors
-            .iter()
-            .all(|e| e.issue() != Some("rust_target_cape_unsupported")),
-        "si+elige cape should emit; got: {errors:?}"
-    );
+    assert!(errors.is_empty(), "si+elige cape should emit; got: {errors:?}");
 }
 
 #[test]
@@ -187,11 +162,7 @@ fn rust_unsupported_errors_are_empty_on_empty_entry_program() {
 fn rust_multiple_catch_constructs_are_not_reported() {
     let (program, _) = parse_program("functio f() → vacuum { elige 1 { casu 1 { tacet } } cape err { tacet } }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
-    let cape_count = errors
-        .iter()
-        .filter(|e| e.issue() == Some("rust_target_cape_unsupported"))
-        .count();
-    assert_eq!(cape_count, 0, "elige cape should emit; got {cape_count}: {errors:?}");
+    assert!(errors.is_empty(), "elige cape should emit; got: {errors:?}");
 }
 
 #[test]

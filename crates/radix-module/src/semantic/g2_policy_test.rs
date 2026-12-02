@@ -1,6 +1,7 @@
 //! HIR v1 G2: target-neutral mode and access policy integration tests.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::semantic::{PassConfig, analyze};
 
@@ -32,12 +33,11 @@ incipit { }
         result.diagnostics
     );
     assert!(
-        result.diagnostics.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "assign_through_ref")
-        }),
-        "missing assign_through_ref: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .any(|err| err.diagnostic_id == Some(DiagnosticId::AssignThroughRef)),
+        "missing AssignThroughRef: {:?}",
         result.diagnostics
     );
 }
@@ -66,11 +66,10 @@ incipit { }
             result.diagnostics
         );
         assert!(
-            result.diagnostics.iter().any(|err| {
-                err.args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "assign_through_ref")
-            }),
+            result
+                .diagnostics
+                .iter()
+                .any(|err| err.diagnostic_id == Some(DiagnosticId::AssignThroughRef)),
             "target {target:?}: {:?}",
             result.diagnostics
         );

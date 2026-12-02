@@ -2,6 +2,7 @@
 //! a keyword near-miss: a refused shadowed `sin(x)` draws `SEM001` alone, with
 //! no `LOCALE002` guess that `sin` meant `bin` (#5707).
 
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 
@@ -28,13 +29,16 @@ fn shadowed_math_word_call_draws_no_keyword_guess() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == Some("SEM001") && arg(d, "issue") == Some("math_word_shadowed")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MathWordShadowed)),
         "{diagnostics:?}"
     );
     assert!(
-        !diagnostics
-            .iter()
-            .any(|d| d.code == Some("LOCALE002") && arg(d, "spelling") == Some("sin")),
+        !diagnostics.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            ) && arg(d, "spelling") == Some("sin")
+        }),
         "a math word is never a keyword near-miss: {diagnostics:?}"
     );
 }

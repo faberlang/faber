@@ -19,7 +19,7 @@ use crate::semantic::Primitive;
 use crate::semantic::passes::comptime::{ImportedCallee, ImportedEffects, ImportedReference};
 use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use crate::semantic::{SemanticError, SemanticErrorKind};
-use radix_diagnostics::Diagnostic;
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 use radix_lexer::Span;
 use radix_mir_values::Value;
 use std::collections::BTreeMap;
@@ -62,9 +62,9 @@ fn evaluate_with(
     evaluate_deferred(unit, "praefixum.fab", "", imports, run)
 }
 
-fn issue_of(diagnostics: &[Diagnostic]) -> &Diagnostic {
+fn expect_single_diagnostic(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
     assert_eq!(diagnostics.len(), 1, "diagnostics: {diagnostics:?}");
-    assert_eq!(diagnostics[0].code, Some("SEM064"));
+    assert_eq!(diagnostics[0].diagnostic_id, Some(id), "diagnostics: {diagnostics:?}");
     &diagnostics[0]
 }
 
@@ -166,8 +166,7 @@ fn comptime_method_deferral_unavailable_is_refused() {
         panic!("an unavailable site must not run")
     })
     .expect_err("an unavailable import is a build error");
-    let diagnostic = issue_of(&diagnostics);
-    assert_eq!(diagnostic.issue(), Some("praefixum_import_unavailable"));
+    let diagnostic = expect_single_diagnostic(&diagnostics, DiagnosticId::ComptimeImportUnavailable);
     assert_eq!(arg(diagnostic, "name"), Some("M"));
     assert!(is_unevaluated(&unit, "M"), "a refused site keeps its initializer");
 }
@@ -198,13 +197,13 @@ fn a_runner_failure_surfaces_its_issue() {
     let mut unit = deferred_unit();
     let mut imports = Stub::new(ImportedCallee::Pure);
     let diagnostics = evaluate_with(&mut unit, &mut imports, &mut |_scratch, _function, span| {
-        Err(SemanticError::structured(SemanticErrorKind::PraefixumInvalid, span)
-            .with_arg("issue", "praefixum_failed")
-            .with_arg("message", "boom"))
+        Err(
+            SemanticError::from_id(DiagnosticId::ComptimeFailed, SemanticErrorKind::PraefixumInvalid, span)
+                .with_arg("message", "boom"),
+        )
     })
     .expect_err("a failing runner is a build error");
-    let diagnostic = issue_of(&diagnostics);
-    assert_eq!(diagnostic.issue(), Some("praefixum_failed"));
+    let diagnostic = expect_single_diagnostic(&diagnostics, DiagnosticId::ComptimeFailed);
     assert_eq!(arg(diagnostic, "name"), Some("G"));
     assert_eq!(arg(diagnostic, "message"), Some("boom"));
     assert!(is_unevaluated(&unit, "G"), "a failed site keeps its initializer");
@@ -219,8 +218,7 @@ fn an_effect_is_forbidden_with_the_imported_hop_in_the_chain() {
         panic!("a forbidden site must not run")
     })
     .expect_err("an effect is a build error");
-    let diagnostic = issue_of(&diagnostics);
-    assert_eq!(diagnostic.issue(), Some("praefixum_forbidden"));
+    let diagnostic = expect_single_diagnostic(&diagnostics, DiagnosticId::ComptimeForbidden);
     assert_eq!(arg(diagnostic, "name"), Some("G"));
     assert_eq!(arg(diagnostic, "effect"), Some("scribe"));
     assert_eq!(arg(diagnostic, "chain"), Some("G → consts.seven → imprimo"));
@@ -246,8 +244,7 @@ fn an_unavailable_answer_is_refused_by_name_and_never_runs() {
         panic!("an unavailable site must not run")
     })
     .expect_err("an unavailable import is a build error");
-    let diagnostic = issue_of(&diagnostics);
-    assert_eq!(diagnostic.issue(), Some("praefixum_import_unavailable"));
+    let diagnostic = expect_single_diagnostic(&diagnostics, DiagnosticId::ComptimeImportUnavailable);
     assert_eq!(arg(diagnostic, "name"), Some("G"));
     assert_eq!(arg(diagnostic, "callee"), Some("consts.seven"));
 }

@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::diagnostics::DiagnosticId;
 use crate::import_resolve::library_home_test_support;
 
 /// The built-in Latin (`la`) reader pack: the canonical surface these tests
@@ -25,7 +26,7 @@ fn temp_dir(label: &str) -> (tempfile::TempDir, PathBuf) {
 const GEO_WITH_REGIO: &str = "regio geometria\n\n@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n";
 const GEO_WITHOUT_REGIO: &str = "@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n";
 
-fn check(dir: &Path, app: &str) -> Vec<Option<String>> {
+fn check(dir: &Path, app: &str) -> Vec<Option<DiagnosticId>> {
     let path = dir.join("app.fab");
     fs::write(&path, app).expect("app");
     let result = crate::services::check_diagnostics_for_source_with_locale_pack(
@@ -39,7 +40,7 @@ fn check(dir: &Path, app: &str) -> Vec<Option<String>> {
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .map(|diagnostic| diagnostic.issue().map(str::to_owned))
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -92,12 +93,7 @@ fn two_imports_defaulting_to_one_module_name_collide() {
         &dir,
         "importa ex \"./plana\"\nimporta ex \"./solida\"\n\nincipit {\n    nota geometria.unum()\n}\n",
     );
-    assert!(
-        errors
-            .iter()
-            .any(|issue| issue.as_deref() == Some("default_import_name_collision")),
-        "{errors:?}"
-    );
+    assert!(errors.contains(&Some(DiagnosticId::DefaultImportNameCollision)), "{errors:?}");
 }
 
 #[test]
@@ -146,7 +142,7 @@ fn driver_analysis_binds_declared_module_name() {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diagnostic| diagnostic.issue().map(str::to_owned))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

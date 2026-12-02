@@ -115,7 +115,7 @@ fn pick(tf32[_, _] input, mut tf32[_, _] output, u32 y, u32 x) → void {
     };
     let diagnostic = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("nucleum_extent_unproven"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelExtentUnproven))
         .expect("runtime lane index reports the named extent check error");
     assert!(
         diagnostic

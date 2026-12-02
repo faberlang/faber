@@ -5,6 +5,7 @@
 //! second-guess the reading with `source_reads_as_other_locale`. The advisory
 //! belongs to the product-default reading that nothing declared.
 
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use radix_module::locale::{LocalePack, workspace_locale_pack_path};
 
@@ -32,15 +33,13 @@ fn diagnostics_under(config: Config) -> Vec<radix_module::Diagnostic> {
 fn locale002_diagnostics(diagnostics: &[radix_module::Diagnostic]) -> Vec<&radix_module::Diagnostic> {
     diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == Some("LOCALE002"))
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+        })
         .collect()
-}
-
-fn has_issue(diagnostic: &radix_module::Diagnostic, issue: &str) -> bool {
-    diagnostic
-        .args
-        .iter()
-        .any(|arg| arg.name == "issue" && arg.value == issue)
 }
 
 #[test]
@@ -60,7 +59,7 @@ fn implicit_pack_still_draws_locale002() {
     assert!(
         notes
             .iter()
-            .any(|note| has_issue(note, "source_reads_as_other_locale")),
+            .any(|note| note.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale)),
         "the undeclared default reading stays second-guessed: {diagnostics:?}"
     );
 }

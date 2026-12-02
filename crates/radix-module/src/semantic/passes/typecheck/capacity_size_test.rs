@@ -3,6 +3,7 @@
 //! Bare numbers and names keep their existing `*_needs_size` diagnostics; a bare `_`
 //! in a count slot is retired by `capacity_hole_requires_size`. Type holes stay bare.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 
@@ -20,14 +21,10 @@ fn english(source: &str) -> Vec<crate::Diagnostic> {
     }
 }
 
-fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_any_id(diagnostics: &[crate::Diagnostic], ids: &[DiagnosticId]) -> bool {
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id.is_some_and(|id| ids.contains(&id)))
 }
 
 fn accepted(source: &str) {
@@ -38,39 +35,41 @@ fn accepted(source: &str) {
     );
 }
 
-fn refused(source: &str, issue: &str) {
+fn refused(source: &str, id: DiagnosticId) {
     let diagnostics = english(source);
-    assert!(
-        has_issue(&diagnostics, issue),
-        "expected error issue {issue:?}, got: {diagnostics:?}",
-    );
+    assert!(has_any_id(&diagnostics, &[id]), "expected error {id:?}, got: {diagnostics:?}",);
+}
+
+fn refused_any(source: &str, ids: &[DiagnosticId]) {
+    let diagnostics = english(source);
+    assert!(has_any_id(&diagnostics, ids), "expected one of {ids:?}, got: {diagnostics:?}",);
 }
 
 #[test]
 fn inferred_count_holes_require_the_size_marker() {
     refused(
         "fn f(list<int, _> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
         "fn f(queue<int, _> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
         "fn f(stack<int, _> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
         "fn f(string<_> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
         "fn f(ascii<_> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
     refused(
         "fn f(vector<f32, _> xs) → int { return 0 }\nmain { print 1 }",
-        "capacity_hole_requires_size",
+        DiagnosticId::CapacityHoleRequiresSize,
     );
 }
 
@@ -83,21 +82,27 @@ fn marked_holes_are_count_holes_and_type_holes_stay_bare() {
 
 #[test]
 fn a_bare_capacity_is_retired_by_name() {
-    refused("main { mut queue<int, 4> q ← empty\n print q.length() }", "capacity_needs_size");
-    refused("main { mut stack<int, 4> s ← empty\n print s.length() }", "capacity_needs_size");
+    refused(
+        "main { mut queue<int, 4> q ← empty\n print q.length() }",
+        DiagnosticId::CapacityNeedsSize,
+    );
+    refused(
+        "main { mut stack<int, 4> s ← empty\n print s.length() }",
+        DiagnosticId::CapacityNeedsSize,
+    );
     refused(
         r#"main { let string<8> t ← "a" ↦ string<8>
  print t }"#,
-        "capacity_needs_size",
+        DiagnosticId::CapacityNeedsSize,
     );
-    refused("main { let ascii<4> c ← 'x'\n print c }", "capacity_needs_size");
+    refused("main { let ascii<4> c ← 'x'\n print c }", DiagnosticId::CapacityNeedsSize);
     refused(
         "fn depth<size N>(queue<int, N> q) → int { return 0 }\nmain { print 1 }",
-        "capacity_needs_size",
+        DiagnosticId::CapacityNeedsSize,
     );
     refused(
         "fn width<size N>(ascii<N> a) → int { return 0 }\nmain { print 1 }",
-        "capacity_needs_size",
+        DiagnosticId::CapacityNeedsSize,
     );
 }
 
@@ -205,26 +210,32 @@ fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
         "fn f(words<[8]> w) → int { return 0 }\nmain { print 1 }",
         "fn f(pages<[8]> p) → int { return 0 }\nmain { print 1 }",
     ] {
-        refused(source, "bounded_capacity_not_natural");
+        refused_any(
+            source,
+            &[
+                DiagnosticId::BoundedCapacityNotNatural,
+                DiagnosticId::ResolveBoundedCapacityNotNatural,
+            ],
+        );
     }
     refused(
         "fn f(vector<f32, []> v) → int { return 0 }\nmain { print 1 }",
-        "vector_width_single_dim",
+        DiagnosticId::VectorWidthSingleDim,
     );
     refused(
         "fn f(vector<f32, [2, 3]> v) → int { return 0 }\nmain { print 1 }",
-        "vector_width_single_dim",
+        DiagnosticId::VectorWidthSingleDim,
     );
     refused(
         "fn f(ascii[hex] a) → int { return 0 }\nmain { print 1 }",
-        "ascii_format_hint_not_capacity",
+        DiagnosticId::SemanticAsciiFormatHintNotCapacity,
     );
     refused(
         "fn f(list<int, [-1 … 8]> xs) → int { return 0 }\nmain { print 1 }",
-        "ranged_list_bound_negative",
+        DiagnosticId::RangedListBoundNegative,
     );
     refused(
         "fn f(list<int, [4 ‥ 4]> xs) → int { return 0 }\nmain { print 1 }",
-        "ranged_list_range_empty",
+        DiagnosticId::RangedListRangeEmpty,
     );
 }

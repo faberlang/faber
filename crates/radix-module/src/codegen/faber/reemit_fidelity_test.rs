@@ -6,6 +6,7 @@
 //! idempotence (re-emitting the emitted source is byte-identical).
 
 use crate::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::reemit_faber;
 use crate::driver::{AnalyzeRequest, Config, ModuleImportContract, Session, analyze_source};
 use crate::file_interface::{FileExport, FileExportKind, FileInterface, InterfaceEnumVariant, InterfaceNominalExport};
@@ -30,7 +31,7 @@ fn emit_once(source: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     result.output.expect("emit should produce output").code
@@ -88,7 +89,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
                 result
                     .diagnostics
                     .iter()
-                    .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+                    .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
                     .collect::<Vec<_>>()
             );
             result.output.expect("re-emitted program").code
@@ -97,9 +98,9 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
         assert!(first.contains(surface), "{locale}: {first}");
         assert_eq!(emit(&first), first, "{locale} reduction output is not idempotent");
 
-        for (invalid, expected_code, issue, expected_word) in [
-            (invalid_source, "SEM010", "reducta_unknown_operator", Some("unknown")),
-            (missing_via_source, "PARSE001", "reducta_requires_via", None),
+        for (invalid, expected_id, expected_word) in [
+            (invalid_source, DiagnosticId::ReductionUnknownOperator, Some("unknown")),
+            (missing_via_source, DiagnosticId::ReductionRequiresVia, None),
         ] {
             let diagnostics = match analyze_source(&session, "reducta-invalid.fab", invalid, AnalyzeRequest::default())
             {
@@ -108,9 +109,8 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
             };
             let diagnostic = diagnostics
                 .iter()
-                .find(|diagnostic| diagnostic.issue() == Some(issue))
-                .unwrap_or_else(|| panic!("{locale}: missing {issue} diagnostic: {diagnostics:?}"));
-            assert_eq!(diagnostic.code, Some(expected_code), "{locale}: {issue}");
+                .find(|diagnostic| diagnostic.diagnostic_id == Some(expected_id))
+                .unwrap_or_else(|| panic!("{locale}: missing {expected_id:?} diagnostic: {diagnostics:?}"));
             assert_eq!(
                 diagnostic
                     .args
@@ -118,7 +118,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
                     .find(|arg| arg.name == "operators")
                     .map(|arg| arg.value.as_str()),
                 Some(operators),
-                "{locale} {issue} operator list"
+                "{locale} {expected_id:?} operator list"
             );
             if let Some(word) = expected_word {
                 assert_eq!(
@@ -128,7 +128,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
                         .find(|arg| arg.name == "word")
                         .map(|arg| arg.value.as_str()),
                     Some(word),
-                    "{locale} {issue} authored word"
+                    "{locale} {expected_id:?} authored word"
                 );
             }
         }
@@ -183,7 +183,7 @@ fn parameterized_via_slots_round_trip_verbatim() {
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+                .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
                 .collect::<Vec<_>>()
         );
         result.output.expect("re-emitted program").code
@@ -215,7 +215,7 @@ fn scan_surface_round_trips_with_total_order_and_thread_body() {
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("emit should produce output").code
@@ -261,7 +261,7 @@ fn reduction_binder_conversion_tail_round_trips_through_production_witnesses() {
                     result
                         .diagnostics
                         .iter()
-                        .map(|diagnostic| (diagnostic.code.clone(), diagnostic.issue()))
+                        .map(|diagnostic| diagnostic.diagnostic_id)
                         .collect::<Vec<_>>()
                 );
                 result.output.expect("re-emitted program").code
@@ -320,7 +320,7 @@ fn sort_expression_round_trips_in_latin_and_english_and_typechecks() {
                 result
                     .diagnostics
                     .iter()
-                    .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                    .map(|diagnostic| diagnostic.diagnostic_id)
                     .collect::<Vec<_>>()
             );
             result.output.expect("re-emitted program").code
@@ -343,9 +343,22 @@ fn sort_expression_round_trips_in_latin_and_english_and_typechecks() {
             Err(diagnostics) => diagnostics,
         };
         assert!(
-            !diagnostics.iter().any(|diagnostic| diagnostic
-                .issue()
-                .is_some_and(|issue| issue.starts_with("sort_"))),
+            !diagnostics.iter().any(|diagnostic| matches!(
+                diagnostic.diagnostic_id,
+                Some(
+                    DiagnosticId::SortBodyRequiresReturn
+                        | DiagnosticId::SortKeyUnordered
+                        | DiagnosticId::SortRefRequiresMap
+                        | DiagnosticId::SortSourceNotCollection
+                        | DiagnosticId::SortSourceUnordered
+                        | DiagnosticId::SortTensorUnsupported
+                        | DiagnosticId::SortUnknownDirection
+                        | DiagnosticId::SortExpressionUnsupported
+                        | DiagnosticId::SortRequiresSource
+                        | DiagnosticId::SortRequiresVia
+                        | DiagnosticId::ParseSortUnknownDirection
+                )
+            )),
             "{locale}: unexpected sort diagnostic: {diagnostics:?}"
         );
     }
@@ -460,7 +473,7 @@ fn emit_imported_variant_case(source: &str, locale: &str) -> String {
             "imported variant analysis failed: {:?}",
             diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         )
     });
@@ -526,7 +539,7 @@ fn optional_call_with_variant_path_argument_round_trips() {
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("optional call output").code
@@ -617,8 +630,10 @@ locale = "la"
     let diagnostic =
         crate::driver::faber_format::compile::revalidate_emitted_output(&session, &name, &shortened, &analysis, &latin)
             .expect_err("shortened imported variant path must fail re-validation");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("variant_path_spelling_multiset_diverged"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::VariantPathSpellingMultisetDiverged)
+    );
     assert_eq!(
         diagnostic
             .args
@@ -678,10 +693,9 @@ fn canonical_revalidation_rejects_swapped_same_typed_sites() {
         &latin,
     )
     .expect_err("swapping same-typed authored forms must fail the occurrence-aware gate");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
     assert_eq!(
-        diagnostic.issue(),
-        Some("authored_type_form_map_diverged"),
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::AuthoredTypeFormMapDiverged),
         "unexpected diagnostic: {diagnostic:?}"
     );
 }
@@ -707,7 +721,7 @@ fn optional_union_over_function_alias_keeps_the_alias_spelling() {
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("successful output").code
@@ -753,7 +767,7 @@ fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
             first
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         let first_code = first
@@ -767,7 +781,7 @@ fn corpus_roundtrip_leg_stabilizes_the_union_and_optional_chain_repros() {
             second
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(
@@ -799,7 +813,7 @@ fn field_walk_reemits_typed_body_and_authored_binders() {
             result
                 .diagnostics
                 .iter()
-                .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+                .map(|diagnostic| diagnostic.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("field-walk output").code
@@ -821,7 +835,7 @@ fn field_walk_reemits_typed_body_and_authored_binders() {
         latin_result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let latin_code = latin_result.output.expect("Latin field-walk output").code;
@@ -848,7 +862,7 @@ fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
         en_result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let en_code = en_result.output.expect("en output").code;
@@ -864,7 +878,7 @@ fn field_walk_multi_arm_match_preserves_all_arms_and_intrinsic_projection() {
         la_result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let la_code = la_result.output.expect("la output").code;
@@ -891,7 +905,7 @@ fn nested_field_walk_preserves_canonical_intrinsics_across_locales() {
         la_result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let la_code = la_result.output.expect("la nested output").code;
@@ -921,7 +935,7 @@ fn zero_field_walk_reemits_authored_body() {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("zero-field output").code;
@@ -961,8 +975,10 @@ fn canonical_revalidation_rejects_analysis_errors() {
         &latin,
     )
     .expect_err("invalid emitted source must fail re-validation");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("variant_path_spelling_reanalysis_failed"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::VariantPathSpellingReanalysisFailed)
+    );
     assert_eq!(
         diagnostic
             .args
@@ -1096,7 +1112,7 @@ fn empty_at_a_dense_slot_reemits_as_empty_in_each_locale() {
                 result
                     .diagnostics
                     .iter()
-                    .map(|diag| (diag.code, diag.issue()))
+                    .map(|diag| diag.diagnostic_id)
                     .collect::<Vec<_>>()
             );
             result.output.expect("emit should produce output").code
@@ -1128,7 +1144,7 @@ fn axis_sugar_reemits_as_authored() {
             result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("emit should produce output").code
@@ -1351,7 +1367,7 @@ fn union_hole_locals_stay_union_holes() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1380,7 +1396,7 @@ fn unstable_availability_projects_through_en_pack() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1431,7 +1447,7 @@ fn shared_annotation_round_trips_each_locale_spelling() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1523,7 +1539,7 @@ fn authored_switch_vocabulary_round_trips() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1572,7 +1588,7 @@ fn discard_binding_round_trips() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1657,7 +1673,7 @@ incipit fiet {
             result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+                .map(|diag| (diag.diagnostic_id, diag.args.clone()))
                 .collect::<Vec<_>>()
         );
         result.output.expect("converted source").code
@@ -1728,7 +1744,7 @@ fn enum_enum_round_trips_discriminants() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
@@ -1811,8 +1827,7 @@ fn canonical_revalidation_refuses_an_emitter_that_changes_meaning() {
         &latin,
     )
     .expect_err("an emitter that changes meaning must be refused");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("hir_meaning_diverged"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::HirMeaningDiverged));
     assert_eq!(
         diagnostic
             .args
@@ -1952,8 +1967,7 @@ fn closure_body_breakability_revalidation_rejects_added_do_scope() {
         &latin,
     )
     .expect_err("adding a breakable closure scope changes HIR meaning");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("hir_meaning_diverged"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::HirMeaningDiverged));
 }
 
 #[test]
@@ -1997,7 +2011,7 @@ fn record_field_order_is_not_a_meaning_change() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2029,7 +2043,7 @@ fn integer_literal_in_float_slot_converts_to_every_locale() {
             result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+                .map(|diag| (diag.diagnostic_id, diag.args.clone()))
                 .collect::<Vec<_>>()
         );
         let code = result.output.expect("converted output").code;
@@ -2076,7 +2090,7 @@ fn float_literal_normalization_still_refuses_a_different_value() {
             &latin,
         )
         .expect_err("a different float value changes meaning");
-        assert_eq!(diagnostic.issue(), Some("hir_meaning_diverged"), "{from}");
+        assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::HirMeaningDiverged), "{from}");
     }
 }
 
@@ -2150,7 +2164,7 @@ fn emit_en_idempotent(source: &str) -> String {
             result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         result.output.expect("emit should produce output").code
@@ -2223,7 +2237,7 @@ fn first_reduction_reemits_with_meaning_intact() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), &diag.args))
+            .map(|diag| (diag.diagnostic_id, &diag.args))
             .collect::<Vec<_>>()
     );
     let emitted = result.output.expect("emit should produce output").code;
@@ -2275,7 +2289,7 @@ fn tensor_length_range_slot_round_trips_in_english_and_latin() {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let english = result.output.expect("English emission").code;
@@ -2300,7 +2314,7 @@ fn destructuring_record_rests_pass_authored_type_revalidation() {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let emitted = result.output.expect("record-rest output").code;
@@ -2337,10 +2351,9 @@ fn an_extra_expression_ascription_beside_a_remainder_still_fails() {
         &pack,
     )
     .expect_err("an unrelated expression ascription must still fail");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
     assert_eq!(
-        diagnostic.issue(),
-        Some("authored_type_form_count_diverged"),
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::AuthoredTypeFormCountDiverged),
         "unexpected diagnostic: {diagnostic:?}"
     );
 }
@@ -2372,8 +2385,11 @@ fn an_extra_record_initializer_beside_a_remainder_still_fails() {
         &pack,
     )
     .expect_err("an unrelated record initializer must still fail");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
-    assert_eq!(diagnostic.issue(), Some("authored_type_form_map_diverged"), "{diagnostic:?}");
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::AuthoredTypeFormMapDiverged),
+        "{diagnostic:?}"
+    );
 }
 
 #[test]
@@ -2424,10 +2440,9 @@ fn a_remainder_with_the_wrong_record_shape_still_fails() {
         &pack,
     )
     .expect_err("remainders swapped between bindings must fail");
-    assert_eq!(diagnostic.code, Some("CODEGEN006"));
     assert_eq!(
-        diagnostic.issue(),
-        Some("authored_type_form_map_diverged"),
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::AuthoredTypeFormMapDiverged),
         "unexpected diagnostic: {diagnostic:?}"
     );
 }
@@ -2450,7 +2465,7 @@ fn objectum_reference_matches_the_format_golden_fixture() {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| diagnostic.issue())
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let mut body = result.output.expect("objectum output").code;

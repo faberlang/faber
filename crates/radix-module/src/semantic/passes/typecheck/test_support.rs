@@ -25,7 +25,7 @@
 #![allow(dead_code)]
 
 use crate::codegen::Target;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::{self, AnalyzeRequest, AnalyzedModule};
 use crate::hir::HirStatementKind;
 use crate::semantic::{SemanticError, TypeId};
@@ -179,58 +179,64 @@ pub fn assert_accepts_for_target_la(source: &str, target: Target) {
     assert_result_accepts(&compile_for_target_and_get_result_la(source, target));
 }
 
-/// Check failure independently of issue matching, so a warning cannot prove rejection.
-fn assert_rejects_result_with_issue(result: &CompileResult, issue: &str) {
+/// Check failure independently of `DiagnosticId` matching, so a warning cannot prove rejection.
+fn assert_rejects_result_with_id(result: &CompileResult, id: DiagnosticId) {
     assert!(!result.success(), "expected failure, got: {:?}", result.diagnostics);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got: {:?}",
+        id.code(),
         result.diagnostics
     );
 }
 
-/// Require Rust compile rejection with an error carrying `issue`, using a Latin reader default.
-///
-/// # Panics
-///
-/// Panics on successful compilation or absence of the expected error issue.
-pub fn assert_rejects_with_issue_la(source: &str, issue: &str) {
-    assert_rejects_result_with_issue(&compile_and_get_result_la(source), issue);
+/// Require Rust compile rejection with an error carrying `id`, using a Latin reader default.
+pub fn assert_rejects_with_id_la(source: &str, id: DiagnosticId) {
+    assert_rejects_result_with_id(&compile_and_get_result_la(source), id);
 }
 
-/// Require rejection for `target` with an error carrying `issue`, using a Latin reader default.
-///
-/// # Panics
-///
-/// Panics on successful compilation or absence of the expected error issue.
-pub fn assert_rejects_with_issue_for_target_la(source: &str, target: Target, issue: &str) {
-    assert_rejects_result_with_issue(&compile_for_target_and_get_result_la(source, target), issue);
+/// Require rejection for `target` with an error carrying `id`, using a Latin reader default.
+pub fn assert_rejects_with_id_for_target_la(source: &str, target: Target, id: DiagnosticId) {
+    assert_rejects_result_with_id(&compile_for_target_and_get_result_la(source, target), id);
 }
 
-/// Match any non-error severity; this deliberately does not require compile success.
-fn assert_warns_result_with_issue(result: &CompileResult, issue: &str) {
+/// Require a non-error compile diagnostic carrying `id`, using a Latin reader default.
+pub fn assert_warns_with_id_la(source: &str, id: DiagnosticId) {
+    let result = compile_and_get_result_la(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|diag| !diag.is_error() && diag.issue() == Some(issue)),
-        "expected warning with issue {issue:?}, got: {:?}",
+            .any(|diag| !diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected warning {id:?} ({}), got: {:?}",
+        id.code(),
         result.diagnostics
     );
 }
 
-/// Require a non-error compile diagnostic carrying `issue`, using a Latin reader default.
-///
-/// Does not require compile success or exclude unrelated errors.
-///
-/// # Panics
-///
-/// Panics if no non-error diagnostic carries the expected issue.
-pub fn assert_warns_with_issue_la(source: &str, issue: &str) {
-    assert_warns_result_with_issue(&compile_and_get_result_la(source), issue);
+/// Require an analysis error carrying `id`, using a Latin default reader.
+pub fn assert_analysis_rejects_with_id_la(source: &str, id: DiagnosticId) {
+    let diagnostics = analyze_and_get_diagnostics_la(source);
+    assert!(
+        diagnostics.iter().any(Diagnostic::is_error),
+        "expected failure, got: {diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got: {diagnostics:?}",
+        id.code(),
+    );
+}
+
+/// Return whether `err` has no `legacy_message` argument and carries `id`.
+#[must_use]
+pub fn semantic_error_has_id(err: &SemanticError, id: DiagnosticId) -> bool {
+    crate::test_support::args_have_no_legacy_message(&err.args) && err.diagnostic_id == Some(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -249,44 +255,4 @@ fn assert_diagnostics_accept(diagnostics: &[Diagnostic]) {
 /// Panics if any returned diagnostic is an error.
 pub fn assert_analysis_accepts_la(source: &str) {
     assert_diagnostics_accept(&analyze_and_get_diagnostics_la(source));
-}
-
-/// Require the named issue on an error rather than merely any matching diagnostic.
-fn assert_diagnostics_reject_with_issue(diagnostics: &[Diagnostic], issue: &str) {
-    assert!(
-        diagnostics.iter().any(Diagnostic::is_error),
-        "expected failure, got: {diagnostics:?}"
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-        "expected diagnostic issue {issue:?}, got: {diagnostics:?}",
-    );
-}
-
-/// Require an analysis error carrying `issue`, using a Latin default reader.
-///
-/// # Panics
-///
-/// Panics if there are no errors or no error carries the expected issue.
-pub fn assert_analysis_rejects_with_issue_la(source: &str, issue: &str) {
-    assert_diagnostics_reject_with_issue(&analyze_and_get_diagnostics_la(source), issue);
-}
-
-// ---------------------------------------------------------------------------
-// SemanticError helpers (before conversion to normalized driver diagnostics)
-// ---------------------------------------------------------------------------
-
-/// Return whether `err` has no `legacy_message` argument and at least one `issue` argument
-/// whose value equals `issue`. Other arguments, including additional `issue` arguments, are
-/// unrestricted; this does not assert or render the error. It does not check severity or an
-/// enclosing compilation result.
-#[must_use]
-pub fn semantic_error_has_issue(err: &SemanticError, issue: &str) -> bool {
-    crate::test_support::args_have_no_legacy_message(&err.args)
-        && err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)
 }

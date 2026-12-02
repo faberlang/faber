@@ -6,6 +6,7 @@
 //! point at the clause, and misuse of the clause itself (unknown hint, a target
 //! that takes none) is a structured error.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::hir::{HirExpressionKind, HirStatementKind};
 use crate::{Compiler, Config, Output, Target};
@@ -43,17 +44,14 @@ fn diagnostics_with(config: Config, source: &str) -> Vec<crate::Diagnostic> {
     }
 }
 
-fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
+fn has_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) -> bool {
     diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.is_error() && diagnostic.issue() == Some(issue))
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
 }
 
-fn assert_issue(diagnostics: &[crate::Diagnostic], issue: &str) {
-    assert!(
-        has_issue(diagnostics, issue),
-        "expected error issue {issue:?}, got: {diagnostics:?}"
-    );
+fn assert_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) {
+    assert!(has_id(diagnostics, id), "expected error {id:?}, got: {diagnostics:?}");
 }
 
 /// Target type and hint symbols of each conversion initializer of the entry
@@ -205,12 +203,12 @@ fn every_retired_type_argument_spelling_is_rejected_pointing_at_the_clause() {
     for row in ROWS {
         // The wrapped numeric heads are rejected whole (N7d); the other scalar
         // heads keep the hint diagnostic.
-        let issue = if row.legacy.starts_with("↦ numerus<") || row.legacy.starts_with("↦ fractus<") {
-            "numeric_wrapper_retired"
+        let id = if row.legacy.starts_with("↦ numerus<") || row.legacy.starts_with("↦ fractus<") {
+            DiagnosticId::NumericWrapperRetired
         } else {
-            "conversio_hint_type_argument"
+            DiagnosticId::ConversionHintTypeArgument
         };
-        assert_issue(&diagnostics_with(latin_config(), &splice(row.frame, row.legacy)), issue);
+        assert_id(&diagnostics_with(latin_config(), &splice(row.frame, row.legacy)), id);
     }
 }
 
@@ -221,11 +219,11 @@ fn the_retired_type_argument_is_rejected_under_the_english_surface() {
         "fn f(u32 n) → f32 { return n ↦ float<f32, Bits> }",
         "fn f(char c) → u32 { return c ↦ int<u32, code> }",
     ] {
-        assert_issue(&diagnostics_with(english_config(), source), "numeric_wrapper_retired");
+        assert_id(&diagnostics_with(english_config(), source), DiagnosticId::NumericWrapperRetired);
     }
-    assert_issue(
+    assert_id(
         &diagnostics_with(english_config(), "fn f(char c) → char { return c ↦ char<code> ⊥ '?' }"),
-        "conversio_hint_type_argument",
+        DiagnosticId::ConversionHintTypeArgument,
     );
 }
 
@@ -256,9 +254,9 @@ fn the_conversion_node_carries_the_via_hint() {
 
 #[test]
 fn via_bits_is_the_retirement_diagnostic_not_a_hint() {
-    assert_issue(
+    assert_id(
         &diagnostics_with(latin_config(), "incipit { sit u16 n ← 15360\n sit _ x ← n ↦ f16 via Bits }"),
-        "conversio_via_bits_retired",
+        DiagnosticId::ConversionViaBitsRetired,
     );
 }
 
@@ -297,21 +295,21 @@ fn chained_conversions_carry_one_hint_per_hop() {
 fn existing_pair_rules_still_reject_through_the_via_clause() {
     // The clause changes the spelling, not the rows: a wrong pair fails with
     // the same structured issue it failed with as a type argument.
-    assert_issue(
+    assert_id(
         &diagnostics_with(latin_config(), "functio f(u16 n) → f32 { redde n ↦ f32 via Bits }"),
-        "conversio_via_bits_retired",
+        DiagnosticId::ConversionViaBitsRetired,
     );
-    assert_issue(
+    assert_id(
         &diagnostics_with(latin_config(), "functio f(textus s) → u32 { redde s ↦ u32 via code }"),
-        "code_hint_pair_mismatch",
+        DiagnosticId::CodeHintPairMismatch,
     );
 }
 
 #[test]
 fn an_unknown_hint_after_via_is_a_structured_error() {
-    assert_issue(
+    assert_id(
         &diagnostics_with(latin_config(), "functio f(textus s) → i32 { redde s ↦ i32 via Hexx }"),
-        "conversio_via_unknown_hint",
+        DiagnosticId::ConversionViaUnknownHint,
     );
 }
 
@@ -337,10 +335,9 @@ fn title_case_policy_word_is_rejected_as_unknown_hint() {
         );
         let diagnostic = &diagnostics[0];
         assert!(diagnostic.is_error(), "{source}: {diagnostic:?}");
-        assert_eq!(diagnostic.code, Some("SEM016"), "{source}: {diagnostic:?}");
         assert_eq!(
-            diagnostic.issue(),
-            Some("conversio_via_unknown_hint"),
+            diagnostic.diagnostic_id,
+            Some(DiagnosticId::ConversionViaUnknownHint),
             "{source}: {diagnostic:?}"
         );
         let hint_arg = diagnostic
@@ -360,9 +357,10 @@ fn retired_interval_conversion_targets_reject_via_hints() {
     ] {
         let diagnostics = diagnostics_with(latin_config(), source);
         assert!(
-            diagnostics.iter().any(|diagnostic| diagnostic.is_error()
-                && diagnostic.code == Some("PARSE040")
-                && diagnostic.issue() == Some("expected_type_name")),
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.is_error()
+                    && diagnostic.diagnostic_id == Some(DiagnosticId::ExpectedTypeName)),
             "diagnostics for {source:?}: {diagnostics:?}"
         );
     }
@@ -377,7 +375,10 @@ fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
         "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
         "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
     ] {
-        assert_issue(&diagnostics_with(latin_config(), source), "conversio_via_target_takes_no_hint");
+        assert_id(
+            &diagnostics_with(latin_config(), source),
+            DiagnosticId::ConversionViaTargetTakesNoHint,
+        );
     }
 }
 
@@ -402,15 +403,18 @@ fn the_retired_register_tail_is_rejected_pointing_at_the_clause() {
         "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4><be> }",
         "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16><le> }",
     ] {
-        assert_issue(&diagnostics_with(latin_config(), source), "conversio_hint_tail_argument");
+        assert_id(
+            &diagnostics_with(latin_config(), source),
+            DiagnosticId::ConversionHintTailArgument,
+        );
     }
 }
 
 #[test]
 fn via_without_a_hint_is_a_parse_error_issue() {
-    assert_issue(
+    assert_id(
         &diagnostics_with(latin_config(), "functio f(textus s) → i32 { redde s ↦ i32 via }"),
-        "conversio_via_missing_hint",
+        DiagnosticId::ConversionViaMissingHint,
     );
 }
 
@@ -499,8 +503,11 @@ fn vietnamese_english_floor_spelling_is_rejected_as_unknown_hint() {
         .iter()
         .find(|d| d.is_error())
         .unwrap_or_else(|| panic!("expected error diagnostic, got: {diagnostics:?}"));
-    assert_eq!(diagnostic.code, Some("SEM016"), "{diagnostic:?}");
-    assert_eq!(diagnostic.issue(), Some("conversio_via_unknown_hint"), "{diagnostic:?}");
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::ConversionViaUnknownHint),
+        "{diagnostic:?}"
+    );
     let hint_arg = diagnostic
         .args
         .iter()

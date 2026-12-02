@@ -630,11 +630,11 @@ fn lockstep_itera_unequal_literal_lengths_are_rejected_at_analysis() {
     assert!(
         errors
             .iter()
-            .any(|error| { error.code == Some("SEM010") && error.issue() == Some("itera_lockstep_length_mismatch") }),
-        "expected SEM010 / itera_lockstep_length_mismatch, got: {:?}",
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
+        "expected ForLoopLockstepLengthMismatch, got: {:?}",
         errors
             .iter()
-            .map(|error| (error.code, error.issue()))
+            .map(|error| error.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -957,12 +957,9 @@ fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("itera_source_not_iterable")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::ForLoopSourceNotIterable)),
         "non-iterable scalar must be rejected: {:?}",
-        errors
-            .iter()
-            .map(|e| (e.code, e.issue()))
-            .collect::<Vec<_>>()
+        errors.iter().map(|e| e.diagnostic_id).collect::<Vec<_>>()
     );
 }
 
@@ -1103,11 +1100,11 @@ fn rejects_deferred_control_flow_constructs_with_explicit_diagnostics() {
     assert!(
         discerne_errors
             .iter()
-            .any(|error| error.issue() == Some("discerne_arm_not_member")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::MatchArmNotMember)),
         "a non-member discerne arm must be rejected: {:?}",
         discerne_errors
             .iter()
-            .map(|e| (e.code, e.issue()))
+            .map(|e| e.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

@@ -4,7 +4,9 @@
 //! shared gate leaves the forms available only to targets that own lowering.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::test_support::diagnostic_arg_eq;
 
 const PRELUDE: &str = "sit lista<numerus> a ← [7, 8, 9]
 sit lista<numerus> b ← [2, 3, 4]
@@ -15,7 +17,7 @@ sit lista<u8> bytes ← [1, 2, 3]
 /// issue carries the gap suffix.
 const LISTA_ISSUE: &str = "lista_lift_unsupported_on_target_not_yet";
 
-fn issues(target: Target, body: &str) -> Vec<String> {
+fn diagnostics(target: Target, body: &str) -> Vec<crate::Diagnostic> {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -23,20 +25,18 @@ fn issues(target: Target, body: &str) -> Vec<String> {
             .with_dev_locale_root(),
     );
     let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
-    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-    result
-        .diagnostics
-        .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
-        .collect()
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default()).diagnostics
+}
+
+fn has_lista_lift_gap(found: &[crate::Diagnostic]) -> bool {
+    found.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+            && diagnostic_arg_eq(diagnostic, "issue", LISTA_ISSUE)
+    })
 }
 
 fn rejected_with(target: Target, body: &str) -> bool {
-    issues(target, body)
-        .iter()
-        .any(|issue| issue == LISTA_ISSUE)
+    has_lista_lift_gap(&diagnostics(target, body))
 }
 
 const RUNNER_ONLY: &[&str] = &[
@@ -156,8 +156,8 @@ fn python_lowers_the_runner_only_list_forms() {
 #[test]
 fn faber_reemission_keeps_the_runner_only_list_forms() {
     for body in RUNNER_ONLY {
-        let found = issues(Target::HirFaber, body);
-        assert!(!found.iter().any(|issue| issue == LISTA_ISSUE), "`{body}`: {found:?}");
+        let found = diagnostics(Target::HirFaber, body);
+        assert!(!has_lista_lift_gap(&found), "`{body}`: {found:?}");
     }
 }
 
@@ -165,7 +165,7 @@ fn faber_reemission_keeps_the_runner_only_list_forms() {
 #[test]
 fn list_forms_with_their_own_emitters_are_never_gated() {
     for body in KEPT {
-        let found = issues(Target::HirRust, body);
-        assert!(!found.iter().any(|issue| issue == LISTA_ISSUE), "`{body}`: {found:?}");
+        let found = diagnostics(Target::HirRust, body);
+        assert!(!has_lista_lift_gap(&found), "`{body}`: {found:?}");
     }
 }

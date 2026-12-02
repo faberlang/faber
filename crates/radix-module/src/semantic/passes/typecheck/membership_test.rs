@@ -2,6 +2,7 @@
 //!
 //! Tests assert diagnostic code, issue and args only, never prose.
 
+use crate::diagnostics::DiagnosticId;
 use crate::{Compiler, Config, Target};
 
 fn compile(source: &str) -> crate::CompileResult {
@@ -13,9 +14,9 @@ fn compile(source: &str) -> crate::CompileResult {
     .compile_str("test.fab", source)
 }
 
-/// Assert exactly one error: `SEM010` with `issue` and, when given, the
+/// Assert exactly one error with `id` and, when given, the
 /// right-operand type name in arg `found`.
-fn rejects(source: &str, issue: &str, found: Option<&str>) {
+fn rejects(source: &str, id: DiagnosticId, found: Option<&str>) {
     let result = compile(source);
     let errors: Vec<_> = result
         .diagnostics
@@ -24,8 +25,7 @@ fn rejects(source: &str, issue: &str, found: Option<&str>) {
         .collect();
     assert_eq!(errors.len(), 1, "diagnostics: {:?}", result.diagnostics);
     let diag = errors[0];
-    assert_eq!(diag.code, Some("SEM010"), "diagnostics: {:?}", result.diagnostics);
-    assert_eq!(diag.issue(), Some(issue), "diagnostics: {:?}", result.diagnostics);
+    assert_eq!(diag.diagnostic_id, Some(id), "diagnostics: {:?}", result.diagnostics);
     if let Some(found) = found {
         let arg = diag
             .args
@@ -41,7 +41,7 @@ fn text_right_operand_is_rejected_for_a_text_left() {
     // OD-1: no membership operator over text; the text method is the spelling.
     rejects(
         "incipit { sit textus c ← \"7\"\n nota c ∈ \"0123456789\" }",
-        "membership_over_text",
+        DiagnosticId::MembershipOverText,
         Some("textus"),
     );
 }
@@ -50,7 +50,7 @@ fn text_right_operand_is_rejected_for_a_text_left() {
 fn text_right_operand_is_rejected_whatever_the_left_operand() {
     rejects(
         "incipit { sit numerus n ← 5\n sit textus t ← \"abc\"\n nota n ∈ t }",
-        "membership_over_text",
+        DiagnosticId::MembershipOverText,
         Some("textus"),
     );
 }
@@ -59,7 +59,7 @@ fn text_right_operand_is_rejected_whatever_the_left_operand() {
 fn negated_text_right_operand_is_rejected() {
     rejects(
         "incipit { sit textus t ← \"abc\"\n nota \"a\" ∉ t }",
-        "membership_over_text",
+        DiagnosticId::MembershipOverText,
         Some("textus"),
     );
 }
@@ -68,7 +68,7 @@ fn negated_text_right_operand_is_rejected() {
 fn ascii_right_operand_is_rejected() {
     rejects(
         "incipit { sit ascii t ← 'abc'\n nota 'a' ∈ t }",
-        "membership_over_text",
+        DiagnosticId::MembershipOverText,
         Some("ascii"),
     );
 }
@@ -77,7 +77,7 @@ fn ascii_right_operand_is_rejected() {
 fn list_element_mismatch_keeps_its_issue() {
     rejects(
         "incipit { sit lista<numerus> xs ← [1, 2]\n nota \"a\" ∈ xs }",
-        "membership_operand_type_mismatch",
+        DiagnosticId::MembershipOperandTypeMismatch,
         None,
     );
 }
@@ -86,7 +86,7 @@ fn list_element_mismatch_keeps_its_issue() {
 fn integer_right_operand_rejects() {
     rejects(
         "incipit { sit numerus x ← 5\n nota x ∈ 5 }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         Some("numerus"),
     );
 }
@@ -95,7 +95,7 @@ fn integer_right_operand_rejects() {
 fn bool_right_operand_rejects() {
     rejects(
         "incipit { sit bivalens b ← verum\n nota verum ∈ b }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         Some("bivalens"),
     );
 }
@@ -104,7 +104,7 @@ fn bool_right_operand_rejects() {
 fn nullable_list_right_operand_rejects() {
     rejects(
         "incipit { sit lista<numerus> ∪ nihil m ← [1]\n nota 1 ∈ m }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         None,
     );
 }
@@ -113,7 +113,7 @@ fn nullable_list_right_operand_rejects() {
 fn nullable_list_with_wrong_element_rejects_as_nullable() {
     rejects(
         "incipit { sit lista<textus> ∪ nihil m ← [\"a\"]\n nota 3 ∈ m }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         None,
     );
 }
@@ -122,7 +122,7 @@ fn nullable_list_with_wrong_element_rejects_as_nullable() {
 fn tuple_right_operand_rejects() {
     rejects(
         "functio probe(iuncta<numerus, numerus> t) → bivalens { redde 1 ∈ t }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         None,
     );
 }
@@ -131,7 +131,7 @@ fn tuple_right_operand_rejects() {
 fn generic_parameter_right_operand_rejects() {
     rejects(
         "functio probe<T>(T x) → bivalens { redde 1 ∈ x }",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
         None,
     );
 }

@@ -25,7 +25,7 @@
 //! 5. Lint and MIR lowering of an en-spelling call succeed without lint/MIR
 //!    changes (the canonical name flows through the HIR).
 
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::hir::{HirExpression, HirExpressionKind, HirModule, HirStatementKind};
 use crate::intrinsics::IntrinsicReceiver;
@@ -61,7 +61,7 @@ fn analyze(
 fn diagnostic_summary(diagnostics: &[Diagnostic]) -> Vec<String> {
     diagnostics
         .iter()
-        .map(|diag| format!("{:?}|{:?}|{:?}", diag.code, diag.args, diag.message))
+        .map(|diag| format!("{:?}|{:?}|{:?}", diag.diagnostic_id, diag.args, diag.message))
         .collect()
 }
 
@@ -69,11 +69,9 @@ fn diagnostic_summary(diagnostics: &[Diagnostic]) -> Vec<String> {
 /// (need: a method absent from a builtin receiver's registry is a
 /// check error, not an accepted verbatim call).
 fn reports_unknown_method(diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|diag| {
-        diag.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")
-    })
+    diagnostics
+        .iter()
+        .any(|diag| diag.diagnostic_id == Some(DiagnosticId::UnknownMethod))
 }
 
 /// Collect the method-call spellings present in a program's function bodies.

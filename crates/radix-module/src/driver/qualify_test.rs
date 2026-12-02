@@ -5,6 +5,7 @@
 #![cfg(all(feature = "interpreter", feature = "hir-fhir"))]
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source, qualify_for_target};
 use crate::hir::artifact::load_fhir;
 use crate::hir::serialize::from_analyzed;
@@ -144,7 +145,7 @@ fn a_target_native_import_binds_the_build_not_the_artifact() {
             .expect("a target-native import binds the program to its target");
         let found: Vec<_> = refused
             .iter()
-            .filter(|d| d.code == Some("SEM017") && d.issue() == Some("import_target_bound"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
             .collect();
         assert_eq!(found.len(), 1, "{build}: {refused:?}");
     }
@@ -159,7 +160,7 @@ fn direct_analysis_for_another_target_still_refuses_the_import() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.code == Some("SEM017") && d.issue() == Some("import_target_bound")),
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound)),
             "{build}: {diagnostics:?}"
         );
     }
@@ -220,8 +221,7 @@ fn imported_compiled_device_mode_is_checked_before_any_target_output() {
                 let errors = result.expect_err("neutral output cannot launder a compiled mode");
                 assert_eq!(errors.len(), 1);
                 let error = &errors[0];
-                assert_eq!(error.code, Some("SEM008"));
-                assert_eq!(error.issue(), Some("nucleum_fragment_effect"));
+                assert_eq!(error.diagnostic_id, Some(DiagnosticId::KernelFragmentEffectLowering));
                 assert!(
                     error
                         .args

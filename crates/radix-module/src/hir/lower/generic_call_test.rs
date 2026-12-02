@@ -92,10 +92,9 @@ fn rejects_template_call_with_explicit_type_args_at_lowering() {
         annotation_contracts: None,
     });
     assert!(
-        errors.iter().any(|err| err
-            .args
+        errors
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "template_type_args")),
+            .any(|err| err.diagnostic_id == Some(crate::diagnostics::DiagnosticId::TemplateTypeArgs)),
         "expected lowering error, got: {errors:?}"
     );
     let entry = lowered.hir.entry.expect("expected entry block");

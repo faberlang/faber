@@ -132,14 +132,17 @@ fn wgsl_rejects_unimplemented_modular_widths_with_stable_issue() {
         let source = format!(
             "@ nucleum\n@ publica\nfunctio wordAdd(modulus<{width}> value) → modulus<{width}> {{\n    redde value + 1\n}}\n"
         );
-        for (target, issue) in [(Target::MirWgsl, "kernel_target_requirements_not_met")] {
+        for (target, expected_id) in [(
+            Target::MirWgsl,
+            crate::diagnostics::DiagnosticId::KernelTargetRequirementsNotMet,
+        )] {
             let result = test_support::compile_for_target_and_get_result_la(&source, target);
             assert!(!result.success(), "{target:?} unexpectedly accepted a modulus<{width}> kernel");
             assert!(
-                result.diagnostics.iter().any(|diagnostic| diagnostic
-                    .args
+                result
+                    .diagnostics
                     .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)),
+                    .any(|diagnostic| diagnostic.diagnostic_id == Some(expected_id)),
                 "{target:?} modulus<{width}> diagnostics: {:?}",
                 result.diagnostics
             );

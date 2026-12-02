@@ -4,8 +4,9 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::ModuleCompileRequest;
-use crate::test_support::{assert_compile_fails_with_issue, test_session};
+use crate::test_support::{assert_compile_fails_with_id, test_session};
 
 const OBJECT_HOLE_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let _ a ← {}\n    print a\n}\n";
 const LIST_HOLE_CELL: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let _ a ← []\n    print a\n}\n";
@@ -16,44 +17,44 @@ const TYPED_CELLS: &str = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let json j �
 #[test]
 fn empty_object_with_hole_cell_is_named_error() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "empty-object-hole-cell.fab",
         OBJECT_HOLE_CELL,
-        "inferred_constructor_no_expected_type",
+        DiagnosticId::InferredConstructorNoExpectedType,
     );
 }
 
 #[test]
 fn empty_list_with_hole_cell_is_named_error() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "empty-list-hole-cell.fab",
         LIST_HOLE_CELL,
-        "inferred_constructor_no_expected_type",
+        DiagnosticId::InferredConstructorNoExpectedType,
     );
 }
 
 #[test]
 fn empty_object_argument_without_cell_is_named_error() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "empty-object-argument.fab",
         OBJECT_NO_CELL,
-        "inferred_constructor_no_expected_type",
+        DiagnosticId::InferredConstructorNoExpectedType,
     );
 }
 
 #[test]
 fn empty_list_argument_without_cell_is_named_error() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "empty-list-argument.fab",
         LIST_NO_CELL,
-        "inferred_constructor_no_expected_type",
+        DiagnosticId::InferredConstructorNoExpectedType,
     );
 }
 

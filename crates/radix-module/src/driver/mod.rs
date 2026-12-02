@@ -974,15 +974,18 @@ fn compile_codegen_error(
     source: &str,
     err: SpannedCodegenError,
 ) -> CompileResult {
-    let is_evm_refusal = err
-        .args
-        .iter()
-        .any(|arg| arg.name == "issue" && matches!(arg.value.as_str(), "evm_unsupported" | "contract_target_mismatch"));
+    let is_pkg_refusal = err.args.iter().any(|arg| {
+        arg.name == "issue"
+            && matches!(
+                arg.value.as_str(),
+                "evm_unsupported" | "contract_target_mismatch" | "kernel_target_requirements_not_met"
+            )
+    });
     let mut diagnostic = Diagnostic::codegen_error(&err.message).with_args(err.args);
-    // CODEGEN001 is an uncatalogued backend envelope. The experimental EVM
-    // refusal uses the existing catalogued lowering/package family so packs
-    // can render its structured reason and shape.
-    if is_evm_refusal {
+    // CODEGEN001 is an uncatalogued backend envelope. EVM and kernel target
+    // requirement refusals use the catalogued lowering/package family so packs
+    // can render their structured reason and shape.
+    if is_pkg_refusal {
         let id = diagnostic
             .issue()
             .and_then(|issue| crate::diagnostics::lookup_by_legacy("PKG001", Some(issue)))

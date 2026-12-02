@@ -1,5 +1,6 @@
 //! Source-level admission, refusal and preservation for EVM contracts.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, Target};
 use crate::{Compiler, Output};
 
@@ -24,20 +25,19 @@ fn compile(source: &str, target: Target) -> crate::CompileResult {
     Compiler::new(Config::default().with_target(target).with_locale_pack(pack)).compile_str("contract.fab", source)
 }
 
-fn refuses(source: &str, issue: &str, reason: &str) {
+fn refuses(source: &str, id: DiagnosticId, reason: &str) {
     let result = compile(source, Target::HirFaber);
     assert!(!result.success(), "variant must be refused");
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code.as_deref() == Some("SEM018")
-                && diagnostic.issue() == Some(issue)
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(id)
                 && diagnostic
                     .args
                     .iter()
                     .any(|arg| arg.name == "reason" && arg.value == reason)),
-        "expected {issue}/{reason}: {:?}",
+        "expected {id:?}/{reason}: {:?}",
         result.diagnostics
     );
 }
@@ -51,7 +51,7 @@ fn contract_marker_and_public_private_methods_reemit_without_receiver_changes() 
         !result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("redundant_member_publica"))
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::RedundantMemberPublic))
     );
     let Some(Output::Faber(output)) = result.output else {
         panic!("expected Faber output")
@@ -70,11 +70,13 @@ fn executable_target_cannot_ignore_contract_environment() {
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("contract_target_mismatch")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "required" && arg.value == "evm")),
+            .any(
+                |diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch)
+                    && diagnostic
+                        .args
+                        .iter()
+                        .any(|arg| arg.name == "required" && arg.value == "evm")
+            ),
         "{:?}",
         result.diagnostics
     );
@@ -92,11 +94,11 @@ fn contract_marker_payload_is_exact_and_class_only() {
             "evm_target_payload_required",
         ),
     ] {
-        refuses(&CONTRACT.replace(from, to), "contract_annotation_invalid", reason);
+        refuses(&CONTRACT.replace(from, to), DiagnosticId::ContractAnnotationInvalid, reason);
     }
     refuses(
         "+++\nlocale = \"en\"\n+++\n@ contract { target = \"evm\" }\nfn f() → int { return 1 }",
-        "contract_annotation_invalid",
+        DiagnosticId::ContractAnnotationInvalid,
         "class_required",
     );
 }
@@ -113,23 +115,23 @@ fn unsupported_contract_profile_shapes_are_named() {
         ),
         ("fn empty() → void", "fn empty<T>() → void", "generic_method"),
     ] {
-        refuses(&CONTRACT.replace(from, to), "evm_contract_unsupported_not_yet", reason);
+        refuses(&CONTRACT.replace(from, to), DiagnosticId::EvmContractUnsupportedNotYet, reason);
     }
     refuses(
         &CONTRACT.replace("    @ public\n", ""),
-        "evm_contract_unsupported_not_yet",
+        DiagnosticId::EvmContractUnsupportedNotYet,
         "no_public_entries",
     );
     refuses(
         &format!("{CONTRACT}\nfn construct() → int {{\n let Arithmetic value ← Arithmetic {{ }}\n return 0\n}}"),
-        "evm_contract_unsupported_not_yet",
+        DiagnosticId::EvmContractUnsupportedNotYet,
         "construction",
     );
     refuses(
         &format!(
             "{CONTRACT}\n@ contract {{ target = \"evm\" }}\nclass Another {{ @ public\nfn f() → int {{ return 1 }} }}"
         ),
-        "evm_contract_unsupported_not_yet",
+        DiagnosticId::EvmContractUnsupportedNotYet,
         "multiple_contracts",
     );
 }
@@ -144,7 +146,7 @@ fn unannotated_class_methods_keep_their_normal_source_shape() {
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("redundant_member_publica"))
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::RedundantMemberPublic))
     );
     let Some(Output::Faber(output)) = result.output else {
         panic!("expected Faber output")

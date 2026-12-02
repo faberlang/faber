@@ -6,6 +6,7 @@
 //! checked on the analysis path without depending on a target emitter.
 
 use super::test_support::{analyze_ok_la, assert_analysis_accepts_la as assert_accepts};
+use crate::diagnostics::DiagnosticId;
 use crate::hir::{HirBinOp, HirExpressionKind, HirStatementKind};
 use crate::{Compiler, Config, Target};
 
@@ -35,21 +36,18 @@ fn resolved_ops(source: &str) -> Vec<HirBinOp> {
         .collect()
 }
 
-fn issues(source: &str) -> Vec<(Option<&'static str>, Option<String>)> {
+fn diagnostic_ids(source: &str) -> Vec<Option<DiagnosticId>> {
     compile(source)
         .diagnostics
         .iter()
         .filter(|diag| diag.is_error())
-        .map(|diag| (diag.code, diag.issue().map(str::to_owned)))
+        .map(|diag| diag.diagnostic_id)
         .collect()
 }
 
-fn rejects(source: &str, code: &'static str, issue: &str) {
-    let found = issues(source);
-    assert!(
-        found.contains(&(Some(code), Some(issue.to_owned()))),
-        "expected {code}:{issue}, got {found:?}"
-    );
+fn rejects(source: &str, id: DiagnosticId) {
+    let found = diagnostic_ids(source);
+    assert!(found.contains(&Some(id)), "expected {id:?}, got {found:?}");
 }
 
 #[test]
@@ -99,7 +97,7 @@ fn retired_keyword_spellings_fail_at_parse_with_the_migration_diagnostic() {
         "incipit { sit numerus x ← 5\n sit lista<numerus> xs ← [1]\n nota x inter xs }",
         "incipit { sit numerus x ← 5\n nota x intra 0‥10 }",
     ] {
-        rejects(source, "PARSE001", "membership_keyword_retired");
+        rejects(source, DiagnosticId::MembershipKeywordRetired);
     }
 }
 
@@ -111,7 +109,7 @@ fn text_right_operand_is_rejected_in_both_polarities() {
         "incipit { sit textus t ← \"abc\"\n nota \"a\" ∉ t }",
         "incipit { nota \"a\" ∈ \"abc\" }",
     ] {
-        rejects(source, "SEM010", "membership_over_text");
+        rejects(source, DiagnosticId::MembershipOverText);
     }
 }
 
@@ -119,13 +117,11 @@ fn text_right_operand_is_rejected_in_both_polarities() {
 fn scalar_right_operand_is_rejected_with_its_type() {
     rejects(
         "incipit { sit numerus x ← 5\n nota x ∈ 5 }",
-        "SEM010",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
     );
     rejects(
         "incipit { sit numerus x ← 5\n nota x ∉ 5 }",
-        "SEM010",
-        "membership_requires_collection",
+        DiagnosticId::MembershipRequiresCollection,
     );
 }
 
@@ -135,8 +131,7 @@ fn range_accepts_numeric_left_and_rejects_text_left() {
     for glyph in ["∈", "∉"] {
         rejects(
             &format!("incipit {{ nota \"text\" {glyph} 0‥3 }}"),
-            "SEM011",
-            "range_operand_must_be_numeric",
+            DiagnosticId::RangeOperandMustBeNumeric,
         );
     }
 }
@@ -146,8 +141,7 @@ fn float_left_is_not_a_range_bound() {
     for glyph in ["∈", "∉"] {
         rejects(
             &format!("incipit {{ sit fractus f ← 5.0\n nota f {glyph} 0‥10 }}"),
-            "SEM011",
-            "range_operand_must_be_numeric",
+            DiagnosticId::RangeOperandMustBeNumeric,
         );
     }
 }
@@ -157,8 +151,7 @@ fn range_membership_rejects_a_different_admitted_bound_type() {
     for glyph in ["∈", "∉"] {
         rejects(
             &format!("functio probe(instans t) → bivalens {{ redde t {glyph} 0‥10 }}"),
-            "SEM010",
-            "range_operand_type_mismatch",
+            DiagnosticId::RangeOperandTypeMismatch,
         );
     }
 }
@@ -167,17 +160,16 @@ fn range_membership_rejects_a_different_admitted_bound_type() {
 fn mixed_value_set_fails_common_type() {
     rejects(
         "ordo Color { rubrum, viridis }\nincipit { sit Color c ← Color.rubrum\n nota c ∈ [Color.rubrum, 3] }",
-        "SEM010",
-        "common_type_mismatch",
+        DiagnosticId::CommonTypeMismatch,
     );
 }
 
-/// The `found` arg of the first `SEM010:membership_operand_unresolved` error.
+/// The `found` arg of the first `MembershipOperandUnresolved` error.
 fn unresolved_found(source: &str) -> Option<String> {
     compile(source)
         .diagnostics
         .iter()
-        .filter(|diag| diag.is_error() && diag.issue() == Some("membership_operand_unresolved"))
+        .filter(|diag| diag.is_error() && diag.diagnostic_id == Some(DiagnosticId::MembershipOperandUnresolved))
         .find_map(|diag| {
             diag.args
                 .iter()
@@ -189,7 +181,7 @@ fn unresolved_found(source: &str) -> Option<String> {
 #[test]
 fn empty_list_right_operand_is_unresolved_in_both_polarities() {
     for source in ["incipit { nota 1 ∈ [] }", "incipit { nota 1 ∉ [] }"] {
-        rejects(source, "SEM010", "membership_operand_unresolved");
+        rejects(source, DiagnosticId::MembershipOperandUnresolved);
         assert!(unresolved_found(source).is_some(), "no found arg: {source}");
     }
 }
@@ -197,27 +189,24 @@ fn empty_list_right_operand_is_unresolved_in_both_polarities() {
 #[test]
 fn unresolved_container_element_is_reported_once_at_the_right_operand() {
     let source = "incipit { sit _ xs ← []\n nota 1 ∈ xs }";
-    let found = issues(source);
+    let found = diagnostic_ids(source);
     let count = found
         .iter()
-        .filter(|(_, issue)| issue.as_deref() == Some("membership_operand_unresolved"))
+        .filter(|id| **id == Some(DiagnosticId::MembershipOperandUnresolved))
         .count();
     assert_eq!(count, 1, "{found:?}");
 }
 
 #[test]
 fn unannotated_hole_right_operand_is_unresolved() {
-    rejects("incipit { varia _ y\n nota 1 ∈ y }", "SEM010", "membership_operand_unresolved");
+    rejects("incipit { varia _ y\n nota 1 ∈ y }", DiagnosticId::MembershipOperandUnresolved);
 }
 
 #[test]
 fn generic_right_operand_is_rejected_by_the_collection_rule_not_this_one() {
     let source = "functio quaere<T>(T t) → bivalens { redde 1 ∈ t }\nincipit { }";
-    let found = issues(source);
-    assert!(
-        found.contains(&(Some("SEM010"), Some("membership_requires_collection".to_owned()))),
-        "{found:?}"
-    );
+    let found = diagnostic_ids(source);
+    assert!(found.contains(&Some(DiagnosticId::MembershipRequiresCollection)), "{found:?}");
     assert_eq!(unresolved_found(source), None);
 }
 
@@ -228,11 +217,11 @@ fn unresolved_left_operand_still_binds_the_bound_type() {
         "incipit { varia _ y\n nota y ∈ 0‥10 }",
     ] {
         assert_eq!(unresolved_found(source), None, "{source}");
-        let found = issues(source);
+        let found = diagnostic_ids(source);
         assert!(
-            found.iter().all(|(_, issue)| !matches!(
-                issue.as_deref(),
-                Some("membership_operand_type_mismatch" | "cannot_infer_expression_type")
+            found.iter().all(|id| !matches!(
+                id,
+                Some(DiagnosticId::MembershipOperandTypeMismatch | DiagnosticId::CannotInferExpressionType)
             )),
             "{source}: {found:?}"
         );

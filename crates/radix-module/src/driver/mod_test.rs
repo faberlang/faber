@@ -8,7 +8,7 @@
 
 use super::{AnalyzeRequest, ModuleCompileRequest, compile};
 use crate::codegen::Target;
-use crate::diagnostics::DiagnosticArg;
+use crate::diagnostics::{DiagnosticArg, DiagnosticId};
 #[cfg(feature = "hir-faber")]
 use crate::driver::reemit_faber;
 #[cfg(feature = "hir-faber")]
@@ -73,7 +73,7 @@ pub(crate) fn faber_roundtrip(source: &str) -> String {
         first
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(first_output) = first.output else {
@@ -87,7 +87,7 @@ pub(crate) fn faber_roundtrip(source: &str) -> String {
         second
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>(),
         first_output.code
     );
@@ -160,13 +160,12 @@ functio loss() → numerus {
 
     assert!(!result.success(), "expected lane/target failure");
     assert!(result.diagnostics.iter().any(|diag| {
-        diag.code == Some("TARGETLANE001")
-            && diag.args
-                == vec![
-                    DiagnosticArg::new("issue", "lane_requires_mir_backed_target"),
-                    DiagnosticArg::new("lane", "air"),
-                    DiagnosticArg::new("target", "rust"),
-                ]
+        diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)
+            && diag.args.iter().filter(|arg| arg.name != "issue").eq([
+                DiagnosticArg::new("lane", "air"),
+                DiagnosticArg::new("target", "rust"),
+            ]
+            .iter())
     }));
 }
 
@@ -202,7 +201,7 @@ functio keep() → numerus {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("TARGETLANE001")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
         "omitted AIR must not diagnose TARGETLANE001: {:?}",
         result.diagnostics
     );
@@ -243,13 +242,12 @@ functio wrapper() → numerus {
 
     assert!(!result.success(), "expected lane/target failure");
     assert!(result.diagnostics.iter().any(|diag| {
-        diag.code == Some("TARGETLANE001")
-            && diag.args
-                == vec![
-                    DiagnosticArg::new("issue", "lane_requires_mir_backed_target"),
-                    DiagnosticArg::new("lane", "air"),
-                    DiagnosticArg::new("target", "rust"),
-                ]
+        diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)
+            && diag.args.iter().filter(|arg| arg.name != "issue").eq([
+                DiagnosticArg::new("lane", "air"),
+                DiagnosticArg::new("target", "rust"),
+            ]
+            .iter())
     }));
 }
 
@@ -317,13 +315,12 @@ functio loss() → numerus {
 
     assert!(!result.success(), "expected lane/target failure");
     assert!(result.diagnostics.iter().any(|diag| {
-        diag.code == Some("TARGETLANE001")
-            && diag.args
-                == vec![
-                    DiagnosticArg::new("issue", "lane_requires_mir_backed_target"),
-                    DiagnosticArg::new("lane", "air"),
-                    DiagnosticArg::new("target", "swift"),
-                ]
+        diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)
+            && diag.args.iter().filter(|arg| arg.name != "issue").eq([
+                DiagnosticArg::new("lane", "air"),
+                DiagnosticArg::new("target", "swift"),
+            ]
+            .iter())
     }));
 }
 
@@ -434,7 +431,7 @@ functio direct() → numerus {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("TARGETLANE001")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
         "explicit MIR target should override the preferred HIR lane: {:?}",
         result.diagnostics
     );
@@ -465,7 +462,7 @@ functio loss() → numerus {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("TARGETLANE001")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::LaneRequiresMirBackedTarget)),
         "AIR should pass MIR-backed target policy: {:?}",
         result.diagnostics
     );
@@ -585,8 +582,8 @@ incipit argumenta args {
         !result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("modular_word_target_unsupported")),
-        "modular_word_target_unsupported must not fire on Go: {:?}",
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::CodegenSourceReemissionFailed)),
+        "modular word must not fail codegen on Go: {:?}",
         result.diagnostics
     );
 }
@@ -700,7 +697,7 @@ fn typescript_output_preserves_diagnostic_severity() {
     let warning = result
         .diagnostics
         .iter()
-        .find(|d| d.code == Some("WARN001"));
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001));
     assert!(
         warning.is_some(),
         "expected WARN001 about unused binding: {:?}",
@@ -721,7 +718,7 @@ fn user_defined_item_named_status_is_not_silently_dropped_from_faber_output() {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue()))
+            .map(|d| d.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(output) = result.output else {
@@ -740,7 +737,8 @@ fn user_defined_item_named_status_is_not_silently_dropped_from_faber_output() {
 fn deny_warnings_promotes_warning_to_error() {
     use crate::driver::DiagnosticPolicy;
 
-    let mut diags = vec![crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001")];
+    let mut diags =
+        vec![crate::diagnostics::Diagnostic::warning("unused variable").with_id(DiagnosticId::WarnUnusedVariable001)];
     super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings());
     assert!(diags[0].is_error(), "deny_warnings should promote warning to error");
 }
@@ -750,12 +748,15 @@ fn deny_code_promotes_matching_warning_only() {
     use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
-        crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001"),
-        crate::diagnostics::Diagnostic::warning("deprecated feature").with_code("WARN006"),
+        crate::diagnostics::Diagnostic::warning("unused variable").with_id(DiagnosticId::WarnUnusedVariable001),
+        crate::diagnostics::Diagnostic::warning("leading underscore").with_id(DiagnosticId::LeadingUnderscore),
     ];
-    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::default().with_deny("WARN006"));
-    assert!(!diags[0].is_error(), "WARN001 should remain a warning");
-    assert!(diags[1].is_error(), "WARN006 should be promoted to error");
+    super::apply_diagnostic_policy(
+        &mut diags,
+        &DiagnosticPolicy::default().with_deny(DiagnosticId::LeadingUnderscore.code()),
+    );
+    assert!(!diags[0].is_error(), "WarnUnusedVariable001 should remain a warning");
+    assert!(diags[1].is_error(), "LeadingUnderscore should be promoted to error");
 }
 
 #[test]
@@ -765,9 +766,12 @@ fn deny_policy_does_not_touch_info_or_errors() {
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::new(Severity::Info, "advisory note"),
-        crate::diagnostics::Diagnostic::error("hard error").with_code("SEM001"),
+        crate::diagnostics::Diagnostic::error("hard error").with_id(DiagnosticId::UnknownIdentifier),
     ];
-    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings().with_deny("SEM001"));
+    super::apply_diagnostic_policy(
+        &mut diags,
+        &DiagnosticPolicy::deny_warnings().with_deny(DiagnosticId::UnknownIdentifier.code()),
+    );
     assert_eq!(diags[0].severity, Severity::Info, "Info should be untouched by --deny-warnings");
     assert_eq!(diags[1].severity, Severity::Error, "Error should stay Error (no-op)");
 }
@@ -810,12 +814,12 @@ fn deny_warnings_promotes_prefer_string_template_to_error() {
 
     let mut diags = vec![
         crate::diagnostics::Diagnostic::warning("long string concatenation; prefer a string template")
-            .with_code("WARN018"),
+            .with_id(DiagnosticId::WarnPreferStringTemplate018),
     ];
     super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::deny_warnings());
     assert!(
         diags[0].is_error(),
-        "deny_warnings should promote WARN018 (PreferStringTemplate) to error"
+        "deny_warnings should promote WarnPreferStringTemplate018 to error"
     );
 }
 
@@ -824,13 +828,22 @@ fn deny_code_promotes_prefer_string_template_specifically() {
     use crate::driver::DiagnosticPolicy;
 
     let mut diags = vec![
-        crate::diagnostics::Diagnostic::warning("unused variable").with_code("WARN001"),
+        crate::diagnostics::Diagnostic::warning("unused variable").with_id(DiagnosticId::WarnUnusedVariable001),
         crate::diagnostics::Diagnostic::warning("long string concatenation; prefer a string template")
-            .with_code("WARN018"),
+            .with_id(DiagnosticId::WarnPreferStringTemplate018),
     ];
-    super::apply_diagnostic_policy(&mut diags, &DiagnosticPolicy::default().with_deny("WARN018"));
-    assert!(!diags[0].is_error(), "WARN001 should remain a warning under --deny WARN018");
-    assert!(diags[1].is_error(), "WARN018 should be promoted to error via --deny WARN018");
+    super::apply_diagnostic_policy(
+        &mut diags,
+        &DiagnosticPolicy::default().with_deny(DiagnosticId::WarnPreferStringTemplate018.code()),
+    );
+    assert!(
+        !diags[0].is_error(),
+        "WarnUnusedVariable001 should remain a warning under --deny WarnPreferStringTemplate018"
+    );
+    assert!(
+        diags[1].is_error(),
+        "WarnPreferStringTemplate018 should be promoted to error via --deny"
+    );
 }
 
 #[test]
@@ -858,7 +871,7 @@ incipit {
     let warned = result
         .diagnostics
         .iter()
-        .find(|diag| diag.code == Some("WARN018"))
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018))
         .unwrap_or_else(|| {
             panic!(
                 "expected WARN018 (PreferStringTemplate) diagnostic, got: {:?}",
@@ -880,7 +893,9 @@ fn deny_code_promotes_prefer_string_template_in_real_compile() {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_diagnostic_policy(DiagnosticPolicy::default().with_deny("WARN018")),
+            .with_diagnostic_policy(
+                DiagnosticPolicy::default().with_deny(DiagnosticId::WarnPreferStringTemplate018.code()),
+            ),
     );
     let result = compile(
         &session,
@@ -898,7 +913,7 @@ incipit {
     let warned = result
         .diagnostics
         .iter()
-        .find(|diag| diag.code == Some("WARN018"))
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018))
         .unwrap_or_else(|| panic!("expected WARN018 diagnostic, got: {:?}", result.diagnostics));
     assert!(
         warned.is_error(),
@@ -910,7 +925,7 @@ incipit {
             .diagnostics
             .iter()
             .filter(|diag| diag.is_error())
-            .all(|diag| diag.code == Some("WARN018")),
+            .all(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018)),
         "--deny WARN018 must promote only WARN018: {:?}",
         result.diagnostics
     );
@@ -944,7 +959,7 @@ incipit {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN018")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018)),
         "two-operand concat must not warn under threshold B: {:?}",
         result
             .diagnostics
@@ -995,7 +1010,7 @@ incipit {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN018")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018)),
         "pure-variable chains must not warn under threshold B: {:?}",
         result
             .diagnostics
@@ -1039,9 +1054,9 @@ fn call_argument_type_mismatch_renders_code_file_line_and_expected_got() {
         .expect("error diagnostic");
     let rendered = crate::diagnostics::render_plain(diag);
     assert_eq!(
-        diag.code,
-        Some("CODEGEN001"),
-        "driver route must carry a catalog code: {rendered}"
+        diag.diagnostic_id,
+        Some(DiagnosticId::CodegenSourceReemissionFailed),
+        "driver route must carry a catalog diagnostic_id: {rendered}"
     );
     assert!(
         rendered.contains("probe.fab:2"),
@@ -1105,7 +1120,7 @@ fn leading_underscore_is_warning_by_default() {
     let warned = result
         .diagnostics
         .iter()
-        .find(|diag| diag.code == Some("WARN030"))
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::LeadingUnderscore))
         .unwrap_or_else(|| panic!("expected WARN030, got: {:?}", result.diagnostics));
     assert!(!warned.is_error(), "leading `_` must stay a warning without deny policy");
     assert!(result.output.is_some(), "a warning must not stop codegen output");
@@ -1130,7 +1145,7 @@ fn deny_warnings_promotes_leading_underscore_in_real_compile() {
     let denied = result
         .diagnostics
         .iter()
-        .find(|diag| diag.code == Some("WARN030"))
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::LeadingUnderscore))
         .unwrap_or_else(|| panic!("expected WARN030, got: {:?}", result.diagnostics));
     assert!(denied.is_error(), "--deny-warnings must promote WARN030 to error");
     assert!(result.output.is_none(), "promoted warning must stop codegen output");
@@ -1161,7 +1176,7 @@ incipit {
         !result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN018")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnPreferStringTemplate018)),
         "--allow style must suppress WARN018 even with --deny-warnings: {:?}",
         result.diagnostics
     );
@@ -1169,20 +1184,19 @@ incipit {
 
 #[test]
 fn cap_provider_diagnostics_suppresses_non_errors_and_counts_future_incompat() {
-    use crate::diagnostics::{Diagnostic, DiagnosticId, Severity};
+    use crate::diagnostics::{Diagnostic, Severity};
 
     let mut diags = vec![
-        Diagnostic::warning("unused in dependency").with_code("WARN001"),
-        Diagnostic::new(Severity::Info, "deprecated import binding")
-            .with_code(DiagnosticId::ImportBindingRetired.code()),
-        Diagnostic::error("hard error in dependency").with_code("SEM001"),
+        Diagnostic::warning("unused in dependency").with_id(DiagnosticId::WarnUnusedVariable001),
+        Diagnostic::new(Severity::Info, "deprecated import binding").with_id(DiagnosticId::ImportBindingRetired),
+        Diagnostic::error("hard error in dependency").with_id(DiagnosticId::UnknownIdentifier),
     ];
     let summary = super::cap_provider_diagnostics(&mut diags);
     assert_eq!(summary.suppressed_count, 2);
     assert_eq!(summary.future_incompat_count, 1);
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].severity, Severity::Error);
-    assert_eq!(diags[0].code, Some("SEM001"));
+    assert_eq!(diags[0].diagnostic_id, Some(DiagnosticId::UnknownIdentifier));
 
     let note = super::future_incompat_dependency_note("norma:textus", summary.future_incompat_count);
     assert_eq!(note.severity, Severity::Info);
@@ -1242,8 +1256,7 @@ fn frontmatter_locale_rejects_path_shaped_ids() {
     for id in ["/etc", "la/extra", "..", ".", "..\\x", "a/../b"] {
         let diagnostic =
             super::resolve_frontmatter_locale_pack(&config, id).expect_err("path-shaped locale ids must be rejected");
-        assert_eq!(diagnostic.code, Some("LOCALE003"));
-        assert_eq!(diagnostic.issue(), Some("invalid_id"), "id {id}");
+        assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::InvalidId), "id {id}");
         assert!(
             diagnostic
                 .args

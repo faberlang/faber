@@ -9,6 +9,8 @@
 //! computing `f32` through `f64` as the runner does.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
+use crate::test_support::diagnostic_arg_eq;
 use crate::{Compiler, Config, Output};
 
 fn source(function: &str, ty: &str) -> String {
@@ -19,20 +21,17 @@ fn compile(target: Target, source: &str) -> crate::CompileResult {
     Compiler::new(Config::default().with_latin_locale().with_target(target)).compile_str("scalar_math.fab", source)
 }
 
+#[cfg(any(feature = "hir-swift", feature = "hir-haskell"))]
 fn failure_diagnostics(target: Target, source: &str) -> Vec<crate::Diagnostic> {
     let result = compile(target, source);
     assert!(result.output.is_none(), "expected fail-closed for {target:?}");
     result.diagnostics
 }
 
-fn has_args(diagnostics: &[crate::Diagnostic], expected: &[(&str, &str)]) -> bool {
-    diagnostics.iter().any(|d| {
-        expected.iter().all(|(name, value)| {
-            d.args
-                .iter()
-                .any(|arg| arg.name == *name && arg.value == *value)
-        })
-    })
+fn has_codegen_not_yet(diagnostics: &[crate::Diagnostic], gap: &str) -> bool {
+    diagnostics
+        .iter()
+        .any(|d| d.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet) && diagnostic_arg_eq(d, "issue", gap))
 }
 
 /// The Rust backend's std `f64` method spelling: std has no `expm1`/`log1p`
@@ -81,7 +80,7 @@ fn swift_lowers_every_function_to_the_foundation_free_function() {
             ) {
                 let diagnostics = failure_diagnostics(Target::HirSwift, &source(function.latin_name(), ty));
                 assert!(
-                    has_args(&diagnostics, &[("issue", "swift_scalar_math_unsupported_not_yet")]),
+                    has_codegen_not_yet(&diagnostics, "swift_scalar_math_unsupported_not_yet"),
                     "swift {ty} {}: {diagnostics:?}",
                     function.name()
                 );
@@ -114,7 +113,7 @@ fn haskell_fails_closed_for_every_function() {
         // numeric in the signature before any body.
         let diagnostics = failure_diagnostics(Target::HirHaskell, &source(function.latin_name(), "fractus"));
         assert!(
-            has_args(&diagnostics, &[("issue", "haskell_target_scalar_math_unsupported_not_yet")]),
+            has_codegen_not_yet(&diagnostics, "haskell_target_scalar_math_unsupported_not_yet"),
             "Haskell {}: {diagnostics:?}",
             function.name()
         );
@@ -231,11 +230,7 @@ fn rust_emits_fused_fma_while_python_and_ts_fail_closed() {
         let py = compile(Target::HirPython, &source);
         assert!(py.output.is_none(), "Python must fail closed on {ty} fma");
         assert!(
-            py.diagnostics.iter().any(|d| {
-                d.args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "python_fma_unsupported_not_yet")
-            }),
+            has_codegen_not_yet(&py.diagnostics, "python_fma_unsupported_not_yet"),
             "expected python_fma_unsupported_not_yet diagnostic, got {:?}",
             py.diagnostics
         );
@@ -243,11 +238,7 @@ fn rust_emits_fused_fma_while_python_and_ts_fail_closed() {
         let ts = compile(Target::HirTypeScript, &source);
         assert!(ts.output.is_none(), "TypeScript must fail closed on {ty} fma");
         assert!(
-            ts.diagnostics.iter().any(|d| {
-                d.args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "ts_fma_unsupported_not_yet")
-            }),
+            has_codegen_not_yet(&ts.diagnostics, "ts_fma_unsupported_not_yet"),
             "expected ts_fma_unsupported_not_yet diagnostic, got {:?}",
             ts.diagnostics
         );

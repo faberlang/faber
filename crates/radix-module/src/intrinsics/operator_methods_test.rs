@@ -29,9 +29,8 @@ fn rejects_imperativus_on_const(source: &str) {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.args.iter().any(|arg| {
-                arg.name == "issue" && arg.value == "imperativus_operator_method_requires_varia_receiver"
-            })),
+            .any(|d| d.diagnostic_id
+                == Some(crate::diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver)),
         "diagnostics: {diagnostics:?}"
     );
 }
@@ -274,10 +273,9 @@ fn rejects_shift_operator_on_float_receiver() {
         panic!("expected shift fractus rejection");
     };
     assert!(
-        diagnostics.iter().any(|d| d
-            .args
+        diagnostics
             .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "bitwise_method_requires_numerus_receiver" })),
+            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::BitwiseMethodRequiresIntReceiver)),
         "diagnostics: {diagnostics:?}"
     );
 }
@@ -298,10 +296,9 @@ fn rejects_bitwise_operator_on_float_receiver() {
         panic!("expected bitwise fractus rejection");
     };
     assert!(
-        diagnostics.iter().any(|d| d
-            .args
+        diagnostics
             .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "bitwise_method_requires_numerus_receiver" })),
+            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::BitwiseMethodRequiresIntReceiver)),
         "diagnostics: {diagnostics:?}"
     );
 }

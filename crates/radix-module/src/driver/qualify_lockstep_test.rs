@@ -1,6 +1,7 @@
 //! Target qualification desugars lockstep heads only on compiling routes.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source, qualify_for_target};
 use crate::hir::visit::HirVisitor;
 use crate::hir::{HirBlock, HirExpression, HirExpressionKind, HirId, HirStatement, HirStatementKind};
@@ -165,8 +166,7 @@ fn c_qualifies_range_led_lockstep_reductions_and_refuses_other_identities() {
     *op = radix_hir::HirReductionOp::ArgMax;
     let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-    assert_eq!(errors[0].code, Some("SEM008"));
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }
 
 #[test]
@@ -199,8 +199,7 @@ fn range_lockstep_is_refused_by_compiling_targets() {
         };
         let errors = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "").unwrap_err();
         assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
-        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-        assert_eq!(errors[0].code, Some("SEM008"));
+        assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
 }
 
@@ -234,8 +233,7 @@ fn joined_range_after_tensor_is_refused_by_compiling_targets() {
         };
         let errors = qualify_for_target(&mut unit, &config(target), "qualify_lockstep.fab", "").unwrap_err();
         assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
-        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-        assert_eq!(errors[0].code, Some("SEM008"));
+        assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
 }
 
@@ -342,11 +340,12 @@ fn authored_range_lockstep_reaches_qualification() {
             }
             let errors = qualify_for_target(&mut unit, &cfg, "ranges.fab", source).unwrap_err();
             assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
-            assert_eq!(errors[0].code, Some("SEM008"));
-            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-            assert_eq!(errors[0].args.len(), 1);
-            assert_eq!(errors[0].args[0].name, "issue");
-            assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+            assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+            assert!(
+                errors[0].args.iter().all(|arg| arg.name == "issue"),
+                "expected no extra args: {:?}",
+                errors[0].args
+            );
         }
     }
 }
@@ -412,8 +411,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
             source,
         )
         .expect_err("unsupported metadata must remain refused");
-        assert_eq!(errors[0].code, Some("SEM008"));
-        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+        assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
 
     let float_source = "main { print reduce via sum exclusive 2 and exclusive 2 let i and j { return 1.5 } }";
@@ -437,7 +435,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
         float_source,
     )
     .expect_err("unsupported result cell must be refused before emission");
-    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }
 
 #[test]
@@ -481,8 +479,11 @@ fn cobol_optional_lockstep_extrema_require_trapping_integer_payloads() {
             qualified.unwrap_or_else(|errors| panic!("{name} payload should be supported: {errors:?}"));
         } else {
             let errors = qualified.expect_err("non-trapping optional payload must be refused");
-            assert_eq!(errors[0].code, Some("SEM008"), "{name}");
-            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"), "{name}");
+            assert_eq!(
+                errors[0].diagnostic_id,
+                Some(DiagnosticId::ReductionLockstepUnsupported),
+                "{name}"
+            );
         }
     }
 }
@@ -525,8 +526,7 @@ fn haskell_acceptance_still_walks_nested_unsupported_lockstep() {
     assert_eq!(lockstep_count(&unit), 2);
     let errors = qualify_for_target(&mut unit, &cfg, "nested.fab", source).unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].code, Some("SEM008"));
-    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }
 
 #[test]
@@ -564,11 +564,12 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
             }
             let errors = qualify_for_target(&mut unit, &cfg, "mixed.fab", source).unwrap_err();
             assert_eq!(errors.len(), 1, "{target:?}: {errors:?}");
-            assert_eq!(errors[0].code, Some("SEM008"));
-            assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-            assert_eq!(errors[0].args.len(), 1);
-            assert_eq!(errors[0].args[0].name, "issue");
-            assert_eq!(errors[0].args[0].value, "reducta_lockstep_unsupported");
+            assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
+            assert!(
+                errors[0].args.iter().all(|arg| arg.name == "issue"),
+                "expected no extra args: {:?}",
+                errors[0].args
+            );
         }
     }
 }
@@ -578,28 +579,26 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
     let cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::MirClif);
-    for (source, issue) in [
+    for (source, id) in [
         (
             "main { print reduce via sum from 1 … 3 and 10 … 11 let x and y { return x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
             "main { print reduce via sum exclusive 3 and exclusive 2 let x and y { return x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
             "fn t(int n) → int { return reduce via sum exclusive n and exclusive 3 let x and y { return x + y } } main { }",
-            "itera_lockstep_length_unproven",
+            DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
     ] {
         let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
-            Ok(_) => panic!("expected {issue}: {source}"),
+            Ok(_) => panic!("expected {id:?}: {source}"),
             Err(errors) => errors,
         };
         assert!(
-            errors
-                .iter()
-                .any(|error| error.code == Some("SEM010") && error.issue() == Some(issue)),
+            errors.iter().any(|error| error.diagnostic_id == Some(id)),
             "{source}: {errors:?}"
         );
     }
@@ -610,31 +609,26 @@ fn clif_three_range_lockstep_checks_every_source_before_refusal() {
     let cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::MirClif);
-    for (source, code, issue) in [
+    for (source, id) in [
         (
             "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 3 let x and y and z { return x + y + z } }",
-            "SEM008",
-            "reducta_lockstep_unsupported",
+            DiagnosticId::ReductionLockstepUnsupported,
         ),
         (
             "main { print reduce via sum exclusive 3 and exclusive 2 and exclusive 3 let x and y and z { return x + y + z } }",
-            "SEM010",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
             "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 2 let x and y and z { return x + y + z } }",
-            "SEM010",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
     ] {
         let errors = match analyze_source(&Session::new(cfg.clone()), "ranges.fab", source, AnalyzeRequest::default()) {
-            Ok(_) => panic!("expected {issue}: {source}"),
+            Ok(_) => panic!("expected {id:?}: {source}"),
             Err(errors) => errors,
         };
         assert!(
-            errors
-                .iter()
-                .any(|error| error.code == Some(code) && error.issue() == Some(issue)),
+            errors.iter().any(|error| error.diagnostic_id == Some(id)),
             "{source}: {errors:?}"
         );
     }
@@ -642,41 +636,41 @@ fn clif_three_range_lockstep_checks_every_source_before_refusal() {
 
 #[test]
 fn authored_range_lockstep_length_diagnostics() {
-    for (latin, source, issue, lengths) in [
+    for (latin, source, id, lengths) in [
         (
             false,
             "main { print reduce via sum exclusive -1 and inclusive 0 let x and y { return x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("0", "1")),
         ),
         (
             false,
             "main { print reduce via sum inclusive 0 and exclusive -1 let x and y { return x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("1", "0")),
         ),
         (
             true,
             "incipit { nota reducta via summa ante -1 et usque 0 sit x et y { redde x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("0", "1")),
         ),
         (
             true,
             "incipit { nota reducta via summa usque 0 et ante -1 sit x et y { redde x + y } }",
-            "itera_lockstep_length_mismatch",
+            DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("1", "0")),
         ),
         (
             false,
             "fn t(int n) → int { return reduce via sum exclusive n and inclusive -1 let x and y { return x + y } } main { }",
-            "itera_lockstep_length_unproven",
+            DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
         (
             true,
             "functio t(numerus n) → numerus { redde reducta via summa usque -1 et ante n sit x et y { redde x + y } } incipit { }",
-            "itera_lockstep_length_unproven",
+            DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
     ] {
@@ -685,14 +679,13 @@ fn authored_range_lockstep_length_diagnostics() {
             .with_target(Target::HirFaber);
         let cfg = if latin { cfg.with_latin_locale() } else { cfg };
         let errors = match analyze_source(&Session::new(cfg), "ranges.fab", source, AnalyzeRequest::default()) {
-            Ok(_) => panic!("expected {issue}: {source}"),
+            Ok(_) => panic!("expected {id:?}: {source}"),
             Err(errors) => errors,
         };
         let error = errors
             .iter()
-            .find(|error| error.issue() == Some(issue))
+            .find(|error| error.diagnostic_id == Some(id))
             .unwrap_or_else(|| panic!("{source}: {errors:?}"));
-        assert_eq!(error.code, Some("SEM010"));
         if let Some((expected, actual)) = lengths {
             for (name, value) in [("expected", expected), ("actual", actual)] {
                 assert_eq!(
@@ -706,7 +699,11 @@ fn authored_range_lockstep_length_diagnostics() {
                 );
             }
         } else {
-            assert_eq!(error.args.len(), 1);
+            assert!(
+                error.args.iter().all(|arg| arg.name == "issue"),
+                "expected no extra args: {:?}",
+                error.args
+            );
         }
     }
 }
@@ -776,8 +773,7 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
         radix_hir::visit::HirVisitorMut::visit_program_mut(&mut AddClause(clause), &mut unit.hir);
         let errors = qualify_for_target(&mut unit, &cfg, "ranges.fab", source).unwrap_err();
         assert_eq!(errors.len(), 1, "{clause}: {errors:?}");
-        assert_eq!(errors[0].code, Some("SEM008"));
-        assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
+        assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
 }
 
@@ -869,6 +865,5 @@ fn a_converted_lockstep_binder_refuses_native_range_walks_and_desugars_shaped_on
     plant_converted_extra(&mut refused);
     let errors = qualify_for_target(&mut refused, &config(Target::HirC), "qualify_lockstep.fab", "").unwrap_err();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].issue(), Some("reducta_lockstep_unsupported"));
-    assert_eq!(errors[0].code, Some("SEM008"));
+    assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
 }

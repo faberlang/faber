@@ -22,8 +22,10 @@ fn complement_methods_reject_float_at_sem011() {
             panic!("expected fractus complement to stay SEM011-fail-closed: {call}");
         };
         assert!(
-            diagnostics.iter().any(|d| d.code == Some("SEM011")),
-            "expected SEM011 for {call}, got: {diagnostics:?}"
+            diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::BitwiseMethodRequiresIntReceiver)),
+            "expected BitwiseMethodRequiresIntReceiver for {call}, got: {diagnostics:?}"
         );
     }
 }

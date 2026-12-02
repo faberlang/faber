@@ -5,6 +5,7 @@
 #![cfg(any(feature = "hir-rust", feature = "hir-go"))]
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 
 const INLINE_FS: &str = r#"
@@ -24,11 +25,11 @@ fn compile(target: Target, source: &str) -> crate::CompileResult {
     crate::driver::compile(&session, "leaf-gate.fab", source, ModuleCompileRequest::default())
 }
 
-fn issue_values(result: &crate::CompileResult) -> Vec<String> {
+fn diagnostic_ids(result: &crate::CompileResult) -> Vec<Option<DiagnosticId>> {
     result
         .diagnostics
         .iter()
-        .filter_map(|diag| diag.issue().map(str::to_owned))
+        .map(|diag| diag.diagnostic_id)
         .collect()
 }
 
@@ -36,7 +37,7 @@ fn issue_values(result: &crate::CompileResult) -> Vec<String> {
 #[test]
 fn rust_admits_inline_fs_leaf() {
     let result = compile(Target::HirRust, INLINE_FS);
-    assert!(result.success(), "rust must declare fs: {:?}", issue_values(&result));
+    assert!(result.success(), "rust must declare fs: {:?}", diagnostic_ids(&result));
 }
 
 #[cfg(feature = "hir-go")]
@@ -49,7 +50,7 @@ incipit {
 }
 "#;
     let result = compile(Target::HirGo, SOURCE);
-    assert!(result.success(), "go must declare clock: {:?}", issue_values(&result));
+    assert!(result.success(), "go must declare clock: {:?}", diagnostic_ids(&result));
 }
 
 #[cfg(feature = "hir-go")]
@@ -62,7 +63,7 @@ incipit {
 }
 "#;
     let result = compile(Target::HirGo, SOURCE);
-    assert!(result.success(), "go must declare entropy: {:?}", issue_values(&result));
+    assert!(result.success(), "go must declare entropy: {:?}", diagnostic_ids(&result));
 }
 
 #[cfg(feature = "hir-go")]
@@ -75,7 +76,7 @@ incipit {
 }
 "#;
     let result = compile(Target::HirGo, SOURCE);
-    assert!(result.success(), "go must declare stdio: {:?}", issue_values(&result));
+    assert!(result.success(), "go must declare stdio: {:?}", diagnostic_ids(&result));
 }
 
 #[cfg(feature = "hir-go")]
@@ -88,12 +89,12 @@ incipit {
 }
 "#;
     let result = compile(Target::HirGo, SOURCE);
-    assert!(result.success(), "go must declare process: {:?}", issue_values(&result));
+    assert!(result.success(), "go must declare process: {:?}", diagnostic_ids(&result));
 }
 
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_declares_inline_fs_leaf() {
     let result = compile(Target::HirGo, INLINE_FS);
-    assert!(result.success(), "go must declare fs: {:?}", issue_values(&result));
+    assert!(result.success(), "go must declare fs: {:?}", diagnostic_ids(&result));
 }

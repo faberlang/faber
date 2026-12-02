@@ -9,6 +9,7 @@
 //! refused at check as `argument_type_mismatch`, never reaching MIR validation.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::{BufferHost, RunSourceError, dump_analyzed_unit, run_source};
 
@@ -29,8 +30,6 @@ fn bounded_ascii_predicate_arguments_lower_to_textus_mir() {
 
     dump_analyzed_unit(unit.application_view()).expect("ASCII predicate operands lower and validate");
 }
-
-const ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION: &str = "bounded_ascii_requires_explicit_text_conversion";
 
 fn frontend_rejection(body: &str) -> Vec<crate::diagnostics::Diagnostic> {
     let session = Session::new(
@@ -54,10 +53,10 @@ fn bounded_ascii_argument_over_one_is_refused_at_check() {
             "sit ascii<magnitudo 16> a ← ' Hello '\nsit ascii<magnitudo 4> p ← 'll'\nnota a.{call}"
         ));
         assert!(
-            diagnostics.iter().any(|diagnostic| {
-                diagnostic.code == Some("SEM010")
-                    && diagnostic.issue() == Some(ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION)
-            }),
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.diagnostic_id
+                    == Some(DiagnosticId::BoundedAsciiRequiresExplicitTextConversion)),
             "{call}: {diagnostics:?}"
         );
     }

@@ -6,7 +6,9 @@
 //! Register `+ -` and `⊙ ⊘` have their own emitters and are not gated here.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::test_support::diagnostic_arg_eq;
 #[cfg(feature = "hir-ts")]
 use radix_codegen_shared::reject_tensor_lift;
 #[cfg(feature = "hir-ts")]
@@ -30,7 +32,7 @@ sit f32 s ← 2.0
 const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target_not_yet";
 const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target_not_yet";
 
-fn issues(target: Target, body: &str) -> Vec<String> {
+fn diagnostics(target: Target, body: &str) -> Vec<crate::Diagnostic> {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -38,18 +40,17 @@ fn issues(target: Target, body: &str) -> Vec<String> {
             .with_dev_locale_root(),
     );
     let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
-    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-    result
-        .diagnostics
-        .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
-        .collect()
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default()).diagnostics
+}
+
+fn has_codegen_gap(found: &[crate::Diagnostic], gap: &str) -> bool {
+    found.iter().any(|diag| {
+        diag.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet) && diagnostic_arg_eq(diag, "issue", gap)
+    })
 }
 
 fn rejected_with(target: Target, body: &str, issue: &str) -> bool {
-    issues(target, body).iter().any(|found| found == issue)
+    has_codegen_gap(&diagnostics(target, body), issue)
 }
 
 #[cfg(feature = "hir-go")]
@@ -129,7 +130,7 @@ const MASKED: &[(&str, &str)] = &[
     ("sit matrix<f32, [2, 2]> r ← j ✓ m ✗ n", MATRIX_ISSUE),
 ];
 
-fn masked_issues(target: Target, body: &str) -> (Vec<String>, bool) {
+fn masked_diagnostics(target: Target, body: &str) -> (Vec<crate::Diagnostic>, bool) {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -140,14 +141,7 @@ fn masked_issues(target: Target, body: &str) -> (Vec<String>, bool) {
         "functio masked(vector<bivalens, magnitudo 3> k, vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b, matrix<bivalens, [2, 2]> j, matrix<f32, [2, 2]> m, matrix<f32, [2, 2]> n) {{\n{body}\n}}\nincipit {{\n}}\n"
     );
     let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-    let issues = result
-        .diagnostics
-        .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
-        .collect();
-    (issues, result.output.is_some())
+    (result.diagnostics, result.output.is_some())
 }
 
 #[cfg(feature = "hir-ts")]
@@ -158,11 +152,11 @@ fn typescript_rejects_register_logic_and_select_by_name() {
     // select still fail closed by name. The historical name records the
     // matrix refusal this pin keeps.
     for (body, issue) in MASKED {
-        let (found, emitted) = masked_issues(Target::HirTypeScript, body);
+        let (found, emitted) = masked_diagnostics(Target::HirTypeScript, body);
         if *issue == VECTOR_ISSUE {
             assert!(emitted, "`{body}`: {found:?}");
         } else {
-            assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+            assert!(has_codegen_gap(&found, issue), "`{body}`: {found:?}");
         }
     }
 }
@@ -171,12 +165,12 @@ fn typescript_rejects_register_logic_and_select_by_name() {
 #[test]
 fn go_emits_vector_logic_and_select_but_keeps_matrix_refusals() {
     for (body, issue) in MASKED {
-        let (found, emitted) = masked_issues(Target::HirGo, body);
+        let (found, emitted) = masked_diagnostics(Target::HirGo, body);
         if *issue == VECTOR_ISSUE {
             assert!(emitted, "`{body}`: {found:?}");
-            assert!(!found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+            assert!(!has_codegen_gap(&found, issue), "`{body}`: {found:?}");
         } else {
-            assert!(found.iter().any(|found| found == issue), "`{body}`: {found:?}");
+            assert!(has_codegen_gap(&found, issue), "`{body}`: {found:?}");
             assert!(!emitted, "matrix form unexpectedly emitted: `{body}`");
         }
     }
@@ -188,12 +182,10 @@ fn go_emits_vector_logic_and_select_but_keeps_matrix_refusals() {
 #[test]
 fn rust_emits_register_logic_and_select() {
     for (body, _) in MASKED {
-        let (found, emitted) = masked_issues(Target::HirRust, body);
+        let (found, emitted) = masked_diagnostics(Target::HirRust, body);
         assert!(emitted, "`{body}`: {found:?}");
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == VECTOR_ISSUE || issue == MATRIX_ISSUE),
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
             "`{body}`: {found:?}"
         );
     }
@@ -204,13 +196,13 @@ fn rust_emits_register_logic_and_select() {
 fn swift_and_haskell_refuse_logic_select_while_python_emits() {
     for target in [Target::HirSwift, Target::HirHaskell] {
         for (body, _) in MASKED {
-            let (_, emitted) = masked_issues(target, body);
+            let (_, emitted) = masked_diagnostics(target, body);
             assert!(!emitted, "{target:?} `{body}` emitted code");
         }
     }
     // 1b42d71644 added Python register lane lowering.
     for (body, _) in MASKED {
-        let (found, emitted) = masked_issues(Target::HirPython, body);
+        let (found, emitted) = masked_diagnostics(Target::HirPython, body);
         assert!(emitted, "Python `{body}`: {found:?}");
     }
 }
@@ -219,11 +211,9 @@ fn swift_and_haskell_refuse_logic_select_while_python_emits() {
 #[test]
 fn faber_reemission_keeps_register_logic_and_select() {
     for (body, _) in MASKED {
-        let (found, _) = masked_issues(Target::HirFaber, body);
+        let (found, _) = masked_diagnostics(Target::HirFaber, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == VECTOR_ISSUE || issue == MATRIX_ISSUE),
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
             "`{body}`: {found:?}"
         );
     }
@@ -334,11 +324,9 @@ fn go_emits_vector_comparisons_and_keeps_matrix_refusals() {
 #[test]
 fn rust_emits_the_lifted_register_forms() {
     for body in LIFTED.iter().chain(LIFTED_MATRIX) {
-        let found = issues(Target::HirRust, body);
+        let found = diagnostics(Target::HirRust, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == VECTOR_ISSUE || issue == MATRIX_ISSUE),
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
             "`{body}`: {found:?}"
         );
     }
@@ -374,11 +362,9 @@ fn swift_and_haskell_refuse_unowned_lifts_while_python_emits() {
 #[test]
 fn faber_reemission_keeps_the_lifted_register_forms() {
     for body in LIFTED.iter().chain(LIFTED_MATRIX) {
-        let found = issues(Target::HirFaber, body);
+        let found = diagnostics(Target::HirFaber, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == VECTOR_ISSUE || issue == MATRIX_ISSUE),
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
             "`{body}`: {found:?}"
         );
     }
@@ -392,11 +378,9 @@ fn register_with_register_plus_keeps_its_rust_emitter() {
         "sit matrix<f32, [2, 2]> r ← m + n",
         "sit matrix<f32, [2, 2]> r ← m ⊙ n",
     ] {
-        let found = issues(Target::HirRust, body);
+        let found = diagnostics(Target::HirRust, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == VECTOR_ISSUE || issue == MATRIX_ISSUE),
+            !has_codegen_gap(&found, VECTOR_ISSUE) && !has_codegen_gap(&found, MATRIX_ISSUE),
             "`{body}`: {found:?}"
         );
     }

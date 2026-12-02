@@ -27,7 +27,7 @@ fn reemit(source: &str, target: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue(), diagnostic.args.clone()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
             .collect::<Vec<_>>()
     );
     result.output.expect("successful re-emission output").code

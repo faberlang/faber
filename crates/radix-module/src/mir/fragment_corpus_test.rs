@@ -303,12 +303,11 @@ functio k(f32 x) → f32 {
     let err = errors
         .iter()
         .find(|err| {
-            err.code == Some("SEM008")
-                && err.issue() == Some("nucleum_host_call")
+            err.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelHostCall)
                 && arg(&err.args, "callee") == Some("noisy")
                 && arg(&err.args, "reason") == Some("not_a_kernel")
         })
-        .unwrap_or_else(|| panic!("expected SEM008:nucleum_host_call for noisy, got {errors:?}"));
+        .unwrap_or_else(|| panic!("expected KernelHostCall for noisy, got {errors:?}"));
     assert!(
         span_in(
             err.span
@@ -332,8 +331,11 @@ functio k(textus x) → textus {
     let errors = analyze_err(source);
     let err = errors
         .iter()
-        .find(|err| err.issue() == Some("nucleum_host_type") && arg(&err.args, "family") == Some("textus"))
-        .unwrap_or_else(|| panic!("expected nucleum_host_type textus, got {errors:?}"));
+        .find(|err| {
+            err.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelHostType)
+                && arg(&err.args, "family") == Some("textus")
+        })
+        .unwrap_or_else(|| panic!("expected KernelHostType textus, got {errors:?}"));
     assert_eq!(arg(&err.args, "site"), Some("parameter"));
 }
 

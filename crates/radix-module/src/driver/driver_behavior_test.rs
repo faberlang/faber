@@ -2,7 +2,8 @@
 
 use super::{Config, DiagnosticPolicy, ModuleCompileRequest, Session, compile, compile_analyzed};
 use crate::codegen::Target;
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::{Diagnostic, DiagnosticId, Severity};
+use crate::test_support::diagnostic_arg_eq;
 
 #[test]
 fn compile_refuses_routes_owned_by_package_or_artifact_workflows() {
@@ -28,15 +29,15 @@ fn compile_refuses_routes_owned_by_package_or_artifact_workflows() {
             "{target} must not emit through the ordinary compile route"
         );
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == Some("CODEGEN001") && diagnostic.issue() == Some(issue)),
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.diagnostic_id == Some(DiagnosticId::CodegenSourceReemissionFailed)
+                    && diagnostic_arg_eq(diagnostic, "issue", issue)
+            }),
             "{target} must report its route refusal ({issue}): {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.code, d.issue()))
+                .map(|d| (d.diagnostic_id, d.args.clone()))
                 .collect::<Vec<_>>(),
         );
     }
@@ -57,16 +58,15 @@ main {
 
     assert!(result.output.is_none(), "Wasm CLI codegen must refuse unsupported genus keys");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == Some("CODEGEN001")
-                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported_not_yet")),
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                && diagnostic_arg_eq(diagnostic, "issue", "wasm_genus_collection_key_unsupported_not_yet")
+        }),
         "Wasm must name its class-key gap: {:?}",
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
             .collect::<Vec<_>>(),
     );
 }
@@ -80,16 +80,15 @@ fn wasm_file_compile_refuses_class_collection_keys_by_name() {
 
     assert!(result.output.is_none(), "Wasm file compile must refuse unsupported genus keys");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == Some("CODEGEN001")
-                && diagnostic.issue() == Some("wasm_genus_collection_key_unsupported_not_yet")),
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                && diagnostic_arg_eq(diagnostic, "issue", "wasm_genus_collection_key_unsupported_not_yet")
+        }),
         "Wasm file compile must name its class-key gap: {:?}",
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
             .collect::<Vec<_>>(),
     );
 }
@@ -113,8 +112,7 @@ main {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("WARN005")
-                && diagnostic.issue() == Some("unnecessary_cast")
+            diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryCast005)
                 && diagnostic.severity == Severity::Warning
         }),
         "the redundant casts should remain visible as warnings: {:?}",
@@ -136,12 +134,12 @@ fn compile_analyzed_promotes_denied_warning_before_codegen() {
         .expect("source analysis");
     analyzed
         .diagnostics
-        .push(Diagnostic::warning("unused binding").with_code("WARN001"));
+        .push(Diagnostic::from_id(DiagnosticId::WarnUnusedVariable001, "unused binding"));
 
     let compile_session = Session::new(
         Config::default()
             .with_latin_locale()
-            .with_diagnostic_policy(DiagnosticPolicy::default().with_deny("WARN001")),
+            .with_diagnostic_policy(DiagnosticPolicy::default().with_deny(DiagnosticId::WarnUnusedVariable001.code())),
     );
     let result = compile_analyzed(&compile_session, "denied.fab", source, analyzed);
 
@@ -149,7 +147,7 @@ fn compile_analyzed_promotes_denied_warning_before_codegen() {
     let denied = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("WARN001"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001))
         .expect("the denied warning remains in the result");
     assert_eq!(denied.severity, Severity::Error);
 }

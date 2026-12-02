@@ -296,9 +296,9 @@ main {
         panic!("F + f64 inside a generic kernel must be refused");
     };
     assert!(
-        err.iter()
-            .any(|diag| diag.issue() == Some("numeric_arithmetic_operands_identical")),
-        "expected numeric_arithmetic_operands_identical, got: {err:?}"
+        err.iter().any(|diag| diag.diagnostic_id
+            == Some(crate::diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical011)),
+        "expected SemanticNumericArithmeticOperandsIdentical011, got: {err:?}"
     );
 }
 
@@ -499,21 +499,20 @@ fn policy_dispatch_behavior_corpus_cases_run_on_clif_jit() {
 
 #[test]
 fn policy_dispatch_reject_corpus_cases_emit_declared_diagnostics() {
+    use crate::diagnostics::DiagnosticId;
+
     let cases = [
         (
             "corpus/behavior/generic-params/rejects-policy-dispatch-non-exhaustive-en/main.fab",
-            "SEM040",
-            "missing_cases",
+            DiagnosticId::MissingCases,
         ),
         (
             "corpus/behavior/generic-params/rejects-policy-dispatch-foreign-member-en/main.fab",
-            "SEM011",
-            "policy_arg_outside_domain",
+            DiagnosticId::PolicyArgOutsideDomain,
         ),
         (
             "corpus/behavior/generic-params/rejects-policy-predicate-foreign-member-en/main.fab",
-            "SEM011",
-            "policy_arg_outside_domain",
+            DiagnosticId::PolicyArgOutsideDomain,
         ),
     ];
     let session = Session::new(
@@ -521,7 +520,7 @@ fn policy_dispatch_reject_corpus_cases_emit_declared_diagnostics() {
             .with_target(Target::MirClif)
             .with_dev_locale_root(),
     );
-    for (case, expected_code, expected_issue) in cases {
+    for (case, expected_id) in cases {
         let path = std::env::current_dir()
             .expect("current package directory")
             .join("../../")
@@ -531,14 +530,11 @@ fn policy_dispatch_reject_corpus_cases_emit_declared_diagnostics() {
             panic!("reject case {case} must fail analysis");
         };
         assert!(
-            errors.iter().any(|diag| {
-                diag.code == Some(expected_code)
-                    && diag
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == expected_issue)
-            }),
-            "expected {expected_code}:{expected_issue} for {case}, got {errors:?}"
+            errors
+                .iter()
+                .any(|diag| diag.diagnostic_id == Some(expected_id)),
+            "expected {expected_id:?} ({}) for {case}, got {errors:?}",
+            expected_id.code()
         );
     }
 }

@@ -39,7 +39,7 @@ fn convert_to_en_named(name: &str, source: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -58,7 +58,7 @@ fn assert_en_output_compiles(name: &str, code: &str) {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -423,7 +423,7 @@ fn reader_keyword_reverse_lookup_matches_nfkc_normalized_text() {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let code = result

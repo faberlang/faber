@@ -3,9 +3,9 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::diagnostics::DiagnosticArg;
+use crate::diagnostics::{DiagnosticArg, DiagnosticId};
 use crate::driver::ModuleCompileRequest;
-use crate::test_support::{assert_compile_fails_with_args, assert_compile_fails_with_issue, test_session_la};
+use crate::test_support::{assert_compile_fails_with_id, assert_compile_fails_with_id_and_args, test_session_la};
 
 // ── template / forma / scriptum ──
 
@@ -122,7 +122,7 @@ fn block_string_opener_glyphs_are_rejected() {
         result
             .diagnostics
             .iter()
-            .any(|d| { d.is_error() && d.code == Some("LEX004") && d.issue() == Some("unexpected_character") })
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::UnexpectedCharacter))
     );
 }
 
@@ -156,25 +156,24 @@ fn ascii_literal_compiles_to_faber_ascii() {
 #[test]
 fn ascii_literal_rejects_non_ascii_content() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "test.fab",
         "incipit {\n  sit _ bad ← 'café'\n  nota bad\n}",
-        &[
-            DiagnosticArg::new("issue", "ascii_literal_non_ascii_scalar"),
-            DiagnosticArg::new("character", "é"),
-        ],
+        DiagnosticId::AsciiLiteralNotAsciiScalar,
+        &[DiagnosticArg::new("character", "é")],
     );
 }
 
 #[test]
 fn ascii_literal_rejects_template_application() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "test.fab",
         "incipit {\n  sit _ id ← 1\n  sit _ bad ← 'route'(id)\n  nota bad\n}",
-        &[DiagnosticArg::new("issue", "ascii_literal_template_application")],
+        DiagnosticId::AsciiLiteralTemplateApplication,
+        &[],
     );
 }
 
@@ -220,36 +219,36 @@ fn bytes_literal_compiles_to_vec_u8() {
 #[test]
 fn bytes_literal_rejects_odd_hex_digit_count() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "test.fab",
         "incipit {\n  sit lista<b8> bad ← |abc|\n  nota bad\n}",
-        &[DiagnosticArg::new("issue", "octeti_literal_odd_digit_count")],
+        DiagnosticId::BytesLiteralOddDigitCount,
+        &[],
     );
 }
 
 #[test]
 fn bytes_literal_rejects_invalid_hex_character() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "test.fab",
         "incipit {\n  sit lista<b8> bad ← |de ad g0|\n  nota bad\n}",
-        &[
-            DiagnosticArg::new("issue", "octeti_literal_invalid_character"),
-            DiagnosticArg::new("character", "g"),
-        ],
+        DiagnosticId::BytesLiteralInvalidCharacter,
+        &[DiagnosticArg::new("character", "g")],
     );
 }
 
 #[test]
 fn bytes_literal_rejects_template_application() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "test.fab",
         "incipit {\n  sit _ id ← 1\n  sit _ bad ← |00|(id)\n  nota bad\n}",
-        &[DiagnosticArg::new("issue", "octeti_literal_template_application")],
+        DiagnosticId::BytesLiteralTemplateApplication,
+        &[],
     );
 }
 
@@ -311,64 +310,64 @@ fn bare_assignment_rejects_value_to_concrete_targets() {
         ("valor-to-fractus.fab", "incipit {\n  sit fractus f ← { \"a\": 1 }\n}"),
         ("valor-to-lista.fab", "incipit {\n  sit lista<numerus> xs ← { \"a\": 1 }\n}"),
     ] {
-        assert_compile_fails_with_issue(&session, name, source, "expression_type_mismatch");
+        assert_compile_fails_with_id(&session, name, source, DiagnosticId::ExpressionTypeMismatch);
     }
 }
 
 #[test]
 fn bare_assignment_rejects_scalar_narrowing() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "fractus-to-numerus.fab",
         "incipit {\n  sit numerus n ← 1.5\n}",
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "textus-to-ascii.fab",
         "incipit {\n  sit ascii a ← \"uber\"\n}",
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
 }
 
 #[test]
 fn bare_assignment_rejects_json_map_shape_mismatches() {
     let session = test_session_la(Target::HirRust);
-    for (name, source, issue) in [
+    for (name, source, id) in [
         (
             "f8-null-to-numerus.fab",
             "incipit {\n  sit tabula<textus, numerus> x ← { \"a\": null }\n}",
-            "json_value_type_mismatch",
+            DiagnosticId::JsonValueTypeMismatch,
         ),
         (
             "f9-textus-to-numerus.fab",
             "incipit {\n  sit tabula<textus, numerus> x ← { \"a\": \"95\" }\n}",
-            "json_value_type_mismatch",
+            DiagnosticId::JsonValueTypeMismatch,
         ),
         (
             "f10-array-to-numerus.fab",
             "incipit {\n  sit tabula<textus, numerus> x ← { \"a\": [1, 2] }\n}",
-            "json_nested_value_requires_valor",
+            DiagnosticId::JsonNestedValueRequiresValor,
         ),
         (
             "f11-wrong-key-type.fab",
             "incipit {\n  sit tabula<numerus, numerus> x ← { \"a\": 1 }\n}",
-            "json_map_key_must_be_textus",
+            DiagnosticId::JsonMapKeyMustBeString,
         ),
     ] {
-        assert_compile_fails_with_issue(&session, name, source, issue);
+        assert_compile_fails_with_id(&session, name, source, id);
     }
 }
 
 #[test]
 fn explicit_assignment_rejects_numeric_narrowing() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "explicit-fractus-to-numerus.fab",
         "incipit {\n  varia numerus n ← 1\n  n ← n + 1.5\n}",
-        "assignment_type_mismatch",
+        DiagnosticId::AssignmentTypeMismatch,
     );
 }
 
@@ -397,10 +396,10 @@ fn bare_assignment_keeps_implicit_widening() {
 #[test]
 fn bare_json_literal_does_not_implicitly_assign_to_value() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "json-direct-valor.fab",
         "incipit {\n  sit valor v ← { \"a\": 1 }\n}",
-        "initializer_annotation_mismatch",
+        DiagnosticId::InitializerAnnotationMismatch,
     );
 }

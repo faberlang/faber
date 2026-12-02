@@ -4,7 +4,9 @@
 //! instead of printing a placeholder identifier or a plain integer carrier.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::test_support::diagnostic_arg_eq;
 
 const SOURCE: &str = "functio f(b8 a) → b8 { redde a }\nincipit {\n}\n";
 
@@ -20,10 +22,8 @@ fn diagnostics(target: Target) -> Vec<(String, String)> {
         .diagnostics
         .iter()
         .filter(|diagnostic| {
-            diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "bits_type_unsupported_on_target_not_yet")
+            diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet)
+                && diagnostic_arg_eq(diagnostic, "issue", "bits_type_unsupported_on_target_not_yet")
         })
         .map(|diagnostic| {
             let value = |name: &str| {

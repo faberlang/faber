@@ -5,7 +5,7 @@
 
 use super::test_support::compile_for_target_and_get_result_la;
 use crate::codegen::Target;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target as ConfigTarget};
 
@@ -35,14 +35,6 @@ fn english(source: &str) -> Vec<Diagnostic> {
     diagnostics_with(Config::new().with_locale_pack(pack("en")), source)
 }
 
-fn issue_of(diagnostic: &Diagnostic) -> Option<&str> {
-    diagnostic
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
 fn arg_of<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
     diagnostic
         .args
@@ -55,13 +47,11 @@ fn assert_accepts(diagnostics: &[Diagnostic]) {
     assert!(!diagnostics.iter().any(Diagnostic::is_error), "diagnostics: {diagnostics:?}");
 }
 
-fn expect<'a>(diagnostics: &'a [Diagnostic], code: &str, issue: &str) -> &'a Diagnostic {
+fn expect(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
     diagnostics
         .iter()
-        .find(|diagnostic| {
-            diagnostic.is_error() && diagnostic.code == Some(code) && issue_of(diagnostic) == Some(issue)
-        })
-        .unwrap_or_else(|| panic!("expected {code}.{issue}, got: {diagnostics:?}"))
+        .find(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got: {diagnostics:?}"))
 }
 
 const INF_FILE: &str = r"
@@ -126,26 +116,26 @@ main {
 #[test]
 fn rejections_carry_their_catalog_code_and_issue() {
     let tensor = latin("functio f(tensor<inf, [2]> t) → numerus { redde 0 }\n");
-    expect(&tensor, "SEM008", "tensor_element_unbounded");
+    expect(&tensor, DiagnosticId::TensorElementUnbounded);
 
     let kernel = latin("@ nucleum\n@ publica\nfunctio k(inf x) → u32 { redde 1 }\n");
-    let host = expect(&kernel, "SEM008", "nucleum_host_type");
+    let host = expect(&kernel, DiagnosticId::KernelHostType);
     assert_eq!(arg_of(host, "family"), Some("inf"));
 
     let air = latin(AIR_INF_LOCAL);
-    let air = expect(&air, "SEM059", "air_unbounded_integer");
+    let air = expect(&air, DiagnosticId::AirUnboundedInteger);
     assert_eq!(arg_of(air, "lane"), Some("air"));
 
     let sugar = latin("functio f(linf x) → numerus { redde 0 }\n");
-    expect(&sugar, "SEM002", "unknown_type");
+    expect(&sugar, DiagnosticId::UnknownType);
 
     // inf track U3: arithmetic and conversions are typed, not rejected.
     assert_accepts(&latin("functio f(inf a, inf b) → inf { redde a + b }\n"));
     assert_accepts(&latin("functio f(inf a) → i32 { redde a ↦ i32 ⊥ 0 }\n"));
     let failable = latin("functio f(inf a) → i32 { redde a ↦ i32 }\n");
-    expect(&failable, "SEM011", "failable_conversio_requires_handler");
+    expect(&failable, DiagnosticId::FailableConversionRequiresHandler);
     let literal = latin("incipit { sit numerus x ← 18446744073709551616\n nota x }\n");
-    expect(&literal, "SEM010", "numerus_literal_out_of_range");
+    expect(&literal, DiagnosticId::IntLiteralOutOfRange);
 }
 
 const INF_ARITHMETIC: &str = "incipit {\n sit inf x ← 5\n sit inf y ← x * x\n nota y\n}\n";
@@ -180,14 +170,7 @@ fn inf_operations_lower_to_mir_with_no_gate() {
 #[test]
 fn inf_value_flow_still_lowers_to_mir() {
     let result = compile_for_target_and_get_result_la(INF_FILE, Target::MirSexp);
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| issue_of(diagnostic).is_some_and(|issue| issue.starts_with("inf_mir_unsupported"))),
-        "{:?}",
-        result.diagnostics
-    );
+    assert_accepts(&result.diagnostics);
 }
 
 /// The admitted Swift value-flow, fields, list and display subset of `inf` lowers cleanly.

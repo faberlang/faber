@@ -37,13 +37,18 @@ fn config_builders_apply_expected_fields() {
         .with_target(Target::HirTypeScript)
         .with_locale_root(locale_root.clone())
         .with_library_home(library_home.clone())
-        .with_diagnostic_policy(DiagnosticPolicy::deny_warnings().with_deny("WARN006"));
+        .with_diagnostic_policy(
+            DiagnosticPolicy::deny_warnings().with_deny(DiagnosticId::WarnUnusedVariable001.code()),
+        );
 
     assert_eq!(config.target, Target::HirTypeScript);
     assert_eq!(config.locale_root, Some(locale_root));
     assert_eq!(config.library_home, Some(library_home));
     assert!(config.diagnostic_policy.deny_warnings);
-    assert_eq!(config.diagnostic_policy.rules, vec![DiagnosticRule::deny("WARN006")]);
+    assert_eq!(
+        config.diagnostic_policy.rules,
+        vec![DiagnosticRule::deny(DiagnosticId::WarnUnusedVariable001.code())]
+    );
 }
 
 #[test]
@@ -111,9 +116,9 @@ fn session_re_wrap_shares_run_memos_but_new_sessions_do_not() {
 #[test]
 fn diagnostic_policy_default_preserves_severities() {
     let policy = DiagnosticPolicy::default();
-    let warning = Diagnostic::warning("unused").with_code("WARN001");
-    let error = Diagnostic::error("bad").with_code("SEM001");
-    let info = Diagnostic::new(Severity::Info, "advisory").with_code("WARN037");
+    let warning = Diagnostic::warning("unused").with_id(DiagnosticId::WarnUnusedVariable001);
+    let error = Diagnostic::error("bad").with_id(DiagnosticId::UnknownIdentifier);
+    let info = Diagnostic::new(Severity::Info, "advisory").with_id(DiagnosticId::ImportBindingRetired);
 
     assert_eq!(policy.resolve_severity(&warning), Some(Severity::Warning));
     assert_eq!(policy.resolve_severity(&error), Some(Severity::Error));
@@ -123,13 +128,12 @@ fn diagnostic_policy_default_preserves_severities() {
 #[test]
 fn diagnostic_policy_deny_warnings_promotes_warnings_only_and_leaves_soft_deprecation_info() {
     let policy = DiagnosticPolicy::deny_warnings();
-    let warning = Diagnostic::warning("unused").with_code("WARN001");
+    let warning = Diagnostic::warning("unused").with_id(DiagnosticId::WarnUnusedVariable001);
     let uncoded_warning = Diagnostic::warning("uncoded");
-    let soft_deprecation = Diagnostic::new(Severity::Info, "deprecated import binding")
-        .with_code(DiagnosticId::ImportBindingRetired.code());
-    let legacy_warning_deprecation =
-        Diagnostic::warning("deprecated io form").with_code(DiagnosticId::IoFormDeprecated.code());
-    let hard_error = Diagnostic::error("hard error").with_code("SEM001");
+    let soft_deprecation =
+        Diagnostic::new(Severity::Info, "deprecated import binding").with_id(DiagnosticId::ImportBindingRetired);
+    let legacy_warning_deprecation = Diagnostic::warning("deprecated io form").with_id(DiagnosticId::IoFormDeprecated);
+    let hard_error = Diagnostic::error("hard error").with_id(DiagnosticId::UnknownIdentifier);
 
     assert_eq!(policy.resolve_severity(&warning), Some(Severity::Error));
     assert_eq!(policy.resolve_severity(&uncoded_warning), Some(Severity::Error));
@@ -146,7 +150,7 @@ fn diagnostic_policy_deny_deprecated_promotes_deprecated_info_and_warnings_only(
         Diagnostic::new(Severity::Info, "deprecated io form").with_code(DiagnosticId::IoFormDeprecated.code());
     let warning_deprecation =
         Diagnostic::warning("deprecated import binding").with_code(DiagnosticId::ImportBindingRetired.code());
-    let ordinary_warning = Diagnostic::warning("unused").with_code("WARN001");
+    let ordinary_warning = Diagnostic::warning("unused").with_id(DiagnosticId::WarnUnusedVariable001);
     let ordinary_info = Diagnostic::new(Severity::Info, "plain info note");
 
     assert_eq!(policy.resolve_severity(&soft_deprecation), Some(Severity::Error));
@@ -228,7 +232,7 @@ fn diagnostic_policy_hard_errors_and_edition_retired_diagnostics_are_unsuppressi
     );
 
     let retired_error = Diagnostic::error("retired in hyginus").with_code(DiagnosticId::ImportBindingRetired.code());
-    let hard_error = Diagnostic::error("type mismatch").with_code("SEM001");
+    let hard_error = Diagnostic::error("type mismatch").with_id(DiagnosticId::UnknownIdentifier);
 
     let allow_all = DiagnosticPolicy::default()
         .with_allow("all")
@@ -274,13 +278,14 @@ fn diagnostic_policy_cli_overrides_manifest_layer() {
     let manifest_allow_style = DiagnosticPolicy::default().with_allow("style");
     let cli_deny_warnings = DiagnosticPolicy::deny_warnings();
     let merged_deny_warn = manifest_allow_style.with_overrides(&cli_deny_warnings);
-    let warn018 = Diagnostic::warning("prefer template").with_code("WARN018");
-    let warn030 = Diagnostic::warning("leading underscore").with_code("WARN030");
+    let warn018 = Diagnostic::warning("prefer template").with_id(DiagnosticId::WarnPreferStringTemplate018);
+    let warn030 = Diagnostic::warning("leading underscore").with_id(DiagnosticId::LeadingUnderscore);
     assert_eq!(merged_deny_warn.resolve_severity(&warn018), Some(Severity::Error));
     assert_eq!(merged_deny_warn.resolve_severity(&warn030), Some(Severity::Error));
     assert_eq!(merged_deny_warn.resolve_severity(&deprecated_info), Some(Severity::Info));
 
-    let cli_with_exception = DiagnosticPolicy::deny_warnings().with_allow("WARN018");
+    let cli_with_exception =
+        DiagnosticPolicy::deny_warnings().with_allow(DiagnosticId::WarnPreferStringTemplate018.code());
     let merged_exception = manifest_allow_style.with_overrides(&cli_with_exception);
     assert_eq!(merged_exception.resolve_severity(&warn018), None);
     assert_eq!(merged_exception.resolve_severity(&warn030), Some(Severity::Error));

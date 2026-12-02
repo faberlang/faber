@@ -2,6 +2,8 @@
 
 use super::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_source, compile};
 use crate::codegen::Target;
+#[cfg(feature = "hir-rust")]
+use crate::diagnostics::DiagnosticId;
 
 const CARRIED_REDUCE_SOURCE: &str = "\
 functio summa(lista<numerus> xs) → numerus {
@@ -14,19 +16,18 @@ functio summa(lista<numerus> xs) → numerus {
 }
 ";
 
-fn assert_compile_refuses_issue(target: Target, expected_issue: &str) {
+#[cfg(feature = "hir-rust")]
+fn assert_compile_refuses_id(target: Target, expected_id: DiagnosticId) {
     let session = Session::new(Config::default().with_target(target).with_latin_locale());
     let result = compile(&session, "carried.fab", CARRIED_REDUCE_SOURCE, ModuleCompileRequest::default());
     assert!(result.output.is_none(), "expected refusal for {target:?}, got output");
     assert!(
-        result.diagnostics.iter().any(|diag| {
-            diag.is_error()
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == expected_issue)
-        }),
-        "expected issue `{expected_issue}` for {target:?}, got: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(expected_id)),
+        "expected {expected_id:?} ({}) for {target:?}, got: {:?}",
+        expected_id.code(),
         result.diagnostics
     );
 }
@@ -89,7 +90,7 @@ fn hir_faber_emits_carried_reduce_in_la_and_en() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn hir_rust_refuses_carried_reduce_by_name() {
-    assert_compile_refuses_issue(Target::HirRust, "reducta_carry_target_unsupported_not_yet");
+    assert_compile_refuses_id(Target::HirRust, DiagnosticId::ReductionCarryTargetUnsupportedNotYet);
 }
 
 #[cfg(feature = "mir-clif")]

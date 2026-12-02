@@ -33,7 +33,7 @@ fn reemit(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -55,7 +55,7 @@ fn reemit_default_reader(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -145,7 +145,7 @@ fn field_annotation_with_payload_survives_format() {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue()))
+            .map(|d| d.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let emitted = result.output.expect("output").code;

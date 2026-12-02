@@ -7,6 +7,7 @@
 // Unconditional: `analyze_diagnostics` below runs in every feature set and is
 // not target-specific (previously cfg'd, which broke reduced-feature builds).
 use crate::Compiler;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
@@ -97,7 +98,7 @@ fn is_plain_int(ty: &Type, width: NumericWidth) -> bool {
     matches!(ty, Type::SizedNumeric(Primitive::Int, w) if *w == width)
 }
 
-fn analysis_rejects_with_issue(source: &str, issue: &str) {
+fn analysis_rejects_with_id(source: &str, id: DiagnosticId) {
     let diagnostics = analyze_diagnostics(source);
     assert!(
         diagnostics
@@ -106,11 +107,10 @@ fn analysis_rejects_with_issue(source: &str, issue: &str) {
         "expected failure, got: {diagnostics:?}"
     );
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .args
+        diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {diagnostics:?}",
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?}, got: {diagnostics:?}",
     );
 }
 
@@ -175,21 +175,21 @@ functio add(modulus<{w}> x, modulus<{w}> y) → modulus<{w}> {{
 #[test]
 fn modular_word_width_rows_reject_decimal_and_float_widths() {
     // These rows are the isolation floor and must stay green in every stage.
-    analysis_rejects_with_issue(
+    analysis_rejects_with_id(
         r"
 functio keep(modulus<d64> x) → modulus<d64> {
     redde x
 }
 ",
-        "unsupported_modular_word_width",
+        DiagnosticId::UnsupportedModularWordWidth,
     );
-    analysis_rejects_with_issue(
+    analysis_rejects_with_id(
         r"
 functio keep(modulus<f32> x) → modulus<f32> {
     redde x
 }
 ",
-        "modular_word_unsigned_width_required",
+        DiagnosticId::ModularWordUnsignedWidthRequired,
     );
 }
 

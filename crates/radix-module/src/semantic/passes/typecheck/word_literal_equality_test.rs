@@ -3,10 +3,11 @@
 //! exactly as it does beside the bare width. A typed operand of another type
 //! still needs `↦`.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Diagnostic};
 
-const EXACT_EQ_ISSUE: &str = "equality_exact_types_required";
+const EXACT_EQ_ID: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
 
 fn english(source: &str) -> Vec<Diagnostic> {
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -22,13 +23,10 @@ fn errors(diagnostics: &[Diagnostic]) -> Vec<&Diagnostic> {
     diagnostics.iter().filter(|d| d.is_error()).collect()
 }
 
-fn has_exact_eq_issue(diagnostics: &[Diagnostic]) -> bool {
-    errors(diagnostics).iter().any(|diagnostic| {
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == EXACT_EQ_ISSUE)
-    })
+fn has_exact_eq_id(diagnostics: &[Diagnostic]) -> bool {
+    errors(diagnostics)
+        .iter()
+        .any(|diagnostic| diagnostic.diagnostic_id == Some(EXACT_EQ_ID))
 }
 
 fn assert_accepts(source: &str) {
@@ -42,8 +40,8 @@ fn assert_accepts(source: &str) {
 fn assert_exact_eq_rejected(source: &str) {
     let diagnostics = english(source);
     assert!(
-        has_exact_eq_issue(&diagnostics),
-        "expected {EXACT_EQ_ISSUE}, got: {diagnostics:?}\n{source}"
+        has_exact_eq_id(&diagnostics),
+        "expected {EXACT_EQ_ID:?}, got: {diagnostics:?}\n{source}"
     );
 }
 

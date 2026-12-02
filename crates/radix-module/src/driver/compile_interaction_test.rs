@@ -3,8 +3,28 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::{Diagnostic, DiagnosticId, DiagnosticPhase};
 use crate::driver::{Config, ModuleCompileRequest, Session};
 use crate::test_support::test_session_la;
+
+fn is_locale_diagnostic(d: &Diagnostic) -> bool {
+    matches!(
+        d.diagnostic_id,
+        Some(
+            DiagnosticId::LibraryLocalePackLoadFailed
+                | DiagnosticId::LocaleKeywordSuggestion
+                | DiagnosticId::SourceReadsAsOtherLocale
+                | DiagnosticId::InvalidId
+                | DiagnosticId::LoadFailed
+                | DiagnosticId::NoRoot
+                | DiagnosticId::NotAString
+                | DiagnosticId::OutsideRoot
+                | DiagnosticId::Unresolved
+                | DiagnosticId::MixedScriptIdentifier
+                | DiagnosticId::LocaleSpellingDeprecated
+        )
+    )
+}
 
 // ── reader-pack integration ──
 
@@ -59,8 +79,8 @@ fn compile_rejects_en_require_in_arrowless_function() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM010") && d.issue() == Some("iace_requires_alternate_exit")),
-        "expected SEM010 iace_requires_alternate_exit, got: {:?}",
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ThrowRequiresAlternateExit)),
+        "expected ThrowRequiresAlternateExit, got: {:?}",
         result.diagnostics
     );
 }
@@ -109,8 +129,8 @@ fn compile_en_empty_marker_rejected() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM001") && d.issue() == Some("unknown_identifier")),
-        "expected SEM001 unknown_identifier, got: {:?}",
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
+        "expected UnknownIdentifier, got: {:?}",
         result.diagnostics
     );
 }
@@ -157,15 +177,12 @@ fn compile_rejects_undeclared_latin_keyword_in_grammar_position() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM001")),
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
         "undeclared spelling must fail as an ordinary undefined identifier: {:?}",
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "no LOCALE diagnostic may be emitted on the flipped path: {:?}",
         result.diagnostics
     );
@@ -207,10 +224,7 @@ fn compile_rejects_undeclared_tokenless_latin_keyword_in_grammar_slot() {
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "no LOCALE diagnostic may be emitted for an undeclared tokenless keyword: {:?}",
         result.diagnostics
     );
@@ -235,10 +249,7 @@ fn deny_warnings_does_not_escalate_undeclared_latin_keyword_failure() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "no locale fallback diagnostic may appear under deny-all-warnings: {:?}",
         result.diagnostics
     );
@@ -288,10 +299,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "no LOCALE diagnostic on the Latin-as-ordinary-identifier path: {:?}",
         result.diagnostics
     );
@@ -332,10 +340,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code.is_some_and(|code| code.starts_with("LOCALE"))),
+        !result.diagnostics.iter().any(is_locale_diagnostic),
         "no LOCALE diagnostic on the identity-row path: {:?}",
         result.diagnostics
     );
@@ -691,10 +696,12 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
     assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == Some("LOCALE002")),
+        !result.diagnostics.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+        }),
         "exact declared spellings must not produce LOCALE002: {:?}",
         result.diagnostics
     );
@@ -743,10 +750,12 @@ main {
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == Some("LOCALE002")),
+        !result.diagnostics.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+        }),
         "one-letter parameter name must not produce LOCALE002: {:?}",
         result.diagnostics
     );
@@ -793,7 +802,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
         !result
             .diagnostics
             .iter()
-            .any(|d| d.code.is_some_and(|c| c.starts_with("SEM"))),
+            .any(|d| d.phase == DiagnosticPhase::Analysis && d.is_error()),
         "localized est <type> must not produce a semantic error: {:?}",
         result.diagnostics
     );
@@ -832,26 +841,33 @@ fn compile_analyzes_only_the_faber_section() {
 fn compile_reports_named_file_section_rejections() {
     let session = test_session_la(Target::HirRust);
     let cases = [
-        ("+++ yaml\n+++ faber\nfunctio a() {}\n", "unknown_section_format"),
-        ("+++ text other\n+++ faber\nfunctio a() {}\n", "unknown_section_name"),
-        ("+++text stdout\n+++ faber\nfunctio a() {}\n", "malformed_section_marker"),
-        ("+++ faber\nfunctio a() {}\n+++ faber\nfunctio b() {}\n", "duplicate_section"),
-        ("+++ faber\nfunctio a() {}\n+++ toml\nx = 1\n", "toml_not_first_line"),
-        ("+++ text stdout\nprose\n", "missing_faber_section"),
-        ("+++ faber\n\n+++ text stdout\nprose\n", "empty_faber_section"),
-        ("+++ toml\nx = 1\n+++\nfunctio a() {}\n", "toml_closed_by_bare_marker"),
-        ("functio a() {}\n+++\n", "stray_bare_marker"),
+        ("+++ yaml\n+++ faber\nfunctio a() {}\n", DiagnosticId::UnknownSectionFormat),
+        ("+++ text other\n+++ faber\nfunctio a() {}\n", DiagnosticId::UnknownSectionName),
+        (
+            "+++text stdout\n+++ faber\nfunctio a() {}\n",
+            DiagnosticId::MalformedSectionMarker,
+        ),
+        (
+            "+++ faber\nfunctio a() {}\n+++ faber\nfunctio b() {}\n",
+            DiagnosticId::DuplicateSection,
+        ),
+        ("+++ faber\nfunctio a() {}\n+++ toml\nx = 1\n", DiagnosticId::TomlNotFirstLine),
+        ("+++ text stdout\nprose\n", DiagnosticId::MissingFaberSection),
+        ("+++ faber\n\n+++ text stdout\nprose\n", DiagnosticId::EmptyFaberSection),
+        ("+++ toml\nx = 1\n+++\nfunctio a() {}\n", DiagnosticId::TomlClosedByBareMarker),
+        ("functio a() {}\n+++\n", DiagnosticId::StrayBareMarker),
     ];
 
-    for (source, issue) in cases {
+    for (source, id) in cases {
         let result = compile(&session, "malformed.fab", source, ModuleCompileRequest::default());
         assert!(!result.success(), "section input should be rejected: {source:?}");
         assert!(
             result
                 .diagnostics
                 .iter()
-                .any(|diagnostic| diagnostic.code == Some("PARSE052") && diagnostic.issue() == Some(issue)),
-            "expected PARSE052:{issue}, got {:?}",
+                .any(|diagnostic| diagnostic.diagnostic_id == Some(id)),
+            "expected {id:?} ({}), got {:?}",
+            id.code(),
             result.diagnostics
         );
     }
@@ -873,9 +889,8 @@ fn compile_warns_on_an_oversized_base64_section_and_still_succeeds() {
     let warning = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("PARSE052"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::Base64SectionOverCap))
         .expect("cap warning");
-    assert_eq!(warning.issue(), Some("base64_section_over_cap"));
     assert!(!warning.is_error());
     assert_eq!(warning.line, Some(2));
 }
@@ -889,7 +904,7 @@ fn compile_diagnostics_point_into_a_program_between_sections() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("SEM001"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::UnknownIdentifier))
         .expect("undefined identifier diagnostic");
 
     // Five header and section lines precede the program; its third line is file line 8.
@@ -907,7 +922,7 @@ fn compile_rejects_invalid_frontmatter_toml() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("PARSE052"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InvalidFrontmatter))
     );
 }
 
@@ -921,7 +936,7 @@ fn compile_rejects_line_start_section_directive() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("LEX004") && d.issue() == Some("unexpected_character"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::UnexpectedCharacter))
     );
 }
 
@@ -935,7 +950,7 @@ fn compile_rejects_c_style_line_comment() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("LEX006") && d.issue() == Some("c_style_line_comment"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::CStyleLineComment))
     );
 }
 
@@ -950,7 +965,7 @@ fn compile_rejects_a_header_without_a_program() {
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == Some("PARSE052") && diagnostic.issue() == Some("empty_faber_section")),
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::EmptyFaberSection)),
         "{:?}",
         result.diagnostics
     );
@@ -965,7 +980,12 @@ fn compile_reports_lex_errors() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(!result.success());
-    assert!(result.diagnostics.iter().any(|d| d.code == Some("LEX001")));
+    assert!(result.diagnostics.iter().any(|d| {
+        matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::NewlineInStringLiteral | DiagnosticId::UnterminatedStringLiteral)
+        )
+    }));
     assert!(result.output.is_none());
 }
 
@@ -980,7 +1000,7 @@ fn compile_reports_parse_errors() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("PARSE001"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ExpectedIdentifier))
     );
     assert!(result.output.is_none());
 }
@@ -996,7 +1016,7 @@ fn compile_rejects_per_iteration_mode() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("PARSE001") && d.issue() == Some("itera_mode"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ForLoopMode))
     );
     assert!(result.output.is_none());
 }
@@ -1011,7 +1031,12 @@ fn compile_reports_semantic_errors() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(!result.success());
-    assert!(result.diagnostics.iter().any(|d| d.code == Some("SEM010")));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::InitializerAnnotationMismatch))
+    );
     assert!(result.output.is_none());
 }
 
@@ -1026,7 +1051,7 @@ fn compile_rejects_for_range_over_collection() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM010") && d.issue() == Some("itera_ab_source_requires_range"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ForLoopAbSourceRequiresRange))
     );
 }
 
@@ -1043,7 +1068,7 @@ fn compile_rejects_return_without_explicit_return_type() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM033"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ReturnRequiresReturnType))
     );
 }
 
@@ -1116,8 +1141,13 @@ incipit {
         result.diagnostics
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.code == Some("WARN006")),
-        "no nondum warning expected for Rust target"
+        !result.diagnostics.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::NondumFunctionForTarget | DiagnosticId::NondumMethodForTarget)
+            )
+        }),
+        "no nondum diagnostic expected for Rust target"
     );
 }
 
@@ -1135,7 +1165,7 @@ fn compile_rejects_throw_without_function_error_channel() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM010") && d.issue() == Some("iace_requires_alternate_exit"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ThrowRequiresAlternateExit))
     );
 }
 
@@ -1254,7 +1284,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("rust_target_cape_unsupported")),
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CodegenSourceReemissionFailed)),
         "si cape should emit; got: {:?}",
         result.diagnostics
     );
@@ -1313,10 +1343,12 @@ fn regex_conversion_no_longer_reports_unsupported_lowering_error() {
     let code = output.code;
     assert!(code.contains("\"(?g)\\\\d+\""));
     assert!(code.contains("↦ regex"));
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "unsupported_expression_kind")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::LoweringError))
+    );
 }
 
 #[test]
@@ -1331,7 +1363,7 @@ fn sed_expression_fails_with_generic_unknown_identifier() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("SEM001"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::UnknownIdentifier))
     );
 }
 
@@ -1405,7 +1437,7 @@ fn go_target_rejects_call_with_explicit_policy_diagnostic() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("PARSE020") && d.issue() == Some("ad_expression_only"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::AdExpressionOnly))
     );
 }
 
@@ -1428,7 +1460,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("annotatio_unknown_contract"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::AnnotatioUnknownContract))
     );
 }
 
@@ -1450,7 +1482,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("PARSE012"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::FunctionBodyAbsent))
     );
 }
 
@@ -1478,7 +1510,12 @@ fn triple_quote_is_not_a_block_string_surface() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(!result.success());
-    assert!(result.diagnostics.iter().any(|d| d.code == Some("LEX001")));
+    assert!(result.diagnostics.iter().any(|d| {
+        matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::NewlineInStringLiteral | DiagnosticId::UnterminatedStringLiteral)
+        )
+    }));
 }
 
 #[test]
@@ -1502,7 +1539,7 @@ fn slash_block_comment_is_not_faber_syntax() {
         result
             .diagnostics
             .iter()
-            .any(|d| { d.is_error() && d.code == Some("LEX006") && d.issue() == Some("c_style_block_comment") })
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::CStyleBlockComment))
     );
 }
 
@@ -1542,7 +1579,7 @@ fn rejects_statement_level_legacy_call_string_route() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("PARSE020") && d.issue() == Some("ad_expression_only"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::AdExpressionOnly))
     );
 }
 
@@ -1587,7 +1624,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("unknown_identifier"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnknownIdentifier))
     );
 }
 
@@ -1608,11 +1645,11 @@ incipit {
     let name_not_value_issues: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.issue() == Some("name_not_value"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::NameNotValue))
         .collect();
     assert!(
         !name_not_value_issues.is_empty(),
-        "expected name_not_value for bare `Color`, got {:?}",
+        "expected NameNotValue for bare `Color`, got {:?}",
         result.diagnostics
     );
 
@@ -1620,12 +1657,17 @@ incipit {
     let member_issues: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| d.issue() == Some("unknown_identifier") || d.issue() == Some("name_not_value"))
+        .filter(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::UnknownIdentifier | DiagnosticId::NameNotValue)
+            )
+        })
         .collect();
     assert_eq!(
         member_issues.len(),
         1,
-        "expected exactly one name_not_value (bare Color), got {member_issues:?}"
+        "expected exactly one NameNotValue (bare Color), got {member_issues:?}"
     );
 }
 
@@ -1666,7 +1708,7 @@ incipit {
     let hits = result
         .diagnostics
         .iter()
-        .filter(|d| d.issue() == Some("est_value_rhs"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::IsValueRhs))
         .count();
     assert_eq!(hits, 2, "{:?}", result.diagnostics);
 }
@@ -1685,7 +1727,7 @@ fn is_value_literals_name_equality() {
         let hits: Vec<_> = result
             .diagnostics
             .iter()
-            .filter(|d| d.issue() == Some("est_value_literal_names_equality"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::IsValueLiteralNamesEquality))
             .collect();
         assert_eq!(hits.len(), 1, "{rhs}: {:?}", result.diagnostics);
         let help = radix_semantic::catalog_syntax::parse_help(radix_parser::ParseErrorKind::TypeInvalid, &hits[0].args)
@@ -1715,7 +1757,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("annotatio_unknown_contract"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::AnnotatioUnknownContract))
     );
 }
 
@@ -1736,14 +1778,14 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("wrong_number_of_arguments"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::WrongNumberOfArguments))
     );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("argument_type_mismatch"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticArgumentTypeMismatch | DiagnosticId::SemanticArgumentTypeMismatch011)
+        )
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1763,7 +1805,7 @@ fn import_alias_usage_no_longer_reports_unknown_identifier() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("unknown_identifier"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnknownIdentifier))
     );
 }
 
@@ -1784,7 +1826,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("duplicate_definition"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::DuplicateDefinition))
     );
 }
 
@@ -1807,7 +1849,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("annotatio_unknown_contract"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::AnnotatioUnknownContract))
     );
 }
 
@@ -1832,13 +1874,13 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("expression_type_mismatch"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::ExpressionTypeMismatch))
     );
     assert!(
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("assignment_type_mismatch"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::AssignmentTypeMismatch))
     );
 }
 
@@ -1847,7 +1889,7 @@ incipit {
 fn locale002_spellings(diagnostics: &[crate::diagnostics::Diagnostic]) -> Vec<String> {
     diagnostics
         .iter()
-        .filter(|d| d.code == Some("LOCALE002"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::LocaleKeywordSuggestion))
         .filter_map(|d| {
             d.args
                 .iter()
@@ -1909,7 +1951,7 @@ fn compile_misspelled_keyword_at_parse_error_keeps_locale002() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.phase == crate::diagnostics::DiagnosticPhase::Parse),
+            .any(|d| d.is_error() && d.phase == DiagnosticPhase::Parse),
         "expected a parse error: {:?}",
         result.diagnostics
     );
@@ -1940,8 +1982,7 @@ fn session_with_installed_pack(locale: &str) -> Session {
 
 fn other_locale_note_position(diagnostics: &[crate::diagnostics::Diagnostic]) -> Option<usize> {
     diagnostics.iter().position(|diagnostic| {
-        diagnostic.code == Some("LOCALE002")
-            && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("source_reads_as_other_locale")
+        diagnostic.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale)
             && radix_semantic::arg_value(&diagnostic.args, "detected") == Some("la")
     })
 }

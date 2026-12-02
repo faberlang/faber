@@ -6,10 +6,8 @@
 //! to the `radix-parser` sibling crate because the diagnostic-conversion trait
 //! is a radix-owned integration surface, not a parser-leaf concern.
 
-use crate::diagnostics::Diagnostic;
-use crate::diagnostics::DiagnosticConvert;
+use crate::diagnostics::{Diagnostic, DiagnosticConvert, DiagnosticId};
 use crate::driver::AnalyzeRequest;
-use crate::lexer::INLINE_COMMENT_ISSUE;
 use crate::lexer::lex_with_locale_pack;
 use crate::parser::{ParseErrorKind, ParseResult, parse};
 use crate::test_support::args_have_no_legacy_message;
@@ -40,15 +38,10 @@ fn conversion_coalesce_fallback_reports_migration_diagnostic() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "conversio_recovery_uses_vel")
-        })
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::ConversionRecoveryUsesCoalesce))
         .expect("structured conversio vel migration diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE030"));
-    assert_eq!(diagnostic.issue(), Some("conversio_recovery_uses_vel"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::ConversionRecoveryUsesCoalesce));
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -65,16 +58,11 @@ fn assert_retired_prefix_predicate(source: &str, predicate: &str, replacement: &
         .errors
         .iter()
         .find(|err| {
-            err.kind == ParseErrorKind::Expected
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "retired_prefix_predicate")
+            err.kind == ParseErrorKind::Expected && err.diagnostic_id == Some(DiagnosticId::RetiredPrefixPredicate)
         })
         .expect("retired prefix predicate diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE001"));
-    assert_eq!(diagnostic.issue(), Some("retired_prefix_predicate"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::RetiredPrefixPredicate));
     assert!(
         diagnostic
             .args
@@ -96,8 +84,14 @@ fn assert_semantic_rejection(source: &str) {
         panic!("expected semantic rejection, got ok for: {source}")
     };
     assert!(
-        diags.iter().any(|d| d.code == Some("SEM001")),
-        "expected SEM001 name-resolution rejection for: {source}, got: {diags:?}"
+        diags.iter().any(|d| matches!(
+            d.semantic_kind(),
+            Some(
+                crate::semantic::SemanticErrorKind::VariableUndefined
+                    | crate::semantic::SemanticErrorKind::TypeUndefined
+            )
+        )),
+        "expected name-resolution rejection for: {source}, got: {diags:?}"
     );
 }
 
@@ -113,8 +107,8 @@ fn assert_call_form_constructor_rejected(source: &str) {
     assert!(
         diags
             .iter()
-            .any(|d| d.code == Some("PARSE030") && d.issue() == Some("constructor_store_position_only")),
-        "expected PARSE030 constructor_store_position_only for: {source}, got: {diags:?}"
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ConstructorStorePositionOnly)),
+        "expected ConstructorStorePositionOnly for: {source}, got: {diags:?}"
     );
 }
 
@@ -151,15 +145,10 @@ fn expression_call_rejects_block_form() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "expression_ad_block")
-        })
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::ExpressionAdBlock))
         .expect("structured expression ad block diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE030"));
-    assert_eq!(diagnostic.issue(), Some("expression_ad_block"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::ExpressionAdBlock));
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -177,15 +166,10 @@ fn json_literal_rejects_bare_identifier_key() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "json_quoted_key")
-        })
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::JsonQuotedKey))
         .expect("structured quoted-key diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE001"));
-    assert_eq!(diagnostic.issue(), Some("json_quoted_key"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::JsonQuotedKey));
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -200,15 +184,10 @@ fn json_literal_rejects_faber_keywords_as_values() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "json_faber_keyword_value")
-        })
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::JsonFaberKeywordValue))
         .expect("structured JSON keyword diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE002"));
-    assert_eq!(diagnostic.issue(), Some("json_faber_keyword_value"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::JsonFaberKeywordValue));
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -328,16 +307,7 @@ fn parser_bridge_normalizes_inline_comment_as_lex_diagnostic() {
     let diagnostic = Diagnostic::from_parse_error("inline.fab", BRACE_INLINE_FIXTURE, error);
 
     assert_eq!(diagnostic.phase, crate::diagnostics::DiagnosticPhase::Lex);
-    assert_eq!(diagnostic.code, Some("LEX007"));
-    assert_eq!(diagnostic.issue(), Some(INLINE_COMMENT_ISSUE));
-    assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == INLINE_COMMENT_ISSUE),
-        "expected inline comment issue fact, got {:?}",
-        diagnostic.args
-    );
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::InlineHashAfterCode));
 }
 
 // =============================================================================
@@ -357,12 +327,9 @@ fn rejects_bare_sparse() {
         panic!("expected sparsa type error, got ok");
     };
     assert!(
-        diags.iter().any(|d| {
-            d.code == Some("SEM010")
-                && d.args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "sparsa_incomplete")
-        }),
+        diags
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::SemanticSparsaIncomplete010)),
         "expected sparsa incomplete diagnostic fact, got: {diags:?}"
     );
 }
@@ -378,15 +345,10 @@ fn retired_sic_conditional_reports_conditional_sic_removed() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "conditional_sic_removed")
-        })
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::ConditionalSicRemoved))
         .expect("conditional_sic_removed diagnostic");
     let diagnostic = Diagnostic::from_parse_error("test.fab", source, err);
-    assert_eq!(diagnostic.code, Some("PARSE030"));
-    assert_eq!(diagnostic.issue(), Some("conditional_sic_removed"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::ConditionalSicRemoved));
     assert!(
         args_have_no_legacy_message(&err.args),
         "migrated diagnostic should not choose prose at emit site"

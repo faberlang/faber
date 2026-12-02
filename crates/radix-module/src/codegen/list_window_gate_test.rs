@@ -4,11 +4,12 @@
 //! scalar read or failing with an unnamed error.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 
 const SOURCE: &str = "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    nota xs[0‥2]\n}\n";
 
-fn issues(target: Target) -> Vec<String> {
+fn diagnostic_ids(target: Target) -> Vec<DiagnosticId> {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -19,9 +20,7 @@ fn issues(target: Target) -> Vec<String> {
     result
         .diagnostics
         .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -29,47 +28,47 @@ fn issues(target: Target) -> Vec<String> {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_admits_the_list_window() {
-    assert!(issues(Target::HirRust).is_empty());
+    assert!(diagnostic_ids(Target::HirRust).is_empty());
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
 fn typescript_admits_the_list_window() {
-    assert!(issues(Target::HirTypeScript).is_empty());
+    assert!(diagnostic_ids(Target::HirTypeScript).is_empty());
 }
 
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_admits_the_list_window() {
-    assert!(issues(Target::HirGo).is_empty());
+    assert!(diagnostic_ids(Target::HirGo).is_empty());
 }
 
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_admits_the_list_window() {
-    assert!(issues(Target::HirSwift).is_empty());
+    assert!(diagnostic_ids(Target::HirSwift).is_empty());
 }
 
 #[cfg(feature = "hir-python")]
 #[test]
 fn python_admits_the_list_window() {
-    assert!(issues(Target::HirPython).is_empty());
+    assert!(diagnostic_ids(Target::HirPython).is_empty());
 }
 
 #[cfg(feature = "mir-sexp")]
 #[test]
 fn sexp_admits_the_list_window() {
-    assert!(issues(Target::MirSexp).is_empty());
+    assert!(diagnostic_ids(Target::MirSexp).is_empty());
 }
 
 #[cfg(feature = "mir-wasm")]
 #[test]
 fn wasm_admits_the_list_window_before_emission() {
-    assert!(issues(Target::MirWasm).is_empty());
+    assert!(diagnostic_ids(Target::MirWasm).is_empty());
 }
 
 #[cfg(feature = "hir-faber")]
 #[test]
 fn faber_reemit_keeps_the_list_window() {
-    assert!(issues(Target::HirFaber).is_empty());
+    assert!(diagnostic_ids(Target::HirFaber).is_empty());
 }

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use crate::hir::{HirExpressionKind, HirItemKind, HirLiteral};
-use radix_diagnostics::Diagnostic;
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 
 fn analyze_file(path: &Path) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let source = fs::read_to_string(path).expect("read source");
@@ -105,7 +105,7 @@ fn block_level_embed_keeps_the_package_root_rules() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == Some("SEM061") && d.issue() == Some("insere_path_escapes_package")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::EmbedPathEscapesPackage)),
         "{diagnostics:?}"
     );
 }

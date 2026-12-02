@@ -4,6 +4,7 @@
 use super::compile;
 use crate::CompileResult;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, DiagnosticPolicy, ModuleCompileRequest, Session};
 
 const MEMBER_PUBLICA_SOURCE: &str = r#"
@@ -38,7 +39,7 @@ fn member_public_is_a_warning_by_default() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN028") && !diag.is_error()),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::RedundantMemberPublic) && !diag.is_error()),
         "{:?}",
         result.diagnostics
     );
@@ -52,7 +53,7 @@ fn member_public_is_an_error_under_deny_all_warnings() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN028") && diag.is_error()),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::RedundantMemberPublic) && diag.is_error()),
         "{:?}",
         result.diagnostics
     );

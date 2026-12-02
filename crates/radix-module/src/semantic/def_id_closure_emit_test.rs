@@ -5,9 +5,9 @@
 fn rust_locale_pack_type_alias_def_reaches_emit_table() {
     use crate::codegen::Target;
     use crate::codegen::rust::generate_def_table;
+    use crate::diagnostics::DiagnosticId;
     use crate::semantic::{
-        DEF_ID_CLOSURE_CODE, PassConfig, analyze, analyze_resolved_uses, check_def_id_closure, emit_def_table_name,
-        resolved_reference_defs,
+        PassConfig, analyze, analyze_resolved_uses, check_def_id_closure, emit_def_table_name, resolved_reference_defs,
     };
     use handroll::{FxHashMap, FxHashSet};
 
@@ -53,7 +53,7 @@ fn rust_locale_pack_type_alias_def_reaches_emit_table() {
         "main.fab",
     );
     assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0].code, Some(DEF_ID_CLOSURE_CODE));
+    assert_eq!(missing[0].diagnostic_id, Some(DiagnosticId::EmitDefTableMissing));
     assert!(
         missing[0]
             .args

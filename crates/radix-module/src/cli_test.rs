@@ -5,7 +5,7 @@
 
 use super::{CliMode, CliType, analyze};
 use crate::diagnostics::DiagnosticConvert;
-use crate::diagnostics::{Diagnostic, DiagnosticArg};
+use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};
 use crate::lexer::lex_with_locale_pack;
 use crate::parser::parse;
 use crate::semantic::SemanticErrorKind;
@@ -72,22 +72,16 @@ fn messages(analysis: &super::CliAnalysis) -> Vec<String> {
         .iter()
         .map(|err| {
             let diagnostic = Diagnostic::from_semantic_error("cli.fab", "", err);
-            format!("{:?}:{:?}", diagnostic.code, diagnostic.issue())
+            format!("{:?}", diagnostic.diagnostic_id)
         })
         .collect()
 }
 
-fn expect_cli_issue<'a>(analysis: &'a super::CliAnalysis, issue: &str) -> &'a crate::semantic::SemanticError {
+fn expect_cli_id<'a>(analysis: &'a super::CliAnalysis, id: DiagnosticId) -> &'a crate::semantic::SemanticError {
     let err = analysis
         .errors
         .iter()
-        .find(|err| {
-            err.kind == SemanticErrorKind::CliValidation
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == SemanticErrorKind::CliValidation && err.diagnostic_id == Some(id))
         .expect("structured CLI validation diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -96,12 +90,12 @@ fn expect_cli_issue<'a>(analysis: &'a super::CliAnalysis, issue: &str) -> &'a cr
     err
 }
 
-fn expect_cli_issue_with_args<'a>(
+fn expect_cli_id_with_args<'a>(
     analysis: &'a super::CliAnalysis,
-    issue: &str,
+    id: DiagnosticId,
     expected_args: &[(&str, &str)],
 ) -> &'a crate::semantic::SemanticError {
-    let err = expect_cli_issue(analysis, issue);
+    let err = expect_cli_id(analysis, id);
     for (name, value) in expected_args {
         assert!(
             err.args
@@ -207,7 +201,7 @@ incipit {}
 "#,
     );
 
-    expect_cli_issue(&analysis, "missing_entry_argument");
+    expect_cli_id(&analysis, DiagnosticId::MissingEntryArgument);
 }
 
 #[test]
@@ -218,8 +212,14 @@ fn cli_validation_uses_structured_issue_args() {
 incipit {}
 "#,
     );
-    let missing_entry = expect_cli_issue(&missing_entry, "missing_entry_argument");
-    assert_eq!(missing_entry.args, vec![DiagnosticArg::new("issue", "missing_entry_argument")]);
+    let missing_entry = expect_cli_id(&missing_entry, DiagnosticId::MissingEntryArgument);
+    let non_issue_args: Vec<_> = missing_entry
+        .args
+        .iter()
+        .filter(|arg| arg.name != "issue")
+        .cloned()
+        .collect();
+    assert!(non_issue_args.is_empty(), "{:?}", missing_entry.args);
 
     let unsupported = analyze_source(
         r#"
@@ -228,14 +228,14 @@ incipit {}
 incipit argumenta args {}
 "#,
     );
-    let unsupported_type = expect_cli_issue(&unsupported, "unsupported_type");
-    assert_eq!(
-        unsupported_type.args,
-        vec![
-            DiagnosticArg::new("issue", "unsupported_type"),
-            DiagnosticArg::new("type", "tabula")
-        ]
-    );
+    let unsupported_type = expect_cli_id(&unsupported, DiagnosticId::UnsupportedType);
+    let non_issue_args: Vec<_> = unsupported_type
+        .args
+        .iter()
+        .filter(|arg| arg.name != "issue")
+        .cloned()
+        .collect();
+    assert_eq!(non_issue_args, vec![DiagnosticArg::new("type", "tabula")]);
 }
 
 #[test]
@@ -249,7 +249,7 @@ functio tool() {}
 
     assert_eq!(analysis.mode, CliMode::NotCli);
     assert!(analysis.program.is_none());
-    expect_cli_issue(&analysis, "cli_on_non_incipit");
+    expect_cli_id(&analysis, DiagnosticId::CliOnNotMain);
 }
 
 #[test]
@@ -264,13 +264,13 @@ fn validates_duplicate_flags_bindings_and_rest_ordering() {
 incipit argumenta args {}
 "#,
     );
-    expect_cli_issue_with_args(
+    expect_cli_id_with_args(
         &analysis,
-        "duplicate_short_flag",
+        DiagnosticId::DuplicateShortFlag,
         &[("short", "x"), ("label", "single-command")],
     );
-    expect_cli_issue(&analysis, "rest_not_final");
-    expect_cli_issue_with_args(&analysis, "operand_after_rest", &[("binding", "trailing")]);
+    expect_cli_id(&analysis, DiagnosticId::RestNotFinal);
+    expect_cli_id_with_args(&analysis, DiagnosticId::OperandAfterRest, &[("binding", "trailing")]);
 }
 
 #[test]
@@ -287,9 +287,9 @@ functio run() {}
 "#,
     );
 
-    expect_cli_issue_with_args(
+    expect_cli_id_with_args(
         &analysis,
-        "local_option_global_collision",
+        DiagnosticId::LocalOptionGlobalCollision,
         &[("label", "command 'run'"), ("binding", "config")],
     );
 }
@@ -305,9 +305,9 @@ incipit argumenta args {}
 "#,
     );
 
-    expect_cli_issue_with_args(
+    expect_cli_id_with_args(
         &analysis,
-        "local_option_global_collision",
+        DiagnosticId::LocalOptionGlobalCollision,
         &[("label", "single-command"), ("binding", "config")],
     );
 }
@@ -326,7 +326,7 @@ functio run() {}
 "#,
     );
 
-    expect_cli_issue(&analysis, "subcommand_root_body");
+    expect_cli_id(&analysis, DiagnosticId::SubcommandRootBody);
 }
 
 #[test]
@@ -359,7 +359,7 @@ functio two() {}
 "#,
     );
 
-    expect_cli_issue_with_args(&analysis, "alias_collides_with_path", &[("alias", "two")]);
+    expect_cli_id_with_args(&analysis, DiagnosticId::AliasCollidesWithPath, &[("alias", "two")]);
 }
 
 #[test]
@@ -375,7 +375,7 @@ functio one() {}
 "#,
     );
 
-    expect_cli_issue_with_args(&analysis, "invalid_command_alias", &[("alias", "nested/path")]);
+    expect_cli_id_with_args(&analysis, DiagnosticId::InvalidCommandAlias, &[("alias", "nested/path")]);
 }
 
 #[test]
@@ -388,7 +388,7 @@ incipit argumenta args {}
 "#,
     );
 
-    expect_cli_issue(&analysis, "unsupported_type_shape");
+    expect_cli_id(&analysis, DiagnosticId::UnsupportedTypeShape);
 }
 
 #[test]
@@ -402,9 +402,9 @@ incipit argumenta args {}
 
     assert_eq!(analysis.mode, CliMode::NotCli);
     assert!(analysis.program.is_none());
-    expect_cli_issue_with_args(
+    expect_cli_id_with_args(
         &analysis,
-        "malformed_annotation",
+        DiagnosticId::MalformedAnnotation,
         &[
             ("annotation", "@ cli"),
             ("field", "nomen"),
@@ -423,9 +423,9 @@ incipit argumenta args {}
 "#,
     );
 
-    expect_cli_issue_with_args(
+    expect_cli_id_with_args(
         &analysis,
-        "malformed_annotation",
+        DiagnosticId::MalformedAnnotation,
         &[
             ("annotation", "@ optio"),
             ("field", "binding"),
@@ -465,7 +465,7 @@ incipit argumenta args {}
         &["host"],
     );
 
-    expect_cli_issue(&analysis, "mounted_module_root_cli");
+    expect_cli_id(&analysis, DiagnosticId::MountedModuleRootCli);
     assert_eq!(analysis.mode, CliMode::NotCli);
     assert!(analysis.program.is_none());
 }
@@ -480,7 +480,7 @@ incipit argumenta args {}
         &["tool"],
     );
 
-    expect_cli_issue(&analysis, "nested_module_mount");
+    expect_cli_id(&analysis, DiagnosticId::NestedModuleMount);
     assert_eq!(analysis.mode, CliMode::NotCli);
     assert!(analysis.program.is_none());
 }

@@ -1,23 +1,18 @@
 //! BB-9 pins: warn only for scalar indexing of unbounded `textus`.
 
 use super::test_support::analyze_and_get_diagnostics_la;
-use crate::diagnostics::{Diagnostic, DiagnosticArg};
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 
-const WARNING_CODE: &str = "WARN022";
-const WARNING_ISSUE: &str = "unbounded_textus_index";
+const WARNING_ID: DiagnosticId = DiagnosticId::UnboundedStringIndex;
 
 fn warning_for(source: &str) -> Diagnostic {
     let diagnostics = analyze_and_get_diagnostics_la(source);
     let warning = diagnostics
         .into_iter()
-        .find(|diagnostic| diagnostic.code == Some(WARNING_CODE) && diagnostic.issue() == Some(WARNING_ISSUE))
-        .unwrap_or_else(|| panic!("expected {WARNING_CODE}/{WARNING_ISSUE}, got diagnostics"));
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(WARNING_ID))
+        .unwrap_or_else(|| panic!("expected {WARNING_ID:?}, got diagnostics"));
     assert!(!warning.is_error(), "textus index guidance must remain a warning");
-    assert_eq!(
-        warning.args,
-        vec![DiagnosticArg::new("issue", WARNING_ISSUE)],
-        "warning must carry structured identity args, not rendered prose"
-    );
+    crate::test_support::assert_args_have_no_legacy_message(&warning.args, "textus_index_warn");
     warning
 }
 
@@ -26,8 +21,8 @@ fn assert_no_warning(source: &str) {
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == Some(WARNING_CODE) || diagnostic.issue() == Some(WARNING_ISSUE)),
-        "did not expect {WARNING_CODE}/{WARNING_ISSUE}, got {diagnostics:?}"
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(WARNING_ID)),
+        "did not expect {WARNING_ID:?}, got {diagnostics:?}"
     );
     assert!(
         !diagnostics.iter().any(Diagnostic::is_error),

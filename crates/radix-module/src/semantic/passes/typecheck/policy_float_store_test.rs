@@ -18,13 +18,14 @@
 //! and no node appear. Tests assert node presence, kind and target, and
 //! diagnostic issues, never prose.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_program};
 use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind, HirLocal, HirStoreKind, HirStoreSite};
 use radix_types::{FloatPolicy, NumericWidth, Type, TypeId};
 
-const ISSUE_MIXING: &str = "policy_float_family_mismatch";
+const MIXING_ID: DiagnosticId = DiagnosticId::PolicyFloatFamilyMismatch;
 
 /// One implicit store node found in the analyzed HIR.
 struct Store {
@@ -95,14 +96,10 @@ fn has_error(diagnostics: &[crate::Diagnostic]) -> bool {
         .any(radix_diagnostics::Diagnostic::is_error)
 }
 
-fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) -> bool {
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
 }
 
 /// Analyze an accepted Latin program: its implicit stores and await marks.
@@ -124,12 +121,9 @@ fn kinds(source: &str) -> Vec<HirStoreKind> {
     kinds
 }
 
-fn assert_rejected_with(source: &str, issue: &str) {
+fn assert_rejected_with(source: &str, id: DiagnosticId) {
     let (diagnostics, _) = analyze(latin_config(), source);
-    assert!(
-        has_issue(&diagnostics, issue),
-        "expected error issue {issue:?}, got: {diagnostics:?}"
-    );
+    assert!(has_id(&diagnostics, id), "expected error {id:?}, got: {diagnostics:?}");
 }
 
 fn assert_rejected(source: &str) {
@@ -231,7 +225,7 @@ fn policy_float_store_a_saturating_store_gets_a_node_and_a_bare_float_needs_an_a
     // A bare float still needs `↦` at a trapping cell.
     assert_rejected_with(
         &entry("sit exactus<f32> needs_conversion ← x\nnota needs_conversion"),
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
 }
 
@@ -288,7 +282,7 @@ fn policy_float_store_a_bare_float_beside_trapping_arithmetic_is_the_mixing_issu
         "((t * t) + t) + x",
         "(t * t) ÷ x",
     ] {
-        assert_rejected_with(&entry(&format!("sit f32 q ← {expr}\nnota q")), ISSUE_MIXING);
+        assert_rejected_with(&entry(&format!("sit f32 q ← {expr}\nnota q")), MIXING_ID);
     }
 }
 
@@ -296,10 +290,10 @@ fn policy_float_store_a_bare_float_beside_trapping_arithmetic_is_the_mixing_issu
 fn policy_float_store_trapping_arithmetic_beside_another_cell_or_width_is_the_mixing_issue() {
     assert_rejected_with(
         &entry("sit exactus<f64> w ← 1.5\nsit f64 q ← (t * t) + (w * w)\nnota q"),
-        ISSUE_MIXING,
+        MIXING_ID,
     );
-    assert_rejected_with(&entry("sit f32 q ← (t * t) + s\nnota q"), ISSUE_MIXING);
-    assert_rejected_with(&entry("sit f32 q ← (s * s) + (t * t)\nnota q"), ISSUE_MIXING);
+    assert_rejected_with(&entry("sit f32 q ← (t * t) + s\nnota q"), MIXING_ID);
+    assert_rejected_with(&entry("sit f32 q ← (s * s) + (t * t)\nnota q"), MIXING_ID);
 }
 
 #[test]

@@ -45,31 +45,29 @@ fn ok_tf32(module: &str, body: &str) -> Vec<String> {
     }
 }
 
-fn issues(body: &str) -> Vec<String> {
+fn diagnostic_ids(body: &str) -> Vec<crate::diagnostics::DiagnosticId> {
     let session = Session::new(Config::default().with_target(Target::HirTypeScript));
     let source = format!("{GRID}{body}\n}}\n");
     let result = compile(&session, "axis.fab", &source, ModuleCompileRequest::default());
     result
         .diagnostics
         .iter()
-        .filter_map(|diag| diag.issue().map(str::to_owned))
+        .filter_map(|diag| diag.diagnostic_id)
         .collect()
 }
 
 #[test]
 fn integer_axis_mean_accepts_the_tf64_result_and_refuses_ti32() {
+    use crate::diagnostics::DiagnosticId;
+
     assert_eq!(ok("    let tf64[2] means ← grid.mean(axis 1)\n    print means[0]"), ["2.0"]);
-    let rejected = issues("    let ti32[2] means ← grid.mean(axis 1)");
+    let rejected = diagnostic_ids("    let ti32[2] means ← grid.mean(axis 1)");
     assert!(
-        rejected
-            .iter()
-            .any(|issue| issue == "initializer_annotation_mismatch"),
+        rejected.contains(&DiagnosticId::InitializerAnnotationMismatch),
         "an integer result slot must fail the ordinary store mismatch: {rejected:?}"
     );
     assert!(
-        !rejected
-            .iter()
-            .any(|issue| issue == "axis_reduction_mean_requires_float"),
+        !rejected.contains(&DiagnosticId::AxisReductionMeanRequiresFloat),
         "integer mean must not raise the non-float element refusal: {rejected:?}"
     );
 }
@@ -127,21 +125,19 @@ fn integer_extrema_methods_use_width_specific_axis_identities() {
 
 #[test]
 fn parenthesized_and_negative_axes_are_handled_at_the_call_site() {
+    use crate::diagnostics::DiagnosticId;
+
     assert_eq!(
         ok_tf32("", "    let tf32[2] rows ← grid.sum(axis (0 + 1))\n    print rows[0]",),
         ["6.0"]
     );
-    let rejected = issues("    let tf32[2] rows ← grid.sum(axis -1)");
+    let rejected = diagnostic_ids("    let tf32[2] rows ← grid.sum(axis -1)");
     assert!(
-        rejected
-            .iter()
-            .any(|issue| issue == "axis_reduction_out_of_range"),
+        rejected.contains(&DiagnosticId::AxisReductionOutOfRange),
         "negative axes should use the named call-site diagnostic: {rejected:?}"
     );
     assert!(
-        !rejected
-            .iter()
-            .any(|issue| issue == "initializer_annotation_mismatch"),
+        !rejected.contains(&DiagnosticId::InitializerAnnotationMismatch),
         "the refused expression must not cascade into an initializer mismatch: {rejected:?}"
     );
 }

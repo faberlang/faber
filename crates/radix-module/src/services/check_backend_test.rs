@@ -8,6 +8,7 @@ use super::{
     check_diagnostics_for_source_with_config,
 };
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::Config;
 
 fn la(source: &str) -> String {
@@ -43,7 +44,7 @@ fn check_does_not_infer_backend_from_native_import() {
                 !result
                     .diagnostics
                     .iter()
-                    .any(|d| d.issue() == Some("import_target_bound"))
+                    .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
             );
         }
     }
@@ -60,7 +61,7 @@ fn backend_check_preserves_native_import_refusals() {
         let refusals: Vec<_> = result
             .diagnostics
             .iter()
-            .filter(|d| d.code == Some("SEM017") && d.issue() == Some("import_target_bound"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::ImportTargetBound))
             .collect();
         assert_eq!(refusals.len(), 1, "{:?}", result.diagnostics);
         for (name, value) in [("target", "python"), ("specifier", "math"), ("build", build)] {
@@ -92,7 +93,7 @@ fn backend_check_defers_only_target_qualified_availability() {
             qualified
                 .diagnostics
                 .iter()
-                .any(|d| { d.code == Some("SEM017") && d.issue() == Some("nondum_function_for_target") })
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget))
         );
     }
     let source = la("@ nondum \"pending\"\nfunctio later(textus s) → textus\nincipit { nota later(\"x\") }");
@@ -102,7 +103,7 @@ fn backend_check_defers_only_target_qualified_availability() {
         common
             .diagnostics
             .iter()
-            .any(|d| { d.code == Some("SEM017") && d.issue() == Some("nondum_function_for_target") })
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::NondumFunctionForTarget))
     );
 }
 
@@ -128,7 +129,7 @@ main {
     assert!(
         rust.diagnostics
             .iter()
-            .any(|d| { d.code == Some("SEM052") && d.issue() == Some("use_while_mutably_borrowed") })
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UseWhileMutablyBorrowed))
     );
 }
 
@@ -145,7 +146,7 @@ main {
         common
             .diagnostics
             .iter()
-            .any(|d| { d.code == Some("SEM020") && d.issue() == Some("mut_argument_not_writable") })
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MutArgumentNotWritable))
     );
 
     let aliased = r"fn pair(mut list<int> a, mut list<int> b) → void {
@@ -162,7 +163,7 @@ main {
         common
             .diagnostics
             .iter()
-            .any(|d| { d.code == Some("SEM052") && d.issue() == Some("mutable_borrow_conflict") })
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MutableBorrowConflict))
     );
 }
 
@@ -177,7 +178,7 @@ fn backend_check_defers_resource_capabilities_until_backend_selection() {
         python
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("SEM011") && d.issue() == Some("sermo_resource_target_unsupported"))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::StreamResourceTargetUnsupported))
     );
 }
 
@@ -242,7 +243,7 @@ fn explicit_target_bindings_without_target_explicit_do_not_inherit_inactive_stag
         !agnostic
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "target-agnostic check should recognize wgsl-text stage role: {:?}",
         agnostic.diagnostics
     );
@@ -269,7 +270,7 @@ fn explicit_target_bindings_without_target_explicit_do_not_inherit_inactive_stag
         explicit
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "explicit target_bindings omitting Vertex must not inherit wgsl-text stage role: {:?}",
         explicit.diagnostics
     );
@@ -294,7 +295,7 @@ fn explicit_target_bindings_without_target_explicit_do_not_inherit_inactive_stag
         mutated
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "populated target_bindings omitting Vertex must not inherit wgsl-text stage role: {:?}",
         mutated.diagnostics
     );

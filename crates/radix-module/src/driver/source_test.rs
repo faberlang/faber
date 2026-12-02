@@ -3,7 +3,7 @@
 //! Contract: `SourceFile` preserves raw content while exposing a body that excludes frontmatter.
 
 use super::{SourceFile, SourceLoadError, peel_raw_source, source_load_diagnostic};
-use crate::diagnostics::DiagnosticPhase;
+use crate::diagnostics::{DiagnosticId, DiagnosticPhase};
 use crate::driver::{FrontmatterError, SectionStream};
 use std::path::PathBuf;
 
@@ -74,8 +74,7 @@ fn section_errors_become_named_parse052_issues_with_line() {
     let err = SourceFile::inline("dup.fab", raw.to_owned()).expect_err("duplicate stdout");
     let diag = source_load_diagnostic("dup.fab", &err);
 
-    assert_eq!(diag.code, Some("PARSE052"));
-    assert_eq!(diag.issue(), Some("duplicate_section"));
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::DuplicateSection));
     assert!(
         diag.args
             .iter()
@@ -89,7 +88,7 @@ fn source_load_diagnostic_uses_parse052_contract() {
     let err = SourceLoadError::Toml("demo.fab: expected string".to_owned());
     let diag = source_load_diagnostic("demo.fab", &err);
 
-    assert_eq!(diag.code, Some("PARSE052"));
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::InvalidFrontmatter));
     assert_eq!(diag.phase, DiagnosticPhase::Parse);
     assert_eq!(diag.file, "demo.fab");
 }

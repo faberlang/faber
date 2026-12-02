@@ -436,7 +436,7 @@ incipit {
     };
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.issue() == Some("itera_loop")
+            diagnostic.diagnostic_id == Some(crate::diagnostics::DiagnosticId::ForLoopLoop)
                 && diagnostic
                     .args
                     .iter()

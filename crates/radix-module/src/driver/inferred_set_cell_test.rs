@@ -3,8 +3,9 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
-use crate::test_support::{assert_compile_fails_with_issue, test_session};
+use crate::test_support::{assert_compile_fails_with_id, test_session};
 
 const BARE_LITERAL: &str =
     "+++\nlocale = \"en\"\n+++\n\nmain {\n    let set<int> s ← [1, 2, 2]\n    print s.length()\n}\n";
@@ -40,7 +41,7 @@ fn inferred_set_cell_bare_literal_runs_on_the_mir_runner() {
 fn inferred_set_cell_element_type_mismatch_is_named() {
     let session = test_session(Target::HirRust);
     let source = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let set<int> s ← [\"a\"]\n    print s.length()\n}\n";
-    assert_compile_fails_with_issue(&session, "set-mismatch.fab", source, "expression_type_mismatch");
+    assert_compile_fails_with_id(&session, "set-mismatch.fab", source, DiagnosticId::ExpressionTypeMismatch);
 }
 
 #[cfg(feature = "hir-faber")]
@@ -59,7 +60,7 @@ fn emit_en(source: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     result.output.expect("re-emitted program").code

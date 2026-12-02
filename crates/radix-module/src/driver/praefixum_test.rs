@@ -12,7 +12,7 @@
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use crate::hir::{HirArrayElement, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirObjectKey, HirUnOp};
-use radix_diagnostics::Diagnostic;
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 
 fn analyze(source: &str) -> Result<AnalyzedModule, Vec<Diagnostic>> {
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
@@ -42,16 +42,16 @@ pub(super) fn int(expr: &HirExpression) -> i128 {
     }
 }
 
-fn rejection(source: &str, issue: &str) -> Diagnostic {
+fn rejection(source: &str, id: DiagnosticId) -> Diagnostic {
     let diagnostics = match analyze(source) {
-        Ok(unit) => panic!("expected {issue}, analysis succeeded: {:?}", unit.diagnostics),
+        Ok(unit) => panic!("expected {id:?}, analysis succeeded: {:?}", unit.diagnostics),
         Err(diagnostics) => diagnostics,
     };
     diagnostics
         .iter()
-        .find(|d| d.code == Some("SEM064") && d.issue() == Some(issue))
+        .find(|d| d.diagnostic_id == Some(id))
         .cloned()
-        .unwrap_or_else(|| panic!("expected SEM064 {issue}, got {diagnostics:?}"))
+        .unwrap_or_else(|| panic!("expected {id:?} ({}), got {diagnostics:?}", id.code()))
 }
 
 pub(super) fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
@@ -128,7 +128,7 @@ fn class_result_is_a_typed_construction_literal() {
 fn panic_is_a_build_error_carrying_its_message() {
     let diagnostic = rejection(
         "fixum numerus N = praefixum {\n    si 1 ≡ 1 {\n        mori \"limes excessus\"\n    }\n    redde 1\n}\n",
-        "praefixum_failed",
+        DiagnosticId::ComptimeFailed,
     );
     assert_eq!(arg(&diagnostic, "message"), Some("limes excessus"));
     assert_eq!(arg(&diagnostic, "name"), Some("N"));
@@ -138,7 +138,7 @@ fn panic_is_a_build_error_carrying_its_message() {
 fn endless_loop_hits_the_step_limit() {
     let diagnostic = rejection(
         "fixum numerus N = praefixum {\n    varia numerus i ← 0\n    dum verum {\n        i ← i + 1\n    }\n    redde i\n}\n",
-        "praefixum_step_limit",
+        DiagnosticId::ComptimeStepLimit,
     );
     assert_eq!(arg(&diagnostic, "name"), Some("N"));
 }
@@ -243,7 +243,7 @@ pub(super) mod imported {
         let diagnostics = refusal(source);
         let found: Vec<&Diagnostic> = diagnostics
             .iter()
-            .filter(|d| d.code == Some("SEM064") && d.issue() == Some("praefixum_import_unavailable"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::ComptimeImportUnavailable))
             .collect();
         assert_eq!(found.len(), 1, "diagnostics: {diagnostics:?}");
         assert_eq!(arg(found[0], "name"), Some(name));
@@ -290,8 +290,8 @@ pub(super) mod imported {
             "{IMPORT}fixum numerus L = praefixum {{\n    redde 2 + 3\n}}\n\
              fixum numerus G = praefixum {{\n    redde consts.seven()\n}}\n"
         ));
-        let issues: Vec<_> = diagnostics.iter().filter_map(|d| d.issue()).collect();
-        assert_eq!(issues, ["praefixum_import_unavailable"], "diagnostics: {diagnostics:?}");
+        let ids: Vec<_> = diagnostics.iter().filter_map(|d| d.diagnostic_id).collect();
+        assert_eq!(ids, [DiagnosticId::ComptimeImportUnavailable], "diagnostics: {diagnostics:?}");
     }
 
     #[test]

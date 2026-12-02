@@ -108,6 +108,6 @@ main args argv {
     assert!(
         errors
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("possibly_uninitialized"))
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(crate::diagnostics::DiagnosticId::PossiblyUninitialized))
     );
 }

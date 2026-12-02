@@ -17,6 +17,7 @@
 //! stays honest.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::reemit_faber;
 use crate::driver::{Config, LocalePackLoader, Session};
 use crate::locale::LocalePack;
@@ -231,13 +232,13 @@ fn survey_corpus() -> Survey {
             if result
                 .diagnostics
                 .iter()
-                .any(|d| d.issue() == Some("hir_meaning_diverged"))
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::HirMeaningDiverged))
             {
                 survey.meaning_diverged.push(key);
             } else if result
                 .diagnostics
                 .iter()
-                .any(|d| d.issue() == Some("ast_construct_dropped"))
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::AstConstructDropped))
             {
                 survey.structure_refused.push(key);
             } else {

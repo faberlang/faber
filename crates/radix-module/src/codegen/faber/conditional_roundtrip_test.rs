@@ -5,6 +5,7 @@
 //! (D4.6) and emitted Faber must re-parse.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::reemit_faber;
 use crate::driver::{Config, Session};
 use crate::locale::LocalePack;
@@ -25,7 +26,7 @@ fn reemit(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -47,7 +48,7 @@ fn conditional_reemits_check_ballot_in_every_locale() {
     assert_eq!(back, reemit(EN, "en"));
 }
 
-fn reemit_issues(source: &str) -> Vec<String> {
+fn reemit_ids(source: &str) -> Vec<DiagnosticId> {
     let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("installed en pack should load");
     let session = Session::new(
@@ -61,19 +62,14 @@ fn reemit_issues(source: &str) -> Vec<String> {
     result
         .diagnostics
         .iter()
-        .filter_map(|d| d.issue().map(str::to_owned))
+        .filter_map(|d| d.diagnostic_id)
         .collect()
 }
 
 #[test]
 fn en_yields_else_reports_migration_to_check_ballot() {
-    let issues = reemit_issues(
+    let ids = reemit_ids(
         "+++\nlocale = \"en\"\n+++\nfn f(int n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
     );
-    assert!(
-        issues
-            .iter()
-            .any(|issue| issue == "conditional_sic_removed"),
-        "{issues:?}"
-    );
+    assert!(ids.contains(&DiagnosticId::ConditionalSicRemoved), "{ids:?}");
 }

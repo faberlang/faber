@@ -4,8 +4,9 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::ModuleCompileRequest;
-use crate::test_support::{assert_compile_fails_with_issue, test_session};
+use crate::test_support::{assert_compile_fails_with_id, test_session};
 
 const EXTRA_FIELD_BARE: &str = "+++\nlocale = \"en\"\n+++\n\nclass P {\n    mut int x = 0\n}\n\nmain {\n    let P p ← { x = 1, z = 2 }\n    print p.x\n}\n";
 
@@ -25,45 +26,55 @@ const OPTIONAL_LIST_BARE_BRACKETS: &str =
 #[test]
 fn class_literal_extra_field_bare_is_named() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(&session, "class-literal-extra-bare.fab", EXTRA_FIELD_BARE, "unknown_field");
+    assert_compile_fails_with_id(
+        &session,
+        "class-literal-extra-bare.fab",
+        EXTRA_FIELD_BARE,
+        DiagnosticId::UnknownField,
+    );
 }
 
 #[test]
 fn class_literal_extra_field_hole_is_named() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(&session, "class-literal-extra-hole.fab", EXTRA_FIELD_HOLE, "unknown_field");
+    assert_compile_fails_with_id(
+        &session,
+        "class-literal-extra-hole.fab",
+        EXTRA_FIELD_HOLE,
+        DiagnosticId::UnknownField,
+    );
 }
 
 #[test]
 fn class_literal_missing_required_field_is_named() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "class-literal-missing.fab",
         MISSING_FIELD_BARE,
-        "missing_required_struct_field",
+        DiagnosticId::MissingRequiredStructField,
     );
 }
 
 #[test]
 fn inferred_bracket_hole_into_multi_member_union_is_ambiguous() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "class-literal-union-hole.fab",
         UNION_HOLE_BRACKETS,
-        "inferred_constructor_ambiguous_union",
+        DiagnosticId::InferredConstructorAmbiguousUnion,
     );
 }
 
 #[test]
 fn bare_bracket_literal_into_multi_member_union_is_ambiguous() {
     let session = test_session(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "class-literal-union-bare.fab",
         UNION_BARE_BRACKETS,
-        "inferred_constructor_ambiguous_union",
+        DiagnosticId::InferredConstructorAmbiguousUnion,
     );
 }
 

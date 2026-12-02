@@ -4,6 +4,7 @@
 //! operators fail closed. Arithmetic is exact (ruling 3); a store clamps.
 
 use crate::Compiler;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 
@@ -29,15 +30,13 @@ fn analysis_accepts(source: &str) {
     );
 }
 
-fn analysis_rejects_with_issue(source: &str, issue: &str) {
+fn analysis_rejects_with_id(source: &str, id: DiagnosticId) {
     let diagnostics = analyze_diagnostics(source);
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic.is_error()
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected error issue {issue:?}, got: {diagnostics:?}",
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id)),
+        "expected error {id:?}, got: {diagnostics:?}",
     );
 }
 
@@ -115,9 +114,9 @@ fn negated_minimum_constant_is_judged_by_its_exact_value() {
         analysis_accepts(&format!(
             "incipit {{\n    sit saturatus<{width}> below ← {min_minus_one}\n    nota below\n}}\n"
         ));
-        analysis_rejects_with_issue(
+        analysis_rejects_with_id(
             &format!("incipit {{\n    sit {width} below ← {min_minus_one}\n    nota below\n}}\n"),
-            "store_constant_out_of_range",
+            DiagnosticId::StoreConstantOutOfRange,
         );
     }
     analysis_accepts("incipit {\n    sit numerus low ← -9223372036854775808\n    nota low\n}\n");

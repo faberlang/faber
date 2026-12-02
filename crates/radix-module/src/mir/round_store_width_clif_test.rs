@@ -175,11 +175,14 @@ main {
     let unit = crate::driver::analyze_source(&session, "round-width-u64.fab", source, AnalyzeRequest::default())
         .expect("analysis succeeds");
     let result = crate::driver::compile_analyzed(&session, "round-width-u64.fab", source, unit);
-    let refusals: Vec<&str> = result
+    let refusals: Vec<crate::diagnostics::DiagnosticId> = result
         .diagnostics
         .iter()
-        .filter_map(|diagnostic| diagnostic.code.as_deref())
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
         .collect();
     assert!(!result.success(), "float to u64 must stay outside the clif subset");
-    assert!(refusals.contains(&"CODEGEN001"), "unexpected diagnostics: {refusals:?}");
+    assert!(
+        refusals.contains(&crate::diagnostics::DiagnosticId::CodegenSourceReemissionFailed),
+        "unexpected diagnostics: {refusals:?}"
+    );
 }

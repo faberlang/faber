@@ -3,9 +3,9 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::diagnostics::DiagnosticArg;
+use crate::diagnostics::{DiagnosticArg, DiagnosticId};
 use crate::driver::ModuleCompileRequest;
-use crate::test_support::{assert_compile_fails_with_args, assert_compile_fails_with_issue, test_session_la};
+use crate::test_support::{assert_compile_fails_with_id, assert_compile_fails_with_id_and_args, test_session_la};
 
 // ── JSON value literal typecheck ──
 
@@ -33,39 +33,35 @@ fn json_value_literal_typechecks_as_value_without_errors() {
 #[test]
 fn json_value_literal_empty_object_without_cell_is_named_error() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "empty.fab",
         "incipit {\n    sit _ e ← {}\n    nota e\n}",
-        "inferred_constructor_no_expected_type",
+        DiagnosticId::InferredConstructorNoExpectedType,
     );
 }
 
 #[test]
 fn json_value_literal_rejects_duplicate_keys_at_top_level() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "dup.fab",
         "incipit {\n    sit _ d ← { \"a\": 1, \"b\": 2, \"a\": 3 }\n    nota d\n}",
-        &[
-            DiagnosticArg::new("issue", "json_duplicate_key"),
-            DiagnosticArg::new("key", "a"),
-        ],
+        DiagnosticId::JsonDuplicateKey,
+        &[DiagnosticArg::new("key", "a")],
     );
 }
 
 #[test]
 fn json_value_literal_rejects_duplicate_keys_in_nested_object() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_args(
+    assert_compile_fails_with_id_and_args(
         &session,
         "dup2.fab",
         "incipit {\n    sit _ d ← { \"outer\": { \"x\": 1, \"x\": 2 } }\n    nota d\n}",
-        &[
-            DiagnosticArg::new("issue", "json_duplicate_key"),
-            DiagnosticArg::new("key", "x"),
-        ],
+        DiagnosticId::JsonDuplicateKey,
+        &[DiagnosticArg::new("key", "x")],
     );
 }
 
@@ -123,44 +119,44 @@ fn json_value_ascribed_to_map_emits_real_hashmap_constant() {
 #[test]
 fn json_value_ascribed_to_map_rejects_value_type_mismatch() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "mismatch.fab",
         "incipit {\n    sit tabula<textus, textus> bad ← { \"a\": 1 }\n    nota bad\n}",
-        "json_value_type_mismatch",
+        DiagnosticId::JsonValueTypeMismatch,
     );
 }
 
 #[test]
 fn json_value_ascribed_to_map_rejects_null_for_non_value_value_type() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "null-mismatch.fab",
         "incipit {\n    sit tabula<textus, numerus> bad ← { \"a\": null }\n    nota bad\n}",
-        "json_value_type_mismatch",
+        DiagnosticId::JsonValueTypeMismatch,
     );
 }
 
 #[test]
 fn json_value_ascribed_to_map_rejects_non_text_key_type() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "key-mismatch.fab",
         "incipit {\n    sit tabula<numerus, numerus> bad ← { \"a\": 1 }\n    nota bad\n}",
-        "json_map_key_must_be_textus",
+        DiagnosticId::JsonMapKeyMustBeString,
     );
 }
 
 #[test]
 fn json_value_ascribed_to_map_rejects_nested_value_when_v_is_not_value() {
     let session = test_session_la(Target::HirRust);
-    assert_compile_fails_with_issue(
+    assert_compile_fails_with_id(
         &session,
         "nested.fab",
         "incipit {\n    sit tabula<textus, numerus> bad ← { \"a\": { \"x\": 1 } }\n    nota bad\n}",
-        "json_nested_value_requires_valor",
+        DiagnosticId::JsonNestedValueRequiresValor,
     );
 }
 

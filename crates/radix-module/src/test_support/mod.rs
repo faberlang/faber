@@ -24,7 +24,7 @@ pub use loose_parts::generate_from_loose_parts;
 
 use crate::CompileResult;
 use crate::codegen::Target;
-use crate::diagnostics::{Diagnostic, DiagnosticArg};
+use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};
 use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 use crate::lexer::Span;
 use std::path::{Path, PathBuf};
@@ -367,6 +367,74 @@ pub fn assert_args_have_no_legacy_message(args: &[DiagnosticArg], context: &str)
     assert!(
         args_have_no_legacy_message(args),
         "{context}: args must not carry legacy_message"
+    );
+}
+
+/// Return whether `diag` carries the central-registry [`DiagnosticId`].
+#[must_use]
+pub fn has_id(diag: &Diagnostic, id: DiagnosticId) -> bool {
+    diag.diagnostic_id == Some(id)
+}
+
+/// Require an error-severity diagnostic carrying `id`.
+pub fn assert_has_error_id(diagnostics: &[Diagnostic], id: DiagnosticId) {
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected error {id:?} ({}), got {:?}",
+        id.code(),
+        diagnostic_facts(diagnostics)
+    );
+}
+
+/// Require that no diagnostic carries `id`, regardless of severity.
+pub fn assert_no_id(diagnostics: &[Diagnostic], id: DiagnosticId) {
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(id)),
+        "expected no diagnostic {id:?} ({}), got {:?}",
+        id.code(),
+        diagnostic_facts(diagnostics)
+    );
+}
+
+/// Require unsuccessful compilation and an error diagnostic carrying `id`.
+pub fn assert_compile_fails_with_id(session: &Session, name: &str, source: &str, id: DiagnosticId) {
+    let result = compile_fail(session, name, source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got {:?}",
+        id.code(),
+        diagnostic_facts(&result.diagnostics)
+    );
+}
+
+/// Require unsuccessful compilation and a diagnostic carrying `id` whose non-`issue` args equal `args`.
+pub fn assert_compile_fails_with_id_and_args(
+    session: &Session,
+    name: &str,
+    source: &str,
+    id: DiagnosticId,
+    args: &[DiagnosticArg],
+) {
+    let result = compile_fail(session, name, source);
+    assert!(
+        result.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(id)
+                && diag
+                    .args
+                    .iter()
+                    .filter(|arg| arg.name != "issue")
+                    .eq(args.iter())
+        }),
+        "expected diagnostic {id:?} ({}) with args {args:?}, got {:?}",
+        id.code(),
+        result.diagnostics
     );
 }
 

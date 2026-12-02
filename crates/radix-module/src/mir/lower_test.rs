@@ -44,7 +44,7 @@ fn assert_stage_annotation_requires_contract(source: &str) {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("annotatio_unknown_contract")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::AnnotatioUnknownContract)),
         "expected unknown-contract diagnostic, got {errors:?}"
     );
 }
@@ -461,12 +461,9 @@ incipit {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("top_level_binding")),
-        "expected top_level_binding rejection: {:?}",
-        errors
-            .iter()
-            .map(|e| (e.code, e.issue()))
-            .collect::<Vec<_>>()
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::TopLevelBinding)),
+        "expected TopLevelBinding rejection: {:?}",
+        errors.iter().map(|e| e.diagnostic_id).collect::<Vec<_>>()
     );
 }
 
@@ -773,7 +770,7 @@ functio index() → u32 {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("nucleum_raw_lane_id")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelRawLaneId)),
         "{errors:?}"
     );
 }
@@ -1779,7 +1776,7 @@ incipit {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("array_ascription_to_map")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::ArrayAscriptionToMap)),
         "the rejection must identify the array-to-map ascription rule: {errors:?}"
     );
 }
@@ -2508,11 +2505,10 @@ fn rejects_unsupported_runtime_method_shapes() {
     .expect_err("unsupported method remains fail-closed at analysis");
 
     assert!(
-        diagnostics.iter().any(|diag| diag
-            .args
+        diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")),
-        "expected the named unknown_method error: {diagnostics:?}"
+            .any(|diag| diag.diagnostic_id == Some(crate::diagnostics::DiagnosticId::UnknownMethod)),
+        "expected the named UnknownMethod error: {diagnostics:?}"
     );
 }
 
@@ -5017,14 +5013,14 @@ incipit {
         panic!("unbound child shape must fail closed")
     };
     assert!(
-        errors
-            .iter()
-            .any(|error| error.issue() == Some("cannot_infer_size_param")
+        errors.iter().any(|error| {
+            error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::CannotInferSizeParam)
                 && error
                     .args
                     .iter()
-                    .any(|arg| arg.name == "param" && arg.value == "N")),
-        "expected SEM014 cannot_infer_size_param for N, got {errors:?}"
+                    .any(|arg| arg.name == "param" && arg.value == "N")
+        }),
+        "expected CannotInferSizeParam for N, got {errors:?}"
     );
 }
 
@@ -5402,7 +5398,7 @@ fn analyze_example_for_mir_async(rel: &str) -> AnalyzedModule {
     crate::program::analyze_prepared_program_path(&session, &path, &source).unwrap_or_else(|diagnostics| {
         let facts: Vec<String> = diagnostics
             .iter()
-            .map(|d| format!("{:?} {:?} {:?}", d.code, d.issue(), d.args))
+            .map(|d| format!("{:?} {:?}", d.diagnostic_id, d.args))
             .collect();
         panic!("{rel} must analyze: {facts:?}")
     })
@@ -5422,12 +5418,16 @@ fn async_fixture_family_analyzes_and_lowers_through_shared_path() {
     ] {
         let analysis = analyze_example_for_mir_async(fixture);
         assert!(
-            !analysis
-                .diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("await_bind_requires_promissum")
-                    || d.issue() == Some("cede_requires_promissum")
-                    || d.issue() == Some("dynamic_receiver_method_type_args")),
+            !analysis.diagnostics.iter().any(|d| {
+                matches!(
+                    d.diagnostic_id,
+                    Some(
+                        crate::diagnostics::DiagnosticId::AwaitBindRequiresPromise
+                            | crate::diagnostics::DiagnosticId::YieldRequiresPromise
+                            | crate::diagnostics::DiagnosticId::DynamicReceiverMethodTypeArgs
+                    )
+                )
+            }),
             "{fixture} must not reject await/cede on promissum-returning receivers: {:?}",
             analysis.diagnostics
         );
@@ -6433,9 +6433,10 @@ functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
         Err(diagnostics) => diagnostics,
         Ok(_) => panic!("`redde filum` must be refused before MIR lowering"),
     };
-    assert!(diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == Some("SEM010") && diagnostic.issue() == Some("return_thread_lowering_pending")
-    }));
+    assert!(
+        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(crate::diagnostics::DiagnosticId::ReturnThreadLoweringPending))
+    );
 }
 
 #[test]
@@ -7133,7 +7134,7 @@ fn char_classification_ascii_literal_receiver_is_rejected() {
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some("unknown_method")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::UnknownMethod)),
         "{errors:?}"
     );
 }
@@ -7299,7 +7300,7 @@ fn dynamic_ranged_gather_operand_without_cli_does_not_bind() {
     assert!(
         errors
             .iter()
-            .any(|error| error.code.as_deref() == Some("SEM004") && error.issue() == Some("type_has_no_field")),
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::TypeHasNoField)),
         "expected the missing args.n field, got {errors:?}"
     );
 }
@@ -7326,8 +7327,8 @@ fn dynamic_ranged_gather_cli_on_kernel_is_rejected() {
     assert!(
         errors
             .iter()
-            .any(|error| error.code.as_deref() == Some("SEM009") && error.issue() == Some("cli_on_non_incipit")),
-        "expected cli_on_non_incipit, got {errors:?}"
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::CliOnNotMain)),
+        "expected CliOnNotMain, got {errors:?}"
     );
 }
 
@@ -7511,8 +7512,8 @@ fn rejects_specialized_conversion_policy_corpus_cases() {
         assert!(
             errors
                 .iter()
-                .any(|error| error.code == Some("SEM016")
-                    && error.issue() == Some("conversio_via_policy_param_mismatch")),
+                .any(|error| error.diagnostic_id
+                    == Some(crate::diagnostics::DiagnosticId::ConversionViaPolicyParamMismatch)),
             "{locale}: {errors:?}"
         );
     }

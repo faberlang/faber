@@ -673,11 +673,9 @@ fn private_shift_kernel_host_call_is_refused() {
     )
     .err()
     .expect("private kernel host call must be refused");
-    assert!(errors.iter().any(|error| {
-        error.code.as_deref() == Some("SEM008")
-            && error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "nucleum_private_host_call")
-    }));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelPrivateHostCall))
+    );
 }

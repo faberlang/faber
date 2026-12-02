@@ -2,6 +2,7 @@
 #![cfg(feature = "mir-wgsl")]
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, ModuleCompileRequest, analyze_source, compile};
 use crate::test_support::test_session_la;
 
@@ -39,7 +40,7 @@ redde verum
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("shader_contract_role_unknown"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractRoleUnknown))
     );
 }
 
@@ -60,7 +61,7 @@ adfirma vertex_layout_matches(0, 0, "position", location, 3, 0, 12, 1, 1) mori "
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("shader_contract_arg_non_constant"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractArgNonConstant))
     );
 }
 
@@ -81,7 +82,7 @@ adfirma vertex_layout_matches(0, 0, "position", 0, 4, 0, 16, 1, 1) mori "conflic
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("shader_contract_fact_conflict"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractFactConflict))
     );
 }
 
@@ -97,12 +98,14 @@ adfirma vertex_layout_matches(0, 0, "position", 0, 99, 0, 12, 1, 1) mori "bogus 
     );
     let result = compile_source(&source);
     assert!(!result.success(), "unknown format code must fail closed");
-    let unsupported = result
-        .diagnostics
-        .iter()
-        .find(|diag| diag.issue() == Some("shader_contract_code_unsupported"))
-        .expect("rejected code must report the unsupported-code identity");
-    assert_eq!(unsupported.code, Some("SHADERCONTRACT002"));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractCodeUnsupported)),
+        "rejected code must report the unsupported-code identity: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -127,17 +130,19 @@ adfirma vertex_layout_matches(0, 0, "position", 0, 3, 0, 12) mori "missing step 
 "#;
     let result = compile_source(source);
     assert!(!result.success(), "wrong-argument-count contract call must fail closed");
-    let arity = result
-        .diagnostics
-        .iter()
-        .find(|diag| diag.issue() == Some("shader_contract_arg_count"))
-        .expect("arity mismatch must report the arity identity, not the conflict identity");
-    assert_eq!(arity.code, Some("SHADERCONTRACT005"));
     assert!(
         result
             .diagnostics
             .iter()
-            .all(|diag| diag.issue() != Some("shader_contract_fact_conflict")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractArgCount)),
+        "arity mismatch must report the arity identity, not the conflict identity: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diag| diag.diagnostic_id != Some(DiagnosticId::ShaderContractFactConflict)),
         "arity mismatch must not be reported as a duplicate/conflict"
     );
 }
@@ -212,12 +217,14 @@ adfirma bound_resource_binding_matches(0, 1, "tex") mori "tex binding on the sam
     );
     let result = compile_source(&source);
     assert!(!result.success(), "same (group, binding) across roles must be rejected");
-    let conflict = result
-        .diagnostics
-        .iter()
-        .find(|diag| diag.issue() == Some("shader_contract_fact_conflict"))
-        .expect("shared (group, binding) must report the conflict identity");
-    assert_eq!(conflict.code, Some("SHADERCONTRACT004"));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractFactConflict)),
+        "shared (group, binding) must report the conflict identity: {:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -237,7 +244,7 @@ adfirma bound_resource_binding_matches(1, binding, "tex") mori "tex binding"
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("shader_contract_arg_non_constant"))
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractArgNonConstant))
     );
 }
 
@@ -257,10 +264,12 @@ adfirma bound_resource_binding_matches(1, 2) mori "missing source name"
 "#;
     let result = compile_source(source);
     assert!(!result.success(), "wrong-argument-count bound binding call must fail closed");
-    let arity = result
-        .diagnostics
-        .iter()
-        .find(|diag| diag.issue() == Some("shader_contract_arg_count"))
-        .expect("arity mismatch must report the arity identity");
-    assert_eq!(arity.code, Some("SHADERCONTRACT005"));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ShaderContractArgCount)),
+        "arity mismatch must report the arity identity: {:?}",
+        result.diagnostics
+    );
 }

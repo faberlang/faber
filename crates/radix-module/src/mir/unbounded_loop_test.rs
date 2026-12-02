@@ -3,6 +3,7 @@
 
 use crate::Output;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 
 fn strip_stdout_section(fixture: &str) -> (String, String) {
@@ -170,21 +171,18 @@ main {
 #[test]
 fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
     let cases = [
-        ("reject/unbounded-loop/kernel-reject.fab", "SEM008", "nucleum_unbounded_loop"),
+        ("reject/unbounded-loop/kernel-reject.fab", DiagnosticId::KernelUnboundedLoop),
         (
             "reject/unbounded-loop/outside-loop-reject.fab",
-            "SEM010",
-            "unbounded_range_outside_loop",
+            DiagnosticId::UnboundedRangeOutsideLoop,
         ),
         (
             "reject/unbounded-loop/inclusive-reject.fab",
-            "SEM010",
-            "unbounded_range_inclusive_refused",
+            DiagnosticId::UnboundedRangeInclusiveRefused,
         ),
         (
             "reject/unbounded-loop/implied-infinity-reject.fab",
-            "PARSE001",
-            "implied_range_infinity_refused",
+            DiagnosticId::ImpliedRangeInfinityRefused,
         ),
     ];
     let session = Session::new(
@@ -193,7 +191,7 @@ fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
             .with_latin_locale()
             .with_dev_locale_root(),
     );
-    for (rel, code, issue) in cases {
+    for (rel, expected_id) in cases {
         let path = format!("{}/../../corpus/reference/{rel}", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{rel} unreadable"));
         let result = compile(&session, rel, &source, ModuleCompileRequest::default());
@@ -202,12 +200,12 @@ fn unbounded_loop_reject_corpus_emits_expected_diagnostics() {
             result
                 .diagnostics
                 .iter()
-                .any(|d| d.code == Some(code) && d.issue() == Some(issue)),
-            "{rel}: expected ({code}, {issue}), got {:?}",
+                .any(|d| d.diagnostic_id == Some(expected_id)),
+            "{rel}: expected {expected_id:?}, got {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.code, d.issue()))
+                .map(|d| d.diagnostic_id)
                 .collect::<Vec<_>>()
         );
     }
@@ -253,14 +251,15 @@ fn unbounded_loop_roundtrips_faber_and_refuses_secondary_targets() {
     let ts_res = compile(&ts_session, "unbounded-loop-en.fab", &source, ModuleCompileRequest::default());
     assert!(!ts_res.success(), "TypeScript target should refuse unbounded loops");
     assert!(
-        ts_res.diagnostics.iter().any(|d| {
-            d.code == Some("CODEGEN001") && d.issue() == Some("unbounded_range_loop_target_unsupported_not_yet")
-        }),
-        "expected CODEGEN001/unbounded_range_loop_target_unsupported_not_yet, got {:?}",
         ts_res
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue()))
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnboundedRangeLoopTargetUnsupportedNotYet)),
+        "expected UnboundedRangeLoopTargetUnsupportedNotYet, got {:?}",
+        ts_res
+            .diagnostics
+            .iter()
+            .map(|d| d.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

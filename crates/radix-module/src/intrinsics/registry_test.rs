@@ -519,7 +519,7 @@ incipit {
     let Err(diagnostics) = analyze_regex_replace(source) else {
         panic!("a numerus result is not a replacement");
     };
-    crate::test_support::assert_has_error_issue(&diagnostics, "SEM010", "expression_type_mismatch");
+    crate::test_support::assert_has_error_id(&diagnostics, crate::diagnostics::DiagnosticId::ExpressionTypeMismatch);
 }
 
 #[test]
@@ -533,5 +533,8 @@ incipit {
     let Err(diagnostics) = analyze_regex_replace(source) else {
         panic!("the parameter is the match");
     };
-    crate::test_support::assert_has_error_issue(&diagnostics, "SEM010", "closure_parameter_type_mismatch");
+    crate::test_support::assert_has_error_id(
+        &diagnostics,
+        crate::diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
+    );
 }

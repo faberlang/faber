@@ -124,7 +124,7 @@ fn format_result(kind: &str, result: super::FaberReemitResult) -> Result<String,
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .map(|d| format!("{:?}:{:?}", d.code, d.issue()))
+            .map(|d| format!("{:?}", d.diagnostic_id))
             .collect();
         return Err(format!("{kind} format failed: {messages:?}"));
     }

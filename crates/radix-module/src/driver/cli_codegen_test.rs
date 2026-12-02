@@ -141,8 +141,8 @@ incipit {
             result
                 .diagnostics
                 .iter()
-                .any(|d| d.code == Some("SEM009") && d.issue() == Some("missing_entry_argument")),
-            "expected SEM009 missing_entry_argument for {target:?}: {:?}",
+                .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::MissingEntryArgument)),
+            "expected MissingEntryArgument for {target:?}: {:?}",
             result.diagnostics,
         );
     }

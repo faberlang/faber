@@ -100,9 +100,9 @@ fn size_type_affine_return_zero_fill_declines_at_the_constructor_gate() {
         panic!("expected a check-level decline: {error:?}")
     };
     assert!(
-        errors
-            .iter()
-            .any(|diag| diag.code == Some("SEM008") && diag.issue() == Some("constructor_affine_extent_unsupported")),
+        errors.iter().any(
+            |diag| diag.diagnostic_id == Some(crate::diagnostics::DiagnosticId::ConstructorAffineExtentUnsupported)
+        ),
         "expected the named affine constructor decline, got: {errors:?}"
     );
 }

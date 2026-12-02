@@ -2,6 +2,7 @@
 
 use super::{RunSourceError, run_analyzed_with_kernel_lowering, run_source};
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::KernelLowering;
 use radix_mir_values::BufferHost;
@@ -28,8 +29,7 @@ fn single_source_run_refuses_contract_before_main_executes() {
     };
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("contract_target_mismatch")
+            diagnostic.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch)
                 && diagnostic
                     .args
                     .iter()

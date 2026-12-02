@@ -3,7 +3,7 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::ModuleCompileRequest;
 use crate::test_support::test_session_la;
 
@@ -20,7 +20,7 @@ fn compile_cli(target: Target) -> Vec<Diagnostic> {
 fn refused_by_capability_gate(diagnostics: &[Diagnostic]) -> bool {
     diagnostics
         .iter()
-        .any(|d| d.code == Some("CODEGEN002") && d.issue() == Some("cli_codegen_rust_only"))
+        .any(|d| d.diagnostic_id == Some(DiagnosticId::CliCodegenRustOnly))
 }
 
 #[test]
@@ -33,11 +33,11 @@ fn cli_capability_gate_refuses_incapable_targets_by_name() {
         let diagnostics = compile_cli(target);
         assert!(
             refused_by_capability_gate(&diagnostics),
-            "{target} must be refused with CODEGEN002 cli_codegen_rust_only: {diagnostics:?}"
+            "{target} must be refused with CliCodegenRustOnly: {diagnostics:?}"
         );
         let refusal = diagnostics
             .iter()
-            .find(|d| d.code == Some("CODEGEN002"))
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::CliCodegenRustOnly))
             .expect("refusal diagnostic present");
         assert!(
             refusal

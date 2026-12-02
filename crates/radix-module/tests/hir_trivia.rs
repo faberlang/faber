@@ -485,11 +485,9 @@ fn comment_on_zero_output_construct_diagnoses() {
     let source = "functio f() → vacuum {\n  # orphaned\n  sit [a, b]\n}\n";
     let (_, errors, _) = lower_source(source);
     assert!(
-        errors.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "comment_without_owner")
-        }),
+        errors
+            .iter()
+            .any(|err| err.diagnostic_id == Some(radix_module::diagnostics::DiagnosticId::CommentWithoutOwner)),
         "expected zero-output comment diagnosis: {errors:?}"
     );
 }

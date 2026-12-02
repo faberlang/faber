@@ -2,7 +2,9 @@
 //! these forms, and TypeScript checks its own lowering subset with named issues.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::test_support::diagnostic_arg_eq;
 use radix_codegen_shared::{CodegenError, reject_tensor_lift, reject_tensor_lift_with_emitter_policy};
 use radix_hir::{
     HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirModule, HirStatement, HirStatementKind,
@@ -95,7 +97,7 @@ fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
     assert_eq!(issue_of(&error), Some(TENSOR_ISSUE));
 }
 
-fn issues(target: Target, body: &str) -> Vec<String> {
+fn diagnostics(target: Target, body: &str) -> Vec<crate::Diagnostic> {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -103,20 +105,19 @@ fn issues(target: Target, body: &str) -> Vec<String> {
             .with_dev_locale_root(),
     );
     let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
-    let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-    result
-        .diagnostics
-        .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
-        .collect()
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default()).diagnostics
+}
+
+fn has_codegen_gap(found: &[crate::Diagnostic], gap: &str) -> bool {
+    found.iter().any(|diag| {
+        diag.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet) && diagnostic_arg_eq(diag, "issue", gap)
+    })
 }
 
 fn assert_rejected(target: Target, body: &str) {
-    let found = issues(target, body);
+    let found = diagnostics(target, body);
     assert!(
-        found.iter().any(|issue| issue == TENSOR_ISSUE),
+        has_codegen_gap(&found, TENSOR_ISSUE),
         "{target:?} `{body}` was not rejected with the shared tensor-lift issue: {found:?}"
     );
 }
@@ -159,9 +160,9 @@ const TS_LIFTED: &[&str] = &[
 #[test]
 fn typescript_admits_the_whole_tensor_lift() {
     for body in LIFTED.iter().chain(TS_LIFTED) {
-        let found = issues(Target::HirTypeScript, body);
+        let found = diagnostics(Target::HirTypeScript, body);
         assert!(
-            !found.iter().any(|issue| issue == TENSOR_ISSUE),
+            !has_codegen_gap(&found, TENSOR_ISSUE),
             "TypeScript `{body}` is gated: {found:?}"
         );
         assert!(emits(Target::HirTypeScript, body), "TypeScript `{body}` did not emit");
@@ -204,11 +205,8 @@ fn go_rejects_the_lifted_forms() {
         .chain(TS_LIFTED)
         .filter(|body| !GO_GATED.contains(body))
     {
-        let found = issues(Target::HirGo, body);
-        assert!(
-            !found.iter().any(|issue| issue == TENSOR_ISSUE),
-            "Go `{body}` is gated: {found:?}"
-        );
+        let found = diagnostics(Target::HirGo, body);
+        assert!(!has_codegen_gap(&found, TENSOR_ISSUE), "Go `{body}` is gated: {found:?}");
         assert!(go_emits(body), "Go `{body}` did not emit");
     }
 }
@@ -219,11 +217,8 @@ fn go_rejects_the_lifted_forms() {
 #[test]
 fn rust_emits_the_lifted_forms() {
     for body in LIFTED {
-        let found = issues(Target::HirRust, body);
-        assert!(
-            !found.iter().any(|issue| issue == TENSOR_ISSUE),
-            "Rust `{body}` is refused: {found:?}"
-        );
+        let found = diagnostics(Target::HirRust, body);
+        assert!(!has_codegen_gap(&found, TENSOR_ISSUE), "Rust `{body}` is refused: {found:?}");
     }
 }
 
@@ -249,24 +244,29 @@ fn swift_emits_owned_tensor_lifts_haskell_refuses_rest() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn faber_reemission_keeps_the_lifted_forms() {
-    let found = issues(Target::HirFaber, "sit tensor<bivalens, [2]> r ← a > b");
-    assert!(!found.iter().any(|issue| issue == TENSOR_ISSUE), "{found:?}");
+    let found = diagnostics(Target::HirFaber, "sit tensor<bivalens, [2]> r ← a > b");
+    assert!(!has_codegen_gap(&found, TENSOR_ISSUE), "{found:?}");
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
 fn same_element_tensor_plus_keeps_its_emitter() {
-    let found = issues(Target::HirTypeScript, "sit tensor<f32, [2]> r ← a + b");
-    assert!(!found.iter().any(|issue| issue == TENSOR_ISSUE), "{found:?}");
+    let found = diagnostics(Target::HirTypeScript, "sit tensor<f32, [2]> r ← a + b");
+    assert!(!has_codegen_gap(&found, TENSOR_ISSUE), "{found:?}");
 }
 
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_admits_scalar_coalesce_over_a_shifted_view() {
     // The runtime carries `vel singula` over a nullable-element tensor as `coalesce`.
-    let found = issues(Target::HirRust, "sit tensor<f32, [2]> r ← a.disloco([1]) vel singula 0.0");
+    let found = diagnostics(Target::HirRust, "sit tensor<f32, [2]> r ← a.disloco([1]) vel singula 0.0");
     // Only the unused-binding warnings remain: the form type-checks and emits.
-    assert!(found.iter().all(|issue| issue == "unused_variable"), "{found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001)),
+        "{found:?}"
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -288,9 +288,9 @@ const WHOLE_EQUALITY: &[&str] = &[
 #[test]
 fn typescript_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
-        let found = issues(Target::HirTypeScript, body);
+        let found = diagnostics(Target::HirTypeScript, body);
         assert!(
-            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
+            !has_codegen_gap(&found, EQUALITY_ISSUE),
             "TypeScript `{body}` is gated: {found:?}"
         );
     }
@@ -301,11 +301,8 @@ fn typescript_emits_whole_tensor_equality() {
 #[test]
 fn go_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
-        let found = issues(Target::HirGo, body);
-        assert!(
-            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
-            "Go `{body}` is gated: {found:?}"
-        );
+        let found = diagnostics(Target::HirGo, body);
+        assert!(!has_codegen_gap(&found, EQUALITY_ISSUE), "Go `{body}` is gated: {found:?}");
         assert!(go_emits(body), "Go `{body}` did not emit");
     }
 }
@@ -314,11 +311,8 @@ fn go_emits_whole_tensor_equality() {
 #[test]
 fn rust_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
-        let found = issues(Target::HirRust, body);
-        assert!(
-            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
-            "Rust `{body}` is gated: {found:?}"
-        );
+        let found = diagnostics(Target::HirRust, body);
+        assert!(!has_codegen_gap(&found, EQUALITY_ISSUE), "Rust `{body}` is gated: {found:?}");
     }
 }
 
@@ -344,7 +338,7 @@ fn swift_and_haskell_never_emit_whole_tensor_equality() {
 #[test]
 fn faber_reemission_keeps_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
-        let found = issues(Target::HirFaber, body);
-        assert!(!found.iter().any(|issue| issue == EQUALITY_ISSUE), "`{body}`: {found:?}");
+        let found = diagnostics(Target::HirFaber, body);
+        assert!(!has_codegen_gap(&found, EQUALITY_ISSUE), "`{body}`: {found:?}");
     }
 }

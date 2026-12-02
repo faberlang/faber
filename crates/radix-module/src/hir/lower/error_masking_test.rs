@@ -39,7 +39,8 @@
 //!   before the complete-set gate stops the pipeline. The goal's control
 //!   holds: removing the SEM001 construct makes SEM008 appear.
 
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId, PhaseErrorKind};
+use crate::semantic::SemanticErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The en reader pack (the repro modules are en-locale sources: `fn`,
@@ -145,16 +146,12 @@ fn tag_of(u.Payload p) → string {
 }
 "#;
 
-/// Human-readable summary of a diagnostic: `CODE:PHASE:issue`.
+/// Human-readable summary of a diagnostic: `ID:PHASE`.
 fn describe(diag: &Diagnostic) -> String {
-    let issue = diag
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
-        .unwrap_or_default();
-    let code = diag.code.unwrap_or("<none>");
-    format!("{code}:{}:{}", diag.phase, issue)
+    match diag.diagnostic_id {
+        Some(id) => format!("{id:?}({}):{}", id.code(), diag.phase),
+        None => format!("<none>:{}", diag.phase),
+    }
 }
 
 fn diagnostics_summary(diagnostics: &[Diagnostic]) -> String {
@@ -165,32 +162,23 @@ fn diagnostics_summary(diagnostics: &[Diagnostic]) -> String {
         .join(" | ")
 }
 
-/// Assert a diagnostic with the given catalog code AND lowering issue string.
-fn assert_diagnostic_with_issue(diagnostics: &[Diagnostic], code: &str, issue: &str) {
+/// Assert a diagnostic with the given central-registry `DiagnosticId`.
+fn assert_diagnostic_id(diagnostics: &[Diagnostic], id: DiagnosticId) {
     assert!(
-        diagnostics.iter().any(|diag| {
-            diag.code == Some(code)
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        }),
-        "expected {code} ({issue}) in diagnostics, got: {}",
+        diagnostics
+            .iter()
+            .any(|diag| diag.diagnostic_id == Some(id)),
+        "expected {id:?} ({}) in diagnostics, got: {}",
+        id.code(),
         diagnostics_summary(diagnostics)
     );
 }
 
-/// Count diagnostics with the given catalog code AND lowering issue string.
-fn count_diagnostics_with_issue(diagnostics: &[Diagnostic], code: &str, issue: &str) -> usize {
+/// Count diagnostics with the given central-registry `DiagnosticId`.
+fn count_diagnostics_with_id(diagnostics: &[Diagnostic], id: DiagnosticId) -> usize {
     diagnostics
         .iter()
-        .filter(|diag| {
-            diag.code == Some(code)
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .filter(|diag| diag.diagnostic_id == Some(id))
         .count()
 }
 
@@ -250,33 +238,33 @@ fn repro_a_parse_error_masks_semantic_error() {
 
     assert!(!result.success, "a recovered parse must never check clean");
 
-    let parse_count = count_diagnostics_with_issue(&result.diagnostics, "PARSE030", "expected_expression");
+    let parse_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::ExpectedExpression);
     assert_eq!(
         parse_count,
         2,
-        "make_beta's leading casts must report PARSE030 ×2, got: {}",
+        "make_beta's leading casts must report ExpectedExpression ×2, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
-    let sem001_count = count_diagnostics_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    let sem001_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::UnknownVariant);
     assert_eq!(
         sem001_count,
         1,
-        "describe's match arm must co-report SEM001 ×1 (no cascade), got: {}",
+        "describe's match arm must co-report UnknownVariant ×1 (no cascade), got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
     // No duplicate/cascade diagnostics from the continuation: the corrupted
-    // `make_beta` contributes no SEM001 of any other issue.
+    // `make_beta` contributes no UndefinedVariable error of any other issue.
     let total_sem001 = result
         .diagnostics
         .iter()
-        .filter(|diag| diag.code == Some("SEM001"))
+        .filter(|diag| diag.error_kind == Some(PhaseErrorKind::Semantic(SemanticErrorKind::VariableUndefined)))
         .count();
     assert_eq!(
         total_sem001,
         1,
-        "no cascade SEM001s from the corrupted item, got: {}",
+        "no cascade UndefinedVariable errors from the corrupted item, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 }
@@ -292,7 +280,7 @@ fn repro_a_control_without_parse_error_reports_sem001() {
     let result = check_two_file_package(REPRO_A_LIB, control, &consumer_path);
     let _ = std::fs::remove_dir_all(&dir);
 
-    assert_diagnostic_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    assert_diagnostic_id(&result.diagnostics, DiagnosticId::UnknownVariant);
 }
 
 #[test]
@@ -307,19 +295,19 @@ fn repro_a_control_without_sem001_reports_parse_only() {
     let result = check_two_file_package(REPRO_A_LIB, control, &consumer_path);
     let _ = std::fs::remove_dir_all(&dir);
 
-    let parse_count = count_diagnostics_with_issue(&result.diagnostics, "PARSE030", "expected_expression");
+    let parse_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::ExpectedExpression);
     assert_eq!(
         parse_count,
         2,
-        "make_beta's broken qualified variant construction must still report PARSE030 ×2, got: {}",
+        "make_beta's broken qualified variant construction must still report ExpectedExpression ×2, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
-    let sem001_count = count_diagnostics_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    let sem001_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::UnknownVariant);
     assert_eq!(
         sem001_count,
         0,
-        "removing describe must drop exactly the SEM001, got: {}",
+        "removing describe must drop exactly the UnknownVariant, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
@@ -358,19 +346,19 @@ fn repro_b_semantic_and_lowering_errors_co_report() {
     let result = check_two_file_package(REPRO_B_LIB, REPRO_B_CONSUMER, &consumer_path);
     let _ = std::fs::remove_dir_all(&dir);
 
-    let sem001_count = count_diagnostics_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    let sem001_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::UnknownVariant);
     assert_eq!(
         sem001_count,
         2,
-        "describe's two match arms must report SEM001 ×2, got: {}",
+        "describe's two match arms must report UnknownVariant ×2, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
-    let sem008_count = count_diagnostics_with_issue(&result.diagnostics, "SEM008", "elige_case_value_shape");
+    let sem008_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::SwitchCaseValueShape);
     assert_eq!(
         sem008_count,
         2,
-        "tag_of's two switch arms must co-report SEM008 ×2 (no cascade), got: {}",
+        "tag_of's two switch arms must co-report SwitchCaseValueShape ×2 (no cascade), got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 }
@@ -385,19 +373,19 @@ fn repro_b_control_without_sem001_reports_sem008() {
     let result = check_two_file_package(REPRO_B_LIB, control, &consumer_path);
     let _ = std::fs::remove_dir_all(&dir);
 
-    let sem001_count = count_diagnostics_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    let sem001_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::UnknownVariant);
     assert_eq!(
         sem001_count,
         0,
-        "removing describe must drop exactly the SEM001s, got: {}",
+        "removing describe must drop exactly the UnknownVariants, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
-    let sem008_count = count_diagnostics_with_issue(&result.diagnostics, "SEM008", "elige_case_value_shape");
+    let sem008_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::SwitchCaseValueShape);
     assert_eq!(
         sem008_count,
         2,
-        "the two SEM008s must remain, got: {}",
+        "the two SwitchCaseValueShapes must remain, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 }
@@ -413,19 +401,19 @@ fn repro_b_control_without_sem008_reports_sem001() {
     let result = check_two_file_package(REPRO_B_LIB, control, &consumer_path);
     let _ = std::fs::remove_dir_all(&dir);
 
-    let sem001_count = count_diagnostics_with_issue(&result.diagnostics, "SEM001", "unknown_variant");
+    let sem001_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::UnknownVariant);
     assert_eq!(
         sem001_count,
         2,
-        "describe's two match arms must still report SEM001 ×2, got: {}",
+        "describe's two match arms must still report UnknownVariant ×2, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 
-    let sem008_count = count_diagnostics_with_issue(&result.diagnostics, "SEM008", "elige_case_value_shape");
+    let sem008_count = count_diagnostics_with_id(&result.diagnostics, DiagnosticId::SwitchCaseValueShape);
     assert_eq!(
         sem008_count,
         0,
-        "removing tag_of must drop exactly the SEM008s, got: {}",
+        "removing tag_of must drop exactly the SwitchCaseValueShapes, got: {}",
         diagnostics_summary(&result.diagnostics)
     );
 }
@@ -437,24 +425,18 @@ fn repro_b_control_without_sem008_reports_sem001() {
 // diagnostics from error placeholders") at the module-report level.
 // ---------------------------------------------------------------------------
 
-/// Assert no two ERROR diagnostics share the same (code, issue, span) triple.
+/// Assert no two ERROR diagnostics share the same (diagnostic_id, span) pair.
 ///
-/// A repeated triple is the signature of a cascade/double-report from an
+/// A repeated pair is the signature of a cascade/double-report from an
 /// error placeholder or from the recovered-parse continuation re-analyzing a
 /// program item.
 fn assert_no_duplicate_error_diagnostics(diagnostics: &[Diagnostic]) {
     let mut seen = std::collections::HashSet::new();
     for diag in diagnostics.iter().filter(|diag| diag.is_error()) {
-        let issue = diag
-            .args
-            .iter()
-            .find(|arg| arg.name == "issue")
-            .map(|arg| arg.value.clone())
-            .unwrap_or_default();
-        let key = (diag.code, issue, diag.span.map(|span| (span.start, span.end)));
+        let key = (diag.diagnostic_id, diag.span.map(|span| (span.start, span.end)));
         assert!(
-            seen.insert(key.clone()),
-            "duplicate error diagnostic (code, issue, span) = {:?} — cascade/double-report; got: {}",
+            seen.insert(key),
+            "duplicate error diagnostic (diagnostic_id, span) = {:?} — cascade/double-report; got: {}",
             key,
             diagnostics_summary(diagnostics)
         );
@@ -465,8 +447,8 @@ fn assert_no_duplicate_error_diagnostics(diagnostics: &[Diagnostic]) {
 fn dedup_each_independent_error_reports_exactly_once() {
     // em-u4 dedup regression over both repro shapes through the real check
     // surface: (a) every independent root cause fires exactly once per
-    // construct+issue pair, and (b) no two error diagnostics share a
-    // (code, issue, span) triple — error placeholders and the recovered-parse
+    // construct+id pair, and (b) no two error diagnostics share a
+    // (diagnostic_id, span) pair — error placeholders and the recovered-parse
     // continuation must not cascade duplicate diagnostics.
     let dir = temp_consumer_dir("dedup");
     let a_path = dir.join("consumer_a.fab");
@@ -478,33 +460,33 @@ fn dedup_each_independent_error_reports_exactly_once() {
     assert_no_duplicate_error_diagnostics(&a.diagnostics);
     assert_no_duplicate_error_diagnostics(&b.diagnostics);
 
-    // Repro A — per construct+issue pairs: PARSE030 ×2 (two broken
-    // `make_beta` statements) and SEM001 ×1 (one `case u.Alpha` arm).
+    // Repro A — per construct+id pairs: ExpectedExpression ×2 (two broken
+    // `make_beta` statements) and UnknownVariant ×1 (one `case u.Alpha` arm).
     assert_eq!(
-        count_diagnostics_with_issue(&a.diagnostics, "PARSE030", "expected_expression"),
+        count_diagnostics_with_id(&a.diagnostics, DiagnosticId::ExpectedExpression),
         2,
-        "Repro A PARSE030 must fire once per broken statement, got: {}",
+        "Repro A ExpectedExpression must fire once per broken statement, got: {}",
         diagnostics_summary(&a.diagnostics)
     );
     assert_eq!(
-        count_diagnostics_with_issue(&a.diagnostics, "SEM001", "unknown_variant"),
+        count_diagnostics_with_id(&a.diagnostics, DiagnosticId::UnknownVariant),
         1,
-        "Repro A SEM001 must fire exactly once for the match arm, got: {}",
+        "Repro A UnknownVariant must fire exactly once for the match arm, got: {}",
         diagnostics_summary(&a.diagnostics)
     );
 
-    // Repro B — per construct+issue pairs: SEM001 ×2 (two match arms) and
-    // SEM008 ×2 (two switch case values).
+    // Repro B — per construct+id pairs: UnknownVariant ×2 (two match arms) and
+    // SwitchCaseValueShape ×2 (two switch case values).
     assert_eq!(
-        count_diagnostics_with_issue(&b.diagnostics, "SEM001", "unknown_variant"),
+        count_diagnostics_with_id(&b.diagnostics, DiagnosticId::UnknownVariant),
         2,
-        "Repro B SEM001 must fire once per match arm, got: {}",
+        "Repro B UnknownVariant must fire once per match arm, got: {}",
         diagnostics_summary(&b.diagnostics)
     );
     assert_eq!(
-        count_diagnostics_with_issue(&b.diagnostics, "SEM008", "elige_case_value_shape"),
+        count_diagnostics_with_id(&b.diagnostics, DiagnosticId::SwitchCaseValueShape),
         2,
-        "Repro B SEM008 must fire once per switch case value, got: {}",
+        "Repro B SwitchCaseValueShape must fire once per switch case value, got: {}",
         diagnostics_summary(&b.diagnostics)
     );
 }

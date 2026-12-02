@@ -324,7 +324,7 @@ main {
     assert!(
         errors
             .iter()
-            .any(|diag| diag.code == Some("SEM011") && diag.issue() == Some("tensor_crea_retired")),
+            .any(|diag| diag.diagnostic_id == Some(crate::diagnostics::DiagnosticId::TensorCreaRetired)),
         "expected the named tensor_crea_retired decline, got: {errors:?}"
     );
 }

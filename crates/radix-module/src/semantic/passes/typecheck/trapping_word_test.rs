@@ -3,6 +3,7 @@
 //! identity, not a new family), integers and `d64` are admitted, and a float
 //! width is the trapping float cell (N7e), its own type and its own family.
 
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::{Config, Target};
 
@@ -41,21 +42,14 @@ fn assert_accepts(diagnostics: &[crate::Diagnostic]) {
     );
 }
 
-fn has_issue(diagnostics: &[crate::Diagnostic], issue: &str) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) -> bool {
+    diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id))
 }
 
-fn assert_issue(diagnostics: &[crate::Diagnostic], issue: &str) {
-    assert!(
-        has_issue(diagnostics, issue),
-        "expected error issue {issue:?}, got: {diagnostics:?}",
-    );
+fn assert_id(diagnostics: &[crate::Diagnostic], id: DiagnosticId) {
+    assert!(has_id(diagnostics, id), "expected error {id:?}, got: {diagnostics:?}",);
 }
 
 #[test]
@@ -133,21 +127,21 @@ fn keep(trapping<{width}> x, saturating<{width}> y) → saturating<{width}> {{
 
 #[test]
 fn policy_word_rejects_bad_arity_shape_and_width() {
-    assert_issue(
+    assert_id(
         &latin("functio f(exactus x) → numerus { redde 0 }"),
-        "trapping_word_width_required",
+        DiagnosticId::TrappingWordWidthRequired,
     );
-    assert_issue(
+    assert_id(
         &latin("functio f(exactus<u8, u8> x) → numerus { redde 0 }"),
-        "trapping_word_width_required",
+        DiagnosticId::TrappingWordWidthRequired,
     );
-    assert_issue(
+    assert_id(
         &latin("functio f(exactus<lista<u8>> x) → numerus { redde 0 }"),
-        "trapping_word_width_shape",
+        DiagnosticId::TrappingWordWidthShape,
     );
-    assert_issue(
+    assert_id(
         &latin("functio f(exactus<textus> x) → numerus { redde 0 }"),
-        "unsupported_trapping_word_width",
+        DiagnosticId::UnsupportedTrappingWordWidth,
     );
 }
 
@@ -248,7 +242,7 @@ fn policy_float_typed_mixes_are_rejected_with_the_mixing_issue() {
         "let saturating<f32> s ← 1.5\n let saturating<f64> u ← 1.5\n print s ≺ u",
     ] {
         let diagnostics = english(&format!("main {{\n{body}\n}}\n"));
-        assert_issue(&diagnostics, "policy_float_family_mismatch");
+        assert_id(&diagnostics, DiagnosticId::PolicyFloatFamilyMismatch);
     }
 }
 
@@ -264,7 +258,7 @@ fn policy_float_bare_float_into_a_cell_slot_needs_an_authored_conversion() {
         let diagnostics = english(&format!(
             "fn pick({source} v) → {slot} {{\n let {slot} out ← v\n return out\n}}\n"
         ));
-        assert_issue(&diagnostics, "expression_type_mismatch");
+        assert_id(&diagnostics, DiagnosticId::ExpressionTypeMismatch);
     }
 }
 
@@ -328,18 +322,18 @@ main {
     ));
     // A name the bare float does not have stays an unknown method.
     let unknown = english("main {\n let saturating<f32> s ← 1.5\n print s.nope()\n}\n");
-    assert_issue(&unknown, "unknown_method");
+    assert_id(&unknown, DiagnosticId::UnknownMethod);
 }
 
 #[test]
 fn policy_float_written_constants_are_range_checked_at_the_cell_width() {
-    assert_issue(
+    assert_id(
         &english("main {\n let trapping<f32> t ← 3.5e38\n print t\n}\n"),
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
     );
-    assert_issue(
+    assert_id(
         &english("main {\n let saturating<f16> s ← 70000\n print s\n}\n"),
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
     );
     assert_accepts(&english("main {\n let saturating<f64> s ← 3.5e38\n print s\n}\n"));
 }
@@ -347,20 +341,20 @@ fn policy_float_written_constants_are_range_checked_at_the_cell_width() {
 #[test]
 fn policy_float_ascription_takes_a_written_constant_and_nothing_else() {
     assert_accepts(&english("main {\n let trapping<f32> t ← 2.5 ∷ trapping<f32>\n print t\n}\n"));
-    assert_issue(
+    assert_id(
         &english("main {\n let f32 b ← 2.5\n let trapping<f32> t ← b ∷ trapping<f32>\n print t\n}\n"),
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
 }
 
 #[test]
 fn policy_float_leaves_decimal_and_wrapping_rejections_in_place() {
-    assert_issue(
+    assert_id(
         &english("fn keep(saturating<d64> x) → int { return 0 }"),
-        "unsupported_saturating_word_width",
+        DiagnosticId::UnsupportedSaturatingWordWidth,
     );
-    assert_issue(
+    assert_id(
         &english("fn keep(wrapping<f32> x) → int { return 0 }"),
-        "modular_word_unsigned_width_required",
+        DiagnosticId::ModularWordUnsignedWidthRequired,
     );
 }

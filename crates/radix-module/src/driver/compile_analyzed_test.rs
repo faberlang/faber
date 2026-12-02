@@ -124,7 +124,7 @@ adfirma bound_resource_binding_matches(0, 1, "transform") mori "transform buffer
             .diagnostics
             .iter()
             .filter(|diagnostic| diagnostic.is_error())
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue().map(str::to_owned)))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.args.clone()))
             .collect::<Vec<_>>()
     };
     assert_eq!(diagnostic_keys(&from_artifact), diagnostic_keys(&direct));
@@ -179,7 +179,7 @@ fn assert_device_mode_host_call_rejected(result: &super::CompileResult) {
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| { diagnostic.code == Some("SEM008") && diagnostic.issue() == Some("nucleum_host_call") }),
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(crate::diagnostics::DiagnosticId::KernelHostCall)),
         "{:?}",
         result.diagnostics
     );

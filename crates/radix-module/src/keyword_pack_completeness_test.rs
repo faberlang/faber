@@ -148,10 +148,7 @@ fn latin_conversion_probe_is_parse018_with_the_installed_pack() {
     assert!(
         result.errors.iter().any(|error| {
             error.kind == ParseErrorKind::AnnotationInvalid
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_annotation")
+                && error.diagnostic_id == Some(crate::diagnostics::DiagnosticId::WrongLocaleAnnotation)
         }),
         "Latin @ conversion must produce PARSE018 facts: {:?}",
         result.errors

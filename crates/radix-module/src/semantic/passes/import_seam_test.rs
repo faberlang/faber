@@ -8,7 +8,7 @@ use super::import_seam::{
     ISSUE_IMPORT_INTERNA_CROSS_PACKAGE, ISSUE_IMPORT_MODULE_PRIVATE, ImportSeam, Importability, importability,
     seam_from_flag, violation_issue,
 };
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::AnalyzeRequest;
 use crate::import_resolve::library_home_test_support;
 use crate::semantic::SemanticErrorKind;
@@ -103,9 +103,8 @@ fn consumer_source(import: &str, binding: &str, member: &str) -> String {
         .replace("{member}", member)
 }
 
-fn expect_structured(diag: &Diagnostic, code: &str, issue: &str, name: &str) {
-    assert_eq!(diag.code, Some(code), "code: {diag:?}");
-    assert_eq!(diag.issue(), Some(issue), "issue: {diag:?}");
+fn expect_structured(diag: &Diagnostic, id: DiagnosticId, name: &str) {
+    assert_eq!(diag.diagnostic_id, Some(id), "diagnostic_id: {diag:?}");
     assert!(
         diag.args
             .iter()
@@ -118,11 +117,11 @@ fn expect_structured(diag: &Diagnostic, code: &str, issue: &str, name: &str) {
     );
 }
 
-fn find_issue<'a>(diagnostics: &'a [Diagnostic], issue: &str) -> &'a Diagnostic {
+fn find_id(diagnostics: &[Diagnostic], id: DiagnosticId) -> &Diagnostic {
     diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some(issue))
-        .unwrap_or_else(|| panic!("missing issue {issue}: {diagnostics:?}"))
+        .find(|diag| diag.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("missing {id:?}: {diagnostics:?}"))
 }
 
 // ──── Policy matrix (2 seams × 3 tiers) ────
@@ -258,7 +257,7 @@ fn module_analysis_does_not_derive_contracts_from_path_name() {
             compile_str
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         ),
     }
@@ -293,7 +292,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let crate::Output::Rust(out) = result.output.as_ref().expect("rust output") else {
@@ -352,8 +351,8 @@ fn same_package_internal_resolves() {
 fn same_package_private_errors() {
     let result = check_same_package("secretum");
     assert!(!result.success, "same-package @ privata must error: {:?}", result.diagnostics);
-    let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_MODULE_PRIVATE);
-    expect_structured(diag, "SEM006", ISSUE_IMPORT_MODULE_PRIVATE, "secretum");
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "secretum");
 }
 
 #[test]
@@ -364,8 +363,8 @@ fn same_package_unmarked_errors() {
         "same-package unmarked name must error: {:?}",
         result.diagnostics
     );
-    let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_MODULE_PRIVATE);
-    expect_structured(diag, "SEM006", ISSUE_IMPORT_MODULE_PRIVATE, "occultum");
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "occultum");
 }
 
 #[test]
@@ -378,16 +377,16 @@ fn cross_package_public_resolves() {
 fn cross_package_internal_errors() {
     let result = check_cross_package("clausa");
     assert!(!result.success, "cross-package @ interna must error: {:?}", result.diagnostics);
-    let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_INTERNA_CROSS_PACKAGE);
-    expect_structured(diag, "SEM006", ISSUE_IMPORT_INTERNA_CROSS_PACKAGE, "clausa");
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportInternalCrossPackage);
+    expect_structured(diag, DiagnosticId::ImportInternalCrossPackage, "clausa");
 }
 
 #[test]
 fn cross_package_private_errors() {
     let result = check_cross_package("secretum");
     assert!(!result.success, "cross-package @ privata must error: {:?}", result.diagnostics);
-    let diag = find_issue(&result.diagnostics, ISSUE_IMPORT_MODULE_PRIVATE);
-    expect_structured(diag, "SEM006", ISSUE_IMPORT_MODULE_PRIVATE, "secretum");
+    let diag = find_id(&result.diagnostics, DiagnosticId::ImportModulePrivate);
+    expect_structured(diag, DiagnosticId::ImportModulePrivate, "secretum");
 }
 
 #[test]

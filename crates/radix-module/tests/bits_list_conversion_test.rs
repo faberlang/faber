@@ -42,7 +42,7 @@ fn compile_case() -> String {
         compiled
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| diagnostic.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(radix_module::Output::TypeScript(output)) = compiled.output else {

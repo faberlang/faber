@@ -517,10 +517,12 @@ main {
 
 #[test]
 fn integer_generic_kernel_refuses_concrete_mixing_unsigned_negation_and_true_division() {
+    use crate::diagnostics::DiagnosticId;
+
     let cases = [
         (
             "mix.fab",
-            "numeric_arithmetic_operands_identical",
+            DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
             r"
 @ public
 kernel mix<signed I, size N>(tensor<I, [N]> x, mut tensor<I, [N]> out) → void {
@@ -541,7 +543,7 @@ main {
         ),
         (
             "neg.fab",
-            "unsigned_param_negation_refused",
+            DiagnosticId::UnsignedParamNegationRefused,
             r"
 @ public
 kernel neg_u<unsigned U, size N>(tensor<U, [N]> x, mut tensor<U, [N]> out) → void {
@@ -561,7 +563,7 @@ main {
         ),
         (
             "div.fab",
-            "integer_param_true_division_refused",
+            DiagnosticId::IntegerParamTrueDivisionRefused,
             r"
 @ public
 kernel div_i<signed I, size N>(tensor<I, [N]> x, mut tensor<f64, [N]> out) → void {
@@ -582,7 +584,7 @@ main {
         ),
         (
             "mix_generic.fab",
-            "numeric_arithmetic_operands_identical",
+            DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
             r"
 @ public
 kernel mix_ij<signed I, signed J, size N>(J other, tensor<I, [N]> x, mut tensor<I, [N]> out) → void {
@@ -603,7 +605,7 @@ main {
         ),
         (
             "bits_arith.fab",
-            "bits_arithmetic_refused",
+            DiagnosticId::BitsArithmeticRefused,
             r"
 @ public
 kernel add_bits<bits B, size N>(tensor<B, [N]> x, mut tensor<B, [N]> out) → void {
@@ -625,14 +627,16 @@ main {
 
     let config = Config::default().with_target(Target::MirClif);
     let session = Session::new(config);
-    for (name, expected_issue, source) in cases {
+    for (name, expected_id, source) in cases {
         let wrapped = english(source);
         let Err(err) = analyze_prepared_program_name(&session, name, &wrapped) else {
-            panic!("{name} must be refused with {expected_issue}");
+            panic!("{name} must be refused with {expected_id:?}");
         };
         assert!(
-            err.iter().any(|diag| diag.issue() == Some(expected_issue)),
-            "{name}: expected {expected_issue}, got: {err:?}"
+            err.iter()
+                .any(|diag| diag.diagnostic_id == Some(expected_id)),
+            "{name}: expected {expected_id:?} ({}), got: {err:?}",
+            expected_id.code()
         );
     }
 }

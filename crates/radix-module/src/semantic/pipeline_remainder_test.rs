@@ -2,6 +2,7 @@
 
 use crate::Compiler;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
 #[cfg(feature = "hir-rust")]
@@ -37,7 +38,12 @@ fn th_th_sample_still_checks_without_locale002_advisories() {
     let locale002 = result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("LOCALE002"))
+        .filter(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+        })
         .count();
     // `ผ่าน` is a valid identifier that only edit distance ties to the keyword
     // `อ่าน`; with no error at its span (D-2) it draws no advisory.
@@ -114,7 +120,7 @@ fn top_level_const_empty_rejects_as_top_level_binding() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some("top_level_binding")),
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(DiagnosticId::TopLevelBinding)),
         "expected top_level_binding, got: {:?}",
         result.diagnostics
     );

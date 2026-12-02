@@ -4,6 +4,7 @@
 
 use super::compile;
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_source};
 use crate::locale::LocalePack;
 use crate::test_support::test_session_la;
@@ -271,7 +272,7 @@ fn statement_level_call_does_not_roundtrip_through_faber_codegen() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("PARSE020") && d.issue() == Some("ad_expression_only"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::AdExpressionOnly))
     );
 }
 
@@ -348,7 +349,7 @@ fn compact_do_closure_rejects_return_without_explicit_return_type() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM033") && d.issue() == Some("redde_requires_return_type"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ReturnRequiresReturnType))
     );
 }
 
@@ -373,7 +374,7 @@ fn contextual_compact_do_closure_rejects_return_without_local_return_type() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM033") && d.issue() == Some("redde_requires_return_type"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ReturnRequiresReturnType))
     );
 }
 
@@ -417,7 +418,7 @@ fn compact_do_closure_rejects_throw_without_local_error_channel() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM010") && d.issue() == Some("iace_requires_alternate_exit"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ThrowRequiresAlternateExit))
     );
 }
 
@@ -479,7 +480,7 @@ fn legacy_block_closure_rejects_return_without_explicit_return_type() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM033") && d.issue() == Some("redde_requires_return_type"))
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::ReturnRequiresReturnType))
     );
 }
 
@@ -512,15 +513,17 @@ incipit {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
     assert!(
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("condition_must_be_bivalens"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::ConditionMustBeBool))
     );
 }
 
@@ -535,10 +538,12 @@ incipit {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -554,10 +559,12 @@ fn reference_iteration_array_index_no_longer_leaves_infer_types() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.success());
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -572,10 +579,12 @@ fn for_range_range_no_longer_leaves_infer_types() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.success());
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -590,10 +599,12 @@ fn for_range_inclusive_range_glyph_compiles() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.success());
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
 }
 
 #[test]
@@ -610,7 +621,7 @@ fn deferred_local_assignment_can_drive_inference() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("cannot_infer_variable_type"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferVariableType))
     );
 }
 
@@ -670,10 +681,12 @@ fn compile_lowers_top_level_test_to_rust_test_function() {
 incipit {}"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "unhandled_statement_kind")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnhandledStatementKind))
+    );
     let output = super::rust_output(result);
     assert!(output.code.contains("#[test]"));
     assert!(output.code.contains("fn proba_"));
@@ -694,10 +707,12 @@ proba "case two" futurum "todo" {
 incipit {}"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "unhandled_statement_kind")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnhandledStatementKind))
+    );
     let output = super::rust_output(result);
     assert!(
         output
@@ -732,10 +747,12 @@ fn compile_lowers_describe_nested_cases_without_lowering_errors() {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "unhandled_statement_kind")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnhandledStatementKind))
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -808,12 +825,12 @@ genus Point {
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("expression_type_mismatch"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::ExpressionTypeMismatch | DiagnosticId::ExpressionTypeMismatchArity)
+        )
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -872,12 +889,12 @@ fn array_destructured_vars_can_be_used_in_arithmetic() {
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("numeric_operands_required"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticNumericOperandsRequired | DiagnosticId::SemanticNumericOperandsRequired011)
+        )
+    }));
 }
 
 #[test]
@@ -896,12 +913,12 @@ incipit {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("numeric_operands_required"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticNumericOperandsRequired | DiagnosticId::SemanticNumericOperandsRequired011)
+        )
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -939,7 +956,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("use_after_move"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::SemanticUseAfterMove050))
     );
 }
 
@@ -970,7 +987,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("use_after_move"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::SemanticUseAfterMove050))
     );
 }
 
@@ -987,12 +1004,12 @@ fn empty_array_and_spread_literals_no_longer_report_annotation_or_type_errors() 
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.success(), "{:?}", result.diagnostics);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("common_type_mismatch"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::CommonTypeMismatch | DiagnosticId::CommonTypeMismatchOperand)
+        )
+    }));
 
     let context_free_session = test_session_la(Target::HirRust);
     let context_free_source = r"incipit {
@@ -1007,9 +1024,7 @@ fn empty_array_and_spread_literals_no_longer_report_annotation_or_type_errors() 
 
     assert!(!context_free.success(), "{:?}", context_free.diagnostics);
     assert!(context_free.diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic.code == Some("SEM014")
-            && diagnostic.issue() == Some("cannot_infer_empty_list_element_type")
+        diagnostic.is_error() && diagnostic.diagnostic_id == Some(DiagnosticId::CannotInferEmptyListElementType)
     }));
 }
 
@@ -1046,9 +1061,7 @@ fn context_free_empty_requires_declared_type() {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error()
-            && diagnostic.code == Some("SEM014")
-            && diagnostic.issue() == Some("vacua_requires_declared_type")
+        diagnostic.is_error() && diagnostic.diagnostic_id == Some(DiagnosticId::VacuaRequiresDeclaredType)
     }));
 }
 
@@ -1071,10 +1084,12 @@ incipit {
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "cannot_infer_expression_type")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::CannotInferExpressionType))
+    );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
@@ -1171,9 +1186,10 @@ incipit {
     let missing_result = compile(&session, "missing.fab", missing, ModuleCompileRequest::default());
     assert!(!missing_result.success());
     assert!(
-        missing_result.diagnostics.iter().any(|d| {
-            d.is_error() && d.code == Some("SEM004") && d.issue() == Some("missing_required_struct_field")
-        })
+        missing_result
+            .diagnostics
+            .iter()
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::MissingRequiredStructField))
     );
 
     let bad_default = r#"genus User {
@@ -1189,7 +1205,7 @@ incipit {
         default_result
             .diagnostics
             .iter()
-            .any(|d| { d.is_error() && d.code == Some("SEM010") && d.issue() == Some("field_default_type_mismatch") })
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::FieldDefaultTypeMismatch))
     );
 }
 
@@ -1294,12 +1310,12 @@ incipit {
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
     assert!(result.success(), "{:?}", result.diagnostics);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("callee_not_callable"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticCalleeNotCallable | DiagnosticId::SemanticCalleeNotCallable012)
+        )
+    }));
 }
 
 #[test]
@@ -1317,10 +1333,12 @@ incipit {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "elige_case_value_shape")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::SwitchCaseValueShape))
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1333,10 +1351,12 @@ fn enum_example_no_longer_reports_switch_literal_error() {
     let result = compile(&session, "ordo.fab", &source, ModuleCompileRequest::default());
 
     assert!(result.success(), "{:?}", result.diagnostics);
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "elige_case_value_shape")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::SwitchCaseValueShape))
+    );
 }
 
 #[test]
@@ -1375,7 +1395,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("wrong_number_of_arguments"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::WrongNumberOfArguments))
     );
 }
 
@@ -1409,7 +1429,7 @@ functio nullable_direct() → textus ∪ nihil {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -1427,7 +1447,7 @@ fn plain_union_does_not_accept_none_without_nullable_member() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.is_error() && diag.code == Some("SEM010") && diag.issue() == Some("return_type_mismatch"))
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(DiagnosticId::ReturnTypeMismatch))
     );
 }
 
@@ -1444,7 +1464,7 @@ fn degenerate_none_only_union_is_rejected() {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.is_error() && diag.code == Some("SEM008") && diag.issue() == Some("union_only_nihil"))
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(DiagnosticId::UnionOnlyNone))
     );
 }
 
@@ -1515,14 +1535,18 @@ fn object_member_and_index_chains_no_longer_report_index_errors() {
 }"#;
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "array_index_must_be_numerus")
-    }));
-    assert!(result.diagnostics.iter().all(|d| {
-        d.issue()
-            .is_none_or(|issue| issue != "indexing_requires_array_or_map")
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::ArrayIndexMustBeInt))
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::IndexingRequiresArrayOrMap))
+    );
 }
 
 #[ignore = "SEM014: cannot_infer_expression_type for compact closure; feature incomplete, placeholder until closure inference is implemented"]
@@ -1535,12 +1559,12 @@ fn array_method_closure_argument_no_longer_reports_argument_type_mismatch() {
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.issue() != Some("argument_type_mismatch"))
-    );
+    assert!(result.diagnostics.iter().all(|d| {
+        !matches!(
+            d.diagnostic_id,
+            Some(DiagnosticId::SemanticArgumentTypeMismatch | DiagnosticId::SemanticArgumentTypeMismatch011)
+        )
+    }));
 }
 
 #[ignore = "PARSE001: syntax errors in genus definition prevent compilation; feature incomplete, placeholder until ego field assignment is implemented"]
@@ -1564,7 +1588,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("assignment_type_mismatch"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::AssignmentTypeMismatch))
     );
 }
 
@@ -1586,7 +1610,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("unknown_type"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnknownType))
     );
 }
 
@@ -1607,7 +1631,7 @@ fn any_container_annotation_no_longer_reports_unknown_type() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("unknown_type"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnknownType))
     );
 }
 
@@ -1626,7 +1650,7 @@ fn conversion_type_params_no_longer_report_unknown_type() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("unknown_type"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::UnknownType))
     );
 }
 
@@ -1648,7 +1672,7 @@ fn rename_coalesce_no_longer_reports_invalid_cast() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("invalid_cast"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::InvalidCast))
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
@@ -1862,7 +1886,7 @@ fn typed_array_index_assignment_no_longer_reports_assignment_type_mismatch() {
         result
             .diagnostics
             .iter()
-            .all(|d| d.issue() != Some("assignment_type_mismatch"))
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::AssignmentTypeMismatch))
     );
 }
 
@@ -1982,7 +2006,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let output = super::rust_output(result);
@@ -2135,13 +2159,15 @@ functio uses_undefined() → numerus {
     };
 
     assert!(
-        diagnostics.iter().any(|d| d.code == Some("PARSE030")),
+        diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ExpectedExpression)),
         "corrupted item's parse error must be reported, got: {diagnostics:?}"
     );
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == Some("SEM001") && d.issue() == Some("unknown_identifier")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownIdentifier)),
         "clean item's semantic error must co-report, got: {diagnostics:?}"
     );
 }
@@ -2348,10 +2374,12 @@ fn implied_range_concept_case_parses_with_canonical_comparison_glyphs() {
         "the concept case must compile without a retired-comparison cascade: {:?}",
         result.diagnostics
     );
-    assert!(!result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.code == Some("PARSE030")
-            && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("comparison_ascii_retired")
-    }));
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired))
+    );
 }
 
 /// Neighbour of the concept case: the same construct it used before the
@@ -2384,8 +2412,7 @@ main {
     .expect("the retired ASCII comparison must refuse");
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PARSE030")
-                && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("comparison_ascii_retired")
+            diagnostic.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired)
                 && radix_semantic::arg_value(&diagnostic.args, "operator") == Some(">")
                 && radix_semantic::arg_value(&diagnostic.args, "glyph") == Some("≻")
         }),

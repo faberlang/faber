@@ -457,11 +457,11 @@ fn value_to_instant_conversion_emits_try_from_value() {
 #[test]
 fn instant_fine_to_coarse_assignment_rejects_without_conversion() {
     let session = test_session_la(Target::HirRust);
-    crate::test_support::assert_compile_fails_with_issue(
+    crate::test_support::assert_compile_fails_with_id(
         &session,
         "test.fab",
         "functio borrow(instans<ns> fine) → vacuum {\n  sit instans coarse ← fine\n}",
-        "expression_type_mismatch",
+        crate::diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
 }
 

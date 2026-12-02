@@ -10,7 +10,7 @@
 
 use super::compile;
 use crate::codegen::Target;
-use crate::diagnostics::is_known_diagnostic_code;
+use crate::diagnostics::{DiagnosticId, is_known_diagnostic_code};
 use crate::driver::{AnalyzeRequest, Config, DiagnosticPolicy, ModuleCompileRequest, Session, analyze_source};
 use crate::{CompileResult, Diagnostic};
 
@@ -35,18 +35,18 @@ fn compile_with_policy(policy: DiagnosticPolicy) -> CompileResult {
     compile(&session, "test.fab", WARN016_WARN017_SOURCE, ModuleCompileRequest::default())
 }
 
-fn has_code_promoted(result: &CompileResult, code: &str) -> bool {
+fn has_id_promoted(result: &CompileResult, id: DiagnosticId) -> bool {
     result
         .diagnostics
         .iter()
-        .any(|diag| diag.code == Some(code) && diag.is_error())
+        .any(|diag| diag.diagnostic_id == Some(id) && diag.is_error())
 }
 
-fn has_code_as_warning(result: &CompileResult, code: &str) -> bool {
+fn has_id_as_warning(result: &CompileResult, id: DiagnosticId) -> bool {
     result
         .diagnostics
         .iter()
-        .any(|diag| diag.code == Some(code) && !diag.is_error())
+        .any(|diag| diag.diagnostic_id == Some(id) && !diag.is_error())
 }
 
 #[test]
@@ -65,14 +65,14 @@ fn baseline_source_emits_both_hole_warnings() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN016") && !d.is_error()),
-        "fixture must emit WARN016 as a warning: {diagnostics:?}"
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnMonomorphicHoleSolvedToUnion016) && !d.is_error()),
+        "fixture must emit WarnMonomorphicHoleSolvedToUnion016 as a warning: {diagnostics:?}"
     );
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN017") && !d.is_error()),
-        "fixture must emit WARN017 as a warning: {diagnostics:?}"
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnionHoleSolvedMonomorphically017) && !d.is_error()),
+        "fixture must emit WarnUnionHoleSolvedMonomorphically017 as a warning: {diagnostics:?}"
     );
     assert!(
         !diagnostics.iter().any(Diagnostic::is_error),
@@ -89,61 +89,71 @@ fn deny_all_warnings_fails_warn016_warn017_source() {
         result.diagnostics
     );
     assert!(
-        has_code_promoted(&result, "WARN016"),
-        "WARN016 must be promoted to error under deny-all: {:?}",
+        has_id_promoted(&result, DiagnosticId::WarnMonomorphicHoleSolvedToUnion016),
+        "WarnMonomorphicHoleSolvedToUnion016 must be promoted to error under deny-all: {:?}",
         result.diagnostics
     );
     assert!(
-        has_code_promoted(&result, "WARN017"),
-        "WARN017 must be promoted to error under deny-all: {:?}",
+        has_id_promoted(&result, DiagnosticId::WarnUnionHoleSolvedMonomorphically017),
+        "WarnUnionHoleSolvedMonomorphically017 must be promoted to error under deny-all: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
 fn deny_warn016_promotes_only_warn016() {
-    let result = compile_with_policy(DiagnosticPolicy::default().with_deny("WARN016"));
+    let result = compile_with_policy(
+        DiagnosticPolicy::default().with_deny(DiagnosticId::WarnMonomorphicHoleSolvedToUnion016.code()),
+    );
     assert!(
         !result.success(),
-        "denied WARN016 must fail the build: {:?}",
+        "denied WarnMonomorphicHoleSolvedToUnion016 must fail the build: {:?}",
         result.diagnostics
     );
     assert!(
-        has_code_promoted(&result, "WARN016"),
-        "WARN016 must be promoted: {:?}",
+        has_id_promoted(&result, DiagnosticId::WarnMonomorphicHoleSolvedToUnion016),
+        "WarnMonomorphicHoleSolvedToUnion016 must be promoted: {:?}",
         result.diagnostics
     );
     assert!(
-        has_code_as_warning(&result, "WARN017"),
-        "WARN017 must stay a warning when only WARN016 is denied: {:?}",
+        has_id_as_warning(&result, DiagnosticId::WarnUnionHoleSolvedMonomorphically017),
+        "WarnUnionHoleSolvedMonomorphically017 must stay a warning when only WarnMonomorphicHoleSolvedToUnion016 is denied: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
 fn deny_warn017_promotes_only_warn017() {
-    let result = compile_with_policy(DiagnosticPolicy::default().with_deny("WARN017"));
+    let result = compile_with_policy(
+        DiagnosticPolicy::default().with_deny(DiagnosticId::WarnUnionHoleSolvedMonomorphically017.code()),
+    );
     assert!(
         !result.success(),
-        "denied WARN017 must fail the build: {:?}",
+        "denied WarnUnionHoleSolvedMonomorphically017 must fail the build: {:?}",
         result.diagnostics
     );
     assert!(
-        has_code_promoted(&result, "WARN017"),
-        "WARN017 must be promoted: {:?}",
+        has_id_promoted(&result, DiagnosticId::WarnUnionHoleSolvedMonomorphically017),
+        "WarnUnionHoleSolvedMonomorphically017 must be promoted: {:?}",
         result.diagnostics
     );
     assert!(
-        has_code_as_warning(&result, "WARN016"),
-        "WARN016 must stay a warning when only WARN017 is denied: {:?}",
+        has_id_as_warning(&result, DiagnosticId::WarnMonomorphicHoleSolvedToUnion016),
+        "WarnMonomorphicHoleSolvedToUnion016 must stay a warning when only WarnUnionHoleSolvedMonomorphically017 is denied: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
 fn is_known_diagnostic_code_still_rejects_unknown_codes() {
-    assert!(is_known_diagnostic_code("WARN016"), "WARN016 is a catalog code");
-    assert!(is_known_diagnostic_code("WARN017"), "WARN017 is a catalog code");
+    assert!(
+        is_known_diagnostic_code(DiagnosticId::WarnMonomorphicHoleSolvedToUnion016.code()),
+        "WarnMonomorphicHoleSolvedToUnion016 is a catalog code"
+    );
+    assert!(
+        is_known_diagnostic_code(DiagnosticId::WarnUnionHoleSolvedMonomorphically017.code()),
+        "WarnUnionHoleSolvedMonomorphically017 is a catalog code"
+    );
     assert!(!is_known_diagnostic_code("WARN099"), "unknown code must be rejected");
     assert!(!is_known_diagnostic_code("NOTACODE"), "garbage code must be rejected");
 }

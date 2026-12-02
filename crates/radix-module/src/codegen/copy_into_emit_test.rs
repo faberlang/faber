@@ -6,6 +6,7 @@
 //! Go the carrier's `Impone` fill.
 
 use crate::codegen::Target;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 
 const SOURCE: &str = "functio double(tensor<f32, [2, 2]> source, varia tensor<f32, [2, 2]> out) → vacuum {
@@ -29,13 +30,11 @@ fn compile(target: Target, source: &str) -> crate::CompileResult {
     crate::driver::compile(&session, "<test>", source, ModuleCompileRequest::default())
 }
 
-fn issues(result: &crate::CompileResult) -> Vec<String> {
+fn diagnostic_ids(result: &crate::CompileResult) -> Vec<Option<DiagnosticId>> {
     result
         .diagnostics
         .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -81,7 +80,11 @@ fn typescript_emits_the_write_values_carrier() {
 fn go_fills_the_targets_own_storage() {
     let result = compile(Target::HirGo, SOURCE);
     let Some(crate::Output::Go(output)) = result.output else {
-        panic!("Go must emit a copy-into: {:?} {:?}", result.diagnostics, issues(&result));
+        panic!(
+            "Go must emit a copy-into: {:?} {:?}",
+            result.diagnostics,
+            diagnostic_ids(&result)
+        );
     };
     assert!(
         output.code.contains("(*p_out).Impone("),

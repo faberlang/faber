@@ -25,7 +25,7 @@ fn assert_checks(name: &str, pack_id: &str, source: &str) {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -44,7 +44,7 @@ fn convert(pack_id: &str, source: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     result.output.expect("convert output").code

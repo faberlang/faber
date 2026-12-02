@@ -29,14 +29,14 @@ fn fmir_targets_rejected_with_codegen001_on_single_file() {
         let has_delegation = result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("CODEGEN001"));
+            .any(|d| d.diagnostic_id == Some(crate::diagnostics::DiagnosticId::CodegenSourceReemissionFailed));
         assert!(
             has_delegation,
-            "{target:?} must produce CODEGEN001 delegation diagnostic, got: {:?}",
+            "{target:?} must produce CodegenSourceReemissionFailed delegation diagnostic, got: {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.code, d.issue()))
+                .map(|d| d.diagnostic_id)
                 .collect::<Vec<_>>()
         );
     }

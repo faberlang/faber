@@ -4,6 +4,7 @@
 //! reader-pack integration; target discovery and capability reporting.
 
 use super::*;
+use crate::diagnostics::DiagnosticId;
 use crate::driver::AnalyzeRequest;
 use crate::program::{compile_cli_path, compile_cli_source, compile_cli_source_with_locale_pack};
 use crate::services::{
@@ -600,17 +601,28 @@ fn diagnostics_check_rejects_undeclared_latin_keyword_in_grammar_position() {
     // LOCALE diagnostic.
     assert!(!result.success, "diagnostics: {:?}", result.diagnostics);
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.is_error() && diagnostic.code == Some("SEM001")),
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && diagnostic.semantic_kind() == Some(crate::semantic::SemanticErrorKind::VariableUndefined)
+        }),
         "undeclared spelling must fail as an ordinary undefined identifier: {:?}",
         result.diagnostics
     );
     assert!(result.diagnostics.iter().all(|diagnostic| {
-        !diagnostic
-            .code
-            .is_some_and(|code| code.starts_with("LOCALE"))
+        !matches!(
+            diagnostic.diagnostic_id,
+            Some(
+                DiagnosticId::LibraryLocalePackLoadFailed
+                    | DiagnosticId::LocaleKeywordSuggestion
+                    | DiagnosticId::SourceReadsAsOtherLocale
+                    | DiagnosticId::InvalidId
+                    | DiagnosticId::LoadFailed
+                    | DiagnosticId::NoRoot
+                    | DiagnosticId::NotAString
+                    | DiagnosticId::OutsideRoot
+                    | DiagnosticId::Unresolved
+            )
+        )
     }));
 }
 
@@ -1262,7 +1274,7 @@ functio copy(tensor<u32, [4]> input, tensor<u32, [4]> output, u32 global_invocat
     for parameter in ["global_invocation_x", "workgroup_id_y"] {
         assert!(
             result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.issue() == Some("nucleum_raw_lane_id_param")
+                diagnostic.diagnostic_id == Some(DiagnosticId::KernelRawLaneIdParam)
                     && diagnostic
                         .args
                         .contains(&crate::diagnostics::DiagnosticArg::new("parameter", parameter))
@@ -1655,17 +1667,28 @@ fn emit_helper_rejects_undeclared_latin_keyword_in_grammar_position() {
     // LOCALE diagnostic.
     assert!(!result.success(), "{:?}", result.diagnostics);
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.is_error() && diagnostic.code == Some("SEM001")),
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error()
+                && diagnostic.semantic_kind() == Some(crate::semantic::SemanticErrorKind::VariableUndefined)
+        }),
         "undeclared spelling must fail as an ordinary undefined identifier: {:?}",
         result.diagnostics
     );
     assert!(result.diagnostics.iter().all(|diagnostic| {
-        !diagnostic
-            .code
-            .is_some_and(|code| code.starts_with("LOCALE"))
+        !matches!(
+            diagnostic.diagnostic_id,
+            Some(
+                DiagnosticId::LibraryLocalePackLoadFailed
+                    | DiagnosticId::LocaleKeywordSuggestion
+                    | DiagnosticId::SourceReadsAsOtherLocale
+                    | DiagnosticId::InvalidId
+                    | DiagnosticId::LoadFailed
+                    | DiagnosticId::NoRoot
+                    | DiagnosticId::NotAString
+                    | DiagnosticId::OutsideRoot
+                    | DiagnosticId::Unresolved
+            )
+        )
     }));
 }
 
@@ -1702,7 +1725,7 @@ fn emit_fmir_target_rejection_preserves_delegation_message() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::CodegenSourceReemissionFailed))
         .expect("FMIR emit rejection should surface as codegen diagnostic");
     let rendered = crate::diagnostics::render_plain(diagnostic);
 
@@ -2151,7 +2174,12 @@ fn check_locale002_spellings(result: &crate::services::CheckDiagnosticsResult) -
     result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("LOCALE002"))
+        .filter(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+        })
         .filter_map(|d| {
             d.args
                 .iter()
@@ -2216,8 +2244,7 @@ fn check_misspelled_keyword_at_parse_error_keeps_locale002() {
 
 fn wrong_locale_diagnostic(result: &CheckDiagnosticsResult) -> Option<usize> {
     result.diagnostics.iter().position(|diagnostic| {
-        diagnostic.code == Some("LOCALE002")
-            && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("source_reads_as_other_locale")
+        diagnostic.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale)
             && radix_semantic::arg_value(&diagnostic.args, "detected") == Some("la")
     })
 }
@@ -2229,7 +2256,9 @@ fn assert_wrong_locale_reported_first(name: &str, source: &str) {
     let first_unknown = result
         .diagnostics
         .iter()
-        .position(|diagnostic| diagnostic.code == Some("SEM001"))
+        .position(|diagnostic| {
+            diagnostic.semantic_kind() == Some(crate::semantic::SemanticErrorKind::VariableUndefined)
+        })
         .expect("unknown identifier error");
     assert!(reported < first_unknown, "diagnostics: {:?}", result.diagnostics);
     assert!(!result.diagnostics[reported].is_error(), "detection must not be an error");
@@ -2262,12 +2291,18 @@ fn check_wrong_locale_source_reports_locales002_once_and_first() {
         .diagnostics
         .iter()
         .enumerate()
-        .filter_map(|(index, diagnostic)| (diagnostic.code == Some("LOCALE002")).then_some(index))
+        .filter_map(|(index, diagnostic)| {
+            matches!(
+                diagnostic.diagnostic_id,
+                Some(DiagnosticId::LocaleKeywordSuggestion | DiagnosticId::SourceReadsAsOtherLocale)
+            )
+            .then_some(index)
+        })
         .collect();
     assert_eq!(notes.len(), 1, "diagnostics: {:?}", result.diagnostics);
     assert_eq!(
-        radix_semantic::arg_value(&result.diagnostics[notes[0]].args, "issue"),
-        Some("source_reads_as_other_locale")
+        result.diagnostics[notes[0]].diagnostic_id,
+        Some(DiagnosticId::SourceReadsAsOtherLocale)
     );
     let first_error = result
         .diagnostics
@@ -2288,10 +2323,7 @@ fn check_declared_locale_source_draws_no_locales002_note() {
     let notes: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == Some("LOCALE002")
-                && radix_semantic::arg_value(&diagnostic.args, "issue") == Some("source_reads_as_other_locale")
-        })
+        .filter(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale))
         .collect();
     assert!(notes.is_empty(), "diagnostics: {:?}", result.diagnostics);
 }
@@ -2322,7 +2354,7 @@ fn evm_emit_without_feature_fails_with_target_identity() {
     );
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diagnostic| {
-        diagnostic.issue() == Some("target_unavailable")
+        diagnostic.diagnostic_id == Some(DiagnosticId::CodegenTargetUnavailable)
             && diagnostic
                 .args
                 .iter()
@@ -2344,9 +2376,8 @@ fn evm_leaf_refusal_keeps_structured_reason_and_shape() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("evm_unsupported"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::EvmUnsupported))
         .expect("driver preserves the EVM refusal envelope");
-    assert_eq!(diagnostic.code, Some("PKG001"));
     assert!(
         diagnostic
             .args
@@ -2406,7 +2437,7 @@ fn check_resolves_frontmatter_locale_through_config_loader() {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -2427,7 +2458,7 @@ fn check_fails_closed_on_unresolvable_frontmatter_locale() {
         result
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("LOCALE003") && d.issue() == Some("load_failed")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::LoadFailed)),
         "expected LOCALE003 load_failed, got {:?}",
         result.diagnostics
     );
