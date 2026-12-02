@@ -241,6 +241,11 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "shape",
     "count_nonzero",
     "normalize",
+    // intrinsics — the float classification family's canonical keys are the
+    // standard IEEE terms (finite/infinite/nan) kept in English.
+    "finite",
+    "infinite",
+    "nan",
 ];
 
 /// The en keyword, type and intrinsic rows whose surface still equals the

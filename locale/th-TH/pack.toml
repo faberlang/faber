@@ -7300,7 +7300,7 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
-finite = "จำกัด"
+finite = "จํากัด"
 infinite = "อนันต์"
 nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.

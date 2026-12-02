@@ -1656,8 +1656,8 @@ message = "`@ {responsum}` viam ASCII inter apostrophos requirit"
 help = "scribe `@ {responsum} 'praefixum:nomen'` ante `{functio}` tractatricem"
 
 [diagnostics.E0342]
-message = "viae per exemplar post `@ {responsum}` differuntur"
-help = "unam viam exactam servi: `@ {responsum} 'praefixum:nomen'`"
+message = "viae per exemplar post `@ {ad}` differuntur"
+help = "unam viam exactam servi: `@ {ad} 'praefixum:nomen'`"
 
 [diagnostics.E0343]
 message = "`@ {conversio}` conversionem hospitis nominat; caput `{nucleum}` nucleum machinae nominat"

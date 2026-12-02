@@ -538,7 +538,11 @@ fn probe(source: &str, session: &Session) -> ProbeOutcome {
             // generator defect.
             let mentions_method = diagnostics.iter().any(|d| {
                 let lower = d.message.to_lowercase();
-                lower.contains("method")
+                // E1503 is the expected refusal of the immutable receiver by an
+                // imperative row: the probe then retries with `in`, so it is an
+                // admission result, not a generator defect.
+                d.code == Some("E1503")
+                    || lower.contains("method")
                     || lower.contains("intrinsic")
                     || d.args.iter().any(|a| {
                         a.value.contains("method")
