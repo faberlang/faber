@@ -34,6 +34,7 @@ pub(crate) fn reduction_binder_conversion_refusal_if_carried(
     expr: &HirExpression,
 ) -> Option<CodegenError> {
     let HirExpressionKind::Reduction {
+        lockstep,
         prelude,
         raw_binding,
         ..
@@ -41,7 +42,10 @@ pub(crate) fn reduction_binder_conversion_refusal_if_carried(
     else {
         return None;
     };
-    (!prelude.is_empty() || raw_binding.is_some()).then_some(reduction_binder_conversion_refusal())
+    (!prelude.is_empty()
+        || raw_binding.is_some()
+        || lockstep.iter().any(|extra| extra.raw_binding.is_some()))
+    .then_some(reduction_binder_conversion_refusal())
 }
 
 /// The named refusal itself, for call sites that have already matched the

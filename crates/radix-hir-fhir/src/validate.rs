@@ -538,6 +538,9 @@ fn collect_expr_defs(
             for extra in lockstep {
                 collect_expr_defs(&extra.source, registry);
                 registry.insert(extra.binding.0);
+                if let Some((id, _)) = extra.raw_binding {
+                    registry.insert(id);
+                }
             }
             for (id, _) in coordinates.iter().chain(walk_coordinates) {
                 registry.insert(*id);
@@ -1004,6 +1007,7 @@ struct ReductionPreludeFacts {
     prelude: Vec<ReductionPreludeStatement>,
     binding: Option<radix_types::DefId>,
     raw_binding: Option<radix_types::DefId>,
+    lockstep: Vec<(radix_types::DefId, Option<radix_types::DefId>)>,
     has_body: bool,
 }
 
@@ -1046,6 +1050,7 @@ impl radix_hir::visit::HirVisitor for ReductionWitnessInventory {
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         self.record(expr.id);
         if let radix_hir::HirExpressionKind::Reduction {
+            lockstep,
             prelude,
             binding,
             raw_binding,
@@ -1065,12 +1070,17 @@ impl radix_hir::visit::HirVisitor for ReductionWitnessInventory {
                     },
                 })
                 .collect();
+            let lockstep = lockstep
+                .iter()
+                .map(|extra| (extra.binding.0, extra.raw_binding.map(|(id, _)| id)))
+                .collect();
             self.reductions.push((
                 expr.id,
                 ReductionPreludeFacts {
                     prelude,
                     binding: binding.map(|(id, _)| id),
                     raw_binding: raw_binding.map(|(id, _)| id),
+                    lockstep,
                     has_body: body.is_some(),
                 },
             ));
@@ -2573,6 +2583,10 @@ pub(crate) fn validate_referential_integrity(
                     validate_expr(&extra.source, checks)?;
                     checks.check_def(extra.binding.0)?;
                     checks.check_symbol(extra.binding.1)?;
+                    if let Some((id, name)) = extra.raw_binding {
+                        checks.check_def(id)?;
+                        checks.check_symbol(name)?;
+                    }
                 }
                 for (id, name) in coordinates.iter().chain(walk_coordinates) {
                     checks.check_def(*id)?;
@@ -4658,18 +4672,37 @@ fn validate_reduction_preludes(
         if facts.binding.is_none() || !facts.has_body {
             return Err(invalid("reduction_prelude_requires_term", reduction.0));
         }
-        let Some(raw) = facts.raw_binding else {
+        let mut authored_binders = Vec::with_capacity(1 + facts.lockstep.len());
+        if let Some(primary) = facts.binding {
+            authored_binders.push(primary);
+        }
+        authored_binders.extend(facts.lockstep.iter().map(|(def_id, _)| *def_id));
+
+        let mut converted_slots = Vec::new();
+        if let (Some(primary), Some(raw)) = (facts.binding, facts.raw_binding) {
+            converted_slots.push((primary, raw));
+        }
+        for &(extra_def, extra_raw) in &facts.lockstep {
+            if let Some(raw) = extra_raw {
+                converted_slots.push((extra_def, raw));
+            }
+        }
+        if converted_slots.is_empty() {
             return Err(invalid(
                 "reduction_prelude_requires_raw_binding",
                 reduction.0,
             ));
-        };
-        if facts.binding == Some(raw) {
-            return Err(invalid(
-                "reduction_prelude_raw_binding_aliases_authored",
-                reduction.0,
-            ));
         }
+        let mut seen_raws = FxHashSet::default();
+        for &(_, raw) in &converted_slots {
+            if authored_binders.contains(&raw) || !seen_raws.insert(raw) {
+                return Err(invalid(
+                    "reduction_prelude_raw_binding_aliases_authored",
+                    reduction.0,
+                ));
+            }
+        }
+        let mut next_slot = 0usize;
         for stmt in &facts.prelude {
             let Some((def_id, initialized)) = stmt.local else {
                 return Err(invalid(
@@ -4684,11 +4717,26 @@ fn validate_reduction_preludes(
                 ));
             }
             checks.check_def(def_id)?;
+            let is_converted = converted_slots
+                .iter()
+                .any(|&(authored, _)| authored == def_id);
+            if authored_binders.contains(&def_id) && !is_converted {
+                return Err(invalid(
+                    "reduction_prelude_requires_raw_binding",
+                    reduction.0,
+                ));
+            }
+            if next_slot < converted_slots.len() && converted_slots[next_slot].0 == def_id {
+                next_slot += 1;
+            }
         }
-        let Some((final_def, _)) = facts.prelude.last().and_then(|stmt| stmt.local) else {
-            continue;
-        };
-        if facts.binding != Some(final_def) {
+        let final_def = facts
+            .prelude
+            .last()
+            .and_then(|stmt| stmt.local)
+            .map(|(id, _)| id);
+        let expected_final = converted_slots.last().map(|(id, _)| *id);
+        if next_slot != converted_slots.len() || final_def != expected_final {
             return Err(invalid(
                 "reduction_prelude_requires_authored_final_binder",
                 reduction.0,

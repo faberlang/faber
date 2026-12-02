@@ -2143,6 +2143,9 @@ pub struct HirReductionLockstep {
 
     /// The element binder paired with this source and visible in the reduction body.
     pub binding: (DefId, Symbol),
+
+    /// Hidden raw-element binder paired with a converted lockstep binder's prelude local.
+    pub raw_binding: Option<(DefId, Symbol)>,
 }
 
 /// Authored thread execution mode.

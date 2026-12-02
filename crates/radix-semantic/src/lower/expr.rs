@@ -378,6 +378,9 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
                 // source member lands in a hidden definition and the authored name
                 // holds the converted value, spliced ahead of the filter and term.
                 let raw_id = lowerer.next_def_id();
+                let raw_name = lowerer
+                    .interner
+                    .intern(&format!("__reducta_raw_{}", raw_id.0));
                 let (stmt, local_id) = lowerer.lower_itera_conversio_tail(
                     ident,
                     raw_id,
@@ -388,6 +391,7 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
                 return HirReductionLockstep {
                     source,
                     binding: (local_id, ident.name),
+                    raw_binding: Some((raw_id, raw_name)),
                 };
             }
             let id = lowerer.next_def_id();
@@ -395,6 +399,7 @@ fn lower_reducta(lowerer: &mut Lowerer, reduction: &radix_syntax::ReduceExpr) ->
             HirReductionLockstep {
                 source,
                 binding: (id, ident.name),
+                raw_binding: None,
             }
         })
         .collect();

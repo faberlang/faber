@@ -1624,7 +1624,7 @@ fn lockstep_reduction_refuses_by_name_without_lowering_the_source() {
         ty: Some(interval),
         span: Span::default(),
     };
-    let lockstep = HirReductionLockstep { source: source.clone(), binding: (DefId(9), Symbol(11)) };
+    let lockstep = HirReductionLockstep { source: source.clone(), binding: (DefId(9), Symbol(11)), raw_binding: None };
     let reduction = HirExpression {
         id: HirId(4),
         kind: HirExpressionKind::Reduction {

@@ -588,6 +588,9 @@ impl HirVisitorMut for DefRewriter<'_> {
                     self.def(def_id);
                 }
                 for extra in lockstep {
+                    if let Some((def_id, _)) = &mut extra.raw_binding {
+                        self.def(def_id);
+                    }
                     self.def(&mut extra.binding.0);
                 }
             }

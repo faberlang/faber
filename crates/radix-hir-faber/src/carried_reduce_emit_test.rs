@@ -475,6 +475,7 @@ fn lockstep_reduction_emits_localized_and_sources_and_binders() {
             lockstep: vec![radix_hir::HirReductionLockstep {
                 source: path_expr(302, DefId(2)),
                 binding: (DefId(4), y),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),

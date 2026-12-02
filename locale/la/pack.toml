@@ -4217,10 +4217,6 @@ help = "ligamen locale muta aut `{immutata}` remove"
 message = "reddet requires an async function"
 help = "Use the async return form in a `{fiet}` function to await a promise and return its value"
 
-[diagnostics.E0990]
-message = "conversio ligaminis reductae nondum sustinetur"
-help = "converte ubi nomen adhibetur, exempli gratia '(j ↦ f32)'"
-
 [diagnostics.E0991]
 message = "corpus reductionis vocare potest tantum intrinseca machinae, fragmenta, et adiutores nuclei privatos: {reason}"
 help = "voca extra reductionem, aut voca adiutorem nuclei privatum"

@@ -1034,7 +1034,6 @@ define_legacy_bridge! {
     (ReadonlyMutParamForbidden, "SEM010", Some("readonly_mut_param_forbidden")),
     (ReadonlyMutationForbidden, "SEM010", Some("readonly_mutation_forbidden")),
     (ReddetRequiresAsyncFunction, "SEM010", Some("reddet_requires_async_function")),
-    (ReductionBinderConversionUnsupported, "SEM010", Some("reducta_binder_conversio_unsupported")),
     (ReductionBodyContext, "SEM010", Some("reducta_body_context")),
     (ReductionBodyEffect, "SEM010", Some("reducta_body_effect")),
     (ReductionBodyForbidsCatch, "SEM010", Some("reducta_body_forbids_cape")),

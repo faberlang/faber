@@ -76,6 +76,7 @@ fn reduction_node_round_trips_through_fhir_validation() {
                     span: Span::default(),
                 },
                 binding: (radix_types::DefId(44), radix_lexer::Symbol(1)),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: vec![(radix_types::DefId(45), radix_lexer::Symbol(1))],
@@ -782,6 +783,261 @@ fn reduction_prelude_witness_covers_round_trips_and_malformed_wire() {
     local.def_id = DefId(48);
     assert!(has_issue(
         &decode_error(&final_binder),
+        "reduction_prelude_requires_authored_final_binder"
+    ));
+}
+
+#[test]
+fn lockstep_reduction_prelude_witnesses_validate_per_binder_pairs() {
+    use radix_hir::{
+        HirBlock, HirExpression, HirExpressionKind, HirId, HirLiteral, HirLocal,
+        HirReductionLockstep, HirReductionOp, HirStatement, HirStatementKind,
+    };
+    use radix_lexer::{Span, Symbol};
+    use radix_types::{DefId, Primitive, TypeTable};
+
+    const { assert!(SCHEMA_VERSION >= 127) };
+
+    let make_artifact = |convert_primary: bool, convert_extra: bool| {
+        let mut artifact = stub_artifact();
+        let types = TypeTable::new();
+        let number_type = types.primitive(Primitive::Int);
+        artifact.types = types.snapshot();
+        let mut prelude = Vec::new();
+        let mut locals = Vec::new();
+        if convert_primary {
+            prelude.push(HirStatement {
+                id: HirId(10),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: DefId(46),
+                    name: Symbol(1),
+                    ty: Some(number_type),
+                    init: Some(HirExpression {
+                        id: HirId(11),
+                        kind: HirExpressionKind::Path(DefId(47)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span: Span::default(),
+            });
+            locals.push(HirId(10));
+        }
+        if convert_extra {
+            prelude.push(HirStatement {
+                id: HirId(12),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: DefId(44),
+                    name: Symbol(1),
+                    ty: Some(number_type),
+                    init: Some(HirExpression {
+                        id: HirId(13),
+                        kind: HirExpressionKind::Path(DefId(48)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    }),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+                span: Span::default(),
+            });
+            locals.push(HirId(12));
+        }
+        let expression = HirExpression {
+            id: HirId(2),
+            kind: HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source: Box::new(HirExpression {
+                    id: HirId(3),
+                    kind: HirExpressionKind::Literal(HirLiteral::Int(1)),
+                    ty: Some(number_type),
+                    span: Span::default(),
+                }),
+                lockstep: vec![HirReductionLockstep {
+                    source: HirExpression {
+                        id: HirId(4),
+                        kind: HirExpressionKind::Literal(HirLiteral::Int(2)),
+                        ty: Some(number_type),
+                        span: Span::default(),
+                    },
+                    binding: (DefId(44), Symbol(1)),
+                    raw_binding: convert_extra.then_some((DefId(48), Symbol(1))),
+                }],
+                coordinates: Vec::new(),
+                walk_coordinates: Vec::new(),
+                group: None,
+                filum: false,
+                binding: Some((DefId(46), Symbol(1))),
+                filter: None,
+                body: Some(HirBlock::simple(
+                    vec![HirStatement {
+                        id: HirId(5),
+                        kind: HirStatementKind::Return(Some(HirExpression {
+                            id: HirId(6),
+                            kind: HirExpressionKind::Path(DefId(44)),
+                            ty: Some(number_type),
+                            span: Span::default(),
+                        })),
+                        span: Span::default(),
+                    }],
+                    None,
+                    Span::default(),
+                )),
+                identity: None,
+                mutable: false,
+                prelude,
+                raw_binding: convert_primary.then_some((DefId(47), Symbol(1))),
+            },
+            ty: Some(number_type),
+            span: Span::default(),
+        };
+        let radix_hir::HirItemKind::Function(function) = &mut artifact.hir.items[0].kind else {
+            panic!("stub artifact must contain a function");
+        };
+        function.body = Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(1),
+                kind: HirStatementKind::Expr(expression),
+                span: Span::default(),
+            }],
+            None,
+            Span::default(),
+        ));
+        if !locals.is_empty() {
+            artifact
+                .presentation
+                .reduction_preludes
+                .push(radix_hir::HirReductionPrelude {
+                    reduction: HirId(2),
+                    locals,
+                });
+        }
+        artifact
+    };
+
+    let decode_error = |artifact: &HirArtifact| {
+        let bytes = crate::encode(artifact).expect("encode lockstep artifact");
+        crate::decode(&bytes).expect_err("malformed lockstep artifact must be refused")
+    };
+    let has_issue = |error: &crate::HirArtifactError, expected: &str| matches!(error, crate::HirArtifactError::InvalidPresentation { issue, .. } if *issue == expected);
+
+    for (primary, extra) in [(false, true), (true, true), (true, false)] {
+        let artifact = make_artifact(primary, extra);
+        let postcard = crate::encode(&artifact).expect("postcard encode");
+        let decoded = crate::decode(&postcard).expect("postcard decode");
+        assert_eq!(
+            decoded.presentation.reduction_preludes,
+            artifact.presentation.reduction_preludes
+        );
+        let msgpack = crate::msgpack::encode_msgpack(&artifact).expect("msgpack encode");
+        let decoded = crate::msgpack::decode_msgpack(&msgpack).expect("msgpack decode");
+        assert_eq!(
+            decoded.presentation.reduction_preludes,
+            artifact.presentation.reduction_preludes
+        );
+    }
+
+    // Extra prelude local without extra raw_binding is refused even when primary is converted.
+    let mut missing_extra_raw = make_artifact(true, true);
+    let radix_hir::HirItemKind::Function(function) = &mut missing_extra_raw.hir.items[0].kind
+    else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        lockstep, prelude, ..
+    } = &mut outer.kind
+    else {
+        unreachable!()
+    };
+    lockstep[0].raw_binding = None;
+    let HirStatementKind::Local(local) = &mut prelude[1].kind else {
+        unreachable!()
+    };
+    local.init.as_mut().unwrap().kind = HirExpressionKind::Path(DefId(47));
+    assert!(has_issue(
+        &decode_error(&missing_extra_raw),
+        "reduction_prelude_requires_raw_binding"
+    ));
+
+    // Extra raw_binding aliasing the primary authored binder is refused.
+    let mut extra_aliases_primary = make_artifact(false, true);
+    let radix_hir::HirItemKind::Function(function) = &mut extra_aliases_primary.hir.items[0].kind
+    else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        lockstep, prelude, ..
+    } = &mut outer.kind
+    else {
+        unreachable!()
+    };
+    lockstep[0].raw_binding = Some((DefId(46), Symbol(1)));
+    let HirStatementKind::Local(local) = &mut prelude[0].kind else {
+        unreachable!()
+    };
+    local.init.as_mut().unwrap().kind = HirExpressionKind::Path(DefId(46));
+    assert!(has_issue(
+        &decode_error(&extra_aliases_primary),
+        "reduction_prelude_raw_binding_aliases_authored"
+    ));
+
+    // Duplicate raw_binding across primary and lockstep is refused.
+    let mut duplicate_raw = make_artifact(true, true);
+    let radix_hir::HirItemKind::Function(function) = &mut duplicate_raw.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction {
+        lockstep, prelude, ..
+    } = &mut outer.kind
+    else {
+        unreachable!()
+    };
+    lockstep[0].raw_binding = Some((DefId(47), Symbol(1)));
+    let HirStatementKind::Local(local) = &mut prelude[1].kind else {
+        unreachable!()
+    };
+    local.init.as_mut().unwrap().kind = HirExpressionKind::Path(DefId(47));
+    assert!(has_issue(
+        &decode_error(&duplicate_raw),
+        "reduction_prelude_raw_binding_aliases_authored"
+    ));
+
+    // Swapped prelude order (lockstep local before primary local) is refused.
+    let mut swapped = make_artifact(true, true);
+    let radix_hir::HirItemKind::Function(function) = &mut swapped.hir.items[0].kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(outer) = &mut function.body.as_mut().unwrap().statements[0].kind
+    else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { prelude, .. } = &mut outer.kind else {
+        unreachable!()
+    };
+    prelude.swap(0, 1);
+    swapped.presentation.reduction_preludes[0].locals.swap(0, 1);
+    assert!(has_issue(
+        &decode_error(&swapped),
         "reduction_prelude_requires_authored_final_binder"
     ));
 }

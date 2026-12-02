@@ -43,7 +43,11 @@ fn analyzed(target: Target) -> AnalyzedModule {
         kind: HirExpressionKind::Reduction {
             op: radix_hir::HirReductionOp::Sum,
             source: Box::new(path(FIRST, 21, tensor)),
-            lockstep: vec![HirReductionLockstep { source: path(SECOND, 22, tensor), binding: (EXTRA, Symbol(9)) }],
+            lockstep: vec![HirReductionLockstep {
+                source: path(SECOND, 22, tensor),
+                binding: (EXTRA, Symbol(9)),
+                raw_binding: None,
+            }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
             group: None,
@@ -758,7 +762,11 @@ fn haskell_range_lockstep_unsupported_clauses_are_refused() {
                             };
                             let mut value = (**end).clone();
                             value.id = HirId(902);
-                            lockstep.push(HirReductionLockstep { source: value, binding: (DefId(903), Symbol(0)) });
+                            lockstep.push(HirReductionLockstep {
+                                source: value,
+                                binding: (DefId(903), Symbol(0)),
+                                raw_binding: None,
+                            });
                         }
                         "bodyless" => {
                             *binding = None;

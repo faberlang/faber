@@ -108,6 +108,7 @@ impl radix_lexer::KeywordPack for Locale {
             "fn" => Some("functio"),
             "return" => Some("redde"),
             "from" => Some("ex"),
+            "with" => Some("cum"),
             "let" => Some("sit"),
             "if" => Some("si"),
             _ => None,
@@ -166,6 +167,7 @@ impl crate::surface::KeywordSurface for Locale {
         if self.0 {
             match key {
                 "sit" => "let",
+                "cum" => "with",
                 "functio" => "fn",
                 "redde" => "return",
                 _ => key,
@@ -255,6 +257,47 @@ fn reduction_prelude_two_emissions_in_both_locales() {
                     "{first}"
                 );
             }
+            let second = emit_witnessed(&first, &locale);
+            assert_eq!(first, second);
+        }
+    }
+}
+
+#[test]
+fn lockstep_reduction_binder_conversions_reemit_in_both_locales() {
+    for english in [false, true] {
+        let locale = Locale(english);
+        let (fun, ret, from, with, let_, if_, int, float) = if english {
+            ("fn", "return", "from", "with", "let", "if", "int", "float")
+        } else {
+            (
+                "functio", "redde", "ex", "cum", "sit", "si", "numerus", "fractus",
+            )
+        };
+        let cases = [
+            (
+                format!(
+                    "{fun} f(tensor<{int}, [4]> a, tensor<{int}, [4]> b) → {float} {{ {ret} ∑ {from} a {with} b {let_} x ↦ {float} {with} y ↦ {float} {if_} y ≻ 0.0 ∴ x + y }}"
+                ),
+                format!("{let_} x ↦ {float} {with} y ↦ {float}"),
+            ),
+            (
+                format!(
+                    "{fun} f(tensor<{int}, [4]> a, tensor<{int}, [4]> b) → {float} {{ {ret} ∑ {from} a {with} b {let_} x {with} y ↦ {float} {if_} y ≻ 0.0 ∴ (x ↦ {float}) + y }}"
+                ),
+                format!("{let_} x {with} y ↦ {float}"),
+            ),
+            (
+                format!(
+                    "{fun} f(tensor<{int}, [4]> a, tensor<{int}, [4]> b) → {float} {{ {ret} ∑ {from} a {with} b {let_} x ↦ {float} {with} y ∴ x + (y ↦ {float}) }}"
+                ),
+                format!("{let_} x ↦ {float} {with} y"),
+            ),
+        ];
+        for (source, expected_head) in cases {
+            let first = emit_witnessed(&source, &locale);
+            assert!(first.contains(&expected_head), "{first}");
+            assert!(!first.contains("__reducta_raw_"), "{first}");
             let second = emit_witnessed(&first, &locale);
             assert_eq!(first, second);
         }

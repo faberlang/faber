@@ -82,7 +82,7 @@ macro_rules! define_diagnostic_registry {
 }
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
-pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[];
+pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990"];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
 ///
@@ -1172,7 +1172,6 @@ define_diagnostic_registry! {
     (ReadonlyMutParamForbidden, "E0987", Error),
     (ReadonlyMutationForbidden, "E0988", Error),
     (ReddetRequiresAsyncFunction, "E0989", Error),
-    (ReductionBinderConversionUnsupported, "E0990", Error),
     (ReductionBodyContext, "E0991", Error),
     (ReductionBodyEffect, "E0992", Error),
     (ReductionBodyForbidsCatch, "E0993", Error),

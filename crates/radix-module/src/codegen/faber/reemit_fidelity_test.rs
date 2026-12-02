@@ -274,6 +274,58 @@ fn reduction_binder_conversion_tail_round_trips_through_production_witnesses() {
     }
 }
 
+/// Lockstep `sit x [↦ T] cum y [↦ U]` binder conversions survive the full
+/// production driver path in both locales, preserving per-binder tails,
+/// fallbacks, and filters idempotently without leaking synthetic raw binders.
+#[test]
+fn lockstep_reduction_binder_conversion_tails_round_trip_through_production_witnesses() {
+    for (locale_name, fun, ret, from, with, let_, if_, int) in [
+        ("la", "functio", "redde", "ex", "cum", "sit", "si", "numerus"),
+        ("en", "fn", "return", "from", "with", "let", "if", "int"),
+    ] {
+        let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale_name))
+            .unwrap_or_else(|error| panic!("{locale_name} pack loads: {error:?}"));
+        let session = crate::driver::Session::new(
+            crate::driver::Config::default()
+                .with_latin_locale()
+                .with_resolved_locale_pack(pack.clone()),
+        );
+        let cases = [
+            (
+                format!(
+                    "{fun} mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → {int} {{ {ret} ∑ {from} a {with} b {let_} j ↦ {int} {with} k ↦ u8 ⊥ 7 {if_} k ≻ 2 ∴ j + k }}\n"
+                ),
+                format!("{let_} j ↦ {int} {with} k ↦ u8 ⊥ 7"),
+            ),
+            (
+                format!(
+                    "{fun} mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → {int} {{ {ret} ∑ {from} a {with} b {let_} j {with} k ↦ {int} ⊥ 7 {if_} k ≻ 2 ∴ (j ↦ {int}) + k }}\n"
+                ),
+                format!("{let_} j {with} k ↦ {int} ⊥ 7"),
+            ),
+        ];
+        for (source, expected) in cases {
+            let emit = |input: &str| {
+                let result = reemit_faber(&session, &pack, "reducta-lockstep-tail.fab", input);
+                assert!(
+                    result.success(),
+                    "{locale_name}: {:?}",
+                    result
+                        .diagnostics
+                        .iter()
+                        .map(|diagnostic| diagnostic.diagnostic_id)
+                        .collect::<Vec<_>>()
+                );
+                result.output.expect("re-emitted program").code
+            };
+            let first = emit(&source);
+            assert!(first.contains(&expected), "{locale_name}: {first}");
+            assert!(!first.contains("__reducta_raw_"), "{locale_name}: {first}");
+            assert_eq!(emit(&first), first, "{locale_name} lockstep tail output is not idempotent");
+        }
+    }
+}
+
 /// `ordinata via Dir (ex | de) source [body]` re-emits at the source locale,
 /// the loop binder stays the loop's, the words stay plain identifiers
 /// elsewhere, and every target types the node.

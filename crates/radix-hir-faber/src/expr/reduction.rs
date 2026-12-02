@@ -36,6 +36,7 @@ struct BinderBodyClause<'a> {
     extra_binders: &'a [(DefId, Symbol)],
     filter: Option<&'a HirExpression>,
     conversion: Option<&'a HirExpression>,
+    extra_conversions: &'a [Option<&'a HirExpression>],
     body: &'a HirBlock,
     mutable: bool,
     allow_compact_therefore: bool,
@@ -117,22 +118,13 @@ impl crate::FaberCodegen<'_> {
             body,
             identity,
             mutable,
-            prelude,
-            raw_binding,
             ..
         } = &expr.kind
         else {
             return;
         };
 
-        let conversion = self.find_reduction_binder_conversion(
-            expr.id,
-            prelude,
-            *binding,
-            *raw_binding,
-            *mutable,
-            body.is_some(),
-        );
+        let (conversion, extra_conversions) = self.find_reduction_binder_conversions(expr);
         self.write_reduction_head(*op, body.is_some() || filter.is_some(), env.surface, writer);
         writer.write(" ");
         self.write_reduction_source(source, true, env, writer);
@@ -163,6 +155,7 @@ impl crate::FaberCodegen<'_> {
                     extra_binders: &extra_binders,
                     filter: filter.as_deref(),
                     conversion,
+                    extra_conversions: &extra_conversions,
                     body,
                     mutable: *mutable,
                     allow_compact_therefore: identity.is_none(),
@@ -191,19 +184,32 @@ impl crate::FaberCodegen<'_> {
         }
     }
 
-    /// Recover only a witnessed conversion that can be represented by a head tail.
-    fn find_reduction_binder_conversion<'a>(
+    /// Recover witnessed per-binder conversions that can be represented by head tails.
+    fn find_reduction_binder_conversions<'a>(
         &self,
-        id: HirId,
-        prelude: &'a [radix_hir::HirStatement],
-        binding: Option<(DefId, Symbol)>,
-        raw: Option<(DefId, Symbol)>,
-        mutable: bool,
-        has_body: bool,
-    ) -> Option<&'a HirExpression> {
+        expr: &'a HirExpression,
+    ) -> (Option<&'a HirExpression>, Vec<Option<&'a HirExpression>>) {
+        let HirExpressionKind::Reduction {
+            lockstep,
+            binding,
+            body,
+            mutable,
+            prelude,
+            raw_binding,
+            ..
+        } = &expr.kind
+        else {
+            return (None, Vec::new());
+        };
+        let id = expr.id;
+        let binding = *binding;
+        let raw = *raw_binding;
+        let mutable = *mutable;
+        let has_body = body.is_some();
         let witnesses = self.presentation.loops.reduction_preludes.get(&id);
-        if prelude.is_empty() && witnesses.is_none() && raw.is_none() {
-            return None;
+        let any_raw = raw.is_some() || lockstep.iter().any(|extra| extra.raw_binding.is_some());
+        if prelude.is_empty() && witnesses.is_none() && !any_raw {
+            return (None, vec![None; lockstep.len()]);
         }
         let issue = if prelude.is_empty() && witnesses.is_some() {
             "reduction_prelude_witness_orphan"
@@ -216,50 +222,85 @@ impl crate::FaberCodegen<'_> {
             let [ids] = witnesses?.as_slice() else {
                 return None;
             };
-            // Multiple prelude locals cannot be represented by a single authored tail.
-            let [statement] = prelude else { return None };
-            if ids.as_slice() != [statement.id] {
+            if !has_body || ids.len() != prelude.len() {
                 return None;
             }
-            let HirStatementKind::Local(local) = &statement.kind else {
-                return None;
-            };
-            let (binder, name) = binding?;
-            let (raw_id, _) = raw?;
-            if local.def_id != binder
-                || local.name != name
-                || binder == raw_id
-                || local.mutable != mutable
-                || !has_body
-                || local.is_await
-                || local.runtime_provided
-                || local.await_store.is_some()
-                || !matches!(local.size, radix_hir::HirLocalSize::None)
+            if ids
+                .iter()
+                .zip(prelude)
+                .any(|(witness_id, stmt)| *witness_id != stmt.id)
             {
                 return None;
             }
-            let init = local.init.as_ref()?;
-            let HirExpressionKind::Conversion {
-                source,
-                implicit: None,
-                ..
-            } = &init.kind
-            else {
-                return None;
-            };
-            if !matches!(source.kind, HirExpressionKind::Path(id) if id == raw_id) {
+            let (primary_id, primary_name) = binding?;
+            let mut authored_binders = Vec::with_capacity(1 + lockstep.len());
+            authored_binders.push(primary_id);
+            authored_binders.extend(lockstep.iter().map(|extra| extra.binding.0));
+
+            let mut converted_slots = Vec::new();
+            if let Some((raw_id, _)) = raw {
+                converted_slots.push((None, primary_id, primary_name, raw_id));
+            }
+            for (index, extra) in lockstep.iter().enumerate() {
+                if let Some((raw_id, _)) = extra.raw_binding {
+                    converted_slots.push((Some(index), extra.binding.0, extra.binding.1, raw_id));
+                }
+            }
+            if converted_slots.is_empty() || converted_slots.len() != prelude.len() {
                 return None;
             }
-            Some(init)
+
+            let mut primary_conversion = None;
+            let mut extra_conversions = vec![None; lockstep.len()];
+            let mut seen_raws = Vec::with_capacity(converted_slots.len());
+            for ((slot_index, binder_id, binder_name, raw_id), statement) in
+                converted_slots.into_iter().zip(prelude)
+            {
+                if authored_binders.contains(&raw_id) || seen_raws.contains(&raw_id) {
+                    return None;
+                }
+                seen_raws.push(raw_id);
+                let HirStatementKind::Local(local) = &statement.kind else {
+                    return None;
+                };
+                if local.def_id != binder_id
+                    || local.name != binder_name
+                    || local.mutable != mutable
+                    || local.is_await
+                    || local.runtime_provided
+                    || local.await_store.is_some()
+                    || !matches!(local.size, radix_hir::HirLocalSize::None)
+                {
+                    return None;
+                }
+                let init = local.init.as_ref()?;
+                let HirExpressionKind::Conversion {
+                    source,
+                    implicit: None,
+                    ..
+                } = &init.kind
+                else {
+                    return None;
+                };
+                if !matches!(source.kind, HirExpressionKind::Path(path_id) if path_id == raw_id) {
+                    return None;
+                }
+                if let Some(index) = slot_index {
+                    extra_conversions[index] = Some(init);
+                } else {
+                    primary_conversion = Some(init);
+                }
+            }
+            Some((primary_conversion, extra_conversions))
         };
-        if let Some(init) = valid() {
-            return Some(init);
+        if let Some(recovered) = valid() {
+            return recovered;
         }
         self.record_type_emission_error(CodegenError {
             message: "reduction prelude cannot be re-emitted faithfully".into(),
             args: vec![DiagnosticArg::new("issue", issue)],
         });
-        None
+        (None, vec![None; lockstep.len()])
     }
 
     /// Emit the reduction head glyph (`∑`/`∏`/`∀`/`∃`) or `reducta via <op>`.
@@ -514,6 +555,7 @@ impl crate::FaberCodegen<'_> {
                     extra_binders: &[],
                     filter: None,
                     conversion: None,
+                    extra_conversions: &[],
                     body,
                     mutable: *mutable,
                     allow_compact_therefore: false,
@@ -539,11 +581,15 @@ impl crate::FaberCodegen<'_> {
             writer.write(" ↦ ");
             self.write_scan_conversion_tail(conversion, env, writer);
         }
-        for &(_, extra) in clause.extra_binders {
+        for (index, &(_, extra)) in clause.extra_binders.iter().enumerate() {
             writer.write(" ");
             writer.write(env.surface.contextual_keyword(radix_lexer::KeywordId::Cum));
             writer.write(" ");
             writer.write(&self.symbol_to_string(extra));
+            if let Some(conversion) = clause.extra_conversions.get(index).copied().flatten() {
+                writer.write(" ↦ ");
+                self.write_scan_conversion_tail(conversion, env, writer);
+            }
         }
         if let Some(filter) = clause.filter {
             writer.write(" ");

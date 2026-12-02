@@ -69,6 +69,7 @@ fn reduction(
             lockstep: vec![HirReductionLockstep {
                 source: extra_source,
                 binding: (EXTRA, Symbol(7)),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),

@@ -4349,10 +4349,6 @@ help = "mutate a local binding instead or remove `{immutata}`"
 message = "reddet requires an async function"
 help = "use the async return form in a `{fiet}` function to await a promise and return its value"
 
-[diagnostics.E0990]
-message = "reduction binder conversion is not yet supported"
-help = "convert at the use site instead, for example `(j ↦ f32)`"
-
 [diagnostics.E0991]
 message = "a reduction body can call only device intrinsics, fragments and private kernel helpers: {reason}"
 help = "move the work before the reduction, or make the helper a private `@ {nucleum}` function"

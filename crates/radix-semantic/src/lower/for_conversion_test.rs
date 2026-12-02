@@ -690,6 +690,11 @@ fn reducta_lockstep_tails_lower_into_the_prelude_in_binder_order() {
         raws[0].1, raw_primary,
         "the primary converts its raw member"
     );
+    let raw_extra = extra.raw_binding.expect("lockstep raw binder").0;
+    assert_eq!(
+        raws[1].1, raw_extra,
+        "the lockstep binder converts its own raw member"
+    );
     assert_ne!(raws[1].1, raw_primary, "each binder has its own hidden raw");
     assert_ne!(raws[1].1, extra.binding.0);
     assert_ne!(raws[1].1, binding.0);
@@ -731,10 +736,23 @@ fn reducta_extras_only_prelude_keeps_the_primary_at_the_raw_element() {
     let binding = binding.expect("authored primary binder");
     let extra = lockstep.first().expect("one lockstep binder");
     assert!(raw_binding.is_none(), "the primary binder is not converted");
+    let raw_extra = extra.raw_binding.expect("lockstep raw binder").0;
+    assert_ne!(raw_extra, extra.binding.0);
+    assert_ne!(raw_extra, binding.0);
     assert_eq!(prelude.len(), 1, "only the converted member has a local");
     let HirStatementKind::Local(local) = &prelude[0].kind else {
         panic!("prelude statement is an initialized local");
     };
     assert_eq!(local.def_id, extra.binding.0);
     assert_ne!(binding.0, extra.binding.0);
+    let Some(init) = &local.init else {
+        panic!("conversion local needs an init");
+    };
+    let HirExpressionKind::Conversion { source, .. } = &init.kind else {
+        panic!("expected Conversion init, got {:?}", init.kind);
+    };
+    assert!(
+        matches!(source.kind, HirExpressionKind::Path(id) if id == raw_extra),
+        "lockstep prelude local must convert its own raw binder"
+    );
 }

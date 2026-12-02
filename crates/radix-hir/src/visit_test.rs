@@ -525,10 +525,12 @@ fn reduction_lockstep_terms_and_definitions_keep_authored_order() {
                 crate::nodes::HirReductionLockstep {
                     source: expr(2, HirExpressionKind::Empty),
                     binding: (DefId(14), Symbol(14)),
+                    raw_binding: None,
                 },
                 crate::nodes::HirReductionLockstep {
                     source: expr(3, HirExpressionKind::Empty),
                     binding: (DefId(15), Symbol(15)),
+                    raw_binding: None,
                 },
             ],
             coordinates: vec![(DefId(10), Symbol(10))],

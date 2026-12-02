@@ -57,6 +57,7 @@ fn lockstep_module(integer: radix_types::TypeId) -> HirModule {
             lockstep: vec![HirReductionLockstep {
                 source: path(YS, HirId(13)),
                 binding: (SECOND, Symbol(5)),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),
@@ -127,6 +128,7 @@ fn lockstep_joined_source_is_an_enclosing_flow_read_and_the_body_binder_is_accep
             lockstep: vec![HirReductionLockstep {
                 source: path(YS, HirId(23)),
                 binding: (SECOND, Symbol(5)),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),

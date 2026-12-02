@@ -206,6 +206,9 @@ fn collect_bound_defs(function: &HirFunction) -> FxHashSet<DefId> {
                     }
                     for extra in lockstep {
                         self.defs.insert(extra.binding.0);
+                        if let Some((def_id, _)) = extra.raw_binding {
+                            self.defs.insert(def_id);
+                        }
                     }
                     for stmt in prelude {
                         if let HirStatementKind::Local(local) = &stmt.kind {
@@ -656,6 +659,9 @@ fn rewrite_template(
                     }
                     for extra in lockstep {
                         self.try_text(&mut extra.binding.1);
+                        if let Some((_, name)) = &mut extra.raw_binding {
+                            self.try_text(name);
+                        }
                     }
                 }
                 HirExpressionKind::CarriedReduction { carry, .. } => {

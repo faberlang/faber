@@ -102,6 +102,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
             lockstep: vec![HirReductionLockstep {
                 source: extra_source,
                 binding: (extra, Symbol(1)),
+                raw_binding: None,
             }],
             coordinates: vec![],
             walk_coordinates: vec![],
@@ -168,6 +169,7 @@ fn range_lockstep_checks_sources_and_binder_scope() {
         lockstep.push(HirReductionLockstep {
             source: range(last_end, HirRangeKind::Inclusive, true),
             binding: (DefId(502), Symbol(3)),
+            raw_binding: None,
         });
         let ty = checker.check_expr(&mut reduction);
         assert!(checker.errors.is_empty(), "{:?}", checker.errors);
@@ -244,6 +246,7 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
             lockstep: vec![HirReductionLockstep {
                 source: extra,
                 binding: (DefId(911), Symbol(1)),
+                raw_binding: None,
             }],
             coordinates: vec![],
             walk_coordinates: vec![],
@@ -481,6 +484,7 @@ fn range_lockstep_extra_binder_proves_index_and_does_not_escape() {
         lockstep: vec![HirReductionLockstep {
             source: range(4, HirRangeKind::Exclusive, true),
             binding: (DefId(602), Symbol(2)),
+            raw_binding: None,
         }],
         coordinates: vec![],
         walk_coordinates: vec![],
@@ -552,10 +556,12 @@ fn refused_non_range_lockstep_checks_sources_before_binders() {
             HirReductionLockstep {
                 source: range(3, HirRangeKind::Exclusive, true),
                 binding: (binder, Symbol(1)),
+                raw_binding: None,
             },
             HirReductionLockstep {
                 source: expr(HirExpressionKind::Path(binder)),
                 binding: (DefId(802), Symbol(2)),
+                raw_binding: None,
             },
         ],
         coordinates: vec![],
@@ -618,6 +624,7 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
                 lockstep: vec![HirReductionLockstep {
                     source: source(),
                     binding: (DefId(101), Symbol(1)),
+                    raw_binding: None,
                 }],
                 coordinates: vec![],
                 walk_coordinates: vec![],

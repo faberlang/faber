@@ -708,6 +708,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     lockstep.push(HirReductionLockstep {
         source: (**source).clone(),
         binding: binding.unwrap(),
+        raw_binding: None,
     });
     let err = crate::CCodegen::new(&hir, &analyzed.interner)
         .generate(&hir, &analyzed.types, &analyzed.interner)
@@ -740,6 +741,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     lockstep.push(HirReductionLockstep {
         source: boolean.clone(),
         binding: binding.unwrap(),
+        raw_binding: None,
     });
     let err = crate::CCodegen::new(&mixed_hir, &analyzed.interner)
         .generate(&mixed_hir, &analyzed.types, &analyzed.interner)
@@ -778,6 +780,7 @@ fn range_reductions_refuse_nonrange_lockstep() {
     bare_lockstep.push(HirReductionLockstep {
         source: boolean,
         binding: bare_binding.unwrap(),
+        raw_binding: None,
     });
     let err = crate::CCodegen::new(&bare_hir, &bare.interner)
         .generate(&bare_hir, &bare.types, &bare.interner)
@@ -1478,6 +1481,7 @@ fn implied_first_range_selects_members_and_evaluates_all_predicates() {
     lockstep.push(HirReductionLockstep {
         source: (**source).clone(),
         binding: other_binding.unwrap(),
+        raw_binding: None,
     });
     let code = crate::CCodegen::new(&trapping, &analyzed.interner)
         .generate(&trapping, &analyzed.types, &analyzed.interner)

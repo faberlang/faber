@@ -634,6 +634,9 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             }
             for extra in lockstep {
                 visitor.visit_def(extra.binding.0, extra.binding.1);
+                if let Some((id, name)) = extra.raw_binding {
+                    visitor.visit_def(id, name);
+                }
             }
             for stmt in prelude {
                 visitor.visit_stmt(stmt);
@@ -1498,6 +1501,9 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             }
             for extra in lockstep.iter() {
                 visitor.visit_def(extra.binding.0, extra.binding.1);
+                if let Some((id, name)) = extra.raw_binding {
+                    visitor.visit_def(id, name);
+                }
             }
             for stmt in prelude.iter_mut() {
                 visitor.visit_stmt_mut(stmt);

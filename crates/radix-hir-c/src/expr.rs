@@ -637,10 +637,14 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Reduction {
+                lockstep,
                 prelude,
                 raw_binding,
                 ..
-            } if !prelude.is_empty() || raw_binding.is_some() => {
+            } if !prelude.is_empty()
+                || raw_binding.is_some()
+                || lockstep.iter().any(|extra| extra.raw_binding.is_some()) =>
+            {
                 Err(crate::error::reduction_binder_conversion_refusal())
             }
             HirExpressionKind::Reduction {

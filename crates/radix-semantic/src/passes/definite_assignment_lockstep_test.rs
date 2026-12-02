@@ -81,6 +81,7 @@ fn lockstep_reduction(ys_init: Option<HirExpression>, integer: radix_types::Type
             lockstep: vec![HirReductionLockstep {
                 source: path(YS, HirId(13)),
                 binding: (SECOND, Symbol(5)),
+                raw_binding: None,
             }],
             coordinates: Vec::new(),
             walk_coordinates: Vec::new(),

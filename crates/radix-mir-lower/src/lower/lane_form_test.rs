@@ -757,8 +757,11 @@ fn grid_reduction_lockstep_is_not_dropped_by_conversion_routes() {
             fixture.reduction(Vec::new(), None)
         };
         if let HirExpressionKind::Reduction { source, lockstep, .. } = &mut reduction.kind {
-            lockstep
-                .push(radix_hir::HirReductionLockstep { source: *source.clone(), binding: (DefId(99), Symbol(19)) });
+            lockstep.push(radix_hir::HirReductionLockstep {
+                source: *source.clone(),
+                binding: (DefId(99), Symbol(19)),
+                raw_binding: None,
+            });
         } else {
             panic!("expected reduction");
         }

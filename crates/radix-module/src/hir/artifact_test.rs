@@ -3321,3 +3321,45 @@ fn reduction_binder_conversion_witness_rides_the_artifact() {
         "the witness rides the wire"
     );
 }
+
+#[test]
+fn lockstep_reduction_binder_conversion_witnesses_ride_the_artifact() {
+    let cases = [
+        (
+            "both",
+            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j ↦ numerus cum k ↦ u8 ⊥ 7 si k ≻ 2 ∴ j + k\n}\n",
+            2usize,
+        ),
+        (
+            "extra_only",
+            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ (j ↦ numerus) + k\n}\n",
+            1usize,
+        ),
+    ];
+    let session = crate::driver::Session::new(
+        crate::driver::Config::default()
+            .with_target(crate::codegen::Target::HirFhir)
+            .with_latin_locale(),
+    );
+    for (label, source, expected_locals) in cases {
+        let unit =
+            crate::driver::analyze_source(&session, "reduce-lockstep-witness.fab", source, AnalyzeRequest::default())
+                .unwrap_or_else(|errors| panic!("{label}: analyze failed: {errors:?}"));
+        let artifact =
+            crate::hir::serialize::from_analyzed(&unit, "reduce-lockstep-witness", "reduce-lockstep-witness.fab");
+        assert_eq!(artifact.schema_version, radix_hir_fhir::SCHEMA_VERSION);
+        assert_eq!(artifact.presentation.reduction_preludes.len(), 1, "{label}");
+        assert_eq!(
+            artifact.presentation.reduction_preludes[0].locals.len(),
+            expected_locals,
+            "{label}"
+        );
+        let bytes = serialize_artifact(&artifact);
+        let loaded =
+            load_fhir(&bytes).unwrap_or_else(|error| panic!("{label}: lockstep artifact failed validation: {error:?}"));
+        assert_eq!(
+            loaded.presentation.reduction_preludes, artifact.presentation.reduction_preludes,
+            "{label}: lockstep prelude witness rides the wire"
+        );
+    }
+}
