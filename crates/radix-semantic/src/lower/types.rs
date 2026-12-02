@@ -236,6 +236,9 @@ impl Lowerer<'_> {
                 self.lower_param_float_type(sign.as_deref(), exp, mant)
             }
             TypeExprKind::ParamBits { width } => self.lower_param_bits_type(width),
+            TypeExprKind::ParamDecimal { width, scale } => {
+                self.lower_param_decimal_type(width.as_deref(), scale)
+            }
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::PromiseFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
@@ -349,6 +352,36 @@ impl Lowerer<'_> {
             sign_id, exp_id, mant_id, self.types,
         ) {
             Ok(ty) => ty,
+            Err(issue) => {
+                self.error(sem008_diagnostic_id_from_issue(issue));
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
+    /// Lower a parameterized fixed-point decimal `decimal[S]` or `decimal[W, S]`.
+    fn lower_param_decimal_type(&mut self, width: Option<&ShapeExpr>, scale: &ShapeExpr) -> TypeId {
+        let width_id = match width {
+            Some(dim) => match self.lower_figura_expr(dim) {
+                Ok(id) => id,
+                Err(msg) => {
+                    self.error_from_message(msg);
+                    return self.types.intern(Type::Error);
+                }
+            },
+            None => self.types.intern_index(IndexExpr::Literal(64)),
+        };
+        let scale_id = match self.lower_figura_expr(scale) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error_from_message(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        match crate::passes::resolve::validate_param_decimal_indices(width_id, scale_id, self.types)
+        {
+            Ok(Some(ty)) => ty,
+            Ok(None) => self.types.symbolic_decimal(width_id, scale_id),
             Err(issue) => {
                 self.error(sem008_diagnostic_id_from_issue(issue));
                 self.types.intern(Type::Error)
@@ -1407,6 +1440,9 @@ impl Lowerer<'_> {
                 self.error(radix_diagnostics::DiagnosticId::BareBitsRequiresWidth);
                 return Some(self.types.intern(Type::Error));
             }
+            Some(BuiltinTypeHead::Decimal) => {
+                return Some(self.lower_primitive_type(Primitive::Decimal, params));
+            }
             Some(BuiltinTypeHead::Primitive(prim)) => {
                 return Some(self.lower_primitive_type(prim, params));
             }
@@ -1768,6 +1804,9 @@ impl Lowerer<'_> {
             crate::locale::TypeBindingKind::ParamBits => {
                 self.error(radix_diagnostics::DiagnosticId::BareBitsRequiresWidth);
                 Some(self.types.intern(Type::Error))
+            }
+            crate::locale::TypeBindingKind::ParamDecimal => {
+                Some(self.lower_primitive_type(Primitive::Decimal, params))
             }
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
@@ -2747,6 +2786,8 @@ const fn width_lower_diagnostic_id(
         WidthLowerIssue::ParamBitsExtentNotStatic => DiagnosticId::ParamBitsExtentNotStatic,
         WidthLowerIssue::ParamBitsInvalidWidth => DiagnosticId::ParamBitsInvalidWidth,
         WidthLowerIssue::BareBitsRequiresWidth => DiagnosticId::BareBitsRequiresWidth,
+        WidthLowerIssue::ParamDecimalExtentNotStatic => DiagnosticId::ParamDecimalExtentNotStatic,
+        WidthLowerIssue::ParamDecimalInvalidFormat => DiagnosticId::ParamDecimalInvalidFormat,
     }
 }
 

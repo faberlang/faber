@@ -59,6 +59,7 @@ fn builtin_type_head_round_trips_every_catalog_and_special_head() {
         BuiltinTypeHead::Template,
         BuiltinTypeHead::Signed,
         BuiltinTypeHead::Unsigned,
+        BuiltinTypeHead::Decimal,
         BuiltinTypeHead::Frame,
         BuiltinTypeHead::Status,
         BuiltinTypeHead::Channel,

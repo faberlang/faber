@@ -588,6 +588,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)

@@ -26,6 +26,8 @@ mod capability;
 pub mod companion_abi;
 /// Reference complex arithmetic, elementary math, and format rounding.
 pub mod complex_math;
+/// Parameterized fixed-point decimal format representation and bounds validation.
+pub mod decimal_format;
 mod def_id;
 mod device_mode;
 pub mod exact_rational;
@@ -60,6 +62,8 @@ pub mod vocabulary;
 pub use big_literal::Magnus;
 /// Backward-companion signature description; see [`companion_abi`].
 pub use companion_abi::BackwardCompanionAbi;
+/// Parameterized fixed-point decimal format; see [`decimal_format`].
+pub use decimal_format::DecimalFormat;
 pub use device_mode::DeviceMode;
 /// Parameterized binary floating-point format; see [`float_format`].
 pub use float_format::FloatFormat;

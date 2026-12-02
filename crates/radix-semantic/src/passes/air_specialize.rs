@@ -670,8 +670,21 @@ fn numeric_instance_name(
                     _ => format!("t{}", ty.0),
                 },
                 Type::Bits(width) => width.faber_marker().to_owned(),
-                _ => radix_types::effective_width(types, ty)
-                    .map_or_else(|| format!("t{}", ty.0), |w| w.faber_marker().to_owned()),
+                _ => radix_types::effective_width(types, ty).map_or_else(
+                    || format!("t{}", ty.0),
+                    |w| match w {
+                        radix_types::NumericWidth::DecimalBits(fmt) => {
+                            format!("dec_{}_{}", fmt.bits(), fmt.scale())
+                        }
+                        radix_types::NumericWidth::FloatBits(fmt) => format!(
+                            "flt_{}_{}_{}",
+                            fmt.sign_bits(),
+                            fmt.exp_bits(),
+                            fmt.mant_bits()
+                        ),
+                        _ => w.faber_marker().to_owned(),
+                    },
+                ),
             }),
             GenericWitness::Size(index) => concrete_size_value(index, types).map(|v| v.to_string()),
             GenericWitness::Policy(
@@ -1226,6 +1239,19 @@ fn contains_unresolved_type(
             &mut FxHashSet::default(),
             require_concrete_sizes,
         ),
+        Type::SymbolicDecimal { width, scale } => {
+            !index_is_specializable(
+                *width,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            ) || !index_is_specializable(
+                *scale,
+                types,
+                &mut FxHashSet::default(),
+                require_concrete_sizes,
+            )
+        }
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromiseFailable(key, value)
@@ -2090,6 +2116,11 @@ fn substitute_type(
         Type::BoundedBytes { capacity } => Type::BoundedBytes {
             capacity: substitute_index(capacity, index_map, types),
         },
+        Type::SymbolicDecimal { width, scale } => {
+            let width = substitute_index(width, index_map, types);
+            let scale = substitute_index(scale, index_map, types);
+            return types.symbolic_decimal(width, scale);
+        }
         Type::Map(key, value) => Type::Map(
             substitute_type(key, type_map, index_map, policy_bindings, types, interner),
             substitute_type(value, type_map, index_map, policy_bindings, types, interner),

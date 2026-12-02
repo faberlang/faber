@@ -262,6 +262,9 @@ impl Lowerer<'_> {
                         Some(radix_syntax::NumericParamKind::Bits) => HirTypeParamConstraint::Bits,
                         Some(radix_syntax::NumericParamKind::Word) => HirTypeParamConstraint::Word,
                         Some(radix_syntax::NumericParamKind::Page) => HirTypeParamConstraint::Page,
+                        Some(radix_syntax::NumericParamKind::Decimal) => {
+                            HirTypeParamConstraint::Decimal
+                        }
                         None => HirTypeParamConstraint::Any,
                     },
                     // The parser guarantees the default variant matches the

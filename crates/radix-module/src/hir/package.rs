@@ -1076,6 +1076,7 @@ fn device_body_from_hir(function: &HirFunction, analysis: &AnalyzedModule) -> De
                 .collect::<Vec<_>>()
                 .join("|"),
             HirTypeParamConstraint::Float => "float".to_owned(),
+            HirTypeParamConstraint::Decimal => "decimal".to_owned(),
             HirTypeParamConstraint::Signed => "signed".to_owned(),
             HirTypeParamConstraint::Unsigned => "unsigned".to_owned(),
             HirTypeParamConstraint::Bits => "bits".to_owned(),

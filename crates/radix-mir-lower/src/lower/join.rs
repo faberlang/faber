@@ -86,10 +86,12 @@ impl FunctionBuilder<'_> {
         let lhs_semantic = self.types.peel_access_marker(lhs_ty.semantic_id()).1;
         let rhs_semantic = self.types.peel_access_marker(rhs_ty.semantic_id()).1;
         let lhs_width = match self.normalized_type(lhs_semantic) {
+            Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         };
         let rhs_width = match self.normalized_type(rhs_semantic) {
+            Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         };
@@ -132,19 +134,15 @@ impl FunctionBuilder<'_> {
         ) {
             return None;
         }
-        // Reuse the analyzed d64 join: builders cannot intern types. Fall back to an operand type
-        // for direct-HIR tests.
-        let d64 = (0..self.types.type_count()).find_map(|index| {
-            let index = u32::try_from(index).ok()?;
-            let ty = TypeId(index);
-            matches!(self.normalized_type(ty), Type::SizedNumeric(Primitive::Int, NumericWidth::D64)).then_some(ty)
-        });
-        let target = d64.unwrap_or(match (lhs_width, rhs_width) {
-            (Some(NumericWidth::D64), _) | (None, None) => lhs_semantic,
-            (_, Some(NumericWidth::D64)) => rhs_semantic,
-            (Some(_), _) => lhs_semantic,
-            (_, Some(_)) => rhs_semantic,
-        });
+        // Keep the operands' exact decimal width rather than widening to `d64`.
+        // Different decimal widths compare/operate at their exact runtime scales.
+        let target = match (lhs_width, rhs_width) {
+            (Some(lw), Some(rw)) if lw == rw => lhs_semantic,
+            (Some(_), Some(_)) => return None,
+            (Some(_), None) => lhs_semantic,
+            (None, Some(_)) => rhs_semantic,
+            (None, None) => return None,
+        };
         Some((lhs_ty, rhs_ty, target))
     }
 

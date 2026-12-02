@@ -364,6 +364,16 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             let width_s = format_capacity(*width, types, interner, locale_pack);
             format!("{head}[{width_s}]")
         }
+        Type::SymbolicDecimal { width, scale } => {
+            let head = type_word(TypeBindingKind::ParamDecimal);
+            let scale_s = format_capacity(*scale, types, interner, locale_pack);
+            if matches!(types.get_index(*width), IndexExpr::Literal(64)) {
+                format!("{head}[{scale_s}]")
+            } else {
+                let width_s = format_capacity(*width, types, interner, locale_pack);
+                format!("{head}[{width_s}, {scale_s}]")
+            }
+        }
 
         Type::Option(inner) => {
             // Optionality is idempotent in this display: repeating `∪ <none>` would obscure the
@@ -562,6 +572,9 @@ fn primitive_to_surface(prim: Primitive, locale_pack: Option<&LocalePack>) -> St
         Primitive::Signed => surface_for_type(locale_pack, TypeBindingKind::ParamSigned).to_owned(),
         Primitive::Unsigned => {
             surface_for_type(locale_pack, TypeBindingKind::ParamUnsigned).to_owned()
+        }
+        Primitive::Decimal => {
+            surface_for_type(locale_pack, TypeBindingKind::ParamDecimal).to_owned()
         }
         other => surface_for_type(locale_pack, TypeBindingKind::Primitive(other)).to_owned(),
     }

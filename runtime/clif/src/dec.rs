@@ -368,6 +368,17 @@ pub extern "C" fn __faber_clif_v1_dec_stored(
     make(arena, i128::from(carrier), STORED_SCALE)
 }
 
+/// A stored carrier at an explicit `scale` (`decimal[W, S]`) as a decimal.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_dec_stored_scaled(
+    arena: *const super::Arena,
+    carrier: i64,
+    scale: i32,
+) -> *const u8 {
+    let scale = u32::try_from(scale).unwrap_or(STORED_SCALE);
+    make(arena, i128::from(carrier), scale)
+}
+
 /// An integer (scale 0) as a decimal.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_dec_int(arena: *const super::Arena, value: i64) -> *const u8 {
@@ -547,33 +558,68 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_compare(
     }
 }
 
-/// The scale-8 `i64` carrier of a narrow value rounded half-even, if it fits.
-fn stored_narrow(carrier: i128, scale: u32) -> Option<i64> {
-    let rounded = if scale > STORED_SCALE {
-        // A divisor beyond the 128-bit range exceeds twice any carrier's magnitude, so
-        // the half-even quotient is zero.
-        match pow10(scale - STORED_SCALE) {
+/// Inclusive signed two's-complement carrier range for `bits` in `2..=64`.
+fn carrier_range_for_bits(bits: i32) -> Option<(i128, i128)> {
+    if !(2..=64).contains(&bits) {
+        return None;
+    }
+    if bits == 64 {
+        Some((i128::from(i64::MIN), i128::from(i64::MAX)))
+    } else {
+        let half = 1_i128 << (bits - 1);
+        Some((-half, half - 1))
+    }
+}
+
+/// The `(bits, target_scale)` carrier of a narrow value rounded half-even, if it fits.
+fn stored_narrow_ws(carrier: i128, scale: u32, bits: i32, target_scale: u32) -> Option<i64> {
+    let (lo, hi) = carrier_range_for_bits(bits)?;
+    let rounded = if scale > target_scale {
+        match pow10(scale - target_scale) {
             Some(divisor) => round_half_even_quotient(carrier, divisor),
             None => Some(0),
         }
     } else {
-        pow10(STORED_SCALE - scale).and_then(|factor| carrier.checked_mul(factor))
-    };
-    rounded.and_then(|rounded| i64::try_from(rounded).ok())
+        pow10(target_scale - scale).and_then(|factor| carrier.checked_mul(factor))
+    }?;
+    if !(lo..=hi).contains(&rounded) {
+        return None;
+    }
+    i64::try_from(rounded).ok()
 }
 
-/// The scale-8 `i64` carrier of an exact value rounded half-even, if it fits.
-fn stored_carrier(value: &Num) -> Option<i64> {
+/// The `(bits, target_scale)` carrier of an exact value rounded half-even, if it fits.
+fn stored_carrier_ws(value: &Num, bits: i32, target_scale: u32) -> Option<i64> {
+    let (lo, hi) = carrier_range_for_bits(bits)?;
     match value {
-        Num::Small(carrier, scale) => stored_narrow(*carrier, *scale),
+        Num::Small(carrier, scale) => stored_narrow_ws(*carrier, *scale, bits, target_scale),
         Num::Big(carrier, scale) => {
-            if *scale > STORED_SCALE {
-                round_half_even_pow10_big(carrier, u64::from(scale - STORED_SCALE)).to_i64()
+            if *scale > target_scale {
+                let rounded = round_half_even_pow10_big(carrier, u64::from(scale - target_scale))
+                    .to_i128()?;
+                if !(lo..=hi).contains(&rounded) {
+                    return None;
+                }
+                i64::try_from(rounded).ok()
             } else {
-                // Beyond `i128` at scale 8 or less is beyond `i64` once scaled up.
+                // Beyond `i128` at or below `target_scale` is beyond `i64` once scaled up.
                 None
             }
         }
+    }
+}
+
+/// The `(bits, target_scale)` carrier a handle stores as, if it fits.
+///
+/// # Safety
+///
+/// `value` came from this module.
+unsafe fn stored_handle_ws(value: *const u8, bits: i32, target_scale: u32) -> Option<i64> {
+    let dec = unsafe { load(value) };
+    if dec.wide.is_null() {
+        stored_narrow_ws(dec.carrier, dec.scale, bits, target_scale)
+    } else {
+        stored_carrier_ws(&unsafe { num(value) }, bits, target_scale)
     }
 }
 
@@ -583,12 +629,7 @@ fn stored_carrier(value: &Num) -> Option<i64> {
 ///
 /// `value` came from this module.
 unsafe fn stored_handle(value: *const u8) -> Option<i64> {
-    let dec = unsafe { load(value) };
-    if dec.wide.is_null() {
-        stored_narrow(dec.carrier, dec.scale)
-    } else {
-        stored_carrier(&unsafe { num(value) })
-    }
+    unsafe { stored_handle_ws(value, 64, STORED_SCALE) }
 }
 
 /// The value rounded half-even to scale 8, as a stored decimal; null when it
@@ -604,6 +645,28 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_store(
 ) -> *const u8 {
     match unsafe { stored_handle(value) } {
         Some(stored) => make(arena, i128::from(stored), STORED_SCALE),
+        None => std::ptr::null(),
+    }
+}
+
+/// The value rounded half-even to `decimal[bits, scale]`, or null when it is
+/// outside the `bits`-bit signed two's-complement carrier.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_store_ws(
+    arena: *const super::Arena,
+    value: *const u8,
+    bits: i32,
+    scale: i32,
+) -> *const u8 {
+    let Ok(target_scale) = u32::try_from(scale) else {
+        return std::ptr::null();
+    };
+    match unsafe { stored_handle_ws(value, bits, target_scale) } {
+        Some(stored) => make(arena, i128::from(stored), target_scale),
         None => std::ptr::null(),
     }
 }
@@ -666,6 +729,28 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_cell(
     length: i64,
 ) -> i64 {
     match unsafe { stored_handle(value) } {
+        Some(raw) => raw,
+        None => unsafe { __faber_clif_v1_dec_trap_store(arena, value, suffix, length) },
+    }
+}
+
+/// The raw cell carrier of a parameterized `decimal[bits, scale]` tensor cell.
+///
+/// # Safety
+///
+/// `value` came from this module; `suffix` is null or points to `length`
+/// readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_cell_ws(
+    arena: *const super::Arena,
+    value: *const u8,
+    bits: i32,
+    scale: i32,
+    suffix: *const u8,
+    length: i64,
+) -> i64 {
+    let target_scale = u32::try_from(scale).unwrap_or(STORED_SCALE);
+    match unsafe { stored_handle_ws(value, bits, target_scale) } {
         Some(raw) => raw,
         None => unsafe { __faber_clif_v1_dec_trap_store(arena, value, suffix, length) },
     }
@@ -785,10 +870,11 @@ fn set_status(status: i32) {
     super::PARSE_STATUS.store(status, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The scale-8 carrier of a decimal digit text (`4.2`, `1e-3`, `-7`):
+/// The `(bits, target_scale)` carrier of a decimal digit text (`4.2`, `1e-3`, `-7`):
 /// `Err(1)` when the text is malformed, `Err(2)` when the rounded carrier does
-/// not fit the `i64` slot.
-fn text_carrier(text: &str) -> Result<i64, i32> {
+/// not fit the `bits`-bit signed two's-complement slot.
+fn text_carrier_ws(text: &str, bits: i32, target_scale: i32) -> Result<i64, i32> {
+    let (lo, hi) = carrier_range_for_bits(bits).ok_or(2)?;
     let (negative, digits) = match text.strip_prefix('-') {
         Some(digits) => (true, digits),
         None => (false, text.strip_prefix('+').unwrap_or(text)),
@@ -829,7 +915,7 @@ fn text_carrier(text: &str) -> Result<i64, i32> {
         return Err(1);
     }
     let mantissa = if negative { -mantissa } else { mantissa };
-    let shift = exponent.checked_add(8).ok_or(2)?;
+    let shift = exponent.checked_add(target_scale).ok_or(2)?;
     let carrier = if shift >= 0 {
         let factor = pow10(u32::try_from(shift).map_err(|_| 2)?).ok_or(2)?;
         mantissa.checked_mul(factor).ok_or(2)?
@@ -840,20 +926,138 @@ fn text_carrier(text: &str) -> Result<i64, i32> {
             None => 0,
         }
     };
+    if !(lo..=hi).contains(&carrier) {
+        return Err(2);
+    }
     i64::try_from(carrier).map_err(|_| 2)
 }
 
-fn from_carrier(arena: *const super::Arena, result: Result<i64, i32>) -> *const u8 {
+/// The scale-8 carrier of a decimal digit text (`4.2`, `1e-3`, `-7`):
+/// `Err(1)` when the text is malformed, `Err(2)` when the rounded carrier does
+/// not fit the `i64` slot.
+fn text_carrier(text: &str) -> Result<i64, i32> {
+    text_carrier_ws(text, 64, 8)
+}
+
+fn from_carrier_scaled(
+    arena: *const super::Arena,
+    result: Result<i64, i32>,
+    target_scale: u32,
+) -> *const u8 {
     match result {
         Ok(carrier) => {
             set_status(0);
-            make(arena, i128::from(carrier), STORED_SCALE)
+            make(arena, i128::from(carrier), target_scale)
         }
         Err(status) => {
             set_status(status);
             std::ptr::null()
         }
     }
+}
+
+fn from_carrier(arena: *const super::Arena, result: Result<i64, i32>) -> *const u8 {
+    from_carrier_scaled(arena, result, STORED_SCALE)
+}
+
+/// An integer converted to a stored `decimal[bits, scale]`; null (status 2)
+/// when the scaled value does not fit the `bits`-bit signed carrier.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_dec_from_int_ws(
+    arena: *const super::Arena,
+    value: i64,
+    bits: i32,
+    scale: i32,
+) -> *const u8 {
+    let Ok(target_scale) = u32::try_from(scale) else {
+        set_status(2);
+        return std::ptr::null();
+    };
+    let result = carrier_range_for_bits(bits)
+        .and_then(|(lo, hi)| {
+            let scaled = pow10(target_scale).and_then(|f| i128::from(value).checked_mul(f))?;
+            if !(lo..=hi).contains(&scaled) {
+                return None;
+            }
+            i64::try_from(scaled).ok()
+        })
+        .ok_or(2);
+    from_carrier_scaled(arena, result, target_scale)
+}
+
+/// A float converted to a stored `decimal[bits, scale]` through its shortest text.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_dec_from_float_ws(
+    arena: *const super::Arena,
+    value: f64,
+    bits: i32,
+    scale: i32,
+) -> *const u8 {
+    let Ok(target_scale) = u32::try_from(scale) else {
+        set_status(2);
+        return std::ptr::null();
+    };
+    from_carrier_scaled(
+        arena,
+        text_carrier_ws(&value.to_string(), bits, scale),
+        target_scale,
+    )
+}
+
+/// A text converted to a stored `decimal[bits, scale]`.
+///
+/// # Safety
+///
+/// `text` is a well-formed text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_from_text_ws(
+    arena: *const super::Arena,
+    text: *const u8,
+    bits: i32,
+    scale: i32,
+) -> *const u8 {
+    let Ok(target_scale) = u32::try_from(scale) else {
+        set_status(2);
+        return std::ptr::null();
+    };
+    let source = super::text_str(unsafe { super::text_bytes(text) });
+    from_carrier_scaled(arena, text_carrier_ws(&source, bits, scale), target_scale)
+}
+
+/// Reinterpret a `decimal[bits, scale]` stored carrier as its low `bits` raw bit pattern.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_to_bits_ws(
+    _arena: *const super::Arena,
+    value: *const u8,
+    bits: i32,
+    scale: i32,
+) -> i64 {
+    let target_scale = u32::try_from(scale).unwrap_or(STORED_SCALE);
+    let stored = unsafe { stored_handle_ws(value, bits, target_scale) }.unwrap_or(0);
+    let mask = if bits >= 64 {
+        u64::MAX
+    } else {
+        (1_u64 << u32::try_from(bits).unwrap_or(64)) - 1
+    };
+    (stored.cast_unsigned() & mask).cast_signed()
+}
+
+/// Reinterpret a raw `bits`-bit pattern as a signed `decimal[bits, scale]` carrier.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_dec_from_bits_ws(
+    arena: *const super::Arena,
+    raw: i64,
+    bits: i32,
+    scale: i32,
+) -> *const u8 {
+    let shift = 64_u32.saturating_sub(u32::try_from(bits).unwrap_or(64));
+    let carrier = (raw << shift) >> shift;
+    let target_scale = u32::try_from(scale).unwrap_or(STORED_SCALE);
+    make(arena, i128::from(carrier), target_scale)
 }
 
 /// An integer converted to a stored decimal; null (status 2) when the scaled

@@ -387,6 +387,7 @@ mod constant_fold_agreement_tests;
 #[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;
+
 #[cfg(test)]
 #[path = "device_test.rs"]
 mod device_tests;
@@ -417,6 +418,9 @@ mod nodes_tests;
 #[cfg(test)]
 #[path = "numeric_unary_test.rs"]
 mod numeric_unary_tests;
+#[cfg(test)]
+#[path = "param_decimal_test.rs"]
+mod param_decimal_tests;
 #[cfg(test)]
 #[path = "rank2_reduction_readiness_test.rs"]
 mod rank2_reduction_readiness_tests;

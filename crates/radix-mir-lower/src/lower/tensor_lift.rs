@@ -100,7 +100,11 @@ impl FunctionBuilder<'_> {
         };
         let (le, re) = (*le, *re);
         self.types.equals(le, re)
-            && !matches!(self.normalized_type(le), Type::SizedNumeric(Primitive::Int, NumericWidth::D64))
+            && !matches!(self.normalized_type(le), Type::Primitive(Primitive::Decimal))
+            && !matches!(
+                self.normalized_type(le),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+            )
     }
 
     /// Select negation or logical-not for a typed tensor operand without lowering it.

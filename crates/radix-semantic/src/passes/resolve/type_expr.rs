@@ -74,6 +74,12 @@ pub(super) fn resolve_type_expr(
             resolve_figura_expr(resolver, interner, exp, errors);
             resolve_figura_expr(resolver, interner, mant, errors);
         }
+        TypeExprKind::ParamDecimal { width, scale } => {
+            if let Some(width) = width {
+                resolve_figura_expr(resolver, interner, width, errors);
+            }
+            resolve_figura_expr(resolver, interner, scale, errors);
+        }
         TypeExprKind::Atomic(elem) => resolve_type_expr(resolver, interner, elem, errors),
         TypeExprKind::PromiseFailable(success, alternate) => {
             resolve_type_expr(resolver, interner, success, errors);

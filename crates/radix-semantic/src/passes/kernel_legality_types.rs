@@ -41,6 +41,10 @@ pub(super) const FAMILY_SIGNED: &str = "signed";
 /// Kernels require a concrete integer width (`unsigned[32]`, `u32`, etc.).
 pub(super) const FAMILY_UNSIGNED: &str = "unsigned";
 
+/// Family label of bare and symbolic-width host-only `decimal` (`decimalis`).
+/// Kernels require a concrete decimal width (`d64`, `decimal[2]`, etc.).
+pub(super) const FAMILY_DECIMAL: &str = "decimal";
+
 /// Family label of a `saturating<float>` cell: admitted by the language, but
 /// its device lowering is not built; a named refusal until it is.
 pub(super) const FAMILY_SATURATING_FLOAT: &str = "saturating<float>";
@@ -157,6 +161,7 @@ impl Walk<'_> {
             Type::SizedNumeric(_, width) if width.is_unbounded() => Some(FAMILY_INF),
             Type::SymbolicSigned { .. } => Some(FAMILY_SIGNED),
             Type::SymbolicUnsigned { .. } => Some(FAMILY_UNSIGNED),
+            Type::SymbolicDecimal { .. } => Some(FAMILY_DECIMAL),
             Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
                 members.iter().find_map(|member| self.family(*member))
             }
@@ -228,6 +233,7 @@ fn primitive_family(primitive: Primitive) -> Option<&'static str> {
         Primitive::Int => Some(FAMILY_INT),
         Primitive::Signed => Some(FAMILY_SIGNED),
         Primitive::Unsigned => Some(FAMILY_UNSIGNED),
+        Primitive::Decimal => Some(FAMILY_DECIMAL),
         Primitive::Float
         | Primitive::Bool
         | Primitive::None

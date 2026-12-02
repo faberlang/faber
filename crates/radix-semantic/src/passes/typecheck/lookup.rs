@@ -361,6 +361,25 @@ impl TypeChecker<'_> {
         self.numeric_param_family(symbol) == Some(radix_syntax::NumericParamKind::Float)
     }
 
+    /// Whether `symbol` names an active rigid `decimal D` parameter.
+    pub(super) fn is_decimal_param_symbol(&self, symbol: Symbol) -> bool {
+        self.numeric_param_family(symbol) == Some(radix_syntax::NumericParamKind::Decimal)
+    }
+
+    /// Recognize `decimal D` parameters through aliases and access markers.
+    pub(super) fn is_decimal_param_type(&self, ty: TypeId) -> bool {
+        let (_, mut payload) = self
+            .types
+            .peel_access_marker(self.resolve_inferred_type(ty));
+        while let Type::Alias(_, inner) = self.types.get(payload) {
+            payload = *inner;
+        }
+        matches!(
+            self.types.get(payload),
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym)
+        )
+    }
+
     /// Whether `symbol` names an active rigid `signed I` or `unsigned U` parameter.
     pub(super) fn is_integer_param_symbol(&self, symbol: Symbol) -> bool {
         matches!(
@@ -1024,14 +1043,16 @@ impl TypeChecker<'_> {
     pub(super) fn expected_decimal_slot_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
+            Type::Primitive(Primitive::Decimal) => Some(expected),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(expected),
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym) => Some(expected),
             _ => None,
         }
     }
 
     /// Scale an integer constant into a decimal slot without adding a fractional part.
     ///
-    /// Checked multiplication must fit the current signed 64-bit carrier cap.
+    /// Checked multiplication must fit the decimal format's signed carrier cap.
     /// Returns the decimal type on success, otherwise emits
     /// `decimal_literal_out_of_range` and returns the error type. The caller is
     /// responsible for selecting a decimal-width slot.
@@ -1041,15 +1062,20 @@ impl TypeChecker<'_> {
         decimal_ty: TypeId,
         span: radix_lexer::Span,
     ) -> TypeId {
-        let fits = match self.types.get(decimal_ty) {
-            Type::SizedNumeric(_, width) => width.decimal_scale().is_some_and(|scale| {
-                10_i128
-                    .checked_pow(scale)
-                    .and_then(|factor| i128::from(value).checked_mul(factor))
-                    .is_some_and(|carrier| carrier <= i128::from(i64::MAX))
-            }),
-            _ => false,
+        let format = match self.types.get(decimal_ty) {
+            Type::Primitive(Primitive::Decimal) => Some(radix_types::DecimalFormat::D64),
+            Type::SizedNumeric(_, width) => width.decimal_format(),
+            // A `decimal D` parameter validates literal range per concrete instantiation.
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym) => return decimal_ty,
+            _ => None,
         };
+        let fits = format.is_some_and(|fmt| {
+            let (_, carrier_max) = fmt.carrier_range();
+            10_i128
+                .checked_pow(fmt.scale_u32())
+                .and_then(|factor| i128::from(value).checked_mul(factor))
+                .is_some_and(|carrier| carrier <= carrier_max)
+        });
         if fits {
             decimal_ty
         } else {
@@ -1084,19 +1110,20 @@ impl TypeChecker<'_> {
     /// scaling shift is rejected rather than rounded. `None` means this path
     /// could not be applied: no decimal expectation, no interner, or unsupported
     /// scale/width metadata. The caller then uses ordinary float typing.
-    fn expected_decimal_literal_type(
+    pub(super) fn expected_decimal_literal_type_signed(
         &mut self,
         expected: Option<TypeId>,
         text: radix_lexer::Symbol,
+        negated: bool,
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
-        let Type::SizedNumeric(Primitive::Int, width) = self.types.get(expected) else {
-            return None;
+        let format = match self.types.get(expected) {
+            Type::Primitive(Primitive::Decimal) => Some(radix_types::DecimalFormat::D64),
+            Type::SizedNumeric(Primitive::Int, width) => Some(width.decimal_format()?),
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym) => None,
+            _ => return None,
         };
-        if !width.is_decimal() {
-            return None;
-        }
         let interner = self.interner?;
         let digits = interner.resolve(text);
         let Some((mantissa, exp10)) = radix_types::numeric_width::decimal_text_to_scaled(digits)
@@ -1108,10 +1135,14 @@ impl TypeChecker<'_> {
             );
             return Some(self.error_type);
         };
+        let Some(fmt) = format else {
+            // `decimal D` parameter: defer exact (W, S) range validation to specialization.
+            return Some(expected);
+        };
         // The scaled carrier holds mantissa × 10^(exp10 + scale); a negative
         // shift means digits beyond the width's scale (precision loss) and a
         // positive shift that overflows i128 exceeds the carrier domain.
-        let scale = i32::try_from(width.decimal_scale()?).ok()?;
+        let scale = i32::from(fmt.scale());
         let Some(shift) = exp10.checked_add(scale) else {
             return Some(self.decimal_literal_out_of_range(span));
         };
@@ -1119,17 +1150,26 @@ impl TypeChecker<'_> {
             return Some(self.decimal_literal_out_of_range(span));
         }
         let factor = i128::from(10u32).checked_pow(shift.cast_unsigned());
-        let carrier_max: i128 = match width {
-            NumericWidth::D64 => i128::from(i64::MAX),
-            _ => return None,
-        };
-        if factor
+        let (carrier_min, carrier_max) = fmt.carrier_range();
+        let fits = factor
             .and_then(|f| mantissa.checked_mul(f))
-            .is_none_or(|carrier| carrier > carrier_max)
-        {
+            .is_some_and(|carrier| {
+                let signed_carrier = if negated { -carrier } else { carrier };
+                (carrier_min..=carrier_max).contains(&signed_carrier)
+            });
+        if !fits {
             return Some(self.decimal_literal_out_of_range(span));
         }
         Some(expected)
+    }
+
+    fn expected_decimal_literal_type(
+        &mut self,
+        expected: Option<TypeId>,
+        text: radix_lexer::Symbol,
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        self.expected_decimal_literal_type_signed(expected, text, false, span)
     }
 
     /// Emit the decimal range issue and return the checker error sentinel.

@@ -181,15 +181,18 @@
 # 2026-12-02: -2 each after retiring E0990 (ReductionBinderConversionUnsupported,
 # SEM010.issues.reducta_binder_conversio_unsupported, message + help); lockstep
 # reducta binder conversions are ruled language (#2780).
+# 2026-12-01: +10 each for E1802..E1806 (parameterized decimal arity/bounds and <decimal D>
+# generic parameter diagnostics, message + help each); en/la carry them, translated packs
+# budget the absent translations.
 [budget]
-ar = 1150
-hi = 1149
-"th-TH" = 1149
-vi = 1150
-"zh-Hans" = 1155
-"zh-Hant" = 1157
-es = 2688
-"pt-BR" = 2688
-de = 2688
-fr = 2688
-ru = 2688
+ar = 1160
+hi = 1159
+"th-TH" = 1159
+vi = 1160
+"zh-Hans" = 1165
+"zh-Hant" = 1167
+es = 2698
+"pt-BR" = 2698
+de = 2698
+fr = 2698
+ru = 2698

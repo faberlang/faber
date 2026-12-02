@@ -20,6 +20,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         Ok(match constant {
             MirConstant::Int(value) => Value::Int(*value),
             MirConstant::UInt(value) => Value::UInt(*value),
+            MirConstant::Decimal { carrier, scale, .. } => {
+                Value::Dec(i128::from(*carrier), u32::from(*scale))
+            }
             MirConstant::Float(value) => Value::Float(*value),
             MirConstant::Bool(value) => Value::Bool(*value),
             MirConstant::String(symbol) => Value::Str(self.interned_textus(*symbol).into()),

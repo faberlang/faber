@@ -1,0 +1,28 @@
++++ toml
+term = "param-decimal"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "generic_params", "type_param_list", "generic_param", "decimal_param", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_decimal_type", "figura", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Parameterized fixed-point decimal types `decimal[S]` (64-bit) and `decimal[W, S]` (`W`-bit signed carrier scaled by `10^-S`), bare host `decimal` (`≡ d64`), and `<decimal D>` generic parameter."
+syntax = "decimal[S] | decimal[W, S] | decimal | <decimal D>"
+related = ["d64", "trapping"]
+locale = "en"
+
++++ faber
+fn double<decimal D>(D x) → D {
+    return x + x
+}
+
+main {
+    let decimal[2] price ← 19.99
+    let decimal[32, 2] fee ← 1.25
+    let decimal[2] doubled ← double(price)
+    let decimal[32, 2] fee2 ← double(fee)
+    print doubled
+    print fee2
+}
+
++++ text stdout
+39.98
+2.5

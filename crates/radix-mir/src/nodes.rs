@@ -1074,6 +1074,17 @@ pub enum MirConstant {
     /// parse failure in lowering preserves the original digits for downstream rejection.
     /// Consumers must preserve exactness, subject to their explicit resource limits.
     Magnus(String),
+    /// Fixed-point decimal literal of parameterized `decimal[W, S]` (`W != 64 || S != 8`),
+    /// carrying the signed `W`-bit two's-complement carrier in `i64`, bit width `bits`,
+    /// and scale `scale`. Appended so earlier serde indices are unchanged.
+    Decimal {
+        /// Signed two's-complement scaled carrier.
+        carrier: i64,
+        /// Bit width `W` in `2..=64`.
+        bits: u8,
+        /// Decimal scale `S` in `0..=18`.
+        scale: u8,
+    },
 }
 
 // This marker does not alter derived floating-point `PartialEq`: NaNs remain
@@ -1103,6 +1114,15 @@ impl std::hash::Hash for MirConstant {
                 axis.hash(state);
             }
             Self::Magnus(v) => v.hash(state),
+            Self::Decimal {
+                carrier,
+                bits,
+                scale,
+            } => {
+                carrier.hash(state);
+                bits.hash(state);
+                scale.hash(state);
+            }
         }
     }
 }

@@ -524,6 +524,9 @@ fn lower_type_expr_with_context(
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
         }
         TypeExprKind::ParamBits { width } => lower_param_bits_type_expr(width, resolver, types)?,
+        TypeExprKind::ParamDecimal { width, scale } => {
+            lower_param_decimal_type_expr(width.as_deref(), scale, resolver, types)?
+        }
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::PromiseFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
@@ -841,6 +844,18 @@ pub(crate) fn validate_param_bits_indices(
     Ok(width.map(|width| types.bits(width)))
 }
 
+/// Validate and lower `decimal[S]` or `decimal[W, S]` into `Some(Type::SizedNumeric)` when
+/// concrete, or `None` when symbolic over `size` parameters.
+pub(crate) fn validate_param_decimal_indices(
+    width: radix_types::IndexId,
+    scale: radix_types::IndexId,
+    types: &mut TypeTable,
+) -> Result<Option<TypeId>, &'static str> {
+    let resolved = radix_types::NumericWidth::parameterized_decimal_indices(width, scale, types)
+        .map_err(WidthLowerIssue::issue)?;
+    Ok(resolved.map(|width| types.sized_numeric(Primitive::Int, width)))
+}
+
 #[cfg(test)]
 #[path = "lower_types_test.rs"]
 mod lower_types_test;
@@ -953,6 +968,28 @@ fn lower_param_float_type_expr(
     let mant_id =
         crate::lower_figura_expr(mant, resolver, types).map_err(type_lower_error_from_message)?;
     validate_param_float_indices(sign_id, exp_id, mant_id, types).map_err(TypeLowerError::Issue)
+}
+
+fn lower_param_decimal_type_expr(
+    width: Option<&ShapeExpr>,
+    scale: &ShapeExpr,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let width_id = match width {
+        Some(dim) => {
+            crate::lower_figura_expr(dim, resolver, types).map_err(type_lower_error_from_message)?
+        }
+        None => types.intern_index(IndexExpr::Literal(64)),
+    };
+    let scale_id =
+        crate::lower_figura_expr(scale, resolver, types).map_err(type_lower_error_from_message)?;
+    match validate_param_decimal_indices(width_id, scale_id, types)
+        .map_err(TypeLowerError::Issue)?
+    {
+        Some(ty) => Ok(ty),
+        None => Ok(types.symbolic_decimal(width_id, scale_id)),
+    }
 }
 
 /// Lower a tensor's element and extent into the shared type/index arenas.

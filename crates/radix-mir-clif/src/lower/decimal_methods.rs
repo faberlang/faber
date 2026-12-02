@@ -56,10 +56,13 @@ impl FunctionLower<'_, '_> {
                     let dest_ty = self.place_type(place)?;
                     !matches!(
                         self.state.input.types.get(dest_ty.semantic_id()),
+                        crate::lower::Type::Primitive(crate::lower::Primitive::Decimal)
+                    ) && !matches!(
+                        self.state.input.types.get(dest_ty.semantic_id()),
                         crate::lower::Type::SizedNumeric(
                             crate::lower::Primitive::Int,
-                            crate::lower::NumericWidth::D64,
-                        )
+                            width,
+                        ) if width.is_decimal()
                     )
                 } else {
                     false

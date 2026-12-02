@@ -1094,6 +1094,7 @@ fn element_display_width(ty: TypeId, types: &TypeTable, depth: u8) -> Option<Num
         return None;
     }
     match types.get(ty) {
+        Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
         Type::SizedNumeric(_, width) if width.is_float() || width.is_decimal() => Some(*width),
         Type::PolicyFloat(_, width) => Some(*width),
         Type::Complex(inner) => element_display_width(*inner, types, depth + 1),
@@ -3328,6 +3329,16 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
         // (canonical `Magnus` values never equal an `Int`/`UInt` constant).
         (MirConstant::Magnus(digits), Value::Magnus(right)) => {
             handroll::Magnus::parse_decimal(digits).is_ok_and(|left| left == **right)
+        }
+        (MirConstant::Decimal { carrier, scale, .. }, Value::Dec(rc, rs)) => {
+            crate::decimal::compare((i128::from(*carrier), u32::from(*scale)), (*rc, *rs))
+                == std::cmp::Ordering::Equal
+        }
+        (MirConstant::Decimal { carrier, scale, .. }, Value::Int(rc)) => {
+            crate::decimal::compare(
+                (i128::from(*carrier), u32::from(*scale)),
+                (i128::from(*rc), crate::decimal::STORED_SCALE),
+            ) == std::cmp::Ordering::Equal
         }
         (MirConstant::String(symbol), Value::Str(right)) => {
             radix_lexer::string_literal::decode_textus_literal(interner.resolve(*symbol)).as_str()

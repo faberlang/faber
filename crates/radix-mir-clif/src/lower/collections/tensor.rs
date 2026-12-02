@@ -122,23 +122,37 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Whether a tensor element is the stored decimal `d64`.
+    /// Whether a tensor element is a decimal (`d64`, bare `decimal`, or `decimal[W, S]`).
     pub(super) fn element_is_decimal(table: &TypeTable, element: TypeId) -> bool {
+        matches!(resolve(table, element), Type::Primitive(Primitive::Decimal))
+            || matches!(
+                resolve(table, element),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+            )
+    }
+
+    /// Whether a tensor element is a non-`d64` parameterized decimal (`decimal[W, S]`).
+    fn element_is_param_decimal(table: &TypeTable, element: TypeId) -> bool {
         matches!(
-            table.get(element),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            resolve(table, element),
+            Type::SizedNumeric(Primitive::Int, NumericWidth::DecimalBits(_))
         )
     }
 
-    /// The raw cell carrier of a decimal tensor cell: the `d64` store policy
-    /// (half-even at scale 8, trapped outside the `i64` carrier) applied before
+    /// The raw cell carrier of a decimal tensor cell: the store policy
+    /// (half-even at the declared `(W, S)`, trapped outside the `W`-bit carrier) applied before
     /// the bits cross to the bridge, whose decimal cells are raw `TAG_INT`
     /// carriers. The suffix names the cell store in the trap text.
     pub(in crate::lower) fn decimal_cell_raw(
         &mut self,
         value: Value,
+        element_id: TypeId,
         what: &str,
     ) -> Lowered<Value> {
+        let dec_width = match resolve(self.state.input.types, element_id) {
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => *width,
+            _ => NumericWidth::D64,
+        };
         let suffix = trap_text::d64_store_suffix(what);
         let data = self.state.string_data(suffix.as_bytes())?;
         let global = self
@@ -150,8 +164,44 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
-        self.call_runtime(&abi::DEC_CELL, &[value, pointer, length])?
-            .ok_or_else(|| Decline::new("decimal tensor cell result"))
+        match dec_width {
+            NumericWidth::DecimalBits(fmt) => {
+                let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                self.call_runtime(&abi::DEC_CELL_WS, &[value, bits, scale, pointer, length])?
+                    .ok_or_else(|| Decline::new("decimal tensor cell result"))
+            }
+            _ => self
+                .call_runtime(&abi::DEC_CELL, &[value, pointer, length])?
+                .ok_or_else(|| Decline::new("decimal tensor cell result")),
+        }
+    }
+
+    /// Rebuild a decimal runtime handle from a raw stored tensor cell carrier, preserving
+    /// the element's declared scale (`S` for `decimal[W, S]`, `8` for `d64` / bare `decimal`).
+    pub(in crate::lower) fn decimal_cell_from_raw(
+        &mut self,
+        bits: Value,
+        element_id: TypeId,
+    ) -> Lowered<Value> {
+        let dec_width = match resolve(self.state.input.types, element_id) {
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => *width,
+            _ => NumericWidth::D64,
+        };
+        match dec_width {
+            NumericWidth::DecimalBits(fmt) => {
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                self.call_runtime(&abi::DEC_STORED_SCALED, &[bits, scale])?
+                    .ok_or_else(|| Decline::new("decimal tensor cell decode result"))
+            }
+            _ => self.decimal_operand(bits, Rep::Int, true),
+        }
     }
 
     /// The (tag, bits) cells a tensor element of `element` crosses the bridge under.
@@ -166,7 +216,7 @@ impl FunctionLower<'_, '_> {
         what: &str,
     ) -> Lowered<(Value, Value)> {
         if Self::element_is_decimal(self.state.input.types, element_id) {
-            let raw = self.decimal_cell_raw(value, what)?;
+            let raw = self.decimal_cell_raw(value, element_id, what)?;
             let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
             return Ok((tag, raw));
         }
@@ -228,6 +278,12 @@ impl FunctionLower<'_, '_> {
     }
 
     fn tensor_cell_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
+        if Self::element_is_param_decimal(self.state.input.types, element) {
+            return Err(crate::lower::decline_not_yet!(
+                "param_decimal_tensor_flat",
+                "parameterized decimal tensor flatten"
+            ));
+        }
         let element_ty = MirType::semantic(element);
         let rep = rep_of(self.state.input.types, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
@@ -603,9 +659,9 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?
             .ok_or_else(|| Decline::new("tensor get result"))?;
         // A decimal cell crosses as its raw stored carrier; rebuild the
-        // decimal handle around it.
+        // decimal handle around it at the element's declared scale.
         let value = if rep == Rep::Dec {
-            self.decimal_operand(bits, Rep::Int, true)?
+            self.decimal_cell_from_raw(bits, element)?
         } else {
             self.element_value(bits, rep)
         };
@@ -817,6 +873,12 @@ impl FunctionLower<'_, '_> {
         // and stores the raw carrier, so the tensor kind is the carrier's `i64`.
         if let Some(kind) = optional_kind.or(packed_kind) {
             return Ok(kind);
+        }
+        if Self::element_is_param_decimal(self.state.input.types, element) {
+            return Err(crate::lower::decline_not_yet!(
+                "param_decimal_tensor_flat",
+                "parameterized decimal tensor from flat"
+            ));
         }
         if Self::element_is_decimal(self.state.input.types, element) {
             return tensor_kind_code(self.state.input.types, element).ok_or_else(|| {

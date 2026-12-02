@@ -298,6 +298,7 @@ pub fn symbolic_int_in_types(
             | Type::PolicyFloat(_, _)
             | Type::RangedFloat { .. }
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)

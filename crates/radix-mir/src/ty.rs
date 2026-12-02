@@ -234,6 +234,33 @@ pub fn constant_ty_with_index(
         // An exact bignum constant is the unbounded integer; the sized type
         // is interned whenever an `inf` is declared.
         MirConstant::Magnus(_) => return Ok(sized_number_or_fallback(types, NumericWidth::Inf)),
+        MirConstant::Decimal {
+            carrier,
+            bits,
+            scale,
+        } => {
+            let Some(width) = NumericWidth::decimal_bits(*bits, *scale) else {
+                return Err(MirTypeError::unsupported(format!(
+                    "invalid decimal constant format decimal[{bits}, {scale}]"
+                )));
+            };
+            if !width
+                .decimal_carrier_range()
+                .is_some_and(|(lo, hi)| (lo..=hi).contains(&i128::from(*carrier)))
+            {
+                return Err(MirTypeError::unsupported(format!(
+                    "decimal constant carrier {carrier} out of range for decimal[{bits}, {scale}]"
+                )));
+            }
+            return types
+                .find_sized_numeric(Primitive::Int, width)
+                .map(MirType::semantic)
+                .ok_or_else(|| {
+                    MirTypeError::unsupported(format!(
+                        "missing interned decimal type for decimal[{bits}, {scale}]"
+                    ))
+                });
+        }
     };
     Ok(MirType::semantic(types.primitive(primitive)))
 }

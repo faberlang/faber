@@ -514,6 +514,11 @@ fn constant(value: &MirConstant) -> String {
             format!("const shape_size shape#{} axis {axis:?}", shape.0)
         }
         MirConstant::Magnus(digits) => format!("const magnus {digits}"),
+        MirConstant::Decimal {
+            carrier,
+            bits,
+            scale,
+        } => format!("const decimal[{bits}, {scale}] {carrier}"),
     }
 }
 

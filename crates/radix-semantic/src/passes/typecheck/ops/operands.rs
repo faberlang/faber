@@ -332,6 +332,9 @@ impl TypeChecker<'_> {
         if matches!(shape.family, IntFamily::FloatParam(_)) {
             return literal_fits_all_binary_floats(expr);
         }
+        if matches!(shape.family, IntFamily::DecimalParam(_)) {
+            return true;
+        }
         let Some(width) = shape.width else {
             return false;
         };

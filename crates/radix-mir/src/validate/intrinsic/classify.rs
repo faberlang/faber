@@ -182,8 +182,13 @@ impl Validator<'_, '_> {
     pub(crate) fn is_numeric_type(&self, ty: MirType) -> bool {
         matches!(
             self.type_kind(ty),
-            Type::Primitive(Primitive::Int | Primitive::Float)
-                | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+            Type::Primitive(
+                Primitive::Int
+                    | Primitive::Signed
+                    | Primitive::Unsigned
+                    | Primitive::Decimal
+                    | Primitive::Float
+            ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
@@ -222,8 +227,9 @@ impl Validator<'_, '_> {
     pub(crate) fn is_numeric_integral_type(&self, ty: MirType) -> bool {
         matches!(
             self.type_kind(ty),
-            Type::Primitive(Primitive::Int)
-                | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Decimal
+            ) | Type::SizedNumeric(Primitive::Int, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }

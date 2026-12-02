@@ -962,13 +962,32 @@ pub(super) fn lower_named_type(
         Some(BuiltinTypeHead::Primitive(prim)) => {
             return lower_primitive_named_type(prim, params, resolver, interner, types);
         }
-        Some(head @ (BuiltinTypeHead::Signed | BuiltinTypeHead::Unsigned)) => {
-            let prim = if matches!(head, BuiltinTypeHead::Signed) {
-                Primitive::Signed
-            } else {
-                Primitive::Unsigned
-            };
-            return lower_primitive_named_type(prim, params, resolver, interner, types);
+        Some(BuiltinTypeHead::Signed) => {
+            return lower_primitive_named_type(
+                Primitive::Signed,
+                params,
+                resolver,
+                interner,
+                types,
+            );
+        }
+        Some(BuiltinTypeHead::Unsigned) => {
+            return lower_primitive_named_type(
+                Primitive::Unsigned,
+                params,
+                resolver,
+                interner,
+                types,
+            );
+        }
+        Some(BuiltinTypeHead::Decimal) => {
+            return lower_primitive_named_type(
+                Primitive::Decimal,
+                params,
+                resolver,
+                interner,
+                types,
+            );
         }
         Some(BuiltinTypeHead::Collection(collection)) => {
             return lower_collection_named_type(collection, params, resolver, interner, types);

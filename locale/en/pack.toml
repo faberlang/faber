@@ -229,6 +229,7 @@ causal = "causal"
 signatus = "signed"
 insignatus = "unsigned"
 bits = "bits"
+decimalis = "decimal"
 # Built-in fault unions resolve through the implicit prelude; the la
 # registry names keep their spellings, two families re-spell for readers.
 ConversioFault = "ConversionFault"
@@ -7182,6 +7183,26 @@ help = "use a byte-aligned width (`b8`, `b16`, `b32`, or `b64`) or target CLIF /
 [diagnostics.E1801]
 message = "`@ kernel fn` is retired in edition `{edition}`"
 help = "use the `kernel` declaration head or run `faber migrate --id normalize-kernel-heads`"
+
+[diagnostics.E1802]
+message = "parameterized {decimalis} expects 1 or 2 bracketed parameters (`[S]` or `[W, S]`), got {count}"
+help = "write `{decimalis}[S]` for a 64-bit decimal with scale `S` (e.g. `{decimalis}[2]`) or `{decimalis}[W, S]` with carrier width `W` in `2..=64`"
+
+[diagnostics.E1803]
+message = "parameterized {decimalis} parameters must resolve to static integer constants"
+help = "use integer literals or in-scope `size` generic parameters in `{decimalis}[S]` / `{decimalis}[W, S]`"
+
+[diagnostics.E1804]
+message = "invalid parameterized {decimalis} format"
+help = "use carrier width `W` in `2..=64` and scale `S >= 0` with `10^S <= 2^(W - 1) - 1` (e.g. `S` in `0..=18` for `W = 64`)"
+
+[diagnostics.E1805]
+message = "`{rejected}` is not a concrete decimal type for default of parameter `{param}`"
+help = "use a concrete decimal width such as `d64`, `{decimalis}[2]`, or `{decimalis}[32, 2]` as the default for a `{decimalis}` generic parameter"
+
+[diagnostics.E1806]
+message = "`{rejected}` is not a concrete decimal type for parameter `{param}`"
+help = "pass a concrete decimal width such as `d64`, `{decimalis}[2]`, or `{decimalis}[32, 2]` (not bare `{decimalis}`) for this `{decimalis}` generic parameter"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

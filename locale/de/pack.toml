@@ -199,6 +199,7 @@ vide = "diagnose"
 visibilitas = "sichtbarkeit"
 
 [types]
+decimalis = "dezimal"
 ArithmeticaFault = "ArithmetikFehler"
 ConversioFault = "UmwandlungsFehler"
 IndexFault = "IndexFehler"

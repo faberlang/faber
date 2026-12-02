@@ -707,6 +707,11 @@ pub(crate) fn import_semantic_type_basic(
             let width = import_index_expr_basic(source, target, width);
             target.symbolic_bits(width)
         }
+        Type::SymbolicDecimal { width, scale } => {
+            let width = import_index_expr_basic(source, target, width);
+            let scale = import_index_expr_basic(source, target, scale);
+            target.symbolic_decimal(width, scale)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_basic(source, target, key, imported);
             let value = import_semantic_type_basic(source, target, value, imported);
@@ -1092,6 +1097,11 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         Type::WitnessRangedInt { lo, hi, .. } => {
             require_concrete_sizes
                 && (index_contains_symbolic(*lo, types) || index_contains_symbolic(*hi, types))
+        }
+        Type::SymbolicDecimal { width, scale } => {
+            require_concrete_sizes
+                && (index_contains_symbolic(*width, types)
+                    || index_contains_symbolic(*scale, types))
         }
         Type::RangedArray { element, .. } => {
             type_contains_symbolic(*element, types, require_concrete_sizes)

@@ -1,9 +1,9 @@
 //! Unary and binary operators, including decimal comparison.
 
 use super::{
-    Host, MirBinOp, MirOperand, MirUnOp, NumericWidth, Runner, RunnerError, Span, Value,
-    add_values, compare_values, decimal, decimal_numeric_binop, exact_int, f16_round_f64, gelu_f64,
-    inf, int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
+    Host, MirBinOp, MirOperand, MirUnOp, Runner, RunnerError, Span, Value, add_values,
+    compare_values, decimal, decimal_numeric_binop, exact_int, f16_round_f64, gelu_f64, inf,
+    int_bitwise_binop, modular_word_bitnot, modular_word_bitwise_binop,
     modular_word_compare_values, modular_word_neg, modular_word_numeric_binop,
     modular_zero_divisor, numeric_binop, value, values_equal,
 };
@@ -195,8 +195,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             Value::Dec(carrier, scale) => Some((*carrier, *scale)),
             Value::Int(carrier) => self
                 .operand_decimal_width(operand)
-                .and_then(NumericWidth::decimal_scale)
-                .map(|scale| (i128::from(*carrier), scale)),
+                .map(|_| (i128::from(*carrier), crate::decimal::STORED_SCALE)),
             _ => None,
         }
     }

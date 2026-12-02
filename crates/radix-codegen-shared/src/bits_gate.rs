@@ -123,6 +123,7 @@ fn element_bits(types: &TypeTable, ty: TypeId) -> (bool, Option<u32>) {
                 W::I64 | W::U64 | W::F64 | W::D64 => Some(64),
                 W::SignedBits(bits) | W::UnsignedBits(bits) => Some(u32::from(*bits)),
                 W::FloatBits(format) => Some(u32::from(format.total_bits())),
+                W::DecimalBits(format) => Some(u32::from(format.bits())),
                 W::Inf => None,
             },
         ),

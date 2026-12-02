@@ -199,6 +199,7 @@ vide = "déboguer"
 visibilitas = "visibilité"
 
 [types]
+decimalis = "décimal"
 ArithmeticaFault = "FauteArithmétique"
 ConversioFault = "FauteConversion"
 IndexFault = "FauteIndice"

@@ -1666,6 +1666,7 @@ pub(crate) fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
         TypeBindingKind::ParamSigned => "signatus",
         TypeBindingKind::ParamUnsigned => "insignatus",
         TypeBindingKind::ParamBits => "bits",
+        TypeBindingKind::ParamDecimal => "decimalis",
         TypeBindingKind::ModularWord => "modulus",
         TypeBindingKind::SaturatingWord => "saturatus",
         TypeBindingKind::TrappingWord => "exactus",
@@ -2015,6 +2016,8 @@ pub enum TypeBindingKind {
     ParamUnsigned,
     /// Parameterized raw-bits syntax identity (`bits[W]`).
     ParamBits,
+    /// Fixed-point decimal syntax identity.
+    ParamDecimal,
     /// Wrapping integer family `modulus<W>`; the width argument is supplied elsewhere.
     ModularWord,
     /// Clamping integer family `saturatus<W>` (English `saturating<W>`).
@@ -2676,6 +2679,7 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
         ("signatus", TypeBindingKind::ParamSigned),
         ("insignatus", TypeBindingKind::ParamUnsigned),
         ("bits", TypeBindingKind::ParamBits),
+        ("decimalis", TypeBindingKind::ParamDecimal),
         ("ratio", TypeBindingKind::Ratio),
         ("verba", TypeBindingKind::Words),
         ("paginae", TypeBindingKind::Pages),
@@ -4845,6 +4849,7 @@ pub(crate) fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         "signatus" => return Some(TypeBindingKind::ParamSigned),
         "insignatus" => return Some(TypeBindingKind::ParamUnsigned),
         "bits" => return Some(TypeBindingKind::ParamBits),
+        "decimalis" => return Some(TypeBindingKind::ParamDecimal),
         "filtrum" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Filtrum)),
         "series" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Series)),
         "census" => return Some(TypeBindingKind::Relational(RelationalTypeKind::Census)),

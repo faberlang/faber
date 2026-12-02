@@ -714,6 +714,7 @@ fn scalar_metadata(ty: &Type) -> bool {
                 | Primitive::Signed
                 | Primitive::Unsigned
                 | Primitive::Float
+                | Primitive::Decimal
                 | Primitive::Bool
                 | Primitive::None
                 | Primitive::Instant

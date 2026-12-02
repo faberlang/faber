@@ -219,9 +219,11 @@ fn receiver_families_for_id(
     resolved: &Type,
 ) -> &'static [IntrinsicReceiver] {
     if checker.is_float_param_type(payload_ty)
+        || checker.is_decimal_param_type(payload_ty)
+        || matches!(resolved, Type::Primitive(Primitive::Decimal))
         || matches!(
             resolved,
-            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         )
     {
         &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
@@ -418,10 +420,13 @@ fn lookup_intrinsic_row_for_id(
     arg_count: usize,
 ) -> Option<&'static MethodIntrinsic> {
     if checker.is_float_param_type(payload_ty)
-        || (matches!(
-            resolved,
-            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-        ) && IntrinsicId::from_canonical_key(method).is_some_and(is_rounding_intrinsic_id))
+        || ((checker.is_decimal_param_type(payload_ty)
+            || matches!(resolved, Type::Primitive(Primitive::Decimal))
+            || matches!(
+                resolved,
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+            ))
+            && IntrinsicId::from_canonical_key(method).is_some_and(is_rounding_intrinsic_id))
     {
         lookup_intrinsic_row(&Type::Primitive(Primitive::Float), method, arg_count)
     } else if checker.is_integer_param_type(payload_ty) {
@@ -2398,10 +2403,16 @@ fn resolve_rounding_return_type(
         return checker.number_type();
     };
     let recv_resolved = checker.resolve_inferred_type(recv_ty);
-    if matches!(
-        checker.types.get(recv_resolved),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-    ) {
+    if checker.is_decimal_param_type(recv_resolved)
+        || matches!(
+            checker.types.get(recv_resolved),
+            Type::Primitive(Primitive::Decimal)
+        )
+        || matches!(
+            checker.types.get(recv_resolved),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+        )
+    {
         let Some(exp) = expected_ty else {
             return checker.number_type();
         };

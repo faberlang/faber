@@ -244,7 +244,8 @@ impl DeprecationUseChecker<'_> {
             | TypeExprKind::FieldListHole
             | TypeExprKind::ParamInt { .. }
             | TypeExprKind::ParamBits { .. }
-            | TypeExprKind::ParamFloat { .. } => {}
+            | TypeExprKind::ParamFloat { .. }
+            | TypeExprKind::ParamDecimal { .. } => {}
         }
     }
 }

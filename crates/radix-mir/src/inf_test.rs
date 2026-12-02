@@ -139,3 +139,63 @@ fn the_dump_spells_the_bignum_constant() {
     let dump = crate::dump::dump_program(&program);
     assert!(dump.contains(&format!("const magnus {TWO_64}")), "{dump}");
 }
+
+#[test]
+fn malformed_decimal_constants_are_rejected_without_d64_or_int_fallback() {
+    let mut types = TypeTable::new();
+    let dec32_2_width = NumericWidth::decimal_bits(32, 2).expect("decimal[32, 2]");
+    let dec32_2 = types.sized_numeric(Primitive::Int, dec32_2_width);
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let program = MirProgram::new();
+    let index = program.function_index();
+
+    // Valid constant matches its interned decimal type.
+    let valid = MirConstant::Decimal {
+        carrier: 125,
+        bits: 32,
+        scale: 2,
+    };
+    let ty = crate::ty::constant_ty_with_index(&valid, &types, &program, &index)
+        .expect("valid decimal constant types");
+    assert_eq!(ty.semantic_id(), dec32_2);
+
+    // Invalid (W, S) formats fail instead of falling back to d64.
+    for invalid in [
+        MirConstant::Decimal {
+            carrier: 1,
+            bits: 8,
+            scale: 3,
+        },
+        MirConstant::Decimal {
+            carrier: 0,
+            bits: 1,
+            scale: 0,
+        },
+        MirConstant::Decimal {
+            carrier: 200,
+            bits: 8,
+            scale: 2,
+        },
+    ] {
+        assert!(
+            crate::ty::constant_ty_with_index(&invalid, &types, &program, &index).is_err(),
+            "malformed decimal constant {invalid:?} must not fall back to d64"
+        );
+        let errors = validate(&returning(MirType::semantic(d64), invalid.clone()), &types)
+            .expect_err("MIR validation must reject malformed decimal constant");
+        assert!(!errors.is_empty());
+    }
+
+    // Missing interned decimal type fails instead of substituting Primitive::Int.
+    let bare = TypeTable::new();
+    assert!(
+        crate::ty::constant_ty_with_index(&valid, &bare, &program, &index).is_err(),
+        "missing interned decimal type must not substitute Primitive::Int"
+    );
+    let bare_errors = validate(
+        &returning(MirType::semantic(bare.primitive(Primitive::Int)), valid),
+        &bare,
+    )
+    .expect_err("MIR validation must reject decimal constant missing its interned type");
+    assert!(!bare_errors.is_empty());
+}

@@ -295,7 +295,7 @@ impl TypeTableSnapshot {
 ///
 /// Order is the seeding order; primitive `TypeId`s are assigned by first
 /// intern, so it also fixes their ids in a freshly built table.
-const REQUIRED_PRIMITIVES: [Primitive; 18] = [
+const REQUIRED_PRIMITIVES: [Primitive; 19] = [
     Primitive::String,
     Primitive::Int,
     Primitive::Float,
@@ -314,6 +314,7 @@ const REQUIRED_PRIMITIVES: [Primitive; 18] = [
     Primitive::Instant,
     Primitive::Signed,
     Primitive::Unsigned,
+    Primitive::Decimal,
 ];
 
 impl TypeTable {
@@ -878,6 +879,7 @@ impl TypeTable {
                 | Type::SymbolicSigned { .. }
                 | Type::SymbolicUnsigned { .. }
                 | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. }
                 | Type::SizedInstant(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
@@ -938,6 +940,10 @@ impl TypeTable {
             Type::Primitive(Primitive::Unsigned)
             | Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => {
                 self.primitive(Primitive::Unsigned)
+            }
+            Type::Primitive(Primitive::Decimal)
+            | Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => {
+                self.primitive(Primitive::Decimal)
             }
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
@@ -1285,6 +1291,7 @@ impl TypeTable {
                     | Primitive::Signed
                     | Primitive::Unsigned
                     | Primitive::Float
+                    | Primitive::Decimal
                     | Primitive::Bool
                     | Primitive::None
                     | Primitive::Void
@@ -1305,6 +1312,7 @@ impl TypeTable {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::Complex(_)
             | Type::SizedInstant(_) => true,
             _ => false,
@@ -1926,6 +1934,32 @@ impl TypeTable {
         self.intern(Type::SymbolicBits { width })
     }
 
+    /// Allocate a symbolic parameterized fixed-point decimal (`decimal[W, S]` when width
+    /// or scale depends on a generic `size` parameter), returning `Err` if both indices
+    /// evaluate to concrete extents that violate the decimal format bounds.
+    pub fn try_symbolic_decimal(
+        &mut self,
+        width: IndexId,
+        scale: IndexId,
+    ) -> Result<TypeId, crate::WidthLowerIssue> {
+        match NumericWidth::parameterized_decimal_indices(width, scale, self)? {
+            Some(resolved) => Ok(self.sized_numeric(Primitive::Int, resolved)),
+            None => Ok(self.intern(Type::SymbolicDecimal { width, scale })),
+        }
+    }
+
+    /// Allocate a symbolic parameterized fixed-point decimal (`decimal[W, S]` when width
+    /// or scale depends on a generic `size` parameter). If both indices evaluate to a concrete
+    /// valid [`DecimalFormat`], canonicalizes to `Type::SizedNumeric`; invalid concrete pairs
+    /// stay wrapped in `Type::SymbolicDecimal` so semantic instantiation checks diagnose them
+    /// with `SEM008:param_decimal_invalid_format`.
+    pub fn symbolic_decimal(&mut self, width: IndexId, scale: IndexId) -> TypeId {
+        match self.try_symbolic_decimal(width, scale) {
+            Ok(id) => id,
+            Err(_) => self.intern(Type::SymbolicDecimal { width, scale }),
+        }
+    }
+
     /// Policy, width, rounded endpoint bits and upper-end posture of a ranged float; aliases peeled.
     #[must_use]
     pub fn ranged_float_parts(
@@ -2140,6 +2174,16 @@ impl TypeTable {
             (Type::SymbolicBits { width: a }, Type::SymbolicBits { width: b }) => {
                 crate::index_terms_linear_equal(*a, *b, self)
             }
+            (
+                Type::SymbolicDecimal {
+                    width: a_w,
+                    scale: a_s,
+                },
+                Type::SymbolicDecimal {
+                    width: b_w,
+                    scale: b_s,
+                },
+            ) => self.index_equals(*a_w, *b_w) && self.index_equals(*a_s, *b_s),
             (Type::SizedInstant(ap), Type::SizedInstant(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
             (Type::Primitive(Primitive::Instant), Type::SizedInstant(_))
@@ -2159,6 +2203,14 @@ impl TypeTable {
             | (
                 Type::SizedNumeric(Primitive::Int, NumericWidth::U64),
                 Type::Primitive(Primitive::Unsigned),
+            ) => true,
+            (
+                Type::Primitive(Primitive::Decimal),
+                Type::SizedNumeric(Primitive::Int, NumericWidth::D64),
+            )
+            | (
+                Type::SizedNumeric(Primitive::Int, NumericWidth::D64),
+                Type::Primitive(Primitive::Decimal),
             ) => true,
             (
                 Type::Primitive(Primitive::Float),
@@ -2437,7 +2489,8 @@ impl TypeTable {
             | (TypeParamConstraint::Unsigned, TypeParamConstraint::Unsigned)
             | (TypeParamConstraint::Bits, TypeParamConstraint::Bits)
             | (TypeParamConstraint::Word, TypeParamConstraint::Word)
-            | (TypeParamConstraint::Page, TypeParamConstraint::Page) => true,
+            | (TypeParamConstraint::Page, TypeParamConstraint::Page)
+            | (TypeParamConstraint::Decimal, TypeParamConstraint::Decimal) => true,
             (TypeParamConstraint::OneOf(a_types), TypeParamConstraint::OneOf(b_types)) => {
                 self.union_members_equal(a_types, b_types)
             }
@@ -2596,6 +2649,7 @@ impl TypeTable {
                     | Primitive::Signed
                     | Primitive::Unsigned
                     | Primitive::Float
+                    | Primitive::Decimal
                     | Primitive::String
                     | Primitive::Ascii,
                 ),
@@ -2633,10 +2687,21 @@ impl TypeTable {
                 crate::index_terms_linear_equal(*a, *b, self)
             }
             (
+                Type::SymbolicDecimal {
+                    width: a_w,
+                    scale: a_s,
+                },
+                Type::SymbolicDecimal {
+                    width: b_w,
+                    scale: b_s,
+                },
+            ) => self.index_equals(*a_w, *b_w) && self.index_equals(*a_s, *b_s),
+            (
                 Type::SymbolicFloat { .. }
                 | Type::SymbolicSigned { .. }
                 | Type::SymbolicUnsigned { .. }
-                | Type::SymbolicBits { .. },
+                | Type::SymbolicBits { .. }
+                | Type::SymbolicDecimal { .. },
                 Type::Primitive(Primitive::Value),
             ) => true,
 
@@ -3188,6 +3253,15 @@ pub enum Type {
     SymbolicBits {
         width: IndexId,
     },
+
+    /// Parameterized fixed-point decimal `decimal[W, S]` (`la`: `decimalis[W, S]`) whose width
+    /// or scale extent is a symbolic `size` term (generic `<size W, size S>`). Concrete literal
+    /// extents canonicalize to [`Type::SizedNumeric`] via [`TypeTable::symbolic_decimal`].
+    /// Appended to preserve postcard discriminants of preceding `Type` variants.
+    SymbolicDecimal {
+        width: IndexId,
+        scale: IndexId,
+    },
 }
 
 impl Hash for Type {
@@ -3322,6 +3396,10 @@ impl Hash for Type {
             Self::SymbolicSigned { width }
             | Self::SymbolicUnsigned { width }
             | Self::SymbolicBits { width } => width.hash(state),
+            Self::SymbolicDecimal { width, scale } => {
+                width.hash(state);
+                scale.hash(state);
+            }
             Self::Complex(component) => component.hash(state),
             Self::Error => {}
         }
@@ -3567,6 +3645,10 @@ pub enum Primitive {
     /// Bare host-only unsigned integer (`unsigned`, `la`: `insignatus`), defaulting to `u64`.
     /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
     Unsigned,
+
+    /// Bare host-only fixed-point decimal (`decimal`, `la`: `decimalis`), defaulting to `d64`.
+    /// Appended to preserve postcard discriminants of preceding `Primitive` variants.
+    Decimal,
 }
 
 impl Primitive {
@@ -3602,6 +3684,7 @@ impl Primitive {
             Self::Char => "littera",
             Self::Signed => "signatus",
             Self::Unsigned => "insignatus",
+            Self::Decimal => "decimalis",
         }
     }
 }
@@ -4035,6 +4118,8 @@ pub enum BuiltinTypeHead {
     Unsigned,
     /// Parameterized raw-bits head (`bits`).
     Bits,
+    /// Parameterized fixed-point decimal head (`decimalis`).
+    Decimal,
     /// Frame envelope carrier (`scrinium`).
     Frame,
     /// Frame lifecycle enum (`status`).
@@ -4076,6 +4161,7 @@ impl BuiltinTypeHead {
             "signatus" => Some(Self::Signed),
             "insignatus" => Some(Self::Unsigned),
             "bits" => Some(Self::Bits),
+            "decimalis" => Some(Self::Decimal),
             "scrinium" => Some(Self::Frame),
             "status" => Some(Self::Status),
             "sermo" => Some(Self::Channel),
@@ -4105,6 +4191,7 @@ impl BuiltinTypeHead {
             Self::Signed => "signatus",
             Self::Unsigned => "insignatus",
             Self::Bits => "bits",
+            Self::Decimal => "decimalis",
             Self::Frame => "scrinium",
             Self::Status => "status",
             Self::Channel => "sermo",
@@ -4170,6 +4257,7 @@ impl BuiltinTypeHead {
             Self::Primitive(Primitive::Char) => Syntax::Char,
             Self::Primitive(Primitive::Signed) => Syntax::Signed,
             Self::Primitive(Primitive::Unsigned) => Syntax::Unsigned,
+            Self::Primitive(Primitive::Decimal) => Syntax::Decimal,
             Self::Collection(CollectionKind::List) => Syntax::List,
             Self::Collection(CollectionKind::Map) => Syntax::Map,
             Self::Collection(CollectionKind::Ledger) => Syntax::Ledger,
@@ -4199,6 +4287,7 @@ impl BuiltinTypeHead {
             Self::Signed => Syntax::Signed,
             Self::Unsigned => Syntax::Unsigned,
             Self::Bits => Syntax::Bits,
+            Self::Decimal => Syntax::Decimal,
             Self::Frame => Syntax::Frame,
             Self::Status => Syntax::Status,
             Self::Channel => Syntax::Channel,
@@ -4258,6 +4347,7 @@ impl BuiltinTypeHead {
             Syntax::Signed => Self::Signed,
             Syntax::Unsigned => Self::Unsigned,
             Syntax::Bits => Self::Bits,
+            Syntax::Decimal => Self::Decimal,
             Syntax::Frame => Self::Frame,
             Syntax::Status => Self::Status,
             Syntax::Channel => Self::Channel,
@@ -4274,7 +4364,11 @@ fn is_numeric_carrier(ty: &Type) -> bool {
     matches!(
         ty,
         Type::Primitive(
-            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float
+            Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal,
         ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
@@ -4474,7 +4568,8 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
                     | TypeParamConstraint::Unsigned
                     | TypeParamConstraint::Bits
                     | TypeParamConstraint::Word
-                    | TypeParamConstraint::Page => true,
+                    | TypeParamConstraint::Page
+                    | TypeParamConstraint::Decimal => true,
                     TypeParamConstraint::OneOf(ids) => ids.iter().all(type_in_bounds),
                     TypeParamConstraint::Implements(refs) => refs
                         .iter()
@@ -4501,6 +4596,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         Type::SymbolicSigned { width }
         | Type::SymbolicUnsigned { width }
         | Type::SymbolicBits { width } => index_in_bounds(width),
+        Type::SymbolicDecimal { width, scale } => index_in_bounds(width) && index_in_bounds(scale),
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
         | Type::SizedNumeric(_, _)
@@ -4749,6 +4845,8 @@ pub enum TypeParamConstraint {
     Word,
     /// `pagina P` (en `page P`): the argument must be a page-aligned buffer width (`p1`..`p32` / `paginae<magnitudo N>`).
     Page,
+    /// `decimalis D` (en `decimal D`): the argument must be a concrete fixed-point decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
+    Decimal,
 }
 
 impl TypeParamConstraint {

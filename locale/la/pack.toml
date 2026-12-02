@@ -220,6 +220,7 @@ causal = "causal"
 signatus = "signatus"
 insignatus = "insignatus"
 bits = "bits"
+decimalis = "decimalis"
 # Built-in fault unions resolve through the implicit prelude; the family
 # names use their canonical source spelling on the Latin surface.
 ConversioFault = "ConversioFault"
@@ -7365,6 +7366,26 @@ help = "utere latitudine ad octetos ordinata (`b8`, `b16`, `b32`, `b64`) aut sco
 [diagnostics.E1801]
 message = "`@ nucleum functio` in editione `{edition}` sublatum est"
 help = "utere capite declarationis `nucleum` vel exsequere `faber migrate --id normalize-kernel-heads`"
+
+[diagnostics.E1802]
+message = "{decimalis} parametricus 1 vel 2 parametra inter uncos (`[S]` aut `[W, S]`) expectat, {count} data sunt"
+help = "scribe `{decimalis}[S]` pro decimali 64-bitorum cum scala `S` (e.g. `{decimalis}[2]`) aut `{decimalis}[W, S]` cum latitudine `W` in `2..=64`"
+
+[diagnostics.E1803]
+message = "parametra `{decimalis}` parametrici ad constantes integrales staticas resolvi debent"
+help = "utere literalibus integralibus aut parametris genericis `magnitudo` in ambitu pro `{decimalis}[S]` / `{decimalis}[W, S]`"
+
+[diagnostics.E1804]
+message = "forma `{decimalis}` parametrica invalida est"
+help = "utere latitudine `W` in `2..=64` et scala `S >= 0` cum `10^S <= 2^(W - 1) - 1` (e.g. `S` in `0..=18` pro `W = 64`)"
+
+[diagnostics.E1805]
+message = "`{rejected}` non est typus decimalis concretus pro valore praedefinito parametri `{param}`"
+help = "utere latitudine decimali concreta velut `d64`, `{decimalis}[2]`, aut `{decimalis}[32, 2]` pro valore praedefinito parametri generici `{decimalis}`"
+
+[diagnostics.E1806]
+message = "`{rejected}` non est typus decimalis concretus pro parametro `{param}`"
+help = "transmite latitudinem decimalem concretam velut `d64`, `{decimalis}[2]`, aut `{decimalis}[32, 2]` (non nudum `{decimalis}`) pro hoc parametro generico `{decimalis}`"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

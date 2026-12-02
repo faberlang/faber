@@ -436,7 +436,11 @@ impl Validator<'_, '_> {
         if !matches!(
             self.resolve_shaped_compare_type(compare.element),
             Type::Primitive(
-                Primitive::Int | Primitive::Float | Primitive::Signed | Primitive::Unsigned
+                Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Signed
+                    | Primitive::Unsigned
+                    | Primitive::Decimal
             ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)

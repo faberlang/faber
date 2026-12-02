@@ -111,6 +111,9 @@ impl super::FaberCodegen<'_> {
             Type::Primitive(Primitive::Unsigned) => surface
                 .type_surface(TypeBindingKind::ParamUnsigned)
                 .to_owned(),
+            Type::Primitive(Primitive::Decimal) => surface
+                .type_surface(TypeBindingKind::ParamDecimal)
+                .to_owned(),
             Type::Primitive(prim) => surface
                 .type_surface(TypeBindingKind::Primitive(*prim))
                 .to_owned(),
@@ -266,7 +269,12 @@ impl super::FaberCodegen<'_> {
             // `float<f32>` spellings are retired; the policy words
             // (`trapping`, `wrapping`, `saturating`) keep their own heads.
             Type::SizedNumeric(prim, width) => match prim {
-                Primitive::Int => width.faber_marker().to_owned(),
+                Primitive::Int => width
+                    .faber_spelling_with_heads(
+                        surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
+                        surface.type_surface(TypeBindingKind::ParamDecimal),
+                    )
+                    .into_owned(),
                 Primitive::Float => width
                     .faber_spelling(
                         surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
@@ -581,6 +589,16 @@ impl super::FaberCodegen<'_> {
                 let head = surface.type_surface(TypeBindingKind::ParamBits);
                 let width_s = self.format_figura(*width, surface);
                 format!("{head}[{width_s}]")
+            }
+            Type::SymbolicDecimal { width, scale } => {
+                let head = surface.type_surface(TypeBindingKind::ParamDecimal);
+                let scale_s = self.format_figura(*scale, surface);
+                if matches!(self.types.get_index(*width), IndexExpr::Literal(64)) {
+                    format!("{head}[{scale_s}]")
+                } else {
+                    let width_s = self.format_figura(*width, surface);
+                    format!("{head}[{width_s}, {scale_s}]")
+                }
             }
         }
     }
@@ -1149,6 +1167,12 @@ impl super::FaberCodegen<'_> {
                     .type_surface(TypeBindingKind::ParamUnsigned)
                     .to_owned())
             }
+            Type::Primitive(Primitive::Decimal) => {
+                Self::expect_no_form_args(form)?;
+                Ok(surface
+                    .type_surface(TypeBindingKind::ParamDecimal)
+                    .to_owned())
+            }
             Type::Primitive(prim) => {
                 Self::expect_no_form_args(form)?;
                 Ok(surface
@@ -1164,7 +1188,12 @@ impl super::FaberCodegen<'_> {
             Type::SizedNumeric(prim, width) => {
                 Self::expect_no_form_args(form)?;
                 match prim {
-                    Primitive::Int => Ok(width.faber_marker().to_owned()),
+                    Primitive::Int => Ok(width
+                        .faber_spelling_with_heads(
+                            surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
+                            surface.type_surface(TypeBindingKind::ParamDecimal),
+                        )
+                        .into_owned()),
                     Primitive::Float => Ok(width
                         .faber_spelling(
                             surface.type_surface(TypeBindingKind::Primitive(Primitive::Float)),
@@ -1204,6 +1233,17 @@ impl super::FaberCodegen<'_> {
                 let head = surface.type_surface(TypeBindingKind::ParamBits);
                 let width_s = self.format_figura(*width, surface);
                 Ok(format!("{head}[{width_s}]"))
+            }
+            Type::SymbolicDecimal { width, scale } => {
+                Self::expect_no_form_args(form)?;
+                let head = surface.type_surface(TypeBindingKind::ParamDecimal);
+                let scale_s = self.format_figura(*scale, surface);
+                if matches!(self.types.get_index(*width), IndexExpr::Literal(64)) {
+                    Ok(format!("{head}[{scale_s}]"))
+                } else {
+                    let width_s = self.format_figura(*width, surface);
+                    Ok(format!("{head}[{width_s}, {scale_s}]"))
+                }
             }
             Type::SizedInstant(precision) => {
                 Self::expect_no_form_args(form)?;

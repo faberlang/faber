@@ -273,6 +273,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 self.convert_to_textus(value, source_ty, recovery, span)
             }
             Type::Primitive(Primitive::Void) => self.convert_to_vacuum(value, span),
+            Type::Primitive(Primitive::Decimal) => self.convert_to_numerus_from(
+                value,
+                source_ty,
+                params,
+                NumericWidth::D64,
+                recovery,
+                span,
+            ),
             Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
                 // The declared width controls range checks; the shared i64 carrier alone
                 // cannot distinguish a narrow slot. Unsized integer uses i64.
@@ -579,6 +587,26 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let shift = 64 - width.bits();
                 Some(Value::Int((pattern << shift).cast_signed() >> shift))
             }
+            (Type::Bits(width), Type::SizedNumeric(Primitive::Int, decimal))
+                if decimal.decimal_bit_width() == u8::try_from(width.bits()).ok() =>
+            {
+                let pattern = bits_pattern(value)?;
+                let shift = 64 - width.bits();
+                let carrier = (pattern << shift).cast_signed() >> shift;
+                Some(crate::decimal::stored_value(carrier, *decimal))
+            }
+            (Type::SizedNumeric(Primitive::Int, decimal), Type::Bits(width))
+                if decimal.decimal_bit_width() == u8::try_from(width.bits()).ok() =>
+            {
+                let (carrier, scale) = crate::decimal::parts(value)?;
+                let stored = crate::decimal::store_carrier_for_width(carrier, scale, *decimal)?;
+                let mask = if width.bits() == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << width.bits()) - 1
+                };
+                Some(Value::UInt(stored.cast_unsigned() & mask))
+            }
             (Type::Bits(width), Type::SizedNumeric(Primitive::Float, float)) => {
                 float_from_pattern(bits_pattern(value)?, *width, *float)
             }
@@ -595,17 +623,6 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     (1u64 << width.bits()) - 1
                 };
                 Some(Value::UInt(v.cast_unsigned() & mask))
-            }
-            (Type::Bits(BitsWidth::B64), Type::SizedNumeric(Primitive::Int, NumericWidth::D64)) => {
-                Some(Value::Int(bits_pattern(value)?.cast_signed()))
-            }
-            (Type::SizedNumeric(Primitive::Int, NumericWidth::D64), Type::Bits(BitsWidth::B64)) => {
-                match value {
-                    Value::Int(v) => Some(Value::UInt(v.cast_unsigned())),
-                    Value::Dec(carrier, scale) => crate::decimal::store_carrier(*carrier, *scale)
-                        .map(|v| Value::UInt(v.cast_unsigned())),
-                    _ => None,
-                }
             }
             (Type::SizedNumeric(Primitive::Float, float), Type::Bits(width)) => {
                 pattern_from_float(value, *float, *width)
@@ -787,7 +804,8 @@ fn pattern_from_float(value: &Value, float: NumericWidth, width: BitsWidth) -> O
 fn dynamic_conversion_error(target: &Type) -> String {
     let label = match target {
         Type::Primitive(Primitive::String) => "textus",
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => "numerus",
+        Type::Primitive(Primitive::Int | Primitive::Decimal)
+        | Type::SizedNumeric(Primitive::Int, _) => "numerus",
         Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => "fractus",
         Type::Primitive(Primitive::Bool) => "bivalens",
         Type::Primitive(Primitive::Ascii) => "ascii",

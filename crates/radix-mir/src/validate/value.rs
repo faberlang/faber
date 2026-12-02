@@ -1412,7 +1412,7 @@ impl Validator<'_, '_> {
                     None
                 }
             }
-            MirOperand::Constant(value) => Some(self.constant_ty(value)),
+            MirOperand::Constant(value) => self.constant_ty(value, span),
         }
     }
 
@@ -1667,7 +1667,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
             Primitive::Json => "json",
             Primitive::Value => "valor",
             Primitive::Instant => "instans",
-            Primitive::Signed | Primitive::Unsigned => prim.canonical_name(),
+            Primitive::Signed | Primitive::Unsigned | Primitive::Decimal => prim.canonical_name(),
         }
         .to_owned(),
         // Sized numerics spell as their bare width marker (`i32`, `f32`,

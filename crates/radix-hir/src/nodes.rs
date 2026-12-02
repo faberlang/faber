@@ -718,10 +718,13 @@ pub enum HirTypeParamConstraint {
 
     /// Page parameters written `pagina P` (en `page P`): a type argument must be `p1`..`p32`.
     Page,
+
+    /// Decimal parameters written `decimalis D` (en `decimal D`): a type argument must be a concrete decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
+    Decimal,
 }
 
 impl HirTypeParamConstraint {
-    /// Numeric family a `fractus` / `signatus` / `insignatus` / `bits` / `verbum` / `pagina` marker admits, if any.
+    /// Numeric family a `fractus` / `signatus` / `insignatus` / `bits` / `verbum` / `pagina` / `decimalis` marker admits, if any.
     #[must_use]
     pub fn numeric_family(&self) -> Option<radix_syntax::NumericParamKind> {
         match self {
@@ -731,6 +734,7 @@ impl HirTypeParamConstraint {
             Self::Bits => Some(radix_syntax::NumericParamKind::Bits),
             Self::Word => Some(radix_syntax::NumericParamKind::Word),
             Self::Page => Some(radix_syntax::NumericParamKind::Page),
+            Self::Decimal => Some(radix_syntax::NumericParamKind::Decimal),
             Self::Any | Self::OneOf(_) | Self::Implements(_) => None,
         }
     }
@@ -772,6 +776,7 @@ impl HirTypeParam {
                 HirTypeParamConstraint::Bits => TypeParamConstraint::Bits,
                 HirTypeParamConstraint::Word => TypeParamConstraint::Word,
                 HirTypeParamConstraint::Page => TypeParamConstraint::Page,
+                HirTypeParamConstraint::Decimal => TypeParamConstraint::Decimal,
             },
             default: self.default.clone(),
             domain: self.domain.as_ref().map(|domain| match domain {

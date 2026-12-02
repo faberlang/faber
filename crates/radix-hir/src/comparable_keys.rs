@@ -570,6 +570,7 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::Error => {}
         }
     }

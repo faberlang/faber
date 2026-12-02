@@ -185,3 +185,42 @@ main {
 }",
     );
 }
+
+#[test]
+fn generic_symbolic_decimal_invalid_bounds_rejected_after_substitution() {
+    expect_sem008(
+        r"fn make<size W, size S>() → decimal[W, S] {
+    let decimal[W, S] x ← 0.0
+    return x
+}
+
+main {
+    let _ bad ← make<size 8, size 3>()
+    print bad
+}",
+        DiagnosticId::ParamDecimalInvalidFormat,
+    );
+
+    expect_sem008(
+        r"fn body_only<size W, size S>() → i64 {
+    let decimal[W, S] x ← 0.0
+    print x
+    return 0
+}
+
+main {
+    let _ n ← body_only<size 8, size 3>()
+    print n
+}",
+        DiagnosticId::ParamDecimalInvalidFormat,
+    );
+
+    expect_sem008(
+        r"type Money<size W, size S> = decimal[W, S]
+
+fn take(Money<size 8, size 3> x) → Money<size 8, size 3> {
+    return x
+}",
+        DiagnosticId::ParamDecimalInvalidFormat,
+    );
+}

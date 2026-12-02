@@ -1080,6 +1080,14 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
                 .to_owned(),
         ),
+        "decimal_param_type_arg_not_decimal" => Some(
+            "pass a concrete decimal width (d64, decimal[S], or decimal[W, S]) for this decimal generic parameter"
+                .to_owned(),
+        ),
+        "decimal_param_default_not_decimal" => Some(
+            "use a concrete decimal width (d64, decimal[S], or decimal[W, S]) as the default for a decimal generic parameter"
+                .to_owned(),
+        ),
         "unsigned_param_default_not_unsigned" => Some(
             "use a fixed unsigned integer width (u8, u16, u32 or u64) as the default for an unsigned generic parameter"
                 .to_owned(),

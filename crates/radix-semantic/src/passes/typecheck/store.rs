@@ -158,7 +158,8 @@ impl IntSlot {
                 IntFamily::Plain
                 | IntFamily::Policy(_)
                 | IntFamily::FloatParam(_)
-                | IntFamily::IntegerParam(..) => "trapping",
+                | IntFamily::IntegerParam(..)
+                | IntFamily::DecimalParam(_) => "trapping",
             };
             return format!("{word}<{width}, {} … {}>", self.range.0, self.range.1);
         }
@@ -167,7 +168,9 @@ impl IntSlot {
             IntFamily::Modular => format!("wrapping<{width}>"),
             IntFamily::Saturating => format!("saturating<{width}>"),
             IntFamily::Policy(policy) => format!("{}<{width}>", policy.word()),
-            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..) => width,
+            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..) | IntFamily::DecimalParam(_) => {
+                width
+            }
         }
     }
 }
@@ -856,10 +859,12 @@ impl TypeChecker<'_> {
             while let Type::Alias(_, inner) = self.types.get(ty) {
                 ty = self.resolve_inferred_type(*inner);
             }
-            matches!(
-                self.types.get(ty),
-                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
-            )
+            (matches!(self.types.get(ty), Type::Primitive(Primitive::Decimal))
+                || matches!(
+                    self.types.get(ty),
+                    Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+                )
+                || self.is_decimal_param_type(ty))
             .then_some(ty)
         };
         if let Some(found) = direct(ty) {

@@ -1013,7 +1013,7 @@ impl FunctionBuilder<'_> {
                     ));
                     return None;
                 };
-                Some(MirConstant::Int(carrier))
+                Some(super::literal::decimal_constant(carrier, width))
             }
             HirLiteral::Infinity => Some(MirConstant::Float(f64::INFINITY)),
             HirLiteral::NaN => Some(MirConstant::Float(f64::NAN)),
@@ -1047,6 +1047,9 @@ impl FunctionBuilder<'_> {
             MirConstant::Magnus(digits) => handroll::Magnus::parse_decimal(&digits)
                 .ok()
                 .map(|value| super::inf_literal_constant(&(-value).to_string())),
+            MirConstant::Decimal { carrier, bits, scale } => carrier
+                .checked_neg()
+                .map(|carrier| MirConstant::Decimal { carrier, bits, scale }),
             _ => None,
         };
         if negated.is_none() {

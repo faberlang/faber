@@ -1058,6 +1058,12 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
             walk_figura_expr(visitor, exp);
             walk_figura_expr(visitor, mant);
         }
+        TypeExprKind::ParamDecimal { width, scale } => {
+            if let Some(width) = width {
+                walk_figura_expr(visitor, width);
+            }
+            walk_figura_expr(visitor, scale);
+        }
     }
 }
 

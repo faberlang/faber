@@ -179,6 +179,13 @@ impl TypeChecker<'_> {
             self.check_const_operand(operand);
             return self.number_type();
         }
+        if let HirExpressionKind::Literal(HirLiteral::FloatText { text, .. }) = operand.kind
+            && let Some(dec_ty) =
+                self.expected_decimal_literal_type_signed(expected, text, true, operand.span)
+        {
+            operand.ty = Some(dec_ty);
+            return dec_ty;
+        }
         if let Some(result) = self.bits_negation(operand, None, expected) {
             self.check_expr(operand);
             return result;

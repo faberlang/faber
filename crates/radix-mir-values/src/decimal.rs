@@ -245,12 +245,42 @@ pub fn compare(a: (i128, u32), b: (i128, u32)) -> Ordering {
 /// conversion fails. This includes scale gaps beyond 38 even for a zero carrier; it does not
 /// always mean the mathematical rounded result is outside the slot's range.
 pub fn store_carrier(carrier: i128, scale: u32) -> Option<i64> {
-    let rounded = if scale > STORED_SCALE {
-        round_half_even_quotient(carrier, pow10(scale - STORED_SCALE)?)?
+    store_carrier_for_width(carrier, scale, radix_types::NumericWidth::D64)
+}
+
+/// Round `carrier * 10^-scale` half-even into a stored carrier for decimal `width`, enforcing
+/// `width`'s signed two's-complement carrier range.
+pub fn store_carrier_for_width(
+    carrier: i128,
+    scale: u32,
+    width: radix_types::NumericWidth,
+) -> Option<i64> {
+    let target_scale = width.decimal_scale().unwrap_or(STORED_SCALE);
+    let (lo, hi) = width
+        .decimal_carrier_range()
+        .unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
+    let rounded = if scale > target_scale {
+        round_half_even_quotient(carrier, pow10(scale - target_scale)?)?
     } else {
-        carrier.checked_mul(pow10(STORED_SCALE - scale)?)?
+        carrier.checked_mul(pow10(target_scale - scale)?)?
     };
+    if !(lo..=hi).contains(&rounded) {
+        return None;
+    }
     i64::try_from(rounded).ok()
+}
+
+/// Wrap a stored decimal carrier in the runtime `Value` representation for `width`:
+/// `d64` uses `Value::Int(carrier)` (implicit scale 8); parameterized `decimal[W, S]`
+/// uses `Value::Dec(i128::from(carrier), S)` so its scale is preserved unambiguously.
+#[must_use]
+pub fn stored_value(carrier: i64, width: radix_types::NumericWidth) -> crate::Value {
+    match width {
+        radix_types::NumericWidth::DecimalBits(fmt) => {
+            crate::Value::Dec(i128::from(carrier), fmt.scale_u32())
+        }
+        _ => crate::Value::Int(carrier),
+    }
 }
 
 /// Render an exact decimal in plain notation, without exponent syntax or trailing fraction zeros.

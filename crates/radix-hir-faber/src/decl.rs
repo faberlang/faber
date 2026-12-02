@@ -1400,6 +1400,10 @@ impl super::FaberCodegen<'_> {
                             writer.write(surface.keyword(TokenKind::Pagina));
                             writer.write(" ");
                         }
+                        HirTypeParamConstraint::Decimal => {
+                            writer.write(surface.type_surface(TypeBindingKind::ParamDecimal));
+                            writer.write(" ");
+                        }
                         HirTypeParamConstraint::Any
                         | HirTypeParamConstraint::OneOf(_)
                         | HirTypeParamConstraint::Implements(_) => {}

@@ -894,7 +894,7 @@ impl FunctionLower<'_, '_> {
             (value, rep)
         };
         if rep == Rep::Dec && slot_rep == Rep::Dec {
-            let stored = self.decimal_store(site, value)?;
+            let stored = self.decimal_store(site, conversion.target_ty, value)?;
             self.builder.def_var(variable, stored);
             return Ok(());
         }
@@ -1387,24 +1387,42 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Round half-even to scale 8; null result triggers contextual overflow trap.
+    /// Round half-even to the target decimal format (`d64` or `decimal[W, S]`);
+    /// null result triggers contextual overflow trap.
     pub(super) fn decimal_store(
         &mut self,
         site: &radix_hir::HirStoreSite,
+        target_ty: MirType,
         value: Value,
     ) -> Lowered<Value> {
-        let stored = self
-            .call_runtime(&abi::DEC_STORE, &[value])?
-            .ok_or_else(|| Decline::new("decimal store result"))?;
+        let dec_width = match resolve(self.state.input.types, target_ty.semantic_id()) {
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => *width,
+            _ => NumericWidth::D64,
+        };
+        let stored = match dec_width {
+            NumericWidth::DecimalBits(fmt) => {
+                let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                self.call_runtime(&abi::DEC_STORE_WS, &[value, bits, scale])?
+                    .ok_or_else(|| Decline::new("decimal store result"))?
+            }
+            _ => self
+                .call_runtime(&abi::DEC_STORE, &[value])?
+                .ok_or_else(|| Decline::new("decimal store result"))?,
+        };
         let slot = site
             .slot
             .map(|slot| self.state.input.interner.resolve(slot).to_owned());
-        let suffix = radix_mir::store_trap::store_trap_suffix(
-            site,
-            slot.as_deref(),
-            NumericWidth::D64.rust_type(),
-            false,
-        );
+        let width_label = if dec_width == NumericWidth::D64 {
+            NumericWidth::D64.rust_type().to_owned()
+        } else {
+            dec_width.faber_spelling("float").into_owned()
+        };
+        let suffix =
+            radix_mir::store_trap::store_trap_suffix(site, slot.as_deref(), &width_label, false);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let outside = self.builder.ins().icmp(IntCC::Equal, stored, zero);
         let trap = self.builder.create_block();

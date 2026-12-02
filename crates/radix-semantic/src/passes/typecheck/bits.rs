@@ -448,6 +448,13 @@ impl TypeChecker<'_> {
                     Some(same(64))
                 }
             }
+            Type::SizedNumeric(Primitive::Int, W::DecimalBits(format)) => {
+                if lists {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(u32::from(format.bits())))
+                }
+            }
             Type::Primitive(Primitive::Float) if lists => {
                 if width.is_non_byte() {
                     Some(BitsConversionPeer::NonRaw)
@@ -455,9 +462,14 @@ impl TypeChecker<'_> {
                     Some(same(64))
                 }
             }
-            Type::SizedNumeric(_, W::Inf) | Type::Primitive(Primitive::Int | Primitive::Float) => {
-                Some(BitsConversionPeer::Unsized)
-            }
+            Type::SizedNumeric(_, W::Inf)
+            | Type::Primitive(
+                Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal,
+            ) => Some(BitsConversionPeer::Unsized),
             Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -822,7 +834,8 @@ impl TypeChecker<'_> {
         let peer_width_matches = match self.types.get(other).clone() {
             Type::SymbolicBits { width }
             | Type::SymbolicSigned { width }
-            | Type::SymbolicUnsigned { width } => {
+            | Type::SymbolicUnsigned { width }
+            | Type::SymbolicDecimal { width, .. } => {
                 radix_types::index_terms_linear_equal(bits_width, width, self.types)
             }
             Type::SymbolicFloat { sign, exp, mant } => {
@@ -866,13 +879,22 @@ impl TypeChecker<'_> {
                     radix_types::index_terms_linear_equal(bits_width, lit, self.types)
                 }
             }
-            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::D64) => {
-                let lit = self.types.intern_index(radix_types::IndexExpr::Literal(64));
+            Type::SizedNumeric(Primitive::Int, w) if w.decimal_bit_width().is_some() => {
+                let bits = u64::from(w.decimal_bit_width().unwrap_or(0));
+                let lit = self
+                    .types
+                    .intern_index(radix_types::IndexExpr::Literal(bits));
                 radix_types::index_terms_linear_equal(bits_width, lit, self.types)
             }
             Type::Param(sym) if self.numeric_param_family(sym).is_some() => true,
             Type::SizedNumeric(_, radix_types::NumericWidth::Inf)
-            | Type::Primitive(Primitive::Int | Primitive::Float) => {
+            | Type::Primitive(
+                Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal,
+            ) => {
                 self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
                 return Some(self.error_type);
             }

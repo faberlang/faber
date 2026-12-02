@@ -2958,6 +2958,7 @@ fn numeric_param_names(params: &[HirTypeParam]) -> FxHashMap<Symbol, radix_synta
         .iter()
         .filter_map(|param| match param.constraint {
             radix_hir::HirTypeParamConstraint::Float => Some((param.name, radix_syntax::NumericParamKind::Float)),
+            radix_hir::HirTypeParamConstraint::Decimal => Some((param.name, radix_syntax::NumericParamKind::Decimal)),
             radix_hir::HirTypeParamConstraint::Signed => Some((param.name, radix_syntax::NumericParamKind::Signed)),
             radix_hir::HirTypeParamConstraint::Unsigned => Some((param.name, radix_syntax::NumericParamKind::Unsigned)),
             radix_hir::HirTypeParamConstraint::Bits => Some((param.name, radix_syntax::NumericParamKind::Bits)),

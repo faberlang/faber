@@ -210,6 +210,7 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+decimalis = "十進制"
 signatus = "有號"
 insignatus = "無號"
 bits = "位元"

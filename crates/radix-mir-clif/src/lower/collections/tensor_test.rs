@@ -225,3 +225,135 @@ fn tensor_fill_row_broadcast_constant_scalar_operand_lowers_both_modes() {
             .unwrap_or_else(|error| panic!("{mode} constant scalar fill must lower: {error:?}"));
     }
 }
+
+#[test]
+fn param_decimal_tensor_get_and_index_projection_use_scaled_decoder() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let unit_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let dec_width = NumericWidth::decimal_bits(32, 2).expect("decimal[32, 2]");
+    let dec_id = types.sized_numeric(Primitive::Int, dec_width);
+    let shape = types.intern_index(IndexExpr::Literal(4));
+    let tensor_ty = MirType::semantic(types.intern(Type::Tensor(dec_id, shape)));
+    let i64_id = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    let list_ty = MirType::semantic(types.intern(Type::Array(i64_id)));
+    let tensor_local = MirLocalId(0);
+    let coords_local = MirLocalId(1);
+    let get_out = MirLocalId(2);
+    let proj_out = MirLocalId(3);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: tensor_local,
+                    name: None,
+                    ty: tensor_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: coords_local,
+                    name: None,
+                    ty: list_ty,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: get_out,
+                    name: None,
+                    ty: MirType::semantic(dec_id),
+                    mutable: true,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: proj_out,
+                    name: None,
+                    ty: MirType::semantic(dec_id),
+                    mutable: true,
+                    span: Span::default(),
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(get_out)),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                                args: vec![
+                                    MirOperand::Place(MirPlace::local(tensor_local)),
+                                    MirOperand::Place(MirPlace::local(coords_local)),
+                                ],
+                                return_ty: MirType::semantic(dec_id),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(proj_out),
+                            value: radix_mir::MirValue {
+                                id: radix_mir::MirValueId(0),
+                                kind: radix_mir::MirValueKind::Operand(MirOperand::Place(
+                                    MirPlace {
+                                        base: radix_mir::MirPlaceBase::Local(tensor_local),
+                                        projections: vec![radix_mir::MirProjection::Index(
+                                            MirOperand::Constant(MirConstant::Int(0)),
+                                        )],
+                                    },
+                                )),
+                                ty: MirType::semantic(dec_id),
+                                span: Span::default(),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: unit_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let route = DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("decimal[32, 2] tensor reads lower");
+    let scaled_sym = crate::abi::DEC_STORED_SCALED.name.as_bytes();
+    assert!(
+        bytes.windows(scaled_sym.len()).any(|w| w == scaled_sym),
+        "missing {}",
+        crate::abi::DEC_STORED_SCALED.name
+    );
+    let mut exact_d64_sym = crate::abi::DEC_STORED.name.as_bytes().to_vec();
+    exact_d64_sym.push(0);
+    assert!(
+        !bytes
+            .windows(exact_d64_sym.len())
+            .any(|w| w == exact_d64_sym.as_slice()),
+        "decimal[32, 2] tensor reads must not call scale-8 {}",
+        crate::abi::DEC_STORED.name
+    );
+}

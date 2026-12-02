@@ -199,6 +199,7 @@ vide = "depure"
 visibilitas = "visibilidade"
 
 [types]
+decimalis = "decimal"
 ArithmeticaFault = "FalhaAritmética"
 ConversioFault = "FalhaConversão"
 IndexFault = "FalhaÍndice"

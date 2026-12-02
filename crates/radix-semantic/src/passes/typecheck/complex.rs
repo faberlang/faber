@@ -529,6 +529,34 @@ impl TypeChecker<'_> {
                 }
                 false
             }
+            Type::SymbolicDecimal { width, scale } => {
+                let width = self.resolve_index(width);
+                let scale = self.resolve_index(scale);
+                if let Err(issue) = radix_types::NumericWidth::parameterized_decimal_indices(
+                    width, scale, self.types,
+                ) {
+                    let id = match issue {
+                        radix_types::WidthLowerIssue::ParamDecimalExtentNotStatic => {
+                            radix_diagnostics::DiagnosticId::ParamDecimalExtentNotStatic
+                        }
+                        _ => radix_diagnostics::DiagnosticId::ParamDecimalInvalidFormat,
+                    };
+                    let duplicate = self.errors.iter().any(|existing| {
+                        existing.kind == SemanticErrorKind::LoweringError
+                            && existing.span == span
+                            && existing.diagnostic_id == Some(id)
+                    });
+                    if !duplicate {
+                        self.errors.push(SemanticError::from_id(
+                            id,
+                            SemanticErrorKind::LoweringError,
+                            span,
+                        ));
+                    }
+                    return true;
+                }
+                false
+            }
             Type::Alias(_, inner)
             | Type::Array(inner)
             | Type::RangedArray { element: inner, .. }
@@ -795,7 +823,7 @@ fn type_mentions_complex(
         return false;
     }
     match types.get(ty) {
-        Type::Complex(_) => true,
+        Type::Complex(_) | Type::SymbolicDecimal { .. } => true,
         Type::Alias(_, inner)
         | Type::Array(inner)
         | Type::RangedArray { element: inner, .. }

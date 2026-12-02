@@ -70,7 +70,7 @@ impl FunctionBuilder<'_> {
                 };
                 let ty = self.expr_ty(expr)?;
                 return Some(self.assign_temp(
-                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(carrier))),
+                    MirValueKind::Operand(MirOperand::Constant(super::literal::decimal_constant(carrier, width))),
                     ty,
                     expr.span,
                 ));
@@ -81,6 +81,26 @@ impl FunctionBuilder<'_> {
             if let Some(negated) = i64::try_from(*magnitude).ok().and_then(i64::checked_neg) {
                 return Some(MirOperand::Constant(MirConstant::Int(negated)));
             }
+        }
+        if op == HirUnOp::Neg
+            && let HirExpressionKind::Literal(HirLiteral::FloatText { text, .. }) = &operand.kind
+            && let Some(width) = self.decimal_literal_width(expr.ty)
+            && let Some(interner) = self.context.interner
+        {
+            let negated_text = format!("-{}", interner.resolve(*text));
+            let Some(carrier) = radix_codegen_shared::decimal::decimal_text_to_carrier(&negated_text, width) else {
+                self.errors.push(MirError::unsupported(
+                    expr.span,
+                    "decimal literal carrier is outside the declared width",
+                ));
+                return None;
+            };
+            let ty = self.expr_ty(expr)?;
+            return Some(self.assign_temp(
+                MirValueKind::Operand(MirOperand::Constant(super::literal::decimal_constant(carrier, width))),
+                ty,
+                expr.span,
+            ));
         }
         let op = mir_op;
         let operand_expr = operand;

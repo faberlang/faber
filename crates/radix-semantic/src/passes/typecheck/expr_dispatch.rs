@@ -810,10 +810,12 @@ impl TypeChecker<'_> {
             interner.lookup(hint)
         });
         let ty_res = self.resolve_inferred_type(ty);
-        let is_d64 = matches!(
-            self.types.get(ty_res),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-        );
+        let is_d64 = self.is_decimal_param_type(ty_res)
+            || matches!(self.types.get(ty_res), Type::Primitive(Primitive::Decimal))
+            || matches!(
+                self.types.get(ty_res),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+            );
         let target_ty = match expected {
             None => {
                 if is_d64 {
@@ -847,12 +849,15 @@ impl TypeChecker<'_> {
         };
         let target_is_int = !matches!(
             self.types.get(target_ty),
-            Type::Primitive(Primitive::Float)
+            Type::Primitive(Primitive::Float | Primitive::Decimal)
                 | Type::SizedNumeric(Primitive::Float, _)
                 | Type::PolicyFloat(_, _)
                 | Type::RangedFloat { .. }
-                | Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-        ) && !self.is_float_param_type(target_ty);
+        ) && !matches!(
+            self.types.get(target_ty),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+        ) && !self.is_float_param_type(target_ty)
+            && !self.is_decimal_param_type(target_ty);
         let params = if target_is_int {
             hint_name.into_iter().collect()
         } else {

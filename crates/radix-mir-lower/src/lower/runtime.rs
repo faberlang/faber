@@ -1512,8 +1512,13 @@ impl FunctionBuilder<'_> {
             Type::Ledger(key, value) => {
                 radix_intrinsics::lookup_method_for_type(&Type::Map(*key, *value), method_name, args.len())?
             }
-            Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            Type::Primitive(Primitive::Decimal)
                 if matches!(method_name, "floor" | "ceiling" | "round" | "truncate") =>
+            {
+                self.lookup_method_for_payload(&Type::Primitive(Primitive::Float), method_name, args.len())?
+            }
+            Type::SizedNumeric(Primitive::Int, width)
+                if width.is_decimal() && matches!(method_name, "floor" | "ceiling" | "round" | "truncate") =>
             {
                 self.lookup_method_for_payload(&Type::Primitive(Primitive::Float), method_name, args.len())?
             }
@@ -1833,6 +1838,7 @@ impl FunctionBuilder<'_> {
         {
             let proxy = match kind {
                 radix_syntax::NumericParamKind::Float => Type::Primitive(Primitive::Float),
+                radix_syntax::NumericParamKind::Decimal => Type::SizedNumeric(Primitive::Int, NumericWidth::D64),
                 radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
                     Type::Primitive(Primitive::Int)
                 }

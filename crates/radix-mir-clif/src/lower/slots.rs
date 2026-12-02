@@ -209,6 +209,12 @@ impl FunctionLower<'_, '_> {
                 let big = self.call_runtime(&abi::INF_DIGITS, &[text])?;
                 (big, Rep::Inf)
             }
+            MirConstant::Decimal { carrier, scale, .. } => {
+                let carrier = self.builder.ins().iconst(types::I64, *carrier);
+                let scale = self.builder.ins().iconst(types::I32, i64::from(*scale));
+                let handle = self.call_runtime(&abi::DEC_STORED_SCALED, &[carrier, scale])?;
+                (handle, Rep::Dec)
+            }
             MirConstant::Float(value) => (Some(self.builder.ins().f64const(*value)), Rep::Float),
             MirConstant::Bool(value) => (
                 Some(self.builder.ins().iconst(types::I8, i64::from(*value))),

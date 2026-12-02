@@ -153,11 +153,33 @@ fn symbolic_integer_and_bare_primitive_types_round_trip_through_image_codecs() {
     let sym_unsigned = table.symbolic_unsigned(width_param);
     let bare_signed = table.primitive(Primitive::Signed);
     let bare_unsigned = table.primitive(Primitive::Unsigned);
+    let bare_decimal = table.primitive(Primitive::Decimal);
+    let scale_param = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(78)));
+    let sym_decimal = table.symbolic_decimal(width_param, scale_param);
+    let dec_currency = table.sized_numeric(
+        Primitive::Int,
+        radix_types::NumericWidth::decimal_bits(64, 2).expect("valid decimal"),
+    );
     let expected = [
         (sym_signed, Type::SymbolicSigned { width: width_param }),
         (sym_unsigned, Type::SymbolicUnsigned { width: width_param }),
         (bare_signed, Type::Primitive(Primitive::Signed)),
         (bare_unsigned, Type::Primitive(Primitive::Unsigned)),
+        (bare_decimal, Type::Primitive(Primitive::Decimal)),
+        (
+            sym_decimal,
+            Type::SymbolicDecimal {
+                width: width_param,
+                scale: scale_param,
+            },
+        ),
+        (
+            dec_currency,
+            Type::SizedNumeric(
+                Primitive::Int,
+                radix_types::NumericWidth::decimal_bits(64, 2).expect("valid decimal"),
+            ),
+        ),
     ];
 
     let snapshot = table.snapshot();

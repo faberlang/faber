@@ -3790,6 +3790,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         .unwrap_or_else(|| self.lowerer.types.primitive(Primitive::Int)),
                 ));
             }
+            MirConstant::Decimal { bits, scale, .. } => {
+                let width = radix_semantic::NumericWidth::decimal_bits(*bits, *scale)?;
+                return self
+                    .lowerer
+                    .unit
+                    .types
+                    .find_sized_numeric(Primitive::Int, width)
+                    .map(MirType::semantic);
+            }
             MirConstant::Bool(_) => Primitive::Bool,
             MirConstant::Unit => Primitive::Void,
             MirConstant::String(_) => Primitive::String,
@@ -4866,6 +4875,7 @@ fn static_scalar_operand_value(operand: &MirOperand) -> Option<u64> {
             // bare size-parameter folds use the integer arms above.
             MirConstant::Float(value) => float_shape_extent(*value),
             MirConstant::Magnus(_)
+            | MirConstant::Decimal { .. }
             | MirConstant::Bool(_)
             | MirConstant::Unit
             | MirConstant::String(_)

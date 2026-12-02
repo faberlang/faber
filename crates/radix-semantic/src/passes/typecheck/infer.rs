@@ -973,6 +973,78 @@ impl TypeChecker<'_> {
                 return self.types.symbolic_unsigned(width);
             }
             (
+                Type::SymbolicDecimal {
+                    width: wa,
+                    scale: sa,
+                },
+                Type::SymbolicDecimal {
+                    width: wb,
+                    scale: sb,
+                },
+            ) => {
+                let (Ok(width), Ok(scale)) = (
+                    super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                ) else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_decimal(width, scale);
+            }
+            (
+                Type::SymbolicDecimal {
+                    width: wa,
+                    scale: sa,
+                },
+                Type::SizedNumeric(Primitive::Int, width),
+            )
+            | (
+                Type::SizedNumeric(Primitive::Int, width),
+                Type::SymbolicDecimal {
+                    width: wa,
+                    scale: sa,
+                },
+            ) => {
+                if let Some(fmt) = width.decimal_format() {
+                    let wb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(fmt.bits())));
+                    let sb = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(u64::from(fmt.scale())));
+                    let (Ok(width), Ok(scale)) = (
+                        super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span),
+                        super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                    ) else {
+                        return self.error_type;
+                    };
+                    return self.types.symbolic_decimal(width, scale);
+                }
+            }
+            (
+                Type::SymbolicDecimal {
+                    width: wa,
+                    scale: sa,
+                },
+                Type::Primitive(Primitive::Decimal),
+            )
+            | (
+                Type::Primitive(Primitive::Decimal),
+                Type::SymbolicDecimal {
+                    width: wa,
+                    scale: sa,
+                },
+            ) => {
+                let wb = self.types.intern_index(radix_types::IndexExpr::Literal(64));
+                let sb = self.types.intern_index(radix_types::IndexExpr::Literal(8));
+                let (Ok(width), Ok(scale)) = (
+                    super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span),
+                    super::tensor_index::unify_tensor_shape_indices(self, sa, sb, span),
+                ) else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_decimal(width, scale);
+            }
+            (
                 Type::BoundedArray {
                     element: ea,
                     capacity: ca,

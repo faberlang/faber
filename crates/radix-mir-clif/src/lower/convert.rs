@@ -91,8 +91,8 @@ pub(crate) enum Num {
     Char,
     /// A `regex`: a compiled program behind a handle.
     Regex,
-    /// A `d64`: an exact decimal behind a handle.
-    Dec,
+    /// A fixed-point decimal (`d64`, bare `decimal`, or `decimal[W, S]`): an exact decimal behind a handle.
+    Dec(NumericWidth),
     /// Open data (`value`, `json`): a box of one tagged payload.
     Dyn,
     /// An unbounded integer behind a handle.
@@ -193,11 +193,13 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
     if matches!(resolve(table, id), Type::Primitive(Primitive::None)) {
         return Some(Num::Nil);
     }
-    if matches!(
-        resolve(table, id),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-    ) {
-        return Some(Num::Dec);
+    if matches!(resolve(table, id), Type::Primitive(Primitive::Decimal)) {
+        return Some(Num::Dec(NumericWidth::D64));
+    }
+    if let Type::SizedNumeric(Primitive::Int, width) = resolve(table, id)
+        && width.is_decimal()
+    {
+        return Some(Num::Dec(*width));
     }
     if let Some(kind) = int_kind(table, id) {
         return Some(Num::Int(kind));
@@ -309,13 +311,13 @@ pub(crate) fn numeric_conversion(
             IntPolicy::Trap | IntPolicy::Saturate | IntPolicy::Wrap => true,
         },
         (
-            Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec | Num::Inf,
+            Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec(_) | Num::Inf,
             Num::Float(_),
         )
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
         | (Num::Text, Num::Regex)
-        | (Num::Text | Num::Float(_) | Num::Dec | Num::Inf, Num::Inf | Num::Dec)
+        | (Num::Text | Num::Float(_) | Num::Dec(_) | Num::Inf, Num::Inf | Num::Dec(_))
         | (Num::Inf, Num::Text)
         | (
             Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
@@ -330,7 +332,7 @@ pub(crate) fn numeric_conversion(
         }
         (Num::Text | Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Float(_), Num::Int(to)) => carrier_exact(to),
-        (Num::Dec, Num::Int(to)) => match to.policy {
+        (Num::Dec(_), Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
             IntPolicy::Wrap | IntPolicy::Saturate => true,
         },
@@ -340,7 +342,7 @@ pub(crate) fn numeric_conversion(
         }
         (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // These targets require an integer that fits the carrier, regardless of source policy.
-        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => carrier_exact(from),
+        (Num::Int(from), Num::Dec(_) | Num::Dyn | Num::Ins(_)) => carrier_exact(from),
         (Num::Int(_), Num::Inf) => true,
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
@@ -370,7 +372,9 @@ pub(crate) fn numeric_conversion(
                 NumericWidth::FloatBits(format) if u32::from(format.total_bits()) == width.bits()
             )
         }
-        (Num::Dec, Num::Bits(width)) | (Num::Bits(width), Num::Dec) => width.bits() == 64,
+        (Num::Dec(decimal), Num::Bits(width)) | (Num::Bits(width), Num::Dec(decimal)) => {
+            decimal.decimal_bit_width() == u8::try_from(width.bits()).ok()
+        }
         _ => false,
     };
     let supported = supported
@@ -1487,7 +1491,7 @@ impl FunctionLower<'_, '_> {
         let want = match plan.target.bare_float() {
             Num::Int(_) => Rep::Int,
             Num::Float(_) => Rep::Float,
-            Num::Dec => Rep::Dec,
+            Num::Dec(_) => Rep::Dec,
             Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
@@ -1549,7 +1553,7 @@ impl FunctionLower<'_, '_> {
             Num::Bits(width) => Rep::Bits(width),
             Num::Char => Rep::Char,
             Num::Regex => Rep::Regex,
-            Num::Dec => Rep::Dec,
+            Num::Dec(_) => Rep::Dec,
             Num::Dyn => Rep::Opt,
             Num::Inf => Rep::Inf,
             Num::Ins(_) => Rep::Ins,
@@ -3815,7 +3819,7 @@ impl FunctionLower<'_, '_> {
             (Num::Ins(_), Num::Dyn) => self.convert_ins_dyn(value)?,
             (Num::Dyn, Num::Ins(code)) => self.convert_dyn_ins(value, code)?,
             (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
-            (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
+            (Num::Dec(_), Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
             (Num::Inf, Num::Float(width)) => {
                 let code = match width {
@@ -3837,15 +3841,20 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("inf text result"))?,
                 None,
             ),
-            (Num::Inf, Num::Dec) => self.convert_inf_dec(value)?,
+            (Num::Inf, Num::Dec(width)) => self.convert_inf_dec(value, width)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
             (Num::Dyn, Num::Inf) => self.convert_dyn_inf(value)?,
-            (Num::Int(_), Num::Dec) => self.decimal_in(&abi::DEC_FROM_INT, value)?,
-            (Num::Float(_), Num::Dec) => self.decimal_in(&abi::DEC_FROM_FLOAT, value)?,
-            (Num::Text, Num::Dec) => self.decimal_in(&abi::DEC_FROM_TEXT, value)?,
-            // The same width: the value lands at scale 8, or fails out of range.
-            (Num::Dec, Num::Dec) => self.convert_dec_dec(value)?,
-            (Num::Dec, Num::Float(width)) => {
+            (Num::Int(_), Num::Dec(width)) => {
+                self.decimal_in_width(&abi::DEC_FROM_INT, &abi::DEC_FROM_INT_WS, value, width)?
+            }
+            (Num::Float(_), Num::Dec(width)) => {
+                self.decimal_in_width(&abi::DEC_FROM_FLOAT, &abi::DEC_FROM_FLOAT_WS, value, width)?
+            }
+            (Num::Text, Num::Dec(width)) => {
+                self.decimal_in_width(&abi::DEC_FROM_TEXT, &abi::DEC_FROM_TEXT_WS, value, width)?
+            }
+            (Num::Dec(_), Num::Dec(width)) => self.convert_dec_dec(value, width)?,
+            (Num::Dec(_), Num::Float(width)) => {
                 // Saturating parameterized targets round once, downstream, after clamping.
                 let width = if saturating_param_target {
                     NumericWidth::F64
@@ -3854,7 +3863,7 @@ impl FunctionLower<'_, '_> {
                 };
                 self.convert_dec_float(value, width)?
             }
-            (Num::Dec, Num::Int(to)) => self.convert_dec_int(conversion, value, to)?,
+            (Num::Dec(_), Num::Int(to)) => self.convert_dec_int(conversion, value, to)?,
             (Num::Text, Num::Regex) => self.convert_text_regex(value)?,
             (Num::Text, Num::Char) => self.convert_text_char(value)?,
             (Num::Int(_), Num::Char) => self.convert_int_char(conversion, value)?,
@@ -3903,14 +3912,33 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
-            (Num::Dec, Num::Bits(BitsWidth::B64)) => {
-                (self.decimal_cell_raw(value, "conversion")?, None)
+            (Num::Dec(decimal), Num::Bits(_)) => {
+                let fmt = decimal
+                    .decimal_format()
+                    .ok_or_else(|| Decline::new("decimal format for bitcast"))?;
+                let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                let raw = self
+                    .call_runtime(&abi::DEC_TO_BITS_WS, &[value, bits, scale])?
+                    .ok_or_else(|| Decline::new("decimal to bits result"))?;
+                (raw, None)
             }
-            (Num::Bits(BitsWidth::B64), Num::Dec) => {
-                let decimal = self
-                    .call_runtime(&abi::DEC_STORED, &[value])?
-                    .ok_or_else(|| Decline::new("decimal stored carrier result"))?;
-                (decimal, None)
+            (Num::Bits(_), Num::Dec(decimal)) => {
+                let fmt = decimal
+                    .decimal_format()
+                    .ok_or_else(|| Decline::new("decimal format for bitcast"))?;
+                let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                let dec = self
+                    .call_runtime(&abi::DEC_FROM_BITS_WS, &[value, bits, scale])?
+                    .ok_or_else(|| Decline::new("bits to decimal result"))?;
+                (dec, None)
             }
             _ => {
                 return Err(crate::lower::decline_not_yet!(
@@ -4202,17 +4230,15 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Convert an integer-valued inf to a stored decimal; overflow and parse failures are recoverable.
-    fn convert_inf_dec(&mut self, value: Value) -> Lowered<(Value, Option<(Value, Failure)>)> {
+    fn convert_inf_dec(
+        &mut self,
+        value: Value,
+        width: NumericWidth,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         let text = self
             .call_runtime(&abi::INF_TEXT, &[value])?
             .ok_or_else(|| Decline::new("inf text result"))?;
-        let decimal = self
-            .call_runtime(&abi::DEC_FROM_TEXT, &[text])?
-            .ok_or_else(|| Decline::new("decimal result"))?;
-        let status = self.parse_status()?;
-        let zero = self.builder.ins().iconst(types::I32, 0);
-        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-        Ok((decimal, Some((failed, Failure::Code(status)))))
+        self.decimal_in_width(&abi::DEC_FROM_TEXT, &abi::DEC_FROM_TEXT_WS, text, width)
     }
 
     /// Narrow an unbounded integer under target bounds, reading failure from runtime status.
@@ -4374,12 +4400,27 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Store an exact decimal at the runtime's `d64` scale/range; null reports an invalid store.
-    fn convert_dec_dec(&mut self, value: Value) -> Lowered<(Value, Option<(Value, Failure)>)> {
+    /// Store an exact decimal at `width`'s scale/range; null reports an invalid store.
+    fn convert_dec_dec(
+        &mut self,
+        value: Value,
+        width: NumericWidth,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
-            let stored = self
-                .call_runtime(&abi::DEC_STORE, &[value])?
-                .ok_or_else(|| Decline::new("decimal store result"))?;
+            let stored = match width {
+                NumericWidth::DecimalBits(fmt) => {
+                    let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                    let scale = self
+                        .builder
+                        .ins()
+                        .iconst(types::I32, i64::from(fmt.scale()));
+                    self.call_runtime(&abi::DEC_STORE_WS, &[value, bits, scale])?
+                        .ok_or_else(|| Decline::new("decimal store result"))?
+                }
+                _ => self
+                    .call_runtime(&abi::DEC_STORE, &[value])?
+                    .ok_or_else(|| Decline::new("decimal store result"))?,
+            };
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::Equal, stored, zero);
             (
@@ -4990,14 +5031,27 @@ impl FunctionLower<'_, '_> {
     /// `symbol` must be the matching `DEC_FROM_*` import for `value`'s carrier. Its runtime status
     /// is read immediately and returned with the candidate handle; null payloads on failure must
     /// reach `finish_conversion` before use. Import/result/status failures return `Decline`.
-    fn decimal_in(
+    fn decimal_in_width(
         &mut self,
-        symbol: &'static abi::RuntimeSymbol,
+        d64_symbol: &'static abi::RuntimeSymbol,
+        ws_symbol: &'static abi::RuntimeSymbol,
         value: Value,
+        width: NumericWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
-        let decimal = self
-            .call_runtime(symbol, &[value])?
-            .ok_or_else(|| Decline::new("decimal result"))?;
+        let decimal = match width {
+            NumericWidth::DecimalBits(fmt) => {
+                let bits = self.builder.ins().iconst(types::I32, i64::from(fmt.bits()));
+                let scale = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(fmt.scale()));
+                self.call_runtime(ws_symbol, &[value, bits, scale])?
+                    .ok_or_else(|| Decline::new("decimal result"))?
+            }
+            _ => self
+                .call_runtime(d64_symbol, &[value])?
+                .ok_or_else(|| Decline::new("decimal result"))?,
+        };
         let status = self.parse_status()?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
@@ -5291,7 +5345,8 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
             ]);
         }
         // A decimal has its own payload and no open-data box.
-        Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => {
+        Type::Primitive(Primitive::Decimal) => return None,
+        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => {
             return None;
         }
         Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {

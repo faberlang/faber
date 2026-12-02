@@ -77,19 +77,16 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "numeric collection arity"));
         };
-        if let Some(scale) = self
-            .operand_decimal_width(receiver)
-            .and_then(crate::decimal_scale_factor)
-        {
+        if self.operand_decimal_width(receiver).is_some() {
             let value = self.eval_operand(receiver, span)?;
-            let Value::Int(scaled) = value else {
+            let Some((s, scale_digits)) = crate::decimal::parts(&value) else {
                 return Err(RunnerError::internal(
                     span,
                     "decimal receiver type mismatch",
                 ));
             };
-            let s = i128::from(scaled);
-            let sc = i128::from(scale);
+            let sc = crate::decimal::pow10(scale_digits)
+                .ok_or_else(|| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
             let whole = match op {
                 radix_types::MirCollectionOp::Floor => s.div_euclid(sc),
                 radix_types::MirCollectionOp::Ceiling => (s + sc - 1).div_euclid(sc),
@@ -107,16 +104,18 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 radix_types::MirCollectionOp::Truncate => s / sc,
                 _ => return Err(RunnerError::internal(span, "non-rounding decimal op")),
             };
-            let out = if matches!(
-                self.types.get(return_ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
-            ) {
-                whole * sc
-            } else {
-                whole
+            let return_dec_width = match self.types.get(return_ty.semantic_id()) {
+                Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
+                _ => None,
             };
+            if let Some(target_width) = return_dec_width {
+                let stored = crate::decimal::store_carrier_for_width(whole, 0, target_width)
+                    .ok_or_else(|| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
+                return Ok(crate::decimal::stored_value(stored, target_width));
+            }
             let res =
-                i64::try_from(out).map_err(|_| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
+                i64::try_from(whole).map_err(|_| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
             return Ok(Value::Int(res));
         }
         let f = match op {

@@ -417,11 +417,14 @@ pub(super) fn decode_fast_block(
                         MirOperand::Constant(_) => None,
                         other => fast_operand_type(slots, other),
                     };
-                    let operand_decimal = |operand: &MirOperand| match operand_ladder(operand) {
-                        None => false,
-                        Some(ty) => facts
-                            .effective(types, ty)
-                            .is_some_and(NumericWidth::is_decimal),
+                    let operand_decimal = |operand: &MirOperand| match operand {
+                        MirOperand::Constant(radix_mir::MirConstant::Decimal { .. }) => true,
+                        _ => match operand_ladder(operand) {
+                            None => false,
+                            Some(ty) => facts
+                                .effective(types, ty)
+                                .is_some_and(NumericWidth::is_decimal),
+                        },
                     };
                     let operand_unresolved = |operand: &MirOperand| {
                         !matches!(operand, MirOperand::Constant(_))

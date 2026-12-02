@@ -137,6 +137,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
             | Primitive::Signed
             | Primitive::Unsigned
             | Primitive::Float
+            | Primitive::Decimal
             | Primitive::Void
             | Primitive::Never,
         ) => Bucket::Physical,
@@ -216,7 +217,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
-        | Type::SymbolicBits { .. } => Bucket::OpaqueHandle,
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. } => Bucket::OpaqueHandle,
     }
 }
 
@@ -542,6 +544,10 @@ fn width_sub_table(width: NumericWidth) -> (SizedNumericOutcome, SizedNumericOut
         NumericWidth::FloatBits(_) => (
             SizedNumericOutcome::LoudError,
             SizedNumericOutcome::PhysicalScalar,
+        ),
+        NumericWidth::DecimalBits(_) => (
+            SizedNumericOutcome::PhysicalScalar,
+            SizedNumericOutcome::LoudError,
         ),
     }
 }

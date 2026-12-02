@@ -69,9 +69,10 @@ impl FunctionBuilder<'_> {
                 Type::Array(r_elem) | Type::BoundedArray { element: r_elem, .. },
             ) if !is_fuzzy => {
                 let same_non_dec = self.types.equals(l_elem, r_elem)
+                    && !matches!(self.normalized_type(l_elem), Type::Primitive(Primitive::Decimal))
                     && !matches!(
                         self.normalized_type(l_elem),
-                        Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+                        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
                     )
                     && !self.is_cord_text_type(l_elem);
                 if same_non_dec {

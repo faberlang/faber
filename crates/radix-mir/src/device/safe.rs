@@ -701,6 +701,10 @@ impl<'a> DeviceSafeClassifier<'a> {
                 self.machine
                     .record_policy("tensor edge-policy marker is not a runtime value type");
             }
+            Type::SizedNumeric(Primitive::Int, NumericWidth::DecimalBits(_)) => {
+                self.machine
+                    .record_policy(format!("device host value type {semantic:?}"));
+            }
             Type::Primitive(Primitive::Int | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int, _) => {
                 self.check_device_layout(ty);
@@ -719,7 +723,8 @@ impl<'a> DeviceSafeClassifier<'a> {
                 | Primitive::Unknown
                 | Primitive::Instant
                 | Primitive::Signed
-                | Primitive::Unsigned,
+                | Primitive::Unsigned
+                | Primitive::Decimal,
             )
             | Type::SizedInstant(_)
             | Type::PolicyFloat(_, _)
@@ -778,6 +783,7 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::Struct(_) => {
                 self.machine
                     .record_policy(format!("device aggregate value type {semantic:?}"));

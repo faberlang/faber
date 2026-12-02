@@ -808,6 +808,9 @@ fn lookup_method_with_numeric_params(
             radix_syntax::NumericParamKind::Page => Type::Pages {
                 count: radix_types::IndexId(0),
             },
+            radix_syntax::NumericParamKind::Decimal => {
+                Type::SizedNumeric(crate::Primitive::Int, radix_types::NumericWidth::D64)
+            }
         };
         return radix_intrinsics::lookup_method_for_type(&proxy, lookup_name, argc);
     }
@@ -901,6 +904,9 @@ fn numeric_type_params(
             }
             HirTypeParamConstraint::Page => {
                 Some((param.name, radix_syntax::NumericParamKind::Page))
+            }
+            HirTypeParamConstraint::Decimal => {
+                Some((param.name, radix_syntax::NumericParamKind::Decimal))
             }
             _ => None,
         })

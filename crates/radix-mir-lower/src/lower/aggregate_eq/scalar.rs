@@ -57,32 +57,27 @@ impl FunctionBuilder<'_> {
         r_ty: TypeId,
         span: Span,
     ) -> Option<(MirOperand, MirOperand)> {
-        let is_d64 =
-            |ty: TypeId| matches!(self.normalized_type(ty), Type::SizedNumeric(Primitive::Int, NumericWidth::D64));
+        let is_dec = |ty: TypeId| {
+            matches!(self.normalized_type(ty), Type::Primitive(Primitive::Decimal))
+                || matches!(
+                    self.normalized_type(ty),
+                    Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+                )
+        };
         let is_int = |ty: TypeId| {
-            !is_d64(ty)
+            !is_dec(ty)
                 && matches!(
                     self.normalized_type(ty),
                     Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
                 )
         };
-        let (l_dec, r_dec) = (is_d64(l_ty), is_d64(r_ty));
-        let (l_out, r_out) = if (l_dec && is_int(r_ty)) || (r_dec && is_int(l_ty)) {
-            let d64_id = self
-                .types
-                .find_sized_numeric(Primitive::Int, NumericWidth::D64)?;
-            let d64_mir = MirType::semantic(d64_id);
-            let l_j = if l_dec {
-                l_val
-            } else {
-                self.convert_scalar_to(l_val, l_ty, d64_mir, span)
-            };
-            let r_j = if r_dec {
-                r_val
-            } else {
-                self.convert_scalar_to(r_val, r_ty, d64_mir, span)
-            };
-            (l_j, r_j)
+        let (l_dec, r_dec) = (is_dec(l_ty), is_dec(r_ty));
+        let (l_out, r_out) = if l_dec && is_int(r_ty) {
+            let dec_mir = MirType::semantic(l_ty);
+            (l_val, self.convert_scalar_to(r_val, r_ty, dec_mir, span))
+        } else if r_dec && is_int(l_ty) {
+            let dec_mir = MirType::semantic(r_ty);
+            (self.convert_scalar_to(l_val, l_ty, dec_mir, span), r_val)
         } else {
             (l_val, r_val)
         };

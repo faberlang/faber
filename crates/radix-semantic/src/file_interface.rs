@@ -1062,6 +1062,8 @@ pub enum InterfaceTypeParamConstraint {
     Word,
     /// A page-aligned buffer type argument (`p1`..`p32`).
     Page,
+    /// A concrete fixed-point decimal type argument (`d64`, `decimal[S]`, `decimal[W, S]`).
+    Decimal,
 }
 
 /// Parameter type and passing mode for a callable snapshot.
@@ -1511,7 +1513,8 @@ fn snapshot_interface_type_inner(
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
-        | Type::SymbolicBits { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),
         Type::SizedInstant(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
         Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(
@@ -2562,6 +2565,7 @@ fn import_type_param_constraint(
         InterfaceTypeParamConstraint::Bits => Ok(TypeParamConstraint::Bits),
         InterfaceTypeParamConstraint::Word => Ok(TypeParamConstraint::Word),
         InterfaceTypeParamConstraint::Page => Ok(TypeParamConstraint::Page),
+        InterfaceTypeParamConstraint::Decimal => Ok(TypeParamConstraint::Decimal),
     }
 }
 
@@ -2588,6 +2592,7 @@ fn snapshot_type_param_constraint(
         TypeParamConstraint::Bits => Ok(InterfaceTypeParamConstraint::Bits),
         TypeParamConstraint::Word => Ok(InterfaceTypeParamConstraint::Word),
         TypeParamConstraint::Page => Ok(InterfaceTypeParamConstraint::Page),
+        TypeParamConstraint::Decimal => Ok(InterfaceTypeParamConstraint::Decimal),
         // Without a portable contract-bound shape, rejection is safer than an unbounded export.
         TypeParamConstraint::Implements(_) => Err(FileInterfaceError::NominalTypeUnsupported {
             kind: InterfaceNominalKind::Interface,

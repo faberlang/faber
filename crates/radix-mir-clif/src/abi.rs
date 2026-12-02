@@ -1751,6 +1751,12 @@ pub const DEC_STORED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
+/// A stored parameterized `decimal[W, S]` carrier -> decimal handle.
+pub const DEC_STORED_SCALED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_stored_scaled",
+    params: &[I64, I32],
+    ret: Some(Ptr),
+};
 /// An integer value as a decimal handle; no scale-8 range check is performed.
 /// The runtime may canonicalize an exactly representable value to its stored representation.
 pub const DEC_INT: RuntimeSymbol = RuntimeSymbol {
@@ -1807,6 +1813,12 @@ pub const DEC_STORE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
+/// A decimal rounded half-even to `decimal[W, S]`, or null if outside its `W`-bit carrier.
+pub const DEC_STORE_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_store_ws",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
 /// A decimal as its shortest text.
 pub const DEC_TEXT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_text",
@@ -1828,6 +1840,12 @@ pub const DEC_CELL: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I64],
     ret: Some(I64),
 };
+/// The raw cell carrier of a parameterized `decimal[W, S]` tensor cell.
+pub const DEC_CELL_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_cell_ws",
+    params: &[Ptr, I32, I32, Ptr, I64],
+    ret: Some(I64),
+};
 /// Exact order of an integer and a float: -1, 0, 1, or 2 when unordered.
 pub const INT_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_int_float_compare",
@@ -1842,6 +1860,12 @@ pub const DEC_FROM_INT: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(Ptr),
 };
+/// An integer converted to a stored `decimal[W, S]`.
+pub const DEC_FROM_INT_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_from_int_ws",
+    params: &[I64, I32, I32],
+    ret: Some(Ptr),
+};
 /// A float converted through its shortest decimal text to a scale-8 stored decimal.
 /// Returns null with [`PARSE_STATUS`] 1 for malformed/non-decimal text or 2 for a range
 /// failure; success sets status 0. This is not an exact binary-float-to-decimal expansion.
@@ -1850,12 +1874,36 @@ pub const DEC_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
     params: &[F64],
     ret: Some(Ptr),
 };
+/// A float converted through its shortest decimal text to a stored `decimal[W, S]`.
+pub const DEC_FROM_FLOAT_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_from_float_ws",
+    params: &[F64, I32, I32],
+    ret: Some(Ptr),
+};
 /// A text converted to a scale-8 stored decimal, with half-even rounding.
 /// Returns null with [`PARSE_STATUS`] 1 for malformed text or 2 for a range failure;
 /// success sets status 0. Failure does not itself trap.
 pub const DEC_FROM_TEXT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_from_text",
     params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// A text converted to a stored `decimal[W, S]`, with half-even rounding.
+pub const DEC_FROM_TEXT_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_from_text_ws",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+/// Reinterpret a `decimal[W, S]` carrier as its low `W`-bit unsigned pattern.
+pub const DEC_TO_BITS_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_to_bits_ws",
+    params: &[Ptr, I32, I32],
+    ret: Some(I64),
+};
+/// Reinterpret a raw `W`-bit pattern as a signed `decimal[W, S]` carrier.
+pub const DEC_FROM_BITS_WS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_from_bits_ws",
+    params: &[I64, I32, I32],
     ret: Some(Ptr),
 };
 /// A decimal as a float (the flag rounds it through `f32`).
@@ -3974,6 +4022,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SET_DISPLAY_TOKENS,
     CLI_HELP,
     DEC_STORED,
+    DEC_STORED_SCALED,
     DEC_INT,
     DEC_BINARY,
     LIST_SUM_DEC,
@@ -3982,13 +4031,20 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_COMPARE,
     DEC_FLOAT_COMPARE,
     DEC_STORE,
+    DEC_STORE_WS,
     DEC_TEXT,
     DEC_TRAP_STORE,
     DEC_CELL,
+    DEC_CELL_WS,
     INT_FLOAT_COMPARE,
     DEC_FROM_INT,
+    DEC_FROM_INT_WS,
     DEC_FROM_FLOAT,
+    DEC_FROM_FLOAT_WS,
     DEC_FROM_TEXT,
+    DEC_FROM_TEXT_WS,
+    DEC_TO_BITS_WS,
+    DEC_FROM_BITS_WS,
     DEC_TO_FLOAT,
     DEC_TO_INT,
     DYN_BOX,

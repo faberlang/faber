@@ -777,6 +777,7 @@ tree_sitter_missing = []
 # | Declarations | `incipit` | entrypoint |
 # | Declarations | `magnitudo` | size/index generic parameter |
 # | Types | `fractus` | float-constrained generic type parameter marker |
+# | Types | `decimalis` | decimal-constrained generic type parameter marker |
 # | Declarations | `signatus` | signed-integer generic type parameter marker (contextual) |
 # | Declarations | `insignatus` | unsigned-integer generic type parameter marker (contextual) |
 # | Declarations | `bits` | raw-bits generic type parameter marker (contextual) |
@@ -1242,10 +1243,15 @@ generic_params := '<' (type_param_list (',' size_param_list)? (',' policy_param_
 type_param_list := generic_param (',' generic_param)*
 size_param_list := size_param (',' size_param)*
 policy_param_list := policy_param (',' policy_param)*
-generic_param  := float_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
+generic_param  := float_param | decimal_param | signed_param | unsigned_param | bits_param | word_param | page_param | IDENTIFIER generic_bound? generic_type_default?
 # `fractus` is a [types] word, claimed here only when an IDENTIFIER follows;
 # `<float>` therefore remains a type parameter named `float` in the en surface.
 float_param    := 'fractus' IDENTIFIER generic_type_default?
+# `decimalis` (en `decimal`) is a [types] word, claimed here only when an
+# IDENTIFIER follows (`<decimal>` stays a type parameter named `decimal`).
+# A `decimalis` witness is `d64` or any concrete `decimalis[W, S]` / `decimalis[S]`;
+# bare `decimalis` is refused.
+decimal_param  := 'decimalis' IDENTIFIER generic_type_default?
 # `signatus` / `insignatus` (en `signed` / `unsigned`) are contextual words claimed
 # only here before an IDENTIFIER, so `<signed>` stays a parameter named `signed`.
 # A `signatus` witness is `i2`..`i64`; an `insignatus` witness is `u1`..`u64`.
@@ -1500,7 +1506,7 @@ owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # There is no grouping parenthesis in type position: `(` opens a function type
 # only, so `(A ∪ B)` is a parse error. A union member that needs its own access
 # marker is written on the member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_decimal_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
@@ -1510,6 +1516,12 @@ param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # `[E, M]` / `[1, E, M]` spellings. Either form may be wrapped in `exactus<...>`
 # or `saturatus<...>` (en `trapping<...>` / `saturating<...>`), with or without a range.
 param_float_type := 'fractus' '[' figura ',' figura (',' figura)? ']'
+# Parameterized fixed-point decimal: `decimalis[S]` (shorthand for `decimalis[64, S]`)
+# or `decimalis[W, S]` (en `decimal[S]` / `decimal[W, S]`). Bounds: `W ∈ 2..=64`,
+# `S ≥ 0`, `10^S ≤ 2^(W - 1) - 1`. `d64` unifies identically with `decimalis[64, 8]`
+# and `decimalis[8]`. Bare `decimalis` (en `decimal`) defaults to `d64` on the host
+# and is refused in kernels and `<decimalis D>` instantiations.
+param_decimal_type := 'decimalis' '[' figura (',' figura)? ']'
 # Parameterized raw bits: `bits[W]` with static `size` extent `W ∈ 1..=64`.
 # Byte-aligned widths have canonical shorthands `b8`..`b64`; bare `bits` without
 # `[W]` is not a concrete type.

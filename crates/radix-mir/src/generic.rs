@@ -439,6 +439,43 @@ fn try_bind_generic_type_witness(
             Type::Primitive(radix_types::Primitive::Unsigned),
         ) => try_bind_index_literal(types, *ew, 64, env.shape),
         (
+            Type::SymbolicDecimal {
+                width: ew,
+                scale: es,
+            },
+            Type::SymbolicDecimal {
+                width: aw,
+                scale: as_,
+            },
+        ) => {
+            try_bind_index_witness(types, *ew, *aw, env.shape)
+                && try_bind_index_witness(types, *es, *as_, env.shape)
+        }
+        (
+            Type::SymbolicDecimal {
+                width: ew,
+                scale: es,
+            },
+            Type::SizedNumeric(radix_types::Primitive::Int, width),
+        ) => {
+            let Some(fmt) = width.decimal_format() else {
+                return false;
+            };
+            try_bind_index_literal(types, *ew, u64::from(fmt.bits()), env.shape)
+                && try_bind_index_literal(types, *es, u64::from(fmt.scale()), env.shape)
+        }
+        (
+            Type::SymbolicDecimal {
+                width: ew,
+                scale: es,
+            },
+            Type::Primitive(radix_types::Primitive::Decimal),
+        ) => {
+            let fmt = radix_types::DecimalFormat::D64;
+            try_bind_index_literal(types, *ew, u64::from(fmt.bits()), env.shape)
+                && try_bind_index_literal(types, *es, u64::from(fmt.scale()), env.shape)
+        }
+        (
             Type::BoundedArray {
                 element: expected_element,
                 capacity: expected_capacity,
@@ -1712,6 +1749,38 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let target = concrete.unwrap_or(Type::SymbolicBits { width });
             resolve_type(types, &target, span, index)
         }
+        Type::SymbolicDecimal { width, scale } => {
+            if let (Some(bits), Some(scale_val)) = (
+                types
+                    .eval_index(width, env.shape)
+                    .and_then(|bits| u8::try_from(bits).ok()),
+                types
+                    .eval_index(scale, env.shape)
+                    .and_then(|scale| u8::try_from(scale).ok()),
+            ) && let Some(resolved) = radix_types::NumericWidth::decimal_bits(bits, scale_val)
+            {
+                return resolve_type(
+                    types,
+                    &Type::SizedNumeric(radix_types::Primitive::Int, resolved),
+                    span,
+                    index,
+                );
+            }
+            let width = types.substitute_index(width, env.shape, span)?;
+            let scale = types.substitute_index(scale, env.shape, span)?;
+            let concrete = match (types.get_index(width), types.get_index(scale)) {
+                (IndexExpr::Literal(bits), IndexExpr::Literal(scale_val)) => {
+                    match (u8::try_from(bits), u8::try_from(scale_val)) {
+                        (Ok(b), Ok(s)) => radix_types::NumericWidth::decimal_bits(b, s)
+                            .map(|w| Type::SizedNumeric(radix_types::Primitive::Int, w)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let target = concrete.unwrap_or(Type::SymbolicDecimal { width, scale });
+            resolve_type(types, &target, span, index)
+        }
         Type::Atomic(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Atomic),
         Type::Alias(def_id, inner) => {
             let inner = instantiate_type_id(types, inner, env, span, index)?;
@@ -2434,6 +2503,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         Type::SymbolicSigned { width }
         | Type::SymbolicUnsigned { width }
         | Type::SymbolicBits { width } => index_contains_param(types, *width),
+        Type::SymbolicDecimal { width, scale } => {
+            index_contains_param(types, *width) || index_contains_param(types, *scale)
+        }
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromiseFailable(key, value)

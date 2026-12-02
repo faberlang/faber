@@ -1004,6 +1004,10 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } | Type::SymbolicBits { width } => {
                 visit_index(types, *width, seen_indices, output);
             }
+            Type::SymbolicDecimal { width, scale } => {
+                visit_index(types, *width, seen_indices, output);
+                visit_index(types, *scale, seen_indices, output);
+            }
             Type::Map(key, value)
             | Type::Ledger(key, value)
             | Type::PromiseFailable(key, value)

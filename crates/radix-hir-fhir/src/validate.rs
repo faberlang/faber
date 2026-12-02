@@ -2155,7 +2155,8 @@ pub(crate) fn validate_referential_integrity(
             | radix_hir::HirTypeParamConstraint::Unsigned
             | radix_hir::HirTypeParamConstraint::Bits
             | radix_hir::HirTypeParamConstraint::Word
-            | radix_hir::HirTypeParamConstraint::Page => {}
+            | radix_hir::HirTypeParamConstraint::Page
+            | radix_hir::HirTypeParamConstraint::Decimal => {}
         }
         validate_type_param_default(tp.default.as_ref(), checks)
     }
@@ -2188,7 +2189,8 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::TypeParamConstraint::Unsigned
             | radix_types::TypeParamConstraint::Bits
             | radix_types::TypeParamConstraint::Word
-            | radix_types::TypeParamConstraint::Page => {}
+            | radix_types::TypeParamConstraint::Page
+            | radix_types::TypeParamConstraint::Decimal => {}
         }
         Ok(())
     }
@@ -3501,6 +3503,10 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::SymbolicUnsigned { width }
             | radix_types::Type::SymbolicBits { width } => {
                 checks.check_index(*width)?;
+            }
+            radix_types::Type::SymbolicDecimal { width, scale } => {
+                checks.check_index(*width)?;
+                checks.check_index(*scale)?;
             }
             radix_types::Type::Struct(d)
             | radix_types::Type::Enum(d)

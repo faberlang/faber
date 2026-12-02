@@ -1463,6 +1463,11 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
             "symbolic-bits<{}>",
             crate::semantic::format_figura(*width, &analysis.types, &analysis.interner)
         ),
+        Type::SymbolicDecimal { width, scale } => format!(
+            "symbolic-decimal<{},{}>",
+            crate::semantic::format_figura(*width, &analysis.types, &analysis.interner),
+            crate::semantic::format_figura(*scale, &analysis.types, &analysis.interner)
+        ),
         Type::Map(key, value) => format!(
             "map<{},{}>",
             canonical_type_shape(analysis, *key, active),

@@ -958,11 +958,13 @@ pub struct FunctionProvenanceTableWire {
 /// `HirExpressionKind::ShapedCompare`, capture-free-by-default callable
 /// `is_capturing` fields (`#5434`), generic `TokenKind::RetiredGlyph`,
 /// authored allocation-free callable `is_static` fields (`#5716`),
-/// and parameterized `bits[W]` (`BitsWidth::Width`, `Type::SymbolicBits`,
-/// and additive `IndexExpr::Add`/`Subtract`),
-/// and per-binder raw-element bindings on lockstep reductions
-/// (`HirReductionLockstep::raw_binding`, `#2780`).
-pub const SCHEMA_VERSION: u32 = 127;
+/// parameterized `bits[W]` (`BitsWidth::Width`, `Type::SymbolicBits`,
+/// and additive `IndexExpr::Add`/`Subtract`), per-binder raw-element bindings
+/// on lockstep reductions (`HirReductionLockstep::raw_binding`, `#2780`),
+/// and parameterized fixed-point decimals (`NumericWidth::DecimalBits`,
+/// `Primitive::Decimal`, `Type::SymbolicDecimal`,
+/// `HirTypeParamConstraint::Decimal`, `#5613`).
+pub const SCHEMA_VERSION: u32 = 128;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

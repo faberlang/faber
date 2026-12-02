@@ -51,6 +51,7 @@ fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
             W::I64 | W::U64 | W::F64 | W::D64 => Some(64),
             W::SignedBits(bits) | W::UnsignedBits(bits) => Some(u32::from(*bits)),
             W::FloatBits(format) => Some(u32::from(format.total_bits())),
+            W::DecimalBits(format) => Some(u32::from(format.bits())),
             W::Inf => None,
         },
         _ => None,
@@ -922,6 +923,7 @@ fn has_numeric_param(params: &[crate::GenericParamDescriptor]) -> bool {
                     | TypeParamConstraint::Bits
                     | TypeParamConstraint::Word
                     | TypeParamConstraint::Page
+                    | TypeParamConstraint::Decimal
             )
     })
 }

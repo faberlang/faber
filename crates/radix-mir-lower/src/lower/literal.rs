@@ -21,7 +21,7 @@ impl FunctionBuilder<'_> {
                         ));
                         return None;
                     };
-                    return Some(MirOperand::Constant(MirConstant::Int(carrier)));
+                    return Some(MirOperand::Constant(decimal_constant(carrier, width)));
                 }
                 // Bare integer constants lose raw-bit width and display identity. Use a typed temp
                 // with zero-extended `UInt` so `bN` (and generic `bits B`) parameters validate.
@@ -81,7 +81,7 @@ impl FunctionBuilder<'_> {
                 if let Some(carrier) =
                     radix_codegen_shared::decimal::decimal_text_to_carrier(interner.resolve(*text), width)
                 {
-                    Some(MirOperand::Constant(MirConstant::Int(carrier)))
+                    Some(MirOperand::Constant(decimal_constant(carrier, width)))
                 } else {
                     self.errors.push(MirError::unsupported(
                         span,
@@ -167,12 +167,22 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Decimal) => return Some(NumericWidth::D64),
                 Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => return Some(*width),
                 _ => return None,
             }
         }
     }
+}
 
+pub(super) fn decimal_constant(carrier: i64, width: NumericWidth) -> MirConstant {
+    match width {
+        NumericWidth::DecimalBits(fmt) => MirConstant::Decimal { carrier, bits: fmt.bits(), scale: fmt.scale() },
+        _ => MirConstant::Int(carrier),
+    }
+}
+
+impl FunctionBuilder<'_> {
     /// Use `UInt` for unsigned 64-bit targets and raw bits; narrower integers fit `Int`. Missing
     /// types return false. Width-consistent carriers keep equality and collection keys coherent.
     pub(super) fn literal_ty_is_unsigned(&self, ty: Option<TypeId>) -> bool {

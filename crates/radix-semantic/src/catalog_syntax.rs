@@ -1191,6 +1191,12 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
                 "parameterized float requires 2 or 3 extents (`[E, M]` or `[S, E, M]`), got {count}"
             ))
         }
+        "param_decimal_arity" => {
+            let count = arg_value(args, "count")?;
+            Some(format!(
+                "parameterized decimal requires 1 or 2 extents (`[S]` or `[W, S]`), got {count}"
+            ))
+        }
         "complex_sugar_bracket_form" => {
             Some("complex width sugar does not take bracketed extents".to_owned())
         }
@@ -1253,6 +1259,10 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
         }
         "param_float_arity" => Some(
             "write `float[E, M]` for a signed float or `float[S, E, M]` with sign bits `S` in `0..=1`"
+                .to_owned(),
+        ),
+        "param_decimal_arity" => Some(
+            "write `decimal[S]` for a 64-bit decimal or `decimal[W, S]` with carrier width `W` in `2..=64`"
                 .to_owned(),
         ),
         "complex_sugar_bracket_form" => {

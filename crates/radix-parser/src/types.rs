@@ -370,6 +370,11 @@ impl Parser {
             {
                 self.parse_param_bits(name.span)?
             } else if path.len() == 1
+                && head_kind == Some(BuiltinTypeHead::Decimal)
+                && self.check(&TokenKind::LBracket)
+            {
+                self.parse_param_decimal(name.span)?
+            } else if path.len() == 1
                 && matches!(
                     head_kind,
                     Some(BuiltinTypeHead::Primitive(
@@ -944,6 +949,35 @@ impl Parser {
                     + iter.count();
                 Err(ParseError::from_id(
                     DiagnosticId::ParamFloatArity,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("count", count.to_string()))
+            }
+        }
+    }
+
+    /// Parse a parameterized decimal suffix `[S]` or `[W, S]` after `decimal`/`decimalis`.
+    fn parse_param_decimal(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let mut iter = dims.into_iter();
+        match (iter.next(), iter.next(), iter.next()) {
+            (Some(scale), None, None) => Ok(TypeExprKind::ParamDecimal {
+                width: None,
+                scale: Box::new(scale),
+            }),
+            (Some(width), Some(scale), None) => Ok(TypeExprKind::ParamDecimal {
+                width: Some(Box::new(width)),
+                scale: Box::new(scale),
+            }),
+            (first, second, third) => {
+                let count = usize::from(first.is_some())
+                    + usize::from(second.is_some())
+                    + usize::from(third.is_some())
+                    + iter.count();
+                Err(ParseError::from_id(
+                    DiagnosticId::ParamDecimalArity,
                     ParseErrorKind::TypeInvalid,
                     span,
                 )

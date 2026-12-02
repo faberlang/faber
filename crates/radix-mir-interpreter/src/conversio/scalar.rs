@@ -155,17 +155,19 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             if let Value::Dec(carrier, scale) = value {
                 return Ok(Value::Str(crate::decimal::format(carrier, scale).into()));
             }
-            let carrier = match value {
-                Value::Int(value) => decimal_carrier_value(value, width, span)?,
-                Value::Float(value) => decimal_float_carrier(value, width, span)?,
-                other => {
-                    return Err(RunnerError::internal(
-                        span,
-                        format!("unsupported decimal value for textus: {other:?}"),
-                    ));
+            return match value {
+                Value::Int(value) => Ok(Value::Str(
+                    crate::decimal::format(i128::from(value), crate::decimal::STORED_SCALE).into(),
+                )),
+                Value::Float(value) => {
+                    let carrier = decimal_float_carrier(value, width, span)?;
+                    Ok(Value::Str(format_decimal_carrier(carrier, width).into()))
                 }
+                other => Err(RunnerError::internal(
+                    span,
+                    format!("unsupported decimal value for textus: {other:?}"),
+                )),
             };
-            return Ok(Value::Str(format_decimal_carrier(carrier, width).into()));
         }
         if matches!(self.types.get(source_ty), Type::Primitive(Primitive::Json)) {
             let value = self.prepare_tensor_escape(value, span)?;
@@ -398,17 +400,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let source_width = decimal_source_width(self.types, source_ty);
         let result = match value {
             Value::Int(value) => match source_width {
-                // d64 is the only decimal width: decimal → decimal is identity.
-                Some(source_width) => decimal_carrier_from_raw(i128::from(value), source_width),
+                Some(_) => crate::decimal::store_carrier_for_width(
+                    i128::from(value),
+                    crate::decimal::STORED_SCALE,
+                    target_width,
+                )
+                .ok_or(DecimalTextError::OutOfRange),
                 None => decimal_integer_to_carrier(i128::from(value), target_width),
             },
             Value::UInt(value) => decimal_integer_to_carrier(i128::from(value), target_width),
             // A canonical bignum exceeds even the unscaled 64-bit carriers, hence also the
-            // smaller numeric range of a scale-eight stored decimal.
+            // smaller numeric range of any stored decimal.
             Value::Magnus(_) => Err(DecimalTextError::OutOfRange),
-            // An exact intermediate lands at scale 8: half-even, range-checked.
+            // An exact intermediate or parameterized decimal lands at `target_width`: half-even, range-checked.
             Value::Dec(carrier, scale) => {
-                crate::decimal::store_carrier(carrier, scale).ok_or(DecimalTextError::OutOfRange)
+                crate::decimal::store_carrier_for_width(carrier, scale, target_width)
+                    .ok_or(DecimalTextError::OutOfRange)
             }
             Value::Float(value) => decimal_text_to_carrier(&value.to_string(), target_width),
             Value::Str(text) => decimal_text_to_carrier(&text, target_width),
@@ -424,7 +431,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             }
         };
         match result {
-            Ok(value) => Ok(Value::Int(value)),
+            Ok(value) => Ok(crate::decimal::stored_value(value, target_width)),
             Err(DecimalTextError::Invalid) => self.recover_or_fail(
                 recovery,
                 span,
@@ -463,22 +470,34 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     )
                 });
         }
-        let raw = match value {
-            Value::Int(value) => decimal_carrier_value(value, source_width, span),
-            Value::Float(value) => decimal_float_carrier(value, source_width, span),
+        let (raw, scale) = match value {
+            Value::Int(value) => (
+                i128::from(value),
+                crate::decimal::pow10(crate::decimal::STORED_SCALE).ok_or_else(|| {
+                    RunnerError::internal(span, "decimal conversion requires decimal width")
+                })?,
+            ),
+            Value::Float(value) => {
+                let scale = decimal_scale_factor(source_width).ok_or_else(|| {
+                    RunnerError::internal(span, "decimal conversion requires decimal width")
+                })?;
+                (
+                    i128::from(decimal_float_carrier(value, source_width, span)?),
+                    scale,
+                )
+            }
             Value::Sermo(sermo) => {
                 let value = self.sermo_first_item(&sermo, span)?;
                 return self.decimal_integer_value(value, source_width, mode, span);
             }
-            other => Err(RunnerError::internal(
-                span,
-                format!("unsupported decimal conversion from {other:?}"),
-            )),
-        }?;
-        let scale = decimal_scale_factor(source_width).ok_or_else(|| {
-            RunnerError::internal(span, "decimal conversion requires decimal width")
-        })?;
-        mode.round_quotient(i128::from(raw), scale).ok_or_else(|| {
+            other => {
+                return Err(RunnerError::internal(
+                    span,
+                    format!("unsupported decimal conversion from {other:?}"),
+                ));
+            }
+        };
+        mode.round_quotient(raw, scale).ok_or_else(|| {
             RunnerError::conversion(span, trap_text::conversion_failed("decimal", "numerus"))
         })
     }
@@ -1046,13 +1065,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if let Some(source_width) = decimal_source_width(self.types, source_ty) {
             let (carrier, scale) = match value {
                 Value::Int(value) => {
-                    let scale = decimal_scale_factor(source_width).ok_or_else(|| {
-                        RunnerError::internal(span, "decimal conversion requires decimal width")
-                    })?;
-                    (
-                        i128::from(decimal_carrier_value(value, source_width, span)?),
-                        scale,
-                    )
+                    let scale =
+                        crate::decimal::pow10(crate::decimal::STORED_SCALE).ok_or_else(|| {
+                            RunnerError::internal(span, "decimal conversion requires decimal width")
+                        })?;
+                    (i128::from(value), scale)
                 }
                 Value::Dec(carrier, scale) => (
                     carrier,
@@ -2108,12 +2125,6 @@ fn decimal_text_error(error: DecimalTextError, span: Span) -> RunnerError {
             RunnerError::conversion(span, trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE)
         }
     }
-}
-
-/// Validate an already scaled stored decimal carrier; an invalid carrier is an internal error.
-fn decimal_carrier_value(value: i64, width: NumericWidth, span: Span) -> Result<i64, RunnerError> {
-    decimal_carrier_from_raw(i128::from(value), width)
-        .map_err(|_| RunnerError::internal(span, "decimal carrier is outside declared width"))
 }
 
 /// Check declared carrier bounds and `i64` storage without applying any decimal scaling.

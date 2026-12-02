@@ -1854,6 +1854,11 @@ pub(super) fn import_semantic_type_with_nominal(
             let width = import_index_expr_with_nominal(source, target, width, nominal);
             target.symbolic_bits(width)
         }
+        Type::SymbolicDecimal { width, scale } => {
+            let width = import_index_expr_with_nominal(source, target, width, nominal);
+            let scale = import_index_expr_with_nominal(source, target, scale, nominal);
+            target.symbolic_decimal(width, scale)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_with_nominal(source, target, key, imported, nominal);
             let value = import_semantic_type_with_nominal(source, target, value, imported, nominal);

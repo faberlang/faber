@@ -133,7 +133,9 @@ mod host_execution_project_test;
 // Version 21 adds `MirCollectionOp::Fma`, `MirCollectionOp::TensorFma`, and `MirVectorOp::Fma`.
 // Version 22 adds `MirIntrinsic::HostLaneLaunch`.
 // Version 23 adds `BitsWidth::Width`, `Type::SymbolicBits`, and `IndexExpr::Add`/`Subtract`.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 23;
+// Version 24 adds parameterized decimal types (`DecimalBits`, `SymbolicDecimal`, `Primitive::Decimal`)
+// and `MirConstant::Decimal`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 24;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

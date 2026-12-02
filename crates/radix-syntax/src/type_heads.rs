@@ -109,6 +109,8 @@ pub enum SyntaxBuiltinTypeHead {
     Unsigned,
     /// `bits` — parameterized raw-bits head (`bits[W]`).
     Bits,
+    /// `decimalis` — parameterized fixed-point decimal head.
+    Decimal,
     /// `scrinium` — frame envelope carrier.
     Frame,
     /// `status` — frame lifecycle enum.

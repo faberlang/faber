@@ -47,6 +47,7 @@ pub fn decimal_carrier_rust_type(width: NumericWidth) -> Option<&'static str> {
 /// not accidentally select nondecimal emission. The ID must belong to `types`.
 fn decimal_width_of_type(ty: TypeId, types: &TypeTable) -> Option<NumericWidth> {
     match types.get(types.peel_access_marker(ty).1) {
+        Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
         _ => None,
     }
@@ -206,10 +207,7 @@ pub fn decimal_text_to_carrier(text: &str, width: NumericWidth) -> Option<i64> {
 /// No rescaling is performed; all other widths are unsupported here.
 #[must_use]
 pub fn carrier_in_width(carrier: i128, width: NumericWidth) -> Option<i64> {
-    let (lo, hi) = match width {
-        NumericWidth::D64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
-        _ => return None,
-    };
+    let (lo, hi) = width.decimal_carrier_range()?;
     if (lo..=hi).contains(&carrier) {
         i64::try_from(carrier).ok()
     } else {

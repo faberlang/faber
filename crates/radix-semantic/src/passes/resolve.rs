@@ -73,7 +73,8 @@ use radix_syntax::{Program, StmtKind, TypeParam};
 
 pub(crate) use expr::est_target_variant;
 pub(crate) use lower_types::{
-    validate_param_bits_indices, validate_param_float_indices, validate_param_int_indices,
+    validate_param_bits_indices, validate_param_decimal_indices, validate_param_float_indices,
+    validate_param_int_indices,
 };
 pub(crate) use named_types::{intervallum_step_index, is_integer_intervallum_bound};
 #[cfg(test)]
@@ -422,6 +423,10 @@ fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::DiagnosticI
         WidthLowerIssue::PARAM_BITS_EXTENT_NOT_STATIC => DiagnosticId::ParamBitsExtentNotStatic,
         WidthLowerIssue::PARAM_BITS_INVALID_WIDTH => DiagnosticId::ParamBitsInvalidWidth,
         WidthLowerIssue::BARE_BITS_REQUIRES_WIDTH => DiagnosticId::BareBitsRequiresWidth,
+        WidthLowerIssue::PARAM_DECIMAL_EXTENT_NOT_STATIC => {
+            DiagnosticId::ParamDecimalExtentNotStatic
+        }
+        WidthLowerIssue::PARAM_DECIMAL_INVALID_FORMAT => DiagnosticId::ParamDecimalInvalidFormat,
         "policy_hole_in_signature" => DiagnosticId::PolicyHoleInSignature,
         "precision_marker_shape" => DiagnosticId::SemanticPrecisionMarkerShape008,
         "primitive_params" => DiagnosticId::PrimitiveParams,

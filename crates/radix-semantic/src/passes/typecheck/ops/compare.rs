@@ -15,7 +15,7 @@ use super::{
     INSTANS_ORDERING_OPERANDS_REQUIRED, NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED,
 };
 use crate::passes::typecheck::{TypeChecker, integer_range};
-use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
+use crate::{Primitive, SemanticErrorKind, Type, TypeId};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
 use radix_lexer::Span;
 
@@ -41,8 +41,11 @@ impl TypeChecker<'_> {
         if joined == self.error_type || joined == self.float_type() {
             return joined;
         }
-        if decimal_lhs || decimal_rhs {
-            return self.types.sized_numeric(Primitive::Int, NumericWidth::D64);
+        if decimal_lhs {
+            return lhs_resolved;
+        }
+        if decimal_rhs {
+            return rhs_resolved;
         }
         joined
     }

@@ -210,6 +210,7 @@ scan_inclusive = "inclusive"
 scan_exclusive = "exclusive"
 
 [types]
+decimalis = "दशमलव"
 signatus = "चिह्नित"
 insignatus = "अचिह्नित"
 bits = "बिट"

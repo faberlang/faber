@@ -5451,15 +5451,22 @@ impl Parser {
             _ => {}
         }
         let spelling = self.interner.resolve(symbol);
-        self.reader_type_latin_keys
+        let key = self
+            .reader_type_latin_keys
             .get(spelling)
-            .is_some_and(|key| {
-                radix_types::BuiltinTypeHead::from_canonical_name(key)
-                    == Some(radix_types::BuiltinTypeHead::Primitive(
-                        radix_types::Primitive::Float,
-                    ))
-            })
-            .then_some(NumericParamKind::Float)
+            .map(String::as_str)
+            .or_else(|| {
+                (self.keyword_surface != KeywordSurfaceMode::PackAuthoritative
+                    || self.has_latin_fallback)
+                    .then_some(spelling)
+            })?;
+        match radix_types::BuiltinTypeHead::from_canonical_name(key) {
+            Some(radix_types::BuiltinTypeHead::Primitive(radix_types::Primitive::Float)) => {
+                Some(NumericParamKind::Float)
+            }
+            Some(radix_types::BuiltinTypeHead::Decimal) => Some(NumericParamKind::Decimal),
+            _ => None,
+        }
     }
 
     /// Whether the current word opens a contextual `via V` policy generic parameter.

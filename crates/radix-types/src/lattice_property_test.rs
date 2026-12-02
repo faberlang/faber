@@ -556,6 +556,7 @@ impl TypeName for Type {
                 Primitive::Char => "littera",
                 Primitive::Signed => "signatus",
                 Primitive::Unsigned => "insignatus",
+                Primitive::Decimal => "decimalis",
             },
             Type::SizedNumeric(p, w) => {
                 // Leak for diagnostic brevity
@@ -598,6 +599,7 @@ impl TypeName for Type {
             Type::SymbolicSigned { .. } => "symbolic_signed",
             Type::SymbolicUnsigned { .. } => "symbolic_unsigned",
             Type::SymbolicBits { .. } => "symbolic_bits",
+            Type::SymbolicDecimal { .. } => "symbolic_decimal",
             Type::Complex(_) => "complexus",
             Type::TensorEdgePolicy(_) => "tensor_edge_policy",
             Type::Union(_) => "union",

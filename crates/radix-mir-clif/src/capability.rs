@@ -703,6 +703,7 @@ impl<'a> ClifCapability<'a> {
             Type::Primitive(
                 Primitive::Int
                 | Primitive::Float
+                | Primitive::Decimal
                 | Primitive::Bool
                 | Primitive::Void
                 | Primitive::Never
@@ -1079,6 +1080,7 @@ impl<'a> ClifCapability<'a> {
             | MirConstant::Nil
             | MirConstant::Function(_)
             | MirConstant::Magnus(_)
+            | MirConstant::Decimal { .. }
             | MirConstant::Bytes(_) => None,
             MirConstant::ShapeSize { .. } => Some(Gap::Policy("device constant".to_owned())),
         }

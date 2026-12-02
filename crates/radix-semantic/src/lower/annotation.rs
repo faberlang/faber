@@ -1115,7 +1115,8 @@ impl Lowerer<'_> {
                 | HirTypeParamConstraint::Unsigned
                 | HirTypeParamConstraint::Bits
                 | HirTypeParamConstraint::Word
-                | HirTypeParamConstraint::Page => {
+                | HirTypeParamConstraint::Page
+                | HirTypeParamConstraint::Decimal => {
                     self.current_span = param_field.span;
                     self.error(radix_diagnostics::DiagnosticId::RadixTypeBoundedParam);
                     continue;
@@ -1291,6 +1292,7 @@ impl Lowerer<'_> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)

@@ -754,7 +754,8 @@ fn rewrite_template(
             | HirTypeParamConstraint::Unsigned
             | HirTypeParamConstraint::Bits
             | HirTypeParamConstraint::Word
-            | HirTypeParamConstraint::Page => {}
+            | HirTypeParamConstraint::Page
+            | HirTypeParamConstraint::Decimal => {}
         }
         if let Some(default) = &mut type_param.default {
             match default {

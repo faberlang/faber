@@ -526,6 +526,10 @@ fn numeric_fact(ty: &Type) -> Option<NumericFact> {
             Some(fact(NumericFactFamily::UnsignedInt { rank: Some(64) }))
         }
         Type::Primitive(Primitive::Float) => Some(fact(NumericFactFamily::Float { rank: Some(2) })),
+        Type::Primitive(Primitive::Decimal) => Some(NumericFact {
+            family: NumericFactFamily::Decimal,
+            width: Some(NumericWidth::D64),
+        }),
         Type::SizedNumeric(_, width) => {
             let family = if width.is_unbounded() {
                 NumericFactFamily::Unbounded
@@ -2368,6 +2372,7 @@ impl TypeChecker<'_> {
         let symbolic_policy = self.conversion_has_symbolic_policy(params);
         let source = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
         let from_real = self.is_float(source)
+            || self.is_decimal_param_type(source)
             || matches!(
                 numeric_fact(self.types.get(source)).map(|fact| fact.family),
                 Some(NumericFactFamily::Float { .. } | NumericFactFamily::Decimal)
@@ -2406,8 +2411,16 @@ impl TypeChecker<'_> {
     ) -> Option<&'static str> {
         let is_decimal_target = matches!(
             self.types.get(target_resolved),
-            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
-        );
+            Type::Primitive(Primitive::Decimal)
+                | Type::SizedNumeric(Primitive::Int, _)
+                    if matches!(
+                        self.types.get(target_resolved),
+                        Type::Primitive(Primitive::Decimal)
+                    ) || matches!(
+                        self.types.get(target_resolved),
+                        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+                    )
+        ) || self.is_decimal_param_type(target_resolved);
         let interner = self.interner?;
         decimal_target_policy_issue(
             is_decimal_target,
@@ -2450,8 +2463,12 @@ impl TypeChecker<'_> {
                 // decimal has no radix digits.
                 if matches!(
                     self.types.get(self.resolve_inferred_type(source_ty)),
+                    Type::Primitive(Primitive::Decimal)
+                ) || matches!(
+                    self.types.get(self.resolve_inferred_type(source_ty)),
                     Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
-                ) {
+                ) || self.is_decimal_param_type(source_ty)
+                {
                     self.invalid_conversion(ISSUE_DECIMAL_RADIX_HINT_REJECTED, span);
                     return Some(self.error_type);
                 }
@@ -2759,11 +2776,14 @@ impl TypeChecker<'_> {
     /// and everything off the scalar map is `Other`.
     fn primitive_conversion_family(&self, ty: TypeId) -> PrimitiveConversionFamily {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+            Type::Primitive(
+                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Decimal,
+            )
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::RangedInt { .. }
             | Type::SymbolicSigned { .. }
-            | Type::SymbolicUnsigned { .. } => PrimitiveConversionFamily::Number,
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicDecimal { .. } => PrimitiveConversionFamily::Number,
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, _)
             | Type::PolicyFloat(_, _)
@@ -2771,6 +2791,9 @@ impl TypeChecker<'_> {
             | Type::SymbolicFloat { .. } => PrimitiveConversionFamily::Float,
             Type::Param(sym) if self.is_float_param_symbol(*sym) => {
                 PrimitiveConversionFamily::Float
+            }
+            Type::Param(sym) if self.is_decimal_param_symbol(*sym) => {
+                PrimitiveConversionFamily::Number
             }
             Type::Primitive(Primitive::Bool) => PrimitiveConversionFamily::Bivalens,
             Type::Primitive(Primitive::String) => PrimitiveConversionFamily::Text,
@@ -3021,9 +3044,14 @@ impl TypeChecker<'_> {
     fn is_policy_word_conversion_source(&self, ty: TypeId) -> bool {
         let ty = self.resolve_inferred_type(ty);
         self.is_integer_conversion_operand(ty)
+            || self.is_decimal_param_type(ty)
             || matches!(
                 self.types.get(self.peel_alias_chain(ty)),
-                Type::SizedNumeric(Primitive::Int, width) if *width == NumericWidth::D64
+                Type::Primitive(Primitive::Decimal)
+            )
+            || matches!(
+                self.types.get(self.peel_alias_chain(ty)),
+                Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
             )
     }
 

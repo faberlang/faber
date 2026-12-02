@@ -804,6 +804,7 @@ fn type_contains_param(
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
         | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. }
         | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)

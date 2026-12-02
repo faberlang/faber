@@ -924,6 +924,9 @@ fn layout_kind_for_type(
         Type::Primitive(Primitive::Float) => {
             LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::F64))
         }
+        Type::Primitive(Primitive::Decimal) => {
+            LayoutResolution::Resolved(MirLayoutKind::Scalar(MirScalarLayout::D64))
+        }
         // Fallthrough law: every sized-numeric combination resolves through a
         // named arm or errors loudly; nothing reaches `OpaqueHandle` silently.
         Type::SizedNumeric(prim, width) => sized_numeric_layout(*prim, *width),
@@ -1031,7 +1034,8 @@ fn layout_kind_for_type(
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
-        | Type::SymbolicBits { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::SymbolicBits { .. }
+        | Type::SymbolicDecimal { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());
@@ -1541,8 +1545,10 @@ fn sized_numeric_layout(prim: Primitive, width: NumericWidth) -> LayoutResolutio
         // `inf` is a heap-resident bignum (`Magnus`): an opaque scalar layout
         // no native or device emitter may read as an integer.
         (Primitive::Int, NumericWidth::Inf) => MirScalarLayout::Magnus,
-        // A `d64` cell is an `i64` mantissa at scale 10^-8.
-        (Primitive::Int, NumericWidth::D64) => MirScalarLayout::D64,
+        // A `d64` cell is an `i64` mantissa at scale 10^-8; parameterized
+        // `decimal[W, S]` carries the same scalar layout while enforcing exact
+        // `(W, S)` bounds at stores and conversions.
+        (Primitive::Int, NumericWidth::D64 | NumericWidth::DecimalBits(_)) => MirScalarLayout::D64,
         // A standalone non-native fixed-width integer occupies its next native
         // register (#2561 Phase 2 wave 1): the K-bit store policy is a store
         // rule, not a layout fact. Only `numerus` admits these widths; an
@@ -1654,6 +1660,7 @@ fn int_layout(width: NumericWidth) -> LayoutResolution {
         | NumericWidth::F64
         | NumericWidth::FloatBits(_)
         | NumericWidth::D64
+        | NumericWidth::DecimalBits(_)
         | NumericWidth::SignedBits(_)
         | NumericWidth::UnsignedBits(_) => {
             return LayoutResolution::MissingFact(

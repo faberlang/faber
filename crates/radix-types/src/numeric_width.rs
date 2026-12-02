@@ -18,6 +18,7 @@
 //! memoization; there is no file or process I/O here. Invalid arena/interner IDs can panic,
 //! callback panics propagate, and recursive alias queries have no depth guard.
 
+use crate::decimal_format::DecimalFormat;
 use crate::float_format::FloatFormat;
 use crate::index::{IndexExpr, IndexId};
 use crate::{FloatPolicy, InferVar, IntPolicy, MarkerFamily, Primitive, Type, TypeId, TypeTable};
@@ -70,6 +71,10 @@ pub enum NumericWidth {
     /// `f32` (`float[8, 23]`), and `f64` (`float[11, 52]`). Kept at the end to
     /// preserve existing serialized indices.
     FloatBits(FloatFormat),
+    /// Parameterized fixed-point decimal `decimal[W, S]` or `decimal[S]` for formats
+    /// other than the canonical alias `d64` (`decimal[64, 8]` / `decimal[8]`). Appended
+    /// at the end to preserve existing serialized indices.
+    DecimalBits(DecimalFormat),
 }
 
 /// A computed numeric width constant, represented without losing integer precision or NaN bits.
@@ -487,6 +492,11 @@ pub enum WidthLowerIssue {
     ParamBitsInvalidWidth,
     /// Bare `bits` used as a concrete type without an explicit `[W]` width.
     BareBitsRequiresWidth,
+    /// Parameterized decimal `decimal[S]` / `decimal[W, S]` extent is not a static size.
+    ParamDecimalExtentNotStatic,
+    /// Parameterized decimal `decimal[S]` / `decimal[W, S]` violates `W in 2..=64`,
+    /// `S >= 0`, or `10^S <= 2^(W - 1) - 1`.
+    ParamDecimalInvalidFormat,
 }
 
 impl WidthLowerIssue {
@@ -554,6 +564,10 @@ impl WidthLowerIssue {
     pub const PARAM_BITS_INVALID_WIDTH: &str = "param_bits_invalid_width";
     /// Diagnostic key for bare `bits` used as a type without `[W]`.
     pub const BARE_BITS_REQUIRES_WIDTH: &str = "bare_bits_requires_width";
+    /// Diagnostic key for a non-static extent inside `decimal[S]` / `decimal[W, S]`.
+    pub const PARAM_DECIMAL_EXTENT_NOT_STATIC: &str = "param_decimal_extent_not_static";
+    /// Diagnostic key for out-of-bounds `(W, S)` in `decimal[S]` / `decimal[W, S]`.
+    pub const PARAM_DECIMAL_INVALID_FORMAT: &str = "param_decimal_invalid_format";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
     /// bound a value). The count is `list<T, size 4>` or `list<T, size 1…8>`.
@@ -604,6 +618,8 @@ impl WidthLowerIssue {
             Self::ParamBitsExtentNotStatic => Self::PARAM_BITS_EXTENT_NOT_STATIC,
             Self::ParamBitsInvalidWidth => Self::PARAM_BITS_INVALID_WIDTH,
             Self::BareBitsRequiresWidth => Self::BARE_BITS_REQUIRES_WIDTH,
+            Self::ParamDecimalExtentNotStatic => Self::PARAM_DECIMAL_EXTENT_NOT_STATIC,
+            Self::ParamDecimalInvalidFormat => Self::PARAM_DECIMAL_INVALID_FORMAT,
         }
     }
 }
@@ -744,6 +760,97 @@ impl NumericWidth {
         }
     }
 
+    /// Construct the canonical fixed-point decimal width for `(bits, scale)`, or `None`.
+    ///
+    /// Canonicalizes `(64, 8)` to `D64`. Admits `bits in 2..=64` and `10^scale <= 2^(bits - 1) - 1`.
+    #[must_use]
+    pub const fn decimal_bits(bits: u8, scale: u8) -> Option<Self> {
+        let Some(format) = DecimalFormat::new(bits, scale) else {
+            return None;
+        };
+        if bits == 64 && scale == 8 {
+            return Some(Self::D64);
+        }
+        Some(Self::DecimalBits(format))
+    }
+
+    /// Validate parameterized decimal extent indices. `Ok(None)` preserves static symbolic terms
+    /// for later substitution; concrete expressions are checked against the `(W, S)` bounds.
+    pub fn parameterized_decimal_indices(
+        width: IndexId,
+        scale: IndexId,
+        types: &TypeTable,
+    ) -> Result<Option<Self>, WidthLowerIssue> {
+        fn is_static(index: IndexId, types: &TypeTable) -> bool {
+            match types.get_index(index) {
+                IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
+                IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                    is_static(*lhs, types) && is_static(*rhs, types)
+                }
+                IndexExpr::Runtime(_)
+                | IndexExpr::Tuple(_)
+                | IndexExpr::LengthRange { .. }
+                | IndexExpr::Infer(_)
+                | IndexExpr::Unspecified => false,
+            }
+        }
+        if !is_static(width, types) || !is_static(scale, types) {
+            return Err(WidthLowerIssue::ParamDecimalExtentNotStatic);
+        }
+        let evaluated_width = crate::evaluate_index_dimension(width, types)
+            .map_err(|_| WidthLowerIssue::ParamDecimalInvalidFormat)?;
+        let evaluated_scale = crate::evaluate_index_dimension(scale, types)
+            .map_err(|_| WidthLowerIssue::ParamDecimalInvalidFormat)?;
+        match (evaluated_width, evaluated_scale) {
+            (Some(w), Some(s)) => {
+                let (Ok(bits), Ok(scale)) = (u8::try_from(w), u8::try_from(s)) else {
+                    return Err(WidthLowerIssue::ParamDecimalInvalidFormat);
+                };
+                Self::decimal_bits(bits, scale)
+                    .map(Some)
+                    .ok_or(WidthLowerIssue::ParamDecimalInvalidFormat)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Parameterized fixed-point decimal descriptor for every decimal width (`d64` and
+    /// `DecimalBits`); `None` for integer, binary-float, and `inf` widths.
+    #[must_use]
+    pub const fn decimal_format(self) -> Option<DecimalFormat> {
+        match self {
+            Self::D64 => Some(DecimalFormat::D64),
+            Self::DecimalBits(format) => Some(format),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a non-alias parameterized decimal width (`DecimalBits`).
+    #[must_use]
+    pub const fn is_non_native_decimal(self) -> bool {
+        matches!(self, Self::DecimalBits(_))
+    }
+
+    /// Carrier bit width of a fixed-point decimal (`2..=64`); `None` for non-decimal widths.
+    #[must_use]
+    pub const fn decimal_bit_width(self) -> Option<u8> {
+        match self.decimal_format() {
+            Some(format) => Some(format.bits()),
+            None => None,
+        }
+    }
+
+    /// Inclusive two's-complement carrier range `[-2^(W - 1), 2^(W - 1) - 1]` of a decimal width.
+    #[must_use]
+    pub const fn decimal_carrier_range(self) -> Option<(i128, i128)> {
+        match self.decimal_format() {
+            Some(format) => Some(format.carrier_range()),
+            None => None,
+        }
+    }
+
     /// Whether this is a non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`
     /// excluding `{8, 16, 32}`).
     #[must_use]
@@ -767,6 +874,7 @@ impl NumericWidth {
             | Self::F64
             | Self::FloatBits(_)
             | Self::D64
+            | Self::DecimalBits(_)
             | Self::Inf => None,
         }
     }
@@ -810,7 +918,7 @@ impl NumericWidth {
             | Self::BF16
             | Self::F32
             | Self::F64 => Some(width),
-            Self::D64 | Self::Inf | Self::FloatBits(_) => None,
+            Self::D64 | Self::DecimalBits(_) | Self::Inf | Self::FloatBits(_) => None,
         }
     }
 
@@ -946,6 +1054,7 @@ impl NumericWidth {
             Self::F64 => "f64",
             Self::FloatBits(_) => "fractus",
             Self::D64 => "d64",
+            Self::DecimalBits(_) => Primitive::Decimal.canonical_name(),
             Self::Inf => "inf",
         }
     }
@@ -956,21 +1065,40 @@ impl NumericWidth {
         self.rust_type()
     }
 
-    /// Locale-aware Faber type spelling for diagnostics and formatting (`"float"` for `en`,
-    /// `"fractus"` for `la`). Standard markers return a borrowed static string; parameterized
-    /// floats allocate `<float_head>[E, M]` or `<float_head>[0, E, M]`.
+    /// Locale-aware Faber type spelling for diagnostics and formatting (`"float"` / `"decimal"`
+    /// for `en`, `"fractus"` / `"decimalis"` for `la`). Standard markers return a borrowed static
+    /// string; parameterized floats and decimals allocate their bracketed spelling.
     #[must_use]
-    pub fn faber_spelling(self, float_head: &str) -> Cow<'static, str> {
+    pub fn faber_spelling_with_heads(
+        self,
+        float_head: &str,
+        decimal_head: &str,
+    ) -> Cow<'static, str> {
         match self {
             Self::FloatBits(format) => Cow::Owned(format.format_spelling(float_head)),
+            Self::DecimalBits(format) => Cow::Owned(format.format_spelling(decimal_head)),
             _ => Cow::Borrowed(self.faber_marker()),
         }
+    }
+
+    /// Locale-aware Faber type spelling for diagnostics and formatting (`"float"` for `en`,
+    /// `"fractus"` for `la`). Standard markers return a borrowed static string; parameterized
+    /// floats allocate `<float_head>[E, M]` or `<float_head>[0, E, M]` and parameterized
+    /// decimals allocate `<decimal_head>[S]` or `<decimal_head>[W, S]`.
+    #[must_use]
+    pub fn faber_spelling(self, float_head: &str) -> Cow<'static, str> {
+        let decimal_head = if float_head == "float" {
+            "decimal"
+        } else {
+            Primitive::Decimal.canonical_name()
+        };
+        self.faber_spelling_with_heads(float_head, decimal_head)
     }
 
     /// Canonical Latin-canonicalized marker spelling for diagnostics and internal display.
     #[must_use]
     pub fn display_marker(self) -> Cow<'static, str> {
-        self.faber_spelling("fractus")
+        self.faber_spelling_with_heads("fractus", Primitive::Decimal.canonical_name())
     }
 
     /// Family-local widening rank: a larger rank is strictly wider.
@@ -1007,20 +1135,17 @@ impl NumericWidth {
 
     /// Decimal-digit scale exponent of the scaled-integer carrier.
     ///
-    /// Returns `Some(8)` for `d64`, whose value is an `i64` carrier times `10^-8`.
-    /// Returns `None` for every non-decimal width; no target carrier is allocated here.
+    /// Returns `Some(8)` for `d64` and `Some(S)` for `decimal[W, S]`, whose value is a
+    /// `W`-bit signed carrier times `10^-S`. Returns `None` for every non-decimal width.
     #[must_use]
     pub fn decimal_scale(self) -> Option<u32> {
-        match self {
-            Self::D64 => Some(8),
-            _ => None,
-        }
+        self.decimal_format().map(DecimalFormat::scale_u32)
     }
 
-    /// Whether this is the scaled decimal width `d64`.
+    /// Whether this is a scaled decimal width (`d64` or parameterized `decimal[W, S]`).
     #[must_use]
     pub fn is_decimal(self) -> bool {
-        self == Self::D64
+        matches!(self, Self::D64 | Self::DecimalBits(_))
     }
 
     /// Whether `from` may flow into `to` implicitly (assignment, argument
@@ -1357,6 +1482,17 @@ pub fn lower_modular_word(
         }
         Ok(None) => {}
     }
+    match resolve_param_decimal_width(&params[0], &mut |_| None) {
+        Ok(Some(_)) => {
+            report(WidthLowerIssue::ModularWordUnsupported);
+            return types.intern(Type::Error);
+        }
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::ModularWordShape);
         return types.intern(Type::Error);
@@ -1415,6 +1551,17 @@ pub fn lower_saturating_word(
     }
     match resolve_param_float_width(&params[0], &mut |_| None) {
         Ok(Some(width)) => return types.intern(Type::PolicyFloat(FloatPolicy::Saturating, width)),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
+    match resolve_param_decimal_width(&params[0], &mut |_| None) {
+        Ok(Some(_)) => {
+            report(WidthLowerIssue::SaturatingWordUnsupported);
+            return types.intern(Type::Error);
+        }
         Err(issue) => {
             report(issue);
             return types.intern(Type::Error);
@@ -1731,6 +1878,11 @@ pub fn lower_ranged_word_with_sizes(
             Err(issue) => return Some(fail(issue, types)),
             Ok(None) => {}
         }
+        match resolve_param_decimal_width(ty, size_value) {
+            Ok(Some(_)) => return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types)),
+            Err(issue) => return Some(fail(issue, types)),
+            Ok(None) => {}
+        }
     }
     let marker = match width_arg {
         GenericArgExpr::Type(ty) => type_expr_width_marker(ty, interner),
@@ -1984,6 +2136,14 @@ pub fn lower_trapping_word(
         }
         Ok(None) => {}
     }
+    match resolve_param_decimal_width(&params[0], &mut |_| None) {
+        Ok(Some(width)) => return types.sized_numeric(Primitive::Int, width),
+        Err(issue) => {
+            report(issue);
+            return types.intern(Type::Error);
+        }
+        Ok(None) => {}
+    }
     let Some(marker) = type_expr_width_marker(&params[0], interner) else {
         report(WidthLowerIssue::TrappingWordShape);
         return types.intern(Type::Error);
@@ -2181,6 +2341,37 @@ pub fn resolve_param_float_width(
     Ok(Some(width))
 }
 
+/// Resolve a concrete `TypeExprKind::ParamDecimal` into its canonical [`NumericWidth`].
+///
+/// Returns `Ok(None)` when `ty` is not a `ParamDecimal` syntax node, `Ok(Some(width))`
+/// when all extents resolve to a valid [`DecimalFormat`], or `Err(WidthLowerIssue)` when
+/// an extent is non-static or the resolved `(W, S)` pair is out of bounds.
+///
+/// # Errors
+///
+/// Returns `ParamDecimalExtentNotStatic` or `ParamDecimalInvalidFormat`.
+pub fn resolve_param_decimal_width(
+    ty: &radix_syntax::TypeExpr,
+    size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
+) -> Result<Option<NumericWidth>, WidthLowerIssue> {
+    let radix_syntax::TypeExprKind::ParamDecimal { width, scale } = &ty.kind else {
+        return Ok(None);
+    };
+    let w = match width {
+        Some(dim) => eval_param_float_dim(dim, size_value)
+            .ok_or(WidthLowerIssue::ParamDecimalExtentNotStatic)?,
+        None => 64,
+    };
+    let s = eval_param_float_dim(scale, size_value)
+        .ok_or(WidthLowerIssue::ParamDecimalExtentNotStatic)?;
+    let (Ok(bits), Ok(scale_u8)) = (u8::try_from(w), u8::try_from(s)) else {
+        return Err(WidthLowerIssue::ParamDecimalInvalidFormat);
+    };
+    let resolved = NumericWidth::decimal_bits(bits, scale_u8)
+        .ok_or(WidthLowerIssue::ParamDecimalInvalidFormat)?;
+    Ok(Some(resolved))
+}
+
 /// Borrow a bare, unapplied named type's spelling; do not resolve aliases or infer holes.
 /// This shape check keeps policy-width arguments from accepting arbitrary type expressions.
 fn type_expr_width_marker<'a>(
@@ -2253,6 +2444,7 @@ pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
         Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
         Type::Primitive(Primitive::Unsigned) => Some(NumericWidth::U64),
         Type::Primitive(Primitive::Float) => Some(NumericWidth::F64),
+        Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
         Type::SizedNumeric(Primitive::Int | Primitive::Float, width) => Some(*width),
         Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
         Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => Some(*width),
@@ -2474,6 +2666,7 @@ pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
+        Type::Primitive(Primitive::Decimal) => true,
         Type::SizedNumeric(Primitive::Int, width) => width.is_decimal(),
         Type::Alias(_, inner) => is_decimal_index_scalar(types, *inner),
         _ => false,
@@ -2494,6 +2687,7 @@ pub fn is_decimal_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
 #[must_use]
 pub fn tensor_media_width(types: &TypeTable, elem: TypeId) -> Option<NumericWidth> {
     match types.get(elem) {
+        Type::Primitive(Primitive::Decimal) => None,
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => None,
         Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
         | Type::SizedNumeric(Primitive::Int, _) => Some(NumericWidth::F64),
@@ -2521,7 +2715,11 @@ pub fn is_tensor_numeric_element(types: &TypeTable, ty: TypeId) -> bool {
         // Unbounded magnitude has no fixed device element layout, even within a numeric family.
         Type::SizedNumeric(_, width) if width.is_unbounded() => false,
         Type::Primitive(
-            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+            Primitive::Int
+            | Primitive::Signed
+            | Primitive::Unsigned
+            | Primitive::Float
+            | Primitive::Decimal,
         ) => true,
         Type::SizedNumeric(Primitive::Int | Primitive::Float, _) => true,
         Type::Alias(_, inner) => is_tensor_numeric_element(types, *inner),

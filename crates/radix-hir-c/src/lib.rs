@@ -816,6 +816,10 @@ impl CCodegen<'_> {
             types,
             radix_codegen_shared::unsupported::Target::HirC,
         )?;
+        radix_codegen_shared::reject_param_decimal_type(
+            types,
+            radix_codegen_shared::unsupported::Target::HirC,
+        )?;
         radix_codegen_shared::reject_emitter_owned_tensor_lift(
             hir,
             types,

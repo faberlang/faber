@@ -213,8 +213,13 @@ impl TypeChecker<'_> {
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
             | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. }
             | Type::Primitive(
-                Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+                Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
+                | Primitive::Float
+                | Primitive::Decimal,
             ) => {
                 self.check_verte_numeric_fact(source, source_resolved, effective_target, span);
             }

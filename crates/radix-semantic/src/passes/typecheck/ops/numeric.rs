@@ -52,6 +52,7 @@ impl NumericShape {
     /// Whether this shape represents a decimal-scaled numeric carrier.
     pub(in crate::passes::typecheck) fn is_decimal(self) -> bool {
         self.width.is_some_and(NumericWidth::is_decimal)
+            || matches!(self.family, IntFamily::DecimalParam(_))
     }
 }
 
@@ -75,6 +76,8 @@ pub(in crate::passes::typecheck) enum IntFamily {
     /// A `signed I` / `unsigned U` generic type parameter; unifies only with itself.
     /// The payload records the parameter and whether it is signed.
     IntegerParam(Symbol, bool),
+    /// A `decimal D` generic type parameter; unifies only with itself.
+    DecimalParam(Symbol),
 }
 
 impl TypeChecker<'_> {
@@ -566,6 +569,11 @@ impl TypeChecker<'_> {
                 width: Some(NumericWidth::F64),
                 family: IntFamily::Plain,
             }),
+            Type::Primitive(Primitive::Decimal) => Some(NumericShape {
+                prim: Primitive::Int,
+                width: Some(NumericWidth::D64),
+                family: IntFamily::Plain,
+            }),
             Type::SizedNumeric(prim @ (Primitive::Int | Primitive::Float), width) => {
                 Some(NumericShape {
                     prim: *prim,
@@ -617,6 +625,11 @@ impl TypeChecker<'_> {
                     prim: Primitive::Int,
                     width: None,
                     family: IntFamily::IntegerParam(*sym, false),
+                }),
+                radix_syntax::NumericParamKind::Decimal => Some(NumericShape {
+                    prim: Primitive::Int,
+                    width: None,
+                    family: IntFamily::DecimalParam(*sym),
                 }),
                 // Raw bits, words, and pages are not numbers; `bits B` / `word W` / `page P` have no numeric shape.
                 radix_syntax::NumericParamKind::Float
@@ -670,8 +683,11 @@ impl TypeChecker<'_> {
         }
         if matches!(
             shape.family,
-            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..)
+            IntFamily::FloatParam(_) | IntFamily::IntegerParam(..) | IntFamily::DecimalParam(_)
         ) {
+            return self.types.peel_access_marker(lhs).1;
+        }
+        if shape.is_decimal() {
             return self.types.peel_access_marker(lhs).1;
         }
         match shape.prim {

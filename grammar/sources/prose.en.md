@@ -403,7 +403,7 @@ anywhere else (`x ← insere "p"`, a call argument, a `redde` value) it is `SEM0
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Integer constraints use `signatus I` (en `signed I`, witnesses `i2`..`i64`) and `insignatus U` (en `unsigned U`, witnesses `u1`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`); this [types] word is a marker only before an identifier, so `<float>` alone is a type parameter named `float`. Decimal constraints use `decimalis D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `signatus I` (en `signed I`, witnesses `i2`..`i64`) and `insignatus U` (en `unsigned U`, witnesses `u1`..`u64`); bare `int`, policy and ranged integers are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `exitus` function modifier takes an identifier or a non-negative integer literal; the entry-point `exitus` (below) takes an expression.
 
 ### Closures
@@ -906,27 +906,37 @@ wrong-family forms (`numerus<f32>`, `fractus<i32>`), `numerus<d64>` and
 and an unbounded integer has no word to wrap or clamp at, so `modulus<inf>` and
 `saturatus<inf>` are accepted and change nothing.
 
-`d64` is the one **decimal** width, for money and accounting
-(there is no narrower decimal width). A decimal literal in a decimal context (`d64 a ←
-4.2`) keeps its digit text, and `d64` is the scaled integer `i64` × 10⁻⁸: eight
+`d64` is the canonical **decimal** shorthand (`decimal[64, 8]` ≡ `decimal[8]` ≡ `d64`),
+and parameterized fixed-point decimals are written `decimalis[W, S]` / `decimalis[S]` (en
+`decimal[W, S]` / `decimal[S]`, where `decimal[S]` ≡ `decimal[64, S]`) for money,
+accounting, and fixed-precision scaling. A `decimal[W, S]` value is a `W`-bit signed
+two's-complement carrier scaled by 10⁻ˢ (`W ∈ 2..=64`, `S ≥ 0`, `10^S ≤ 2^(W-1) - 1`;
+for example `decimal[2]` for 64-bit currency at scale 2, or `decimal[32, 2]` for a 32-bit
+carrier at scale 2). Bare `decimalis` (en `decimal`) defaults to `d64` on the host, and
+is refused in kernels and `<decimal D>` instantiations. A decimal literal in a decimal
+context (`d64 a ← 4.2`) keeps its digit text, and `d64` is the scaled integer `i64` × 10⁻⁸: eight
 fraction digits and a range of ±92,233,720,368.54775807, so `4.2 + 0.1` is
 exactly `4.3`. Arithmetic is exact until the store, the same model as integers:
 `+` and `-` are exact, `*` is exact and its scale grows (scale 8 × scale 8 is
 exact at scale 16), and `/` rounds half-even to the larger operand scale. A
 decimal intermediate has no carrier bound: it stays exact however large it
 grows, and no operation traps except division by zero. **Shipped** on
-clif-jit, Cranelift, Go, Python, TypeScript and Racket (`sexp`); Rust, C and
-Swift still trap past a 128-bit carrier, a defect, and device kernels keep that
-bound. The `d64` slot applies its policy where the value lands: it
-rounds **half-even to scale 8** and traps when the value leaves the range, so
+clif-jit, Cranelift, Go, Python, TypeScript and Racket (`sexp`) for `d64` (and
+on clif-jit, Cranelift, and the MIR interpreter for arbitrary `decimal[W, S]`;
+other executable targets decline custom `decimal[W, S]` by name); Rust, C and
+Swift still trap past a 128-bit carrier for `d64`, a defect, and device kernels keep that
+bound. The decimal slot applies its policy where the value lands: it
+rounds **half-even to scale `S`** and traps when the value leaves the `W`-bit signed carrier range, so
 `amount * rate * (1 + tax)` rounds once, at the store; per-step rounding is
-written as separate stores. `d64` takes only the trapping policy
+written as separate stores. Exact-width raw-bits bitcasts (`decimal[W, S] ↔ bW`,
+e.g. `d64 ↔ b64` and `decimal[32, 2] ↔ b32`) are admitted on the signed carrier bits.
+Decimals take only the trapping policy
 (`saturating<d64>` and `wrapping<d64>` are rejected: a clamped money amount is
 silently wrong). The `d` marker is integer-family only: `d64` is not a float
 width. Integer literals in a decimal context are rejected
 (`decimal_integer_literal_rejected`); write `1.0` or convert explicitly with
 `↦`, as for every crossing between number families. A decimal literal with more
-than eight fraction digits into `d64` is a compile error: a written literal is
+than `S` fraction digits into `decimal[W, S]` is a compile error: a written literal is
 never silently changed, while a computed value is rounded by the slot. Display: with a `¶` spec the value prints exactly as the spec says (`12.5 ¶
 ".2"` is `12.50`, rounding half-even when the spec cuts digits); without one
 (`print`, `§` holes) it prints the shortest form with trailing zeros dropped,
@@ -1458,6 +1468,14 @@ accepted. `i2`..`i64` and `u1`..`u64` are aliases for the corresponding widths.
 Bare `signed` and `unsigned` default to `i64` and `u64` on the host, but are
 refused in kernel signatures and bodies and as witnesses for `<signed I>` and
 `<unsigned U>`. Symbolic widths are also refused in kernels.
+
+Parameterized decimals are written `decimalis[W, S]` / `decimalis[S]` (en
+`decimal[W, S]` / `decimal[S]`, where `decimal[S]` ≡ `decimal[64, S]`). Bounds:
+`W ∈ 2..=64`, `S ≥ 0`, `10^S ≤ 2^(W - 1) - 1`; static size expressions and size
+generics are accepted. `d64` is an alias for `decimal[64, 8]` / `decimal[8]`.
+Bare `decimal` defaults to `d64` on the host, and is refused in kernel signatures
+and bodies and as witnesses for `<decimal D>`. Symbolic decimals are also refused
+in kernels.
 
 `modulus<W>`, `saturatus<W>` and `exactus<W>` have no sugar; write
 `modulus<u32>` / `saturatus<i16>` / `exactus<u8>` in full (the bare marker `u8`

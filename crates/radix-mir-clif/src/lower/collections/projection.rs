@@ -184,7 +184,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::device::TENSOR_INDEX, &[current, index])?
             .ok_or_else(|| Decline::new("tensor projection result"))?;
         let bits = if rep_of(self.state.input.types, MirType::semantic(element))? == Rep::Dec {
-            self.decimal_operand(bits, Rep::Int, true)?
+            self.decimal_cell_from_raw(bits, element)?
         } else {
             bits
         };

@@ -67,6 +67,10 @@ const ISSUE_WORD_PARAM_DEFAULT_NOT_WORD: &str = "word_param_default_not_word";
 const ISSUE_PAGE_PARAM_TYPE_ARG_NOT_PAGE: &str = "page_param_type_arg_not_page";
 /// A `page P` default that is not a `p1`..`p32` / `pages<size N>` type.
 const ISSUE_PAGE_PARAM_DEFAULT_NOT_PAGE: &str = "page_param_default_not_page";
+/// A `decimal D` type argument that is not a concrete decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
+const ISSUE_DECIMAL_PARAM_TYPE_ARG_NOT_DECIMAL: &str = "decimal_param_type_arg_not_decimal";
+/// A `decimal D` default that is not a concrete decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
+const ISSUE_DECIMAL_PARAM_DEFAULT_NOT_DECIMAL: &str = "decimal_param_default_not_decimal";
 
 /// Type-argument and default refusal issues for one numeric parameter family.
 fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str) {
@@ -94,6 +98,10 @@ fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str
         NumericParamKind::Page => (
             ISSUE_PAGE_PARAM_TYPE_ARG_NOT_PAGE,
             ISSUE_PAGE_PARAM_DEFAULT_NOT_PAGE,
+        ),
+        NumericParamKind::Decimal => (
+            ISSUE_DECIMAL_PARAM_TYPE_ARG_NOT_DECIMAL,
+            ISSUE_DECIMAL_PARAM_DEFAULT_NOT_DECIMAL,
         ),
     }
 }
@@ -1228,13 +1236,28 @@ impl TypeChecker<'_> {
                 NumericParamKind::Float
                 | NumericParamKind::Bits
                 | NumericParamKind::Word
-                | NumericParamKind::Page => false,
+                | NumericParamKind::Page
+                | NumericParamKind::Decimal => false,
             },
             Type::Param(symbol) => {
                 matches!(
                     family,
                     NumericParamKind::Signed | NumericParamKind::Unsigned
                 ) && self.numeric_param_family(*symbol) == Some(family)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `ty` resolves to a concrete fixed-point decimal width (`d64`, `decimal[S]`,
+    /// `decimal[W, S]`) or an active rigid `decimal D` parameter. Bare `decimal` and non-decimal
+    /// types return `false`.
+    pub(super) fn is_decimal_type_witness(&self, ty: TypeId) -> bool {
+        let resolved = self.resolve_inferred_type(ty);
+        match self.types.get(resolved) {
+            Type::SizedNumeric(Primitive::Int, width) => width.is_decimal(),
+            Type::Param(symbol) => {
+                self.numeric_param_family(*symbol) == Some(NumericParamKind::Decimal)
             }
             _ => false,
         }
@@ -1250,6 +1273,7 @@ impl TypeChecker<'_> {
             NumericParamKind::Bits => self.is_bits_type_witness(ty),
             NumericParamKind::Word => self.is_words_type_witness(ty),
             NumericParamKind::Page => self.is_pages_type_witness(ty),
+            NumericParamKind::Decimal => self.is_decimal_type_witness(ty),
         }
     }
 
@@ -1359,6 +1383,9 @@ impl TypeChecker<'_> {
             }
             TypeParamConstraint::Page => {
                 self.reject_numeric_family_type_arg(NumericParamKind::Page, param, witness, span)
+            }
+            TypeParamConstraint::Decimal => {
+                self.reject_numeric_family_type_arg(NumericParamKind::Decimal, param, witness, span)
             }
             TypeParamConstraint::OneOf(allowed) => {
                 if allowed
@@ -1573,6 +1600,11 @@ impl TypeChecker<'_> {
             Type::SymbolicBits { width } => {
                 let width = self.freshen_anonymous_index_holes(width, holes);
                 self.types.symbolic_bits(width)
+            }
+            Type::SymbolicDecimal { width, scale } => {
+                let width = self.freshen_anonymous_index_holes(width, holes);
+                let scale = self.freshen_anonymous_index_holes(scale, holes);
+                self.types.symbolic_decimal(width, scale)
             }
             Type::BoundedArray { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
@@ -1987,6 +2019,11 @@ impl TypeChecker<'_> {
             Type::SymbolicBits { width } => {
                 let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
                 self.types.symbolic_bits(width)
+            }
+            Type::SymbolicDecimal { width, scale } => {
+                let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
+                let scale = self.substitute_index_params(scale, shape_vars.as_deref_mut());
+                self.types.symbolic_decimal(width, scale)
             }
             Type::BoundedArray { element, capacity } => {
                 let element = self.substitute_type_params_with_policies(
@@ -2733,6 +2770,7 @@ impl TypeChecker<'_> {
             TypeParamConstraint::Bits => Some(NumericParamKind::Bits),
             TypeParamConstraint::Word => Some(NumericParamKind::Word),
             TypeParamConstraint::Page => Some(NumericParamKind::Page),
+            TypeParamConstraint::Decimal => Some(NumericParamKind::Decimal),
             TypeParamConstraint::Any
             | TypeParamConstraint::OneOf(_)
             | TypeParamConstraint::Implements(_) => None,
@@ -3362,6 +3400,7 @@ fn type_mentions_size(
         Type::SymbolicSigned { width }
         | Type::SymbolicUnsigned { width }
         | Type::SymbolicBits { width } => has_index(*width),
+        Type::SymbolicDecimal { width, scale } => has_index(*width) || has_index(*scale),
         Type::WitnessRangedInt { lo, hi, .. } => has_index(*lo) || has_index(*hi),
         Type::Map(a, b)
         | Type::Ledger(a, b)
@@ -3449,6 +3488,9 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::SymbolicSigned { width }
         | radix_types::Type::SymbolicUnsigned { width }
         | radix_types::Type::SymbolicBits { width } => check_index(*width, seen_indices),
+        radix_types::Type::SymbolicDecimal { width, scale } => {
+            check_index(*width, seen_indices).or_else(|| check_index(*scale, seen_indices))
+        }
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)

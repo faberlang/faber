@@ -2271,6 +2271,9 @@ impl Parser {
                     | radix_types::BuiltinTypeHead::Words
                     | radix_types::BuiltinTypeHead::Pages
                     | radix_types::BuiltinTypeHead::Complex
+                    | radix_types::BuiltinTypeHead::Signed
+                    | radix_types::BuiltinTypeHead::Unsigned
+                    | radix_types::BuiltinTypeHead::Decimal
             )
         )
     }

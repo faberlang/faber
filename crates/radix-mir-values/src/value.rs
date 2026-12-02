@@ -3430,9 +3430,12 @@ fn display_char(ch: char) -> String {
 /// every other integer prints as itself. `None` supplies no decimal scale. This formats
 /// the supplied carrier without checking whether it fits a declared destination width.
 pub fn display_int_at_width(value: i64, width: Option<NumericWidth>) -> String {
-    match width.and_then(NumericWidth::decimal_scale) {
-        Some(scale) => crate::decimal::format(i128::from(value), scale),
-        None => value.to_string(),
+    if width.is_some_and(NumericWidth::is_decimal) {
+        // `Value::Int` in a decimal slot/intermediate is always a scale-8 carrier;
+        // non-`d64` stored decimals live in `Value::Dec(carrier, scale)`.
+        crate::decimal::format(i128::from(value), crate::decimal::STORED_SCALE)
+    } else {
+        value.to_string()
     }
 }
 
@@ -3697,6 +3700,7 @@ fn narrow_modular_carrier(value: i128, width: NumericWidth) -> Option<i128> {
         | NumericWidth::F64
         | NumericWidth::FloatBits(_)
         | NumericWidth::D64
+        | NumericWidth::DecimalBits(_)
         | NumericWidth::Inf => return None,
     })
 }
@@ -4006,8 +4010,10 @@ pub fn int_width_range(width: NumericWidth) -> (i128, i128) {
         NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::F64 => {
             (i64::MIN as i128, i64::MAX as i128)
         }
-        // A d64 scaled-integer carrier fits the i64 domain (i64×10⁻⁸).
+        // A d64 scaled-integer carrier fits the i64 domain (i64×10⁻⁸);
+        // parameterized decimal[W, S] uses its exact W-bit signed two's-complement carrier range.
         NumericWidth::D64 => (i64::MIN as i128, i64::MAX as i128),
+        NumericWidth::DecimalBits(fmt) => fmt.carrier_range(),
         // `inf` has no bound: an `inf` operation never range-checks through
         // this i128 window (it computes on `Magnus`, `crate::inf`); the row
         // only keeps this helper total for a caller that reaches it with an
@@ -4058,6 +4064,7 @@ pub fn float_to_numerus_width(value: f64, width: NumericWidth) -> Value {
         | NumericWidth::F64
         | NumericWidth::FloatBits(_)
         | NumericWidth::D64
+        | NumericWidth::DecimalBits(_)
         // `float ↦ inf` never reaches this helper: `convert_to_inf` truncates
         // through `Magnus` (NaN and ±∞ fail). Kept on the width-agnostic carrier.
         | NumericWidth::Inf => Value::Int(value as i64),

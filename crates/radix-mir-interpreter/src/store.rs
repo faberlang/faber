@@ -403,16 +403,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             target = *inner;
         }
         match self.types.get(target) {
+            Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         }
     }
 
-    /// A decimal value lands in a `d64` slot: the exact value is rounded half-even to scale eight,
-    /// and a value outside the stored i64 carrier traps with the store identity. `Dec` supplies its
-    /// own scale; `Int` is already scale eight and is not multiplied as an ordinary integer would
-    /// be. Other carriers return `None`, delegating to ordinary conversion. `width` labels a trap;
-    /// it does not select a different stored decimal scale or carrier.
+    /// A decimal value lands in a decimal slot (`d64` or `decimal[W, S]`): the exact value is
+    /// rounded half-even to the slot's scale, and a value outside the slot's `W`-bit signed
+    /// carrier range traps with the store identity. `Dec` supplies its own scale; `Int` is
+    /// already scale eight. Other carriers return `None`, delegating to ordinary conversion.
     fn eval_decimal_store(
         &self,
         site: &HirStoreSite,
@@ -421,16 +421,18 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         span: Span,
     ) -> Option<Result<Value, RunnerError>> {
         let (carrier, scale) = crate::decimal::parts(value)?;
-        Some(match crate::decimal::store_carrier(carrier, scale) {
-            Some(stored) => Ok(Value::Int(stored)),
-            None => Err(self.store_trap(
-                site,
-                crate::decimal::format(carrier, scale),
-                carrier < 0,
-                width,
-                span,
-            )),
-        })
+        Some(
+            match crate::decimal::store_carrier_for_width(carrier, scale, width) {
+                Some(stored) => Ok(crate::decimal::stored_value(stored, width)),
+                None => Err(self.store_trap(
+                    site,
+                    crate::decimal::format(carrier, scale),
+                    carrier < 0,
+                    width,
+                    span,
+                )),
+            },
+        )
     }
 
     /// Policy, width and, for a ranged cell, the inclusive range of an integer slot (`None` range:
@@ -644,6 +646,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         operand: &radix_mir::MirOperand,
     ) -> Option<NumericWidth> {
         match self.types.get(self.operand_plain_type(operand)?) {
+            Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => Some(*width),
             _ => None,
         }

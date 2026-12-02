@@ -425,6 +425,8 @@ pub enum NumericParamKind {
     Word,
     /// `pagina P` (en `page P`): 4 KiB page-aligned `p1`..`p32` / `paginae<magnitudo N>` buffers.
     Page,
+    /// `decimalis D` (en `decimal D`): fixed-point decimal widths (`d64`, `decimal[S]`, `decimal[W, S]`).
+    Decimal,
 }
 
 /// Authored numeric-family marker before a generic type parameter name.
@@ -3157,6 +3159,13 @@ pub enum TypeExprKind {
     ParamBits {
         /// Written width expression.
         width: Box<ShapeExpr>,
+    },
+    /// Parameterized fixed-point decimal: `decimal[S]` (`width: None`) or `decimal[W, S]`.
+    ParamDecimal {
+        /// Optional carrier bit width `W` (`2..=64` or symbolic `size` extent); `None` means `64`.
+        width: Option<Box<ShapeExpr>>,
+        /// Decimal scale `S` (`0..=18`, `10^S <= 2^(W - 1) - 1`, or symbolic `size` extent).
+        scale: Box<ShapeExpr>,
     },
 }
 

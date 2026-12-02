@@ -388,6 +388,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
         Type::Primitive(Primitive::Int) => Ok(Rep::Int),
         Type::Primitive(Primitive::Float) => Ok(Rep::Float),
+        Type::Primitive(Primitive::Decimal) => Ok(Rep::Dec),
         Type::Primitive(Primitive::Char) => Ok(Rep::Char),
         Type::Primitive(Primitive::Regex) => Ok(Rep::Regex),
         Type::Primitive(Primitive::Match) => Ok(Rep::Match),
@@ -522,7 +523,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             {
                 Ok(Rep::Int)
             }
-            NumericWidth::D64 => Ok(Rep::Dec),
+            NumericWidth::D64 | NumericWidth::DecimalBits(_) => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
             // A packed element or scalar crosses as its widened integer carrier; the K-bit
             // range ruling lives at the tensor cell stores the bridge and the interpreter
@@ -658,7 +659,13 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
 /// cannot encode an optional keep refusing by name.
 pub(crate) fn optional_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
-        Type::Option(inner) if dense_kind_code(table, *inner).is_some() => {
+        Type::Option(inner)
+            if dense_kind_code(table, *inner).is_some()
+                && !matches!(
+                    resolve(table, *inner),
+                    Type::SizedNumeric(Primitive::Int, NumericWidth::DecimalBits(_))
+                ) =>
+        {
             Some(abi::device::TENSOR_KIND_OPT)
         }
         _ => None,
@@ -683,11 +690,13 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(device_abi::DENSE_KIND_F32),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(device_abi::DENSE_KIND_F64),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => Some(device_abi::DENSE_KIND_I32),
-        // A stored `d64` cell is its `i64` mantissa: the same kind, with the
-        // decimal store policy and handle rebuild living at the cell sites.
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::D64) => {
-            Some(device_abi::DENSE_KIND_I64)
-        }
+        // A stored decimal cell is its signed `i64` carrier at the declared `(W, S)`:
+        // the decimal store policy and scaled handle rebuild live at the cell sites.
+        Type::Primitive(Primitive::Decimal)
+        | Type::SizedNumeric(
+            Primitive::Int,
+            NumericWidth::I64 | NumericWidth::D64 | NumericWidth::DecimalBits(_),
+        ) => Some(device_abi::DENSE_KIND_I64),
         Type::SizedNumeric(Primitive::Int, NumericWidth::U8)
         | Type::Bits(radix_types::BitsWidth::B8) => Some(device_abi::DENSE_KIND_U8),
         Type::SizedNumeric(Primitive::Int, NumericWidth::U32)

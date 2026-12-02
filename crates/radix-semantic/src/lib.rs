@@ -1622,6 +1622,7 @@ fn register_locale_pack_type_spellings(
             TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
                 | TypeBindingKind::ParamBits
+                | TypeBindingKind::ParamDecimal
                 | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
@@ -1673,6 +1674,7 @@ fn register_locale_pack_type_spellings(
             TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
                 | TypeBindingKind::ParamBits
+                | TypeBindingKind::ParamDecimal
                 | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
@@ -1697,6 +1699,7 @@ fn register_locale_pack_type_spellings(
                 TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
                 | TypeBindingKind::ParamBits
+                | TypeBindingKind::ParamDecimal
                 | TypeBindingKind::Collection(_)
                 | TypeBindingKind::TensorFamily(_)
                 | TypeBindingKind::ModularWord

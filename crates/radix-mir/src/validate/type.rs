@@ -1117,7 +1117,8 @@ impl Validator<'_, '_> {
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
-            | Type::SymbolicBits { .. } => {}
+            | Type::SymbolicBits { .. }
+            | Type::SymbolicDecimal { .. } => {}
         }
     }
 
@@ -1226,6 +1227,25 @@ impl Validator<'_, '_> {
                     Type::SizedNumeric(Primitive::Int, NumericWidth::Inf)
                 );
             }
+            MirConstant::Decimal {
+                carrier,
+                bits,
+                scale,
+            } => {
+                return match self.type_kind(expected) {
+                    Type::SizedNumeric(Primitive::Int, width) => {
+                        width.decimal_format().is_some_and(|fmt| {
+                            fmt.bits() == *bits
+                                && fmt.scale() == *scale
+                                && width.decimal_carrier_range().is_some_and(|(lo, hi)| {
+                                    (lo..=hi).contains(&i128::from(*carrier))
+                                })
+                        })
+                    }
+                    Type::Primitive(Primitive::Decimal) => *bits == 64 && *scale == 8,
+                    _ => false,
+                };
+            }
             _ => return false,
         };
         match self.type_kind(expected) {
@@ -1246,7 +1266,7 @@ impl Validator<'_, '_> {
                 (_, Some(v)) => (*lo..=*hi).contains(&i128::from(v)),
                 (None, None) => false,
             },
-            Type::Primitive(Primitive::Int) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Decimal) => {
                 signed.is_some() || unsigned.is_some_and(|v| i64::try_from(v).is_ok())
             }
             // Bits slots accept a fitting nonnegative pattern, not a signed
@@ -1278,11 +1298,13 @@ impl Validator<'_, '_> {
 
     /// Recover the default semantic type carried implicitly by a MIR constant.
     /// Unsigned and big-integer constants reuse an existing sized type, falling
-    /// back to plain `number` if absent. Shape sizes are `float`; function
-    /// constants are `ignotum` here and receive callable handling elsewhere.
-    /// No literal payload is validated and no new type is interned.
-    pub(crate) fn constant_ty(&self, value: &MirConstant) -> MirType {
-        match value {
+    /// back to plain `number` if absent. Decimal constants require a valid `(W, S)`
+    /// format, an in-range carrier, and an interned matching decimal type in the
+    /// type table; malformed decimal constants record a validation error and return
+    /// `None`. Shape sizes are `float`; function constants are `ignotum` here and
+    /// receive callable handling elsewhere. No new type is interned.
+    pub(crate) fn constant_ty(&mut self, value: &MirConstant, span: Span) -> Option<MirType> {
+        let ty = match value {
             MirConstant::Int(_) => self.primitive(Primitive::Int),
             // Unsigned constants carry the sized `number<u64>` type so typed
             // boundaries (tabula keys, copia members) accept them exactly.
@@ -1312,7 +1334,41 @@ impl Validator<'_, '_> {
                 .types
                 .find_sized_numeric(Primitive::Int, NumericWidth::Inf)
                 .map_or_else(|| self.primitive(Primitive::Int), MirType::semantic),
-        }
+            MirConstant::Decimal {
+                carrier,
+                bits,
+                scale,
+            } => {
+                let Some(width) = NumericWidth::decimal_bits(*bits, *scale) else {
+                    self.error(
+                        span,
+                        format!("invalid decimal constant format decimal[{bits}, {scale}]"),
+                    );
+                    return None;
+                };
+                if !width
+                    .decimal_carrier_range()
+                    .is_some_and(|(lo, hi)| (lo..=hi).contains(&i128::from(*carrier)))
+                {
+                    self.error(
+                        span,
+                        format!(
+                            "decimal constant carrier {carrier} out of range for decimal[{bits}, {scale}]"
+                        ),
+                    );
+                    return None;
+                }
+                let Some(ty) = self.context.types.find_sized_numeric(Primitive::Int, width) else {
+                    self.error(
+                        span,
+                        format!("missing interned decimal type for decimal[{bits}, {scale}]"),
+                    );
+                    return None;
+                };
+                MirType::semantic(ty)
+            }
+        };
+        Some(ty)
     }
 
     /// Wrap this context's canonical primitive ID without a layout annotation.

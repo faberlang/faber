@@ -3134,7 +3134,18 @@ fn decimal_d64_bits_bitcast_plans_require_exact_64_bit_width() {
     );
     assert_eq!(
         numeric_conversion(&f.types, b64, d64).map(super::Plan::target),
-        Some(Num::Dec)
+        Some(Num::Dec(NumericWidth::D64))
+    );
+    let dec24_2 = NumericWidth::decimal_bits(24, 2).expect("decimal[24, 2]");
+    let dec24_ty = f.sized(Primitive::Int, dec24_2);
+    let bits24 = f.types.bits(radix_types::BitsWidth::Width(24));
+    assert_eq!(
+        numeric_conversion(&f.types, dec24_ty, bits24).map(super::Plan::target),
+        Some(Num::Bits(radix_types::BitsWidth::Width(24)))
+    );
+    assert_eq!(
+        numeric_conversion(&f.types, bits24, dec24_ty).map(super::Plan::target),
+        Some(Num::Dec(dec24_2))
     );
     assert_eq!(numeric_conversion(&f.types, d64, b32), None);
     assert_eq!(numeric_conversion(&f.types, b32, d64), None);

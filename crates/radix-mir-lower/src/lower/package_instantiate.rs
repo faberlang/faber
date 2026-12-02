@@ -2600,6 +2600,13 @@ impl PackageInstantiate<'_> {
                         .unwrap_or_else(|| self.types.primitive(Primitive::Int)),
                 ));
             }
+            MirConstant::Decimal { bits, scale, .. } => {
+                let width = radix_semantic::NumericWidth::decimal_bits(*bits, *scale)?;
+                return self
+                    .types
+                    .find_sized_numeric(Primitive::Int, width)
+                    .map(MirType::semantic);
+            }
             MirConstant::Float(_) | MirConstant::ShapeSize { .. } => Primitive::Float,
             MirConstant::Bool(_) => Primitive::Bool,
             MirConstant::Unit => Primitive::Void,
