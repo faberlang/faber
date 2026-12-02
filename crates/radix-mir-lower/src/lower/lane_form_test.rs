@@ -422,6 +422,56 @@ fn conversion_prelude_for_another_binder_is_refused() {
 }
 
 #[test]
+fn rounding_hint_reaches_the_grid_term_but_other_hints_remain_gated() {
+    for (target, hint, admitted) in [
+        (TypesPrimitive::Int, "floor", true),
+        (TypesPrimitive::Float, "floor", false),
+        (TypesPrimitive::Int, "unknown", false),
+    ] {
+        let mut fixture = GridReductionFixture::with_element(
+            (TypesPrimitive::Float, NumericWidth::F32),
+            (
+                target,
+                if target == TypesPrimitive::Int {
+                    NumericWidth::I32
+                } else {
+                    NumericWidth::F32
+                },
+            ),
+        );
+        let raw = fixture
+            .types
+            .sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
+        let mut reduction = fixture.reduction_with_raw_element(raw);
+        let HirExpressionKind::Reduction { prelude, .. } = &mut reduction.kind else {
+            panic!()
+        };
+        let HirStatementKind::Local(local) = &mut prelude[0].kind else {
+            panic!()
+        };
+        let Some(HirExpression { kind: HirExpressionKind::Conversion { params, .. }, .. }) = &mut local.init else {
+            panic!()
+        };
+        let mut interner = radix_lexer::Interner::new();
+        let hint = interner.intern(hint);
+        params.push(hint);
+        let mut builder = fixture.bound_builder();
+        builder.context.interner = Some(&interner);
+        let identity = fixture.literal(HirId(7));
+        let outer = fixture.literal(HirId(8));
+        let result = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
+        assert_eq!(result.is_some(), admitted, "{:?}", builder.errors);
+        if admitted {
+            let functions = builder.take_synthetic_functions();
+            assert!(functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|stmt|
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(&call.intrinsic, MirIntrinsic::Convert(c) if c.params == [hint]))));
+        } else {
+            assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+        }
+    }
+}
+
+#[test]
 fn a_float_narrowing_binder_conversion_reaches_the_grid_node() {
     let mut fixture = GridReductionFixture::with_element(
         (TypesPrimitive::Float, NumericWidth::F64),

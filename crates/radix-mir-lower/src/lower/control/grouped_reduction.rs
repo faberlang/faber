@@ -176,18 +176,25 @@ impl FunctionBuilder<'_> {
             }
             None => None,
         };
-        // The term helper executes plain conversions on each raw element. Keep
-        // callable and otherwise unrecognized preludes behind the node gate.
+        // The term helper executes intrinsic conversions on each raw element.
+        // Hints are admitted only for float-to-integer conversions, where the
+        // device conversion lowering applies rounding; other hints and callables
+        // remain gated.
         if let Some((prelude, raw)) = conversion {
             let safe = matches!(prelude, [HirStatement {
                 kind: radix_hir::HirStatementKind::Local(local), ..
             }] if binding.is_some_and(|(id, _)| local.def_id == *id)
             && matches!(&local.init, Some(HirExpression {
                 kind: HirExpressionKind::Conversion {
-                    source, target: radix_hir::HirConversionTarget::Type(_),
+                    source, target: radix_hir::HirConversionTarget::Type(target),
                     params, route: None, implicit: None, ..
                 }, ..
-            }) if params.is_empty()
+            }) if (params.is_empty() || (self.context.interner.is_some_and(|interner| {
+                    params.iter().all(|param| ["floor", "ceil", "half_even", "trunc"]
+                        .iter().any(|name| interner.lookup(name) == Some(*param)))
+                }) && source.ty.is_some_and(|ty| matches!(self.types.get(ty),
+                    Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64)))
+                && matches!(self.types.get(*target), Type::SizedNumeric(Primitive::Int, _) | Type::Primitive(Primitive::Int))))
                 && raw.is_some_and(|(id, _)| matches!(source.kind, HirExpressionKind::Path(path) if path == *id))));
             if !safe {
                 self.errors
