@@ -766,11 +766,13 @@ functio lege(sized.Block b) → numerus {
 }
 
 functio quad(sized.Quad q) → lista<numerus, magnitudo 4> {
-    redde q
+    sit sized.Quad owned ← exemplum q
+    redde owned
 }
 
 functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
-    redde w
+    sit sized.Window owned ← exemplum w
+    redde owned
 }
 "#,
     )
@@ -778,26 +780,37 @@ functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
 
     // The size rules still bind on the importing side: a four-slot field is
     // not an eight-slot list, and a range never holds fewer than its minimum.
-    analyze_sized_consumer(
+    let diagnostics = analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
 functio lege(sized.Block b) → lista<numerus, magnitudo 8> {
-    redde b.qs
+    sit lista<numerus, magnitudo 4> qs ← exemplum b.qs
+    redde qs
 }
 "#,
     )
     .expect_err("a four-slot list field must not satisfy an eight-slot list");
+    assert!(
+        diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_module::diagnostics::DiagnosticId::IncompatibleTensorIndex)),
+        "{diagnostics:?}"
+    );
 
-    analyze_sized_consumer(
+    let diagnostics = analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
 functio vacua() → numerus {
-    fixum sized.Window w ← [1]
+    varia sized.Window w ← [1]
     redde w[0]
 }
 "#,
     )
     .expect_err("a one-element list never fits a range with minimum two");
+    assert!(
+        diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_module::diagnostics::DiagnosticId::RangedListLengthOutOfRange)),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]
