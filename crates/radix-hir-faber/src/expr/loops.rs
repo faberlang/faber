@@ -14,7 +14,7 @@ use radix_hir::visit::{
 };
 use radix_hir::{
     DefId, HirBlock, HirExpression, HirExpressionKind, HirFieldStep, HirForMode, HirLocal,
-    HirRangeKind, HirStatement, HirStatementKind,
+    HirLoopGuard, HirLoopGuardPolarity, HirRangeKind, HirStatement, HirStatementKind,
 };
 use radix_lexer::{Span, Symbol, TokenKind};
 use radix_types::TypeId;
@@ -182,19 +182,20 @@ impl crate::FaberCodegen<'_> {
 
     fn write_loop_guards<S: KeywordSurface>(
         &self,
-        until: Option<&HirExpression>,
+        guard: Option<&HirLoopGuard>,
         filter: Option<&HirExpression>,
         env: &EmitEnv<'_, S>,
         writer: &mut CodeWriter,
     ) {
-        if let Some(until) = until {
+        if let Some(guard) = guard {
+            let keyword = match guard.polarity {
+                HirLoopGuardPolarity::While => radix_lexer::KeywordId::Dum,
+                HirLoopGuardPolarity::Until => radix_lexer::KeywordId::Donec,
+            };
             writer.write(" ");
-            writer.write(
-                env.surface
-                    .contextual_keyword(radix_lexer::KeywordId::Donec),
-            );
+            writer.write(env.surface.contextual_keyword(keyword));
             writer.write(" ");
-            self.write_expr_env(until, env, writer);
+            self.write_expr_env(&guard.cond, env, writer);
         }
         if let Some(filter) = filter {
             writer.write(" ");
@@ -333,9 +334,9 @@ impl crate::FaberCodegen<'_> {
             }
         }
         if let Some(last) = chain.last()
-            && let HirExpressionKind::For { until, filter, .. } = &last.kind
+            && let HirExpressionKind::For { guard, filter, .. } = &last.kind
         {
-            self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
+            self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
         }
         writer.writeln(" {");
         let range_skip = usize::from(
@@ -392,7 +393,7 @@ impl crate::FaberCodegen<'_> {
             binding,
             binding_name,
             iter,
-            until,
+            guard,
             filter,
             body: block,
             mutable,
@@ -447,7 +448,7 @@ impl crate::FaberCodegen<'_> {
         } else {
             self.itera_conversion(expr, *binding, *binding_name, block);
         }
-        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
+        self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block_from(block, start, env.names, env.surface, writer);
@@ -467,7 +468,7 @@ impl crate::FaberCodegen<'_> {
             sources,
             coordinates,
             bindings,
-            until,
+            guard,
             filter,
             body,
             mutable,
@@ -533,7 +534,7 @@ impl crate::FaberCodegen<'_> {
             }
         }
         let start = self.itera_series_skip(expr, bindings, body);
-        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
+        self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block_from(body, start, env.names, env.surface, writer);
@@ -553,7 +554,7 @@ impl crate::FaberCodegen<'_> {
             source,
             name_binding_name,
             value_binding_name,
-            until,
+            guard,
             filter,
             authored_body,
             steps,
@@ -584,7 +585,7 @@ impl crate::FaberCodegen<'_> {
         write_loop_binder_marker(writer, false, env.surface);
         writer.write(" ");
         writer.write(&self.symbol_to_string(*value_binding_name));
-        self.write_loop_guards(until.as_deref(), filter.as_deref(), env, writer);
+        self.write_loop_guards(guard.as_ref(), filter.as_deref(), env, writer);
         writer.writeln(" {");
         writer.indented(|writer| {
             self.write_block(body, env.names, env.surface, writer);

@@ -466,6 +466,10 @@ missing field modifier (`E0295`), and `E0870` for
 `match` over open scrutinees. Run-time names are `let`, `mut`, `ref`; `const`
 is compile-time only and takes `=`.
 
+## `for`-head termination guards (`while` / `until`)
+
+`itera_stmt` accepts at most one mutually exclusive termination guard — `while` (`dum`, continuation guard: breaks when false, seeds `cond` directly into `flow_range` and type narrowing) or `until` (`donec`, stop guard: breaks when true, seeds `¬cond`) — ahead of at most one `if` (`si`) filter guard, allowed on single-clause and lockstep `cum` heads and refused on comma multi-heads, `filum` loops, and reductions (`E1766`–`E1771`, `E1823`–`E1828`). AST (`ForGuard`/`ForGuardPolarity`) and HIR (`HirLoopGuard`/`HirLoopGuardPolarity` on `For`, `ForLockstep`, and `ForFields`) preserve polarity as a first-class tag so `radix-hir-faber` emits `while` vs `until` verbatim, `radix-mir-lower` branches directly without negating, and non-Faber HIR source emitters materialize both polarities via `radix_codegen_shared::for_guards::materialize_for_guards`.
+
 ## Eligibility scope markers
 
 The contextual `idonea` identity (en `eligible`) occupies the single `fac`

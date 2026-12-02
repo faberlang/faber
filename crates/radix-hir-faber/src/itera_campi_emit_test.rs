@@ -283,7 +283,7 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
             name_binding_name: field_sym,
             value_binding: item_def,
             value_binding_name: item_sym,
-            until: None,
+            guard: None,
             filter: None,
             authored_body: Box::new(authored_body),
             steps: vec![

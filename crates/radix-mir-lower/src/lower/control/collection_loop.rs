@@ -191,7 +191,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
 
@@ -799,7 +799,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
 
@@ -1089,8 +1089,8 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
         });
-        let (guard_prelude_len, until, filter) = super::loop_guards(expr);
-        self.lower_guarded_loop_body(body, guard_prelude_len, until, filter)?;
+        let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
+        self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), expr.span);
 
@@ -1352,8 +1352,8 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
         });
-        let (guard_prelude_len, until, filter) = super::loop_guards(expr);
-        self.lower_guarded_loop_body(body, guard_prelude_len, until, filter)?;
+        let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
+        self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
 
@@ -1512,8 +1512,8 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: Some(expr.id),
         });
-        let (guard_prelude_len, until, filter) = super::loop_guards(expr);
-        self.lower_guarded_loop_body(body, guard_prelude_len, until, filter)?;
+        let (guard_prelude_len, guard, filter) = super::loop_guards(expr);
+        self.lower_guarded_loop_body(body, guard_prelude_len, guard, filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
         self.switch_to(increment);
@@ -1842,7 +1842,7 @@ impl FunctionBuilder<'_> {
                     resource_depth: self.scopes.resource_scopes.len(),
                     hir_id: iter.hir_id,
                 });
-                self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
+                self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
                 let Some(ctx) = self.scopes.breakables.pop() else {
                     self.errors.push(MirError::validation(
                         iter.span,

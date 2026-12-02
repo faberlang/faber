@@ -55,7 +55,7 @@ pub(super) struct IteraLowerInput<'a> {
     pub apud: &'a [Vec<radix_syntax::Ident>],
     pub filum: Option<&'a radix_syntax::Ident>,
     pub mutability: radix_syntax::AstMutability,
-    pub until: Option<&'a radix_syntax::Expr>,
+    pub guard: Option<&'a radix_syntax::ForGuard>,
     pub filters: &'a [radix_syntax::Expr],
     pub body: IteraBodyRef<'a>,
     pub catch: Option<&'a radix_syntax::CatchClause>,
@@ -1484,13 +1484,13 @@ impl Lowerer<'_> {
     }
 
     /// Lower an `itera` or carried-reduction leaf body, returning first-class
-    /// `(until, filter)` guards for `for` loops while preserving carried-reduction
+    /// `(guard, filter)` guards for `for` loops while preserving carried-reduction
     /// `ReduceNext` filter wrapping.
     fn lower_itera_leaf(
         &mut self,
         input: &IteraLowerInput<'_>,
     ) -> (
-        Option<Box<HirExpression>>,
+        Option<radix_hir::HirLoopGuard>,
         Option<Box<HirExpression>>,
         HirBlock,
     ) {
@@ -1502,10 +1502,19 @@ impl Lowerer<'_> {
         } else {
             BodyFrame::Loop
         };
-        let until = input
-            .until
+        let guard = input
+            .guard
             .filter(|_| input.clauses.len() <= 1 && input.filum.is_none())
-            .map(|expr| Box::new(self.lower_expr(expr)));
+            .map(|guard| {
+                let polarity = match guard.polarity {
+                    radix_syntax::ForGuardPolarity::While => radix_hir::HirLoopGuardPolarity::While,
+                    radix_syntax::ForGuardPolarity::Until => radix_hir::HirLoopGuardPolarity::Until,
+                };
+                radix_hir::HirLoopGuard {
+                    polarity,
+                    cond: Box::new(self.lower_expr(&guard.cond)),
+                }
+            });
         let filter = self.lower_filter_chain(input.filters).map(Box::new);
         self.body_frames.push(frame);
         let lowered = match input.body {
@@ -1513,7 +1522,7 @@ impl Lowerer<'_> {
             IteraBodyRef::Block(block) => self.lower_block(block),
         };
         self.body_frames.pop();
-        (until, filter, lowered)
+        (guard, filter, lowered)
     }
 
     fn lower_itera(&mut self, iter_stmt: &radix_syntax::ForStmt) -> HirStatementKind {
@@ -1524,7 +1533,7 @@ impl Lowerer<'_> {
             apud: &iter_stmt.apud,
             filum: iter_stmt.filum.as_ref(),
             mutability: iter_stmt.mutability,
-            until: iter_stmt.until.as_ref(),
+            guard: iter_stmt.guard.as_ref(),
             filters: iter_stmt.filter.as_slice(),
             body: IteraBodyRef::IfBody(&iter_stmt.body),
             catch: iter_stmt.catch.as_ref(),
@@ -1591,20 +1600,28 @@ impl Lowerer<'_> {
             );
             return error_expr(self, self.current_span);
         }
-        if let Some(until_expr) = iter_stmt.until {
+        if let Some(guard) = iter_stmt.guard {
             if iter_stmt.clauses.len() > 1 {
-                self.error_with_args_at(
-                    radix_diagnostics::DiagnosticId::ForLoopUntilMultiHeadRefused,
-                    Vec::new(),
-                    until_expr.span,
-                );
+                let diag = match guard.polarity {
+                    radix_syntax::ForGuardPolarity::While => {
+                        radix_diagnostics::DiagnosticId::ForLoopWhileMultiHeadRefused
+                    }
+                    radix_syntax::ForGuardPolarity::Until => {
+                        radix_diagnostics::DiagnosticId::ForLoopUntilMultiHeadRefused
+                    }
+                };
+                self.error_with_args_at(diag, Vec::new(), guard.cond.span);
             }
             if iter_stmt.filum.is_some() {
-                self.error_with_args_at(
-                    radix_diagnostics::DiagnosticId::ForLoopUntilThreadRefused,
-                    Vec::new(),
-                    until_expr.span,
-                );
+                let diag = match guard.polarity {
+                    radix_syntax::ForGuardPolarity::While => {
+                        radix_diagnostics::DiagnosticId::ForLoopWhileThreadRefused
+                    }
+                    radix_syntax::ForGuardPolarity::Until => {
+                        radix_diagnostics::DiagnosticId::ForLoopUntilThreadRefused
+                    }
+                };
+                self.error_with_args_at(diag, Vec::new(), guard.cond.span);
             }
         }
         if iter_stmt.clauses.len() > 1 {
@@ -1732,7 +1749,7 @@ impl Lowerer<'_> {
             span: binding_span,
         };
 
-        let (coordinate_bindings, guard_prelude_len, until, filter, body, conversion) =
+        let (coordinate_bindings, guard_prelude_len, guard, filter, body, conversion) =
             enter_itera_scope(
                 self,
                 iter_stmt,
@@ -1756,7 +1773,7 @@ impl Lowerer<'_> {
                 binding_ty: None,
                 iter: Box::new(iter),
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
@@ -1942,7 +1959,7 @@ impl Lowerer<'_> {
                 | radix_syntax::BindingPattern::NameHole(_) => Vec::new(),
             };
             let conversion = tail_local.as_ref().map(|local| (binding, local.id));
-            let (until, filter, mut body) = next_body(self);
+            let (guard, filter, mut body) = next_body(self);
             let mut head_locals = pattern_locals;
             head_locals.extend(tail_local);
             let guard_prelude_len = head_locals.len();
@@ -1966,7 +1983,7 @@ impl Lowerer<'_> {
                     binding_ty: None,
                     iter: Box::new(iter),
                     guard_prelude_len,
-                    until,
+                    guard,
                     filter,
                     body,
                     mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
@@ -2079,7 +2096,7 @@ impl Lowerer<'_> {
                 .unwrap_or(&[]),
             iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
         );
-        let (until, filter, mut body) = next_body(self);
+        let (guard, filter, mut body) = next_body(self);
         let guard_prelude_len = locals.len();
         body.statements.splice(0..0, locals);
         self.pop_scope();
@@ -2092,7 +2109,7 @@ impl Lowerer<'_> {
                 coordinates: coordinate_bindings,
                 bindings: lowered_bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
@@ -2165,7 +2182,7 @@ impl Lowerer<'_> {
                 .unwrap_or(&[]),
             iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
         );
-        let (until, filter, mut body) = self.lower_itera_leaf(iter_stmt);
+        let (guard, filter, mut body) = self.lower_itera_leaf(iter_stmt);
         let guard_prelude_len = locals.len();
         body.statements.splice(0..0, locals);
         self.pop_scope();
@@ -2176,7 +2193,7 @@ impl Lowerer<'_> {
                 coordinates: coordinate_bindings,
                 bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable: iter_stmt.mutability == radix_syntax::AstMutability::Mutable,
@@ -3537,7 +3554,7 @@ impl Lowerer<'_> {
 type IteraScopeResult = (
     Vec<(radix_hir::DefId, radix_lexer::Symbol)>,
     usize,
-    Option<Box<HirExpression>>,
+    Option<radix_hir::HirLoopGuard>,
     Option<Box<HirExpression>>,
     HirBlock,
     Option<(radix_hir::DefId, radix_hir::HirId)>,
@@ -3631,7 +3648,7 @@ fn enter_itera_scope(
         _ => None,
     };
     let conversion = tail_local.as_ref().map(|local| (binding, local.id));
-    let (until, filter, mut body) = lowerer.lower_itera_leaf(iter_stmt);
+    let (guard, filter, mut body) = lowerer.lower_itera_leaf(iter_stmt);
     let mut head_locals = pattern_locals;
     head_locals.extend(tail_local);
     let guard_prelude_len = head_locals.len();
@@ -3640,7 +3657,7 @@ fn enter_itera_scope(
     (
         coordinate_bindings,
         guard_prelude_len,
-        until,
+        guard,
         filter,
         body,
         conversion,

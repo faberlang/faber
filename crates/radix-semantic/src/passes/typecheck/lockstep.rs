@@ -57,7 +57,7 @@ pub(super) fn check_lockstep_expr(
     bindings: &[(DefId, Symbol)],
     mutable: bool,
     guard_prelude_len: usize,
-    until: Option<&mut HirExpression>,
+    guard: Option<&mut radix_hir::HirLoopGuard>,
     filter: Option<&mut HirExpression>,
     body: &mut HirBlock,
     span: Span,
@@ -290,7 +290,7 @@ pub(super) fn check_lockstep_expr(
     {
         checker.seed_coordinates(first_ty, Some(first), coordinates);
     }
-    checker.check_loop_block_guarded_over(sources.iter(), guard_prelude_len, until, filter, body);
+    checker.check_loop_block_guarded_over(sources.iter(), guard_prelude_len, guard, filter, body);
     checker.release_range_binders(coordinates.iter().map(|(def_id, _)| *def_id));
     checker.pop_scope();
     checker.vacuum_type()

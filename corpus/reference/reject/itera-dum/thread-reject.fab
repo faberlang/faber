@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-thread-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`while` is refused on a `thread` loop."
+no_expected = "rejects"
+diagnostic = "E1828"
+diagnostics = ["E1828"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs at [i] thread lane let x while x ≺ 3 {
+        print i + x
+    }
+}

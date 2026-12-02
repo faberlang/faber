@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-after-si-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`if` before `while` on a `for` loop head is refused."
+no_expected = "rejects"
+diagnostic = "E1823"
+diagnostics = ["E1823"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x if x ≻ 0 while x ≺ 3 {
+        print x
+    }
+}

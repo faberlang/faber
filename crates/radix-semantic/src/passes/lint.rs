@@ -1211,9 +1211,19 @@ impl HirVisitor for LintContext<'_> {
                 self.check_block(block, true);
             }
             HirExpressionKind::For {
-                iter, body: block, ..
+                iter,
+                guard,
+                filter,
+                body: block,
+                ..
             } => {
                 self.visit_expr(iter);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
+                }
+                if let Some(filter) = filter {
+                    self.visit_expr(filter);
+                }
                 self.check_block(block, true);
             }
             HirExpressionKind::Ascribe {

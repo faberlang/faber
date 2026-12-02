@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= '當' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? ('直至' expression)? ('若' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍歷' (itera_clause (',' itera_clause)* | '從' expression) apud_clause? filum_clause? (('變值' | '設為') itera_binding)? (('當' | '直至') expression)? ('若' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('取自' | '範圍') expression ('與' expression)* | implied_range ('與' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `比對` | pattern match |
 | Declarations | `分支聯集` | tagged union |
 | Control | `直至` | `for`-head stop guard (en `until`); contextual |
-| Control | `當` | while / postfix until |
+| Control | `當` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `自身` | self |
 | Control | `選擇` | switch |
 | Control | `則` | compact statement-body joint |

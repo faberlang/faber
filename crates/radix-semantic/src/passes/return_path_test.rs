@@ -312,3 +312,14 @@ fn rejects_unbounded_for_loop_with_until_guard() {
         }",
     );
 }
+
+#[test]
+fn rejects_unbounded_for_loop_with_while_guard() {
+    assert_rejects(
+        "functio f(bivalens keep_going) → numerus {
+            itera ∞ dum keep_going {
+                redde 1
+            }
+        }",
+    );
+}

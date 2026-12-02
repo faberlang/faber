@@ -44,7 +44,7 @@ fn module_with_unbounded_loop() -> HirModule {
             binding_ty: None,
             iter: Box::new(iter),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::new(0, 1)),
             mutable: false,

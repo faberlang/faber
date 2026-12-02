@@ -1431,17 +1431,17 @@ impl TypeChecker<'_> {
     pub fn check_loop_block_guarded(
         &mut self,
         guard_prelude_len: usize,
-        until: Option<&mut HirExpression>,
+        guard: Option<&mut radix_hir::HirLoopGuard>,
         filter: Option<&mut HirExpression>,
         block: &mut HirBlock,
     ) {
-        if until.is_none() && filter.is_none() {
+        if guard.is_none() && filter.is_none() {
             self.check_loop_block(block);
             return;
         }
         let mut touched = assignment_targets_in_block(block);
-        if let Some(until_expr) = until.as_deref() {
-            touched.extend(assignment_targets_in_expr(until_expr).targets);
+        if let Some(guard) = guard.as_deref() {
+            touched.extend(assignment_targets_in_expr(&guard.cond).targets);
         }
         if let Some(filter_expr) = filter.as_deref() {
             touched.extend(assignment_targets_in_expr(filter_expr).targets);
@@ -1449,7 +1449,11 @@ impl TypeChecker<'_> {
         for def_id in touched {
             self.invalidate_flow_fact(def_id);
         }
-        self.kill_ranges_for_loop_effects_guarded(until.as_deref(), filter.as_deref(), block);
+        self.kill_ranges_for_loop_effects_guarded(
+            guard.as_deref().map(|g| &*g.cond),
+            filter.as_deref(),
+            block,
+        );
         let at_entry_ranges = self.range_flow.snapshot();
         let incoming = self.snapshot_flow_state();
         self.remember_flow_bases(&incoming);
@@ -1465,10 +1469,14 @@ impl TypeChecker<'_> {
             self.check_stmt(stmt);
         }
 
-        if let Some(until_expr) = until {
-            self.check_condition(until_expr);
-            let (_, false_facts) = self.condition_refinement(until_expr);
-            for (key, value) in false_facts {
+        if let Some(guard) = guard {
+            self.check_condition(&mut guard.cond);
+            let (true_facts, false_facts) = self.condition_refinement(&guard.cond);
+            let entry_facts = match guard.polarity {
+                radix_hir::HirLoopGuardPolarity::While => true_facts,
+                radix_hir::HirLoopGuardPolarity::Until => false_facts,
+            };
+            for (key, value) in entry_facts {
                 self.assume_range_fact(&key, &value);
                 let Some(ty) = value.ty else { continue };
                 match key {
@@ -1961,7 +1969,7 @@ impl TypeChecker<'_> {
 
     fn kill_ranges_for_loop_effects_guarded(
         &mut self,
-        until: Option<&HirExpression>,
+        guard_cond: Option<&HirExpression>,
         filter: Option<&HirExpression>,
         block: &HirBlock,
     ) {
@@ -1970,8 +1978,8 @@ impl TypeChecker<'_> {
             self.is_read_only_intrinsic_surface_call(receiver, name, arg_count)
         };
         let mut collector = AssignmentTargetCollector::with_read_only(&read_only);
-        if let Some(until) = until {
-            collector.visit_expr(until);
+        if let Some(guard_cond) = guard_cond {
+            collector.visit_expr(guard_cond);
         }
         if let Some(filter) = filter {
             collector.visit_expr(filter);

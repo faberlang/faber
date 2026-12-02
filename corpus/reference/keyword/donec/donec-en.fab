@@ -45,7 +45,8 @@ main {
     mut int paired ← 0
 
     for from xs with ys let a with b until a ≡ 0 if a ≻ 0 {
-        paired ← paired + a + b
+        let int step ← a + b
+        paired ← paired + step
     }
 
     print paired

@@ -250,7 +250,7 @@ impl Parser {
             bindings,
             conversions,
         } = self.parse_loop_binders(&clauses, de_mode)?;
-        let (until, filter) = self.parse_for_guards()?;
+        let (guard, filter) = self.parse_for_guards()?;
 
         for clause in &clauses {
             for source in &clause.sources {
@@ -269,7 +269,7 @@ impl Parser {
         // A written type followed by another name (`let f32 j`) parses the type
         // as the binder and leaves the name where a body must start. Report the
         // conversion form rather than the generic missing-block diagnostic.
-        if until.is_none()
+        if guard.is_none()
             && filter.is_none()
             && let Some(BindingPattern::Ident(type_ident)) =
                 bindings.last().and_then(|group| group.last())
@@ -296,37 +296,57 @@ impl Parser {
             apud,
             filum: thread,
             mutability,
-            until,
+            guard,
             filter,
             body,
             catch,
         }))
     }
 
-    /// Parse at most one `donec <cond>` stop guard followed by at most one `si <cond>` filter guard
+    /// Parse at most one `dum <cond>` (`while <cond>`) or `donec <cond>` (`until <cond>`)
+    /// termination guard followed by at most one `si <cond>` (`if <cond>`) filter guard
     /// on a `for` (`itera`) loop head.
-    pub(super) fn parse_for_guards(&mut self) -> Result<(Option<Expr>, Option<Expr>), ParseError> {
-        let mut until: Option<Expr> = None;
+    pub(super) fn parse_for_guards(
+        &mut self,
+    ) -> Result<(Option<ForGuard>, Option<Expr>), ParseError> {
+        let mut guard: Option<ForGuard> = None;
         let mut filter: Option<Expr> = None;
         loop {
-            if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
+            let polarity = if self.is_keyword_key(radix_lexer::KeywordId::Dum) {
+                Some(ForGuardPolarity::While)
+            } else if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
+                Some(ForGuardPolarity::Until)
+            } else {
+                None
+            };
+            if let Some(polarity) = polarity {
                 let kw_span = self.current_span();
                 self.advance();
                 let cond = self.parse_expression_before_block()?;
                 if filter.is_some() {
-                    self.errors.push(ParseError::from_id(
-                        DiagnosticId::ForLoopUntilAfterFilter,
-                        ParseErrorKind::Expected,
-                        kw_span,
-                    ));
-                } else if until.is_some() {
-                    self.errors.push(ParseError::from_id(
-                        DiagnosticId::ForLoopDuplicateUntil,
-                        ParseErrorKind::Expected,
-                        kw_span,
-                    ));
+                    let diag = match polarity {
+                        ForGuardPolarity::While => DiagnosticId::ForLoopWhileAfterFilter,
+                        ForGuardPolarity::Until => DiagnosticId::ForLoopUntilAfterFilter,
+                    };
+                    self.errors
+                        .push(ParseError::from_id(diag, ParseErrorKind::Expected, kw_span));
+                } else if let Some(existing) = &guard {
+                    let diag = match (existing.polarity, polarity) {
+                        (ForGuardPolarity::While, ForGuardPolarity::While) => {
+                            DiagnosticId::ForLoopDuplicateWhile
+                        }
+                        (ForGuardPolarity::Until, ForGuardPolarity::Until) => {
+                            DiagnosticId::ForLoopDuplicateUntil
+                        }
+                        (ForGuardPolarity::While, ForGuardPolarity::Until)
+                        | (ForGuardPolarity::Until, ForGuardPolarity::While) => {
+                            DiagnosticId::ForLoopMixedTerminationGuards
+                        }
+                    };
+                    self.errors
+                        .push(ParseError::from_id(diag, ParseErrorKind::Expected, kw_span));
                 } else {
-                    until = Some(cond);
+                    guard = Some(ForGuard { polarity, cond });
                 }
             } else if self.eat_keyword_ident(TokenKind::Si) {
                 let kw_span = self.previous_span();
@@ -344,12 +364,13 @@ impl Parser {
                 break;
             }
         }
-        Ok((until, filter))
+        Ok((guard, filter))
     }
 
     /// Parse zero or more `si <cond>` filter guards after reduction binders.
     ///
-    /// Also detects and refuses `donec` (`until`) on reduction heads with a named diagnostic.
+    /// Also detects and refuses `donec` (`until`) and `dum` (`while`) on reduction heads
+    /// with named diagnostics.
     pub(super) fn parse_loop_filters(&mut self) -> Result<Vec<Expr>, ParseError> {
         let mut filters = Vec::new();
         loop {
@@ -361,6 +382,15 @@ impl Parser {
                 self.parse_expression_before_block()?;
                 self.errors.push(ParseError::from_id(
                     DiagnosticId::ReduceUntilRefused,
+                    ParseErrorKind::Expected,
+                    kw_span,
+                ));
+            } else if self.is_keyword_key(radix_lexer::KeywordId::Dum) {
+                let kw_span = self.current_span();
+                self.advance();
+                self.parse_expression_before_block()?;
+                self.errors.push(ParseError::from_id(
+                    DiagnosticId::ReduceWhileRefused,
                     ParseErrorKind::Expected,
                     kw_span,
                 ));
@@ -494,6 +524,7 @@ impl Parser {
             || self.check_keyword_ident(TokenKind::Ergo)
             || self.check(&TokenKind::Therefore)
             || self.is_keyword_key(radix_lexer::KeywordId::Donec)
+            || self.is_keyword_key(radix_lexer::KeywordId::Dum)
             || self.check_keyword_ident(TokenKind::Si);
         let (mutability, bindings, conversions) = if no_binder {
             let bindings: Vec<Vec<BindingPattern>> = clauses

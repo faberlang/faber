@@ -37,6 +37,7 @@ impl KeywordSurface for EnglishSurface {
             "varia" => "mut",
             "filum" => "thread",
             "donec" => "until",
+            "dum" => "while",
             "cum" => "with",
             other => other,
         }
@@ -88,7 +89,7 @@ fn loop_expr(id: u32, source: HirExpression, name: Symbol) -> HirExpression {
             binding_ty: None,
             iter: Box::new(source),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
@@ -135,7 +136,7 @@ fn threaded_loop_expr(
             binding_ty: None,
             iter: Box::new(source),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body,
             mutable: false,
@@ -270,7 +271,7 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
                 span: Span::default(),
             }),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
@@ -297,7 +298,7 @@ fn same_lane_rank2_first_clause_still_emits_one_comma_head() {
                 span: Span::default(),
             }),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(
                 vec![HirStatement {
@@ -506,7 +507,7 @@ fn range_coord_witness_emits_at_clause_and_omits_synthesized_local() {
             binding_ty: None,
             iter: Box::new(source),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(vec![synth_local], None, Span::default()),
             mutable: false,
@@ -582,7 +583,7 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
             binding_ty: None,
             iter: Box::new(range(10, false, DefId(2), false)),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(vec![inner_local], None, Span::default()),
             mutable: false,
@@ -624,7 +625,7 @@ fn same_lane_range_coord_comma_head_emits_combined_at_and_omits_locals() {
             binding_ty: None,
             iter: Box::new(range(70, false, DefId(1), false)),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(
                 vec![
@@ -913,7 +914,10 @@ fn for_until_and_filter_guards_preserve_head_order() {
             binding_ty: None,
             iter: Box::new(path(101, DefId(1))),
             guard_prelude_len: 0,
-            until: Some(Box::new(path(102, DefId(5)))),
+            guard: Some(radix_hir::HirLoopGuard {
+                polarity: radix_hir::HirLoopGuardPolarity::Until,
+                cond: Box::new(path(102, DefId(5))),
+            }),
             filter: Some(Box::new(path(103, DefId(6)))),
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
@@ -927,6 +931,34 @@ fn for_until_and_filter_guards_preserve_head_order() {
         "single-clause loop must preserve `until` before `if`: {rendered_single}"
     );
 
+    let single_while = HirExpression {
+        id: HirId(105),
+        kind: HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: Vec::new(),
+            filum: None,
+            binding: DefId(3),
+            binding_name: x,
+            binding_ty: None,
+            iter: Box::new(path(106, DefId(1))),
+            guard_prelude_len: 0,
+            guard: Some(radix_hir::HirLoopGuard {
+                polarity: radix_hir::HirLoopGuardPolarity::While,
+                cond: Box::new(path(107, DefId(5))),
+            }),
+            filter: Some(Box::new(path(108, DefId(6)))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let rendered_single_while = render(&single_while);
+    assert!(
+        rendered_single_while.starts_with("for from xs let x while done if ok {"),
+        "single-clause loop must preserve `while` verbatim before `if`: {rendered_single_while}"
+    );
+
     let lockstep = HirExpression {
         id: HirId(110),
         kind: HirExpressionKind::ForLockstep {
@@ -934,7 +966,10 @@ fn for_until_and_filter_guards_preserve_head_order() {
             coordinates: Vec::new(),
             bindings: vec![(DefId(3), x), (DefId(4), y)],
             guard_prelude_len: 0,
-            until: Some(Box::new(path(113, DefId(5)))),
+            guard: Some(radix_hir::HirLoopGuard {
+                polarity: radix_hir::HirLoopGuardPolarity::Until,
+                cond: Box::new(path(113, DefId(5))),
+            }),
             filter: Some(Box::new(path(114, DefId(6)))),
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,
@@ -946,5 +981,29 @@ fn for_until_and_filter_guards_preserve_head_order() {
     assert!(
         rendered_lockstep.starts_with("for from xs with ys let x with y until done if ok {"),
         "lockstep loop must preserve `until` before `if`: {rendered_lockstep}"
+    );
+
+    let lockstep_while = HirExpression {
+        id: HirId(115),
+        kind: HirExpressionKind::ForLockstep {
+            sources: vec![path(116, DefId(1)), path(117, DefId(2))],
+            coordinates: Vec::new(),
+            bindings: vec![(DefId(3), x), (DefId(4), y)],
+            guard_prelude_len: 0,
+            guard: Some(radix_hir::HirLoopGuard {
+                polarity: radix_hir::HirLoopGuardPolarity::While,
+                cond: Box::new(path(118, DefId(5))),
+            }),
+            filter: Some(Box::new(path(119, DefId(6)))),
+            body: HirBlock::simple(Vec::new(), None, Span::default()),
+            mutable: false,
+        },
+        ty: None,
+        span: Span::default(),
+    };
+    let rendered_lockstep_while = render(&lockstep_while);
+    assert!(
+        rendered_lockstep_while.starts_with("for from xs with ys let x with y while done if ok {"),
+        "lockstep loop must preserve `while` verbatim before `if`: {rendered_lockstep_while}"
     );
 }

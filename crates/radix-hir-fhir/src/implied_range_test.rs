@@ -602,7 +602,7 @@ fn ordered_lockstep_ranges_preserve_zero_provenance() {
             coordinates: vec![],
             bindings: vec![(DefId(1), Symbol(0)), (DefId(2), Symbol(1))],
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(vec![], None, Span::default()),
             mutable: false,

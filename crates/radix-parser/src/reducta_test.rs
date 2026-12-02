@@ -8,7 +8,7 @@ use crate::test_support::{
 };
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
-use radix_syntax::{ExprKind, ReduceOp, StmtKind};
+use radix_syntax::{ExprKind, ForGuardPolarity, ReduceOp, StmtKind};
 
 /// The English reader surface for a reduction head, so the joined-source shape
 /// is pinned in both locales.
@@ -41,6 +41,7 @@ impl KeywordPack for ReductionEnPack {
             "for" => Some("itera"),
             "if" => Some("si"),
             "until" => Some("donec"),
+            "while" => Some("dum"),
             "print" => Some("scribe"),
             _ => None,
         }
@@ -66,6 +67,7 @@ impl KeywordPack for ReductionEnPack {
             "usque" => Some("inclusive"),
             "redde" => Some("return"),
             "donec" => Some("until"),
+            "dum" => Some("while"),
             "si" => Some("if"),
             _ => None,
         }
@@ -753,30 +755,60 @@ fn for_and_reduce_heads_accept_filter_guards() {
     let StmtKind::For(itera) = &for_en.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(itera.until.is_none());
+    assert!(itera.guard.is_none());
     assert!(itera.filter.is_some());
 
     let for_la = parse_ok_la("itera ex xs sit x si x ≻ 0 { scribe x }");
     let StmtKind::For(itera_la) = &for_la.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(itera_la.until.is_none());
+    assert!(itera_la.guard.is_none());
     assert!(itera_la.filter.is_some());
 
     let for_both = parse_ok_en("for from xs let x until x ≡ 0 if x ≻ 0 { print x }");
     let StmtKind::For(itera_both) = &for_both.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(itera_both.until.is_some());
+    assert_eq!(
+        itera_both.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::Until)
+    );
     assert!(itera_both.filter.is_some());
+
+    let for_while_both = parse_ok_en("for from xs let x while x ≢ 0 if x ≻ 0 { print x }");
+    let StmtKind::For(itera_while_both) =
+        &for_while_both.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected itera statement");
+    };
+    assert_eq!(
+        itera_while_both.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::While)
+    );
+    assert!(itera_while_both.filter.is_some());
 
     let for_no_binder = parse_ok_en("for ∞ until done { print 1 }");
     let StmtKind::For(itera_nb) = &for_no_binder.program.as_ref().unwrap().statements[0].kind
     else {
         panic!("expected itera statement");
     };
-    assert!(itera_nb.until.is_some());
+    assert_eq!(
+        itera_nb.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::Until)
+    );
     assert!(itera_nb.filter.is_none());
+
+    let for_while_no_binder = parse_ok_en("for ∞ while keep_going { print 1 }");
+    let StmtKind::For(itera_wnb) =
+        &for_while_no_binder.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected itera statement");
+    };
+    assert_eq!(
+        itera_wnb.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::While)
+    );
+    assert!(itera_wnb.filter.is_none());
 
     let red_en = parse_ok_en("reduce via sum from xs let x if x ≻ 0 if x ≺ 10 { return 2 * x }");
     let ExprKind::Reduce(red) = &expression_statement(&red_en).kind else {
@@ -955,29 +987,73 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
     let StmtKind::For(itera) = &en.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected for statement");
     };
-    assert!(itera.until.is_some());
+    assert_eq!(
+        itera.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::Until)
+    );
     assert!(itera.filter.is_some());
 
     let la = parse_ok_la("itera ex a cum b sit x cum y donec x ≡ 0 si y ≻ 0 { scribe x }");
     let StmtKind::For(itera_la) = &la.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected itera statement");
     };
-    assert!(itera_la.until.is_some());
+    assert_eq!(
+        itera_la.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::Until)
+    );
     assert!(itera_la.filter.is_some());
+
+    // Valid lockstep + while + if in both locales.
+    let en_while = parse_ok_en("for from a with b let x with y while x ≢ 0 if y ≻ 0 { print x }");
+    let StmtKind::For(itera_while) = &en_while.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected for statement");
+    };
+    assert_eq!(
+        itera_while.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::While)
+    );
+    assert!(itera_while.filter.is_some());
+
+    let la_while = parse_ok_la("itera ex a cum b sit x cum y dum x ≢ 0 si y ≻ 0 { scribe x }");
+    let StmtKind::For(itera_la_while) = &la_while.program.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected itera statement");
+    };
+    assert_eq!(
+        itera_la_while.guard.as_ref().map(|g| g.polarity),
+        Some(ForGuardPolarity::While)
+    );
+    assert!(itera_la_while.filter.is_some());
 
     // `until` / `donec` stays contextual outside loop heads.
     parse_ok_en("let int until ← 1\nprint until");
     let _ = parse_ok_la("sit numerus donec ← 1\nscribe donec");
 
-    // Refused order and cardinality on `for` heads.
+    // Refused order, cardinality, mutual exclusivity, and reductions on `for` heads.
     for (source, expected_issue) in [
         (
             "itera ex xs sit x si x ≻ 0 donec x ≡ 5 { scribe x }",
             radix_diagnostics::DiagnosticId::ForLoopUntilAfterFilter,
         ),
         (
+            "itera ex xs sit x si x ≻ 0 dum x ≺ 5 { scribe x }",
+            radix_diagnostics::DiagnosticId::ForLoopWhileAfterFilter,
+        ),
+        (
             "itera ex xs sit x donec x ≡ 0 donec x ≡ 5 { scribe x }",
             radix_diagnostics::DiagnosticId::ForLoopDuplicateUntil,
+        ),
+        (
+            "itera ex xs sit x dum x ≻ 0 dum x ≺ 5 { scribe x }",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateWhile,
+        ),
+        (
+            "itera ex xs sit x dum x ≻ 0 donec x ≡ 5 { scribe x }",
+            radix_diagnostics::DiagnosticId::ForLoopMixedTerminationGuards,
+        ),
+        (
+            "itera ex xs sit x donec x ≡ 0 dum x ≺ 5 { scribe x }",
+            radix_diagnostics::DiagnosticId::ForLoopMixedTerminationGuards,
         ),
         (
             "itera ex xs sit x si x ≻ 0 si x ≺ 10 { scribe x }",
@@ -995,6 +1071,18 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
             "reducta via summa ex xs donec flag",
             radix_diagnostics::DiagnosticId::ReduceUntilRefused,
         ),
+        (
+            "reducta via summa ex xs sit x dum x ≻ 0 { redde x }",
+            radix_diagnostics::DiagnosticId::ReduceWhileRefused,
+        ),
+        (
+            "∑ ex xs sit x dum x ≻ 0 ∴ x",
+            radix_diagnostics::DiagnosticId::ReduceWhileRefused,
+        ),
+        (
+            "reducta via summa ex xs dum flag",
+            radix_diagnostics::DiagnosticId::ReduceWhileRefused,
+        ),
     ] {
         crate::test_support::assert_parse_error_id_la(source, expected_issue);
     }
@@ -1006,8 +1094,24 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
             radix_diagnostics::DiagnosticId::ForLoopUntilAfterFilter,
         ),
         (
+            "for from xs let x if x ≻ 0 while x ≺ 5 { print x }",
+            radix_diagnostics::DiagnosticId::ForLoopWhileAfterFilter,
+        ),
+        (
             "for from xs let x until x ≡ 0 until x ≡ 5 { print x }",
             radix_diagnostics::DiagnosticId::ForLoopDuplicateUntil,
+        ),
+        (
+            "for from xs let x while x ≻ 0 while x ≺ 5 { print x }",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateWhile,
+        ),
+        (
+            "for from xs let x while x ≻ 0 until x ≡ 5 { print x }",
+            radix_diagnostics::DiagnosticId::ForLoopMixedTerminationGuards,
+        ),
+        (
+            "for from xs let x until x ≡ 0 while x ≺ 5 { print x }",
+            radix_diagnostics::DiagnosticId::ForLoopMixedTerminationGuards,
         ),
         (
             "for from xs let x if x ≻ 0 if x ≺ 10 { print x }",
@@ -1020,6 +1124,14 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
         (
             "∑ from xs let x until x ≡ 0 ∴ x",
             radix_diagnostics::DiagnosticId::ReduceUntilRefused,
+        ),
+        (
+            "reduce via sum from xs let x while x ≻ 0 { return x }",
+            radix_diagnostics::DiagnosticId::ReduceWhileRefused,
+        ),
+        (
+            "∑ from xs let x while x ≻ 0 ∴ x",
+            radix_diagnostics::DiagnosticId::ReduceWhileRefused,
         ),
     ] {
         let result = parse(lex_with_locale_pack(source, &ReductionEnPack));

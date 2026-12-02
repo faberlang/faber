@@ -34,7 +34,7 @@ fn iteration(id: u32, mode: HirForMode, lane_domain: Option<u32>, span: Span) ->
             binding_ty: None,
             iter: Box::new(expression(91, HirExpressionKind::Empty, span)),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(Vec::new(), None, span),
             mutable: false,

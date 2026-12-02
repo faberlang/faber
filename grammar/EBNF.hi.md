@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= 'जबतक' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? (('चर' | 'बैठा') itera_binding)? ('तबतक' expression)? ('यदि' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'दोहराओ' (itera_clause (',' itera_clause)* | 'से' expression) apud_clause? filum_clause? (('चर' | 'बैठा') itera_binding)? (('जबतक' | 'तबतक') expression)? ('यदि' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('सेवन' | 'सीमा') expression ('साथ' expression)* | implied_range ('साथ' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `मिलाओ` | pattern match |
 | Declarations | `विभेद` | tagged union |
 | Control | `तबतक` | `for`-head stop guard (en `until`); contextual |
-| Control | `जबतक` | while / postfix until |
+| Control | `जबतक` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `मैं` | self |
 | Control | `चुनो` | switch |
 | Control | `अतः` | compact statement-body joint |

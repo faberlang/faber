@@ -600,7 +600,7 @@ impl Emitter<'_> {
                 binding_name,
                 iter,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable,
@@ -609,7 +609,7 @@ impl Emitter<'_> {
                 let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                     body,
                     *guard_prelude_len,
-                    until.as_deref(),
+                    guard.as_ref(),
                     filter.as_deref(),
                     expr.ty,
                 );
@@ -631,7 +631,7 @@ impl Emitter<'_> {
                 binding_name,
                 iter,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable,
@@ -643,7 +643,7 @@ impl Emitter<'_> {
                 let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                     body,
                     *guard_prelude_len,
-                    until.as_deref(),
+                    guard.as_ref(),
                     filter.as_deref(),
                     expr.ty,
                 );
@@ -664,7 +664,7 @@ impl Emitter<'_> {
                 binding_name,
                 iter,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable,
@@ -673,7 +673,7 @@ impl Emitter<'_> {
                 let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                     body,
                     *guard_prelude_len,
-                    until.as_deref(),
+                    guard.as_ref(),
                     filter.as_deref(),
                     expr.ty,
                 );
@@ -699,7 +699,7 @@ impl Emitter<'_> {
                 coordinates,
                 bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable,
@@ -707,7 +707,7 @@ impl Emitter<'_> {
                 let materialized = radix_codegen_shared::for_guards::materialize_for_guards(
                     body,
                     *guard_prelude_len,
-                    until.as_deref(),
+                    guard.as_ref(),
                     filter.as_deref(),
                     expr.ty,
                 );

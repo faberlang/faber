@@ -642,7 +642,7 @@ fn ar2_dum_and_itera_variants_carry_no_catch_field() {
             binding_ty: None,
             iter: source,
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body,
             mutable: false,

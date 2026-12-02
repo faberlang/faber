@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= 'mientras' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= 'iterar' (itera_clause (',' itera_clause)* | 'ref' expression) apud_clause? filum_clause? (('mutable' | 'sea') itera_binding)? ('hasta' expression)? ('si' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'iterar' (itera_clause (',' itera_clause)* | 'ref' expression) apud_clause? filum_clause? (('mutable' | 'sea') itera_binding)? (('mientras' | 'hasta') expression)? ('si' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('desde' | 'rango') expression ('con' expression)* | implied_range ('con' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `emparejar` | pattern match |
 | Declarations | `unión` | tagged union |
 | Control | `hasta` | `for`-head stop guard (en `until`); contextual |
-| Control | `mientras` | while / postfix until |
+| Control | `mientras` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `propio` | self |
 | Control | `elegir` | switch |
 | Control | `entonces` | compact statement-body joint |

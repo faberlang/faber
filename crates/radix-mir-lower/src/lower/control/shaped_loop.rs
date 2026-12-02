@@ -264,7 +264,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())
@@ -342,7 +342,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.scopes.resource_scopes.len(),
             hir_id: iter.hir_id,
         });
-        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.until, iter.filter)?;
+        self.lower_guarded_loop_body(iter.body, iter.guard_prelude_len, iter.guard, iter.filter)?;
         self.scopes.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(increment_id), iter.span);
         Some(())

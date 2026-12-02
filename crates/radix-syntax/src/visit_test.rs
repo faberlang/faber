@@ -589,7 +589,7 @@ fn walk_itera_walks_apud_and_filum_idents() {
         mutability: AstMutability::Immutable,
         bindings: vec![vec![BindingPattern::Ident(test_ident(13))]],
         conversions: vec![vec![None]],
-        until: None,
+        guard: None,
         filter: None,
         body: IfBody::Block(test_block()),
         catch: None,

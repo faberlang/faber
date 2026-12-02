@@ -211,15 +211,19 @@
 # 2026-12-02: +2 each for E1822 (GlyphImaginaryOperandsUnsupported,
 # SEM011.glyph_imaginary_operands_unsupported, message + help); en/la carry it,
 # translated packs budget the absent translation.
+# 2026-12-02: +12 each for E1823..E1828 (ForLoopWhileAfterFilter,
+# ForLoopDuplicateWhile, ForLoopMixedTerminationGuards, ReduceWhileRefused,
+# ForLoopWhileMultiHeadRefused, ForLoopWhileThreadRefused; message + help each)
+# carried by en/la while translated packs budget the absent translations.
 [budget]
-ar = 341
-hi = 341
-"th-TH" = 341
-vi = 341
-"zh-Hans" = 341
-"zh-Hant" = 341
-es = 341
-"pt-BR" = 341
-de = 341
-fr = 341
-ru = 341
+ar = 353
+hi = 353
+"th-TH" = 353
+vi = 353
+"zh-Hans" = 353
+"zh-Hant" = 353
+es = 353
+"pt-BR" = 353
+de = 353
+fr = 353
+ru = 353

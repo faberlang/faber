@@ -1,0 +1,91 @@
++++ toml
+embed = true
+term = "itera"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "itera_stmt", "itera_clause", "itera_binding", "implied_range", "unbounded_range", "range_expr", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "Continuation guard (`while` / `dum`) paired with `until` (`donec`) on a `for` loop head, including `flow_range` bounds proof, nullable narrowing, and verbatim formatter roundtrip."
+syntax = "for <clause> [let <binders>] [(while | until) <cond>] [if <cond>] { ... }"
+related = ["itera", "donec", "si", "rumpe"]
+locale = "en"
+
++++ faber
+fn sum_prefix_while(list<int> xs, int limit) → int {
+    mut int total ← 0
+
+    for exclusive limit let i while i ≺ xs.length() {
+        total ← total + xs.at(i)
+    }
+
+    return total
+}
+
+main {
+    let list<int> xs ← [3, -1, 5, 0, 9]
+    mut int acc ← 0
+
+    for from xs let x while x ≢ 0 if x ≻ 0 {
+        acc ← acc + x
+    }
+
+    print acc
+
+    mut int pos ← 0
+
+    for ∞ while pos ≺ 4 {
+        pos ← pos + 1
+    }
+
+    print pos
+
+    for range 1 ‥ ∞ let k while k ≼ 3 {
+        print k
+    }
+
+    let list<int> ys ← [10, 20, 30, 40, 50]
+    mut int paired ← 0
+
+    for from xs with ys let a with b while a ≢ 0 if a ≻ 0 {
+        let int step ← a + b
+        paired ← paired + step
+    }
+
+    print paired
+    print sum_prefix_while([10, 20, 30], 5)
+
+    mut int ∪ none cur ← 3
+    mut int countdown ← 0
+
+    for ∞ while cur ≢ null {
+        countdown ← countdown + cur
+
+        if cur ≻ 1 {
+            cur ← cur - 1
+        }
+        else {
+            cur ← null
+        }
+    }
+
+    print countdown
+
+    mut int until_acc ← 0
+
+    for from xs let x until x ≡ 0 if x ≻ 0 {
+        until_acc ← until_acc + x
+    }
+
+    print until_acc
+}
+
++++ text stdout
+8
+4
+1
+2
+3
+48
+60
+6
+8

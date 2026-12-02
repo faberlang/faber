@@ -1,4 +1,4 @@
-//! End-to-end tests for `for ... until <cond>` (`donec`) stop guards (#4939).
+//! End-to-end tests for `for ... (while | until) <cond>` (`dum` / `donec`) termination guards (#4939, #8186).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,6 +86,8 @@ fn positive_until_and_filter_guard_corpus_cases_execute_to_expected_stdout() {
     for (rel_path, locale) in [
         ("corpus/reference/keyword/donec/donec-en.fab", "en"),
         ("corpus/reference/keyword/donec/donec-la.fab", "la"),
+        ("corpus/reference/keyword/itera/while-guard-en.fab", "en"),
+        ("corpus/reference/keyword/itera/while-guard-la.fab", "la"),
         ("corpus/reference/keyword/itera/filter-guard-en.fab", "en"),
         ("corpus/reference/keyword/itera/filter-guard-la.fab", "la"),
     ] {
@@ -105,9 +107,16 @@ fn positive_until_and_filter_guard_corpus_cases_execute_to_expected_stdout() {
 #[cfg(all(feature = "hir-faber", feature = "hir-fhir", feature = "interpreter"))]
 #[test]
 fn until_cases_roundtrip_through_fhir_and_faber_formatter_verbatim() {
-    for (rel_path, locale, guard_word, filter_word) in [
-        ("corpus/reference/keyword/donec/donec-en.fab", "en", "until ", "if "),
-        ("corpus/reference/keyword/donec/donec-la.fab", "la", "donec ", "si "),
+    for (rel_path, locale, guard_words, filter_word) in [
+        ("corpus/reference/keyword/donec/donec-en.fab", "en", &["until "][..], "if "),
+        ("corpus/reference/keyword/donec/donec-la.fab", "la", &["donec "][..], "si "),
+        (
+            "corpus/reference/keyword/itera/while-guard-en.fab",
+            "en",
+            &["while ", "until "][..],
+            "if ",
+        ),
+        ("corpus/reference/keyword/itera/while-guard-la.fab", "la", &["dum "][..], "si "),
     ] {
         let (_header, source, expected) = read_fab_sections(rel_path);
         let expected_lines: Vec<String> = expected.unwrap().lines().map(ToOwned::to_owned).collect();
@@ -135,11 +144,13 @@ fn until_cases_roundtrip_through_fhir_and_faber_formatter_verbatim() {
             rendered_fhir.code, rendered_direct.code,
             "{rel_path}: FHIR render must match direct render"
         );
-        assert!(
-            rendered_direct.code.contains(guard_word),
-            "{rel_path}: formatted source must preserve `{guard_word}`:\n{}",
-            rendered_direct.code
-        );
+        for guard_word in guard_words {
+            assert!(
+                rendered_direct.code.contains(guard_word),
+                "{rel_path}: formatted source must preserve `{guard_word}` verbatim:\n{}",
+                rendered_direct.code
+            );
+        }
         assert!(
             rendered_direct.code.contains(filter_word),
             "{rel_path}: formatted source must preserve `{filter_word}`:\n{}",
@@ -157,69 +168,116 @@ fn until_cases_roundtrip_through_fhir_and_faber_formatter_verbatim() {
 
 #[test]
 fn hir_source_emitters_preserve_until_guard_logic() {
-    let bounded_source = r#"
+    let bounded_until = r#"
 main {
-    let list<int> xs ← [3, -1, 5, 0, 9]
-    mut int acc ← 0
+    let list<i32> xs ← [3, -1, 5, 0, 9]
+    mut i32 acc ← 0
     for from xs let x until x ≡ 0 if x ≻ 0 {
         acc ← acc + x
     }
     print acc
 }
 "#;
-    let bounded_unit = analyze_with_locale("bounded-until.fab", bounded_source, "en")
+    let bounded_while = r#"
+main {
+    let list<i32> xs ← [3, -1, 5, 0, 9]
+    mut i32 acc ← 0
+    for from xs let x while x ≢ 0 if x ≻ 0 {
+        acc ← acc + x
+    }
+    print acc
+}
+"#;
+    let bounded_until_unit = analyze_with_locale("bounded-until.fab", bounded_until, "en")
         .unwrap_or_else(|diags| panic!("bounded-until.fab failed analysis: {diags:?}"));
-    let (_header, full_source, _stdout) = read_fab_sections("corpus/reference/keyword/donec/donec-en.fab");
-    let full_unit = analyze_with_locale("donec-en.fab", &full_source, "en")
+    let bounded_while_unit = analyze_with_locale("bounded-while.fab", bounded_while, "en")
+        .unwrap_or_else(|diags| panic!("bounded-while.fab failed analysis: {diags:?}"));
+    let (_header, full_until_source, _stdout) = read_fab_sections("corpus/reference/keyword/donec/donec-en.fab");
+    let full_until_unit = analyze_with_locale("donec-en.fab", &full_until_source, "en")
         .unwrap_or_else(|diags| panic!("donec-en.fab failed analysis: {diags:?}"));
+    let (_header, full_while_source, _stdout) = read_fab_sections("corpus/reference/keyword/itera/while-guard-en.fab");
+    let full_while_unit = analyze_with_locale("while-guard-en.fab", &full_while_source, "en")
+        .unwrap_or_else(|diags| panic!("while-guard-en.fab failed analysis: {diags:?}"));
     let pack = pack_for("en");
     let surface = KeywordSurface::new(&pack);
 
     #[cfg(feature = "hir-rust")]
     {
-        for unit in [&bounded_unit, &full_unit] {
+        for unit in [
+            &bounded_until_unit,
+            &bounded_while_unit,
+            &full_until_unit,
+            &full_while_unit,
+        ] {
             let Output::Rust(out) = generate_from_analyzed(Target::HirRust, unit, &surface).expect("rust emit") else {
                 panic!("expected rust output");
             };
-            assert!(out.code.contains("break;"), "rust must emit stop guard break:\n{}", out.code);
+            assert!(
+                out.code.contains("break;"),
+                "rust must emit termination guard break:\n{}",
+                out.code
+            );
         }
     }
 
     #[cfg(feature = "hir-ts")]
     {
-        let Output::TypeScript(out) =
-            generate_from_analyzed(Target::HirTypeScript, &bounded_unit, &surface).expect("ts emit")
-        else {
-            panic!("expected ts output");
-        };
-        assert!(out.code.contains("break;"), "ts must emit stop guard break:\n{}", out.code);
+        for unit in [&bounded_until_unit, &bounded_while_unit] {
+            let Output::TypeScript(out) =
+                generate_from_analyzed(Target::HirTypeScript, unit, &surface).expect("ts emit")
+            else {
+                panic!("expected ts output");
+            };
+            assert!(
+                out.code.contains("break;"),
+                "ts must emit termination guard break:\n{}",
+                out.code
+            );
+        }
     }
 
     #[cfg(feature = "hir-go")]
     {
-        let Output::Go(out) = generate_from_analyzed(Target::HirGo, &bounded_unit, &surface).expect("go emit") else {
-            panic!("expected go output");
-        };
-        assert!(out.code.contains("break"), "go must emit stop guard break:\n{}", out.code);
+        for unit in [&bounded_until_unit, &bounded_while_unit] {
+            let Output::Go(out) = generate_from_analyzed(Target::HirGo, unit, &surface).expect("go emit") else {
+                panic!("expected go output");
+            };
+            assert!(
+                out.code.contains("break"),
+                "go must emit termination guard break:\n{}",
+                out.code
+            );
+        }
     }
 
     #[cfg(feature = "hir-python")]
     {
-        let Output::Python(out) =
-            generate_from_analyzed(Target::HirPython, &bounded_unit, &surface).expect("python emit")
-        else {
-            panic!("expected python output");
-        };
-        assert!(out.code.contains("break"), "python must emit stop guard break:\n{}", out.code);
+        for unit in [&bounded_until_unit, &bounded_while_unit] {
+            let Output::Python(out) = generate_from_analyzed(Target::HirPython, unit, &surface).expect("python emit")
+            else {
+                panic!("expected python output");
+            };
+            assert!(
+                out.code.contains("break"),
+                "python must emit termination guard break:\n{}",
+                out.code
+            );
+        }
     }
 
     #[cfg(feature = "hir-swift")]
     {
-        let Output::Swift(out) = generate_from_analyzed(Target::HirSwift, &bounded_unit, &surface).expect("swift emit")
-        else {
-            panic!("expected swift output");
-        };
-        assert!(out.code.contains("break"), "swift must emit stop guard break:\n{}", out.code);
+        for unit in [&bounded_until_unit, &bounded_while_unit] {
+            let Output::Swift(out) = generate_from_analyzed(Target::HirSwift, unit, &surface).expect("swift emit")
+            else {
+                panic!("expected swift output");
+            };
+            assert!(
+                out.code.contains("break"),
+                "swift must emit termination guard break:\n{}",
+                out.code
+            );
+        }
     }
 }
 
@@ -260,6 +318,46 @@ fn reject_until_and_retired_range_corpus_cases_match_declared_diagnostics() {
             "corpus/reference/reject/itera-donec/duplicate-if-reject.fab",
             "en",
             DiagnosticId::ForLoopDuplicateFilter,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/mixed-while-until-reject.fab",
+            "en",
+            DiagnosticId::ForLoopMixedTerminationGuards,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/mixed-until-while-reject.fab",
+            "en",
+            DiagnosticId::ForLoopMixedTerminationGuards,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/duplicate-while-reject.fab",
+            "en",
+            DiagnosticId::ForLoopDuplicateWhile,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/if-before-while-reject.fab",
+            "en",
+            DiagnosticId::ForLoopWhileAfterFilter,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/multi-head-reject.fab",
+            "en",
+            DiagnosticId::ForLoopWhileMultiHeadRefused,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/thread-reject.fab",
+            "en",
+            DiagnosticId::ForLoopWhileThreadRefused,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/reduction-reject.fab",
+            "en",
+            DiagnosticId::ReduceWhileRefused,
+        ),
+        (
+            "corpus/reference/reject/itera-dum/non-bool-reject.fab",
+            "en",
+            DiagnosticId::ExpressionTypeMismatch,
         ),
         (
             "corpus/reference/reject/range-keyword-retired/until-retired.fab",

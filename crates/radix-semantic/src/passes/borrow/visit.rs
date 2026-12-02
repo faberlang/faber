@@ -87,7 +87,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 sources,
                 bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -95,7 +95,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 sources,
                 bindings,
                 *guard_prelude_len,
-                until.as_deref(),
+                guard.as_ref().map(|g| &*g.cond),
                 filter.as_deref(),
                 body,
             ),
@@ -105,7 +105,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 binding_ty,
                 iter,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body: block,
                 mutable,
@@ -116,7 +116,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 *binding_ty,
                 iter,
                 *guard_prelude_len,
-                until.as_deref(),
+                guard.as_ref().map(|g| &*g.cond),
                 filter.as_deref(),
                 block,
                 *mutable,
@@ -286,7 +286,7 @@ impl BorrowChecker<'_> {
         sources: &[HirExpression],
         bindings: &[(DefId, Symbol)],
         guard_prelude_len: usize,
-        until: Option<&HirExpression>,
+        guard_cond: Option<&HirExpression>,
         filter: Option<&HirExpression>,
         body: &HirBlock,
     ) {
@@ -304,7 +304,7 @@ impl BorrowChecker<'_> {
             self.body.lexical.bind_local(*binding, is_bounded);
             self.own.note_loop_binder(*binding);
         }
-        self.visit_loop_body_guarded(guard_prelude_len, until, filter, body);
+        self.visit_loop_body_guarded(guard_prelude_len, guard_cond, filter, body);
         self.body.lexical.exit_block(frame);
     }
 
@@ -317,7 +317,7 @@ impl BorrowChecker<'_> {
         binding_ty: Option<TypeId>,
         iter: &HirExpression,
         guard_prelude_len: usize,
-        until: Option<&HirExpression>,
+        guard_cond: Option<&HirExpression>,
         filter: Option<&HirExpression>,
         block: &HirBlock,
         mutable: bool,
@@ -329,14 +329,14 @@ impl BorrowChecker<'_> {
         self.body.ledger.ensure_state(binding);
         self.note_itera_binder_alias(binding, mode, iter, mutable);
         self.own.note_loop_binder(binding);
-        self.visit_loop_body_guarded(guard_prelude_len, until, filter, block);
+        self.visit_loop_body_guarded(guard_prelude_len, guard_cond, filter, block);
         self.body.lexical.exit_block(frame);
     }
 
     fn visit_loop_body_guarded(
         &mut self,
         guard_prelude_len: usize,
-        until: Option<&HirExpression>,
+        guard_cond: Option<&HirExpression>,
         filter: Option<&HirExpression>,
         block: &HirBlock,
     ) {
@@ -359,7 +359,7 @@ impl BorrowChecker<'_> {
                 );
             }
         }
-        if until.is_none() && filter.is_none() {
+        if guard_cond.is_none() && filter.is_none() {
             self.check_block(block);
         } else {
             let frame = self.body.lexical.enter_block();
@@ -367,8 +367,8 @@ impl BorrowChecker<'_> {
             for stmt in &block.statements[..prelude_end] {
                 self.visit_stmt(stmt);
             }
-            if let Some(until) = until {
-                self.visit_expr(until);
+            if let Some(guard_cond) = guard_cond {
+                self.visit_expr(guard_cond);
             }
             if let Some(filter) = filter {
                 self.visit_expr(filter);

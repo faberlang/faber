@@ -405,15 +405,15 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::For {
                 iter: source,
-                until,
+                guard,
                 filter,
                 body: block,
                 ..
             } => {
                 self.reject(expr.span, DiagnosticId::ForLoopLoop);
                 self.check_expr(source);
-                if let Some(until) = until {
-                    self.check_expr(until);
+                if let Some(guard) = guard {
+                    self.check_expr(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_expr(filter);
@@ -422,7 +422,7 @@ impl AirPurityChecker<'_> {
             }
             HirExpressionKind::ForLockstep {
                 sources,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -431,8 +431,8 @@ impl AirPurityChecker<'_> {
                 for source in sources {
                     self.check_expr(source);
                 }
-                if let Some(until) = until {
-                    self.check_expr(until);
+                if let Some(guard) = guard {
+                    self.check_expr(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_expr(filter);

@@ -1208,7 +1208,7 @@ fn classify_itera_expr(
         coordinates,
         binding: index_def,
         iter: source,
-        until,
+        guard,
         filter,
         body,
         ..
@@ -1216,7 +1216,7 @@ fn classify_itera_expr(
     else {
         return None;
     };
-    if until.is_some() || filter.is_some() {
+    if guard.is_some() || filter.is_some() {
         return Some(UnrollPlan::Decline {
             span: expr.span,
             causa: REASON_UNSUPPORTED_CONTROL,

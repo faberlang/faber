@@ -7990,3 +7990,27 @@ help = "conversionem in corpore reductionis exsequere, vel scopum elige qui conv
 [diagnostics.E1822]
 message = "`ⅈ` tantum ad fractum binarium signatum vel valorem complexum pertinet"
 help = "applica `ⅈ` ad fractum binarium signatum vel valorem complexum"
+
+[diagnostics.E1823]
+message = "`{dum}` ante `{si}` in capite `{itera}` scribi debet"
+help = "scribe `{dum} <cond>` ante `{si} <cond>` in capite iterationis"
+
+[diagnostics.E1824]
+message = "caput `{itera}` unum tantum custodem `{dum}` admittit"
+help = "condiciones continuandi per `{et}` in una clausula `{dum}` coniunge"
+
+[diagnostics.E1825]
+message = "caput `{itera}` custodes `{dum}` et `{donec}` simul non admittit"
+help = "uno tantum custode `{dum}` aut uno tantum custode `{donec}` in capite iterationis utere"
+
+[diagnostics.E1826]
+message = "`{dum}` in capite `{reducta}` non admittitur"
+help = "reductiones custodem `{dum}` non accipiunt; `{si}` ad elementa filtranda vel `{reducta}` translatam cum `{siste}` adhibe"
+
+[diagnostics.E1827]
+message = "`{dum}` in capite `{itera}` multiplici per comma non admittitur"
+help = "iterationibus `{itera}` inclusis aut capite `{itera}` unius clausulae (vel `{cum}`) utere"
+
+[diagnostics.E1828]
+message = "`{dum}` in iteratione `{filum}` non admittitur"
+help = "`{dum}` ex iteratione `{filum}` remove, aut probationem continuandi in iterationem sequentem move"

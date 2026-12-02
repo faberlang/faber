@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= 'trong_khi' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? (('biến' | 'đặt') itera_binding)? ('đến_khi' expression)? ('nếu' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'lặp' (itera_clause (',' itera_clause)* | 'ra' expression) apud_clause? filum_clause? (('biến' | 'đặt') itera_binding)? (('trong_khi' | 'đến_khi') expression)? ('nếu' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('từ' | 'khoảng') expression ('cùng' expression)* | implied_range ('cùng' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `phân_tích` | pattern match |
 | Declarations | `hợp_nhất` | tagged union |
 | Control | `đến_khi` | `for`-head stop guard (en `until`); contextual |
-| Control | `trong_khi` | while / postfix until |
+| Control | `trong_khi` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `tôi` | self |
 | Control | `chọn` | switch |
 | Control | `do_đó` | compact statement-body joint |

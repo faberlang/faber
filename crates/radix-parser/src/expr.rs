@@ -2679,15 +2679,20 @@ impl Parser {
                 body,
             )
         } else {
-            if !body_barred && self.is_keyword_key(radix_lexer::KeywordId::Donec) {
+            if !body_barred
+                && (self.is_keyword_key(radix_lexer::KeywordId::Donec)
+                    || self.is_keyword_key(radix_lexer::KeywordId::Dum))
+            {
+                let diag = if self.is_keyword_key(radix_lexer::KeywordId::Dum) {
+                    DiagnosticId::ReduceWhileRefused
+                } else {
+                    DiagnosticId::ReduceUntilRefused
+                };
                 let kw_span = self.current_span();
                 self.advance();
                 self.parse_expression()?;
-                self.errors.push(ParseError::from_id(
-                    DiagnosticId::ReduceUntilRefused,
-                    ParseErrorKind::Expected,
-                    kw_span,
-                ));
+                self.errors
+                    .push(ParseError::from_id(diag, ParseErrorKind::Expected, kw_span));
             }
             (
                 AstMutability::Immutable,
@@ -3103,6 +3108,7 @@ impl Parser {
                 TokenKind::LBrace | TokenKind::Therefore
             ) || self.keyword_ident_at(offset) == Some(TokenKind::Si)
                 || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Donec)
+                || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Dum)
             {
                 return true;
             }
@@ -3116,6 +3122,7 @@ impl Parser {
                         if matches!(kind, TokenKind::LBrace | TokenKind::Therefore)
                             || self.keyword_ident_at(offset) == Some(TokenKind::Si)
                             || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Donec)
+                            || self.is_keyword_key_at(offset, radix_lexer::KeywordId::Dum)
                         {
                             return true;
                         }

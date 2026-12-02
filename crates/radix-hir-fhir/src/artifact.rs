@@ -969,7 +969,7 @@ pub struct FunctionProvenanceTableWire {
 /// construction-field `=` marks, and unification of `words[N]` with `bits[32 * N]`
 /// (removing `Type::Words`, adding `IndexExpr::Scale` and
 /// `TypeFormLevel::WORDS_SHORT`/`WORDS_LONG`, `#5623`).
-pub const SCHEMA_VERSION: u32 = 131;
+pub const SCHEMA_VERSION: u32 = 132;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

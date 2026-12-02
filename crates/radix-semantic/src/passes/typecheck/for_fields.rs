@@ -82,7 +82,7 @@ pub(super) fn check_field_walk(
     binding_name: Symbol,
     mutable: bool,
     source: &HirExpression,
-    until: Option<&HirExpression>,
+    guard: Option<&radix_hir::HirLoopGuard>,
     filter: Option<&HirExpression>,
     body: &HirBlock,
     span: Span,
@@ -149,8 +149,8 @@ pub(super) fn check_field_walk(
                 block_span,
             );
         }
-        if let Some(until_expr) = until {
-            let cond = until_expr.clone();
+        if let Some(guard) = guard {
+            let cond = (*guard.cond).clone();
             let cond_span = cond.span;
             let break_stmt_id = HirId(checker.ids.next_hir_id);
             checker.ids.next_hir_id += 1;
@@ -158,23 +158,31 @@ pub(super) fn check_field_walk(
             checker.ids.next_hir_id += 1;
             let stmt_id = HirId(checker.ids.next_hir_id);
             checker.ids.next_hir_id += 1;
+            let break_block = HirBlock::simple(
+                vec![HirStatement {
+                    id: break_stmt_id,
+                    kind: HirStatementKind::Break,
+                    span: cond_span,
+                }],
+                None,
+                cond_span,
+            );
+            let (then_block, else_block) = match guard.polarity {
+                radix_hir::HirLoopGuardPolarity::While => (
+                    HirBlock::simple(Vec::new(), None, cond_span),
+                    Some(break_block),
+                ),
+                radix_hir::HirLoopGuardPolarity::Until => (break_block, None),
+            };
             let guard_stmt = HirStatement {
                 id: stmt_id,
                 kind: HirStatementKind::Expr(HirExpression {
                     id: if_id,
                     kind: HirExpressionKind::If {
                         cond: Box::new(cond),
-                        then_block: HirBlock::simple(
-                            vec![HirStatement {
-                                id: break_stmt_id,
-                                kind: HirStatementKind::Break,
-                                span: cond_span,
-                            }],
-                            None,
-                            cond_span,
-                        ),
+                        then_block,
                         then_catch: None,
-                        else_block: None,
+                        else_block,
                     },
                     ty: None,
                     span: cond_span,

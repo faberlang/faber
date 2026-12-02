@@ -58,7 +58,7 @@ fn carried_reduce_artifact(state_ty: Option<TypeId>) -> crate::artifact::HirArti
                 span: Span::default(),
             }),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: loop_body,
             mutable: false,

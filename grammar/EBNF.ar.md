@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= 'طالما' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? (('متغير' | 'ليكن') itera_binding)? ('إلى_أن' expression)? ('إذا' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'كرر' (itera_clause (',' itera_clause)* | 'عن' expression) apud_clause? filum_clause? (('متغير' | 'ليكن') itera_binding)? (('طالما' | 'إلى_أن') expression)? ('إذا' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('من' | 'نطاق') expression ('مع' expression)* | implied_range ('مع' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `طابق` | pattern match |
 | Declarations | `تمايز` | tagged union |
 | Control | `إلى_أن` | `for`-head stop guard (en `until`); contextual |
-| Control | `طالما` | while / postfix until |
+| Control | `طالما` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `ذات` | self |
 | Control | `اختر` | switch |
 | Control | `إذن` | compact statement-body joint |

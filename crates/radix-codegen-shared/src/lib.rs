@@ -40,7 +40,7 @@ pub mod conversio_arm;
 pub mod decimal;
 /// Exact-type classification of an entry tail as a process status.
 pub mod entry_exit;
-/// Materializing first-class `for` head guards (`until` / `if`) for source emitters.
+/// Materializing first-class `for` head guards (`while` / `until` / `if`) for source emitters.
 pub mod for_guards;
 /// Text-only structured branch, switch, and loop frame builders.
 pub mod frame;

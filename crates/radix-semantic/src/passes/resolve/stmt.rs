@@ -1009,8 +1009,8 @@ fn resolve_itera_clauses(
     errors: &mut Vec<SemanticError>,
 ) {
     let Some(clause) = stmt.clauses.get(index) else {
-        if let Some(until) = &stmt.until {
-            resolve_expr(resolver, interner, until, errors);
+        if let Some(guard) = &stmt.guard {
+            resolve_expr(resolver, interner, &guard.cond, errors);
         }
         if let Some(filter) = &stmt.filter {
             resolve_expr(resolver, interner, filter, errors);
@@ -1030,8 +1030,8 @@ fn resolve_itera_clauses(
         for (group_index, bindings) in stmt.bindings.iter().enumerate().skip(index + 1) {
             resolve_itera_binding_group(resolver, interner, stmt, group_index, bindings, errors);
         }
-        if let Some(until) = &stmt.until {
-            resolve_expr(resolver, interner, until, errors);
+        if let Some(guard) = &stmt.guard {
+            resolve_expr(resolver, interner, &guard.cond, errors);
         }
         if let Some(filter) = &stmt.filter {
             resolve_expr(resolver, interner, filter, errors);

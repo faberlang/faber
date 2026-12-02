@@ -1,0 +1,22 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-multi-head-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "`while` is refused on a comma multi-head `for` loop."
+no_expected = "rejects"
+diagnostic = "E1827"
+diagnostics = ["E1827"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    for exclusive 3, exclusive 3 let i, j while i ≺ 2 {
+        print i + j
+    }
+}

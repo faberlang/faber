@@ -761,7 +761,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 binding,
                 iter,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body: block,
                 mutable,
@@ -780,8 +780,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 for stmt in &block.statements[..prelude_end] {
                     self.visit_stmt(stmt);
                 }
-                if let Some(until) = until {
-                    self.visit_expr(until);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.visit_expr(filter);
@@ -797,7 +797,7 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 sources,
                 bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 mutable,
@@ -817,8 +817,8 @@ impl HirVisitor for DefiniteAssignmentChecker<'_> {
                 for stmt in &body.statements[..prelude_end] {
                     self.visit_stmt(stmt);
                 }
-                if let Some(until) = until {
-                    self.visit_expr(until);
+                if let Some(guard) = guard {
+                    self.visit_expr(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.visit_expr(filter);

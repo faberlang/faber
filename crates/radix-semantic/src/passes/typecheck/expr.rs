@@ -1077,7 +1077,7 @@ impl TypeChecker<'_> {
             expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Empty) {
                 HirExpressionKind::For {
                     iter,
-                    until,
+                    guard,
                     filter,
                     body,
                     ..
@@ -1087,7 +1087,7 @@ impl TypeChecker<'_> {
                     name_binding_name: field_walk.name_binding_name,
                     value_binding: field_walk.value_binding,
                     value_binding_name: field_walk.value_binding_name,
-                    until,
+                    guard,
                     filter,
                     authored_body: Box::new(body),
                     steps: field_walk.steps,
@@ -1597,7 +1597,7 @@ impl TypeChecker<'_> {
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         guard_prelude_len: &mut usize,
-        until: Option<&mut HirExpression>,
+        guard: Option<&mut radix_hir::HirLoopGuard>,
         filter: Option<&mut HirExpression>,
         block: &mut HirBlock,
         field_walk: &mut Option<super::for_fields::FieldWalk>,
@@ -1762,7 +1762,7 @@ impl TypeChecker<'_> {
                 binding_name,
                 mutable,
                 iter,
-                until.as_deref(),
+                guard.as_deref(),
                 filter.as_deref(),
                 block,
                 iter.span,
@@ -1983,7 +1983,7 @@ impl TypeChecker<'_> {
         self.check_loop_block_guarded_over(
             std::iter::once(&**iter),
             *guard_prelude_len,
-            until,
+            guard,
             filter,
             block,
         );

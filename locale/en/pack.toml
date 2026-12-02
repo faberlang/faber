@@ -8305,3 +8305,27 @@ help = "execute the conversion in the reduction body, or select a target with re
 [diagnostics.E1822]
 message = "ⅈ applies only to signed binary float or complex values"
 help = "apply ⅈ to a signed binary float or complex value"
+
+[diagnostics.E1823]
+message = "`{dum}` must precede `{si}` in a `{itera}` loop head"
+help = "write `{dum} <cond>` before `{si} <cond>` on the loop head"
+
+[diagnostics.E1824]
+message = "a `{itera}` loop head allows at most one `{dum}` guard"
+help = "combine continuation conditions with `{et}` in one `{dum}` clause"
+
+[diagnostics.E1825]
+message = "a `{itera}` loop head cannot combine `{dum}` and `{donec}`"
+help = "use either one `{dum}` continuation guard or one `{donec}` stop guard on the loop head"
+
+[diagnostics.E1826]
+message = "`{dum}` is not allowed on a `{reducta}` head"
+help = "reductions do not take a `{dum}` continuation guard; use `{si}` to filter elements, or a carried `{reducta}` with `{siste}`"
+
+[diagnostics.E1827]
+message = "`{dum}` is not allowed on a comma multi-head `{itera}` loop"
+help = "use nested `{itera}` loops or a single-clause `{itera}` (or lockstep `{cum}`) head"
+
+[diagnostics.E1828]
+message = "`{dum}` is not allowed on a `{filum}` loop"
+help = "remove `{dum}` from the `{filum}` loop or move the continuation check to a sequential loop"

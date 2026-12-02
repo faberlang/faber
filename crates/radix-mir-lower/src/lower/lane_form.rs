@@ -740,11 +740,11 @@ impl FunctionBuilder<'_> {
                     .push((*def_id, i128::from(*bound) - 1));
             }
         }
-        let (guard_prelude_len, until, filter) = super::control::loop_guards(expr);
+        let (guard_prelude_len, guard, filter) = super::control::loop_guards(expr);
         self.with_lane_positive_size_params(extra_positive_params, |builder| {
             builder.with_breakable(Some(done_id), done_id, None, |builder| {
                 if builder
-                    .lower_guarded_loop_body(body, guard_prelude_len, until, filter)
+                    .lower_guarded_loop_body(body, guard_prelude_len, guard, filter)
                     .is_none()
                 {
                     return;
@@ -927,7 +927,7 @@ impl FunctionBuilder<'_> {
             coordinates,
             filum: Some(_),
             iter,
-            until: None,
+            guard: None,
             filter: None,
             body,
             ..
@@ -984,7 +984,7 @@ impl FunctionBuilder<'_> {
                     binding,
                     iter,
                     guard_prelude_len: 0,
-                    until: None,
+                    guard: None,
                     filter: None,
                     body: loop_body,
                     mutable: false,

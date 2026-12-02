@@ -1,0 +1,22 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-reduction-reject"
+kind = "reject"
+category = "loop"
+grammar = ["reducta_expr"]
+canonical = false
+summary = "`while` is refused on a reduction head."
+no_expected = "rejects"
+diagnostic = "E1826"
+diagnostics = ["E1826"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+    let int s ← reduce via sum from xs let x while x ≺ 3 { return x }
+    print s
+}

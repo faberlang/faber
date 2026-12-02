@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-duplicate-while-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "Duplicate `while` guards on a `for` loop head are refused."
+no_expected = "rejects"
+diagnostic = "E1824"
+diagnostics = ["E1824"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x while x ≻ 0 while x ≺ 3 {
+        print x
+    }
+}

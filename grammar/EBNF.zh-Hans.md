@@ -339,7 +339,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [164] dum_stmt
 dum_stmt ::= '当' expression (block_stmt | ergo_joint statement) cape_clause?
 # [165] itera_stmt
-itera_stmt ::= '遍历' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? filum_clause? (('变量' | '设') itera_binding)? ('直到' expression)? ('如果' expression)? (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= '遍历' (itera_clause (',' itera_clause)* | '借自' expression) apud_clause? filum_clause? (('变量' | '设') itera_binding)? (('当' | '直到') expression)? ('如果' expression)? (block_stmt | ergo_joint statement) cape_clause?
 # [166] itera_clause
 itera_clause ::= ('取自' | '范围') expression ('与' expression)* | implied_range ('与' (implied_range | expression))* | unbounded_range
 # [167] implied_range
@@ -1109,7 +1109,7 @@ productions. It is not a second keyword authority.
 | Control | `匹配` | pattern match |
 | Declarations | `判别` | tagged union |
 | Control | `直到` | `for`-head stop guard (en `until`); contextual |
-| Control | `当` | while / postfix until |
+| Control | `当` | `for`-head continuation guard (en `while`), standalone while / postfix while |
 | Objects | `自身` | self |
 | Control | `选择` | switch |
 | Control | `则` | compact statement-body joint |

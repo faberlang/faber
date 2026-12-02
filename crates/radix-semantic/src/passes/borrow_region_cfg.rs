@@ -671,7 +671,7 @@ impl Builder {
             HirExpressionKind::For {
                 iter: source,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -679,14 +679,14 @@ impl Builder {
                 expression,
                 std::slice::from_ref(&**source),
                 *guard_prelude_len,
-                until.as_deref(),
+                guard.as_ref().map(|g| &*g.cond),
                 filter.as_deref(),
                 body,
             ),
             HirExpressionKind::ForLockstep {
                 sources: iterables,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -694,7 +694,7 @@ impl Builder {
                 expression,
                 iterables,
                 *guard_prelude_len,
-                until.as_deref(),
+                guard.as_ref().map(|g| &*g.cond),
                 filter.as_deref(),
                 body,
             ),
@@ -990,7 +990,7 @@ impl Builder {
         expression: &HirExpression,
         sources: &[HirExpression],
         guard_prelude_len: usize,
-        until: Option<&HirExpression>,
+        guard_cond: Option<&HirExpression>,
         filter: Option<&HirExpression>,
         body: &HirBlock,
     ) -> Result<Fragment, CfgError> {
@@ -1011,7 +1011,7 @@ impl Builder {
             break_to: exit,
             continue_to: Some(header),
         });
-        let body_fragment = if until.is_none() && filter.is_none() {
+        let body_fragment = if guard_cond.is_none() && filter.is_none() {
             self.build_block(body)
         } else {
             let prelude_end = guard_prelude_len.min(body.statements.len());
@@ -1027,12 +1027,13 @@ impl Builder {
                 }
             }
             if ok.is_ok()
-                && let Some(until_expr) = until
+                && let Some(guard_expr) = guard_cond
             {
-                match self.build_expression(until_expr) {
-                    Ok(until_frag) => {
-                        self.sequence(&mut combined, until_frag);
-                        // When `until` is true, control exits the loop directly.
+                match self.build_expression(guard_expr) {
+                    Ok(guard_frag) => {
+                        self.sequence(&mut combined, guard_frag);
+                        // When the termination guard fires (`while` false or `until` true),
+                        // control exits the loop directly.
                         self.connect_normals(&combined, exit, CfgEdgeKind::LoopExit);
                     }
                     Err(err) => ok = Err(err),

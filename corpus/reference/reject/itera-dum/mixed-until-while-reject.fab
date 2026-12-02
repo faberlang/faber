@@ -1,0 +1,24 @@
++++ toml
+embed = true
+locale = "en"
+term = "itera-dum-mixed-until-while-reject"
+kind = "reject"
+category = "loop"
+grammar = ["itera_stmt"]
+canonical = false
+summary = "Combining `until` and `while` on a `for` loop head is refused."
+no_expected = "rejects"
+diagnostic = "E1825"
+diagnostics = ["E1825"]
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let list<int> xs ← [1, 2, 3]
+
+    for from xs let x until x ≡ 2 while x ≻ 0 {
+        print x
+    }
+}

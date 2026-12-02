@@ -429,9 +429,9 @@ fn expr_terminates(
             is_literal_true(cond) && !contains_rumpe_block(body)
         }
         HirExpressionKind::For {
-            iter, until, body, ..
+            iter, guard, body, ..
         } if radix_hir::is_unbounded_intervallum(iter) => {
-            until.is_none() && !contains_rumpe_block(body)
+            guard.is_none() && !contains_rumpe_block(body)
         }
         // Both paths are required even if the body cannot throw. This pass
         // does not prove catch reachability or infer a return from a catch's

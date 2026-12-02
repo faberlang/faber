@@ -832,7 +832,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
                     binding_ty: None,
                     iter: Box::new(path(HirId(51), y, Some(y_ty))),
                     guard_prelude_len: 0,
-                    until: None,
+                    guard: None,
                     filter: None,
                     body: HirBlock {
                         statements: vec![HirStatement {
@@ -991,7 +991,7 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
             binding_ty: None,
             iter: source,
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(
                 vec![HirStatement { id: HirId(108), kind: HirStatementKind::Expr(update), span }],
@@ -1398,7 +1398,7 @@ fn lane_region_preserves_authored_mode_and_lowers_group_body() {
                 binding_ty: Some(fixture.result_ty),
                 iter: Box::new(iter),
                 guard_prelude_len: 0,
-                until: None,
+                guard: None,
                 filter: None,
                 body,
                 mutable: false,
@@ -1538,7 +1538,7 @@ fn group_region_refuses_nested_lane_sites_before_lowering() {
             binding_ty: Some(fixture.result_ty),
             iter: Box::new(source.clone()),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body,
             mutable: false,

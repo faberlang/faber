@@ -630,7 +630,7 @@ impl HirVisitor for TaintScan<'_, '_> {
             HirExpressionKind::Loop(body) => self.loop_body(body),
             HirExpressionKind::For {
                 iter,
-                until,
+                guard,
                 filter,
                 body,
                 binding,
@@ -651,15 +651,15 @@ impl HirVisitor for TaintScan<'_, '_> {
                 if self.is_tainted(iter) {
                     self.tainted.insert(*binding);
                 }
-                if let Some(until) = until {
-                    self.check_loop_condition(until);
+                if let Some(guard) = guard {
+                    self.check_loop_condition(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_loop_condition(filter);
                 }
                 self.loop_body(body);
-                if let Some(until) = until {
-                    self.check_loop_condition(until);
+                if let Some(guard) = guard {
+                    self.check_loop_condition(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_loop_condition(filter);
@@ -667,7 +667,7 @@ impl HirVisitor for TaintScan<'_, '_> {
             }
             HirExpressionKind::ForLockstep {
                 sources,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -675,15 +675,15 @@ impl HirVisitor for TaintScan<'_, '_> {
                 for source in sources {
                     self.visit_expr(source);
                 }
-                if let Some(until) = until {
-                    self.check_loop_condition(until);
+                if let Some(guard) = guard {
+                    self.check_loop_condition(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_loop_condition(filter);
                 }
                 self.loop_body(body);
-                if let Some(until) = until {
-                    self.check_loop_condition(until);
+                if let Some(guard) = guard {
+                    self.check_loop_condition(&guard.cond);
                 }
                 if let Some(filter) = filter {
                     self.check_loop_condition(filter);

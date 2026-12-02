@@ -58,7 +58,7 @@ fn threaded_loop(interner: &mut Interner, mode: radix_hir::HirFilumMode) -> HirE
                 span: Span::default(),
             }),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(Vec::new(), None, Span::default()),
             mutable: false,

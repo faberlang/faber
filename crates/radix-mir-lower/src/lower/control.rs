@@ -282,12 +282,12 @@ struct FilumTermFunction<'a> {
     expr: &'a HirExpression,
 }
 
-/// Extract `(guard_prelude_len, until, filter)` from a `For` or `ForLockstep` HIR node.
-pub(super) fn loop_guards(expr: &HirExpression) -> (usize, Option<&HirExpression>, Option<&HirExpression>) {
+/// Extract `(guard_prelude_len, guard, filter)` from a `For` or `ForLockstep` HIR node.
+pub(super) fn loop_guards(expr: &HirExpression) -> (usize, Option<&radix_hir::HirLoopGuard>, Option<&HirExpression>) {
     match &expr.kind {
-        HirExpressionKind::For { guard_prelude_len, until, filter, .. }
-        | HirExpressionKind::ForLockstep { guard_prelude_len, until, filter, .. } => {
-            (*guard_prelude_len, until.as_deref(), filter.as_deref())
+        HirExpressionKind::For { guard_prelude_len, guard, filter, .. }
+        | HirExpressionKind::ForLockstep { guard_prelude_len, guard, filter, .. } => {
+            (*guard_prelude_len, guard.as_ref(), filter.as_deref())
         }
         _ => (0, None, None),
     }
@@ -311,7 +311,7 @@ struct RangeIteraLowering<'a> {
     implied_start: bool,
     kind: HirRangeKind,
     guard_prelude_len: usize,
-    until: Option<&'a HirExpression>,
+    guard: Option<&'a radix_hir::HirLoopGuard>,
     filter: Option<&'a HirExpression>,
     body: Option<&'a HirBlock>,
     /// Binder-conversion prelude for a range reduction: one initialized local per
@@ -461,7 +461,7 @@ struct ArrayIteraLowering<'a> {
     name: Symbol,
     iter: &'a HirExpression,
     guard_prelude_len: usize,
-    until: Option<&'a HirExpression>,
+    guard: Option<&'a radix_hir::HirLoopGuard>,
     filter: Option<&'a HirExpression>,
     body: &'a HirBlock,
     span: Span,
@@ -697,7 +697,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
-        let (guard_prelude_len, until, filter) = loop_guards(expr);
+        let (guard_prelude_len, guard, filter) = loop_guards(expr);
         match mode {
             HirForMode::Range => {
                 if let HirExpressionKind::Range { start, end, step, kind, implied_start, .. } = &iter.kind {
@@ -712,7 +712,7 @@ impl FunctionBuilder<'_> {
                         implied_start: *implied_start,
                         kind: *kind,
                         guard_prelude_len,
-                        until,
+                        guard,
                         filter,
                         body: Some(body),
                         prelude: None,
@@ -751,7 +751,7 @@ impl FunctionBuilder<'_> {
                         name,
                         iter,
                         guard_prelude_len,
-                        until,
+                        guard,
                         filter,
                         body,
                         span: expr.span,
@@ -768,7 +768,7 @@ impl FunctionBuilder<'_> {
                     name,
                     iter,
                     guard_prelude_len,
-                    until,
+                    guard,
                     filter,
                     body,
                     span: expr.span,
@@ -1037,38 +1037,42 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(target), span);
     }
 
-    /// Lower a loop body with optional head-binding prelude statements, `until`
-    /// (`donec`) stop guard, and `if` (`si`) filter guard inside the active
-    /// `BreakableContext`.
+    /// Lower a loop body with optional head-binding prelude statements,
+    /// termination guard (`while` / `dum` or `until` / `donec`), and `if` (`si`)
+    /// filter guard inside the active `BreakableContext`.
     pub(super) fn lower_guarded_loop_body(
         &mut self,
         body: &HirBlock,
         guard_prelude_len: usize,
-        until: Option<&HirExpression>,
+        guard: Option<&radix_hir::HirLoopGuard>,
         filter: Option<&HirExpression>,
     ) -> Option<()> {
-        if until.is_none() && filter.is_none() {
+        if guard.is_none() && filter.is_none() {
             self.visit_block(body);
             return Some(());
         }
         let prelude_end = guard_prelude_len.min(body.statements.len());
         if prelude_end == 0 {
             if self.current_is_open()
-                && let Some(until_expr) = until
+                && let Some(guard) = guard
             {
-                let cond = self.lower_expr_value(until_expr)?;
+                let cond = self.lower_expr_value(&guard.cond)?;
                 if self.current_is_open() {
                     if let Some(context) = self.scopes.breakables.last_mut() {
                         context.rumpe_used = true;
                         let target = context.rumpe_target;
                         let cont_id = self.fresh_block(body.span);
+                        let (then_block, else_block) = match guard.polarity {
+                            radix_hir::HirLoopGuardPolarity::While => (cont_id, target),
+                            radix_hir::HirLoopGuardPolarity::Until => (target, cont_id),
+                        };
                         self.terminate_current(
-                            MirTerminatorKind::Branch { condition: cond, then_block: target, else_block: cont_id },
-                            until_expr.span,
+                            MirTerminatorKind::Branch { condition: cond, then_block, else_block },
+                            guard.cond.span,
                         );
                         self.switch_to(cont_id);
                     } else {
-                        self.lower_rumpe(until_expr.span);
+                        self.lower_rumpe(guard.cond.span);
                     }
                 }
             }
@@ -1115,18 +1119,22 @@ impl FunctionBuilder<'_> {
         }
 
         if self.current_is_open()
-            && let Some(until_expr) = until
+            && let Some(guard) = guard
         {
-            let cond = self.lower_expr_value(until_expr)?;
+            let cond = self.lower_expr_value(&guard.cond)?;
             if self.current_is_open() {
-                let break_id = self.fresh_block(until_expr.span);
+                let break_id = self.fresh_block(guard.cond.span);
                 let cont_id = self.fresh_block(body.span);
+                let (then_block, else_block) = match guard.polarity {
+                    radix_hir::HirLoopGuardPolarity::While => (cont_id, break_id),
+                    radix_hir::HirLoopGuardPolarity::Until => (break_id, cont_id),
+                };
                 self.terminate_current(
-                    MirTerminatorKind::Branch { condition: cond, then_block: break_id, else_block: cont_id },
-                    until_expr.span,
+                    MirTerminatorKind::Branch { condition: cond, then_block, else_block },
+                    guard.cond.span,
                 );
                 self.switch_to(break_id);
-                self.lower_rumpe(until_expr.span);
+                self.lower_rumpe(guard.cond.span);
                 self.switch_to(cont_id);
             }
         }

@@ -520,7 +520,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             binding_name: name,
             filum: _,
             iter,
-            until,
+            guard,
             filter,
             body: block,
             ..
@@ -531,8 +531,8 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             // The `thread lane` directive binds nothing, so it visits no def.
             visitor.visit_def(*def_id, *name);
             visitor.visit_expr(iter);
-            if let Some(until) = until {
-                visitor.visit_expr(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr(&guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr(filter);
@@ -543,7 +543,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             sources,
             coordinates,
             bindings,
-            until,
+            guard,
             filter,
             body,
             ..
@@ -557,8 +557,8 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             for source in sources {
                 visitor.visit_expr(source);
             }
-            if let Some(until) = until {
-                visitor.visit_expr(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr(&guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr(filter);
@@ -571,7 +571,7 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             name_binding_name,
             value_binding,
             value_binding_name,
-            until,
+            guard,
             filter,
             authored_body,
             steps,
@@ -579,8 +579,8 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
             visitor.visit_expr(source);
             visitor.visit_def(*name_binding, *name_binding_name);
             visitor.visit_def(*value_binding, *value_binding_name);
-            if let Some(until) = until {
-                visitor.visit_expr(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr(&guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr(filter);
@@ -1387,7 +1387,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             binding_name: name,
             filum: _,
             iter,
-            until,
+            guard,
             filter,
             body: block,
             ..
@@ -1398,8 +1398,8 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             // The `thread lane` directive binds nothing, so it visits no def.
             visitor.visit_def(*def_id, *name);
             visitor.visit_expr_mut(iter);
-            if let Some(until) = until {
-                visitor.visit_expr_mut(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr_mut(&mut guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr_mut(filter);
@@ -1410,7 +1410,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             sources,
             coordinates,
             bindings,
-            until,
+            guard,
             filter,
             body,
             ..
@@ -1424,8 +1424,8 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             for source in sources {
                 visitor.visit_expr_mut(source);
             }
-            if let Some(until) = until {
-                visitor.visit_expr_mut(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr_mut(&mut guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr_mut(filter);
@@ -1438,7 +1438,7 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             name_binding_name,
             value_binding,
             value_binding_name,
-            until,
+            guard,
             filter,
             authored_body,
             steps,
@@ -1446,8 +1446,8 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
             visitor.visit_expr_mut(source);
             visitor.visit_def(*name_binding, *name_binding_name);
             visitor.visit_def(*value_binding, *value_binding_name);
-            if let Some(until) = until {
-                visitor.visit_expr_mut(until);
+            if let Some(guard) = guard {
+                visitor.visit_expr_mut(&mut guard.cond);
             }
             if let Some(filter) = filter {
                 visitor.visit_expr_mut(filter);

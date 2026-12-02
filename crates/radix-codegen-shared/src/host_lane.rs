@@ -77,7 +77,7 @@ pub fn host_lane_plan(
         binding,
         binding_ty,
         iter,
-        until,
+        guard,
         filter,
         body,
         ..
@@ -85,7 +85,7 @@ pub fn host_lane_plan(
     else {
         return HostLanePlan::Sequential(HostLaneReason::NotHostLaneIteration);
     };
-    if until.is_some() || filter.is_some() {
+    if guard.is_some() || filter.is_some() {
         return HostLanePlan::Sequential(HostLaneReason::UnsupportedBody);
     }
     if coordinates.len() != 1 {
@@ -205,7 +205,7 @@ pub fn host_lane_copy_candidate(
         binding_ty: Some(binding_ty),
         mutable: false,
         iter,
-        until: None,
+        guard: None,
         filter: None,
         body,
         ..
@@ -455,7 +455,7 @@ impl ScanState<'_> {
                 coordinates,
                 binding,
                 iter,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -466,8 +466,8 @@ impl ScanState<'_> {
                 self.has_inner_loop = true;
                 self.locals.push(*binding);
                 self.locals.extend(coordinates.iter().map(|(id, _)| *id));
-                if let Some(until) = until
-                    && !self.expression(until)
+                if let Some(guard) = guard
+                    && !self.expression(&guard.cond)
                 {
                     return false;
                 }

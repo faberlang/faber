@@ -734,7 +734,7 @@ fn collect_expr_defs(
             coordinates,
             binding: def_id,
             iter: iterable,
-            until,
+            guard,
             filter,
             body,
             ..
@@ -744,8 +744,8 @@ fn collect_expr_defs(
             }
             registry.insert(*def_id);
             collect_expr_defs(iterable, registry);
-            if let Some(until) = until {
-                collect_expr_defs(until, registry);
+            if let Some(guard) = guard {
+                collect_expr_defs(&guard.cond, registry);
             }
             if let Some(filter) = filter {
                 collect_expr_defs(filter, registry);
@@ -756,7 +756,7 @@ fn collect_expr_defs(
             sources,
             coordinates,
             bindings,
-            until,
+            guard,
             filter,
             body,
             ..
@@ -770,8 +770,8 @@ fn collect_expr_defs(
             for source in sources {
                 collect_expr_defs(source, registry);
             }
-            if let Some(until) = until {
-                collect_expr_defs(until, registry);
+            if let Some(guard) = guard {
+                collect_expr_defs(&guard.cond, registry);
             }
             if let Some(filter) = filter {
                 collect_expr_defs(filter, registry);
@@ -784,7 +784,7 @@ fn collect_expr_defs(
             source,
             name_binding,
             value_binding,
-            until,
+            guard,
             filter,
             authored_body,
             steps,
@@ -793,8 +793,8 @@ fn collect_expr_defs(
             registry.insert(*name_binding);
             registry.insert(*value_binding);
             collect_expr_defs(source, registry);
-            if let Some(until) = until {
-                collect_expr_defs(until, registry);
+            if let Some(guard) = guard {
+                collect_expr_defs(&guard.cond, registry);
             }
             if let Some(filter) = filter {
                 collect_expr_defs(filter, registry);
@@ -1326,14 +1326,14 @@ fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::For {
                 iter: iterable,
-                until,
+                guard,
                 filter,
                 body,
                 ..
             } => {
                 collect_expr(iterable, registry);
-                if let Some(until) = until {
-                    collect_expr(until, registry);
+                if let Some(guard) = guard {
+                    collect_expr(&guard.cond, registry);
                 }
                 if let Some(filter) = filter {
                     collect_expr(filter, registry);
@@ -1342,7 +1342,7 @@ fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::ForLockstep {
                 sources,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -1350,8 +1350,8 @@ fn collect_hir_registry_for_hir<'a>(
                 for source in sources {
                     collect_expr(source, registry);
                 }
-                if let Some(until) = until {
-                    collect_expr(until, registry);
+                if let Some(guard) = guard {
+                    collect_expr(&guard.cond, registry);
                 }
                 if let Some(filter) = filter {
                     collect_expr(filter, registry);
@@ -1360,15 +1360,15 @@ fn collect_hir_registry_for_hir<'a>(
             }
             HirExpressionKind::ForFields {
                 source,
-                until,
+                guard,
                 filter,
                 authored_body,
                 steps,
                 ..
             } => {
                 collect_expr(source, registry);
-                if let Some(until) = until {
-                    collect_expr(until, registry);
+                if let Some(guard) = guard {
+                    collect_expr(&guard.cond, registry);
                 }
                 if let Some(filter) = filter {
                     collect_expr(filter, registry);
@@ -2852,7 +2852,7 @@ pub(crate) fn validate_referential_integrity(
                 binding_name: sym,
                 iter: iterable,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -2871,8 +2871,8 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_def(*def_id)?;
                 checks.check_symbol(*sym)?;
                 validate_expr(iterable, checks)?;
-                if let Some(until) = until {
-                    validate_expr(until, checks)?;
+                if let Some(guard) = guard {
+                    validate_expr(&guard.cond, checks)?;
                 }
                 if let Some(filter) = filter {
                     validate_expr(filter, checks)?;
@@ -2884,7 +2884,7 @@ pub(crate) fn validate_referential_integrity(
                 coordinates,
                 bindings,
                 guard_prelude_len,
-                until,
+                guard,
                 filter,
                 body,
                 ..
@@ -2913,8 +2913,8 @@ pub(crate) fn validate_referential_integrity(
                 for source in sources {
                     validate_expr(source, checks)?;
                 }
-                if let Some(until) = until {
-                    validate_expr(until, checks)?;
+                if let Some(guard) = guard {
+                    validate_expr(&guard.cond, checks)?;
                 }
                 if let Some(filter) = filter {
                     validate_expr(filter, checks)?;

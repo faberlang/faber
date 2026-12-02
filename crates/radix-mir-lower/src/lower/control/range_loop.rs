@@ -177,7 +177,7 @@ impl FunctionBuilder<'_> {
                         }
                     }
                     if builder.current_is_open() {
-                        builder.lower_guarded_loop_body(body, range.guard_prelude_len, range.until, range.filter)?;
+                        builder.lower_guarded_loop_body(body, range.guard_prelude_len, range.guard, range.filter)?;
                     }
                     Some(())
                 }
@@ -327,7 +327,9 @@ impl FunctionBuilder<'_> {
 
         let track_counter = range.binding.is_some_and(|binding| {
             block_reads_def(body, binding)
-                || range.until.is_some_and(|u| expr_reads_def(u, binding))
+                || range
+                    .guard
+                    .is_some_and(|g| expr_reads_def(&g.cond, binding))
                 || range.filter.is_some_and(|f| expr_reads_def(f, binding))
         });
 
@@ -347,7 +349,7 @@ impl FunctionBuilder<'_> {
         if track_counter && let Some(binder) = binder {
             self.copy_range_binder(binder, index, index_ty, range.span);
         }
-        let body_ok = self.lower_guarded_loop_body(body, range.guard_prelude_len, range.until, range.filter);
+        let body_ok = self.lower_guarded_loop_body(body, range.guard_prelude_len, range.guard, range.filter);
         let loop_rumpe_used = self
             .scopes
             .breakables

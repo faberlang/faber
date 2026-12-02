@@ -165,7 +165,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
             binding_ty: None,
             iter: Box::new(path_expr(21, DefId(3))),
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: stop_then_next_body(DefId(9), DefId(10)),
             mutable: false,
@@ -180,7 +180,7 @@ fn lockstep_and_comma_nest_with_at_and_stop_emit_en_and_la() {
             coordinates: vec![(DefId(5), i)],
             bindings: vec![(DefId(7), x), (DefId(8), hole)],
             guard_prelude_len: 0,
-            until: None,
+            guard: None,
             filter: None,
             body: HirBlock::simple(
                 vec![HirStatement {
@@ -277,7 +277,7 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
                     binding_ty: None,
                     iter: Box::new(implied_range),
                     guard_prelude_len: 0,
-                    until: None,
+                    guard: None,
                     filter: None,
                     body: HirBlock::simple(
                         vec![HirStatement {
@@ -316,7 +316,7 @@ fn name_hole_only_binders_are_omitted_and_implied_range_and_ref_preserve_forms()
                     binding_ty: None,
                     iter: Box::new(path_expr(53, DefId(1))),
                     guard_prelude_len: 0,
-                    until: None,
+                    guard: None,
                     filter: None,
                     body: HirBlock::simple(
                         vec![HirStatement {
@@ -405,7 +405,7 @@ fn leading_body_destructure_of_non_loop_subject_stays_in_body() {
                     binding_ty: None,
                     iter: Box::new(path_expr(205, DefId(1))),
                     guard_prelude_len: 0,
-                    until: None,
+                    guard: None,
                     filter: None,
                     body: HirBlock::simple(
                         vec![

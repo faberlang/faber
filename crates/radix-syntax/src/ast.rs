@@ -1213,14 +1213,33 @@ pub struct ForStmt {
     pub filum: Option<Ident>,
     /// Authored reassignment policy for introduced bindings.
     pub mutability: AstMutability,
-    /// Optional `donec <cond>` (`until <cond>`) stop guard after binders.
-    pub until: Option<Expr>,
-    /// Optional `si <cond>` (`if <cond>`) filter guard after binders and `donec`.
+    /// Optional termination guard (`dum <cond>` / `while <cond>` or `donec <cond>` / `until <cond>`)
+    /// after binders.
+    pub guard: Option<ForGuard>,
+    /// Optional `si <cond>` (`if <cond>`) filter guard after binders and any termination guard.
     pub filter: Option<Expr>,
     /// Authored body; execution and body legality are handled after parsing.
     pub body: IfBody,
     /// Attached error-handler clause, or `None` when no `cape` was written.
     pub catch: Option<CatchClause>,
+}
+
+/// Polarity of a `for` (`itera`) head termination guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ForGuardPolarity {
+    /// Continuation guard (`dum <cond>`, en `while <cond>`): breaks when false.
+    While,
+    /// Stop guard (`donec <cond>`, en `until <cond>`): breaks when true.
+    Until,
+}
+
+/// Optional `for` (`itera`) head termination guard pairing authored polarity with condition.
+#[derive(Debug)]
+pub struct ForGuard {
+    /// Authored guard polarity (`dum` / `while` vs `donec` / `until`).
+    pub polarity: ForGuardPolarity,
+    /// Guard condition expression.
+    pub cond: Expr,
 }
 
 /// Iteration source mode; semantic lowering selects element, key, or range behavior.

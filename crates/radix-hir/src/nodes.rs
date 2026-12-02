@@ -2380,16 +2380,16 @@ pub enum HirExpressionKind {
         iter: Box<HirExpression>,
         /// Number of leading statements in `body` that establish head bindings
         /// (range coordinate local, destructuring pattern projections, or binder
-        /// conversion local) and therefore execute before `until` and `filter`.
+        /// conversion local) and therefore execute before `guard` and `filter`.
         #[serde(default)]
         guard_prelude_len: usize,
-        /// Optional stop guard (`donec <cond>`, en `until <cond>`), evaluated on
-        /// each iteration after head bindings and before `filter` and the body.
-        /// Breaks out of the loop when true.
+        /// Optional termination guard (`dum <cond>` / `while <cond>` or `donec <cond>` /
+        /// `until <cond>`), evaluated on each iteration after head bindings and before
+        /// `filter` and the body.
         #[serde(default)]
-        until: Option<Box<HirExpression>>,
+        guard: Option<HirLoopGuard>,
         /// Optional filter guard (`si <cond>`, en `if <cond>`), evaluated after
-        /// `until` and before the body. Skips to the next iteration when false.
+        /// `guard` and before the body. Skips to the next iteration when false.
         #[serde(default)]
         filter: Option<Box<HirExpression>>,
         /// Loop body.
@@ -2414,12 +2414,13 @@ pub enum HirExpressionKind {
         /// Element bindings visible in the body, one per source.
         bindings: Vec<(DefId, Symbol)>,
         /// Number of leading statements in `body` that establish head bindings
-        /// (binder conversion locals) and therefore execute before `until` and `filter`.
+        /// (binder conversion locals) and therefore execute before `guard` and `filter`.
         #[serde(default)]
         guard_prelude_len: usize,
-        /// Optional stop guard (`donec <cond>`, en `until <cond>`).
+        /// Optional termination guard (`dum <cond>` / `while <cond>` or `donec <cond>` /
+        /// `until <cond>`).
         #[serde(default)]
-        until: Option<Box<HirExpression>>,
+        guard: Option<HirLoopGuard>,
         /// Optional filter guard (`si <cond>`, en `if <cond>`).
         #[serde(default)]
         filter: Option<Box<HirExpression>>,
@@ -2454,9 +2455,10 @@ pub enum HirExpressionKind {
         value_binding: DefId,
         /// Source spelling of the value binder.
         value_binding_name: Symbol,
-        /// Optional stop guard (`donec <cond>`, en `until <cond>`) preserved for re-emission.
+        /// Optional termination guard (`dum <cond>` / `while <cond>` or `donec <cond>` /
+        /// `until <cond>`) preserved for re-emission.
         #[serde(default)]
-        until: Option<Box<HirExpression>>,
+        guard: Option<HirLoopGuard>,
         /// Optional filter guard (`si <cond>`, en `if <cond>`) preserved for re-emission.
         #[serde(default)]
         filter: Option<Box<HirExpression>>,
@@ -3284,6 +3286,27 @@ pub enum HirForMode {
 
     /// Iterate numeric ranges from an `ab` loop source.
     Range,
+}
+
+/// Polarity of a first-class `for` (`itera`) head termination guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HirLoopGuardPolarity {
+    /// Continuation guard (`dum <cond>`, en `while <cond>`): breaks when false.
+    While,
+
+    /// Stop guard (`donec <cond>`, en `until <cond>`): breaks when true.
+    Until,
+}
+
+/// First-class `for` (`itera`) head termination guard carrying authored polarity
+/// and condition expression for verbatim re-emission, flow narrowing, and lowering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HirLoopGuard {
+    /// Authored guard polarity (`While` / `dum` vs `Until` / `donec`).
+    pub polarity: HirLoopGuardPolarity,
+
+    /// Guard condition expression.
+    pub cond: Box<HirExpression>,
 }
 
 /// Target of a runtime `↦` conversion after lowering.

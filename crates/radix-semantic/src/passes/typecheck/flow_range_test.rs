@@ -721,3 +721,80 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
         non_bool.diagnostics
     );
 }
+
+#[test]
+fn for_while_seeds_direct_condition_invalidates_before_guard_and_refuses_disallowed_heads() {
+    // 1. `dum i ≺ xs.longitudo()` proves `i ∈ [0, xs.longitudo() - 1]` inside the body,
+    //    so `xs[i]` passes without an out-of-bounds error.
+    let range_proof_src = format!(
+        "{LIST}functio f(lista<numerus> xs, numerus n) → numerus {{\n    varia numerus sum ← 0\n    itera ante n sit i dum i ≺ xs.longitudo() {{\n        sum ← sum + xs[i]\n    }}\n    redde sum\n}}"
+    );
+    let range_proof = test_support::analyze_source_la(&range_proof_src);
+    assert!(
+        range_proof.is_ok(),
+        "`dum i ≺ xs.longitudo()` must prove `xs[i]` in bounds: {:?}",
+        range_proof.diagnostics
+    );
+
+    // 2. `dum cur ≢ nulla` narrows `cur` to non-null directly (no negation) in `si` and body.
+    let null_narrow_src = "functio f(numerus ∪ nihil start) → numerus {\n    varia numerus ∪ nihil cur ← start\n    varia numerus total ← 0\n    itera ∞ dum cur ≢ nulla si cur ≻ 0 {\n        total ← total + cur\n        cur ← nulla\n    }\n    redde total\n}";
+    let null_narrow = test_support::analyze_source_la(null_narrow_src);
+    assert!(
+        null_narrow.is_ok(),
+        "`dum cur ≢ nulla` must narrow `cur` for `si` and body: {:?}",
+        null_narrow.diagnostics
+    );
+
+    // 3. Loop-entry invalidation happens BEFORE checking `dum`: a pre-loop range fact on
+    //    a mutated variable must not survive into the `dum` expression, while `dum m ≺ 100`
+    //    seeds `m < 100` directly into the body.
+    let preloop_killed_src = "functio g(numerus a) → numerus { redde a }\nfunctio f(varia numerus m) → numerus {\n    varia numerus n ← 0\n    si m ≺ 10 {\n        itera ante 5 sit i dum m ≺ 100 {\n            n ← g(m)\n        }\n    }\n    redde n\n}";
+    let seen = reads(preloop_killed_src, "m");
+    assert_eq!(
+        seen.get(1).cloned().flatten(),
+        None,
+        "pre-loop fact on mutable `m` must be invalidated before checking `dum`: {seen:?}"
+    );
+    assert_eq!(
+        seen.get(2).cloned().flatten(),
+        Some(lt(100)),
+        "body must see `m ≺ 100` directly from `dum m ≺ 100`: {seen:?}"
+    );
+
+    // 4. Semantic refusals: multi-head, thread (`filum`), non-bool `dum`.
+    let multi_head = test_support::analyze_source_la(
+        "functio f(lista<numerus> a, lista<numerus> b) → vacuum {\n    itera ex a, ex b sit x, y dum x ≢ 0 {\n        scribe x\n    }\n}",
+    );
+    assert!(
+        multi_head.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopWhileMultiHeadRefused)),
+        "multi-head `dum` must be refused: {:?}",
+        multi_head.diagnostics
+    );
+
+    let thread_head = test_support::analyze_source_la(
+        "@ nucleum\nfunctio f(tensor<f32, [8]> xs, varia tensor<f32, [8]> out) → vacuum {\n    itera ex xs apud [i] filum lane sit x dum x ≻ 0.0 {\n        out[[i]] ← x\n    }\n}",
+    );
+    assert!(
+        thread_head
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopWhileThreadRefused)),
+        "threaded `filum` `dum` must be refused: {:?}",
+        thread_head.diagnostics
+    );
+
+    let non_bool = test_support::analyze_source_la(
+        "functio f(lista<numerus> xs) → vacuum {\n    itera ex xs sit x dum x {\n        scribe x\n    }\n}",
+    );
+    assert!(
+        non_bool
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
+        "non-bool `dum` must be refused with expression_type_mismatch: {:?}",
+        non_bool.diagnostics
+    );
+}

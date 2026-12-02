@@ -91,13 +91,13 @@ impl TypeChecker<'_> {
         self.check_loop_block_guarded_over(sources, 0, None, None, block);
     }
 
-    /// Check a loop body with optional first-class `until` and `if` guards while
-    /// visible source paths are registered as iteration roots.
+    /// Check a loop body with optional first-class termination (`while` / `until`) and `if`
+    /// guards while visible source paths are registered as iteration roots.
     pub(super) fn check_loop_block_guarded_over<'s>(
         &mut self,
         sources: impl IntoIterator<Item = &'s HirExpression>,
         guard_prelude_len: usize,
-        until: Option<&mut HirExpression>,
+        guard: Option<&mut radix_hir::HirLoopGuard>,
         filter: Option<&mut HirExpression>,
         block: &mut HirBlock,
     ) {
@@ -106,7 +106,7 @@ impl TypeChecker<'_> {
         let depth = self.loop_iterated.len();
         self.loop_iterated
             .extend(sources.into_iter().filter_map(iterated_def));
-        self.check_loop_block_guarded(guard_prelude_len, until, filter, block);
+        self.check_loop_block_guarded(guard_prelude_len, guard, filter, block);
         self.loop_iterated.truncate(depth);
     }
 

@@ -754,7 +754,7 @@ impl FunctionBuilder<'_> {
                 implied_start: *implied_start,
                 kind: *kind,
                 guard_prelude_len: 0,
-                until: None,
+                guard: None,
                 filter,
                 body,
                 prelude: conversion.map(|(prelude, _)| prelude),
