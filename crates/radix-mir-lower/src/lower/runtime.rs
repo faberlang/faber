@@ -2224,6 +2224,10 @@ mod omitted_optional_test;
 mod scriptum_optional_test;
 
 #[cfg(test)]
+#[path = "ad_opener_test.rs"]
+mod ad_opener_test;
+
+#[cfg(test)]
 #[path = "lane_coordinate_test.rs"]
 mod lane_coordinate_test;
 

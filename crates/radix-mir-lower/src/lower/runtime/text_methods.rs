@@ -334,21 +334,11 @@ impl FunctionBuilder<'_> {
         let opener_operand = self.lower_expr_value(opener)?;
         let opener_ty = self.expr_ty(opener)?;
         let valor_ty = self.types.primitive(Primitive::Value);
-        let opener_valor = self.runtime_call_value(
-            MirIntrinsic::Convert(MirConversion {
-                store: None,
-                flavor: MirConversionFlavor::Runtime,
-                source_ty: opener_ty,
-                target_ty: MirType::semantic(valor_ty),
-                params: Vec::new(),
-                recovery: None,
-                recovery_block: None,
-                struct_defaults: Vec::new(),
-            }),
-            vec![opener_operand],
-            MirType::semantic(valor_ty),
-            opener.span,
-        );
+        // WHY: an integer constant's MIR carrier is plain `number` / `number<u64>`, not its
+        // possibly narrower HIR contextual width (a fixed-width route opener), and the
+        // validator checks the operand against the declared source. Route the opener
+        // through the shared coercion so the call declares the carrier it receives.
+        let opener_valor = self.convert_operand_to(opener_operand, opener_ty, valor_ty, opener.span);
         self.runtime_call_to_place(
             None,
             MirIntrinsic::ChannelSetOpener,

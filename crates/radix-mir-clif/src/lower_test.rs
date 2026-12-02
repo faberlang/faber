@@ -1633,63 +1633,8 @@ fn byte_list_to_value_uses_the_dynamic_box_runtime() {
     );
 }
 
-#[test]
-fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
-    let mut types = TypeTable::new();
-    let handle = conversation_handle(&mut types);
-    let number = ty(&types, Primitive::Int);
-    let vacuum = ty(&types, Primitive::Void);
-    let mut interner = Interner::new();
-    let route = interner.intern("tempus:monotonicum");
-    let program = single_function(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, handle), local(1, number)],
-        temps: Vec::new(),
-        statements: vec![
-            runtime_call(
-                MirIntrinsic::ChannelOpen,
-                vec![MirOperand::Constant(MirConstant::String(route))],
-                Some(MirPlace::local(MirLocalId(0))),
-                handle,
-            ),
-            runtime_call(
-                MirIntrinsic::ChannelSetOpener,
-                vec![
-                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
-                    MirOperand::Constant(MirConstant::Int(0)),
-                ],
-                None,
-                vacuum,
-            ),
-        ],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: vacuum,
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
-
-    let object = emit_program(
-        &program,
-        &types,
-        &interner,
-        Some(MirFunctionId(0)),
-        ["true", "false", "none", "tuple"].map(str::to_owned),
-        &StructMeta::default(),
-    )
-    .expect("the sync scalar conversation lowers");
-
-    for name in [
-        "__faber_clif_v1_sermo_open",
-        "__faber_clif_v1_sermo_set_opener_i64",
-    ] {
-        let named = object
-            .bytes
-            .windows(name.len())
-            .any(|window| window == name.as_bytes());
-        assert!(named, "the object names {name}");
-    }
-}
+#[path = "lower_ad_opener_test.rs"]
+mod lower_ad_opener_test;
 
 #[test]
 fn conversation_close_family_lowers_through_runtime_entry_points() {
