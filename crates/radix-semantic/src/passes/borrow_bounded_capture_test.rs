@@ -1620,6 +1620,27 @@ fn bounded_named_spread_elements_require_marker() {
 }
 
 #[test]
+fn bounded_nested_spread_checks_each_named_operand_once() {
+    for output in ["let list<list<int, size 4>> out", "let _ out"] {
+        let source = format!(
+            "main {{\n    let list<list<int, size 4>> xs ← [[1]]\n    let list<list<int, size 4>> ys ← [[2]]\n    {output} ← [spread [spread xs, spread ys]]\n    print out[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 2, "{output}: {:?}", result.diagnostics);
+        for (error, operand) in errors.iter().zip(["xs", "ys"]) {
+            assert_eq!(
+                error.diagnostic_id,
+                Some(DiagnosticId::ExplicitValueNeedsMarker)
+            );
+            assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
+            let expected = source.find(&format!("spread {operand}")).unwrap() + "spread ".len();
+            assert_eq!(error.span.start as usize, expected, "{operand}: {error:?}");
+        }
+    }
+}
+
+#[test]
 fn bounded_spread_type_mismatch_keeps_named_refusal() {
     for operand in ["xs", "holder.values"] {
         let source = format!(
