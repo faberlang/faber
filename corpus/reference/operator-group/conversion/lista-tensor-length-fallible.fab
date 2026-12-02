@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "↦"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "alternate_exit_clause", "redde_stmt", "fac_stmt", "cape_clause", "fixum_decl", "array_literal", "conversio_expr", "inline_default", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]

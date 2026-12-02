@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "f16"
 explains = ["f16"]
 kind = "type"

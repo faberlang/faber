@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "u64-parse"
 kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "conversio_expr", "inline_default", "expression", "unary_expr", "literal", "nota_stmt"]

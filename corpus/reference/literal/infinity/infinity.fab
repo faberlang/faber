@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "infinity"
 explains = ["∞"]
 kind = "literal"

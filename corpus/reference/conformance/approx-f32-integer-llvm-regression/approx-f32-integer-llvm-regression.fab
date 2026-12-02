@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "approx-f32-integer-llvm-regression"
 kind = "conformance"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "expression", "literal", "equality", "equality_tail"]

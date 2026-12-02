@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scribe"
 explains = ["scribe"]
 kind = "keyword"

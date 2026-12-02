@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "mixed-width-join"
 kind = "kernel"

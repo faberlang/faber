@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "json"
 kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "genus_decl", "genus_member", "field_decl", "annotation", "annotation_sugar", "braced_annotation", "annotation_name", "functio_decl", "param_list", "parameter", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "optional_suffix", "json_literal", "json_member", "json_value", "json_object", "json_array", "json_string", "json_number", "conversio_expr", "fac_stmt", "fac_block", "cape_clause", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "extract_field", "expression", "literal", "nota_stmt", "equality"]

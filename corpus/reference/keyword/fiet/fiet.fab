@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "fiet"
 explains = ["fiet"]
 kind = "keyword"

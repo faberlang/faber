@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "field-construction-arrows"
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_field_decl", "discretio_decl", "variant", "typed_constructor", "field_list", "field_init", "field_key", "finge_expr", "via_clause", "inline_default", "sit_decl", "incipit_stmt", "nota_stmt"]

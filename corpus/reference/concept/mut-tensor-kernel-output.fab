@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "mut-tensor-kernel-output"
 kind = "concept"

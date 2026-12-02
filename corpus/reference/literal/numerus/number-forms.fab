@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "numerus"
 kind = "literal"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "expression", "literal", "nota_stmt"]

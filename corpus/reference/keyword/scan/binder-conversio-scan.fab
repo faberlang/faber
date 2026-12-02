@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scan"
 kind = "keyword"
 grammar = ["scan_expr", "conversio_tail", "scan_op", "apud_clause", "filum_clause", "functio_decl", "proba_stmt", "adfirma_stmt"]

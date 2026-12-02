@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ad"
 kind = "annotation"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "hole_type", "redde_stmt", "incipit_stmt", "fixum_decl", "ad_expr", "ad_opener", "conversio_expr", "call_expr", "call_suffix", "member_suffix", "expression", "literal", "nota_stmt"]

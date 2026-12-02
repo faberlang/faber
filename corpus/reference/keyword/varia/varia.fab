@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "varia"
 explains = ["varia"]
 kind = "keyword"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "bits"
 kind = "display"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "concrete_type", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "array_element_list", "array_element", "expression", "literal", "nota_stmt"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "bounded-capacity"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "bounded_text_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "expression", "conversio_expr", "nota_stmt"]

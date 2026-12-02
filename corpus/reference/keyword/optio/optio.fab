@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "optio"
 explains = ["optio"]
 kind = "keyword"

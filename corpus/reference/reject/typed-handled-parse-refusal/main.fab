@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "typed handled parse refusal"
 kind = "reject"
 grammar = ["fab_file", "incipit_stmt", "nota_stmt", "conversio_expr", "literal"]

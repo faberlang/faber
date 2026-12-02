@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "signed-generic kernel"
 kind = "kernel"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "kernel_decl", "param_list", "parameter", "generic_params", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "binding_decl", "sit_decl", "varia_decl", "expression", "assignment", "place", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "nota_stmt", "incipit_stmt", "array_literal", "literal"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "unsigned-param-default-not-unsigned"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "functio_decl", "generic_params", "generic_param", "unsigned_param", "generic_type_default", "param_list", "parameter", "return_clause", "type_annotation", "incipit_stmt", "call_expr", "nota_stmt", "expression", "redde_stmt"]

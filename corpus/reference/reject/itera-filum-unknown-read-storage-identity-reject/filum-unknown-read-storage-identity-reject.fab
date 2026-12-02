@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-unknown-read-storage-identity-reject"
 kind = "reject"

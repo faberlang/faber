@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "praefixum ="
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "fixum_decl", "const_init", "praefixum_expr", "block_stmt", "genus_decl", "genus_member", "genus_field_decl", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "functio_decl", "redde_stmt", "itera_stmt", "range_expr", "assignment", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "nota_stmt"]

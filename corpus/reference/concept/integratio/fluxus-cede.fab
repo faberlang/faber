@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "integratio"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "callable_posture", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "redde_stmt", "cede_stmt", "si_stmt", "arm", "multiplicative_expr", "equality", "equality_tail", "itera_stmt", "range_expr", "range_tail", "incipit_stmt", "sit_decl", "hole_type", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]

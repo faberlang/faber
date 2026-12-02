@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "conversion-via-scope-assign-en"
 kind = "reject"
 category = "conversion"

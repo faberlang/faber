@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "d64 literal range"
 kind = "reject"
 no_expected = "rejects"

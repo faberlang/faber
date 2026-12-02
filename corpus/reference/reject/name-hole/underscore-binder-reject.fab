@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "name-hole"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_binding", "itera_clause", "binding_decl", "sit_decl", "array_destruct", "array_pattern", "array_pattern_element", "name_slot", "type_annotation", "owned_type", "base_type", "expression", "literal", "assignment", "primary", "array_literal"]

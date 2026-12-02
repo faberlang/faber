@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reducta-via-param-en"
 kind = "concept"

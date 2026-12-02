@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "d64 short-circuit conversion"
 kind = "conversio"
 grammar = ["fab_file", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "redde_stmt", "et_expr", "comparison", "conversio_expr", "additive_expr", "incipit_stmt", "fac_stmt", "cape_clause", "nota_stmt", "call_expr", "literal"]

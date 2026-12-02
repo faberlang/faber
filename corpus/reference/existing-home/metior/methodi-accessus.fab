@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "metior"
 explains = ["metior", "prima", "ultima"]
 kind = "existing-home"

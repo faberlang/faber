@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reice"
 explains = ["reice"]
 kind = "keyword"

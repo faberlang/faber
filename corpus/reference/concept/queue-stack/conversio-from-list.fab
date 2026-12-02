@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "queue-stack"
 kind = "concept"
 category = "list"

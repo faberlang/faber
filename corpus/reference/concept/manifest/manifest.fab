@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "manifest"
 explains = ["manifest"]
 kind = "concept"

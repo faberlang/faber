@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-recursive-call-reject"
 kind = "reject"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reducta-carry-range-lockstep-en"
 kind = "concept"

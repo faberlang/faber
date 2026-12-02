@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "sort-ref-set-reject"
 kind = "reject"

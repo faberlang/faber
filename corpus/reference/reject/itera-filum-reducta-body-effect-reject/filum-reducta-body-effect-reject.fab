@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-reducta-body-effect-reject"
 kind = "reject"

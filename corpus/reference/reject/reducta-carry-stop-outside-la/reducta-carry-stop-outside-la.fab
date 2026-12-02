@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-carry-stop-outside-la"
 kind = "reject"
 category = "reduction"

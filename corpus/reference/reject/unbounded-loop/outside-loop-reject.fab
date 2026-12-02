@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "unbounded-range-outside-loop-reject"
 kind = "reject"

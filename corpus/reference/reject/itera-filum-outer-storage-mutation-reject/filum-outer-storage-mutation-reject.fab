@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-outer-storage-mutation-reject"
 kind = "reject"

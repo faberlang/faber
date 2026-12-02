@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "machina"
 explains = ["machina"]
 kind = "keyword"

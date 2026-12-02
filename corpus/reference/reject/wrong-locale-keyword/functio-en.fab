@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 grammar = ["functio_decl"]
 term = "wrong-locale-functio"

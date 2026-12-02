@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "typus"
 kind = "keyword"
 category = "type"

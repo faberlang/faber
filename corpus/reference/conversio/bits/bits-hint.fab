@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "Bits"
 explains = ["Bits"]
 kind = "conversio"

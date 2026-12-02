@@ -28,6 +28,14 @@ use std::path::{Path, PathBuf};
 // pin it (`src/build_env.rs`, tested through the lib target).
 #[path = "src/build_env.rs"]
 mod build_env;
+#[path = "build_support/corpus_embed.rs"]
+mod corpus_embed;
+#[path = "build_support/corpus_frontmatter.rs"]
+mod corpus_frontmatter;
+#[path = "src/corpus_index.rs"]
+mod corpus_index;
+#[path = "build_support/corpus_policy.rs"]
+mod corpus_policy;
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -47,10 +55,12 @@ fn main() {
     for entry in &registry.locales {
         compile_pack(&locale_root, &artifact_dir, &entry.id);
     }
-    emit_embedded_locale_table(&registry.all_ids(), &out_dir);
+    let locale_ids = registry.all_ids();
+    emit_embedded_locale_table(&locale_ids, &out_dir);
 
     embed_skills(&manifest_dir.join("../../skills"), &out_dir);
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
+    corpus_embed::embed_corpus(&manifest_dir.join("../.."), &out_dir, &locale_ids);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     emit_build_commit(&manifest_dir.join("../.."));

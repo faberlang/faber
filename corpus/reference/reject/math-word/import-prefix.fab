@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "math-word-shadow-import-prefix"
 kind = "reject"

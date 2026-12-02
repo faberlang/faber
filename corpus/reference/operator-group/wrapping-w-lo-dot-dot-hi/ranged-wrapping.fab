@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "wrapping<W, lo ‥ hi>"
 explains = ["wrapping<W, lo ‥ hi>"]
 kind = "operator-group"

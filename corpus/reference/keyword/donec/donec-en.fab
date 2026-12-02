@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "donec"
 explains = ["donec"]
 kind = "keyword"

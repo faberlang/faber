@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "via"
 kind = "conversio"
 grammar = ["conversio_tail", "via_clause", "generic_params", "policy_param"]

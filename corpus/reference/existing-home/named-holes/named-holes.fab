@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "named-holes"
 explains = ["named-holes"]
 kind = "existing-home"

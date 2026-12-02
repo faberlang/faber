@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "functio"
 explains = ["functio"]
 kind = "keyword"

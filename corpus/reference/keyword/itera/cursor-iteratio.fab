@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "itera"
 explains = ["itera"]
 kind = "keyword"

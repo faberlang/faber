@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "go_import_conversion_required"
 kind = "concept"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "list<b8>"
 explains = ["list<b8>"]
 kind = "keyword"

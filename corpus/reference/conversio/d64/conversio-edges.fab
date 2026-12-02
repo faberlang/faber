@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "d64"
 kind = "conversio"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "expression", "conversio_expr", "cast_expr", "fac_stmt", "fac_block", "cape_clause", "call_expr", "call_suffix", "argument_list", "argument", "redde_stmt", "literal", "nota_stmt"]

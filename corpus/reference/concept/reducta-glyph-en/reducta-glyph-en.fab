@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reducta-glyph-en"
 explains = ["∀", "∃", "∏", "∑"]

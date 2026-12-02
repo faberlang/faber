@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "range-head-sugar-binding-reject-en"
 kind = "reject"

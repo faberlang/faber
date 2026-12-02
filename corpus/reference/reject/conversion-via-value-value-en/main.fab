@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "conversion-via-value-value-en"
 kind = "reject"
 category = "conversion"

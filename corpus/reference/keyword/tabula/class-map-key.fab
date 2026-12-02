@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "tabula"
 kind = "keyword"
 grammar = ["program", "statement", "type_annotation", "owned_type", "base_type", "type_arguments", "expression", "typed_constructor", "call_expr", "member_suffix", "nota_stmt"]

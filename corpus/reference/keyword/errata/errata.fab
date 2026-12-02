@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "errata"
 explains = ["errata"]
 kind = "keyword"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "mori"
 explains = ["mori"]
 kind = "keyword"

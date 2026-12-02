@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reduction-outer-locals"
 kind = "concept"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "kernel-launch-snapshot"
 kind = "concept"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "lege"
 explains = ["lege"]
 kind = "keyword"

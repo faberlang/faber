@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 kind = "reject"
 no_expected = "rejects"
 diagnostic = "E1362"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-first"
 explains = ["reducta-first"]
 kind = "concept"

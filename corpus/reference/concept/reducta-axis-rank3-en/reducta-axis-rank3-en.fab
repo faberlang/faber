@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reducta-axis-rank3-en"
 kind = "concept"

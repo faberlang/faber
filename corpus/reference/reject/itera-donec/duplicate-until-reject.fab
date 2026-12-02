@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "itera-donec-duplicate-until-reject"
 kind = "reject"

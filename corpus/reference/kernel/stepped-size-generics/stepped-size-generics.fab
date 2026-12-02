@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "kernel stepped size ranges"
 kind = "kernel"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "itera_stmt", "apud_clause", "filum_clause", "itera_binding", "range_expr", "range_tail", "expression", "assignment", "additive_expr", "multiplicative_expr", "literal", "nota_stmt", "incipit_stmt"]

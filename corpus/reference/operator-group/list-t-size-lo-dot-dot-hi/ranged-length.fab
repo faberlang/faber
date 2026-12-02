@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "list<T, size lo ‥ hi>"
 explains = ["list<T, size lo ‥ hi>"]
 kind = "operator-group"

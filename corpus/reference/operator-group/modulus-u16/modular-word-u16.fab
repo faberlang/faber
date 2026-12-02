@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "modulus<u16>"
 explains = ["modulus<u16>"]
 kind = "operator-group"

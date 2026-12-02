@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ceteri"
 explains = ["ceteri"]
 kind = "keyword"

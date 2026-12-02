@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "trapping<W, lo ‥ hi>"
 explains = ["trapping<W, lo ‥ hi>"]
 kind = "operator-group"

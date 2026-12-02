@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "casu"
 explains = ["casu"]
 kind = "keyword"

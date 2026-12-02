@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "via"
 explains = ["via"]
 kind = "conversio"

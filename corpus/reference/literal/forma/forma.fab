@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "forma"
 explains = ["forma"]
 kind = "literal"

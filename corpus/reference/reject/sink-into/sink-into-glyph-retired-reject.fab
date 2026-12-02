@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "⇜"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "assignment", "transfer", "expression", "ternary", "call_expr", "call_suffix", "argument_list", "argument", "incipit_stmt", "nota_stmt", "literal"]

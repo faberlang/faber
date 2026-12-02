@@ -587,7 +587,10 @@ impl Command {
                     .filter(|s| s.as_str() != "-")
                     .map(PathBuf::from),
             ),
-            Self::Corpus(args) => (args.library.library_home.clone(), Some(args.input.clone())),
+            Self::Corpus(args) => {
+                let run = args.run_args();
+                (run.library.library_home.clone(), run.input.clone())
+            }
             Self::Convert(args) => (
                 args.library.library_home.clone(),
                 args.paths
@@ -1051,14 +1054,155 @@ pub enum PerfRemote {
 /// a case, and so is each other `.fab` file under its cases directory (options in an optional
 /// `[case]` table of the file header).
 ///
+/// Unified corpus command tree (embedded default, disk path override).
+///
+/// Subcommands (`list`, `search`, `show`, `emit`, `run`) inspect and verify the
+/// embedded opt-in corpus by default. Passing `faber corpus <PATH> ...` without
+/// a subcommand acts as a shorthand for `faber corpus run <PATH> ...`.
+#[derive(clap::Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct CorpusArgs {
+    /// Corpus subcommand (`list`, `search`, `show`, `emit`, `run`).
+    #[command(subcommand)]
+    pub command: Option<CorpusCommand>,
+
+    /// Shorthand/compat arguments forwarded to `run` when no subcommand is given.
+    #[command(flatten)]
+    pub run: CorpusRunArgs,
+}
+
+impl CorpusArgs {
+    /// Return the run arguments from either `CorpusCommand::Run` or the top-level shorthand.
+    pub fn run_args(&self) -> &CorpusRunArgs {
+        match &self.command {
+            Some(CorpusCommand::Run(args)) => args,
+            _ => &self.run,
+        }
+    }
+}
+
+/// Subcommands under `faber corpus`.
+#[derive(Subcommand, Debug)]
+pub enum CorpusCommand {
+    /// List embedded corpus entries matching optional metadata filters
+    List(CorpusListArgs),
+    /// Search embedded corpus entries by full-text query and metadata filters
+    Search(CorpusSearchArgs),
+    /// Show an embedded corpus entry rendered in a reader locale
+    Show(CorpusShowArgs),
+    /// Emit live target-language code for an embedded corpus entry
+    Emit(CorpusEmitArgs),
+    /// Verify the embedded corpus or a corpus path/suite on disk
+    Run(CorpusRunArgs),
+}
+
+/// Shared metadata filters for `faber corpus list` and `faber corpus search`.
+#[derive(clap::Args, Debug, Default, Clone)]
+pub struct CorpusFilterArgs {
+    /// Filter by embedded suite (`reference`, `norma`, `product`)
+    #[arg(long, value_name = "SUITE")]
+    pub suite: Option<String>,
+
+    /// Filter by primary term
+    #[arg(long, value_name = "TERM")]
+    pub term: Option<String>,
+
+    /// Filter by entry kind (`case`, `reject`, `keyword`, etc.)
+    #[arg(long, value_name = "KIND")]
+    pub kind: Option<String>,
+
+    /// Filter by category
+    #[arg(long, value_name = "CATEGORY")]
+    pub category: Option<String>,
+
+    /// Filter by grammar production ID
+    #[arg(long, value_name = "PRODUCTION")]
+    pub grammar: Option<String>,
+
+    /// Filter by related term
+    #[arg(long, value_name = "TERM")]
+    pub related: Option<String>,
+
+    /// Filter by expected diagnostic code (implies `--reject`)
+    #[arg(long, value_name = "CODE")]
+    pub diagnostic: Option<String>,
+
+    /// Include expected-failure (`diagnostics`) and non-canonical entries
+    #[arg(long)]
+    pub reject: bool,
+
+    /// Emit machine-readable JSON output
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `faber corpus list`.
+#[derive(clap::Args, Debug)]
+pub struct CorpusListArgs {
+    /// Reader locale for projected metadata (defaults to active package locale or `en`)
+    #[arg(long, value_name = "LOCALE")]
+    pub locale: Option<String>,
+
+    /// Metadata filters and output format.
+    #[command(flatten)]
+    pub filter: CorpusFilterArgs,
+}
+
+/// Arguments for `faber corpus search`.
+#[derive(clap::Args, Debug)]
+pub struct CorpusSearchArgs {
+    /// Full-text search query across metadata and source
+    #[arg(value_name = "QUERY")]
+    pub query: Option<String>,
+
+    /// Reader locale for projected metadata (defaults to active package locale or `en`)
+    #[arg(long, value_name = "LOCALE")]
+    pub locale: Option<String>,
+
+    /// Metadata filters and output format.
+    #[command(flatten)]
+    pub filter: CorpusFilterArgs,
+}
+
+/// Arguments for `faber corpus show`.
+#[derive(clap::Args, Debug)]
+pub struct CorpusShowArgs {
+    /// Embedded corpus entry ID, file name, or unique term
+    #[arg(value_name = "ID")]
+    pub id: String,
+
+    /// Reader locale to render the example in (defaults to active package locale or `en`)
+    #[arg(long, value_name = "LOCALE")]
+    pub locale: Option<String>,
+
+    /// Emit machine-readable JSON output
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `faber corpus emit`.
+#[derive(clap::Args, Debug)]
+pub struct CorpusEmitArgs {
+    /// Embedded corpus entry ID, file name, or unique term
+    #[arg(value_name = "ID")]
+    pub id: String,
+
+    /// Target language to emit (`rust`, `go`, `ts`, `c`, `swift`, `python`, `sexp`, `mir`, ...)
+    #[arg(short = 't', long = "target", value_enum, value_name = "TARGET")]
+    pub target: FaberCliTarget,
+
+    /// Reader locale for diagnostics
+    #[arg(long, value_name = "LOCALE")]
+    pub locale: Option<String>,
+}
+
 /// Empty selector lists request its default case set; nonempty selectors are unioned, not
 /// intersected. Clap parses comma lists but does not load a suite or validate its case inventory.
 #[derive(clap::Args, Debug)]
-pub struct CorpusArgs {
-    /// Faber source, package directory, or suite directory containing corpus.toml. The
-    /// expected output is read from the input's own sections (`+++ text stdout`, ...)
-    #[arg(value_name = "PATH")]
-    pub input: PathBuf,
+pub struct CorpusRunArgs {
+    /// Embedded suite/case ID or filesystem path (defaults to the embedded corpus)
+    #[arg(value_name = "ID_OR_PATH")]
+    pub input: Option<PathBuf>,
 
     /// Library-home override forwarded to source-running case commands; `None` uses each case manifest.
     #[command(flatten)]

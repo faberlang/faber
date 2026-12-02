@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-unproved-conversion-effect-reject"
 kind = "reject"

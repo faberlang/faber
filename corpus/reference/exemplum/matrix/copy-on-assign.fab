@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "matrix"
 kind = "exemplum"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "conversio_expr", "assignment", "place", "member_suffix", "nota_stmt", "expression", "literal"]

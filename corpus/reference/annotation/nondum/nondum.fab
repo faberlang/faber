@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "nondum"
 explains = ["nondum"]
 kind = "annotation"

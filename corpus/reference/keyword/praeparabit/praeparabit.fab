@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "praeparabit"
 explains = ["praeparabit"]
 kind = "keyword"

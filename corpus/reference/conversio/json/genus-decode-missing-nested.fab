@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "json"
 kind = "conversio"
 grammar = [

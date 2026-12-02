@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "nulla"
 explains = ["nulla"]
 kind = "literal"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta"
 kind = "reject"
 grammar = ["reducta_expr", "reducta_op", "reducta_source", "reducta_group", "group_key", "reducta_body"]

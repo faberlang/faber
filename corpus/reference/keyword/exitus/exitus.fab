@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "exitus"
 explains = ["exitus"]
 kind = "keyword"

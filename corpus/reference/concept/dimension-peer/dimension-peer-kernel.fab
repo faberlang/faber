@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "dimension-peer-kernel"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "kernel_decl", "generic_params", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "itera_stmt", "incipit_stmt", "nota_stmt", "expression"]

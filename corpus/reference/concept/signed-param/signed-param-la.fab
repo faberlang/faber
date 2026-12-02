@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "signed-param-la"
 explains = ["insignatus", "signatus"]
 kind = "concept"

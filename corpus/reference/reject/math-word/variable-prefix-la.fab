@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "math-word-shadow-variable-prefix-la"
 kind = "reject"

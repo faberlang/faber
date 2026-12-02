@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "publica"
 explains = ["publica"]
 kind = "keyword"

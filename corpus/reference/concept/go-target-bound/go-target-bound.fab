@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "go_target_bound"
 kind = "concept"

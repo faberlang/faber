@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-overlapping-call-arguments-reject"
 kind = "reject"

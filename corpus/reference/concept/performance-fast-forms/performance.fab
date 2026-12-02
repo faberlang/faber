@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "performance-fast-forms"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "kernel_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "shape_suffix", "itera_stmt", "filum_clause", "expression", "literal", "nota_stmt"]

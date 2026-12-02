@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 category = "tensor"
 term = "rank-three-plain-slices"
 kind = "case"

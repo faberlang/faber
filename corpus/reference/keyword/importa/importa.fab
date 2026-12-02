@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "importa"
 explains = ["importa"]
 kind = "keyword"

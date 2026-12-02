@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "annotation-contract"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "field_decl", "type_annotation", "base_type", "annotation", "annotation_name", "braced_annotation", "annotation_field_list", "annotation_field", "block_stmt", "incipit_stmt"]

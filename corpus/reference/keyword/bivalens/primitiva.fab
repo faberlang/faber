@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "bivalens"
 explains = ["bivalens", "ignotum"]
 kind = "keyword"

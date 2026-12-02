@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "custodi"
 explains = ["custodi"]
 kind = "keyword"

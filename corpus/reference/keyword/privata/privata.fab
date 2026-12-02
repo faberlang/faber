@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "privata"
 explains = ["privata"]
 kind = "keyword"

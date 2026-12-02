@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "requirit"
 explains = ["requirit"]
 kind = "keyword"

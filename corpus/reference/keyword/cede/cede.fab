@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "cede"
 explains = ["cede"]
 kind = "keyword"

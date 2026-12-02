@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta"
 kind = "keyword"
 grammar = ["reducta_expr", "conversio_tail", "reducta_body"]

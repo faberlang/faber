@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 grammar = ["incipit_stmt", "sit_decl"]
 term = "wrong-locale-sit"

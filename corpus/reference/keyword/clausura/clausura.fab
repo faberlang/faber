@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "clausura"
 explains = ["clausura"]
 kind = "keyword"

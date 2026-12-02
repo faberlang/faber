@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "norma_python_import"
 kind = "concept"

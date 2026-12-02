@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "recursive types"
 kind = "feature"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "genus_decl", "genus_member", "field_decl", "binding_decl", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "functio_decl", "param_list", "parameter", "return_clause", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "si_stmt", "redde_stmt", "expression", "assignment", "place", "equality", "additive_expr", "multiplicative_expr", "unary_expr", "call_expr", "call_suffix", "member_suffix", "optional_suffix", "argument_list", "argument", "finge_expr", "typed_constructor", "field_list", "field_init", "field_key", "literal", "nota_stmt", "incipit_stmt"]

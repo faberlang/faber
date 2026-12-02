@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "typus"
 explains = ["objectum", "∪", "typus", "<", ">"]
 kind = "keyword"

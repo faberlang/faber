@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scan-via-argmin"
 kind = "reject"
 category = "tensor"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "summa"
 explains = ["summa"]
 kind = "concept"

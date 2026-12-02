@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "conversion-via-glyph-assign-en"
 kind = "reject"
 category = "conversion"

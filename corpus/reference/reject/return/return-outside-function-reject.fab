@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "return"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "redde_stmt"]

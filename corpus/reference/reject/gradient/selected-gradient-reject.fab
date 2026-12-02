@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "gradient selection"
 explains = ["∇"]
 kind = "operator-group"

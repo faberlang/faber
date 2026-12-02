@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "⇇"
 kind = "operator"
 grammar = ["fab_file", "program", "functio_decl", "return_clause", "alternate_exit_clause", "statement", "transfer", "call_expr", "incipit_stmt"]

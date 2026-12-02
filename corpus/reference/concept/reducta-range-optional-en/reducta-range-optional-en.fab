@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "reducta-range-optional-en"
 kind = "concept"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "apud"
 explains = ["apud"]
 kind = "keyword"

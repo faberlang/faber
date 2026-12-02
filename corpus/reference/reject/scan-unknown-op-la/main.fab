@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scan-unknown-op-la"
 kind = "reject"
 category = "tensor"

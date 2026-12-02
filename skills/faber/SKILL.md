@@ -359,6 +359,11 @@ faber library check <name>           # check a named library's interface graph f
 faber library verify [path]          # verify a library's target binding manifest (defaults to `.`)
 faber explain --list                 # glyph / keyword / grammar-term reference
 faber explain fn                     # a term in the reader's locale (`faber explain --locale la functio`)
+faber corpus list [--category X]     # list embedded corpus examples (`--json`, `--term`, `--kind`, `--grammar`, `--reject`)
+faber corpus search <query>          # search embedded examples & diagnostics (`--diagnostic E0297`, `--locale la`)
+faber corpus show <id> [--locale X]  # render an embedded example in a reader locale (`--json`)
+faber corpus emit <id> -t <target>   # emit live target code (`rust`, `go`, `ts`, `c`, `swift`, `python`, `faber`, ...)
+faber corpus run [id_or_path] -t <t> # verify embedded corpus (default) or on-disk suite/file (`faber corpus <path> -t <t>` shorthand)
 faber format [path] --width 100      # opt-in wrapping (`[format] width = N`); unwrapped without either
 ```
 

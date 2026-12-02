@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "repete"
 explains = ["repete"]
 kind = "keyword"

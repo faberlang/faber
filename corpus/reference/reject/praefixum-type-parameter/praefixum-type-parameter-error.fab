@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "praefixum type parameter"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "fixum_decl", "const_init", "praefixum_expr", "block_stmt", "functio_decl", "generic_params", "type_param_list", "generic_param", "param_list", "parameter", "redde_stmt", "assignment", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "literal", "incipit_stmt", "nota_stmt", "call_expr", "call_suffix", "argument_list", "argument"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "Sink<T> ⇇ T"
 explains = ["Sink<T> ⇇ T"]
 kind = "operator"

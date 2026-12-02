@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "⌊x⌉"
 explains = ["⌈", "⌉", "⌊", "⌋"]
 kind = "operator-group"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-loop-shape-reject-la"
 kind = "reject"

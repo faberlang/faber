@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scan-via-glyph-en"
 kind = "reject"
 category = "tensor"

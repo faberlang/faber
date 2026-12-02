@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "tacebit"
 explains = ["tacebit"]
 kind = "keyword"

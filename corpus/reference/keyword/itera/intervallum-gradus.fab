@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "itera"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]

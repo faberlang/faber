@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "incipit"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nota_stmt", "expression", "literal"]

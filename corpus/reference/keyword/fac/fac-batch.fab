@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "gregatim"
 explains = ["gregatim"]
 kind = "keyword"

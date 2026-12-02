@@ -250,9 +250,11 @@ English fragments of the message and never add a shim.
 - `corpus/<term>/<name>.fab` are single-file exempla (no `faber.toml`); each has
   a `+++ text stdout` section holding its stdout golden. The TOML header is a
   `+++ toml` section, or the bare `+++` pair when the file has no other section
-  (`term`, `explains`, `kind`, `grammar`, `category`, `summary`, `syntax`,
-  `related`, `locale`). A file owns the `faber explain` terms it lists, and each
-  term has exactly one owner.
+  (`embed`, `term`, `explains`, `kind`, `grammar`, `category`, `summary`,
+  `syntax`, `related`, `locale`). Public exempla opt into the binary's embedded
+  corpus via `embed = true` (validated against `scripta/export-public/paths.txt`
+  in `crates/faber/build.rs`). A file owns the `faber explain` terms it lists,
+  and each term has exactly one owner.
 - `corpus/product/<name>/` are packages with a `faber.toml`.
 - Each suite is a directory under `corpus/` with its own `corpus.toml`
   (`reference`, `product`, `simulations`, `norma`, `behavior`, `acceptance`).
@@ -262,7 +264,12 @@ English fragments of the message and never add a shim.
   construct refuses it by name and reports `refused`, separate from failures.
 
 ```bash
-target/debug/faber corpus corpus/reference --target interpreter
+target/debug/faber corpus list --category arithmetic --json
+target/debug/faber corpus search <query> [--diagnostic E0297] [--reject]
+target/debug/faber corpus show <id> [--locale la]
+target/debug/faber corpus emit <id> --target <target>
+target/debug/faber corpus run [--target clif-jit] [--filter <substring>] # embedded corpus by default
+target/debug/faber corpus corpus/reference --target interpreter          # or shorthand with disk path
 target/debug/faber corpus corpus/reference --target roundtrip
 target/debug/faber corpus corpus/reference --target interpreter --filter <substring>
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section

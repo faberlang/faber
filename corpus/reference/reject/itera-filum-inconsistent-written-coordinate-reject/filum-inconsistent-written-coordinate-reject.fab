@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-inconsistent-written-coordinate-reject"
 kind = "reject"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "immutata"
 kind = "reject"
 grammar = ["functio_decl", "callable_purity"]

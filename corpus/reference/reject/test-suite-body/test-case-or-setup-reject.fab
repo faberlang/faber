@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "test suite body"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "probandum_decl", "probandum_body", "nota_stmt", "literal"]

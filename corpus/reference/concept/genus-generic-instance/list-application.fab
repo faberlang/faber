@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "list of a generic genus instance"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "generic_param", "type_annotation", "owned_type", "base_type", "type_arguments", "typed_constructor", "field_list", "field_init", "field_key", "sit_decl", "incipit_stmt", "redde_stmt", "expression", "nota_stmt"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-carry-requires-with-la"
 kind = "reject"
 category = "reduction"

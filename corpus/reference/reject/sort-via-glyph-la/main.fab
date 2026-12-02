@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "sort-via-glyph-la"
 kind = "reject"
 category = "sort"

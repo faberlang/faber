@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "transfer"
 kind = "kernel"
 locale = "en"

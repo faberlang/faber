@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "param-float"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_float_type", "figura", "conversio_expr", "expression", "literal", "nota_stmt"]

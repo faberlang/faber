@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "implied-literal-step-trap"
 kind = "operator-group"

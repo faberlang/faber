@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "lista"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "genus_decl", "genus_member", "field_decl", "typed_constructor", "field_list", "field_init", "field_key", "call_expr", "call_suffix", "argument_list", "argument", "assignment", "member_suffix", "expression", "literal", "nota_stmt"]

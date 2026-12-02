@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "sort-unknown-direction-la"
 kind = "reject"
 category = "sort"

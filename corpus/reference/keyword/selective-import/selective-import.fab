@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "selective_import"
 explains = ["selective_import"]
 kind = "keyword"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ab"
 explains = ["ab"]
 kind = "keyword"

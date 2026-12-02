@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "sorted-key-retired-la"
 kind = "reject"

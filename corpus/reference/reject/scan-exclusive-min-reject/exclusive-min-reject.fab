@@ -1,10 +1,12 @@
 +++ toml
+embed = true
 term = "scan-exclusive-min-reject"
 kind = "reject"
 category = "tensor"
 grammar = ["scan_expr", "scan_op", "apud_clause", "filum_clause", "functio_decl"]
 canonical = false
 summary = "Exclusive scans refuse min and max; use an inclusive extrema scan instead."
+locale = "en"
 no_expected = "rejects"
 diagnostic = "E1043"
 

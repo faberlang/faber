@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "unbounded-loop-kernel-reject"
 kind = "reject"

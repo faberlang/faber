@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "host-helper-effect"
 kind = "kernel"
 grammar = ["fab_file", "program", "statement", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "redde_stmt", "nota_stmt", "call_expr", "expression"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "copia"
 explains = ["copia"]
 kind = "keyword"

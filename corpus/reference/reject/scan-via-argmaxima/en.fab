@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "scan-via-argmax"
 kind = "reject"
 category = "tensor"

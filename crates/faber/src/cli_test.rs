@@ -1446,7 +1446,7 @@ fn cli_standardized_options_accept_unified_spellings_and_reject_retired_flags() 
     let Some(crate::cli::Command::Corpus(corpus_args)) = corpus.command else {
         panic!("expected corpus subcommand");
     };
-    assert_eq!(corpus_args.target, "clif-jit");
+    assert_eq!(corpus_args.run_args().target, "clif-jit");
 
     let verify = Cli::try_parse_from(["faber", "library", "verify", "-t", "wgsl-text"])
         .expect("parse library verify -t");
@@ -2213,4 +2213,81 @@ fn device_eligibility_compiled_image_runner_rejects_compilation_mode_override() 
     ])
     .expect_err("a compiled image keeps its embedded admission policy");
     assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+#[test]
+fn corpus_subcommands_and_shorthand_compat_parse() {
+    let list = Cli::try_parse_from([
+        "faber",
+        "corpus",
+        "list",
+        "--category",
+        "arithmetic",
+        "--json",
+    ])
+    .expect("parse corpus list");
+    assert!(matches!(
+        list.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: Some(crate::cli::CorpusCommand::List(_)),
+            ..
+        }))
+    ));
+
+    let search = Cli::try_parse_from([
+        "faber",
+        "corpus",
+        "search",
+        "reduce",
+        "--diagnostic",
+        "E0992",
+    ])
+    .expect("parse corpus search");
+    assert!(matches!(
+        search.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: Some(crate::cli::CorpusCommand::Search(_)),
+            ..
+        }))
+    ));
+
+    let show = Cli::try_parse_from(["faber", "corpus", "show", "verbum-01", "--locale", "la"])
+        .expect("parse corpus show");
+    assert!(matches!(
+        show.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: Some(crate::cli::CorpusCommand::Show(_)),
+            ..
+        }))
+    ));
+
+    let emit = Cli::try_parse_from(["faber", "corpus", "emit", "verbum-01", "-t", "c"])
+        .expect("parse corpus emit");
+    assert!(matches!(
+        emit.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: Some(crate::cli::CorpusCommand::Emit(_)),
+            ..
+        }))
+    ));
+
+    let run_default = Cli::try_parse_from(["faber", "corpus", "run", "--target", "interpreter"])
+        .expect("parse corpus run without path");
+    assert!(matches!(
+        run_default.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: Some(crate::cli::CorpusCommand::Run(_)),
+            ..
+        }))
+    ));
+
+    let shorthand_no_path = Cli::try_parse_from(["faber", "corpus", "--target", "clif-jit"])
+        .expect("parse corpus shorthand without path");
+    assert!(matches!(
+        shorthand_no_path.command,
+        Some(crate::cli::Command::Corpus(crate::cli::CorpusArgs {
+            command: None,
+            ..
+        }))
+    ));
 }

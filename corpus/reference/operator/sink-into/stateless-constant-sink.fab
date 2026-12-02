@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "stateless constant sink"
 kind = "operator"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "entry_header", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "genus_decl", "genus_member", "functio_method_decl", "transfer", "assignment", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "incipit_stmt", "typed_constructor", "field_list", "literal", "nota_stmt", "radix_annotation", "radix_directive"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "saturating<W, lo ‥ hi>"
 explains = ["saturating<W, lo ‥ hi>"]
 kind = "operator-group"

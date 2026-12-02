@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "discretio"
 explains = ["discretio"]
 kind = "keyword"

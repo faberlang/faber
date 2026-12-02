@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "itera-filum-invariant-reject"
 kind = "reject"

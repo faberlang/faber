@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "itera-donec-multi-head-reject"
 kind = "reject"

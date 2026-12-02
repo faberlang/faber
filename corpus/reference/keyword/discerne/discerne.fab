@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "discerne"
 explains = ["discerne"]
 kind = "keyword"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "adfirma"
 explains = ["adfirma"]
 kind = "keyword"

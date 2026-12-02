@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-return-thread-with-value-reject"
 kind = "reject"

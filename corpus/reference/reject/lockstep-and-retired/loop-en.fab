@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "lockstep-and-retired-loop-en"
 kind = "reject"
 category = "loop"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "tag"
 explains = ["tag"]
 kind = "keyword"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "functio"
 kind = "feature"
 grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl", "block_stmt", "fixum_decl", "redde_stmt", "expression", "literal"]

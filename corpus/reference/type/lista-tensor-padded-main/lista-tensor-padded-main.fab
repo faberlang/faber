@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "lista-tensor-padded-main"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "type_arguments", "type_argument", "expression", "conversio_expr", "assignment", "itera_stmt", "member_suffix", "nota_stmt"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "usque"
 explains = ["usque"]
 kind = "keyword"

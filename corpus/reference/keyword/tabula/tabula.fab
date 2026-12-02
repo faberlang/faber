@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "tabula"
 explains = ["tabula"]
 kind = "keyword"

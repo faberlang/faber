@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "size-generic axis reduction"
 explains = ["axis"]
 kind = "keyword"

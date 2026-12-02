@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "vector"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "width_type_sugar", "shape_suffix", "figura", "figura_list", "redde_stmt", "fixum_decl", "array_literal", "conversio_expr", "call_expr", "call_suffix", "argument_list", "argument", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "expression", "literal", "importa_decl", "transfer", "scriptum_expr", "template_argument", "member_suffix"]

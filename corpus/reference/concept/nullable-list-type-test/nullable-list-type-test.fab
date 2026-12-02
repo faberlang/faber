@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "nullable list type test"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "sit_decl", "itera_stmt", "itera_clause", "itera_binding", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "member_suffix", "expression", "equality", "equality_tail", "literal", "nota_stmt", "adfirma_stmt", "redde_stmt"]

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "binder-conversio-reduce-stop"
 kind = "keyword"
 grammar = ["reducta_expr", "conversio_tail"]

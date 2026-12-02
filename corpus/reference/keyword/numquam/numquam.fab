@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "numquam"
 explains = ["numquam"]
 kind = "keyword"

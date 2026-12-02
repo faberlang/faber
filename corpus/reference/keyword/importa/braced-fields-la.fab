@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "importa"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_record", "import_field_list", "import_field", "ex_field", "visibilitas_field", "nomen_field", "ut_field", "nota_stmt", "expression", "literal"]

@@ -33,8 +33,15 @@ pub mod library;
 
 mod reference_parse;
 
+/// Shared schema for the build-time embedded corpus index and archive.
+pub mod corpus_index;
 /// Diagnostic code/issue reference lookup in embedded or supplied locale packs.
 pub mod diagnostic_explain;
+/// Embedded opt-in corpus index, search, source lookup, and cache materialization.
+pub mod embedded_corpus;
+#[cfg(test)]
+#[path = "embedded_corpus_test.rs"]
+mod embedded_corpus_test;
 /// Host JIT decline refusal and interpreter-route diagnostics (`ENGINE001`, `ENGINE002`).
 pub mod engine_route;
 /// Tool failure classes, diagnostic classification, and explicit process exits.

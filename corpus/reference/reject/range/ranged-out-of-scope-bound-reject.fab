@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "‥"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "return_clause", "expression", "literal", "nota_stmt"]

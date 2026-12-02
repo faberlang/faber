@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "sponte"
 explains = ["sponte"]
 kind = "keyword"

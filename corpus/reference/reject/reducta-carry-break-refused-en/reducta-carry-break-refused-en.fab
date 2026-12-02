@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-carry-break-refused-en"
 kind = "reject"
 category = "reduction"

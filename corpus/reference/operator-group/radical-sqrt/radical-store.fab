@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "√"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "unary_expr", "additive_expr", "expression", "literal", "call_expr", "member_suffix", "nota_stmt"]

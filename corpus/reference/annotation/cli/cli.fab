@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "cli"
 explains = ["alias", "cli", "imperia", "imperium"]
 kind = "annotation"

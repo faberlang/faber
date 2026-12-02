@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "generics"
 explains = ["prae"]
 kind = "concept"

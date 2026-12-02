@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "fragilis"
 explains = ["fragilis"]
 kind = "keyword"

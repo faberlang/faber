@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "omnia"
 explains = ["omnia"]
 kind = "keyword"

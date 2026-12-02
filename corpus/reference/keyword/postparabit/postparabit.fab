@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "postparabit"
 explains = ["postparabit"]
 kind = "keyword"

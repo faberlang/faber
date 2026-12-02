@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-carry-next-type-en"
 kind = "reject"
 category = "reduction"

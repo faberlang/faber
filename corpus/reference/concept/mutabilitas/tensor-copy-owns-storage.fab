@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "mutabilitas"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "value_marker", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "cast_expr", "conversio_expr", "assignment", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]

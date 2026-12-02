@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "math-word-qualified"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "incipit_stmt", "unary_expr", "MATH_WORD", "equality", "equality_tail", "call_expr", "expression", "literal", "redde_stmt"]

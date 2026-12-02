@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "tensor"
 explains = ["tensor"]
 kind = "type"

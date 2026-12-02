@@ -25,6 +25,7 @@ mod clif_jit;
 #[cfg(test)]
 #[path = "corpus/cpu_threads_test.rs"]
 mod cpu_threads_test;
+mod embedded;
 mod external;
 #[cfg(test)]
 #[path = "corpus/file_oracle_test.rs"]
@@ -49,7 +50,8 @@ mod standard_targets_test;
 mod target_binding_test;
 mod test_section;
 
-use crate::cli::CorpusArgs;
+use crate::cli::{CorpusArgs, CorpusCommand, CorpusRunArgs};
+use faber_cli::embedded_corpus;
 use faber_cli::exit_status;
 use faber_cli::package;
 use fixture::{Fixture, Golden, InputSections, read_input_sections, stdin_stream};
@@ -663,20 +665,205 @@ pub(super) fn device_misuse(device: &str, target: &str) -> Option<String> {
 }
 
 pub(super) fn cmd_corpus(args: &CorpusArgs) {
+    match &args.command {
+        Some(CorpusCommand::List(list_args)) => embedded::cmd_list(list_args),
+        Some(CorpusCommand::Search(search_args)) => embedded::cmd_search(search_args),
+        Some(CorpusCommand::Show(show_args)) => embedded::cmd_show(show_args),
+        Some(CorpusCommand::Emit(emit_args)) => embedded::cmd_emit(emit_args),
+        Some(CorpusCommand::Run(run_args)) => cmd_corpus_run(run_args),
+        None => cmd_corpus_run(&args.run),
+    }
+}
+
+enum ResolvedCorpusInput {
+    /// A single filesystem path or materialized suite directory.
+    Path(PathBuf),
+    /// All active materialized embedded suites (pathless `faber corpus run`).
+    EmbeddedAllSuites(Vec<PathBuf>),
+    /// One embedded entry resolved within its materialized suite so target recipes stay available.
+    EmbeddedCase { suite_dir: PathBuf, case_id: String },
+}
+
+fn active_embedded_suite_dirs(root: &Path) -> Vec<PathBuf> {
+    let entries = embedded_corpus::index().unwrap_or_else(|err| fail_config(&err));
+    let mut suites = std::collections::BTreeSet::new();
+    for entry in entries {
+        suites.insert(entry.suite.as_str());
+    }
+    let mut dirs = Vec::new();
+    for suite in suites {
+        let dir = root.join(suite);
+        if dir.is_dir() && dir.join("corpus.toml").is_file() {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+fn resolve_corpus_run_input(input: Option<&Path>) -> ResolvedCorpusInput {
+    let Some(raw_input) = input else {
+        let root =
+            embedded_corpus::materialize_corpus_root().unwrap_or_else(|err| fail_config(&err));
+        let suite_dirs = active_embedded_suite_dirs(&root);
+        if suite_dirs.is_empty() {
+            fail_config("no embedded corpus suites are available in this build");
+        }
+        return ResolvedCorpusInput::EmbeddedAllSuites(suite_dirs);
+    };
+    let abs = package::absolutize_path(raw_input);
+    if abs.exists() {
+        return ResolvedCorpusInput::Path(abs);
+    }
+    if let Some(raw_str) = raw_input.to_str() {
+        let trimmed = raw_str.trim_start_matches("corpus/").trim_end_matches('/');
+        if matches!(trimmed, "reference" | "norma" | "product") {
+            let root =
+                embedded_corpus::materialize_corpus_root().unwrap_or_else(|err| fail_config(&err));
+            let suite_dir = root.join(trimmed);
+            if suite_dir.is_dir() {
+                return ResolvedCorpusInput::Path(suite_dir);
+            }
+        }
+        if let Ok(entry) = embedded_corpus::resolve_entry(raw_str) {
+            let root =
+                embedded_corpus::materialize_corpus_root().unwrap_or_else(|err| fail_config(&err));
+            let suite_dir = root.join(&entry.suite);
+            let suite_prefix = format!("{}/", entry.suite);
+            if suite_dir.is_dir()
+                && suite_dir.join("corpus.toml").is_file()
+                && let Some(case_id) = entry.id.strip_prefix(&suite_prefix)
+            {
+                return ResolvedCorpusInput::EmbeddedCase {
+                    suite_dir,
+                    case_id: case_id.to_owned(),
+                };
+            }
+            return ResolvedCorpusInput::Path(if entry.is_package {
+                root.join(&entry.id)
+            } else {
+                root.join(&entry.entry_file)
+            });
+        }
+    }
+    ResolvedCorpusInput::Path(abs)
+}
+
+fn cmd_corpus_run(args: &CorpusRunArgs) {
     // Checked before anything else, ahead of every target's dispatch.
     if let Some(message) = device_misuse(&args.device, &args.target) {
         fail_config(&message);
     }
-    let started = Instant::now();
-    let input = package::absolutize_path(&args.input);
-    let discovering = Instant::now();
-    let suite = if input.is_dir() && input.join("corpus.toml").is_file() {
-        let mut suite = load_suite(&input, &args.target).unwrap_or_else(|error| error.exit());
+    match resolve_corpus_run_input(args.input.as_deref()) {
+        ResolvedCorpusInput::Path(input) => cmd_corpus_run_path(args, &input, None),
+        ResolvedCorpusInput::EmbeddedCase { suite_dir, case_id } => {
+            let named = [
+                ("--filter", args.filter.is_some()),
+                ("--domain", !args.domain.is_empty()),
+                ("--category", !args.category.is_empty()),
+                ("--case", !args.case.is_empty()),
+            ];
+            if let Some((flag, _)) = named.iter().find(|(_, given)| *given) {
+                fail_usage(&format!(
+                    "{flag} cannot be combined with a single embedded case ID"
+                ));
+            }
+            cmd_corpus_run_path(args, &suite_dir, Some(&case_id));
+        }
+        ResolvedCorpusInput::EmbeddedAllSuites(suite_dirs) => {
+            if suite_dirs.len() == 1 {
+                cmd_corpus_run_path(args, &suite_dirs[0], None);
+                return;
+            }
+            run_multiple_embedded_suites(args, &suite_dirs);
+        }
+    }
+}
+
+fn run_multiple_embedded_suites(args: &CorpusRunArgs, suite_dirs: &[PathBuf]) {
+    let faber = std::env::current_exe()
+        .unwrap_or_else(|error| fail(&format!("cannot locate faber executable: {error}")));
+    let mut ran_any = false;
+    let mut last_empty_message = None;
+    let mut exit_code: Option<i32> = None;
+
+    for suite_dir in suite_dirs {
+        let suite = load_suite(suite_dir, &args.target).unwrap_or_else(|error| error.exit());
         let selectors = selection::Selectors {
             domains: args.domain.clone(),
             categories: args.category.clone(),
             cases: args.case.clone(),
             filter: args.filter.clone(),
+        };
+        match selection::select(suite.cases, suite.domains.as_ref(), &selectors) {
+            Ok(_) => {}
+            Err(selection::SelectionError::Empty(message)) => {
+                last_empty_message = Some(message);
+                continue;
+            }
+            Err(selection::SelectionError::Usage(message)) => fail_usage(&message),
+        }
+        ran_any = true;
+        let mut child = Command::new(&faber);
+        child.arg("corpus").arg("run").arg(suite_dir);
+        child.args(["--target", &args.target]);
+        child.args(["--device", &args.device]);
+        if let Some(lib_home) = &args.library.library_home {
+            child.arg("--library-home").arg(lib_home);
+        }
+        if let Some(filter) = &args.filter {
+            child.args(["--filter", filter]);
+        }
+        for domain in &args.domain {
+            child.args(["--domain", domain]);
+        }
+        for category in &args.category {
+            child.args(["--category", category]);
+        }
+        for case in &args.case {
+            child.args(["--case", case]);
+        }
+        let status = child
+            .status()
+            .unwrap_or_else(|error| fail(&format!("failed to invoke faber for suite: {error}")));
+        if !status.success() {
+            exit_code = Some(status.code().unwrap_or(exit_status::FAILURE));
+        }
+    }
+    if !ran_any {
+        fail_usage(
+            last_empty_message
+                .as_deref()
+                .unwrap_or("no embedded corpus cases matched the given selectors"),
+        );
+    }
+    if let Some(code) = exit_code {
+        std::process::exit(code);
+    }
+}
+
+fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&str>) {
+    let started = Instant::now();
+    let discovering = Instant::now();
+    let suite = if input.is_dir() && input.join("corpus.toml").is_file() {
+        let mut suite = load_suite(input, &args.target).unwrap_or_else(|error| error.exit());
+        let cases = pinned_case.map_or_else(|| args.case.clone(), |id| vec![id.to_owned()]);
+        let selectors = selection::Selectors {
+            domains: if pinned_case.is_some() {
+                Vec::new()
+            } else {
+                args.domain.clone()
+            },
+            categories: if pinned_case.is_some() {
+                Vec::new()
+            } else {
+                args.category.clone()
+            },
+            cases,
+            filter: if pinned_case.is_some() {
+                None
+            } else {
+                args.filter.clone()
+            },
         };
         suite.cases = selection::select(suite.cases, suite.domains.as_ref(), &selectors)
             .unwrap_or_else(|error| match error {
@@ -703,7 +890,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             fail_usage("non-interpreter targets require a suite with a target recipe");
         }
         LoadedSuite {
-            cases: vec![single_case(&input, &args.target).unwrap_or_else(|error| error.exit())],
+            cases: vec![single_case(input, &args.target).unwrap_or_else(|error| error.exit())],
             recipe: None,
             domains: None,
         }

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "string"
 explains = ["string"]
 kind = "existing-home"

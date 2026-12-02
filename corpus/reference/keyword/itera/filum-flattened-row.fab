@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "itera"
 kind = "keyword"
 grammar = ["itera_stmt", "apud_clause", "filum_clause", "range_expr", "assignment", "place", "proba_stmt", "adfirma_stmt"]

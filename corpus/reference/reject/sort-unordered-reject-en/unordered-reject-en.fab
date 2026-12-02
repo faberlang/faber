@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "sort-unordered-reject-en"
 kind = "reject"

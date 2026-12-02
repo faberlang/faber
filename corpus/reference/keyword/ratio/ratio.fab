@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ratio"
 explains = ["ratio"]
 kind = "keyword"

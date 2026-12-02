@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "set-inclusion-element-mismatch"
 kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "comparison", "expression"]

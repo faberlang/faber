@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "reducta-first-air"
 kind = "annotation"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "shape_suffix", "redde_stmt", "reducta_expr", "reducta_op", "reducta_body", "optional_suffix", "expression", "literal"]

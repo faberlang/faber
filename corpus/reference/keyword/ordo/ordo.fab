@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ordo"
 explains = ["ordo"]
 kind = "keyword"

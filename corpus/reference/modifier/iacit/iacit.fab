@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "iacit"
 explains = ["iacit"]
 kind = "modifier"

@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "inf"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "field_decl", "functio_decl", "param_list", "parameter", "return_clause", "redde_stmt", "si_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "typed_constructor", "field_list", "field_init", "field_key", "additive_expr", "multiplicative_expr", "bitwise_and_expr", "shift_expr", "unary_expr", "conversio_expr", "inline_default", "scriptum_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "array_literal", "expression", "literal", "nota_stmt"]

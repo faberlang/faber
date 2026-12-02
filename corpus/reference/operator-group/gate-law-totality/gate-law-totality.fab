@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "gate-law-totality"
 kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "cast_expr", "conversio_expr", "comparison", "equality", "equality_tail", "expression", "literal", "nota_stmt"]

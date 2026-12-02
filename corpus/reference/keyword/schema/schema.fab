@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "schema"
 explains = ["schema"]
 kind = "keyword"

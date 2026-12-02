@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "pages"
 kind = "reject"
 grammar = ["fab_file", "generic_params", "generic_param", "page_param"]

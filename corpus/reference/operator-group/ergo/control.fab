@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ergo"
 explains = ["∴"]
 kind = "operator-group"

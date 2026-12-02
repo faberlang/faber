@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "d64 arithmetic family crossing"
 kind = "reject"
 no_expected = "rejects"

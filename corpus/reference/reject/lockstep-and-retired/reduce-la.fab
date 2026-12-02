@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "lockstep-and-retired-reduce-la"
 kind = "reject"
 category = "reduction"

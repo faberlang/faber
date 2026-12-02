@@ -1,10 +1,12 @@
 +++ toml
+embed = true
 term = "scan-unbounded-key-reject"
 kind = "reject"
 category = "tensor"
 grammar = ["scan_expr", "scan_op", "scan_group", "apud_clause", "filum_clause", "functio_decl"]
 canonical = false
 summary = "A grouped scan requires a statically proven finite key domain."
+locale = "en"
 no_expected = "rejects"
 diagnostic = "E1044"
 

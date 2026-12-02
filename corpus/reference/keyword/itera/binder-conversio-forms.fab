@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "binder-conversio-forms"
 kind = "keyword"
 grammar = ["itera_stmt", "itera_binding", "conversio_tail"]

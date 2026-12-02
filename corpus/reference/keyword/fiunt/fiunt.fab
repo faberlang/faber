@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "fiunt"
 explains = ["fiunt"]
 kind = "keyword"

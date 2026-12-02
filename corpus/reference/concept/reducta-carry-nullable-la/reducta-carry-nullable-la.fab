@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "reducta-carry-nullable-la"
 kind = "concept"

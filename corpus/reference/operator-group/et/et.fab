@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "et"
 explains = ["et"]
 kind = "operator-group"

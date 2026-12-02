@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "multi-statement reduction mse"
 kind = "kernel"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "nucleum_sugar", "kernel_decl", "param_list", "parameter", "generic_params", "type_annotation", "owned_type", "base_type", "shape_suffix", "figura", "figura_list", "binding_decl", "sit_decl", "itera_stmt", "itera_clause", "apud_clause", "filum_clause", "itera_binding", "assignment", "place", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "typed_constructor", "return_clause", "nota_stmt", "incipit_stmt", "fixum_decl", "array_literal", "literal"]

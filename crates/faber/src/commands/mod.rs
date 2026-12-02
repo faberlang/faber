@@ -1687,3 +1687,67 @@ fn cmd_check_file(
         exit_status::exit_data_error();
     }
 }
+
+/// Emit an embedded corpus entry (single file or package directory) to stdout
+/// using the standard `faber emit` target-gate and compilation pipeline.
+pub(super) fn emit_corpus_target(
+    target: crate::cli::FaberCliTarget,
+    input_path: &std::path::Path,
+    locale: Option<String>,
+) {
+    reject_in_memory_engine(Some(target));
+    let radix_target = target.to_radix();
+    if !package::target_gate::target_compiled_in(radix_target) {
+        package::target_gate::exit_target_not_in_this_build(radix_target);
+    }
+    let diagnostic_policy = radix::module::driver::DiagnosticPolicy::default();
+    let kernel = package::KernelPolicy {
+        device_mode: radix::module::driver::DeviceMode::default(),
+        safe: false,
+        deterministic: false,
+        providers: None,
+    };
+    let emit_command = EmitCommand {
+        input: vec![input_path.display().to_string()],
+        package: input_path.is_dir(),
+        target: radix_target,
+        reflection: false,
+        output: None,
+        diagnostic_mode: radix::services::DiagnosticMode::Normal,
+        diagnostics_locale_pack: None,
+        locale,
+        diagnostics_locale: None,
+        output_mode: radix::module::codegen::OutputMode::Application,
+        module_name: None,
+    };
+    if radix_target == radix::module::codegen::Target::HirFhir {
+        emit::cmd_emit_fhir(emit_command, &diagnostic_policy, kernel, false);
+    } else if emit::is_faber_emit(target) {
+        configure_embedded_library_fallback_if_needed(true);
+        emit::cmd_emit_faber(
+            emit_command,
+            false,
+            false,
+            &diagnostic_policy,
+            kernel,
+            false,
+        );
+    } else if package::use_package_compiler_for_emit_from_args(
+        emit_command.target,
+        &emit_command.input,
+        emit_command.package,
+    ) {
+        package::cmd_emit_package(emit_command, None, false, false, &diagnostic_policy, kernel);
+    } else {
+        configure_embedded_library_fallback_if_needed(true);
+        emit::cmd_emit_with_locale(
+            emit_command,
+            None,
+            false,
+            false,
+            &diagnostic_policy,
+            kernel,
+            false,
+        );
+    }
+}

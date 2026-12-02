@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "erratur"
 kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "adfirma_stmt", "incipit_stmt", "nota_stmt", "expression", "literal"]

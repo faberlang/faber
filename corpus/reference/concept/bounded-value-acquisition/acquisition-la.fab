@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "bounded-value-acquisition"
 kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]

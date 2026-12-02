@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "ts_import_forced"
 kind = "concept"

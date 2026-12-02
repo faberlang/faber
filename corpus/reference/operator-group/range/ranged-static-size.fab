@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "ranged static size end"
 explains = ["trapping<W, 0 ‥ ROWS>", "wrapping<W, 0 ‥ ROWS>", "saturating<W, 0 ‥ ROWS>"]
 kind = "operator-group"

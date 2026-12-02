@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "idonea"
 explains = ["idonea"]
 kind = "keyword"

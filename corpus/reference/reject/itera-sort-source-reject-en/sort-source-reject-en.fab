@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "en"
 term = "itera-sort-source-reject-en"
 kind = "reject"

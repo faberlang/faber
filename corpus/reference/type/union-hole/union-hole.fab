@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "union type inference hole"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "union_hole_type", "ternary", "aut_expr", "expression", "literal", "nota_stmt"]

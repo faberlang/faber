@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 locale = "la"
 term = "itera-filum-captured-mut-host-reject"
 kind = "reject"

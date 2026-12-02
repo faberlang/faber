@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "iuncta"
 explains = ["iuncta"]
 kind = "keyword"

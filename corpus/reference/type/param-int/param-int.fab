@@ -1,4 +1,5 @@
 +++ toml
+embed = true
 term = "param-int"
 kind = "type"
 grammar = ["param_int_type"]
