@@ -6,7 +6,7 @@
 //! sibling `tensor_contracts` module.
 
 use super::super::{FunctionScope, Validator};
-use crate::{MirOperand, MirRuntimeCall, MirType};
+use crate::{MirConstant, MirOperand, MirRuntimeCall, MirType};
 use radix_lexer::Span;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
 
@@ -589,6 +589,69 @@ impl Validator<'_, '_> {
             );
         }
         self.require_tensor_type(call.return_ty, span, "tensor gather result is not tensor");
+    }
+
+    pub(super) fn validate_tensor_indexed(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        first_arg_ty: Option<MirType>,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        let Some(receiver_ty) = first_arg_ty else {
+            return;
+        };
+        self.require_tensor_type(receiver_ty, span, "tensor indexed receiver is not tensor");
+        if let Some(ids_ty) = call
+            .args
+            .get(1)
+            .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.validate_tensor_ids_operand(
+                ids_ty,
+                span,
+                "tensor indexed ids is not a tensor<i32 | u32, [n]>",
+                "tensor indexed ids must be a rank-1 tensor",
+            );
+        }
+        let scatter = matches!(
+            call.intrinsic,
+            crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorIndexedScatter)
+        );
+        if scatter
+            && let Some(src_ty) = call
+                .args
+                .get(2)
+                .and_then(|arg| self.validate_operand(scope, arg, span))
+        {
+            self.require_tensor_type(src_ty, span, "tensor indexed scatter source is not tensor");
+        }
+        let axis_index = if scatter { 3 } else { 2 };
+        if let Some(axis) = call.args.get(axis_index) {
+            match axis {
+                MirOperand::Constant(MirConstant::Int(value)) if *value >= 0 => {
+                    if self.static_tensor_rank(receiver_ty).is_some_and(|rank| {
+                        usize::try_from(*value).map_or(true, |axis| axis >= rank)
+                    }) {
+                        self.error(span, format!("tensor indexed axis {value} is out of range"));
+                    }
+                }
+                _ => self.error(
+                    span,
+                    "tensor indexed axis must be a nonnegative int constant",
+                ),
+            }
+        }
+        if scatter
+            && let Some(policy) = call.args.get(4)
+            && !matches!(policy, MirOperand::Constant(MirConstant::Int(0..=4)))
+        {
+            self.error(
+                span,
+                "tensor indexed scatter policy must be an int constant from 0 to 4",
+            );
+        }
+        self.require_tensor_type(call.return_ty, span, "tensor indexed result is not tensor");
     }
 
     pub(super) fn validate_tensor_scatter_add(

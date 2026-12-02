@@ -3163,3 +3163,23 @@ fn saturating_float_integer_conversions_clamp_both_carriers_and_round_in_domain(
         Value::Float(16.0)
     );
 }
+
+#[test]
+fn indexed_tensor_dispatch_remains_closed() {
+    for op in [
+        MirCollectionOp::TensorIndexedGather,
+        MirCollectionOp::TensorIndexedScatter,
+    ] {
+        let call = MirRuntimeCall {
+            intrinsic: MirIntrinsic::Collection(op),
+            args: vec![],
+            return_ty: MirType::semantic(TypeId(0)),
+        };
+        let error = evaluate_collection_call(&call, vec![])
+            .expect_err("indexed dispatch is not implemented");
+        assert_eq!(
+            error.issue,
+            "runner_faberscript_unsupported_indexed_tensor_dispatch_not_yet"
+        );
+    }
+}

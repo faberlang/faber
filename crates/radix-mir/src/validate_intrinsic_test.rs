@@ -1733,3 +1733,143 @@ fn host_lane_launch_validates_calls_and_body() {
     call.args.truncate(1);
     assert_eq!(validate(&empty, &types), Vec::<String>::new());
 }
+
+#[test]
+fn indexed_gather_and_scatter_validate_axis_ids_and_arity() {
+    for op in [
+        MirCollectionOp::TensorIndexedGather,
+        MirCollectionOp::TensorIndexedScatter,
+    ] {
+        for width in [
+            radix_types::NumericWidth::I32,
+            radix_types::NumericWidth::U32,
+        ] {
+            let mut types = TypeTable::new();
+            let ids = gather_ids_mty(&mut types, width, &[2]);
+            let mut program = gather_program_with_ids(&mut types, ids);
+            let MirStatementKind::RuntimeCall { call, .. } =
+                &mut program.functions[0].blocks[0].statements[0].kind
+            else {
+                panic!("call")
+            };
+            call.intrinsic = MirIntrinsic::Collection(op);
+            if op == MirCollectionOp::TensorIndexedScatter {
+                call.args
+                    .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+            }
+            call.args.push(MirOperand::Constant(MirConstant::Int(1)));
+            if op == MirCollectionOp::TensorIndexedScatter {
+                call.args.push(MirOperand::Constant(MirConstant::Int(0)));
+            }
+            assert!(validate(&program, &types).is_empty());
+            if op == MirCollectionOp::TensorIndexedScatter {
+                for policy in 0..=4 {
+                    let MirStatementKind::RuntimeCall { call, .. } =
+                        &mut program.functions[0].blocks[0].statements[0].kind
+                    else {
+                        unreachable!()
+                    };
+                    call.args[4] = MirOperand::Constant(MirConstant::Int(policy));
+                    assert!(validate(&program, &types).is_empty());
+                }
+            }
+            let MirStatementKind::RuntimeCall { call, .. } =
+                &mut program.functions[0].blocks[0].statements[0].kind
+            else {
+                unreachable!()
+            };
+            let axis = if op == MirCollectionOp::TensorIndexedScatter {
+                3
+            } else {
+                2
+            };
+            call.args[axis] = MirOperand::Constant(MirConstant::Int(2));
+            assert!(
+                validate(&program, &types)
+                    .iter()
+                    .any(|e| e.contains("axis 2 is out of range"))
+            );
+            let MirStatementKind::RuntimeCall { call, .. } =
+                &mut program.functions[0].blocks[0].statements[0].kind
+            else {
+                unreachable!()
+            };
+            call.args[axis] = MirOperand::Constant(MirConstant::Int(-1));
+            assert!(
+                validate(&program, &types)
+                    .iter()
+                    .any(|e| e.contains("axis must be a nonnegative int constant"))
+            );
+            let MirStatementKind::RuntimeCall { call, .. } =
+                &mut program.functions[0].blocks[0].statements[0].kind
+            else {
+                unreachable!()
+            };
+            call.args[axis] = MirOperand::Constant(MirConstant::Int(0));
+            if op == MirCollectionOp::TensorIndexedScatter {
+                call.args[4] = MirOperand::Constant(MirConstant::Int(5));
+                assert!(
+                    validate(&program, &types)
+                        .iter()
+                        .any(|e| e.contains("policy must be an int constant from 0 to 4"))
+                );
+                let MirStatementKind::RuntimeCall { call, .. } =
+                    &mut program.functions[0].blocks[0].statements[0].kind
+                else {
+                    unreachable!()
+                };
+                call.args[4] = MirOperand::Constant(MirConstant::Int(0));
+            }
+            let MirStatementKind::RuntimeCall { call, .. } =
+                &mut program.functions[0].blocks[0].statements[0].kind
+            else {
+                unreachable!()
+            };
+            call.args.pop();
+            let expected = if op == MirCollectionOp::TensorIndexedScatter {
+                5
+            } else {
+                3
+            };
+            assert!(
+                validate(&program, &types)
+                    .iter()
+                    .any(|e| e.contains(&format!("expects {expected} MIR arguments")))
+            );
+        }
+        let mut types = TypeTable::new();
+        let ids = gather_ids_mty(&mut types, radix_types::NumericWidth::I32, &[1, 2]);
+        let mut program = gather_program_with_ids(&mut types, ids);
+        let MirStatementKind::RuntimeCall { call, .. } =
+            &mut program.functions[0].blocks[0].statements[0].kind
+        else {
+            unreachable!()
+        };
+        call.intrinsic = MirIntrinsic::Collection(op);
+        if op == MirCollectionOp::TensorIndexedScatter {
+            call.args
+                .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+        }
+        call.args.push(MirOperand::Constant(MirConstant::Int(0)));
+        if op == MirCollectionOp::TensorIndexedScatter {
+            call.args.push(MirOperand::Constant(MirConstant::Int(0)));
+        }
+        assert!(
+            validate(&program, &types)
+                .iter()
+                .any(|e| e.contains("ids must be a rank-1 tensor"))
+        );
+        let bad_ids = gather_ids_mty(&mut types, radix_types::NumericWidth::I64, &[2]);
+        program.functions[0]
+            .locals
+            .iter_mut()
+            .find(|local| local.id == MirLocalId(1))
+            .unwrap()
+            .ty = bad_ids;
+        assert!(
+            validate(&program, &types)
+                .iter()
+                .any(|e| e.contains("ids is not a tensor<i32 | u32, [n]>"))
+        );
+    }
+}

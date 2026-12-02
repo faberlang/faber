@@ -150,7 +150,9 @@ const fn collection_arity(op: MirCollectionOp) -> CollectionArity {
         | MirCollectionOp::TensorSsmConv1d
         | MirCollectionOp::SparseSet
         | MirCollectionOp::Fma
-        | MirCollectionOp::TensorFma => CollectionArity::Exact(3),
+        | MirCollectionOp::TensorFma
+        | MirCollectionOp::TensorIndexedGather => CollectionArity::Exact(3),
+        MirCollectionOp::TensorIndexedScatter => CollectionArity::Exact(5),
         MirCollectionOp::TensorRmsNorm
         | MirCollectionOp::TensorRope
         | MirCollectionOp::TensorRopeHalf => CollectionArity::Exact(4),
@@ -463,6 +465,9 @@ impl Validator<'_, '_> {
             }
             MirCollectionOp::TensorGather => {
                 self.validate_tensor_gather(scope, first_arg_ty, call, span);
+            }
+            MirCollectionOp::TensorIndexedGather | MirCollectionOp::TensorIndexedScatter => {
+                self.validate_tensor_indexed(scope, first_arg_ty, call, span);
             }
             MirCollectionOp::TensorScatterAdd => {
                 self.validate_tensor_scatter_add(scope, call, span);

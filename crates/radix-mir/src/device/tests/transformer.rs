@@ -849,3 +849,38 @@ fn unrelated_array_param_still_fails_target_entry_gate() {
         "the unrelated array must fail with the aggregate diagnostic, got: {gaps:?}"
     );
 }
+
+#[test]
+fn indexed_recipe_ops_remain_device_unsafe() {
+    for op in [
+        MirCollectionOp::TensorIndexedGather,
+        MirCollectionOp::TensorIndexedScatter,
+    ] {
+        let mut types = TypeTable::new();
+        let mut function = gi3_gather_kernel_function(&mut types, 0);
+        let MirStatementKind::RuntimeCall { call, .. } = &mut function.blocks[0].statements[0].kind
+        else {
+            unreachable!()
+        };
+        call.intrinsic = MirIntrinsic::Collection(op);
+        if op == MirCollectionOp::TensorIndexedScatter {
+            call.args
+                .push(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+        }
+        call.args.push(MirOperand::Constant(MirConstant::Int(0)));
+        if op == MirCollectionOp::TensorIndexedScatter {
+            call.args.push(MirOperand::Constant(MirConstant::Int(0)));
+        }
+        let program = crate::MirProgram {
+            functions: vec![function],
+        };
+        let validated = ValidatedMir::new(program, MirValidationContext::new(&types)).unwrap();
+        let device = MirDeviceContext {
+            by_function_id: FxHashMap::from_iter([(MirFunctionId(0), MirDeviceRole::Kernel)]),
+            ..MirDeviceContext::default()
+        };
+        assert!(crate::collection_recipe_ops::is_recipe_op(op));
+        assert!(crate::collection_recipe_ops::is_transformer_recipe_op(op));
+        assert!(!classify_device_safe_for_target_entry(&validated, &device).is_capable());
+    }
+}

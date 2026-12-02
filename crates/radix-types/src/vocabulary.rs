@@ -844,6 +844,11 @@ pub enum MirCollectionOp {
     /// the postcard discriminants of preceding `MirCollectionOp` variants in FMIR
     /// artifacts.
     TensorFma,
+    /// Static-axis gather: `[receiver, ids, axis]`.
+    TensorIndexedGather,
+    /// Static-axis scatter: `[destination, ids, updates, axis, policy]`. Policy is
+    /// 0 for overwrite, 1 for sum, 2 for product, 3 for max, and 4 for min.
+    TensorIndexedScatter,
 }
 
 /// Identity of a binary math function lifted over equal-shape tensors.
