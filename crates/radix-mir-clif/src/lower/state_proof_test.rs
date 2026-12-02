@@ -448,6 +448,22 @@ fn slot_storage_override_preserves_type_and_scratch_monotonicity() {
 }
 
 #[test]
+fn paired_slot_binding_survives_scalar_override() {
+    let mut storage: SlotStorage<u32> = SlotStorage::default();
+    let slot = Slot::Local(MirLocalId(0));
+    let ty = MirType::semantic(TypeId(10));
+    storage.declare_pair(slot, 10, 11, Rep::List, ty);
+    assert_eq!(storage.pair(slot), Some((10, 11, Rep::List)));
+    let saved = storage.override_binding(slot, 12, Rep::Int).unwrap();
+    assert_eq!(storage.pair(slot), None);
+    assert_eq!(storage.ty(slot), Some(ty));
+    storage.restore_binding(slot, saved);
+    assert_eq!(storage.pair(slot), Some((10, 11, Rep::List)));
+    storage.declare_value(slot, 13, Rep::Int, ty);
+    assert_eq!(storage.pair(slot), None);
+}
+
+#[test]
 fn error_exit_predicates_match_exhaustive_channel_matrix() {
     let reps = [
         Rep::Int,

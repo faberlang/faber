@@ -285,6 +285,8 @@ impl<B: Copy + PartialEq + std::fmt::Debug, V: Copy> FunctionCfg<B, V> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SlotBinding<Var> {
     pub(super) var: Var,
+    // Second word of a paired carrier, if present.
+    second: Option<Var>,
     pub(super) rep: Rep,
     pub(super) ty: MirType,
 }
@@ -293,6 +295,7 @@ pub(super) struct SlotBinding<Var> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PreviousSlotBinding<Var> {
     var: Var,
+    second: Option<Var>,
     rep: Rep,
 }
 
@@ -327,7 +330,43 @@ impl<Var> Default for SlotStorage<Var> {
 impl<Var: Copy> SlotStorage<Var> {
     /// Register a non-unit slot with its physical variable, representation, and semantic type.
     pub(super) fn declare_value(&mut self, slot: Slot, var: Var, rep: Rep, ty: MirType) {
-        self.entries.insert(slot, SlotBinding { var, rep, ty });
+        self.entries.insert(
+            slot,
+            SlotBinding {
+                var,
+                second: None,
+                rep,
+                ty,
+            },
+        );
+    }
+
+    /// Register ordered physical words for a future two-word carrier.
+    #[allow(dead_code)]
+    pub(super) fn declare_pair(
+        &mut self,
+        slot: Slot,
+        first: Var,
+        second: Var,
+        rep: Rep,
+        ty: MirType,
+    ) {
+        self.entries.insert(
+            slot,
+            SlotBinding {
+                var: first,
+                second: Some(second),
+                rep,
+                ty,
+            },
+        );
+    }
+
+    /// Look up both words of a paired slot without treating scalar slots as pairs.
+    #[allow(dead_code)]
+    pub(super) fn pair(&self, slot: Slot) -> Option<(Var, Var, Rep)> {
+        let entry = self.entries.get(&slot)?;
+        Some((entry.var, entry.second?, entry.rep))
     }
 
     /// Register a unit slot using a dummy variable so total slot lookup still succeeds while
@@ -337,6 +376,7 @@ impl<Var: Copy> SlotStorage<Var> {
             slot,
             SlotBinding {
                 var,
+                second: None,
                 rep: Rep::Unit,
                 ty,
             },
@@ -369,9 +409,11 @@ impl<Var: Copy> SlotStorage<Var> {
         let entry = self.entries.get_mut(&slot)?;
         let previous = PreviousSlotBinding {
             var: entry.var,
+            second: entry.second,
             rep: entry.rep,
         };
         entry.var = var;
+        entry.second = None;
         entry.rep = rep;
         Some(previous)
     }
@@ -380,6 +422,7 @@ impl<Var: Copy> SlotStorage<Var> {
     pub(super) fn restore_binding(&mut self, slot: Slot, previous: PreviousSlotBinding<Var>) {
         if let Some(entry) = self.entries.get_mut(&slot) {
             entry.var = previous.var;
+            entry.second = previous.second;
             entry.rep = previous.rep;
         }
     }
