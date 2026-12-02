@@ -2023,7 +2023,7 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
     let program = dir.path().join("declined.fab");
     fs::write(
         &program,
-        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ a + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
+        "@ public\nkernel good(tensor<f32, [4]> a, mut tensor<f32, [4]> b) → void {\n    for from a at [i] thread lane let v {\n        b[[i]] ← v + 1.0\n    }\n}\n\n@ public\nkernel bad(tensor<f32, [4]> a, mut tensor<f32, [4]> b, mut tensor<f32, [4]> c) → void {\n    b ⇇ a + a\n    c ⇇ b + a\n}\n\nmain {\n    let tensor<f32, [4]> a ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> b ← tensor<f32, [4]> {}\n    mut tensor<f32, [4]> c ← tensor<f32, [4]> {}\n    good(a, mut b)\n    bad(a, mut b, mut c)\n    print b[[0]]\n}\n",
     )
     .expect("fixture");
     let refusal = outcome(faber().args(["run", "--device", "cpu"]).arg(&program));
@@ -2042,10 +2042,8 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         "the actual refusal names the declined kernel: {refusal:?}"
     );
     assert!(
-        refusal
-            .stderr
-            .contains("stores to more than one output parameter"),
-        "the actual refusal preserves the multi-output decline reason: {refusal:?}"
+        refusal.stderr.contains("reads its output parameter"),
+        "the actual refusal preserves the write-only output decline reason: {refusal:?}"
     );
 }
 
