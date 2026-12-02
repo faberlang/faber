@@ -89,6 +89,10 @@ mod coherence_test;
 mod coverage_test;
 
 #[cfg(test)]
+#[path = "reduction_axis_head_test.rs"]
+mod reduction_axis_head_test;
+
+#[cfg(test)]
 #[path = "await_store_emit_test.rs"]
 mod await_store_emit_test;
 
