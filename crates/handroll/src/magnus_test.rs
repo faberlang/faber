@@ -1446,3 +1446,107 @@ fn bitwise_identities_on_wide_values() {
     assert_eq!((-p200.clone()).bit_or(&m(1)), &(-p200.clone()) + &m(1));
     assert_eq!(p200.bit_not(), &(-p200) - &m(1));
 }
+
+#[test]
+fn add_sub_mag_block_boundaries_and_carry_chains() {
+    let ref_add = |a: &[u32], b: &[u32]| -> Vec<u32> {
+        let len = a.len().max(b.len());
+        let mut out = Vec::with_capacity(len + 1);
+        let mut carry = 0_u64;
+        for i in 0..len {
+            let sum = u64::from(a.get(i).copied().unwrap_or(0))
+                + u64::from(b.get(i).copied().unwrap_or(0))
+                + carry;
+            out.push(super::lo(sum));
+            carry = sum >> 32;
+        }
+        if carry != 0 {
+            out.push(super::lo(carry));
+        }
+        out
+    };
+    let rand_magnus = |g: &mut Gen, len: usize| -> Magnus {
+        let mut mag = Vec::with_capacity(len);
+        for _ in 0..len {
+            mag.push(super::lo(g.next()));
+        }
+        Magnus::from_parts(false, mag)
+    };
+    let lengths = [0_usize, 1, 2, 3, 7, 15, 16, 17, 18, 19, 31, 32, 33, 48, 49];
+    // Full-limb ripple carry and borrow chains across 16-limb blocks, 2-limb pairs, and 1-limb tails.
+    for &la in &lengths {
+        let max_a = vec![u32::MAX; la];
+        for &lb in &lengths {
+            let ones_b = if lb == 0 {
+                Vec::new()
+            } else {
+                let mut v = vec![0_u32; lb];
+                v[0] = 1;
+                v[lb - 1] |= 1;
+                v
+            };
+            let sum = super::add_mag(&max_a, &ones_b);
+            assert_eq!(sum, ref_add(&max_a, &ones_b), "ripple add {la} + {lb}");
+            assert_eq!(
+                super::sub_mag(&sum, &ones_b),
+                max_a,
+                "ripple sub ({la}+{lb}) - {lb}"
+            );
+            assert_eq!(
+                super::sub_mag(&sum, &max_a),
+                ones_b,
+                "ripple sub ({la}+{lb}) - {la}"
+            );
+        }
+    }
+    // Random multi-block limbs and signed subtraction without right-hand clone.
+    let mut g = Gen(99);
+    for &la in &lengths {
+        for &lb in &[0_usize, 1, 2, 15, 16, 17, 33] {
+            let a = rand_magnus(&mut g, la);
+            let b = rand_magnus(&mut g, lb);
+            assert_eq!(super::add_mag(&a.mag, &b.mag), ref_add(&a.mag, &b.mag));
+            let sum = &a + &b;
+            assert_eq!(&sum - &b, a);
+            assert_eq!(&sum - &a, b);
+            assert_eq!(&a - &Magnus::zero(), a);
+            assert_eq!(&Magnus::zero() - &a, -a.clone());
+            assert_eq!(&a - &a, Magnus::zero());
+        }
+    }
+}
+
+#[test]
+fn mul_mag_small_single_and_lopsided_matches_schoolbook() {
+    let mut g = Gen(101);
+    for len in [0_usize, 1, 2, 16, 17, 33, 64] {
+        let mut mag = Vec::with_capacity(len);
+        for _ in 0..len {
+            mag.push(super::lo(g.next()));
+        }
+        let a = Magnus::from_parts(false, mag);
+        for factor in [0_u32, 1, 2, 13_999, u32::MAX] {
+            let b = [factor];
+            assert_eq!(
+                super::mul_mag_small(&a.mag, &b),
+                super::mul_mag_schoolbook(&a.mag, &b),
+                "single-limb mul len={len} factor={factor}"
+            );
+            assert_eq!(
+                super::mul_mag_small(&b, &a.mag),
+                super::mul_mag_schoolbook(&b, &a.mag),
+                "commuted single-limb mul len={len} factor={factor}"
+            );
+        }
+        // Lopsided multi-limb operand with embedded zero limbs.
+        let sparse = [u32::MAX, 0, 7, 0, u32::MAX];
+        assert_eq!(
+            super::mul_mag_small(&a.mag, &sparse),
+            super::mul_mag_schoolbook(&a.mag, &sparse)
+        );
+        assert_eq!(
+            super::mul_mag_small(&sparse, &a.mag),
+            super::mul_mag_schoolbook(&sparse, &a.mag)
+        );
+    }
+}

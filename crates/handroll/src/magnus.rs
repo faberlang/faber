@@ -179,37 +179,147 @@ fn cmp_mag(a: &[u32], b: &[u32]) -> Ordering {
     })
 }
 
-/// Add magnitudes with a u64 carry. Padded inputs can retain high zeroes in the output; callers
-/// using scratch/split inputs must trim before relying on length-based comparison.
+/// Add two 64-bit limb pairs with an incoming carry.
+#[inline]
+fn add_limb_pair(a0: u32, a1: u32, b0: u32, b1: u32, carry: bool) -> (u32, u32, bool) {
+    let av = u64::from(a0) | (u64::from(a1) << 32);
+    let bv = u64::from(b0) | (u64::from(b1) << 32);
+    let (sum, next_carry) = av.carrying_add(bv, carry);
+    (lo(sum), hi(sum), next_carry)
+}
+
+/// Subtract two 64-bit limb pairs with an incoming borrow.
+#[inline]
+fn sub_limb_pair(a0: u32, a1: u32, b0: u32, b1: u32, borrow: bool) -> (u32, u32, bool) {
+    let av = u64::from(a0) | (u64::from(a1) << 32);
+    let bv = u64::from(b0) | (u64::from(b1) << 32);
+    let (diff, next_borrow) = av.borrowing_sub(bv, borrow);
+    (lo(diff), hi(diff), next_borrow)
+}
+
+/// Add magnitudes with a carry, processing 512-bit (`8 × u64`) blocks so hardware carry flags
+/// stay live across consecutive additions instead of being reloaded on every limb. Padded inputs
+/// can retain high zeroes in the output; callers using scratch/split inputs must trim before
+/// relying on length-based comparison.
 fn add_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
     let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
-    let mut out = Vec::with_capacity(long.len() + 1);
-    let mut carry = 0_u64;
-    for (i, &limb) in long.iter().enumerate() {
-        let sum = u64::from(limb) + u64::from(short.get(i).copied().unwrap_or(0)) + carry;
-        out.push(lo(sum));
-        carry = sum >> 32;
+    if short.is_empty() {
+        return long.to_vec();
     }
-    if carry != 0 {
-        out.push(lo(carry));
+    let mut out = Vec::with_capacity(long.len() + 1);
+    out.resize(long.len(), 0);
+    let mut carry = false;
+    let (a_blocks, a_tail) = long[..short.len()].as_chunks::<16>();
+    let (b_blocks, b_tail) = short.as_chunks::<16>();
+    let (out_blocks, out_tail) = out[..short.len()].as_chunks_mut::<16>();
+    for ((ab, bb), ob) in a_blocks.iter().zip(b_blocks).zip(out_blocks) {
+        let (r0, r1, c) = add_limb_pair(ab[0], ab[1], bb[0], bb[1], carry);
+        let (r2, r3, c) = add_limb_pair(ab[2], ab[3], bb[2], bb[3], c);
+        let (r4, r5, c) = add_limb_pair(ab[4], ab[5], bb[4], bb[5], c);
+        let (r6, r7, c) = add_limb_pair(ab[6], ab[7], bb[6], bb[7], c);
+        let (r8, r9, c) = add_limb_pair(ab[8], ab[9], bb[8], bb[9], c);
+        let (r10, r11, c) = add_limb_pair(ab[10], ab[11], bb[10], bb[11], c);
+        let (r12, r13, c) = add_limb_pair(ab[12], ab[13], bb[12], bb[13], c);
+        let (r14, r15, c) = add_limb_pair(ab[14], ab[15], bb[14], bb[15], c);
+        *ob = [
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+        ];
+        carry = c;
+    }
+    let (a_pairs, a_rem) = a_tail.as_chunks::<2>();
+    let (b_pairs, b_rem) = b_tail.as_chunks::<2>();
+    let (out_pairs, out_rem) = out_tail.as_chunks_mut::<2>();
+    for ((ac, bc), oc) in a_pairs.iter().zip(b_pairs).zip(out_pairs) {
+        let (r0, r1, c) = add_limb_pair(ac[0], ac[1], bc[0], bc[1], carry);
+        oc[0] = r0;
+        oc[1] = r1;
+        carry = c;
+    }
+    if let (Some(&x), Some(&y), Some(dest)) = (a_rem.first(), b_rem.first(), out_rem.first_mut()) {
+        let (sum, next_carry) = x.carrying_add(y, carry);
+        *dest = sum;
+        carry = next_carry;
+    }
+    let tail_start = short.len();
+    if carry {
+        let mut idx = tail_start;
+        while idx < long.len() {
+            let (sum, overflow) = long[idx].overflowing_add(1);
+            out[idx] = sum;
+            idx += 1;
+            if !overflow {
+                carry = false;
+                if idx < long.len() {
+                    out[idx..].copy_from_slice(&long[idx..]);
+                }
+                break;
+            }
+        }
+        if carry {
+            out.push(1);
+        }
+    } else if tail_start < long.len() {
+        out[tail_start..].copy_from_slice(&long[tail_start..]);
     }
     out
 }
 
 /// Return trimmed `a - b`; the caller establishes `a >= b` so no final borrow remains.
 fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
-    let mut out = Vec::with_capacity(a.len());
-    let mut borrow = 0_u64;
-    for (i, &limb) in a.iter().enumerate() {
-        let sub = u64::from(b.get(i).copied().unwrap_or(0)) + borrow;
-        let cur = u64::from(limb);
-        if cur >= sub {
-            out.push(lo(cur - sub));
-            borrow = 0;
-        } else {
-            out.push(lo(cur + BASE - sub));
-            borrow = 1;
+    if b.is_empty() {
+        let mut out = a.to_vec();
+        trim(&mut out);
+        return out;
+    }
+    let mut out = vec![0_u32; a.len()];
+    let mut borrow = false;
+    let (a_blocks, a_tail) = a[..b.len()].as_chunks::<16>();
+    let (b_blocks, b_tail) = b.as_chunks::<16>();
+    let (out_blocks, out_tail) = out[..b.len()].as_chunks_mut::<16>();
+    for ((ab, bb), ob) in a_blocks.iter().zip(b_blocks).zip(out_blocks) {
+        let (r0, r1, br) = sub_limb_pair(ab[0], ab[1], bb[0], bb[1], borrow);
+        let (r2, r3, br) = sub_limb_pair(ab[2], ab[3], bb[2], bb[3], br);
+        let (r4, r5, br) = sub_limb_pair(ab[4], ab[5], bb[4], bb[5], br);
+        let (r6, r7, br) = sub_limb_pair(ab[6], ab[7], bb[6], bb[7], br);
+        let (r8, r9, br) = sub_limb_pair(ab[8], ab[9], bb[8], bb[9], br);
+        let (r10, r11, br) = sub_limb_pair(ab[10], ab[11], bb[10], bb[11], br);
+        let (r12, r13, br) = sub_limb_pair(ab[12], ab[13], bb[12], bb[13], br);
+        let (r14, r15, br) = sub_limb_pair(ab[14], ab[15], bb[14], bb[15], br);
+        *ob = [
+            r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15,
+        ];
+        borrow = br;
+    }
+    let (a_pairs, a_rem) = a_tail.as_chunks::<2>();
+    let (b_pairs, b_rem) = b_tail.as_chunks::<2>();
+    let (out_pairs, out_rem) = out_tail.as_chunks_mut::<2>();
+    for ((ac, bc), oc) in a_pairs.iter().zip(b_pairs).zip(out_pairs) {
+        let (r0, r1, br) = sub_limb_pair(ac[0], ac[1], bc[0], bc[1], borrow);
+        oc[0] = r0;
+        oc[1] = r1;
+        borrow = br;
+    }
+    if let (Some(&x), Some(&y), Some(dest)) = (a_rem.first(), b_rem.first(), out_rem.first_mut()) {
+        let (diff, next_borrow) = x.borrowing_sub(y, borrow);
+        *dest = diff;
+        borrow = next_borrow;
+    }
+    let tail_start = b.len();
+    if borrow {
+        let mut idx = tail_start;
+        while idx < a.len() {
+            let (diff, underflow) = a[idx].overflowing_sub(1);
+            out[idx] = diff;
+            idx += 1;
+            if !underflow {
+                if idx < a.len() {
+                    out[idx..].copy_from_slice(&a[idx..]);
+                }
+                break;
+            }
         }
+    } else if tail_start < a.len() {
+        out[tail_start..].copy_from_slice(&a[tail_start..]);
     }
     trim(&mut out);
     out
@@ -217,18 +327,41 @@ fn sub_mag(a: &[u32], b: &[u32]) -> Vec<u32> {
 
 /// Schoolbook O(n·m) product used as `mul_mag`'s base and lopsided case.
 fn mul_mag_small(a: &[u32], b: &[u32]) -> Vec<u32> {
-    if a.is_empty() || b.is_empty() {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    if short.is_empty() {
         return Vec::new();
     }
-    let mut out = vec![0_u32; a.len() + b.len()];
-    for (i, &x) in a.iter().enumerate() {
-        let mut carry = 0_u64;
-        for (j, &y) in b.iter().enumerate() {
-            let cur = u64::from(out[i + j]) + u64::from(x) * u64::from(y) + carry;
-            out[i + j] = lo(cur);
-            carry = hi(cur).into();
+    if short.len() == 1 {
+        let factor = u64::from(short[0]);
+        if factor == 0 {
+            return Vec::new();
         }
-        out[i + b.len()] = lo(carry);
+        let mut out = Vec::with_capacity(long.len() + 1);
+        let mut carry = 0_u64;
+        out.extend(long.iter().map(|&limb| {
+            let cur = u64::from(limb) * factor + carry;
+            carry = cur >> 32;
+            lo(cur)
+        }));
+        if carry != 0 {
+            out.push(lo(carry));
+        }
+        trim(&mut out);
+        return out;
+    }
+    let mut out = vec![0_u32; long.len() + short.len()];
+    for (i, &y) in short.iter().enumerate() {
+        if y == 0 {
+            continue;
+        }
+        let factor = u64::from(y);
+        let mut carry = 0_u64;
+        for (dest, &x) in out[i..i + long.len()].iter_mut().zip(long) {
+            let cur = u64::from(*dest) + u64::from(x) * factor + carry;
+            *dest = lo(cur);
+            carry = cur >> 32;
+        }
+        out[i + long.len()] = lo(carry);
     }
     trim(&mut out);
     out
@@ -266,25 +399,28 @@ fn add_shifted(acc: &mut Vec<u32>, addend: &[u32], shift: usize) {
     if addend.is_empty() {
         return;
     }
-    if acc.len() < shift + addend.len() {
-        acc.resize(shift + addend.len(), 0);
+    let end = shift + addend.len();
+    if acc.len() < end {
+        acc.resize(end, 0);
     }
     let mut carry = 0_u64;
-    for (i, &limb) in addend.iter().enumerate() {
-        let cur = u64::from(acc[shift + i]) + u64::from(limb) + carry;
-        acc[shift + i] = lo(cur);
+    for (dest, &limb) in acc[shift..end].iter_mut().zip(addend) {
+        let cur = u64::from(*dest) + u64::from(limb) + carry;
+        *dest = lo(cur);
         carry = cur >> 32;
     }
-    let mut i = shift + addend.len();
-    while carry != 0 {
-        if i == acc.len() {
-            acc.push(lo(carry));
-            break;
+    if carry != 0 {
+        for dest in &mut acc[end..] {
+            let cur = u64::from(*dest) + carry;
+            *dest = lo(cur);
+            carry = cur >> 32;
+            if carry == 0 {
+                return;
+            }
         }
-        let cur = u64::from(acc[i]) + carry;
-        acc[i] = lo(cur);
-        carry = cur >> 32;
-        i += 1;
+        if carry != 0 {
+            acc.push(lo(carry));
+        }
     }
 }
 
@@ -1224,17 +1360,35 @@ impl Magnus {
 // ---------------------------------------------------------------------------------------------
 
 impl Magnus {
+    /// Combine `self` with `(rhs_neg, rhs_mag)` by selecting unsigned addition or ordered
+    /// subtraction. Opposite equal magnitudes use the unique zero rather than preserving either
+    /// sign.
+    fn add_parts(&self, rhs_neg: bool, rhs_mag: &[u32]) -> Magnus {
+        if rhs_mag.is_empty() {
+            return self.clone();
+        }
+        if self.mag.is_empty() {
+            return Magnus::from_parts(rhs_neg, rhs_mag.to_vec());
+        }
+        if self.neg == rhs_neg {
+            return Magnus::from_parts(self.neg, add_mag(&self.mag, rhs_mag));
+        }
+        match cmp_mag(&self.mag, rhs_mag) {
+            Ordering::Equal => Magnus::zero(),
+            Ordering::Greater => Magnus::from_parts(self.neg, sub_mag(&self.mag, rhs_mag)),
+            Ordering::Less => Magnus::from_parts(rhs_neg, sub_mag(rhs_mag, &self.mag)),
+        }
+    }
+
     /// Add canonical signed values by selecting unsigned addition or ordered subtraction.
     /// Opposite equal magnitudes use the unique zero rather than preserving either sign.
     fn add_ref(&self, rhs: &Magnus) -> Magnus {
-        if self.neg == rhs.neg {
-            return Magnus::from_parts(self.neg, add_mag(&self.mag, &rhs.mag));
-        }
-        match cmp_mag(&self.mag, &rhs.mag) {
-            Ordering::Equal => Magnus::zero(),
-            Ordering::Greater => Magnus::from_parts(self.neg, sub_mag(&self.mag, &rhs.mag)),
-            Ordering::Less => Magnus::from_parts(rhs.neg, sub_mag(&rhs.mag, &self.mag)),
-        }
+        self.add_parts(rhs.neg, &rhs.mag)
+    }
+
+    /// Subtract canonical signed values without cloning the right-hand magnitude.
+    fn sub_ref(&self, rhs: &Magnus) -> Magnus {
+        self.add_parts(!rhs.neg, &rhs.mag)
     }
 
     /// Copy and negate, restoring zero's nonnegative sign through `from_parts`.
@@ -1544,7 +1698,7 @@ macro_rules! forward_binop {
 // Operators impose no resource ceiling: addition/subtraction are linear in limb count, while
 // multiplication selects schoolbook or Karatsuba. Resource-limited products use mul_within.
 forward_binop!(Add, add, |a, b| a.add_ref(b));
-forward_binop!(Sub, sub, |a, b| a.add_ref(&b.neg_ref()));
+forward_binop!(Sub, sub, |a, b| a.sub_ref(b));
 forward_binop!(Mul, mul, |a, b| a.mul_ref(b));
 
 impl std::ops::Neg for &Magnus {
