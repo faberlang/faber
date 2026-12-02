@@ -271,59 +271,59 @@ fn authored_range_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
-            "incipit { nota reducta via summa usque 0 et 0 … 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque 0 cum 0 … 0 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ex 0 … 0 et usque 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ex 0 … 0 cum usque 0 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum inclusive 0 and 0 … 0 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive 0 with 0 … 0 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum from 0 … 0 and inclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum from 0 … 0 with inclusive 0 let x with y { return x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ante -3 et usque -1 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante -3 cum usque -1 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa usque -1 et ante 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque -1 cum ante 0 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive -3 and inclusive -1 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive -3 with inclusive -1 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum inclusive -1 and exclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive -1 with exclusive 0 let x with y { return x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ante 4 et 0 ‥ 4 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante 4 cum 0 ‥ 4 sit x cum y { redde x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa ex 0 ‥ 4 et ante 4 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ex 0 ‥ 4 cum ante 4 sit x cum y { redde x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive 4 with 0 ‥ 4 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum from 0 ‥ 4 and exclusive 4 let x and y { return x + y } }",
+            "main { print reduce via sum from 0 ‥ 4 with exclusive 4 let x with y { return x + y } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive 0 step 2 and inclusive -1 step 3 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive 0 step 2 with inclusive -1 step 3 let x with y { return x + y } }",
         ),
         (
             true,
-            "incipit { nota reducta via summa usque -1 per 3 et ante 0 per 2 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque -1 per 3 cum ante 0 per 2 sit x cum y { redde x + y } }",
         ),
     ] {
         for target in COMPILING_TARGETS {
@@ -356,7 +356,7 @@ fn authored_range_lockstep_reaches_qualification() {
 
 #[test]
 fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
-    let source = "main { print reduce via max exclusive 2 and exclusive 2 let i and j { return i + j } }";
+    let source = "main { print reduce via max exclusive 2 with exclusive 2 let i with j { return i + j } }";
     for refusal in [
         "identity",
         "walk-coordinate",
@@ -418,7 +418,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
         assert_eq!(errors[0].diagnostic_id, Some(DiagnosticId::ReductionLockstepUnsupported));
     }
 
-    let float_source = "main { print reduce via sum exclusive 2 and exclusive 2 let i and j { return 1.5 } }";
+    let float_source = "main { print reduce via sum exclusive 2 with exclusive 2 let i with j { return 1.5 } }";
     let mut unit = analyze_source(
         &Session::new(
             Config::default()
@@ -444,7 +444,7 @@ fn cobol_range_lockstep_refuses_unsupported_results_identity_and_metadata() {
 
 #[test]
 fn cobol_optional_lockstep_extrema_require_trapping_integer_payloads() {
-    let source = "main { print reduce via max exclusive 2 and exclusive 2 let i and j { return i + j } }";
+    let source = "main { print reduce via max exclusive 2 with exclusive 2 let i with j { return i + j } }";
     for (name, payload_type, supported) in [
         ("trapping", Type::SizedNumeric(Primitive::Int, NumericWidth::I32), true),
         ("modular", Type::ModularWord(NumericWidth::U8), false),
@@ -497,11 +497,11 @@ fn haskell_accepts_three_binder_range_lockstep() {
     for (latin, source) in [
         (
             true,
-            "incipit { nota reducta via summa ante 4 et ante 4 et ante 4 sit x et y et z { redde x + y + z } }",
+            "incipit { nota reducta via summa ante 4 cum ante 4 cum ante 4 sit x cum y cum z { redde x + y + z } }",
         ),
         (
             false,
-            "main { print reduce via sum exclusive 4 and exclusive 4 and exclusive 4 let x and y and z { return x + y + z } }",
+            "main { print reduce via sum exclusive 4 with exclusive 4 with exclusive 4 let x with y with z { return x + y + z } }",
         ),
     ] {
         let cfg = Config::default()
@@ -520,7 +520,7 @@ fn haskell_accepts_three_binder_range_lockstep() {
 
 #[test]
 fn haskell_acceptance_still_walks_nested_unsupported_lockstep() {
-    let source = "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 and exclusive 4 let x and y if (reduce via sum exclusive 4 and a let u and v { return u + v }) ≡ 16 { return x + y } } main { }";
+    let source = "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 with exclusive 4 let x with y if (reduce via sum exclusive 4 with a let u with v { return u + v }) ≡ 16 { return x + y } } main { }";
     let cfg = Config::default()
         .with_dev_locale_root()
         .with_target(Target::HirHaskell);
@@ -538,19 +538,19 @@ fn authored_mixed_range_tensor_lockstep_reaches_qualification() {
     for (latin, source) in [
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 et a sit x et y { redde x + y } } incipit { }",
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ante 4 cum a sit x cum y { redde x + y } } incipit { }",
         ),
         (
             true,
-            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a et ante 4 sit x et y { redde x + y } } incipit { }",
+            "functio t(tensor<numerus, [4]> a) → numerus { redde reducta via summa ex a cum ante 4 sit x cum y { redde x + y } } incipit { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 and a let x and y { return x + y } } main { }",
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum exclusive 4 with a let x with y { return x + y } } main { }",
         ),
         (
             false,
-            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a and exclusive 4 let x and y { return x + y } } main { }",
+            "fn t(tensor<int, [4]> a) → int { return reduce via sum from a with exclusive 4 let x with y { return x + y } } main { }",
         ),
     ] {
         for target in COMPILING_TARGETS {
@@ -585,15 +585,15 @@ fn clif_range_lockstep_length_checks_precede_target_refusal() {
         .with_target(Target::MirClif);
     for (source, id) in [
         (
-            "main { print reduce via sum from 1 … 3 and 10 … 11 let x and y { return x + y } }",
+            "main { print reduce via sum from 1 … 3 with 10 … 11 let x with y { return x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
-            "main { print reduce via sum exclusive 3 and exclusive 2 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive 3 with exclusive 2 let x with y { return x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
-            "fn t(int n) → int { return reduce via sum exclusive n and exclusive 3 let x and y { return x + y } } main { }",
+            "fn t(int n) → int { return reduce via sum exclusive n with exclusive 3 let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
     ] {
@@ -615,15 +615,15 @@ fn clif_three_range_lockstep_checks_every_source_before_refusal() {
         .with_target(Target::MirClif);
     for (source, id) in [
         (
-            "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 3 let x and y and z { return x + y + z } }",
+            "main { print reduce via sum exclusive 3 with exclusive 3 with exclusive 3 let x with y with z { return x + y + z } }",
             DiagnosticId::ReductionLockstepUnsupported,
         ),
         (
-            "main { print reduce via sum exclusive 3 and exclusive 2 and exclusive 3 let x and y and z { return x + y + z } }",
+            "main { print reduce via sum exclusive 3 with exclusive 2 with exclusive 3 let x with y with z { return x + y + z } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
-            "main { print reduce via sum exclusive 3 and exclusive 3 and exclusive 2 let x and y and z { return x + y + z } }",
+            "main { print reduce via sum exclusive 3 with exclusive 3 with exclusive 2 let x with y with z { return x + y + z } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
     ] {
@@ -639,41 +639,137 @@ fn clif_three_range_lockstep_checks_every_source_before_refusal() {
 }
 
 #[test]
+fn clif_refuses_authored_range_lockstep_corpus_cases() {
+    // The corpus cases declared as clif refusals stay parse-clean and reach the
+    // target refusal, so the retired `and` join cannot creep back in unnoticed.
+    let cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    for (name, case) in [
+        (
+            "corpus/behavior/reduction/range-lockstep-folds/main.fab",
+            include_str!("../../../../corpus/behavior/reduction/range-lockstep-folds/main.fab"),
+        ),
+        (
+            "corpus/behavior/reduction/range-lockstep-implied/main.fab",
+            include_str!("../../../../corpus/behavior/reduction/range-lockstep-implied/main.fab"),
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").expect("faber section").1;
+        let errors = match analyze_source(&Session::new(cfg.clone()), name, source, AnalyzeRequest::default()) {
+            Ok(_) => panic!("expected the clif refusal: {name}"),
+            Err(errors) => errors,
+        };
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|error| error.is_error())
+                .map(|error| error.diagnostic_id)
+                .collect::<Vec<_>>(),
+            vec![Some(DiagnosticId::ReductionLockstepUnsupported)],
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn migrated_lockstep_join_corpus_sources_keep_their_declared_outcomes() {
+    let faber_source = |case: &'static str| case.split_once("+++ faber\n").expect("faber section").1;
+
+    // The C concept check keeps a clean analysis with the joined tensor head.
+    let c_cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::HirC);
+    let analyzed = analyze_source(
+        &Session::new(c_cfg),
+        "reducta-lockstep-check.fab",
+        faber_source(include_str!(
+            "../../../../corpus/reference/concept/reducta-range-en/reducta-lockstep-check.fab"
+        )),
+        AnalyzeRequest::default(),
+    )
+    .unwrap_or_else(|errors| panic!("reducta-lockstep-check: {errors:?}"));
+    assert!(
+        !analyzed
+            .diagnostics
+            .iter()
+            .any(crate::diagnostics::Diagnostic::is_error)
+    );
+
+    // The COBOL behavior case executes both shortened walks; both heads qualify.
+    let cobol_cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::HirCobol);
+    let analyzed = analyze_source(
+        &Session::new(cobol_cfg),
+        "lockstep-reductions-use-shortest-walk.fab",
+        faber_source(include_str!(
+            "../../../../corpus/behavior/implied-range/lockstep-reductions-use-shortest-walk/main.fab"
+        )),
+        AnalyzeRequest::default(),
+    )
+    .unwrap_or_else(|errors| panic!("lockstep-reductions-use-shortest-walk: {errors:?}"));
+    assert_eq!(lockstep_count(&analyzed), 2);
+
+    // The implied-range mismatch oracle still refuses the walk lengths, not the join.
+    let clif_cfg = Config::default()
+        .with_dev_locale_root()
+        .with_target(Target::MirClif);
+    let errors = match analyze_source(
+        &Session::new(clif_cfg),
+        "invalid-lockstep-reduction-mismatch.fab",
+        faber_source(include_str!(
+            "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-reduction-mismatch.fab"
+        )),
+        AnalyzeRequest::default(),
+    ) {
+        Ok(_) => panic!("expected E0924"),
+        Err(errors) => errors,
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch)),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn authored_range_lockstep_length_diagnostics() {
     for (latin, source, id, lengths) in [
         (
             false,
-            "main { print reduce via sum exclusive -1 and inclusive 0 let x and y { return x + y } }",
+            "main { print reduce via sum exclusive -1 with inclusive 0 let x with y { return x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("0", "1")),
         ),
         (
             false,
-            "main { print reduce via sum inclusive 0 and exclusive -1 let x and y { return x + y } }",
+            "main { print reduce via sum inclusive 0 with exclusive -1 let x with y { return x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("1", "0")),
         ),
         (
             true,
-            "incipit { nota reducta via summa ante -1 et usque 0 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa ante -1 cum usque 0 sit x cum y { redde x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("0", "1")),
         ),
         (
             true,
-            "incipit { nota reducta via summa usque 0 et ante -1 sit x et y { redde x + y } }",
+            "incipit { nota reducta via summa usque 0 cum ante -1 sit x cum y { redde x + y } }",
             DiagnosticId::ForLoopLockstepLengthMismatch,
             Some(("1", "0")),
         ),
         (
             false,
-            "fn t(int n) → int { return reduce via sum exclusive n and inclusive -1 let x and y { return x + y } } main { }",
+            "fn t(int n) → int { return reduce via sum exclusive n with inclusive -1 let x with y { return x + y } } main { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
         (
             true,
-            "functio t(numerus n) → numerus { redde reducta via summa usque -1 et ante n sit x et y { redde x + y } } incipit { }",
+            "functio t(numerus n) → numerus { redde reducta via summa usque -1 cum ante n sit x cum y { redde x + y } } incipit { }",
             DiagnosticId::ForLoopLockstepLengthUnproven,
             None,
         ),
@@ -714,7 +810,7 @@ fn authored_range_lockstep_length_diagnostics() {
 
 #[test]
 fn haskell_range_lockstep_unsupported_clauses_are_refused() {
-    let source = "main { print reduce via sum exclusive 4 and 0 ‥ 4 let x and y { return x + y } }";
+    let source = "main { print reduce via sum exclusive 4 with 0 ‥ 4 let x with y { return x + y } }";
     for clause in [
         "coordinates",
         "walk_coordinates",

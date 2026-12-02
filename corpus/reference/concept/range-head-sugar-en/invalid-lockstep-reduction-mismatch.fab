@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["reducta_expr", "implied_range"]
 canonical = false
 summary = "An empty implied reduction source does not match an explicit descending range."
-syntax = "reduce via sum exclusive <end> and <start> ‥ <end> let <i> and <j> { ... }"
+syntax = "reduce via sum exclusive <end> with <start> ‥ <end> let <i> with <j> { ... }"
 related = ["reduce", "exclusive", "inclusive"]
 diagnostics = ["E0924"]
 
@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 fn mismatch() → int {
-    return reduce via sum exclusive -3 and 0 ‥ -3 let i and j {
+    return reduce via sum exclusive -3 with 0 ‥ -3 let i with j {
         return i + j
     }
 }
