@@ -610,7 +610,8 @@ fn bounded_named_place_and_capture_render_localized_guidance() {
                 ["exemplum", "penes", "de"]
             } {
                 assert_eq!(
-                    help.contains(keyword),
+                    help.split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|word| word == keyword),
                     id != DiagnosticId::BoundedBufferCapture,
                     "{locale} {id:?}: {help}"
                 );
@@ -619,7 +620,7 @@ fn bounded_named_place_and_capture_render_localized_guidance() {
                 assert!(help.contains(if locale == "en" {
                     "closure parameter"
                 } else {
-                    "clausurae parametrum"
+                    "parametrum clausurae"
                 }));
             }
         }
