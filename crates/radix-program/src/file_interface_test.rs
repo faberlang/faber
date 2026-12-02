@@ -686,6 +686,36 @@ fn sized_and_ranged_list_exports_snapshot_with_their_size_facts() {
 }
 
 #[test]
+fn imported_sized_aliases_allow_indexed_reads() {
+    analyze_sized_consumer(
+        r#"importa ex "sized:types" sized
+
+functio quad(sized.Quad q) → numerus { redde q[2] }
+functio fenestra(sized.Window w) → numerus { redde w[0] }
+functio extrema() → numerus {
+    varia sized.Window lo ← [1, 2]
+    varia sized.Window hi ← [1, 2, 3, 4, 5]
+    redde lo[0] + hi[4]
+}
+"#,
+    )
+    .expect("imported sized aliases support indexed reads");
+
+    for values in ["[1]", "[1, 2, 3, 4, 5, 6]"] {
+        let source = format!(
+            "importa ex \"sized:types\" sized\nfunctio vacua() → numerus {{\n    varia sized.Window w ← {values}\n    redde w[0]\n}}\n"
+        );
+        let diagnostics = analyze_sized_consumer(&source)
+            .expect_err("a list outside the imported range must be rejected");
+        assert!(
+            diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_module::diagnostics::DiagnosticId::RangedListLengthOutOfRange)),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn imported_sized_list_field_and_aliases_keep_their_size_rules() {
     analyze_sized_consumer(
         r#"importa ex "sized:types" sized
