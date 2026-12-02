@@ -20,12 +20,23 @@ struct GridReductionFixture {
 
 impl GridReductionFixture {
     fn new() -> Self {
+        Self::with_element(
+            (TypesPrimitive::Float, NumericWidth::F32),
+            (TypesPrimitive::Float, NumericWidth::F32),
+        )
+    }
+
+    /// A fixture whose raw tensor element and carried result type are given: a binder
+    /// conversion reads the raw element and converts it into the result type, so a
+    /// non-float target or a differing element width is expressible.
+    fn with_element(element: (TypesPrimitive, NumericWidth), result: (TypesPrimitive, NumericWidth)) -> Self {
         let mut types = TypeTable::new();
         crate::lower::lane_form::ensure_lane_word_type(&mut types);
-        let result_ty = types.sized_numeric(TypesPrimitive::Float, NumericWidth::F32);
+        let element_ty = types.sized_numeric(element.0, element.1);
+        let result_ty = types.sized_numeric(result.0, result.1);
         let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
         let axis = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
-        let tensor_ty = types.intern(Type::Tensor(result_ty, axis));
+        let tensor_ty = types.intern(Type::Tensor(element_ty, axis));
         Self { types, result_ty, tensor_ty, source_def: DefId(90), coordinate_def: DefId(91) }
     }
 
@@ -74,6 +85,12 @@ impl GridReductionFixture {
     /// prelude local into the authored binder, and a term body yields the converted
     /// binder, so the conversion is shaped exactly as the checker emits one.
     fn reduction_with_conversion(&self) -> HirExpression {
+        self.reduction_with_raw_element(self.result_ty)
+    }
+
+    /// The same shaped conversion with the raw element binder typed `raw_ty`, the
+    /// tensor element the checker binds before the conversion widens or narrows it.
+    fn reduction_with_raw_element(&self, raw_ty: TypeId) -> HirExpression {
         let span = Span::default();
         let source = HirExpression {
             id: HirId(1),
@@ -95,7 +112,7 @@ impl GridReductionFixture {
                         source: Box::new(HirExpression {
                             id: HirId(12),
                             kind: HirExpressionKind::Path(raw.0),
-                            ty: Some(self.result_ty),
+                            ty: Some(raw_ty),
                             span,
                         }),
                         target: radix_hir::HirConversionTarget::Type(self.result_ty),
@@ -377,11 +394,109 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
             .lower_grid_reduce_coalesce(&fallible, &identity, &outer, MirFilumForm::Grid)
             .is_none()
     );
+    assert_eq!(
+        builder.errors.len(),
+        1,
+        "the fallible conversion must refuse exactly once: {:?}",
+        builder.errors
+    );
+    assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+    assert_eq!(builder.errors[0].span, fallible.span);
+}
+
+/// The device node gate admits only an int→float widening: a conversion whose
+/// target is not float — here a raw `i8` element converted into `u8` over a
+/// `tensor<i8,[4]>`, term and result `u8` — must refuse by name exactly once,
+/// never silently dropping the prelude, while the same byte source through a
+/// safe i8→f32 widening still specializes.
+#[test]
+fn an_int_to_int_binder_conversion_refuses_at_the_node_gate_while_widening_passes() {
+    // The refusal: raw `i8` element, prelude converts it into `u8`, the term returns
+    // the converted binder, result `u8`.
+    let mut fixture = GridReductionFixture::with_element(
+        (TypesPrimitive::Int, NumericWidth::I8),
+        (TypesPrimitive::Int, NumericWidth::U8),
+    );
+    let raw_i8 = fixture
+        .types
+        .sized_numeric(TypesPrimitive::Int, NumericWidth::I8);
+    let reduction = fixture.reduction_with_raw_element(raw_i8);
+    let mut builder = fixture.bound_builder();
+    let identity = fixture.literal(HirId(7));
+    let outer = fixture.literal(HirId(8));
     assert!(
         builder
-            .errors
-            .iter()
-            .any(|error| error.issue == PRELUDE_REFUSAL_ISSUE)
+            .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid)
+            .is_none(),
+        "a conversion whose target is not float must refuse at the node gate: {:?}",
+        builder.errors
+    );
+    assert_eq!(
+        builder.errors.len(),
+        1,
+        "the non-float-target conversion must refuse exactly once: {:?}",
+        builder.errors
+    );
+    assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+    assert_eq!(builder.errors[0].span, reduction.span);
+
+    // Control: the same byte source through a safe i8→f32 widening still takes
+    // the node, with the raw binder as the element parameter.
+    let mut widening = GridReductionFixture::with_element(
+        (TypesPrimitive::Int, NumericWidth::I8),
+        (TypesPrimitive::Float, NumericWidth::F32),
+    );
+    let raw_i8 = widening
+        .types
+        .sized_numeric(TypesPrimitive::Int, NumericWidth::I8);
+    let reduction = widening.reduction_with_raw_element(raw_i8);
+    let mut builder = widening.bound_builder();
+    let identity = widening.literal(HirId(7));
+    let outer = widening.literal(HirId(8));
+    let lowered = builder.lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid);
+    assert!(
+        lowered.is_some(),
+        "a safe int→float widening must still specialize: {:?}",
+        builder.errors
+    );
+    assert!(
+        builder.errors.is_empty(),
+        "the widening control must lower cleanly: {:?}",
+        builder.errors
+    );
+    let (term_captures, term_binder, term_binder_name) = builder
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .find_map(|stmt| match &stmt.kind {
+            MirStatementKind::RuntimeCall { call, .. } => match &call.intrinsic {
+                MirIntrinsic::ThreadReduce(op) => Some((op.term_captures, op.term_binder, op.term_binder_name)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the widening control lowers a FilumReduce node");
+    assert!(term_captures.is_some(), "the term runs as a helper function");
+    assert_eq!(term_binder_name, Some(Symbol(9)), "the node names the raw binder");
+    let function = builder
+        .take_synthetic_functions()
+        .into_iter()
+        .find(|function| {
+            function
+                .params
+                .last()
+                .is_some_and(|param| param.local == term_binder)
+        })
+        .expect("the widening node carries the raw-element term function");
+    assert!(
+        function.blocks.iter().any(|block| {
+            block.statements.iter().any(|stmt| {
+                matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. }
+                    if matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                        if conversion.target_ty == MirType::semantic(widening.result_ty)))
+            })
+        }),
+        "the helper widens the raw i8 element ahead of the term"
     );
 }
 
