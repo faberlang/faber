@@ -48,6 +48,36 @@ fn scan_head_tail_lowers_conversion_local_and_typechecks_the_body() {
     assert!(matches!(source.kind, HirExpressionKind::Path(source) if source == binding.0));
 }
 
+#[test]
+fn scan_integer_binder_conversion_is_used_by_body() {
+    let unit = analyze_scan_en(
+        "@ public\nkernel scan_ints(tensor<i32, [4]> xs) → tensor<f32, [4]> {\n    return scan via sum from xs at [i] thread lane let j ↦ f32 {\n        return j\n    }\n}",
+    );
+    assert!(unit.success(), "{:?}", unit.diagnostics);
+    let hir = unit.hir.as_ref().expect("hir");
+    let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
+        panic!("expected function");
+    };
+    let HirStatementKind::Return(Some(scan)) = &function.body.as_ref().unwrap().statements[0].kind
+    else {
+        panic!("expected scan return");
+    };
+    let HirExpressionKind::Scan { binding, body, .. } = &scan.kind else {
+        panic!("expected scan");
+    };
+    let HirStatementKind::Local(local) = &body.statements[0].kind else {
+        panic!("expected conversion local");
+    };
+    let HirExpressionKind::Conversion { source, .. } = &local.init.as_ref().unwrap().kind else {
+        panic!("expected conversion");
+    };
+    assert!(matches!(source.kind, HirExpressionKind::Path(id) if id == binding.0));
+    let HirStatementKind::Return(Some(result)) = &body.statements[1].kind else {
+        panic!("expected body return");
+    };
+    assert!(matches!(result.kind, HirExpressionKind::Path(id) if id == local.def_id));
+}
+
 /// The first `Itera` expression statement in the entry block.
 fn entry_itera(unit: &AnalyzedFixture) -> &HirExpression {
     let hir = unit.hir.as_ref().expect("hir");
