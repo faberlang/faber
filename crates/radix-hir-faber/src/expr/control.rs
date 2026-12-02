@@ -25,6 +25,12 @@ pub(super) struct SiSpec<'a> {
     pub(super) else_block: Option<&'a HirBlock>,
 }
 
+/// Whether an emitted type is one bare identifier, with no generic arguments,
+/// reference prefix, union or other compound syntax.
+fn is_bare_type_identifier(rendered: &str) -> bool {
+    !rendered.is_empty() && rendered.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
 /// Borrowed payload of a `Clausura` closure expression.
 #[derive(Clone, Copy)]
 pub(super) struct ClausuraSpec<'a> {
@@ -509,9 +515,13 @@ impl crate::FaberCodegen<'_> {
             })
             .collect();
         // WHY: the parser's compact-closure lookahead cannot distinguish an
-        // unparenthesized union annotation from the enclosing argument expression.
-        let union_typed = rendered_params.iter().any(|ty| ty.contains('∪'));
-        let parenthesized = !lexical_body && (params.len() != 1 || union_typed);
+        // unparenthesized compound annotation (a union, or a generic such as
+        // `list<int, [4]>` whose `<` reads as the retired ASCII comparison)
+        // from the enclosing argument expression.
+        let compound_typed = rendered_params
+            .iter()
+            .any(|ty| !is_bare_type_identifier(ty));
+        let parenthesized = !lexical_body && (params.len() != 1 || compound_typed);
         if parenthesized {
             writer.write("(");
         }

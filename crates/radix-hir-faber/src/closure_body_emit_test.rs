@@ -8,11 +8,12 @@ use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirParam, HirParamMode,
+    HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirLiteral, HirParam,
+    HirParamMode,
 };
 use radix_lexer::{Interner, KeywordPack, Span, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ClosureBody, ExprKind, StmtKind};
-use radix_types::{DefId, Primitive, TypeId, TypeTable, USER_DEF_ID_BASE};
+use radix_types::{CollectionKind, DefId, Primitive, TypeId, TypeTable, USER_DEF_ID_BASE};
 
 struct LatinSurface;
 
@@ -27,6 +28,7 @@ impl KeywordSurface for LatinSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
             TypeBindingKind::Primitive(Primitive::None) => "nihil",
+            TypeBindingKind::Collection(CollectionKind::List) => "lista",
             _ => "numerus",
         }
     }
@@ -127,6 +129,23 @@ fn parsed_body(code: &str, arity: usize) -> ClosureBody {
     };
     assert_eq!(closure.params.len(), arity, "{code}");
     closure.body
+}
+
+#[test]
+fn single_parameter_generic_compact_closure_is_parenthesized_for_roundtrip() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let four = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let list = types.bounded_array(int, four);
+    let body = expr(HirExpressionKind::Literal(HirLiteral::Int(0)));
+
+    let code = render_with_parameter_types(&types, vec![list], body);
+    assert!(code.starts_with("(lista<numerus, [4]> p0) ∴ "), "{code}");
+    parsed_body(&code, 1);
+
+    // A bare identifier parameter keeps the compact unparenthesized form.
+    let code = render(1, expr(HirExpressionKind::Literal(HirLiteral::Int(0))));
+    assert!(code.starts_with("numerus p0 ∴ "), "{code}");
 }
 
 #[test]
