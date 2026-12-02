@@ -270,3 +270,83 @@ fn host_lane_capture_list_checks_order_arity_and_storage() {
     assert!(empty.accepts_captures(&[], &[]));
     assert!(!empty.accepts_captures(&[], &args));
 }
+
+#[test]
+fn host_lane_body_signature_checks_identity_lane_and_ordered_captures() {
+    use crate::{
+        MirHostLaneCaptureMode as Mode, MirHostLaneLaunch, MirLocalId, MirOperand, MirParam,
+        MirParamMode, MirPlace,
+    };
+    use radix_types::NumericWidth;
+
+    let mut types = TypeTable::new();
+    let lane = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let other = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let param = |ty, mode| MirParam {
+        local: MirLocalId(0),
+        name: None,
+        ty,
+        mode,
+        span: Span::default(),
+    };
+    let launch = MirHostLaneLaunch {
+        body: MirFunctionId(3),
+        captures: vec![Mode::Owned, Mode::Ref, Mode::MutRef],
+        min_parallel_lanes: 4,
+    };
+    let mut body = entry_candidate(3, vacuum);
+    body.params = vec![
+        param(lane, MirParamMode::Owned),
+        param(other, MirParamMode::Owned),
+        param(lane, MirParamMode::Ref),
+        param(other, MirParamMode::MutRef),
+    ];
+    let place = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+    let args = [
+        MirOperand::Constant(MirConstant::Bool(true)),
+        place.clone(),
+        place,
+    ];
+    let capture_types = [other, lane, other];
+    let check = |body: &MirFunction, args: &[MirOperand], types: &[MirType]| {
+        launch.accepts_body_signature(body, args, types, lane, vacuum)
+    };
+    assert!(check(&body, &args, &capture_types));
+    let mut invalid = body.clone();
+    invalid.id = MirFunctionId(4);
+    assert!(!check(&invalid, &args, &capture_types));
+    invalid = body.clone();
+    invalid.return_ty = other;
+    assert!(!check(&invalid, &args, &capture_types));
+    invalid = body.clone();
+    invalid.params[0].ty = other;
+    assert!(!check(&invalid, &args, &capture_types));
+    invalid = body.clone();
+    invalid.params[0].mode = MirParamMode::Lane;
+    assert!(!check(&invalid, &args, &capture_types));
+    invalid = body.clone();
+    invalid.params[1].mode = MirParamMode::Move;
+    assert!(!check(&invalid, &args, &capture_types));
+    assert!(!check(&body, &args, &[lane, other, other]));
+    assert!(!check(&body, &args, &capture_types[..2]));
+    let laid_out = MirType::with_layout(other.semantic_id(), crate::MirLayoutId(7));
+    assert!(check(&body, &args, &[laid_out, lane, other]));
+    assert!(!check(&body, &args[..2], &capture_types));
+    assert!(!check(
+        &body,
+        &[args[0].clone(), args[0].clone(), args[2].clone()],
+        &capture_types
+    ));
+    invalid = body.clone();
+    invalid.params.clear();
+    assert!(!check(&invalid, &[], &[]));
+
+    let empty = MirHostLaneLaunch {
+        captures: vec![],
+        ..launch
+    };
+    body.params.truncate(1);
+    assert!(empty.accepts_body_signature(&body, &[], &[], lane, vacuum));
+    assert!(!empty.accepts_body_signature(&body, &args, &capture_types, lane, vacuum));
+}

@@ -1320,6 +1320,35 @@ pub struct MirHostLaneLaunch {
 }
 
 impl MirHostLaneLaunch {
+    /// Check the resolved body signature and capture types before launching.
+    ///
+    /// `lane_ty` and `vacuum_ty` are the semantic types for i64 and vacuum in
+    /// the program's type table. `capture_types` must be resolved in operand
+    /// order. This does not validate the operands themselves or the call result.
+    #[must_use]
+    pub fn accepts_body_signature(
+        &self,
+        body: &MirFunction,
+        operands: &[MirOperand],
+        capture_types: &[MirType],
+        lane_ty: MirType,
+        vacuum_ty: MirType,
+    ) -> bool {
+        let Some((lane, captures)) = body.params.split_first() else {
+            return false;
+        };
+        body.id == self.body
+            && body.return_ty.semantic == vacuum_ty.semantic
+            && lane.ty.semantic == lane_ty.semantic
+            && lane.mode == MirParamMode::Owned
+            && self.accepts_captures(captures, operands)
+            && capture_types.len() == captures.len()
+            && captures
+                .iter()
+                .zip(capture_types)
+                .all(|(param, ty)| param.ty.semantic == ty.semantic)
+    }
+
     /// Check capture arity, parameter modes, and operand storage forms in order.
     /// The caller must separately validate operand and parameter types and the lane parameter.
     #[must_use]
