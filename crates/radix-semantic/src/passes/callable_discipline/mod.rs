@@ -12,7 +12,7 @@
 mod alloc;
 mod calls;
 #[allow(dead_code)]
-mod fixed_point;
+pub(in crate::passes) mod fixed_point;
 
 mod signatures;
 mod walk;

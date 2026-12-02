@@ -60,3 +60,36 @@ fn fixed_point_treats_missing_local_target_conservatively() {
     assert_eq!(report[&key(0)].settled, neither);
     assert_eq!(report[&key(2)].settled, neither);
 }
+
+#[test]
+fn fixed_point_propagates_method_and_interface_contracts_without_losing_authored_marks() {
+    let method = CallableKey::Method(DefId(10), Symbol(1));
+    let interface = CallableKey::InterfaceMethod(DefId(11), Symbol(1));
+    let mut facts = FxHashMap::default();
+    let mut caller = fact(Discipline::TOP, &[]);
+    caller.authored = Discipline::TOP;
+    caller.callees.push(method);
+    facts.insert(key(0), caller);
+    let mut method_fact = fact(Discipline::TOP, &[]);
+    method_fact.callees.push(interface);
+    facts.insert(method, method_fact);
+    facts.insert(
+        interface,
+        fact(
+            Discipline {
+                is_pure: true,
+                is_static: false,
+            },
+            &[],
+        ),
+    );
+    let report = settle(&facts);
+    assert_eq!(report[&key(0)].authored, Discipline::TOP);
+    assert_eq!(
+        report[&key(0)].settled,
+        Discipline {
+            is_pure: true,
+            is_static: false
+        }
+    );
+}
