@@ -9,7 +9,7 @@ fn tensor_unary_map_codes_keep_checked_exp_log_and_supported_activation_tags() {
         (radix_mir::MirUnOp::Sqrt, 106),
         (radix_mir::MirUnOp::Gelu, 101),
         (radix_mir::MirUnOp::Relu, 100),
-        (radix_mir::MirUnOp::Tanh, 14),
+        (radix_mir::MirUnOp::Tanh, 107),
     ] {
         assert_eq!(super::tensor_unary_map_code(op), Some(code));
     }

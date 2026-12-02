@@ -338,6 +338,7 @@ pub(super) unsafe extern "C" fn tensor_map(
                                 * (1.0 + (alpha * (value + beta * (value * value * value))).tanh()),
                         )
                     }
+                    (107, Value::Float(value)) => Value::Float(value.tanh()),
                     (103, Value::Float(value)) => {
                         let result = value.exp();
                         if !result.is_finite() {
@@ -395,7 +396,7 @@ pub(super) unsafe extern "C" fn tensor_map(
                 };
                 match (output_kind, result) {
                     (Some(DenseKind::F32), Value::Float(value))
-                        if !matches!(op, 101 | 103 | 105 | 106) =>
+                        if !matches!(op, 101 | 103 | 105 | 106 | 107) =>
                     {
                         Value::Float(f64::from(narrow_f64(value)))
                     }

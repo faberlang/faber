@@ -116,10 +116,9 @@ fn clif_jit_cross_package_ad_backward_executes() {
         .collect();
     let expected = corpus_stdout(&entry);
     assert_eq!(printed.len(), expected.len(), "printed lines: {stdout:?}");
-    // The host float rule computes an `f32` tensor chain in `f64` and rounds once at the store;
-    // today's CLIF-JIT host-tensor bridge rounds each element after every operation instead, so
-    // the digits agree with the case oracle to within a couple of `f32` ulps but not bit for bit.
-    // The exact-equality check is `package_mir_runs_corpus_product_cross_package_ad`'s job.
+    // The host float rule computes an `f32` tensor chain in `f64` and rounds once at the store.
+    // CLIF-JIT keeps the unrounded activation carrier, but the two `x`-gradient cells still
+    // differ from the oracle by one binary32 ulp; exact parity is still open.
     for ((line, actual), wanted) in printed.iter().zip(&expected) {
         assert_eq!(actual.len(), wanted.len(), "line shape: {line:?}");
         for (a, w) in actual.iter().zip(wanted) {

@@ -17,7 +17,8 @@ pub(super) fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
 
 /// A tensor-valued `MirUnOp` whose elementwise bridge row `TENSOR_MAP` already carries.
 /// `Exp` and `Log` keep their checked codes 103 and 105; relu and gelu are the activation
-/// rows 100 and 101, and tanh shares `TensorMath` code 14.
+/// rows 100 and 101. `Tanh` keeps code 14 for the declared-width `TensorMath` row and uses
+/// 107 for the unrounded `MirUnOp` row.
 fn tensor_unary_map_code(op: MirUnOp) -> Option<i64> {
     match op {
         // WHY: unlike TensorMath(Exp)'s unchecked code 3, 103 rejects non-finite results.
@@ -27,7 +28,9 @@ fn tensor_unary_map_code(op: MirUnOp) -> Option<i64> {
         MirUnOp::Log => Some(105),
         MirUnOp::Relu => Some(100),
         MirUnOp::Gelu => Some(101),
-        MirUnOp::Tanh => Some(14),
+        // WHY: the runner's `MirUnOp::Tanh` maps cells without a width store, unlike
+        // `TensorMath(Tanh)` code 14, so it must not narrow an inexact f32 carrier.
+        MirUnOp::Tanh => Some(107),
         // Map code 1 is unchecked TensorMath; MIR Sqrt uses the checked row.
         MirUnOp::Sqrt => Some(106),
         _ => None,

@@ -612,3 +612,39 @@ fn tensor_lift_bridge_keeps_wide_scalar_for_f32_arithmetic() {
     // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn tensor_map_tanh_keeps_mir_unary_carrier_and_tensor_math_rounds() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies the live arena for this invocation.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("clif-device-lift-tanh-carrier-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let tensor = with_bridge(arena, |state| {
+            let value = TensorValue::try_contiguous_typed(DenseStorage::F32(vec![0.5]), vec![1])
+                .expect("contiguous tensor");
+            tensor_handle(state, &Rc::new(RefCell::new(value)))
+        });
+        let expected = 0.5_f64.tanh();
+        let narrowed = f64::from(narrow_f64(expected));
+        let mut failures = 0;
+        // SAFETY: the tensor handle belongs to the installed bridge.
+        for (op, want) in [(14, narrowed), (107, expected)] {
+            let mapped = unsafe { tensor_map(arena, tensor, op, device::DENSE_KIND_F32) };
+            let (shape, values, _) = read_tensor_values_and_shape(arena, mapped);
+            if shape != [1] || values.first() != Some(&Value::Float(want)) {
+                failures += 1;
+            }
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        failures
+    }
+    // SAFETY: entry obeys the runtime ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
