@@ -330,9 +330,7 @@ fn array_marker_roundtrip() {
 }
 
 #[test]
-fn construction_equals_format_fixtures_keep_facts_and_reparses() {
-    // These are the only format fixtures with construction `=`. Other golden
-    // drift is an emitter regression to fix, not a reason to repin goldens.
+fn construction_equals_format_fixtures_canonicalize_and_reparse() {
     for (fixture, facts, binding) in [
         (
             include_str!("../../../corpus/format/keyword-ex-objectum.fab"),
@@ -369,6 +367,11 @@ fn construction_equals_format_fixtures_keep_facts_and_reparses() {
             include_str!("../../../corpus/format/width-12/lists-and-annotations.fab"),
             &["x = 1", "y = 2", "z = 3"][..],
             "let int x ←",
+        ),
+        (
+            "+++ faber\nmain {\n let cf32 z ← cf32 { re = 1.0, im = 2.0 }\n let cf32 w ← cf32 { re = 3.0 } from z\n}\n",
+            &["re = 1.0", "im = 2.0", "re = 3.0"][..],
+            "let cf32 w ←",
         ),
     ] {
         let source = fixture
@@ -410,7 +413,7 @@ fn construction_equals_format_fixtures_keep_facts_and_reparses() {
             assert!(source.contains(fact), "missing fixture fact {fact}");
             assert_eq!(
                 source.matches(fact).count(),
-                emitted.matches(fact).count(),
+                emitted.matches(&fact.replace(" = ", " ← ")).count(),
                 "{fact}\n{emitted}"
             );
         }
@@ -420,4 +423,42 @@ fn construction_equals_format_fixtures_keep_facts_and_reparses() {
         );
         assert_eq!(emit(&emitted), emitted);
     }
+}
+
+#[test]
+fn construction_conversion_assign_remains_distinct() {
+    let source =
+        "class Box { mut int a\n mut int b }\nmain { let Box x ← Box { a = 10, b ↤ \"200\" ⊥ 0 } }";
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(emitted.contains("b ↤ \"200\" ⊥ 0"), "{emitted}");
+    assert!(emitted.contains("a ← 10"), "{emitted}");
+    let reparsed = parse(lex_with_locale_pack(
+        &emitted,
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
 }

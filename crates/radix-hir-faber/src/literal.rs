@@ -2,7 +2,7 @@
 //!
 //! Expression and pattern writers supply HIR literals, the module's interner and name table,
 //! and an output keyword surface; these helpers append text to a `CodeWriter`. Genus fields
-//! use `=`, JSON-style fields use `:`, and compile-time JSON keeps JSON keywords rather than
+//! use `←`, JSON-style fields use `:`, and compile-time JSON keeps JSON keywords rather than
 //! localizing them. Expression grouping belongs to `expr`, not this module.
 //!
 //! Interned strings retain source escapes, not decoded runtime text. Quoting does not rebuild
@@ -65,7 +65,7 @@ fn text_needs_guillemets(text: &str) -> bool {
 }
 
 impl super::FaberCodegen<'_> {
-    /// Append one genus/struct field using `=` for an explicit value.
+    /// Append one genus/struct field using `←` for an explicit value.
     ///
     /// Identifier and string keys are printed bare; computed keys keep brackets and spread
     /// keys delegate to the expression writer. `value == None` omits the separator and value.
@@ -152,7 +152,7 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Emit the separator and value of one runtime construction field
-    /// (`= value`, `← value` or `↤ source [via hint] [⊥ recovery]`).
+    /// (`← value` or `↤ source [via hint] [⊥ recovery]`).
     pub(super) fn write_runtime_field_value(
         &self,
         value: &HirExpression,
@@ -180,25 +180,7 @@ impl super::FaberCodegen<'_> {
             }
             return;
         }
-        // Implicit stores wrap the authored value in a fresh HIR id.
-        let mut authored = value;
-        while let HirExpressionKind::Conversion {
-            source,
-            implicit: Some(_),
-            ..
-        } = &authored.kind
-        {
-            authored = source;
-        }
-        if self
-            .presentation
-            .expr_surface
-            .has_flag(authored.id, ExprWitnessFlags::FIELD_EQUALS)
-        {
-            writer.write(" = ");
-        } else {
-            writer.write(" ← ");
-        }
+        writer.write(" ← ");
         self.write_expr(value, names, surface, writer);
     }
 
