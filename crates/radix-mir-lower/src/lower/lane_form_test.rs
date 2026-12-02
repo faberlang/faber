@@ -425,6 +425,9 @@ fn conversion_prelude_for_another_binder_is_refused() {
 fn rounding_hint_reaches_the_grid_term_but_other_hints_remain_gated() {
     for (target, hint, admitted) in [
         (TypesPrimitive::Int, "floor", true),
+        (TypesPrimitive::Int, "ceil", true),
+        (TypesPrimitive::Int, "half_even", true),
+        (TypesPrimitive::Int, "trunc", true),
         (TypesPrimitive::Float, "floor", false),
         (TypesPrimitive::Int, "unknown", false),
     ] {
