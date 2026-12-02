@@ -166,6 +166,40 @@ main {
 }
 
 #[test]
+fn bound_generic_refuses_float_narrowing() {
+    assert_rejects_en(
+        "\
+fn put<T>(mut list<T> xs, T v) → void {
+    xs.append(v)
+}
+
+main {
+    mut list<f32> xs ← []
+    let f64 wide ← 16777217.0
+    put(mut xs, wide)
+}
+",
+        DiagnosticId::ExpressionTypeMismatch,
+    );
+    let _ = analyze_ok_en(
+        "\
+fn put<T>(mut list<T> xs, T v) → void {
+    xs.append(v)
+}
+
+main {
+    mut list<f32> xs ← []
+    let f32 exact ← 1.0
+    put(mut xs, exact)
+    let f64 wide ← 2.5
+    mut _ local ← exact
+    local ← wide
+}
+",
+    );
+}
+
+#[test]
 fn bound_generic_admits_fitting_range_and_same_width_policy_twin() {
     // (a) Narrow-ranged wider carrier whose static range fits bound T = u8.
     let (stores, fixture) = implicit_stores_en(

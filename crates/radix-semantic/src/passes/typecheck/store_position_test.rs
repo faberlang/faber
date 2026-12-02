@@ -1113,3 +1113,14 @@ fn named_fact_field_defaults_must_fit_policy_slots() {
         assert!(kinds(&good).is_empty(), "fitting {policy} default");
     }
 }
+
+#[test]
+fn f64_value_stored_in_f32_gets_implicit_conversion() {
+    let (stores, result) =
+        stores_of("incipit {\n sit fractus y ← 16777217.0\n sit f32 x ← y\n nota x\n}\n");
+    assert!(stores.iter().any(|store| matches!(
+        result.types.get(store.target),
+        Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
+    )));
+    assert_rejected("incipit {\n sit fractus y ← 2.5\n sit i32 x ← y\n nota x\n}\n");
+}

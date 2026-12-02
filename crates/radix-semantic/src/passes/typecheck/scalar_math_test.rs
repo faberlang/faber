@@ -39,15 +39,13 @@ fn every_scalar_function_keeps_a_float_receiver_type() {
 }
 
 #[test]
-fn the_result_is_the_receiver_width_never_narrowed() {
-    // An f64 receiver gives an f64 result: it does not land in an f32 slot
-    // without an explicit conversion. (An f32 result widens to f64 losslessly.)
+fn the_result_is_the_receiver_width_and_narrows_at_the_store() {
+    // The operation retains its receiver width; the return store may narrow it.
     for function in MirMathFunction::SCALAR {
         let name = function.latin_name();
-        let ids = error_ids(&format!(
+        accepts(&format!(
             "functio narrow(f64 x) → f32 {{\n    redde x.{name}()\n}}"
         ));
-        assert!(!ids.is_empty(), "{name}: an f64 result is not an f32");
         accepts(&format!(
             "functio widen(f32 x) → f64 {{\n    redde x.{name}()\n}}"
         ));

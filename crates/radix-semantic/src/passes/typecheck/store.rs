@@ -871,7 +871,29 @@ impl TypeChecker<'_> {
             .or_else(|| self.capped_store_target(expr, ty, slot_ty))
             .or_else(|| self.word_store_target(ty, slot_ty))
             .or_else(|| self.trapping_float_store_target(expr, ty, slot_ty))
+            .or_else(|| {
+                // A solved generic witness is not a declared narrowing destination.
+                // Assignments to inferred locals remain ordinary stores.
+                if site_kind != HirStoreKind::Assignment && self.is_infer(slot_ty) {
+                    None
+                } else {
+                    self.f64_to_f32_store_target(ty, slot_ty)
+                }
+            })
             .or_else(|| self.decimal_store_target(expr, ty, slot_ty))
+    }
+
+    /// A plain f64 value rounds when stored in a plain f32 cell.
+    fn f64_to_f32_store_target(&self, ty: TypeId, slot_ty: TypeId) -> Option<TypeId> {
+        let src = self.numeric_shape(self.resolve_inferred_type(ty))?;
+        let dst = self.numeric_shape(self.resolve_inferred_type(slot_ty))?;
+        (src.prim == Primitive::Float
+            && src.family == IntFamily::Plain
+            && src.width == Some(NumericWidth::F64)
+            && dst.prim == Primitive::Float
+            && dst.family == IntFamily::Plain
+            && dst.width == Some(NumericWidth::F32))
+        .then_some(slot_ty)
     }
 
     /// Finds the first `wrapping` or `saturating` word leaf in an arithmetic or
