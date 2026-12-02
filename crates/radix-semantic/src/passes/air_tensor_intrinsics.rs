@@ -47,7 +47,7 @@ pub(super) const ALLOWED_TENSOR_INTRINSICS: &[IntrinsicId] = &[
     IntrinsicId::Sqrt,
     IntrinsicId::Gelu,
     IntrinsicId::Silu,
-    IntrinsicId::ActivationTanh,
+    IntrinsicId::Tanh,
     IntrinsicId::Softmax,
     IntrinsicId::LayerNorm,
     IntrinsicId::SumAxis,

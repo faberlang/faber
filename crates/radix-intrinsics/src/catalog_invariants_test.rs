@@ -749,6 +749,9 @@ fn air_ratchet_rows_are_absent_from_the_tensor_catalog() {
         "argminima",
         // K5 armed `exponentia`, `logarithmus` and `radix` as Tensor rows
         // (the lifted math functions); they left this list with that unit.
+        // `activatio_tanh` stays here after the AIR-lane spelling retired to
+        // canonical `tanh`: the stale alias must keep having no Tensor row,
+        // while the canonical row is pinned separately below.
         "activatio_tanh",
         "summa_axis",
         "reducta",
@@ -763,6 +766,15 @@ fn air_ratchet_rows_are_absent_from_the_tensor_catalog() {
             );
         }
     }
+    // The canonical tanh spelling is the registered zero-arity Tensor row the
+    // AIR allowlist now admits (`tensor.tanh()`); the stale alias above stays
+    // absent alongside it.
+    let tanh = lookup_method(IntrinsicReceiver::Tensor, "tanh", 0)
+        .unwrap_or_else(|| panic!("canonical tensor tanh method must be registered"));
+    assert_eq!(
+        tanh.mir_kind,
+        IntrinsicMirKind::Collection(MirCollectionOp::TensorMath(MirMathFunction::Tanh))
+    );
 }
 
 /// G-02 (need, point C): the copy-out elementwise methods on the

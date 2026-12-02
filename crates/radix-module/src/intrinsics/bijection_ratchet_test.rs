@@ -604,8 +604,8 @@ const AIR_LANE_CLASSES: &[&str] = &[
     // fail closed in AIR lowering today.
     "AIR.argmaxima",
     "AIR.argminima",
-    // K5 armed `exp`, `ln` and `sqrt` as registry rows.
-    "AIR.activatio_tanh",
+    // K5 armed `exp`, `ln` and `sqrt` as registry rows; the AIR-lane spelling
+    // retired to canonical `tanh` armed the Tensor `tanh` row the same way.
     "AIR.summa_axis",
     "AIR.reducta",
     "AIR.cumulata",

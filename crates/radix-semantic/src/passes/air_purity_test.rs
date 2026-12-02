@@ -241,15 +241,17 @@ functio reshape(tf32[6] x) → tf32[2, 3] {
 
 #[test]
 fn air_allowlist_admits_activation_tanh_row() {
-    // `activatio_tanh` is an AIR-lane allowlist row (`AirTensorOp::Tanh`),
-    // but the source tensor catalog deliberately does not own it: a fixture
-    // calling `x.activatio_tanh()` never typechecks (`unknown_method`), so
-    // the old probe only ever observed an empty, AIR-suppressed list. Pin the
-    // admission row directly instead of a fixture that cannot reach the AIR
-    // passes.
+    // Canonical `tanh` is the AIR-lane allowlist row (`AirTensorOp::Tanh`);
+    // the retired spelling `activatio_tanh` never was a source tensor method
+    // (a fixture calling `x.activatio_tanh()` fails `unknown_method`), so it
+    // must fail closed at the name gate too.
     assert!(
-        super::air_tensor_intrinsics::is_allowed_tensor_intrinsic("activatio_tanh"),
-        "AIR-lane tanh row must stay admitted"
+        super::air_tensor_intrinsics::is_allowed_tensor_intrinsic("tanh"),
+        "canonical tanh row must stay admitted"
+    );
+    assert!(
+        !super::air_tensor_intrinsics::is_allowed_tensor_intrinsic("activatio_tanh"),
+        "stale activatio_tanh alias must stay refused"
     );
 }
 

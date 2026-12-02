@@ -4224,6 +4224,11 @@ mod rms_norm_intrinsic_tests;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
+#[path = "air_tanh_and_tensor_neg_test.rs"]
+mod air_tanh_and_tensor_neg_tests;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
 #[path = "rope_norm_intrinsic_test.rs"]
 mod rope_norm_intrinsic_tests;
 

@@ -26,7 +26,7 @@ const ADMITTED_INTRINSICS: &[&str] = &[
     "sqrt",
     "gelu",
     "silu",
-    "activatio_tanh",
+    "tanh",
     "softmax",
     "layer_norm",
     "summa_axis",
@@ -52,7 +52,10 @@ fn shared_air_tensor_allowlist_preserves_all_admitted_rows() {
 
 #[test]
 fn shared_air_tensor_allowlist_remains_fail_closed() {
-    for method in ["unknown", "cumulatax", "reducta_extra"] {
+    // `activatio_tanh` is the retired AIR-lane spelling: the source Tensor
+    // registry row and this allowlist are both canonical `tanh`, so the stale
+    // name must fail closed here.
+    for method in ["unknown", "cumulatax", "reducta_extra", "activatio_tanh"] {
         assert!(
             !is_allowed_tensor_intrinsic(method),
             "unknown tensor intrinsic must remain outside the AIR allowlist: {method}"
