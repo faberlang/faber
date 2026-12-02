@@ -222,11 +222,9 @@ fn carried_reduce_lowers_inline_fold_without_closure_and_releases_on_stop() {
     );
 }
 
-/// A carried fold whose head is a joined range lockstep is refused before any
-/// range bound is evaluated: the range-source preflight owns the head, so the
-/// fold never emits a partial CFG for an unsupported aligned walk.
+/// A carried fold retains its state while a joined range head walks the shortest axis.
 #[test]
-fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
+fn carried_reduce_joined_range_lockstep_head_uses_shortest_axis() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -281,31 +279,29 @@ fn carried_reduce_joined_range_lockstep_head_refuses_before_bounds_evaluate() {
     };
 
     let result = builder.lower_carried_reduce_expr(&carried);
-    assert!(result.is_none(), "a joined range head with unequal lengths must refuse");
-    assert_eq!(builder.errors.len(), 1);
-    assert_eq!(
-        builder.errors[0].issue,
-        "unsupported_mir_lowering_iteration_lockstep_range_length_mismatch_before_mir_lowering_not_yet"
-    );
-    // The fold stores the carry initializer at entry, then the preflight
-    // refuses the whole nest: no range bound is evaluated and no loop body
-    // is emitted for the unsupported aligned walk.
-    let state_local = builder.bindings.get(&carry_def).expect("carry bound").local;
-    let statements: Vec<&MirStatementKind> = builder
-        .blocks
-        .iter()
-        .flat_map(|block| block.statements.iter().map(|stmt| &stmt.kind))
-        .collect();
+    assert!(result.is_some(), "the carried fold must lower");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(builder.bindings.contains_key(&carry_def), "carry state remains bound");
     assert!(
-        statements.iter().all(|kind| {
-            matches!(
-                kind,
-                MirStatementKind::Assign { place, .. }
-                    if *place == MirPlace::local(state_local)
-            )
-        }),
-        "only the carried initializer is emitted: {} statements",
-        statements.len()
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            rhs: MirOperand::Constant(MirConstant::Int(3)),
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            )),
+        "the fold must stop at the shortest axis"
     );
 }
 

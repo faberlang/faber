@@ -3015,7 +3015,7 @@ fn implied_lockstep_with_an_empty_axis_is_a_no_op() {
 }
 
 #[test]
-fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
+fn implied_lockstep_ranges_with_unequal_literal_lengths_use_shortest() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3031,13 +3031,29 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
     let expr = HirExpression { id: HirId(5), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
     let result =
         builder.lower_itera_lockstep_expr(&sources, &[], &[(BINDER, ITEM), (DefId(32), Symbol(8))], &body, &expr);
-    assert!(result.is_none(), "an unequal literal length head refuses");
-    assert_eq!(builder.errors.len(), 1);
-    assert_eq!(
-        builder.errors[0].issue,
-        "unsupported_mir_lowering_iteration_lockstep_range_length_mismatch_before_mir_lowering_not_yet"
+    assert!(result.is_some(), "unequal literal lengths must lower");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(
+        builder
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| matches!(
+                &statement.kind,
+                MirStatementKind::Assign {
+                    value: MirValue {
+                        kind: MirValueKind::Binary {
+                            op: MirBinOp::Lt,
+                            rhs: MirOperand::Constant(MirConstant::Int(2)),
+                            ..
+                        },
+                        ..
+                    },
+                    ..
+                }
+            )),
+        "the shared walk must stop at the shortest length"
     );
-    assert!(builder.blocks[entry.0 as usize].statements.is_empty());
 }
 
 #[test]

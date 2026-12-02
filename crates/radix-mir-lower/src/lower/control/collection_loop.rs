@@ -1120,8 +1120,8 @@ impl FunctionBuilder<'_> {
     /// runs once per shared member; `perge` advances and `rumpe` leaves.
     ///
     /// # Errors
-    /// A literal length that overflows the walk count, or unequal nonempty
-    /// literal lengths, returns `None`. Dynamic ranges use guarded cursors.
+    /// A literal length that overflows the walk count returns `None`.
+    /// Dynamic ranges use guarded cursors.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1238,11 +1238,14 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Constant(MirConstant::Unit));
         }
 
-        // The checker's equal-length law is admission, not a runtime guard: a
-        // hand-built head with unequal literal lengths (or a count no integer
-        // walk can name) refuses here instead of walking one axis past
-        // another's members.
-        let shared_length = match axes[0].length.and_then(|n| i64::try_from(n).ok()) {
+        // Advance all axes together until the shortest one is exhausted.
+        let shared_length = match axes
+            .iter()
+            .map(|axis| axis.length)
+            .collect::<Option<Vec<_>>>()
+            .and_then(|lengths| lengths.into_iter().min())
+            .and_then(|length| i64::try_from(length).ok())
+        {
             Some(length) => length,
             None => {
                 self.errors
@@ -1250,15 +1253,6 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        for axis in &axes[1..] {
-            if axis.length.and_then(|n| i64::try_from(n).ok()) != Some(shared_length) {
-                self.errors.push(MirError::not_yet(
-                    span,
-                    "iteration lockstep range length mismatch before MIR lowering",
-                ));
-                return None;
-            }
-        }
 
         // The indexed offset is multiplied in signed i64 before the start is
         // applied. A representable final member alone does not prove that
