@@ -11,6 +11,7 @@
 
 mod alloc;
 mod calls;
+mod facts;
 #[allow(dead_code)]
 pub(in crate::passes) mod fixed_point;
 
