@@ -2159,6 +2159,25 @@ impl Resolver {
         interface.device_contracts.get(&key)
     }
 
+    /// Return the capture, purity and allocation contracts of an imported function.
+    /// These are signature flags, not facts inferred from the producer's body.
+    #[must_use]
+    pub fn namespace_export_callable_discipline(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<(bool, bool, bool)> {
+        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
+        let key = Self::file_interface_export_key_for_canonical(interface, member)?;
+        let export = interface.exports.get(&key)?;
+        match export {
+            ImportedFileExport::Function(sig, _) => {
+                Some((sig.is_capturing, sig.is_pure, sig.is_static))
+            }
+            _ => None,
+        }
+    }
+
     /// Return whether an imported namespace function export is marked `purus` (`pure`).
     #[must_use]
     pub fn namespace_export_is_pure(
@@ -2166,13 +2185,8 @@ impl Resolver {
         namespace: LexSymbol,
         member: LexSymbol,
     ) -> Option<bool> {
-        let interface = self.imported_interfaces.file_interfaces.get(&namespace)?;
-        let key = Self::file_interface_export_key_for_canonical(interface, member)?;
-        let export = interface.exports.get(&key)?;
-        match export {
-            ImportedFileExport::Function(sig, _) => Some(sig.is_pure),
-            _ => None,
-        }
+        self.namespace_export_callable_discipline(namespace, member)
+            .map(|(_, is_pure, _)| is_pure)
     }
 
     /// Ordinary-callable eligibility assertion for a post-HIR canonical imported member.

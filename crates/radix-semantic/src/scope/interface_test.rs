@@ -719,3 +719,73 @@ fn imported_file_interfaces_preserve_empty_surfaces_and_exclude_other_exports() 
         && methods.len() == 1
         && interner.resolve(methods[0].surface_name) == "name"));
 }
+
+#[test]
+fn imported_callable_discipline_uses_signature_flags() {
+    let mut resolver = Resolver::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut iface = FileInterface::new();
+    for (name, capturing, pure, static_) in [
+        ("plain", false, false, false),
+        ("pure_only", false, true, false),
+        ("static_only", false, false, true),
+        ("capturing", true, false, false),
+    ] {
+        let mut callable = plain_callable(InterfaceTypeSnapshot::Primitive(Primitive::Int));
+        callable.is_capturing = capturing;
+        callable.is_pure = pure;
+        callable.is_static = static_;
+        iface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Function(callable),
+        });
+    }
+    iface.insert(FileExport {
+        name: "Value".to_owned(),
+        kind: FileExportKind::TypeAlias(InterfaceAliasExport {
+            name: "Value".to_owned(),
+            params: Vec::new(),
+            body: InterfaceTypeSnapshot::Primitive(Primitive::Int),
+        }),
+    });
+    let skipped = resolver
+        .set_file_interfaces_from_snapshots(
+            &BTreeMap::from([("lib".to_owned(), iface)]),
+            &mut interner,
+            &mut types,
+        )
+        .expect("install succeeds");
+    assert!(skipped.is_empty());
+    let ns = interner.intern("lib");
+    for (name, expected) in [
+        ("plain", (false, false, false)),
+        ("pure_only", (false, true, false)),
+        ("static_only", (false, false, true)),
+        ("capturing", (true, false, false)),
+    ] {
+        let member = interner.intern(name);
+        assert_eq!(
+            resolver.namespace_export_callable_discipline(ns, member),
+            Some(expected)
+        );
+        assert_eq!(
+            resolver.namespace_export_is_pure(ns, member),
+            Some(expected.1)
+        );
+    }
+    let value = interner.intern("Value");
+    let missing = interner.intern("missing");
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(ns, value),
+        None
+    );
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(ns, missing),
+        None
+    );
+    assert_eq!(
+        resolver.namespace_export_callable_discipline(missing, value),
+        None
+    );
+}
