@@ -1348,6 +1348,12 @@ impl FunctionBuilder<'_> {
                     .push(MirError::not_yet(expr.span, "call-site type arguments on callable values"));
                 return None;
             }
+            let async_error_ty = self.callable_async_error_ty(callee);
+            if self.awaited_operand != Some(expr.id) && async_error_ty.is_some() {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "async value carrier"));
+                return None;
+            }
             let mut lowered_args = self.lower_positional_call_args(args)?;
             self.coerce_call_args_for_callable_ty(callee.ty, args, &mut lowered_args, expr.span);
             self.emit_call_shape_check(expr.id, &mut lowered_args, 0, expr.span)?;
@@ -1481,6 +1487,14 @@ impl FunctionBuilder<'_> {
                 .callable_error_ty(callee)
                 .or_else(|| self.callable_async_error_ty(callee))
         {
+            if self.awaited_operand != Some(expr.id)
+                && self.callable_error_ty(callee).is_none()
+                && self.callable_async_error_ty(callee).is_some()
+            {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "async value carrier"));
+                return None;
+            }
             self.coerce_call_args_for_definition(*def_id, Some(callee), None, args, &mut lowered_args, 0, expr.span);
             let callee = MirCallee::definition_with_type_args(*def_id, explicit_type_args);
             return Some(self.lower_failable_call(callee, lowered_args, ty, error_ty, conversion, expr.span));

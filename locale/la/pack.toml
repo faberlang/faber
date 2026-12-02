@@ -8014,3 +8014,7 @@ help = "iterationibus `{itera}` inclusis aut capite `{itera}` unius clausulae (v
 [diagnostics.E1828]
 message = "`{dum}` in iteratione `{filum}` non admittitur"
 help = "`{dum}` ex iteratione `{filum}` remove, aut probationem continuandi in iterationem sequentem move"
+
+[diagnostics.E1829]
+message = "promissa errorifera servata vectorem erroris dilati in MIR nondum habent"
+help = "exspecta vocationem erroriferam directe donec vector promissi praesto sit"

@@ -612,6 +612,12 @@ impl FunctionBuilder<'_> {
             .get(&def_id)
             .copied()
         {
+            // Without a deferred-error carrier, only immediately awaited calls are safe.
+            if self.awaited_operand != Some(expr.id) && self.definition_call_is_async(def_id, expr) {
+                self.errors
+                    .push(MirError::not_yet(expr.span, "async value carrier"));
+                return None;
+            }
             return Some(self.lower_failable_call(callee, lowered_args, ty, err_ty, conversion, expr.span));
         }
 

@@ -8329,3 +8329,7 @@ help = "use nested `{itera}` loops or a single-clause `{itera}` (or lockstep `{c
 [diagnostics.E1828]
 message = "`{dum}` is not allowed on a `{filum}` loop"
 help = "remove `{dum}` from the `{filum}` loop or move the continuation check to a sequential loop"
+
+[diagnostics.E1829]
+message = "stored failable promises require a deferred-error carrier not yet supported by MIR"
+help = "await the failable async call directly until deferred promise lowering is available"

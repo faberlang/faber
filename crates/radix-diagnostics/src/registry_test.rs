@@ -388,3 +388,20 @@ fn diagnostic_entries_carry_groups_and_coherent_deprecation_specs() {
         "`all` group must not include hard Error diagnostics"
     );
 }
+
+#[test]
+fn async_value_carrier_refines_package_error() {
+    let diagnostic = Diagnostic::from_id_bridged_with_message(
+        DiagnosticId::PackageBuildFailed,
+        "MIR lowering failed",
+    )
+    .with_arg(
+        "issue",
+        "unsupported_mir_lowering_async_value_carrier_not_yet",
+    );
+    assert_eq!(
+        diagnostic.diagnostic_id(),
+        Some(DiagnosticId::AsyncValueCarrierNotYet)
+    );
+    assert_eq!(diagnostic.code, Some("E1829"));
+}

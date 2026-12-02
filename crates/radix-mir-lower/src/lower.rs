@@ -3495,6 +3495,7 @@ pub(super) struct CallWitnessSubstitution {
 /// likewise does not prove the frontier is open. The whole-module coordinator, rather than this
 /// construction API, owns final diagnostic rejection and the validation token.
 pub struct FunctionBuilder<'a> {
+    awaited_operand: Option<HirId>,
     types: &'a TypeTable,
     /// Companion semantic facts and runtime symbols for this body; replacements must describe the
     /// same arenas and definitions. Empty context supports only metadata-independent construction.
@@ -3544,6 +3545,7 @@ impl<'a> FunctionBuilder<'a> {
             temps: Vec::new(),
             blocks: Vec::new(),
             errors: Vec::new(),
+            awaited_operand: None,
             storage: FunctionStorage::default(),
             signature: CallableSignatureFacts::new(error_ty, parent_function_id),
             scopes: ControlScopeState::default(),

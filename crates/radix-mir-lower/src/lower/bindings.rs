@@ -103,57 +103,69 @@ impl FunctionBuilder<'_> {
         }
 
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
-                // The conversion target is this new binding, not a resolvable self-reference;
-                // convert into its slot.
-                self.lower_conversio_assign_to_destination(
-                    source,
-                    recovery.as_deref(),
-                    MirPlace::local(id),
-                    mir_ty,
-                    span,
-                    init,
-                )?;
-            } else if let Some(site) = &local.await_store {
-                self.lower_await_store(init, MirPlace::local(id), mir_ty, site.clone(), span)?;
-            } else if local.size == radix_hir::HirLocalSize::Runtime {
-                // A runtime `let size` is a lift store: evaluate its source once, check the
-                // scalar witness for non-negativity, then store.
-                let value = self.lower_expr_value(init)?;
-                self.runtime_call_to_place(
-                    None,
-                    MirIntrinsic::TensorShapeCheck(MirShapeCheck {
-                        relations: Vec::new(),
-                        size_bindings: vec![MirShapeBinding {
-                            parameter: 0,
-                            witness: MirShapeExpr::ScalarArgument { argument: 0 },
-                        }],
-                    }),
-                    vec![value.clone()],
-                    MirType::semantic(self.types.primitive(Primitive::Void)),
-                    span,
-                );
-                self.assign(MirPlace::local(id), value, mir_ty, span);
-            } else if self.context.shapes.stores.contains_key(&init.id)
-                && !matches!(init.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..))
-            {
-                let value = self.lower_expr_value(init)?;
-                self.emit_store_shape_check(init.id, value.clone(), span)?;
-                self.assign(MirPlace::local(id), value, mir_ty, span);
-            } else if copy_bind {
-                // `copy` bind: deep-duplicate the initializer; the source stays live and shares
-                // nothing with the binding.
-                let source = self.lower_expr_value(init)?;
-                self.runtime_call_to_place(
-                    Some(MirPlace::local(id)),
-                    MirIntrinsic::Duplicate,
-                    vec![source],
-                    mir_ty,
-                    span,
-                );
+            let previous = if local.is_await {
+                Some(self.awaited_operand.replace(init.id))
             } else {
-                self.lower_expr_to_destination(init, MirPlace::local(id), mir_ty)?;
+                None
+            };
+            let result = (|| {
+                if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
+                    // The conversion target is this new binding, not a resolvable self-reference;
+                    // convert into its slot.
+                    self.lower_conversio_assign_to_destination(
+                        source,
+                        recovery.as_deref(),
+                        MirPlace::local(id),
+                        mir_ty,
+                        span,
+                        init,
+                    )?;
+                } else if let Some(site) = &local.await_store {
+                    self.lower_await_store(init, MirPlace::local(id), mir_ty, site.clone(), span)?;
+                } else if local.size == radix_hir::HirLocalSize::Runtime {
+                    // A runtime `let size` is a lift store: evaluate its source once, check the
+                    // scalar witness for non-negativity, then store.
+                    let value = self.lower_expr_value(init)?;
+                    self.runtime_call_to_place(
+                        None,
+                        MirIntrinsic::TensorShapeCheck(MirShapeCheck {
+                            relations: Vec::new(),
+                            size_bindings: vec![MirShapeBinding {
+                                parameter: 0,
+                                witness: MirShapeExpr::ScalarArgument { argument: 0 },
+                            }],
+                        }),
+                        vec![value.clone()],
+                        MirType::semantic(self.types.primitive(Primitive::Void)),
+                        span,
+                    );
+                    self.assign(MirPlace::local(id), value, mir_ty, span);
+                } else if self.context.shapes.stores.contains_key(&init.id)
+                    && !matches!(init.kind, HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..))
+                {
+                    let value = self.lower_expr_value(init)?;
+                    self.emit_store_shape_check(init.id, value.clone(), span)?;
+                    self.assign(MirPlace::local(id), value, mir_ty, span);
+                } else if copy_bind {
+                    // `copy` bind: deep-duplicate the initializer; the source stays live and shares
+                    // nothing with the binding.
+                    let source = self.lower_expr_value(init)?;
+                    self.runtime_call_to_place(
+                        Some(MirPlace::local(id)),
+                        MirIntrinsic::Duplicate,
+                        vec![source],
+                        mir_ty,
+                        span,
+                    );
+                } else {
+                    self.lower_expr_to_destination(init, MirPlace::local(id), mir_ty)?;
+                }
+                Some(())
+            })();
+            if let Some(previous) = previous {
+                self.awaited_operand = previous;
             }
+            result?;
         } else if local.runtime_provided && matches!(self.types.get(ty), Type::Record(_)) {
             self.lower_cli_record_initializer(id, ty, mir_ty, span);
         } else if local.runtime_provided {
@@ -183,20 +195,32 @@ impl FunctionBuilder<'_> {
         let staging = self.push_temp(mir_ty, span);
         let staging_place = MirPlace::temp(staging);
         if let Some(init) = &local.init {
-            if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
-                self.lower_conversio_assign_to_destination(
-                    source,
-                    recovery.as_deref(),
-                    staging_place.clone(),
-                    mir_ty,
-                    span,
-                    init,
-                )?;
-            } else if let Some(site) = &local.await_store {
-                self.lower_await_store(init, staging_place.clone(), mir_ty, site.clone(), span)?;
+            let previous = if local.is_await {
+                Some(self.awaited_operand.replace(init.id))
             } else {
-                self.lower_expr_to_destination(init, staging_place.clone(), mir_ty)?;
+                None
+            };
+            let result = (|| {
+                if let HirExpressionKind::ConversionAssign { source, recovery, .. } = &init.kind {
+                    self.lower_conversio_assign_to_destination(
+                        source,
+                        recovery.as_deref(),
+                        staging_place.clone(),
+                        mir_ty,
+                        span,
+                        init,
+                    )?;
+                } else if let Some(site) = &local.await_store {
+                    self.lower_await_store(init, staging_place.clone(), mir_ty, site.clone(), span)?;
+                } else {
+                    self.lower_expr_to_destination(init, staging_place.clone(), mir_ty)?;
+                }
+                Some(())
+            })();
+            if let Some(previous) = previous {
+                self.awaited_operand = previous;
             }
+            result?;
         } else {
             let zero = self.type_zero_operand(ty, span)?;
             self.assign(staging_place.clone(), zero, mir_ty, span);

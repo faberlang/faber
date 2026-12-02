@@ -739,7 +739,7 @@ impl FunctionBuilder<'_> {
             Type::Promise(inner) | Type::PromiseFailable(inner, _) => *inner,
             _ => init_ty,
         };
-        let future = self.lower_expr_value(init)?;
+        let future = self.lower_await_operand(init)?;
         // Conversion validation must see the payload type rather than the promise wrapper.
         let source = self.assign_temp(MirValueKind::Operand(future), MirType::semantic(awaited), span);
         self.runtime_call_to_place(

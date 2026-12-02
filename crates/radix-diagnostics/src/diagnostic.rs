@@ -1290,6 +1290,10 @@ const PACKAGE_ENVELOPE_REASONS: &[(&str, DiagnosticId)] = &[
         DiagnosticId::UnsupportedMirLoweringKernelTensorSliceValue,
     ),
     (
+        "unsupported_mir_lowering_async_value_carrier_not_yet",
+        DiagnosticId::AsyncValueCarrierNotYet,
+    ),
+    (
         "unsupported_mir_lowering_method_call_before_runtime_provider_mir_lowering_not_yet",
         DiagnosticId::UnsupportedMirLoweringMethodCallBeforeRuntimeProviderNotYet,
     ),

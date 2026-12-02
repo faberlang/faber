@@ -121,12 +121,16 @@ fn named_type_trailing_defaults_validate_at_returns() {
 }
 
 #[test]
-fn stored_failable_async_future_validates_at_return() {
+fn stored_failable_async_future_refuses_until_carrier() {
     let source = include_str!(
-        "../../../../corpus/behavior/typecheck/accepts-stored-failable-async-future-without-immediate-alternate-exit/main.fab"
+        "../../../../corpus/behavior/typecheck/rejects-stored-failable-async-future-until-carrier/main.fab"
     );
-    lower_source(corpus_body(source), &["store"])
-        .unwrap_or_else(|errors| panic!("async future return MIR failed: {errors:?}"));
+    let errors = lower_source(corpus_body(source), &["store"]).expect_err("stored promise must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
+    );
 }
 
 #[test]
@@ -138,11 +142,15 @@ fn pinned_unknown_message_with_caller_validates() {
 }
 
 #[test]
-fn stored_failable_async_future_with_caller_validates() {
+fn stored_failable_async_future_with_caller_refuses_until_carrier() {
     let source =
         include_str!("../../../../corpus/behavior/typecheck/stored-failable-async-future-call-runtime/main.fab");
-    lower_source(corpus_body(source), &["store"])
-        .unwrap_or_else(|errors| panic!("stored future with caller MIR failed: {errors:?}"));
+    let errors = lower_source(corpus_body(source), &["store"]).expect_err("stored promise must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
+    );
 }
 
 #[test]
@@ -510,5 +518,70 @@ incipit {
             "enum message",
             "other message",
         ]
+    );
+}
+
+#[test]
+fn stored_failable_async_future_local_refuses_until_carrier() {
+    let source = include_str!(
+        "../../../../corpus/behavior/async-await/accepts-await-directed-failable-promise-with-matching-alternate-exit/main.fab"
+    );
+    let errors = lower_source(corpus_body(source), &[]).expect_err("stored promise must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
+    );
+}
+
+#[test]
+fn reddet_failable_async_future_direct_await_lowers() {
+    let source = include_str!("../../../../corpus/behavior/async-await/reddet-failable-await-future-runtime/main.fab");
+    lower_source(corpus_body(source), &["caller"]).expect("directly awaited promise should lower");
+}
+
+#[test]
+fn nested_failable_async_future_in_await_refuses_until_carrier() {
+    let source =
+        include_str!("../../../../corpus/behavior/async-await/rejects-nested-failable-promise-until-carrier/main.fab");
+    let errors = lower_source(corpus_body(source), &[]).expect_err("nested promise must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
+    );
+}
+
+#[test]
+fn stored_failable_async_callable_value_refuses_until_carrier() {
+    let source =
+        include_str!("../../../../corpus/behavior/async-await/rejects-stored-failable-async-callable-value/main.fab");
+    let errors = lower_source(corpus_body(source), &["store"]).expect_err("stored promise must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
+    );
+}
+
+#[test]
+fn awaited_failable_async_callable_value_does_not_refuse_carrier() {
+    let source = r#"
+functio fetch() fiet → numerus ⇥ textus { redde 42 }
+functio caller() fiet → numerus ⇥ textus {
+    sit _ operation ← fetch
+    redde tacebit operation()
+}
+incipit {}
+"#;
+    let errors = lower_source(source, &["caller"]).expect_err("async function values are not yet supported");
+    assert!(
+        errors.iter().any(|error| error.issue
+            == "unsupported_mir_lowering_async_generator_or_generic_function_used_as_a_value_not_yet")
+    );
+    assert!(
+        !errors
+            .iter()
+            .any(|error| error.issue == "unsupported_mir_lowering_async_value_carrier_not_yet")
     );
 }

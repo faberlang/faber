@@ -22,6 +22,13 @@
 use super::*;
 
 impl FunctionBuilder<'_> {
+    pub(super) fn lower_await_operand(&mut self, inner: &HirExpression) -> Option<MirOperand> {
+        let previous = self.awaited_operand.replace(inner.id);
+        let result = self.lower_expr_value(inner);
+        self.awaited_operand = previous;
+        result
+    }
+
     /// Emit `Cede` after evaluating `inner`, using `expr`'s analyzed result type.
     ///
     /// The enclosing MIR function's generator flag determines the validator's
@@ -54,7 +61,7 @@ impl FunctionBuilder<'_> {
     /// Returns `None` if operand lowering fails; otherwise returns constant
     /// `Unit`, even when the discarded payload had a non-vacuum type.
     pub(super) fn lower_await_expr(&mut self, inner: &HirExpression, _expr: &HirExpression) -> Option<MirOperand> {
-        self.lower_expr_value(inner)?;
+        self.lower_await_operand(inner)?;
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
@@ -74,7 +81,7 @@ impl FunctionBuilder<'_> {
         inner: &HirExpression,
         expr: &HirExpression,
     ) -> Option<MirOperand> {
-        let value = self.lower_expr_value(inner)?;
+        let value = self.lower_await_operand(inner)?;
         let ty = self.expr_ty(expr)?;
         if self.is_vacuum(ty) {
             return Some(MirOperand::Constant(MirConstant::Unit));

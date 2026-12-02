@@ -2003,6 +2003,7 @@ define_diagnostic_registry! {
     (ReduceWhileRefused, "E1826", Error),
     (ForLoopWhileMultiHeadRefused, "E1827", Error),
     (ForLoopWhileThreadRefused, "E1828", Error),
+    (AsyncValueCarrierNotYet, "E1829", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

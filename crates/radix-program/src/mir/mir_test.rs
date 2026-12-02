@@ -936,10 +936,6 @@ fn corpus_return_shapes_check_through_package_lowering() {
             "named-type-defaults/zero-argument-named-types-apply-trailing-defaults",
             &["use_alias", "make_box", "make_maybe", "use_contract"][..],
         ),
-        (
-            "typecheck/accepts-stored-failable-async-future-without-immediate-alternate-exit",
-            &["store"][..],
-        ),
     ] {
         let path = root.join(case).join("main.fab");
         with_check_lowered_package_mir(&config, &path, &seams, |lowered| {
