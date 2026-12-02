@@ -2674,11 +2674,9 @@ impl ReductionBodyState {
             if !is_inlinable_method(checker, receiver, method) {
                 context(checker, span, "entry_callee");
             }
-        } else if is_allowed_device_method(checker.interner.map_or("", |i| i.resolve(method)))
-            && is_device_value_type(receiver.ty.unwrap_or(checker.error_type), checker.types)
+        } else if !(is_allowed_device_method(checker.interner.map_or("", |i| i.resolve(method)))
+            && is_device_value_type(receiver.ty.unwrap_or(checker.error_type), checker.types))
         {
-            // Approved device intrinsic method — admitted (fragment-compatible).
-        } else {
             context(checker, span, "host_callable");
         }
         self.walk_expr(checker, receiver);
