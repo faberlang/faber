@@ -197,9 +197,10 @@ Parameter and field markers:
   `fn keep<float F>(F value) → F` (la `functio keep<fractus F>(F value) → F`); `float`/`fractus`
   is claimed as a marker only when followed by a parameter name, so `<float>` remains an ordinary
   type parameter named `float`. It may take a type default (`<float F = f32>`), but no `implet` bound.
-- integer-width type parameters take `signed` (la `signatus`, witnesses `i2`..`i64`) or `unsigned`
-  (la `insignatus`, witnesses `u1`..`u64`; the non-native widths `u1`..`u63` / `i2`..`i63` are
-  admitted witnesses) before the name: `fn sum<signed I>(list<I> xs) → I`.
+- integer-width type parameters take `signed` (la `signatus`, witnesses concrete `signed[2..=65535]`,
+  including `i2`..`i64` and `i128`..`i512`) or `unsigned` (la `insignatus`, witnesses concrete
+  `unsigned[1..=65535]`, including `u1`..`u64` and `u128`..`u512`; bare `signed`, `unsigned`, and
+  `int` are refused as witnesses) before the name: `fn sum<signed I>(list<I> xs) → I`.
   Like `float`, the word is a marker only before a parameter name; defaults are allowed
   (`<signed I = i32>`), `implet` bounds and `@ radix typus` are not. In the body `I op I → I`
   for `+ - * / %`, bitwise and shifts; arithmetic is exact and only a store into `I` applies the

@@ -678,9 +678,11 @@ parameter puts the selected locale's float type word before its name: `fn keep<f
 (la `functio keep<fractus F>(F value) → F`). That type word claims the marker slot only when a
 name follows, so `<float>` by itself is an ordinary type parameter named `float`. Float parameters
 may have a type default (`<float F = f32>`), but do not take `implet` bounds. Integer-width
-parameters work the same way with `signed I` (la `signatus I`, witnesses `i2`..`i64`) and
-`unsigned U` (la `insignatus U`, witnesses `u1`..`u64`); non-native widths (`u1`..`u63`,
-`i2`..`i63`) are admitted witnesses, and bare `int`, `inf`, policy or ranged
+parameters work the same way with `signed I` (la `signatus I`, witnesses concrete `signed[2..=65535]`,
+including `i2`..`i64` and `i128`..`i512`) and
+`unsigned U` (la `insignatus U`, witnesses concrete `unsigned[1..=65535]`, including `u1`..`u64`
+and `u128`..`u512`); non-native widths (`u1`..`u63`,
+`i2`..`i63`) are admitted witnesses, and bare `signed`, `unsigned`, `int`, `inf`, policy or ranged
 integers, floats and bits are refused there (`E1252`,
 `E1299`, and `E1251` / `E1297` for invalid defaults). Raw-bits parameters take
 `bits B` (la `bits`, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`). The same constrained parameters are admitted in

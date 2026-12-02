@@ -2,16 +2,40 @@
 embed = true
 term = "param-int"
 kind = "type"
-grammar = ["param_int_type"]
-category = "type"
-canonical = false
-summary = "Parameterized integers accept static widths."
-syntax = "signed[W]"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "generic_params", "type_param_list", "generic_param", "signed_param", "unsigned_param", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_int_type", "figura", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = true
+summary = "Parameterized fixed-width integers `signed[W]` (`W ∈ 2..=65535`) and `unsigned[W]` (`W ∈ 1..=65535`) unifying with canonical aliases (`i2`..`i64`, `u1`..`u64`, `i128`..`u512`), bare host defaults `signed` (`≡ i64`) and `unsigned` (`≡ u64`), and `<signed I>` / `<unsigned U>` generics."
+syntax = "signed[W] | unsigned[W] | signed | unsigned"
+related = ["numerus", "param-bits", "wide-int"]
 locale = "en"
-no_expected = "declaration-only"
-
-[case.expect]
-check_only = true
 
 +++ faber
-fn use_width(signed[8] value) {}
+fn keep_signed<size W>(signed[W] value) → signed[W] {
+    return value
+}
+
+fn double_unsigned<unsigned U>(U value) → U {
+    return value + value
+}
+
+main {
+    let signed[16] narrow ← -512
+    let i16 alias_i16 ← narrow
+    let unsigned[16] doubled ← double_unsigned(1024 ∷ unsigned[16])
+    let signed[32] sym ← keep_signed<size 32>(-42)
+    let signed host_s ← -7
+    let unsigned host_u ← 9223372036854775808
+    print alias_i16
+    print doubled
+    print sym
+    print host_s
+    print host_u
+}
+
++++ text stdout
+-512
+2048
+-42
+-7
+9223372036854775808
