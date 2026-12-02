@@ -21,7 +21,13 @@ fn conversion_glyph_form_compiles_to_parse() {
 
     assert!(result.success());
     let output = super::rust_output(result);
-    assert!(output.code.contains(".parse::<i64>().unwrap()"));
+    assert!(output.code.contains(".parse::<i64>().ok()"));
+    assert!(
+        output
+            .code
+            .contains(r#"faber::Trap::Conversion("text", "integer")"#)
+    );
+    assert!(!output.code.contains(".parse::<i64>().unwrap()"));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -53,7 +59,12 @@ fn conversion_emits_parse_not_as_cast() {
 
     assert!(result.success());
     let output = super::rust_output(result);
-    assert!(output.code.contains(".parse::<i64>().unwrap()"));
+    assert!(output.code.contains(".parse::<i64>().ok()"));
+    assert!(
+        output
+            .code
+            .contains(r#"faber::Trap::Conversion("text", "integer")"#)
+    );
     assert!(!output.code.contains(" as i64"));
 }
 
