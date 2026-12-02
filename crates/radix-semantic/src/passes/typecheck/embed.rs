@@ -21,9 +21,11 @@ use super::*;
 use radix_lexer::Span;
 
 /// Diagnostic for no expected representation or an unresolved monomorphic root.
-const ISSUE_INSERE_TYPE_REQUIRED: &str = "insere_type_required";
+const ISSUE_INSERE_TYPE_REQUIRED: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::EmbedTypeRequired;
 /// Diagnostic for a slot outside the accepted forms, including other kinds of holes.
-const ISSUE_INSERE_TYPE_INVALID: &str = "insere_type_invalid";
+const ISSUE_INSERE_TYPE_INVALID: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::EmbedTypeInvalid;
 
 /// Admit a file embed using only its expected slot type, without touching the file.
 ///
@@ -79,7 +81,7 @@ pub(super) fn check_insere(
         .interner
         .map(|interner| interner.resolve(path).to_owned())
         .unwrap_or_default();
-    checker.error_issue_with_args(
+    checker.error_id_with_args(
         SemanticErrorKind::InsereInvalid,
         issue,
         span,

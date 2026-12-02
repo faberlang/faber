@@ -965,9 +965,10 @@ const ITERA_BINDER_STOP_IN_FUNCTION: &str = "functio total() → numerus {
 ";
 
 fn has_handler_refusal(unit: &crate::test_support::AnalyzedFixture) -> bool {
-    unit.diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.issue() == Some("failable_conversio_requires_handler"))
+    unit.diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler)
+    })
 }
 
 #[test]

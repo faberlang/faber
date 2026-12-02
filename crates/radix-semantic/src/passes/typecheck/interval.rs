@@ -24,24 +24,6 @@
 // parent module provides shared imports for typechecking
 use super::*;
 use crate::{Primitive, Type, is_intervallum_bound_type};
-/// Issue key for a nonnumeric explicit step or failed numeric step inference.
-const ISSUE_RANGE_STEP_MUST_BE_NUMERIC: &str = "range_step_must_be_numeric";
-/// Issue key for a syntactically recognized nonpositive step.
-const ISSUE_RANGE_STEP_NOT_POSITIVE: &str = "range_step_not_positive";
-/// Issue key when an explicit step cannot be encoded in a stored interval type.
-const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
-/// Issue key for an endpoint outside the shared interval-bound representations.
-const ISSUE_INTERVALLUM_BOUND_REQUIRED: &str = "intervallum_bound_required";
-/// Issue key for a length query outside the helper's bare-`numerus` boundary.
-const ISSUE_INTERVALLUM_LONGITUDO_BOUND: &str = "intervallum_longitudo_bound";
-/// Issue key for membership assignment-unification failure against the bound.
-const ISSUE_RANGE_OPERAND_TYPE_MISMATCH: &str = "range_operand_type_mismatch";
-/// Issue key for a membership operand outside the interval-bound representations.
-const ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC: &str = "range_operand_must_be_numeric";
-/// Issue key for an unbounded `±∞` range appearing outside a direct `itera` loop head.
-const ISSUE_UNBOUNDED_RANGE_OUTSIDE_LOOP: &str = "unbounded_range_outside_loop";
-/// Issue key for an inclusive (`…`) range paired with an unbounded `±∞` endpoint.
-const ISSUE_UNBOUNDED_RANGE_INCLUSIVE_REFUSED: &str = "unbounded_range_inclusive_refused";
 
 impl TypeChecker<'_> {
     /// Check an expression at a site that consumes an inline interval's step.
@@ -89,16 +71,16 @@ impl TypeChecker<'_> {
         allowed: bool,
     ) -> TypeId {
         if !allowed {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_UNBOUNDED_RANGE_OUTSIDE_LOOP,
+                radix_diagnostics::DiagnosticId::UnboundedRangeOutsideLoop,
                 span,
             );
         }
         if matches!(kind, radix_hir::HirRangeKind::Inclusive) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_UNBOUNDED_RANGE_INCLUSIVE_REFUSED,
+                radix_diagnostics::DiagnosticId::UnboundedRangeInclusiveRefused,
                 span,
             );
         }
@@ -113,7 +95,7 @@ impl TypeChecker<'_> {
                 start_ty,
                 number,
                 start.span,
-                ISSUE_INTERVALLUM_BOUND_REQUIRED,
+                radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired,
             );
             number
         } else if crate::passes::resolve::is_integer_intervallum_bound(self.types, resolved_start)
@@ -121,7 +103,10 @@ impl TypeChecker<'_> {
         {
             resolved_start
         } else {
-            self.invalid_operand_types(ISSUE_INTERVALLUM_BOUND_REQUIRED, start.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired011,
+                start.span,
+            );
             self.error_type
         };
 
@@ -134,18 +119,21 @@ impl TypeChecker<'_> {
                     step_ty,
                     number,
                     step_expr.span,
-                    ISSUE_RANGE_STEP_MUST_BE_NUMERIC,
+                    radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric,
                 );
             } else if resolved_step != self.error_type
                 && !self.is_integer(resolved_step)
                 && !self.is_integer_param_type(resolved_step)
             {
-                self.invalid_operand_types(ISSUE_RANGE_STEP_MUST_BE_NUMERIC, step_expr.span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
+                    step_expr.span,
+                );
             }
             if constant_step_is_not_positive(step_expr) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::OperandTypesInvalid,
-                    ISSUE_RANGE_STEP_NOT_POSITIVE,
+                    radix_diagnostics::DiagnosticId::RangeStepNotPositive,
                     step_expr.span,
                 );
             }
@@ -224,18 +212,21 @@ impl TypeChecker<'_> {
                     step_ty,
                     number,
                     step_expr.span,
-                    ISSUE_RANGE_STEP_MUST_BE_NUMERIC,
+                    radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric,
                 );
             }
             if !self.is_numeric(step_ty) {
-                self.invalid_operand_types(ISSUE_RANGE_STEP_MUST_BE_NUMERIC, step_expr.span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
+                    step_expr.span,
+                );
             }
             if !(implied_start && self.intervallum_mode.allows_direct_step())
                 && constant_step_is_not_positive(step_expr)
             {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::OperandTypesInvalid,
-                    ISSUE_RANGE_STEP_NOT_POSITIVE,
+                    radix_diagnostics::DiagnosticId::RangeStepNotPositive,
                     step_expr.span,
                 );
             }
@@ -306,9 +297,9 @@ impl TypeChecker<'_> {
                     .intern_index(radix_types::IndexExpr::Literal(stride)),
             );
         }
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+            radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
             step.span,
         );
         None
@@ -329,12 +320,20 @@ impl TypeChecker<'_> {
         }
         if self.is_infer(resolved) {
             let number = self.number_type();
-            self.unify_assign_issue(ty, number, span, ISSUE_INTERVALLUM_BOUND_REQUIRED);
+            self.unify_assign_issue(
+                ty,
+                number,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired,
+            );
             return;
         }
         if !is_intervallum_bound_type(self.types, resolved) && !self.is_integer_param_type(resolved)
         {
-            self.invalid_operand_types(ISSUE_INTERVALLUM_BOUND_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired011,
+                span,
+            );
         }
     }
 
@@ -408,7 +407,10 @@ impl TypeChecker<'_> {
         if self.is_intervallum_runtime_number_bound(bound) {
             return true;
         }
-        self.invalid_operand_types(ISSUE_INTERVALLUM_LONGITUDO_BOUND, span);
+        self.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::IntervalLongitudoBound,
+            span,
+        );
         false
     }
 
@@ -430,9 +432,17 @@ impl TypeChecker<'_> {
     ) {
         let resolved_lhs = self.resolve_inferred_type(lhs_ty);
         if !self.is_infer(resolved_lhs) && !is_intervallum_bound_type(self.types, resolved_lhs) {
-            self.invalid_operand_types(ISSUE_RANGE_OPERAND_MUST_BE_NUMERIC, lhs_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::RangeOperandMustBeNumeric,
+                lhs_span,
+            );
         } else {
-            self.unify_assign_issue(lhs_ty, bound, lhs_span, ISSUE_RANGE_OPERAND_TYPE_MISMATCH);
+            self.unify_assign_issue(
+                lhs_ty,
+                bound,
+                lhs_span,
+                radix_diagnostics::DiagnosticId::RangeOperandTypeMismatch,
+            );
         }
     }
 }

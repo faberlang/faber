@@ -2870,11 +2870,9 @@ const fn complex_component_diagnostic_id(
     }
 }
 
-/// Bridge a legacy `SEM008` issue returned by a sibling `passes::resolve` validator
-/// until `passes::resolve` switches directly to `DiagnosticId`.
-fn sem008_diagnostic_id_from_issue(issue: &str) -> radix_diagnostics::DiagnosticId {
-    radix_diagnostics::lookup_by_legacy("SEM008", Some(issue))
-        .unwrap_or(radix_diagnostics::DiagnosticId::UnknownLoweringError)
+/// Map a lowering issue returned by a sibling `passes::resolve` validator to its `DiagnosticId`.
+fn sem008_diagnostic_id_from_issue(issue: &'static str) -> radix_diagnostics::DiagnosticId {
+    crate::passes::resolve::lowering_diagnostic_id(issue)
 }
 
 #[cfg(test)]

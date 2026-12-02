@@ -65,7 +65,7 @@ impl TypeChecker<'_> {
         let source = self.format_union_constituent_type(self.resolve_inferred_type(source_ty));
         let target = self.format_union_constituent_type(target_resolved);
         self.invalid_operand_types_with_args(
-            ISSUE_FAILABLE_CONVERSION_REQUIRES_HANDLER,
+            radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
             span,
             &[("source", source), ("target", target)],
         );
@@ -106,7 +106,7 @@ impl TypeChecker<'_> {
                 text,
                 error_ty,
                 span,
-                super::super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::TrapMemberTypeMismatch,
             );
             return;
         }
@@ -117,7 +117,7 @@ impl TypeChecker<'_> {
                 text,
                 error_ty,
                 span,
-                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConversionFailureChannelTypeMismatch,
             );
             return;
         }
@@ -127,7 +127,10 @@ impl TypeChecker<'_> {
         ) {
             return;
         }
-        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_TEXT_REQUIRED, span);
+        self.invalid_conversion(
+            radix_diagnostics::DiagnosticId::ConversionFailureChannelStringRequired,
+            span,
+        );
     }
 
     /// Check the failure payload of a bare stream materialization.
@@ -175,7 +178,7 @@ impl TypeChecker<'_> {
                 value_ty,
                 error_ty,
                 span,
-                super::super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::TrapMemberTypeMismatch,
             );
             return;
         }
@@ -185,7 +188,7 @@ impl TypeChecker<'_> {
                 value_ty,
                 error_ty,
                 span,
-                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConversionFailureChannelTypeMismatch,
             );
             return;
         }
@@ -206,7 +209,10 @@ impl TypeChecker<'_> {
             self.expr_handoff.pending_conversion = Some(fn_id);
             return;
         }
-        self.invalid_conversion(ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED, span);
+        self.invalid_conversion(
+            radix_diagnostics::DiagnosticId::ConversionFailureChannelValueRequired,
+            span,
+        );
     }
 
     /// Check a registered function's declared failure payload against the sink.
@@ -245,7 +251,7 @@ impl TypeChecker<'_> {
                 channel,
                 error_ty,
                 span,
-                ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConversionFailureChannelTypeMismatch,
             );
             return true;
         }
@@ -262,7 +268,7 @@ impl TypeChecker<'_> {
             return true;
         }
         self.invalid_operand_types_with_args(
-            super::super::call::ISSUE_FAILABLE_CALL_CONVERSION_ABSENT,
+            radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
             span,
             &[
                 ("source", self.format_union_constituent_type(channel)),

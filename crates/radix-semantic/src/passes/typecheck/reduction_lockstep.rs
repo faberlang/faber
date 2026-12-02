@@ -29,9 +29,9 @@ pub(super) fn check_sources(
         let (element, shape) = match checker.types.get(ty) {
             Type::Tensor(element, shape) | Type::Matrix(element, shape) => (*element, *shape),
             _ => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    "reducta_requires_shaped_iterable",
+                    radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
                     extra.source.span,
                 );
                 continue;
@@ -39,9 +39,9 @@ pub(super) fn check_sources(
         };
         if let Err(failure) = super::lockstep_shape::prove_equal_shapes(checker, first_shape, shape)
         {
-            checker.error_issue_with_args(
+            checker.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_lockstep_shape_unproven",
+                radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
                 extra.source.span,
                 &[("reason", failure.reason().to_owned())],
             );

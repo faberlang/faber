@@ -22,17 +22,6 @@
 // parent module provides shared imports for typechecking
 use super::*;
 
-/// A pattern whose target type cannot unify with the scrutinee type.
-const ISSUE_PATTERN_TYPE_MISMATCH: &str = "pattern_type_mismatch";
-/// A type pattern naming a type outside the scrutinee's closed set: a
-/// union's members, an enum's variants, or the one type of a non-union
-/// scrutinee.
-const ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET: &str = "discerne_pattern_not_in_closed_set";
-/// A family pattern whose closed set contains multiple concrete members of that family.
-const ISSUE_DISCERNE_FAMILY_PATTERN_AMBIGUOUS: &str = "discerne_family_pattern_ambiguous";
-/// A variant pattern whose enum parent differs from the scrutinee's.
-const ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH: &str = "variant_pattern_scrutinee_mismatch";
-
 /// Select the effective member for a direct type-test pattern, returning its narrowing type.
 ///
 /// Lowering preserves a same-spelled variant candidate alongside the named type. If that
@@ -84,9 +73,9 @@ pub fn resolve_type_test_target(
             [] => {
                 let pattern = family_pattern_name(*family).to_owned();
                 let scrutinee = checker.format_type_for_diagnostic(expected);
-                checker.error_issue_with_args(
+                checker.error_id_with_args(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET,
+                    radix_diagnostics::DiagnosticId::MatchPatternNotInClosedSet,
                     span,
                     &[("pattern", pattern), ("scrutinee", scrutinee)],
                 );
@@ -94,9 +83,9 @@ pub fn resolve_type_test_target(
             _ => {
                 let family_name = family_pattern_name(*family).to_owned();
                 let scrutinee = checker.format_type_for_diagnostic(expected);
-                checker.error_issue_with_args(
+                checker.error_id_with_args(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_DISCERNE_FAMILY_PATTERN_AMBIGUOUS,
+                    radix_diagnostics::DiagnosticId::MatchFamilyPatternAmbiguous,
                     span,
                     &[("family", family_name), ("scrutinee", scrutinee)],
                 );
@@ -254,7 +243,7 @@ impl TypeChecker<'_> {
                     expected,
                     target,
                     span,
-                    ISSUE_PATTERN_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::PatternTypeMismatch,
                 );
                 if !constrained && !self.type_pattern_in_closed_set(expected, target) {
                     // `discerne` discriminates a closed set: a union's members,
@@ -263,9 +252,9 @@ impl TypeChecker<'_> {
                     // length-shaped collection) is not a member of that set.
                     let pattern = self.format_type_for_diagnostic(target);
                     let scrutinee = self.format_type_for_diagnostic(expected);
-                    self.error_issue_with_args(
+                    self.error_id_with_args(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_DISCERNE_PATTERN_NOT_IN_CLOSED_SET,
+                        radix_diagnostics::DiagnosticId::MatchPatternNotInClosedSet,
                         span,
                         &[("pattern", pattern), ("scrutinee", scrutinee)],
                     );
@@ -282,9 +271,9 @@ impl TypeChecker<'_> {
                     // Unit-variant aliases can validate the enum parent
                     // without recursing into an empty destructuring shape.
                     let Some(parent) = self.variant_parent.get(variant_def).copied() else {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::VariableUndefined,
-                            "unknown_variant",
+                            radix_diagnostics::DiagnosticId::UnknownVariant,
                             span,
                         );
                         return;
@@ -292,9 +281,9 @@ impl TypeChecker<'_> {
                     if let Some(expected_parent) = self.enum_def_from_type(expected)
                         && expected_parent != parent
                     {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH,
+                            radix_diagnostics::DiagnosticId::VariantPatternScrutineeMismatch,
                             span,
                         );
                     }
@@ -306,13 +295,18 @@ impl TypeChecker<'_> {
             // admits only number literals under the sign.
             HirPattern::Literal(lit) | HirPattern::NegatedLiteral(lit) => {
                 let lit_ty = self.literal_type(lit, span, Some(expected));
-                self.unify_assign_issue(lit_ty, expected, span, ISSUE_PATTERN_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    lit_ty,
+                    expected,
+                    span,
+                    radix_diagnostics::DiagnosticId::PatternTypeMismatch,
+                );
             }
             HirPattern::Variant(variant_def, patterns) => {
                 let Some(parent) = self.variant_parent.get(variant_def).copied() else {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::VariableUndefined,
-                        "unknown_variant",
+                        radix_diagnostics::DiagnosticId::UnknownVariant,
                         span,
                     );
                     return;
@@ -321,23 +315,26 @@ impl TypeChecker<'_> {
                 if let Some(expected_parent) = self.enum_def_from_type(expected)
                     && expected_parent != parent
                 {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_VARIANT_PATTERN_SCRUTINEE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::VariantPatternScrutineeMismatch,
                         span,
                     );
                 }
 
                 let Some(fields) = self.variant_fields.get(variant_def).cloned() else {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::VariableUndefined,
-                        "unknown_variant_fields",
+                        radix_diagnostics::DiagnosticId::UnknownVariantFields,
                         span,
                     );
                     return;
                 };
                 if fields.len() != patterns.len() {
-                    self.wrong_arity("variant_pattern_arity_mismatch", span);
+                    self.wrong_arity(
+                        radix_diagnostics::DiagnosticId::VariantPatternArityMismatch,
+                        span,
+                    );
                 }
                 // Substitute before descending so payload bindings carry the application's
                 // field types, rather than rigid parameters from the enum definition.
@@ -391,9 +388,9 @@ impl TypeChecker<'_> {
         }
 
         if !agrees {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "or_pattern_binding_mismatch",
+                radix_diagnostics::DiagnosticId::OrPatternBindingMismatch,
                 span,
             );
             return;

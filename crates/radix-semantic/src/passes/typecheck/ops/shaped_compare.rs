@@ -25,22 +25,6 @@ use radix_types::shaped_compare::{
     ShapedCompareType, ShapedFamily,
 };
 
-/// Neither operand is a shaped aggregate (`tensor`, `vector`, or `matrix`).
-pub(in crate::passes::typecheck) const ISSUE_SHAPED_COMPARE_REQUIRES_SHAPED: &str =
-    "shaped_compare_requires_shaped";
-/// Operands come from incompatible aggregate families (for example `tensor` vs `vector` or `list`).
-pub(in crate::passes::typecheck) const ISSUE_SHAPED_COMPARE_FAMILY_MISMATCH: &str =
-    "shaped_compare_family_mismatch";
-/// Shaped operand element type or broadcast scalar is not an admitted numeric type.
-pub(in crate::passes::typecheck) const ISSUE_SHAPED_COMPARE_NUMERIC_ELEMENT_REQUIRED: &str =
-    "shaped_compare_numeric_element_required";
-/// Same-family shaped operands do not have equal shapes.
-pub(in crate::passes::typecheck) const ISSUE_SHAPED_COMPARE_SHAPE_MISMATCH: &str =
-    "shaped_compare_shape_mismatch";
-/// Numeric operand element types (or shaped element vs broadcast scalar) do not match.
-pub(in crate::passes::typecheck) const ISSUE_SHAPED_COMPARE_ELEMENT_TYPE_MISMATCH: &str =
-    "shaped_compare_element_type_mismatch";
-
 /// Prepared `HirExpressionKind::ShapedCompare` payload for rewriting a checked
 /// `.below` / `.beloweq` / `.above` / `.aboveeq` method call in place.
 #[derive(Debug, Clone, Copy)]
@@ -242,14 +226,22 @@ impl TypeChecker<'_> {
             ),
             (ShapedCompareSide::Shaped { .. }, ShapedCompareSide::NonShapedAggregate)
             | (ShapedCompareSide::NonShapedAggregate, ShapedCompareSide::Shaped { .. }) => {
-                self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_FAMILY_MISMATCH, span);
+                self.shaped_compare_error(
+                    op_label,
+                    radix_diagnostics::DiagnosticId::ShapedCompareFamilyMismatch,
+                    span,
+                );
                 None
             }
             (
                 ShapedCompareSide::NonShapedAggregate | ShapedCompareSide::Scalar(_),
                 ShapedCompareSide::NonShapedAggregate | ShapedCompareSide::Scalar(_),
             ) => {
-                self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_REQUIRES_SHAPED, span);
+                self.shaped_compare_error(
+                    op_label,
+                    radix_diagnostics::DiagnosticId::ShapedCompareRequiresShaped,
+                    span,
+                );
                 None
             }
         }
@@ -266,7 +258,11 @@ impl TypeChecker<'_> {
         let (left_family, left_elem, left_shape) = left;
         let (right_family, right_elem, right_shape) = right;
         if left_family != right_family {
-            self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_FAMILY_MISMATCH, span);
+            self.shaped_compare_error(
+                op_label,
+                radix_diagnostics::DiagnosticId::ShapedCompareFamilyMismatch,
+                span,
+            );
             return None;
         }
         let left_elem = self.peel_shaped_compare_element(left_elem);
@@ -280,17 +276,25 @@ impl TypeChecker<'_> {
         {
             self.shaped_compare_error(
                 op_label,
-                ISSUE_SHAPED_COMPARE_NUMERIC_ELEMENT_REQUIRED,
+                radix_diagnostics::DiagnosticId::ShapedCompareNumericElementRequired,
                 span,
             );
             return None;
         }
         if !self.types.equals(left_elem, right_elem) {
-            self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_ELEMENT_TYPE_MISMATCH, span);
+            self.shaped_compare_error(
+                op_label,
+                radix_diagnostics::DiagnosticId::ShapedCompareElementTypeMismatch,
+                span,
+            );
             return None;
         }
         if !self.solve_index_constraints(&[IndexConstraint::Equal(left_shape, right_shape)]) {
-            self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_SHAPE_MISMATCH, span);
+            self.shaped_compare_error(
+                op_label,
+                radix_diagnostics::DiagnosticId::ShapedCompareShapeMismatch,
+                span,
+            );
             return None;
         }
         Some(ShapedCompareRewrite {
@@ -325,13 +329,17 @@ impl TypeChecker<'_> {
         {
             self.shaped_compare_error(
                 op_label,
-                ISSUE_SHAPED_COMPARE_NUMERIC_ELEMENT_REQUIRED,
+                radix_diagnostics::DiagnosticId::ShapedCompareNumericElementRequired,
                 span,
             );
             return None;
         }
         if !self.types.equals(elem, scalar) {
-            self.shaped_compare_error(op_label, ISSUE_SHAPED_COMPARE_ELEMENT_TYPE_MISMATCH, span);
+            self.shaped_compare_error(
+                op_label,
+                radix_diagnostics::DiagnosticId::ShapedCompareElementTypeMismatch,
+                span,
+            );
             return None;
         }
         Some(ShapedCompareRewrite {
@@ -356,7 +364,7 @@ impl TypeChecker<'_> {
                 left,
                 right,
                 span,
-                ISSUE_SHAPED_COMPARE_ELEMENT_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ShapedCompareElementTypeMismatch,
             );
             return (self.peel_shaped_compare_element(left), right);
         }
@@ -365,7 +373,7 @@ impl TypeChecker<'_> {
                 right,
                 left,
                 span,
-                ISSUE_SHAPED_COMPARE_ELEMENT_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ShapedCompareElementTypeMismatch,
             );
             return (left, self.peel_shaped_compare_element(right));
         }
@@ -447,7 +455,12 @@ impl TypeChecker<'_> {
         }
     }
 
-    fn shaped_compare_error(&mut self, op_label: &'static str, issue: &'static str, span: Span) {
+    fn shaped_compare_error(
+        &mut self,
+        op_label: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
+        span: Span,
+    ) {
         self.invalid_operand_types_with_args(issue, span, &[("op", op_label.to_owned())]);
     }
 }

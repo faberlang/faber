@@ -6,10 +6,6 @@
 //! `Between`/`NotBetween`), probes for unresolved element/key types before unification, and
 //! widens lossless narrower integer members to match the collection's element/key slot.
 
-use super::{
-    MEMBERSHIP_OPERAND_TYPE_MISMATCH, MEMBERSHIP_OPERAND_UNRESOLVED, MEMBERSHIP_OVER_TEXT,
-    MEMBERSHIP_REQUIRES_COLLECTION,
-};
 use crate::passes::typecheck::TypeChecker;
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
 use radix_hir::{HirBinOp, HirExpression};
@@ -113,7 +109,11 @@ impl TypeChecker<'_> {
             None => self.is_unresolved_membership_type(payload, true),
         };
         if unresolved {
-            self.reject_membership_operand(MEMBERSHIP_OPERAND_UNRESOLVED, rhs_ty, rhs_span);
+            self.reject_membership_operand(
+                radix_diagnostics::DiagnosticId::MembershipOperandUnresolved,
+                rhs_ty,
+                rhs_span,
+            );
             return;
         }
         match shape {
@@ -122,19 +122,37 @@ impl TypeChecker<'_> {
             | Type::BoundedArray { element: elem, .. }
             | Type::RangedArray { element: elem, .. } => {
                 let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, elem);
-                self.unify_assign_issue(lhs_ty, elem, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    lhs_ty,
+                    elem,
+                    lhs_span,
+                    radix_diagnostics::DiagnosticId::MembershipOperandTypeMismatch,
+                );
             }
             Type::Map(key, _) | Type::Ledger(key, _) => {
                 let lhs_ty = self.widen_narrow_integer_member(lhs, lhs_ty, key);
-                self.unify_assign_issue(lhs_ty, key, lhs_span, MEMBERSHIP_OPERAND_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    lhs_ty,
+                    key,
+                    lhs_span,
+                    radix_diagnostics::DiagnosticId::MembershipOperandTypeMismatch,
+                );
             }
             Type::Primitive(Primitive::String | Primitive::Ascii)
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. } => {
                 // Text containment uses a method, not collection membership.
-                self.reject_membership_operand(MEMBERSHIP_OVER_TEXT, rhs_ty, rhs_span);
+                self.reject_membership_operand(
+                    radix_diagnostics::DiagnosticId::MembershipOverText,
+                    rhs_ty,
+                    rhs_span,
+                );
             }
-            _ => self.reject_membership_operand(MEMBERSHIP_REQUIRES_COLLECTION, rhs_ty, rhs_span),
+            _ => self.reject_membership_operand(
+                radix_diagnostics::DiagnosticId::MembershipRequiresCollection,
+                rhs_ty,
+                rhs_span,
+            ),
         }
     }
 
@@ -185,9 +203,14 @@ impl TypeChecker<'_> {
     }
 
     /// Report a rejected membership right operand with its type as `found`.
-    fn reject_membership_operand(&mut self, issue: &'static str, rhs_ty: TypeId, span: Span) {
+    fn reject_membership_operand(
+        &mut self,
+        issue: radix_diagnostics::DiagnosticId,
+        rhs_ty: TypeId,
+        span: Span,
+    ) {
         let found = self.format_type_for_diagnostic(rhs_ty);
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
             issue,
             span,

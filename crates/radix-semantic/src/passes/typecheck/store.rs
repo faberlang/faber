@@ -36,13 +36,6 @@ use super::*;
 use radix_hir::{HirStoreKind, HirStoreSite};
 use radix_types::numeric_range::IntRange;
 
-/// An optional payload would silently unwrap on acquisition into a nonnullable slot.
-const OPTIONAL_INTO_PLAIN_CELL: &str = "optional_into_plain_cell";
-/// A native-import aggregate needs an authored conversion, not implicit scalar trust.
-const IMPORT_CONVERSION_REQUIRED: &str = "import_conversion_required";
-/// A mutable inferred binding (`mut _`) cannot acquire a policy-typed integer value.
-const INFERRED_MUT_POLICY_VALUE: &str = "inferred_mut_policy_value";
-
 /// One store position as the checker sees it: the syntactic kind of slot a
 /// value lands in, plus the facts a trap message or diagnostic needs. Built
 /// incrementally with the `named`/`optional_slot`/`inferred_from`/
@@ -205,7 +198,7 @@ impl TypeChecker<'_> {
             expr,
             value_ty,
             slot_ty,
-            "explicit_value_needs_marker",
+            radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker,
         );
     }
 
@@ -219,7 +212,7 @@ impl TypeChecker<'_> {
         expr: &HirExpression,
         value_ty: TypeId,
         slot_ty: Option<TypeId>,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) {
         let value_ty = self.resolve_inferred_type(value_ty);
         let marked = slot_ty
@@ -315,10 +308,10 @@ impl TypeChecker<'_> {
             .and_then(|name| self.interner.map(|i| i.resolve(name).to_owned()))
             .unwrap_or_else(|| "<value>".to_owned());
         let mut args = vec![("name", name)];
-        if issue == "bounded_buffer_named_place" {
+        if issue == radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace {
             args.push(("site", "field".to_owned()));
         }
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::BoundedBufferCapture,
             issue,
             expr.span,
@@ -363,9 +356,9 @@ impl TypeChecker<'_> {
         }
         let found = self.format_type_for_diagnostic(value_ty);
         let expected = self.format_type_for_diagnostic(slot_ty);
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            OPTIONAL_INTO_PLAIN_CELL,
+            radix_diagnostics::DiagnosticId::OptionalIntoPlainCell,
             span,
             &[("found", found), ("expected", expected)],
         );
@@ -492,9 +485,9 @@ impl TypeChecker<'_> {
         };
         if mutable {
             let found = self.format_type_for_diagnostic(ty);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::OperandTypesInvalid,
-                INFERRED_MUT_POLICY_VALUE,
+                radix_diagnostics::DiagnosticId::InferredMutPolicyValue,
                 expr.span,
                 &[("found", found)],
             );
@@ -535,9 +528,9 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if self.destination_type_has_inference_hole(target_resolved) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                super::ops::ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                radix_diagnostics::DiagnosticId::ConversionAssignInferenceHoleDestination,
                 span,
             );
             self.check_expr(source);
@@ -733,9 +726,9 @@ impl TypeChecker<'_> {
         if self.is_aggregate_slot(slot) {
             let found = self.format_type_for_diagnostic(ty);
             let expected = self.format_type_for_diagnostic(slot_ty);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                IMPORT_CONVERSION_REQUIRED,
+                radix_diagnostics::DiagnosticId::ImportConversionRequired,
                 expr.span,
                 &[("found", found), ("expected", expected)],
             );
@@ -1515,7 +1508,10 @@ impl TypeChecker<'_> {
             (None, None) => true,
         };
         if !agree {
-            self.invalid_operand_types(super::ops::POLICY_FLOAT_FAMILY_MISMATCH, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::PolicyFloatFamilyMismatch,
+                span,
+            );
         }
         agree
     }

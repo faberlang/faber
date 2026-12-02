@@ -22,17 +22,6 @@ use radix_types::format_spec::{
     FormatSpecError, FormatSubject, format_subject, parse_format_spec, validate_format_spec,
 };
 
-/// Specification text cannot be parsed as the shared format grammar.
-const ISSUE_FORMAT_SPEC_MALFORMED: &str = "format_spec_malformed";
-/// A parsed layout part is incompatible with this subject; diagnostics also name `part`.
-const ISSUE_FORMAT_SPEC_PART_INVALID: &str = "format_spec_part_invalid";
-/// This subject requires a named preset rather than a layout specification.
-const ISSUE_FORMAT_SPEC_PRESET_REQUIRED: &str = "format_spec_preset_required";
-/// A named preset was supplied for a subject that does not accept one.
-const ISSUE_FORMAT_SPEC_PRESET_NOT_ALLOWED: &str = "format_spec_preset_not_allowed";
-/// The value type is outside the shared formatter's builtin subject families.
-const ISSUE_FORMAT_TYPE_UNSUPPORTED: &str = "format_type_unsupported";
-
 /// Check the value and literal specification of a format expression, always returning `textus`.
 ///
 /// `spec` must resolve in the checker's interner when present; `span` is the whole format
@@ -63,7 +52,7 @@ pub(super) fn check_format_expr(
     }
     let subject = format_subject(checker.types, resolved);
     if matches!(subject, FormatSubject::Unsupported) {
-        checker.invalid_operand_types(ISSUE_FORMAT_TYPE_UNSUPPORTED, span);
+        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::FormatTypeUnsupported, span);
         return text_type;
     }
     let Some(text) = checker
@@ -78,18 +67,25 @@ pub(super) fn check_format_expr(
     match result {
         Ok(()) => {}
         Err(FormatSpecError::Malformed) => {
-            checker.invalid_operand_types(ISSUE_FORMAT_SPEC_MALFORMED, span);
+            checker
+                .invalid_operand_types(radix_diagnostics::DiagnosticId::FormatSpecMalformed, span);
         }
         Err(FormatSpecError::PartNotAllowed(part)) => checker.invalid_operand_types_with_args(
-            ISSUE_FORMAT_SPEC_PART_INVALID,
+            radix_diagnostics::DiagnosticId::FormatSpecPartInvalid,
             span,
             &[("part", part.as_str().to_owned())],
         ),
         Err(FormatSpecError::PresetRequired) => {
-            checker.invalid_operand_types(ISSUE_FORMAT_SPEC_PRESET_REQUIRED, span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::FormatSpecPresetRequired,
+                span,
+            );
         }
         Err(FormatSpecError::PresetNotAllowed) => {
-            checker.invalid_operand_types(ISSUE_FORMAT_SPEC_PRESET_NOT_ALLOWED, span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::FormatSpecPresetNotAllowed,
+                span,
+            );
         }
     }
     text_type

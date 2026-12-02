@@ -37,16 +37,6 @@ use radix_lexer::Span;
 // parent module provides shared imports for typechecking
 use super::*;
 
-/// Issue for strict/broadcast contradictions and incompatible boundary shapes.
-pub(super) const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
-/// Issue for runtime extents passed to parameters with fixed call-boundary shapes.
-pub(super) const ISSUE_RUNTIME_EXTENT_FIXED_CALL: &str = "runtime_extent_fixed_call_unsupported";
-
-/// Issue for signature extents that name a value parameter without a size lift.
-/// The diagnostic names the value parameter so the caller can express a size
-/// parameter or an explicit lift instead of an implicit value-to-size dependency.
-pub(super) const ISSUE_SIGNATURE_EXTENT_BARE_VALUE_NAME: &str = "signature_extent_bare_value_name";
-
 struct CollectedTensorShape {
     parameter: u32,
     fields: Vec<Symbol>,
@@ -314,7 +304,10 @@ impl TypeChecker<'_> {
         {
             // A tuple with per-axis Infer terms remains admissible below
             // because its rank is known.
-            self.missing_type_annotation("cannot_infer_tensor_shape", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::CannotInferTensorShape,
+                span,
+            );
             return Some(Err(()));
         }
 
@@ -341,9 +334,9 @@ impl TypeChecker<'_> {
 
     /// Report a concrete tensor-shape contradiction at `span`.
     fn incompatible_tensor_index(&mut self, span: Span) {
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             span,
         );
     }
@@ -470,9 +463,9 @@ impl TypeChecker<'_> {
                     && actual_static.is_none()
                     && expected_static.is_some()
                 {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_RUNTIME_EXTENT_FIXED_CALL,
+                        radix_diagnostics::DiagnosticId::RuntimeExtentFixedCallUnsupported,
                         span,
                     );
                     return Some(Err(()));
@@ -588,7 +581,7 @@ impl TypeChecker<'_> {
                 |interner| interner.resolve(symbol).to_owned(),
             );
             self.invalid_operand_types_with_args(
-                ISSUE_SIGNATURE_EXTENT_BARE_VALUE_NAME,
+                radix_diagnostics::DiagnosticId::SignatureExtentBareValueName,
                 span,
                 &[("param", name)],
             );
@@ -1119,9 +1112,9 @@ impl TypeChecker<'_> {
     /// diagnostic and retains any partial inference changes.
     pub fn constrain_index_equal(&mut self, a: IndexId, b: IndexId, span: Span) {
         if !self.solve_index_constraints(&[IndexConstraint::Equal(a, b)]) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                 span,
             );
         }
@@ -1149,9 +1142,9 @@ impl TypeChecker<'_> {
         if let Ok(result) = unifier.unify_broadcast(a, b) {
             Some(result)
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                 span,
             );
             None

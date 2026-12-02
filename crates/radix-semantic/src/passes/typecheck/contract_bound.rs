@@ -36,21 +36,6 @@ use radix_types::{AppliedArg, ContractRef, FuncSig, Type, TypeId, TypeParamConst
 use super::{InterfaceMethodInfo, TypeChecker};
 use crate::SemanticErrorKind;
 
-/// `implet` (on a genus or a bound) names something that is not an implendum.
-pub(super) const ISSUE_IMPLET_REQUIRES_IMPLENDUM: &str = "implet_requires_implendum";
-
-/// A contract is named with the wrong number of type arguments.
-const ISSUE_IMPLET_CONTRACT_ARITY: &str = "implet_contract_arity";
-
-/// A genus declares an `implet` contract but supplies no such method.
-const ISSUE_IMPLET_MISSING_METHOD: &str = "implet_missing_method";
-
-/// A genus's method for an `implet` contract does not match its signature.
-const ISSUE_IMPLET_METHOD_SIGNATURE_MISMATCH: &str = "implet_method_signature_mismatch";
-
-/// A solved witness satisfies neither a declared bound nor a built-in exception.
-const ISSUE_GENERIC_TYPE_ARG_BOUND: &str = "generic_type_arg_bound";
-
 impl TypeChecker<'_> {
     /// Check that a contract reference names a collected interface at its exact arity.
     ///
@@ -67,9 +52,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> bool {
         if !self.interfaces.contains_key(&contract.contract) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_IMPLET_REQUIRES_IMPLENDUM,
+                radix_diagnostics::DiagnosticId::ImplementsRequiresInterface,
                 span,
             );
             return false;
@@ -80,9 +65,9 @@ impl TypeChecker<'_> {
             .map_or(0, Vec::len);
         if expected != contract.args.len() {
             let name = self.contract_display_name(contract.contract);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_IMPLET_CONTRACT_ARITY,
+                radix_diagnostics::DiagnosticId::ImplementsContractArity,
                 span,
                 &[
                     ("contract", name),
@@ -252,9 +237,9 @@ impl TypeChecker<'_> {
                     .cloned();
                 match found {
                     None => {
-                        self.error_issue_with_args(
+                        self.error_id_with_args(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_IMPLET_MISSING_METHOD,
+                            radix_diagnostics::DiagnosticId::ImplementsMissingMethod,
                             span,
                             &[
                                 ("genus", genus.clone()),
@@ -269,9 +254,9 @@ impl TypeChecker<'_> {
                         }
                         let expected_text = self.format_func_sig(&expected);
                         let found_text = self.format_func_sig(&found);
-                        self.error_issue_with_args(
+                        self.error_id_with_args(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_IMPLET_METHOD_SIGNATURE_MISMATCH,
+                            radix_diagnostics::DiagnosticId::ImplementsMethodSignatureMismatch,
                             span,
                             &[
                                 ("genus", genus.clone()),
@@ -419,7 +404,7 @@ impl TypeChecker<'_> {
                 let rejected_name = self.format_union_constituent_type(witness);
                 let contract = self.contract_display(&required);
                 self.invalid_operand_types_with_args(
-                    ISSUE_GENERIC_TYPE_ARG_BOUND,
+                    radix_diagnostics::DiagnosticId::GenericTypeArgBound,
                     span,
                     &[
                         ("rejected", rejected_name),

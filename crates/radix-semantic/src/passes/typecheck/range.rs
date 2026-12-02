@@ -26,11 +26,6 @@ use super::*;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_lexer::Span;
 
-/// Every source must have an interval type; a non-range member diagnoses here.
-const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
-/// A binder spelling may not also name an extent reference.
-const ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING: &str = "itera_range_extent_binder_shadowing";
-
 /// Reject a one-range loop whose binder spelling also appears in its extent.
 pub(super) fn check_range_extent_binder_shadowing(
     checker: &mut TypeChecker<'_>,
@@ -46,9 +41,9 @@ pub(super) fn check_range_extent_binder_shadowing(
             .copied()
             .or_else(|| checker.resolver.get_symbol(def).map(|symbol| symbol.name));
         if referenced == Some(binder_name) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING,
+                radix_diagnostics::DiagnosticId::ForLoopRangeExtentBinderShadowing,
                 range.span,
             );
             break;
@@ -109,9 +104,9 @@ pub(super) fn check_range_product_expr(
                     .copied()
                     .or_else(|| checker.resolver.get_symbol(def).map(|symbol| symbol.name));
                 if referenced.is_some_and(|name| binder_names.contains(&name)) {
-                    checker.error_issue(
+                    checker.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_ITERA_RANGE_EXTENT_BINDER_SHADOWING,
+                        radix_diagnostics::DiagnosticId::ForLoopRangeExtentBinderShadowing,
                         range.span,
                     );
                     // One report per range: the first colliding reference
@@ -131,9 +126,9 @@ pub(super) fn check_range_product_expr(
         if let Some(bound) = checker.intervallum_bound_type(range_ty) {
             element_tys.push(bound);
         } else {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_RANGE_MIXED_SOURCE,
+                radix_diagnostics::DiagnosticId::ForLoopRangeMixedSource,
                 range.span,
             );
             // Recovery placeholder: the binder still gets a numeric type so

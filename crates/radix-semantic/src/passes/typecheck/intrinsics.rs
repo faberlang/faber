@@ -41,62 +41,6 @@ use radix_intrinsics::{
 };
 use radix_lexer::Symbol;
 
-const ISSUE_BITWISE_METHOD_REQUIRES_NUMBER_RECEIVER: &str =
-    "bitwise_method_requires_numerus_receiver";
-const ISSUE_DENSATA_REQUIRES_SPARSA_RECEIVER: &str = "densata_requires_sparsa_receiver";
-const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
-const ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED: &str = "numeric_lista_elements_required";
-/// The list join `extende` grows its receiver in place, so only an unbounded
-/// list/byte receiver is admitted; bounded and length-ranged lists are refused.
-const ISSUE_EXTEND_REQUIRES_PLAIN_LIST: &str = "extend_requires_plain_list";
-const ISSUE_ORDINA_KEY_NOT_ORDERED: &str = "ordina_key_not_ordered";
-/// Invalid `<via ...>` policy word on `list<T>.sort()` / `list<T>.sorted()`.
-const ISSUE_ORDINA_POLICY_INVALID: &str = "ordina_policy_invalid";
-/// Keyed copy-sort methods are rejected in favor of the sort expression.
-const ISSUE_SORTED_KEY_RETIRED: &str = "sorted_key_retired";
-const ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
-    "tensor_arithmetic_numeric_element_required";
-/// Lifted transcendental math requires float elements rather than an implicit
-/// integer-to-float conversion.
-const ISSUE_TENSOR_MATH_FLOAT_ELEMENT_REQUIRED: &str = "tensor_math_float_element_required";
-const ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
-    "matrix_arithmetic_numeric_element_required";
-/// Issue for a tensor index/shape list with an inadmissible integer carrier.
-///
-/// Shared with namespace construction checks. This identifies a structural element
-/// type failure, not an individual coordinate's bounds failure.
-pub(super) const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str =
-    "tensor_index_vector_integer_elements";
-const ISSUE_TENSOR_MEDIA_DECIMAL: &str = "tensor_mean_decimal_rejected";
-pub(super) const ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER: &str =
-    "imperativus_operator_method_requires_varia_receiver";
-const ISSUE_MUTATING_RECEIVER_THROUGH_CONST: &str = "mutating_receiver_through_const";
-const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
-const ISSUE_INTRINSIC_METHOD_TYPE_ARGS: &str = "intrinsic_method_type_args";
-/// A byte slice view needs a statically known size generic.
-const ISSUE_SLICE_VIEW_SIZE_NOT_STATIC: &str = "slice_view_size_not_static";
-/// A byte slice view only reads a byte-list receiver.
-const ISSUE_SLICE_VIEW_REQUIRES_BYTE_LIST: &str = "slice_view_requires_byte_list";
-const ISSUE_TENSOR_FORMATA_ELEMENT_TYPE_MISMATCH: &str = "tensor_formata_element_type_mismatch";
-const ISSUE_TENSOR_FORMATA_ELEMENT_COUNT_MISMATCH: &str = "tensor_formata_element_count_mismatch";
-const ISSUE_TENSOR_TYPE_ARG_INCOMPLETE: &str = "tensor_type_arg_incomplete";
-const ISSUE_TENSOR_SHIFT_NULLABLE_SOURCE_UNSUPPORTED: &str =
-    "tensor_shift_nullable_source_unsupported";
-/// Issue for an unresolved shifted view used where a resolved tensor is required.
-///
-/// Consumers use the shifted-expression side table, not just an optional element
-/// type, to decide whether an edge policy or coalescing is still required.
-pub(super) const ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION: &str =
-    "tensor_edge_view_requires_resolution";
-const ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW: &str = "tensor_limes_requires_shifted_view";
-const ISSUE_TENSOR_LIMES_POLICY_INVALID: &str = "tensor_limes_policy_invalid";
-const ISSUE_TENSOR_SHIFT_OFFSET_RANK_MISMATCH: &str = "tensor_shift_offset_rank_mismatch";
-/// Issue for an atomic operator method applied to a non-atomic receiver.
-pub(super) const ISSUE_ATOMIC_METHOD_REQUIRES_ATOMIC_RECEIVER: &str =
-    "atomic_method_requires_atomic_receiver";
-/// Issue for an unrecognized method on the closed atomic receiver surface.
-pub(super) const ISSUE_UNSUPPORTED_ATOMIC_METHOD: &str = "unsupported_atomic_method";
-
 /// Receiver-derived substitutions for catalog parameter and return recipes.
 ///
 /// IDs refer to the checker's type arena. Missing family components are `None`,
@@ -327,9 +271,9 @@ pub(super) fn check_mutating_receiver_writability(
 ) {
     let place = TypeChecker::method_receiver_place(receiver);
     if checker.expr_is_ref_view(place) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::AssignToImmutableBorrow,
-            crate::ISSUE_MUTATING_RECEIVER_THROUGH_REF,
+            radix_diagnostics::DiagnosticId::MutatingReceiverThroughRef,
             span,
         );
         // Match method-call recovery: a borrowed receiver still checks its arguments.
@@ -351,9 +295,9 @@ pub(super) fn check_mutating_receiver_writability(
             .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
             .unwrap_or("value")
             .to_owned();
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::ImmutableAssignment,
-            ISSUE_IMPERATIVUS_OPERATOR_METHOD_REQUIRES_VARIA_RECEIVER,
+            radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
             span,
             &[("binding", binding), ("method", method_name.to_owned())],
         );
@@ -366,9 +310,9 @@ pub(super) fn check_mutating_receiver_writability(
             .and_then(|symbol| checker.interner.map(|interner| interner.resolve(*symbol)))
             .unwrap_or("value")
             .to_owned();
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::ImmutableAssignment,
-            ISSUE_MUTATING_RECEIVER_THROUGH_CONST,
+            radix_diagnostics::DiagnosticId::MutatingReceiverThroughConst,
             span,
             &[("binding", binding), ("method", method_name.to_owned())],
         );
@@ -463,6 +407,38 @@ fn interned_catalog_name(checker: &TypeChecker<'_>, name: &str) -> Option<Symbol
 /// issues is emitted per invocation. This check neither inserts defaults nor
 /// binds generics. `false` means only these prechecks passed: it does not prove
 /// value argument types, nonzero value arity, or generic sorts are valid.
+/// Map a catalog arity issue slug from `radix-intrinsics` to its central [`DiagnosticId`].
+fn catalog_arity_diagnostic_id(
+    slug: &'static str,
+    fallback: radix_diagnostics::DiagnosticId,
+) -> radix_diagnostics::DiagnosticId {
+    match slug {
+        "slice_view_size_required" => radix_diagnostics::DiagnosticId::SliceViewSizeRequired,
+        "tensor_formata_complete_type_arg_required" => {
+            radix_diagnostics::DiagnosticId::TensorFormataCompleteTypeArgRequired
+        }
+        "tensor_formata_forbids_value_args" => {
+            radix_diagnostics::DiagnosticId::TensorFormataForbidsValueArgs
+        }
+        "rope_dim_required" => radix_diagnostics::DiagnosticId::RopeDimRequired,
+        "rope_generic_arity" => radix_diagnostics::DiagnosticId::RopeGenericArity,
+        "rope_value_arity" => radix_diagnostics::DiagnosticId::RopeValueArity,
+        "rope_half_dim_required" | "rope_half_generic_arity" | "rope_half_value_arity" => {
+            radix_diagnostics::DiagnosticId::RopeHalfRetired
+        }
+        "tensor_limes_policy_required"
+        | "tensor_limes_policy_arity"
+        | "tensor_limes_value_arity" => radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+        "sermo_view_payload_type_arg_count" => {
+            radix_diagnostics::DiagnosticId::StreamViewPayloadTypeArgCount
+        }
+        "tensor_creata_complete_type_arg_required" => {
+            radix_diagnostics::DiagnosticId::TensorCreataCompleteTypeArgRequired
+        }
+        _ => radix_diagnostics::lookup_by_legacy("SEM011", Some(slug)).unwrap_or(fallback),
+    }
+}
+
 // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reject_catalog_arity(
@@ -478,11 +454,19 @@ pub(super) fn reject_catalog_arity(
     span: radix_lexer::Span,
 ) -> bool {
     if arg_count == 0 && !args.is_empty() {
-        let issue = value_arity_issue.unwrap_or("wrong_number_of_arguments");
-        if value_arity_issue.is_some() {
-            checker.invalid_operand_types(issue, span);
+        if let Some(issue) = value_arity_issue {
+            checker.invalid_operand_types(
+                catalog_arity_diagnostic_id(
+                    issue,
+                    radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                ),
+                span,
+            );
         } else {
-            checker.wrong_arity(issue, span);
+            checker.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                span,
+            );
         }
         checker.typecheck_call_arg_exprs(args);
         return true;
@@ -494,21 +478,38 @@ pub(super) fn reject_catalog_arity(
     let max = generic.len();
     if explicit_type_args.len() < required {
         if let Some(issue) = missing_generic_issue {
-            checker.invalid_operand_types(issue, span);
+            checker.invalid_operand_types(
+                catalog_arity_diagnostic_id(
+                    issue,
+                    radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                ),
+                span,
+            );
         } else {
-            checker.wrong_arity("wrong_number_of_type_arguments", span);
+            checker.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                span,
+            );
         }
         checker.typecheck_call_arg_exprs(args);
         return true;
     }
     if explicit_type_args.len() > max {
-        let issue = excess_generic_issue.unwrap_or("wrong_number_of_type_arguments");
+        let id = excess_generic_issue.map_or(
+            radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+            |issue| {
+                catalog_arity_diagnostic_id(
+                    issue,
+                    radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                )
+            },
+        );
         if let Some(method) = diagnostic_method {
-            checker.invalid_operand_types_with_args(issue, span, &[("method", method.to_owned())]);
+            checker.invalid_operand_types_with_args(id, span, &[("method", method.to_owned())]);
         } else if excess_generic_issue.is_some() {
-            checker.invalid_operand_types(issue, span);
+            checker.invalid_operand_types(id, span);
         } else {
-            checker.wrong_arity(issue, span);
+            checker.wrong_arity(id, span);
         }
         checker.typecheck_call_arg_exprs(args);
         return true;
@@ -611,7 +612,7 @@ fn reject_tensor_policy_args(
                 )
             })
         {
-            checker.invalid_operand_types("rope_generic_order", span);
+            checker.invalid_operand_types(radix_diagnostics::DiagnosticId::RopeGenericOrder, span);
             checker.typecheck_call_arg_exprs(args);
             return true;
         }
@@ -636,7 +637,7 @@ fn reject_tensor_policy_args(
                 });
             if !subset {
                 checker.invalid_operand_types_with_args(
-                    "policy_domain_not_subset",
+                    radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
                     span,
                     &[("policy", word.to_owned())],
                 );
@@ -646,8 +647,15 @@ fn reject_tensor_policy_args(
             continue;
         }
         if !entry.admits_via_word(word) {
-            let issue = tensor_policy_invalid_issue(entry.faber_name);
-            checker.invalid_operand_types(issue, span);
+            let id = match tensor_policy_invalid_issue(entry.faber_name) {
+                "rope_policy_invalid" => radix_diagnostics::DiagnosticId::RopePolicyInvalid,
+                "scatter_policy_invalid" => radix_diagnostics::DiagnosticId::ScatterPolicyInvalid,
+                "attention_policy_unknown" => {
+                    radix_diagnostics::DiagnosticId::AttentionPolicyUnknown
+                }
+                _ => radix_diagnostics::DiagnosticId::SoftmaxPolicyInvalid,
+            };
+            checker.invalid_operand_types(id, span);
             checker.typecheck_call_arg_exprs(args);
             return true;
         }
@@ -729,7 +737,7 @@ fn reject_sort_policy_args(
                     });
                 if !subset {
                     checker.invalid_operand_types_with_args(
-                        "policy_domain_not_subset",
+                        radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
                         span,
                         &[("policy", word.to_owned())],
                     );
@@ -742,7 +750,8 @@ fn reject_sort_policy_args(
         let admitted = canonical_policy_word(word, checker.config.locale_pack)
             .is_some_and(|canonical| entry.admits_via_word(canonical));
         if !admitted {
-            checker.invalid_operand_types(ISSUE_ORDINA_POLICY_INVALID, span);
+            checker
+                .invalid_operand_types(radix_diagnostics::DiagnosticId::OrdinaPolicyInvalid, span);
             checker.typecheck_call_arg_exprs(args);
             return true;
         }
@@ -856,7 +865,10 @@ pub(super) fn check_intrinsic_method_call(
                             entry = Some(canonical_entry);
                             effective_name = method_name.as_str();
                         } else {
-                            checker.undefined_member("unknown_method", span);
+                            checker.undefined_member(
+                                radix_diagnostics::DiagnosticId::UnknownMethod,
+                                span,
+                            );
                             return Some(checker.error_type);
                         }
                     }
@@ -977,7 +989,10 @@ pub(super) fn check_intrinsic_method_call(
         return Some(checker.error_type);
     }
     if entry.generic.is_empty() && !explicit_type_args.is_empty() {
-        checker.invalid_operand_types(ISSUE_INTRINSIC_METHOD_TYPE_ARGS, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::IntrinsicMethodTypeArgs,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -1005,12 +1020,15 @@ pub(super) fn check_intrinsic_method_call(
                     checker.types.get_index(size),
                     IndexExpr::Literal(_) | IndexExpr::Param(_)
                 ) {
-                    checker.invalid_operand_types(ISSUE_SLICE_VIEW_SIZE_NOT_STATIC, span);
+                    checker.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
+                        span,
+                    );
                     return Some(checker.error_type);
                 }
             } else {
                 checker.invalid_operand_types_with_args(
-                    super::generic::ISSUE_GENERIC_TYPE_ARG_SORT,
+                    radix_diagnostics::DiagnosticId::GenericTypeArgSort,
                     span,
                     &[
                         ("param", "N".to_owned()),
@@ -1021,7 +1039,10 @@ pub(super) fn check_intrinsic_method_call(
             }
         }
         // Never admit a view until every backend has a lowering or refusal.
-        checker.invalid_operand_types("tensor_slice_view_lowering_unsupported_not_yet", span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorSliceViewLoweringUnsupportedNotYet,
+            span,
+        );
         return Some(checker.error_type);
     }
     if matches!(entry.mir_kind, IntrinsicMirKind::ByteSliceView) {
@@ -1068,7 +1089,10 @@ pub(super) fn check_intrinsic_method_call(
         .shifted_expressions
         .contains(&receiver.id)
     {
-        checker.invalid_operand_types(ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -1105,7 +1129,10 @@ pub(super) fn check_intrinsic_method_call(
     ctx.expected_ty = expected;
 
     if matches!(entry.mir_kind, IntrinsicMirKind::ListExtend) && !plain_list_receiver {
-        checker.invalid_operand_types(ISSUE_EXTEND_REQUIRES_PLAIN_LIST, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::ExtendRequiresPlainList,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return Some(checker.error_type);
     }
@@ -1120,7 +1147,10 @@ pub(super) fn check_intrinsic_method_call(
         )
         && !ctx.inner.is_some_and(|inner| checker.is_numeric(inner))
     {
-        checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::NumericListElementsRequired,
+            span,
+        );
         return Some(checker.error_type);
     }
 
@@ -1138,7 +1168,10 @@ pub(super) fn check_intrinsic_method_call(
     }
 
     if is_numeric_bitwise_operator(effective_name) && checker.is_float(receiver_ty) {
-        checker.invalid_operand_types(ISSUE_BITWISE_METHOD_REQUIRES_NUMBER_RECEIVER, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::BitwiseMethodRequiresIntReceiver,
+            span,
+        );
         return Some(checker.error_type);
     }
 
@@ -1196,9 +1229,9 @@ pub(super) fn check_intrinsic_method_call(
         && checker.intervallum_type_id(receiver_ty).is_some()
         && !checker.intervallum_step_is_one(receiver_ty)
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+            radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
             span,
         );
         return Some(checker.error_type);
@@ -1299,9 +1332,9 @@ pub(super) fn check_intrinsic_method_call(
             && !matches!(checker.types.get(payload), Type::Param(_) | Type::Option(_))
             && !super::sort_expr::is_sort_orderable(checker, element)
         {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                super::sort_expr::ISSUE_SORT_SOURCE_UNORDERED,
+                radix_diagnostics::DiagnosticId::SortSourceUnordered,
                 span,
             );
             return Some(checker.error_type);
@@ -1458,7 +1491,7 @@ fn check_plain_scalar_extremum_join(
             operand,
             payload_ty,
             args[0].span,
-            ISSUE_ARGUMENT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
         );
     }
     let promoted = IntrinsicTypeContext {
@@ -1489,7 +1522,7 @@ fn check_plain_scalar_extremum_join(
             argument_ty,
             payload_ty,
             args[0].span,
-            ISSUE_ARGUMENT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
         );
         return Some(checker.error_type);
     }
@@ -1528,7 +1561,10 @@ fn check_byte_slice_view(
         _ => None,
     };
     let Some(byte) = byte else {
-        checker.invalid_operand_types(ISSUE_SLICE_VIEW_REQUIRES_BYTE_LIST, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SliceViewRequiresByteList,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return checker.error_type;
     };
@@ -1538,7 +1574,7 @@ fn check_byte_slice_view(
     };
     let Some(size) = checker.explicit_size_witness_index(size_arg) else {
         checker.invalid_operand_types_with_args(
-            super::generic::ISSUE_GENERIC_TYPE_ARG_SORT,
+            radix_diagnostics::DiagnosticId::GenericTypeArgSort,
             span,
             &[
                 ("param", "N".to_owned()),
@@ -1552,7 +1588,10 @@ fn check_byte_slice_view(
         checker.types.get_index(size),
         IndexExpr::Literal(_) | IndexExpr::Param(_)
     ) {
-        checker.invalid_operand_types(ISSUE_SLICE_VIEW_SIZE_NOT_STATIC, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SliceViewSizeNotStatic,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return checker.error_type;
     }
@@ -1565,7 +1604,10 @@ fn check_byte_slice_view(
         )
     {
         checker.typecheck_call_arg_exprs(args);
-        checker.invalid_operand_types("slice_view_target_unsupported", span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SliceViewTargetUnsupported,
+            span,
+        );
         return checker.error_type;
     }
     let bounded = checker.types.bounded_array(byte, size);
@@ -1933,7 +1975,7 @@ fn check_sort_by_key(
         }
         // Preserve the historical result shape only for error recovery; the
         // diagnostic prevents this retired form from becoming analyzed output.
-        checker.invalid_operand_types(ISSUE_SORTED_KEY_RETIRED, span);
+        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::SortedKeyRetired, span);
         // The result stays the copy's `lista` so the refusal does not cascade.
         return ret;
     }
@@ -1942,7 +1984,7 @@ fn check_sort_by_key(
     }
     let key = checker.resolve_inferred_type(key);
     if key != checker.error_type && !checker.is_numeric(key) && !checker.is_text(key) {
-        checker.invalid_operand_types(ISSUE_ORDINA_KEY_NOT_ORDERED, span);
+        checker.invalid_operand_types(radix_diagnostics::DiagnosticId::OrdinaKeyNotOrdered, span);
         return checker.error_type;
     }
     // WHY: MIR lowering carries the keys as a `lista<key>` through a
@@ -1978,7 +2020,10 @@ fn tensor_numeric_element_allowed(
     if checker.is_tensor_numeric_element(inner) {
         return true;
     }
-    checker.invalid_operand_types(ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
+    checker.invalid_operand_types(
+        radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
+        span,
+    );
     false
 }
 
@@ -2033,7 +2078,10 @@ fn tensor_float_element_allowed(
     if inner.is_some_and(|inner| checker.is_tensor_float_element(inner)) {
         return true;
     }
-    checker.invalid_operand_types(ISSUE_TENSOR_MATH_FLOAT_ELEMENT_REQUIRED, span);
+    checker.invalid_operand_types(
+        radix_diagnostics::DiagnosticId::TensorMathFloatElementRequired,
+        span,
+    );
     false
 }
 
@@ -2056,7 +2104,10 @@ fn matrix_numeric_element_allowed(
     if checker.is_tensor_numeric_element(inner) {
         return true;
     }
-    checker.invalid_operand_types(ISSUE_MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
+    checker.invalid_operand_types(
+        radix_diagnostics::DiagnosticId::MatrixArithmeticNumericElementRequired,
+        span,
+    );
     false
 }
 
@@ -2083,7 +2134,10 @@ fn check_ldexp_intrinsic(
     span: radix_lexer::Span,
 ) -> TypeId {
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return checker.error_type;
     }
@@ -2128,7 +2182,10 @@ fn check_ldexp_intrinsic(
         }
         return receiver_ty;
     }
-    checker.invalid_operand_types("ldexp_exponent_must_be_integer", arg_span);
+    checker.invalid_operand_types(
+        radix_diagnostics::DiagnosticId::LdexpExponentMustBeInteger,
+        arg_span,
+    );
     checker.error_type
 }
 
@@ -2144,7 +2201,10 @@ fn check_shaped_lerp_intrinsic(
     span: radix_lexer::Span,
 ) -> TypeId {
     if args.len() != 2 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         checker.typecheck_call_arg_exprs(args);
         return checker.error_type;
     }
@@ -2155,7 +2215,12 @@ fn check_shaped_lerp_intrinsic(
     let b_ty = checker.check_expr_with_expected(&mut args[0].expr, Some(receiver_ty));
     let b_span = args[0].span;
     if !matches!(checker.types.get(b_ty), Type::Error) {
-        checker.unify_carrier_assign(b_ty, receiver_ty, b_span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+        checker.unify_carrier_assign(
+            b_ty,
+            receiver_ty,
+            b_span,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+        );
     }
 
     let t_hint = super::ops::operands::is_numeric_literal(&args[1].expr).then_some(recv_elem);
@@ -2189,14 +2254,22 @@ fn check_shaped_lerp_intrinsic(
                 t_payload,
                 receiver_ty,
                 t_span,
-                ISSUE_ARGUMENT_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
             );
         } else {
-            checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, t_span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                t_span,
+            );
             return checker.error_type;
         }
     } else {
-        checker.unify_carrier_assign(t_ty, recv_elem, t_span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+        checker.unify_carrier_assign(
+            t_ty,
+            recv_elem,
+            t_span,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+        );
     }
     receiver_ty
 }
@@ -2495,7 +2568,10 @@ fn check_shaped_bool_mask(
     };
     let [arg] = args else {
         checker.typecheck_call_arg_exprs(args);
-        checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+            span,
+        );
         return checker.error_type;
     };
     let hint = super::ops::operands::is_numeric_literal(&arg.expr).then_some(recv_elem);
@@ -2542,7 +2618,10 @@ fn check_shaped_bool_mask(
             | Type::BoundedArray { .. }
             | Type::RangedArray { .. },
         ) => {
-            checker.invalid_operand_types(ISSUE_ARGUMENT_TYPE_MISMATCH, arg.span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                arg.span,
+            );
             return checker.error_type;
         }
         _ => arg_payload,
@@ -2597,7 +2676,10 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             if !checker.is_numeric(inner) {
-                checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::NumericListElementsRequired,
+                    span,
+                );
                 return checker.error_type;
             }
             if matches!(entry.return_kind, IntrinsicReturnKind::NumericSum) {
@@ -2629,7 +2711,10 @@ fn resolve_return_type(
                 return checker.error_type;
             };
             if !checker.is_numeric(inner) {
-                checker.invalid_operand_types(ISSUE_NUMERIC_LIST_ELEMENTS_REQUIRED, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::NumericListElementsRequired,
+                    span,
+                );
                 return checker.error_type;
             }
             let number = checker.number_type();
@@ -2747,11 +2832,16 @@ fn resolve_return_type(
             ) {
                 // Decimal elements have a dedicated refusal so the diagnostic
                 // identifies the unsupported mean carrier, not generic arithmetic.
-                checker.invalid_operand_types(ISSUE_TENSOR_MEDIA_DECIMAL, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorMeanDecimalRejected,
+                    span,
+                );
                 checker.error_type
             } else {
-                checker
-                    .invalid_operand_types(ISSUE_TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
+                    span,
+                );
                 checker.error_type
             }
         }
@@ -2797,7 +2887,10 @@ fn resolve_return_type(
             }) {
                 ty
             } else {
-                checker.invalid_operand_types(ISSUE_DENSATA_REQUIRES_SPARSA_RECEIVER, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::DensataRequiresSparsaReceiver,
+                    span,
+                );
                 checker.error_type
             }
         }
@@ -2876,13 +2969,19 @@ pub(super) fn validate_generic_typus_tensor(
         match expected.filter(|ty| is_tensor_type(*ty, checker.types)) {
             Some(ty) => resolved = ty,
             None => {
-                checker.invalid_operand_types("tensor_formata_hole_requires_expected_type", span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorFormataHoleRequiresExpectedType,
+                    span,
+                );
                 return checker.error_type;
             }
         }
     }
     if !is_tensor_type(resolved, checker.types) {
-        checker.invalid_operand_types(ISSUE_TENSOR_TYPE_ARG_INCOMPLETE, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorTypeArgIncomplete,
+            span,
+        );
         return checker.error_type;
     }
     let Some(complete) = complete_tensor_type(resolved, checker.types) else {
@@ -2894,9 +2993,9 @@ pub(super) fn validate_generic_typus_tensor(
             let (target_elem, target_shape, recv_elem, recv_shape) =
                 (*target_elem, *target_shape, *recv_elem, *recv_shape);
             if !checker.types.equals(recv_elem, target_elem) {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_TENSOR_FORMATA_ELEMENT_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::TensorFormataElementTypeMismatch,
                     span,
                 );
                 return checker.error_type;
@@ -2913,20 +3012,26 @@ pub(super) fn validate_generic_typus_tensor(
                 {
                     return checker.types.tensor_with_shape(target_elem, target_shape);
                 }
-                checker.invalid_operand_types("tensor_formata_unproven_symbolic_reshape", span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+                    span,
+                );
                 return checker.error_type;
             }
         }
-        checker.invalid_operand_types(ISSUE_TENSOR_TYPE_ARG_INCOMPLETE, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorTypeArgIncomplete,
+            span,
+        );
         return checker.error_type;
     };
     let recv = checker.resolve_inferred_type(receiver_ty);
     if let Type::Tensor(elem, _) = normalized_type(recv, checker.types)
         && !checker.types.equals(*elem, complete.elem)
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_TENSOR_FORMATA_ELEMENT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::TensorFormataElementTypeMismatch,
             span,
         );
         return checker.error_type;
@@ -2938,9 +3043,9 @@ pub(super) fn validate_generic_typus_tensor(
         && let Some(target_count) = tensor_element_count(&complete.dims)
         && receiver_count != target_count
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_TENSOR_FORMATA_ELEMENT_COUNT_MISMATCH,
+            radix_diagnostics::DiagnosticId::TensorFormataElementCountMismatch,
             span,
         );
         return checker.error_type;
@@ -2955,7 +3060,10 @@ pub(super) fn validate_generic_typus_tensor(
         )
         && checker.count_proof(&recv_count, &target_count).is_none()
     {
-        checker.invalid_operand_types("tensor_formata_unproven_symbolic_reshape", span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorFormataUnprovenSymbolicReshape,
+            span,
+        );
         return checker.error_type;
     }
     checker
@@ -2996,7 +3104,10 @@ fn check_matrix_applica(
         crate::literal_matrix_shape(shape, checker.types)
     {
         if rows > 4 || columns > 4 {
-            checker.invalid_operand_types("matrix_register_exceeds_cpu_subset", span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::MatrixMaterializeUnsupported,
+                span,
+            );
             return checker.error_type;
         }
         (
@@ -3012,18 +3123,29 @@ fn check_matrix_applica(
         // column parameters survive in the peer/result widths. This fallback
         // does not independently distinguish symbolic terms from larger literals.
         let Some((rows, columns)) = super::tensor_index::matrix_shape_dims(checker, shape) else {
-            checker.invalid_operand_types("matrix_applica_requires_literal_shape", span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticMatrixShapeTwoDim010,
+                span,
+            );
             return checker.error_type;
         };
         (columns, rows)
     };
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.error_type;
     }
     let peer_ty = checker.types.vector_with_width(element_ty, peer_width);
     let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, Some(peer_ty));
-    checker.unify_assign_issue(arg_ty, peer_ty, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    checker.unify_assign_issue(
+        arg_ty,
+        peer_ty,
+        args[0].span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
     checker.types.vector_with_width(element_ty, result_width)
 }
 
@@ -3055,7 +3177,10 @@ fn check_matrix_matmul(
     span: radix_lexer::Span,
 ) -> TypeId {
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.error_type;
     }
     let resolved = checker.value_carrier_type(receiver_ty);
@@ -3065,7 +3190,12 @@ fn check_matrix_matmul(
     let peer_shape = checker.fresh_index_hole();
     let peer_ty = checker.types.matrix_with_shape(element_ty, peer_shape);
     let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, Some(peer_ty));
-    checker.unify_assign_issue(arg_ty, peer_ty, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    checker.unify_assign_issue(
+        arg_ty,
+        peer_ty,
+        args[0].span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
     let result_shape = checker.fresh_index_hole();
     let ret_ty = checker.types.matrix_with_shape(element_ty, result_shape);
     super::tensor_index::constrain_matmul_result_shape(
@@ -3097,7 +3227,10 @@ fn check_list_extend(
         return checker.error_type;
     };
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.error_type;
     }
     let source_ty = checker.types.array(inner);
@@ -3120,7 +3253,7 @@ fn check_list_extend(
         arg_ty,
         source_ty,
         args[0].span,
-        ISSUE_ARGUMENT_TYPE_MISMATCH,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
     );
     vacuum
 }
@@ -3138,7 +3271,10 @@ fn check_intervallum_clamp(
     span: radix_lexer::Span,
 ) -> TypeId {
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.error_type;
     }
     let Some(receiver_intervallum) = checker.intervallum_type_id(receiver_ty) else {
@@ -3148,7 +3284,10 @@ fn check_intervallum_clamp(
         return checker.error_type;
     };
     if !checker.is_intervallum_runtime_number_bound(bound) {
-        checker.invalid_operand_types("intervallum_helper_bound_unsupported", span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::IntervalHelperBoundUnsupported,
+            span,
+        );
         return checker.error_type;
     }
     let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, None);
@@ -3161,11 +3300,16 @@ fn check_intervallum_clamp(
             arg_ty,
             receiver_intervallum,
             args[0].span,
-            ISSUE_ARGUMENT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
         );
         return receiver_intervallum;
     }
-    checker.unify_assign_issue(arg_ty, bound, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    checker.unify_assign_issue(
+        arg_ty,
+        bound,
+        args[0].span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
     bound
 }
 
@@ -3182,7 +3326,10 @@ fn check_range_inclusion(
     span: radix_lexer::Span,
 ) -> TypeId {
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.bool_type();
     }
     let Some(receiver_range) = checker.intervallum_type_id(receiver_ty) else {
@@ -3200,9 +3347,9 @@ fn check_range_inclusion(
     }
     if let Some(arg_range) = checker.intervallum_type_id(arg_resolved) {
         if !checker.intervallum_step_is_one(arg_range) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
                 args[0].span,
             );
             return checker.bool_type();
@@ -3212,7 +3359,7 @@ fn check_range_inclusion(
                 arg_bound,
                 receiver_bound,
                 args[0].span,
-                ISSUE_ARGUMENT_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
             );
         }
         return checker.bool_type();
@@ -3221,7 +3368,7 @@ fn check_range_inclusion(
         arg_ty,
         receiver_range,
         args[0].span,
-        ISSUE_ARGUMENT_TYPE_MISMATCH,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
     );
     checker.bool_type()
 }
@@ -3241,7 +3388,10 @@ fn check_vector_multiplicata(
         return checker.error_type;
     };
     if args.len() != 1 {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
         return checker.error_type;
     }
     let arg_ty = checker.check_expr_with_expected(&mut args[0].expr, None);
@@ -3249,7 +3399,12 @@ fn check_vector_multiplicata(
     if checker.types.equals(arg_resolved, element_ty) {
         return resolved;
     }
-    checker.unify_assign_issue(arg_ty, resolved, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+    checker.unify_assign_issue(
+        arg_ty,
+        resolved,
+        args[0].span,
+        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+    );
     resolved
 }
 
@@ -3274,7 +3429,10 @@ fn check_tensor_method_args(
 ) -> TypeId {
     let required = params.iter().filter(|param| !param.optional).count();
     if args.len() < required || args.len() > params.len() {
-        checker.wrong_arity("wrong_number_of_arguments", span);
+        checker.wrong_arity(
+            radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+            span,
+        );
     }
     // The active call/return shape boundary belongs to the method expression
     // as a whole. Its peer operands are checked against intrinsic parameter
@@ -3293,7 +3451,7 @@ fn check_tensor_method_args(
                         check_tensor_shape_hole_argument(tc, arg);
                     } else {
                         tc.invalid_operand_types(
-                            super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                            radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
                             arg.span,
                         );
                         check_tensor_shape_hole_argument(tc, arg);
@@ -3308,7 +3466,12 @@ fn check_tensor_method_args(
                 tc.check_expr(&mut arg.expr);
             } else {
                 let arg_ty = tc.check_expr_with_expected(&mut arg.expr, Some(param.ty));
-                tc.unify_assign_issue(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+                tc.unify_assign_issue(
+                    arg_ty,
+                    param.ty,
+                    arg.span,
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                );
             }
         }
         let extra = params.len().min(args.len());
@@ -3337,7 +3500,10 @@ fn check_tensor_shift(
 ) -> TypeId {
     let resolved = checker.resolve_inferred_type(receiver_ty);
     let Type::Tensor(element, shape) = checker.types.get(resolved).clone() else {
-        checker.invalid_operand_types(ISSUE_TENSOR_SHIFT_NULLABLE_SOURCE_UNSUPPORTED, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorShiftNullableSourceUnsupported,
+            span,
+        );
         return checker.error_type;
     };
     let element = checker.resolve_inferred_type(element);
@@ -3349,11 +3515,17 @@ fn check_tensor_shift(
     {
         // A second shift would create nested optional edge state, which the
         // carrier intentionally cannot represent as an ordinary Tensor<T>.
-        checker.invalid_operand_types(ISSUE_TENSOR_SHIFT_NULLABLE_SOURCE_UNSUPPORTED, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorShiftNullableSourceUnsupported,
+            span,
+        );
         return checker.error_type;
     }
     let Some(rank) = tensor_shape_rank_from_index(checker.types, shape) else {
-        checker.invalid_operand_types(ISSUE_TENSOR_SHIFT_OFFSET_RANK_MISMATCH, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorShiftOffsetRankMismatch,
+            span,
+        );
         return checker.error_type;
     };
     if let Some(HirCallArg {
@@ -3369,7 +3541,10 @@ fn check_tensor_shift(
             .all(|element| matches!(element, HirArrayElement::Expr(_)))
         && elements.len() != rank
     {
-        checker.invalid_operand_types(ISSUE_TENSOR_SHIFT_OFFSET_RANK_MISMATCH, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorShiftOffsetRankMismatch,
+            span,
+        );
         return checker.error_type;
     }
 
@@ -3415,7 +3590,10 @@ fn check_tensor_limes(
 ) -> TypeId {
     if !args.is_empty() {
         checker.typecheck_call_arg_exprs(args);
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+            span,
+        );
         return checker.error_type;
     }
     if !checker
@@ -3423,7 +3601,10 @@ fn check_tensor_limes(
         .shifted_expressions
         .contains(&receiver.id)
     {
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesRequiresShiftedView,
+            span,
+        );
         return checker.error_type;
     }
     let Some(shift_context) = checker
@@ -3435,32 +3616,50 @@ fn check_tensor_limes(
         // The sidecar is also consumed by kernel legality and callback range
         // analysis. A shifted marker without its source provenance is not a
         // usable proof of an edge-policy call.
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesRequiresShiftedView,
+            span,
+        );
         return checker.error_type;
     };
     let resolved = checker.resolve_inferred_type(receiver_ty);
     let Type::Tensor(optional_element, shape) = checker.types.get(resolved).clone() else {
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesRequiresShiftedView,
+            span,
+        );
         return checker.error_type;
     };
     let optional_element = checker.resolve_inferred_type(optional_element);
     let Type::Option(element) = checker.types.get(optional_element).clone() else {
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesRequiresShiftedView,
+            span,
+        );
         return checker.error_type;
     };
     let resolved_element = checker.resolve_inferred_type(element);
     if matches!(checker.types.get(resolved_element), Type::Option(_)) {
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_REQUIRES_SHIFTED_VIEW, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesRequiresShiftedView,
+            span,
+        );
         return checker.error_type;
     }
     let Some(&policy_type) = explicit_type_args.first() else {
         // The catalog arity check normally catches this. Keep the helper
         // fail-closed when reached from recovery or a synthetic HIR caller.
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+            span,
+        );
         return checker.error_type;
     };
     let Some(rank) = tensor_shape_rank_from_index(checker.types, shape) else {
-        checker.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+            span,
+        );
         return checker.error_type;
     };
     let policy_type_resolved = checker.resolve_inferred_type(policy_type);
@@ -3472,7 +3671,10 @@ fn check_tensor_limes(
                 crate::ResolvedTensorEdgePolicy::Deferred { policy_type }
             }
             Type::Param(_) => {
-                checker.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+                    span,
+                );
                 return checker.error_type;
             }
             _ => {
@@ -3481,7 +3683,10 @@ fn check_tensor_limes(
                 {
                     policy
                 } else {
-                    checker.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+                    checker.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+                        span,
+                    );
                     return checker.error_type;
                 }
             }
@@ -3725,15 +3930,17 @@ fn check_tensor_shape_hole_argument(checker: &mut TypeChecker<'_>, arg: &mut Hir
                 let ty = checker.check_expr(expr);
                 if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
                     checker.invalid_operand_types(
-                        ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS,
+                        radix_diagnostics::DiagnosticId::TensorIndexVectorIntegerElements,
                         expr.span,
                     );
                 }
             }
             HirArrayElement::Spread(expr) => {
                 checker.check_expr(expr);
-                checker
-                    .invalid_operand_types(ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS, expr.span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorIndexVectorIntegerElements,
+                    expr.span,
+                );
             }
             HirArrayElement::Infer(_) => {}
         }
@@ -3786,7 +3993,10 @@ fn check_integer_index_vector_arg(
         checker.check_expr(&mut arg.expr)
     };
     if !crate::numeric_width::is_integer_index_vector(checker.types, arg_ty) {
-        checker.invalid_operand_types(ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS, span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorIndexVectorIntegerElements,
+            span,
+        );
     }
 }
 
@@ -3837,35 +4047,28 @@ pub(crate) fn evaluate_intrinsic_lifecycle(
 ) -> (Option<crate::SemanticError>, bool) {
     match lifecycle {
         radix_intrinsics::IntrinsicLifecycle::Active => (None, false),
-        radix_intrinsics::IntrinsicLifecycle::Retired { diagnostic } => {
-            let kind = crate::catalog_semantic::semantic_kind_for_legacy_code(
-                diagnostic.legacy_identity().code,
-            )
-            .unwrap_or(SemanticErrorKind::OperandTypesInvalid);
-            (
-                Some(
-                    crate::SemanticError::from_id(diagnostic, kind, call_span)
-                        .with_hard_error(true),
-                ),
-                true,
-            )
-        }
+        radix_intrinsics::IntrinsicLifecycle::Retired { diagnostic } => (
+            Some(
+                crate::SemanticError::from_id(
+                    diagnostic,
+                    SemanticErrorKind::OperandTypesInvalid,
+                    call_span,
+                )
+                .with_hard_error(true),
+            ),
+            true,
+        ),
         radix_intrinsics::IntrinsicLifecycle::Deprecated {
             diagnostic,
             replacement,
         } => {
             let retired = diagnostic.entry().deprecation.and_then(|spec| spec.retired);
             let is_retired = retired.is_some_and(|r| edition >= r);
-            let kind = crate::catalog_semantic::semantic_kind_for_legacy_code(
-                diagnostic.legacy_identity().code,
-            )
-            .unwrap_or_else(|| {
-                if is_retired {
-                    SemanticErrorKind::OperandTypesInvalid
-                } else {
-                    SemanticErrorKind::Warning(crate::WarningKind::DeprecatedApiUse)
-                }
-            });
+            let kind = if is_retired {
+                SemanticErrorKind::OperandTypesInvalid
+            } else {
+                SemanticErrorKind::Warning(crate::WarningKind::DeprecatedApiUse)
+            };
             let mut err = crate::SemanticError::from_id(diagnostic, kind, call_span)
                 .with_hard_error(is_retired);
             if let Some(canonical_replacement) = replacement {

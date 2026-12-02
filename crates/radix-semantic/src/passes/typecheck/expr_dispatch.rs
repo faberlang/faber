@@ -13,12 +13,6 @@
 //! Diagnostics accumulate as in the rest of typechecking, and recovery uses
 //! `error_type` or a context-specific type, never a backend fallback.
 
-use super::expr::{
-    ISSUE_ASSERT_CONDITION_TYPE_MISMATCH, ISSUE_CEDE_REQUIRES_GENERATOR,
-    ISSUE_CEDE_REQUIRES_PROMISSUM, ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED,
-    ISSUE_INVALID_LOWERED_EXPRESSION, ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION,
-    ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT,
-};
 use super::store::StoreSite;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -127,9 +121,9 @@ impl TypeChecker<'_> {
                 // Fail closed: this dispatcher has no implemented operand,
                 // selector, or result typing for gradients. Do not let the
                 // represented HIR form reach a consumer as an accepted value.
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED,
+                    radix_diagnostics::DiagnosticId::SemanticGradientExpressionUnsupported,
                     expr.span,
                 );
                 self.error_type
@@ -467,9 +461,9 @@ impl TypeChecker<'_> {
                 if matches!(marker, radix_hir::HirArgMarker::Copy) && ty != self.error_type {
                     let resolved = self.resolve_inferred_type(ty);
                     if self.types.is_scalar_for_access_marker(resolved) {
-                        self.error_issue_with_args(
+                        self.error_id_with_args(
                             SemanticErrorKind::LoweringError,
-                            crate::ISSUE_SCALAR_ACCESS_MARKER,
+                            radix_diagnostics::DiagnosticId::ScalarAccessMarker,
                             inner_span,
                             &[],
                         );
@@ -515,39 +509,40 @@ impl TypeChecker<'_> {
                     && expected.is_none_or(|ty| self.is_infer(self.resolve_inferred_type(ty)))
                 {
                     self.invalid_conversion(
-                        super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                        radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                         expr.span,
                     );
                     return KindCheck::Refused(self.error_type);
                 }
-                let default_record =
-                    if entries.is_some() && self.is_infer(self.resolve_inferred_type(*target)) {
-                        match expected.map(|ty| self.resolve_inferred_type(ty)) {
-                            Some(ty) if !self.is_infer(ty) => {
-                                *target = ty;
-                                None
-                            }
-                            _ => {
-                                // Bare `{ field = value }` with no typed cell, or
-                                // the explicit `record<*>` field-list hole, builds
-                                // a record from its own entries. Keep the result in
-                                // the ordinary expression flow below so its type
-                                // is written onto the HIR node before MIR lowering.
-                                let Some(record_ty) = entries.as_deref_mut().and_then(|fields| {
-                                    self.check_default_record_literal(target, fields, expr.span)
-                                }) else {
-                                    self.invalid_conversion(
-                                        super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                let default_record = if entries.is_some()
+                    && self.is_infer(self.resolve_inferred_type(*target))
+                {
+                    match expected.map(|ty| self.resolve_inferred_type(ty)) {
+                        Some(ty) if !self.is_infer(ty) => {
+                            *target = ty;
+                            None
+                        }
+                        _ => {
+                            // Bare `{ field = value }` with no typed cell, or
+                            // the explicit `record<*>` field-list hole, builds
+                            // a record from its own entries. Keep the result in
+                            // the ordinary expression flow below so its type
+                            // is written onto the HIR node before MIR lowering.
+                            let Some(record_ty) = entries.as_deref_mut().and_then(|fields| {
+                                self.check_default_record_literal(target, fields, expr.span)
+                            }) else {
+                                self.invalid_conversion(
+                                        radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                                         expr.span,
                                     );
-                                    return KindCheck::Refused(self.error_type);
-                                };
-                                Some(record_ty)
-                            }
+                                return KindCheck::Refused(self.error_type);
+                            };
+                            Some(record_ty)
                         }
-                    } else {
-                        None
-                    };
+                    }
+                } else {
+                    None
+                };
                 if let Some(record_ty) = default_record {
                     record_ty
                 } else {
@@ -630,7 +625,7 @@ impl TypeChecker<'_> {
                     cond_ty,
                     bool_ty,
                     cond.span,
-                    ISSUE_ASSERT_CONDITION_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::AssertConditionTypeMismatch,
                 );
                 if let Some(message) = message {
                     self.check_expr(message);
@@ -656,9 +651,9 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::LegacySuspend(inner) => {
                 self.check_expr(inner);
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::LoweringError,
-                    ISSUE_INVALID_LOWERED_EXPRESSION,
+                    radix_diagnostics::DiagnosticId::InvalidLoweredExpression,
                     expr.span,
                 );
                 self.error_type
@@ -666,34 +661,42 @@ impl TypeChecker<'_> {
             HirExpressionKind::ReturnAwait(inner) => {
                 // `reddet future` — await a promissum<T> and produce T.
                 if !self.body.posture.allows_await_return() {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION,
+                        radix_diagnostics::DiagnosticId::ReddetRequiresAsyncFunction,
                         expr.span,
                     );
                 }
                 let inner_ty = self.check_expr(inner);
-                self.await_success_type(inner_ty, inner.span, ISSUE_CEDE_REQUIRES_PROMISSUM)
+                self.await_success_type(
+                    inner_ty,
+                    inner.span,
+                    radix_diagnostics::DiagnosticId::YieldRequiresPromise,
+                )
             }
             HirExpressionKind::Await(inner) => {
                 // `tacebit future` — await to completion, discard success T.
                 if !self.body.posture.allows_await() {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT,
+                        radix_diagnostics::DiagnosticId::TacebitRequiresAsyncContext,
                         expr.span,
                     );
                 }
                 let inner_ty = self.check_expr(inner);
-                self.await_success_type(inner_ty, inner.span, ISSUE_CEDE_REQUIRES_PROMISSUM);
+                self.await_success_type(
+                    inner_ty,
+                    inner.span,
+                    radix_diagnostics::DiagnosticId::YieldRequiresPromise,
+                );
                 self.vacuum_type()
             }
             HirExpressionKind::Yield(inner) => {
                 // `cede value` — yield one item. It is no longer an await form.
                 if !self.body.posture.is_generator() {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_CEDE_REQUIRES_GENERATOR,
+                        radix_diagnostics::DiagnosticId::YieldRequiresGenerator,
                         inner.span,
                     );
                     return KindCheck::Refused(self.error_type);
@@ -760,9 +763,9 @@ impl TypeChecker<'_> {
             }
             HirExpressionKind::Error => {
                 if self.errored_exprs.insert(expr.id) {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::LoweringError,
-                        ISSUE_INVALID_LOWERED_EXPRESSION,
+                        radix_diagnostics::DiagnosticId::InvalidLoweredExpression,
                         expr.span,
                     );
                 }

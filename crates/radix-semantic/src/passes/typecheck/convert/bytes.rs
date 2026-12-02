@@ -51,7 +51,7 @@ impl TypeChecker<'_> {
             ) {
                 return None;
             }
-            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return Some(self.error_type);
         };
         // Preserve the established refusal for a byte-order hint on a
@@ -63,8 +63,10 @@ impl TypeChecker<'_> {
             return Some(target_resolved);
         }
         let issue = match self.primitive_conversion_family(elem) {
-            PrimitiveConversionFamily::Float => ISSUE_BYTES_TO_FLOAT_UNSPECIFIED,
-            _ => ISSUE_BYTES_TO_NUMBER_UNSPECIFIED,
+            PrimitiveConversionFamily::Float => {
+                radix_diagnostics::DiagnosticId::BytesToFloatUnspecified
+            }
+            _ => radix_diagnostics::DiagnosticId::BytesToIntUnspecified,
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)
@@ -115,14 +117,20 @@ impl TypeChecker<'_> {
             return None;
         }
         let Some(width) = bytes_list_element_width_bytes(self.types.get(elem)) else {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericToBytesUnspecified,
+                span,
+            );
             return Some(self.error_type);
         };
         if width == 1 && !params.is_empty() {
             return None;
         }
         if width > 1 && !self.conversion_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericToBytesUnspecified,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -160,19 +168,31 @@ impl TypeChecker<'_> {
         let Some(width) =
             endian_read_width_bytes(self.types.get(self.resolve_inferred_type(source_ty)))
         else {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericToBytesUnspecified,
+                span,
+            );
             return Some(self.error_type);
         };
         if !self.conversion_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericToBytesUnspecified,
+                span,
+            );
             return Some(self.error_type);
         }
         let IndexExpr::Literal(capacity) = self.types.get_index(capacity).clone() else {
-            self.invalid_conversion(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch,
+                span,
+            );
             return Some(self.error_type);
         };
         if usize::try_from(capacity) != Ok(width) {
-            self.invalid_conversion(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -213,20 +233,29 @@ impl TypeChecker<'_> {
         );
         if one_byte {
             if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
-                self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(target_resolved);
         }
         if !self.conversion_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::TensorToListB8Unspecified,
+                span,
+            );
             return Some(self.error_type);
         }
         let elem_ty = self.types.get(self.resolve_inferred_type(elem));
         if bytes_tensor_element_width_bytes(elem_ty).is_none()
             && packed_tensor_element_bits(elem_ty).is_none()
         {
-            self.invalid_conversion(ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::TensorToListB8ElementUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -269,11 +298,17 @@ impl TypeChecker<'_> {
             Type::Struct(_)
         ) {
             if !self.conversion_has_endian_hint(params) {
-                self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_UNSPECIFIED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ListB8ToTensorUnspecified,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if self.conversion_has_big_endian_hint(params) {
-                self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ListB8ToTensorRecordBigEndian,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(target_resolved);
@@ -288,11 +323,17 @@ impl TypeChecker<'_> {
         );
         if one_byte {
             if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
-                self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                    span,
+                );
                 return Some(self.error_type);
             }
         } else if !self.conversion_has_endian_hint(params) {
-            self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_UNSPECIFIED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListB8ToTensorUnspecified,
+                span,
+            );
             return Some(self.error_type);
         }
         let expected = if let Some(bits) = packed_tensor_element_bits(elem_ty) {
@@ -305,7 +346,10 @@ impl TypeChecker<'_> {
                 })
             })
         } else {
-            self.invalid_conversion(ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListB8ToTensorElementUnsupported,
+                span,
+            );
             return Some(self.error_type);
         };
         if let (Some(expected), Some(actual)) = (expected, self.static_bytes_window_len(source))
@@ -347,7 +391,10 @@ impl TypeChecker<'_> {
         let elem_ty = self.types.get(self.resolve_inferred_type(elem));
         packed_tensor_element_bits(elem_ty)?;
         if !params.is_empty() {
-            self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -373,7 +420,10 @@ impl TypeChecker<'_> {
         let elem_ty = self.types.get(self.resolve_inferred_type(elem));
         let bits = packed_tensor_element_bits(elem_ty)?;
         if !params.is_empty() {
-            self.invalid_conversion(super::super::bits::BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return Some(self.error_type);
         }
         if let (Some(expected), Some(actual)) = (
@@ -477,23 +527,38 @@ impl TypeChecker<'_> {
                 ) || self.is_bytes_list(source_resolved) =>
             {
                 if !self.conversion_has_endian_hint(params) {
-                    self.invalid_conversion(ISSUE_BYTES_TO_VECTOR_UNSPECIFIED, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::BytesToVectorUnspecified,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 let Some(count) = crate::literal_vector_width(width, self.types) else {
-                    self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::ListToVectorLiteralWidth,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 let Some(element_bytes) = self.register_element_width_bytes(elem) else {
-                    self.invalid_conversion(ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::RegisterWindowWidthMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 let Some(window_bytes) = self.register_window_len(source, source_resolved) else {
-                    self.invalid_conversion(ISSUE_BYTES_TO_VECTOR_UNSPECIFIED, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::BytesToVectorUnspecified,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 if u64::from(count) * u64::from(element_bytes) != window_bytes {
-                    self.invalid_conversion(ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::RegisterWindowWidthMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 Some(target_resolved)
@@ -501,7 +566,10 @@ impl TypeChecker<'_> {
             // Register-out / bridges from a vector register.
             (Type::Vector(elem, width), target_ty) => {
                 let Some(count) = crate::literal_vector_width(width, self.types) else {
-                    self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::ListToVectorLiteralWidth,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 match target_ty {
@@ -509,26 +577,41 @@ impl TypeChecker<'_> {
                         if self.types.equals(elem, target_elem) {
                             Some(target_resolved)
                         } else {
-                            self.invalid_conversion(ISSUE_REGISTER_OUT_ELEMENT_MISMATCH, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::RegisterOutElementMismatch,
+                                span,
+                            );
                             Some(self.error_type)
                         }
                     }
                     Type::BoundedBytes { capacity } => {
                         if !self.conversion_has_endian_hint(params) {
-                            self.invalid_conversion(ISSUE_VECTOR_TO_BYTES_UNSPECIFIED, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::VectorToBytesUnspecified,
+                                span,
+                            );
                             return Some(self.error_type);
                         }
                         let Some(element_bytes) = self.register_element_width_bytes(elem) else {
-                            self.invalid_conversion(ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::RegisterWindowWidthMismatch,
+                                span,
+                            );
                             return Some(self.error_type);
                         };
                         let IndexExpr::Literal(capacity) = self.types.get_index(capacity).clone()
                         else {
-                            self.invalid_conversion(ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::RegisterWindowWidthMismatch,
+                                span,
+                            );
                             return Some(self.error_type);
                         };
                         if u64::from(count) * u64::from(element_bytes) != capacity {
-                            self.invalid_conversion(ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::RegisterWindowWidthMismatch,
+                                span,
+                            );
                             return Some(self.error_type);
                         }
                         Some(target_resolved)
@@ -536,14 +619,17 @@ impl TypeChecker<'_> {
                     Type::Vector(target_elem, target_width) => {
                         let target_count = crate::literal_vector_width(target_width, self.types);
                         if target_count != Some(count) {
-                            self.invalid_conversion(ISSUE_REGISTER_BRIDGE_WIDTH_MISMATCH, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::RegisterBridgeWidthMismatch,
+                                span,
+                            );
                             return Some(self.error_type);
                         }
                         if self.register_bridge_element_allowed(elem, target_elem) {
                             Some(target_resolved)
                         } else {
                             self.invalid_conversion(
-                                ISSUE_REGISTER_BRIDGE_ELEMENT_UNSUPPORTED,
+                                radix_diagnostics::DiagnosticId::RegisterBridgeElementUnsupported,
                                 span,
                             );
                             Some(self.error_type)
@@ -636,7 +722,10 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        self.invalid_conversion(ISSUE_LIST_TO_TEXT_UNSUPPORTED, span);
+        self.invalid_conversion(
+            radix_diagnostics::DiagnosticId::ListToStringUnsupported,
+            span,
+        );
         Some(self.error_type)
     }
 
@@ -672,7 +761,10 @@ impl TypeChecker<'_> {
         {
             return None;
         }
-        self.invalid_conversion(ISSUE_TEXT_TO_LIST_UNSUPPORTED, span);
+        self.invalid_conversion(
+            radix_diagnostics::DiagnosticId::StringToListUnsupported,
+            span,
+        );
         Some(self.error_type)
     }
 }

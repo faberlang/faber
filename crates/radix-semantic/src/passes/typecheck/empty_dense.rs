@@ -28,12 +28,6 @@ use radix_types::{IndexExpr, IndexId, RuntimeExtentId, Type, TypeId};
 
 use super::TypeChecker;
 
-/// Issue used when dense-zero HIR cannot be built from the expected type.
-///
-/// Covers unavailable extent values, unsupported register dimensions, and a
-/// missing `crea` symbol; it does not distinguish those construction failures.
-pub(super) const ISSUE_VACUA_REQUIRES_RESOLVED_EXTENTS: &str = "vacua_requires_resolved_extents";
-
 /// Result of attempting one contextual zero rewrite, not of typechecking it.
 ///
 /// Only `Rewritten` changes the supplied node. A declined or refused attempt
@@ -109,7 +103,10 @@ impl TypeChecker<'_> {
             }
             Ok(None) => EmptyDense::NotDense,
             Err(()) => {
-                self.invalid_operand_types(ISSUE_VACUA_REQUIRES_RESOLVED_EXTENTS, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::VacuaRequiresResolvedExtents,
+                    span,
+                );
                 EmptyDense::Refused
             }
         }

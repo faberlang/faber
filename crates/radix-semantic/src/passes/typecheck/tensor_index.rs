@@ -40,18 +40,6 @@ use super::flow_range::{BoundKey, IntRange};
 use super::*;
 use radix_intrinsics::IntrinsicId;
 
-const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
-/// Shared diagnostic issue for a coordinate or slice contradicting a static extent.
-/// Callers attach `index`, `bound`, and zero-based `axis` arguments at the index span.
-pub(super) const ISSUE_PROVABLY_OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
-/// Shared diagnostic issue for a declared ranged cell not contained in `0 ‥ bound`.
-/// Callers attach `range`, `bound`, and zero-based `axis` arguments at the index span.
-pub(super) const ISSUE_RANGE_NOT_CONTAINED: &str = "index_range_not_contained";
-const ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED: &str = "bracket_range_static_bounds_required";
-/// A kernel range slice must be fully proven at compile time; it is an alias,
-/// not a runtime value.
-pub(super) const ISSUE_KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
-
 // Shape rules dispatch on canonical intrinsic names, not localized source spellings.
 /// Canonical intrinsic name used after source transpose-glyph admission.
 pub(super) const TENSOR_TRANSPONE: &str = IntrinsicId::Transpose.canonical_key();
@@ -65,10 +53,6 @@ pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK1: &str =
     "glyph_transpose_rank1_no_row_column_distinction";
 /// Glyph rejection when the receiver's rank cannot be read from its shape form.
 pub(super) const ISSUE_GLYPH_TRANSPOSE_RANK_REQUIRED: &str = "glyph_transpose_static_rank_required";
-const ISSUE_MATMUL_RECEIVER_SHAPE_MUST_BE_TUPLE: &str = "matmul_receiver_shape_must_be_tuple";
-const ISSUE_MATMUL_ARGUMENT_SHAPE_MUST_BE_TUPLE: &str = "matmul_argument_shape_must_be_tuple";
-const ISSUE_MATMUL_RECEIVER_RANK_MUST_BE_TWO: &str = "matmul_receiver_rank_must_be_two";
-const ISSUE_MATMUL_ARGUMENT_RANK_MUST_BE_TWO: &str = "matmul_argument_rank_must_be_two";
 
 /// Broadcast elementwise tensor methods whose result shape merges receiver and argument.
 fn is_tensor_broadcast_elementwise(method_name: &str) -> bool {
@@ -372,9 +356,9 @@ pub(super) fn unify_tensor_shape_indices(
     let shape_b = checker.resolve_index(right_shape);
     let mut unifier = checker.index_infer.unifier(checker.types);
     unifier.unify(shape_a, shape_b).map_err(|_| {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             span,
         );
     })
@@ -433,13 +417,13 @@ pub(super) fn constrain_glyph_matmul_result_shape(
 fn matmul_operand_tuple(
     checker: &mut TypeChecker<'_>,
     resolved_shape: IndexId,
-    issue: &'static str,
+    issue: radix_diagnostics::DiagnosticId,
     span: Span,
 ) -> Option<Vec<IndexId>> {
     if let IndexExpr::Tuple(dims) = checker.types.get_index(resolved_shape) {
         Some(dims.clone())
     } else {
-        checker.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+        checker.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         None
     }
 }
@@ -465,7 +449,7 @@ fn constrain_matmul_result_shape_with_rank1(
     let Some(receiver_tuple) = matmul_operand_tuple(
         checker,
         resolved_receiver,
-        ISSUE_MATMUL_RECEIVER_SHAPE_MUST_BE_TUPLE,
+        radix_diagnostics::DiagnosticId::MatmulReceiverShapeMustBeTuple,
         span,
     ) else {
         return;
@@ -473,7 +457,7 @@ fn constrain_matmul_result_shape_with_rank1(
     let Some(arg_tuple) = matmul_operand_tuple(
         checker,
         resolved_arg,
-        ISSUE_MATMUL_ARGUMENT_SHAPE_MUST_BE_TUPLE,
+        radix_diagnostics::DiagnosticId::MatmulArgumentShapeMustBeTuple,
         span,
     ) else {
         return;
@@ -493,9 +477,9 @@ fn constrain_matmul_result_shape_with_rank1(
         return;
     }
     if receiver_tuple.len() != 2 {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_MATMUL_RECEIVER_RANK_MUST_BE_TWO,
+            radix_diagnostics::DiagnosticId::MatmulReceiverRankMustBeTwo,
             span,
         );
         return;
@@ -504,9 +488,9 @@ fn constrain_matmul_result_shape_with_rank1(
         [argument_k] if allow_rank1_argument => (*argument_k, true),
         [argument_k, _] => (*argument_k, false),
         _ => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_MATMUL_ARGUMENT_RANK_MUST_BE_TWO,
+                radix_diagnostics::DiagnosticId::MatmulArgumentRankMustBeTwo,
                 span,
             );
             return;
@@ -550,9 +534,9 @@ fn constrain_batched_matmul_result_shape(
     span: Span,
 ) {
     if arg_tuple.len() < 2 || arg_tuple.len() > receiver_tuple.len() {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_MATMUL_ARGUMENT_RANK_MUST_BE_TWO,
+            radix_diagnostics::DiagnosticId::MatmulArgumentRankMustBeTwo,
             span,
         );
         return;
@@ -843,9 +827,9 @@ fn infer_single_shape_hole_from_count(
             return;
         };
         let Some(product) = known_product.checked_mul(extent) else {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                 span,
             );
             return;
@@ -856,9 +840,9 @@ fn infer_single_shape_hole_from_count(
         return;
     }
     if !element_count.is_multiple_of(known_product) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             span,
         );
         return;
@@ -1324,7 +1308,7 @@ pub(super) fn report_static_index_oob(
             axis,
         } => {
             checker.invalid_operand_types_with_args(
-                ISSUE_PROVABLY_OUT_OF_BOUNDS,
+                radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
                 index.span,
                 &[
                     ("index", format_static_index(indices)),
@@ -1335,7 +1319,7 @@ pub(super) fn report_static_index_oob(
         }
         StaticIndexRange::RangeNotContained { range, bound, axis } => {
             checker.invalid_operand_types_with_args(
-                ISSUE_RANGE_NOT_CONTAINED,
+                radix_diagnostics::DiagnosticId::IndexRangeNotContained,
                 index.span,
                 &[
                     ("range", range.clone()),
@@ -1436,9 +1420,9 @@ pub(super) fn check_matrix_bracket_slot_list_index(
             )
         })
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             index.span,
         );
         return checker.error_type;
@@ -1475,15 +1459,17 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
                 });
                 if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
-                    checker
-                        .invalid_operand_types("tensor_bracket_slot_integer_or_range", part.span);
+                    checker.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
+                        part.span,
+                    );
                 }
             }
             if let Some(step_expr) = step {
                 let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
                 if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
-                        "tensor_bracket_slot_integer_or_range",
+                        radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
                         step_expr.span,
                     );
                 }
@@ -1538,7 +1524,10 @@ pub(super) fn check_matrix_bracket_slot_list_index(
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
             });
             if !checker.is_index_scalar(checker.resolve_inferred_type(slot_ty)) {
-                checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
+                    slot.span,
+                );
             }
             if let (Some(bounds), Some(value)) = (matrix_bounds, static_signed_number_literal(slot))
                 && (value < 0
@@ -1569,7 +1558,10 @@ pub(super) fn check_matrix_bracket_slot_list_index(
     index.ty = Some(checker.types.bounded_array(index_elem, capacity));
 
     if missing_static_bounds {
-        checker.invalid_operand_types(ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED, index.span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::BracketRangeStaticBoundsRequired,
+            index.span,
+        );
         return checker.error_type;
     }
     if has_static_oob {
@@ -1577,7 +1569,10 @@ pub(super) fn check_matrix_bracket_slot_list_index(
     }
     if range_axes[0] && range_axes[1] {
         let (Some(rows), Some(columns)) = (kept_extents[0], kept_extents[1]) else {
-            checker.invalid_operand_types(ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED, index.span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::BracketRangeStaticBoundsRequired,
+                index.span,
+            );
             return checker.error_type;
         };
         let result_shape = checker
@@ -1586,13 +1581,19 @@ pub(super) fn check_matrix_bracket_slot_list_index(
         checker.types.matrix_with_shape(elem, result_shape)
     } else if range_axes[0] {
         let Some(width) = kept_extents[0] else {
-            checker.invalid_operand_types(ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED, index.span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::BracketRangeStaticBoundsRequired,
+                index.span,
+            );
             return checker.error_type;
         };
         checker.types.vector_with_width(elem, width)
     } else {
         let Some(width) = kept_extents[1] else {
-            checker.invalid_operand_types(ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED, index.span);
+            checker.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::BracketRangeStaticBoundsRequired,
+                index.span,
+            );
             return checker.error_type;
         };
         checker.types.vector_with_width(elem, width)
@@ -1630,9 +1631,9 @@ pub(super) fn check_tensor_bracket_slot_list_index(
             HirArrayElement::Spread(_) | HirArrayElement::Infer(_)
         )
     }) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             index.span,
         );
         return tensor_with_fresh_shape(checker, elem);
@@ -1644,9 +1645,9 @@ pub(super) fn check_tensor_bracket_slot_list_index(
         checker.types.get_index(resolved_shape),
         IndexExpr::Tuple(dims) if dims.len() != slots_len
     ) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             index.span,
         );
         return tensor_with_fresh_shape(checker, elem);
@@ -1679,15 +1680,17 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                     Some(existing) => checker.array_common_type(existing, ty, part.span),
                 });
                 if !checker.is_index_scalar(checker.resolve_inferred_type(ty)) {
-                    checker
-                        .invalid_operand_types("tensor_bracket_slot_integer_or_range", part.span);
+                    checker.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
+                        part.span,
+                    );
                 }
             }
             if let Some(step_expr) = step {
                 let step_ty = checker.with_intervallum_direct_step(|tc| tc.check_expr(step_expr));
                 if !checker.is_index_scalar(checker.resolve_inferred_type(step_ty)) {
                     checker.invalid_operand_types(
-                        "tensor_bracket_slot_integer_or_range",
+                        radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
                         step_expr.span,
                     );
                 }
@@ -1748,7 +1751,10 @@ pub(super) fn check_tensor_bracket_slot_list_index(
                 Some(existing) => checker.array_common_type(existing, slot_ty, slot.span),
             });
             if !checker.is_index_scalar(checker.resolve_inferred_type(slot_ty)) {
-                checker.invalid_operand_types("tensor_bracket_slot_integer_or_range", slot.span);
+                checker.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange,
+                    slot.span,
+                );
             }
             if let (Some(bound), Some(value)) = (
                 static_bounds.get(axis).copied(),
@@ -1890,9 +1896,9 @@ fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index
         return;
     };
     let Some(bounds) = static_shape_bounds(checker, shape) else {
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_KERNEL_SLICE_UNPROVEN,
+            radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
             index.span,
             &[("slot", "base axis".to_owned())],
         );
@@ -1901,9 +1907,9 @@ fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index
     let axis_bounds = checker.axis_bounds(shape);
     for (axis, slot) in slots.iter().enumerate() {
         let HirArrayElement::Expr(slot) = slot else {
-            checker.error_issue_with_args(
+            checker.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_KERNEL_SLICE_UNPROVEN,
+                radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
                 index.span,
                 &[("slot", format!("slot {axis}"))],
             );
@@ -1929,9 +1935,9 @@ fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index
             }
         };
         if !proven {
-            checker.error_issue_with_args(
+            checker.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_KERNEL_SLICE_UNPROVEN,
+                radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
                 slot.span,
                 &[("slot", format!("slot {axis}"))],
             );
@@ -1939,9 +1945,9 @@ fn check_kernel_slice_slots(checker: &mut TypeChecker<'_>, shape: IndexId, index
         }
     }
     if slots.len() != bounds.len() {
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_KERNEL_SLICE_UNPROVEN,
+            radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
             index.span,
             &[("slot", "base rank".to_owned())],
         );
@@ -1975,9 +1981,9 @@ pub(super) fn record_kernel_slice_binding(
         return;
     }
     if mutable {
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_KERNEL_SLICE_UNPROVEN,
+            radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
             init.span,
             &[("slot", "mut binding".to_owned())],
         );
@@ -2015,9 +2021,9 @@ pub(super) fn check_kernel_slice_access(
         return;
     }
     if index_contains_range(index) {
-        checker.error_issue_with_args(
+        checker.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_KERNEL_SLICE_UNPROVEN,
+            radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
             index.span,
             &[("slot", "re-slice".to_owned())],
         );
@@ -2026,9 +2032,9 @@ pub(super) fn check_kernel_slice_access(
     if index_is_all_static(checker, index) || checker.kernel_slice_access_proven(object, index) {
         return;
     }
-    checker.error_issue_with_args(
+    checker.error_id_with_args(
         SemanticErrorKind::TypeMismatch,
-        ISSUE_KERNEL_SLICE_UNPROVEN,
+        radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
         index.span,
         &[("slot", "access".to_owned())],
     );
@@ -2071,14 +2077,17 @@ pub(super) fn check_tensor_bracket_range_index(
         checker.types.get_index(resolved_shape),
         IndexExpr::Tuple(dims) if dims.len() != 1
     ) {
-        checker.invalid_operand_types(super::access::ISSUE_TENSOR_SCALAR_INDEX_RANK, index.span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorScalarIndexRank,
+            index.span,
+        );
         return tensor_with_fresh_shape(checker, elem);
     }
     let start_ty = checker.check_expr(start);
     let start_ty = checker.resolve_inferred_type(start_ty);
     if !checker.is_index_scalar(start_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+            radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
             start.span,
         );
     }
@@ -2086,7 +2095,7 @@ pub(super) fn check_tensor_bracket_range_index(
     let end_ty = checker.resolve_inferred_type(end_ty);
     if !checker.is_index_scalar(end_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+            radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
             end.span,
         );
     }
@@ -2098,7 +2107,7 @@ pub(super) fn check_tensor_bracket_range_index(
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
-                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+                radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
                 step_expr.span,
             );
         }
@@ -2167,7 +2176,7 @@ pub(super) fn check_vector_bracket_range_index(
     let start_ty = checker.resolve_inferred_type(start_ty);
     if !checker.is_index_scalar(start_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+            radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
             start.span,
         );
     }
@@ -2175,7 +2184,7 @@ pub(super) fn check_vector_bracket_range_index(
     let end_ty = checker.resolve_inferred_type(end_ty);
     if !checker.is_index_scalar(end_ty) {
         checker.invalid_operand_types(
-            super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+            radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
             end.span,
         );
     }
@@ -2187,7 +2196,7 @@ pub(super) fn check_vector_bracket_range_index(
         let step_ty = checker.resolve_inferred_type(step_ty);
         if !checker.is_index_scalar(step_ty) {
             checker.invalid_operand_types(
-                super::access::ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST,
+                radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
                 step_expr.span,
             );
         }
@@ -2204,7 +2213,10 @@ pub(super) fn check_vector_bracket_range_index(
     let (Some(width_value), Some((start_value, end_value)), Some(step_value)) =
         (static_width, bounds, static_step)
     else {
-        checker.invalid_operand_types(ISSUE_BRACKET_RANGE_STATIC_BOUNDS_REQUIRED, index.span);
+        checker.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::BracketRangeStaticBoundsRequired,
+            index.span,
+        );
         return checker.error_type;
     };
     let end_eff = if range_kind == HirRangeKind::Inclusive {
@@ -2523,7 +2535,7 @@ pub(super) fn check_vector_lane_index(
     let bound = *bound;
     if lane < 0 || u128::try_from(lane).map_or(true, |lane| lane >= u128::from(bound)) {
         checker.invalid_operand_types_with_args(
-            ISSUE_PROVABLY_OUT_OF_BOUNDS,
+            radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
             index.span,
             &[
                 ("index", lane.to_string()),
@@ -2690,17 +2702,17 @@ fn constrain_expanded_result_shape(
         checker.types.get_index(source_shape).clone(),
         checker.types.get_index(target_shape).clone(),
     ) else {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             span,
         );
         return;
     };
     let Some(mapping) = best_expanded_axis_mapping(checker, &source_dims, &target_dims) else {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+            radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
             span,
         );
         return;

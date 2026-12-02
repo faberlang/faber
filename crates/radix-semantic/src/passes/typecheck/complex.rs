@@ -33,20 +33,6 @@ pub(crate) fn complex_component_issue_name(issue: ComplexComponentIssue) -> &'st
     }
 }
 
-const COMPLEX_OPERAND_MISMATCH: &str = "complex_operand_mismatch";
-const COMPLEX_ORDERING_REFUSED: &str = "complex_ordering_refused";
-const COMPLEX_OPERATOR_REFUSED: &str = "complex_operator_refused";
-const COMPLEX_FIELD_UNKNOWN: &str = "complex_field_unknown";
-const COMPLEX_FIELD_MISSING: &str = "complex_field_missing";
-const COMPLEX_FIELD_DUPLICATE: &str = "complex_field_duplicate";
-const COMPLEX_CONSTRUCTOR_ARITY: &str = "complex_constructor_arity";
-const COMPLEX_ENDIAN_HINT_REQUIRED: &str = "complex_endian_hint_required";
-const COMPLEX_ENDIAN_WIDTH_UNSUPPORTED: &str = "complex_endian_width_unsupported";
-const COMPLEX_VIA_NOT_ALLOWED: &str = "complex_via_not_allowed";
-const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
-const ISSUE_OBJECT_FIELD_REQUIRES_VALUE: &str = "object_field_requires_value";
-const UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
-
 impl TypeChecker<'_> {
     /// Returns the component `TypeId` if `ty` resolves to `Type::Complex(component)`,
     /// peeling inference variables, access markers, and type aliases.
@@ -99,14 +85,20 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
                 if !same_component {
-                    self.invalid_operand_types(COMPLEX_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ComplexOperandMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 Some(self.complex_peeled_of(lhs_ty).unwrap_or(self.error_type))
             }
             HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
                 if !either_error && !same_component {
-                    self.invalid_operand_types(COMPLEX_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ComplexOperandMismatch,
+                        span,
+                    );
                 }
                 Some(self.bool_type())
             }
@@ -115,13 +107,19 @@ impl TypeChecker<'_> {
             | HirBinOp::FuzzyEq
             | HirBinOp::FuzzyNotEq => {
                 if !either_error && !both_complex {
-                    self.invalid_operand_types(COMPLEX_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ComplexOperandMismatch,
+                        span,
+                    );
                 }
                 Some(self.bool_type())
             }
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 if !either_error {
-                    self.invalid_operand_types(COMPLEX_ORDERING_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ComplexOrderingRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
@@ -132,7 +130,10 @@ impl TypeChecker<'_> {
             | HirBinOp::Shl
             | HirBinOp::Shr => {
                 if !either_error {
-                    self.invalid_operand_types(COMPLEX_OPERATOR_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ComplexOperatorRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
@@ -151,7 +152,7 @@ impl TypeChecker<'_> {
         if matches!(field_name.as_str(), "re" | "im") {
             return component;
         }
-        self.undefined_member(COMPLEX_FIELD_UNKNOWN, span);
+        self.undefined_member(radix_diagnostics::DiagnosticId::ComplexFieldUnknown, span);
         self.error_type
     }
 
@@ -177,18 +178,27 @@ impl TypeChecker<'_> {
                     match key_str.as_str() {
                         "re" => {
                             if saw_re {
-                                self.invalid_operand_types(COMPLEX_FIELD_DUPLICATE, error_span);
+                                self.invalid_operand_types(
+                                    radix_diagnostics::DiagnosticId::ComplexFieldDuplicate,
+                                    error_span,
+                                );
                             }
                             saw_re = true;
                         }
                         "im" => {
                             if saw_im {
-                                self.invalid_operand_types(COMPLEX_FIELD_DUPLICATE, error_span);
+                                self.invalid_operand_types(
+                                    radix_diagnostics::DiagnosticId::ComplexFieldDuplicate,
+                                    error_span,
+                                );
                             }
                             saw_im = true;
                         }
                         _ => {
-                            self.undefined_member(COMPLEX_FIELD_UNKNOWN, error_span);
+                            self.undefined_member(
+                                radix_diagnostics::DiagnosticId::ComplexFieldUnknown,
+                                error_span,
+                            );
                             if let Some(value) = &mut field.value {
                                 self.check_expr(value);
                             }
@@ -196,7 +206,10 @@ impl TypeChecker<'_> {
                         }
                     }
                     let Some(value) = &mut field.value else {
-                        self.invalid_operand_types(ISSUE_OBJECT_FIELD_REQUIRES_VALUE, span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ObjectFieldRequiresValue,
+                            span,
+                        );
                         continue;
                     };
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
@@ -205,19 +218,25 @@ impl TypeChecker<'_> {
                         value_ty,
                         component,
                         value.span,
-                        ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
                     );
                 }
                 HirObjectKey::Computed(expr) => {
                     self.check_expr(expr);
-                    self.undefined_member(COMPLEX_FIELD_UNKNOWN, expr.span);
+                    self.undefined_member(
+                        radix_diagnostics::DiagnosticId::ComplexFieldUnknown,
+                        expr.span,
+                    );
                 }
                 HirObjectKey::Spread(expr) => {
                     let spread_ty = self.check_expr(expr);
                     if !self.types.equals(spread_ty, target)
                         && !self.types.equals(spread_ty, self.error_type)
                     {
-                        self.invalid_operand_types(COMPLEX_OPERAND_MISMATCH, expr.span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ComplexOperandMismatch,
+                            expr.span,
+                        );
                     }
                     saw_re = true;
                     saw_im = true;
@@ -225,7 +244,7 @@ impl TypeChecker<'_> {
             }
         }
         if !saw_re || !saw_im {
-            self.undefined_member(COMPLEX_FIELD_MISSING, span);
+            self.undefined_member(radix_diagnostics::DiagnosticId::ComplexFieldMissing, span);
         }
     }
 
@@ -244,7 +263,10 @@ impl TypeChecker<'_> {
             for elem in elements.iter_mut() {
                 self.check_expr(elem);
             }
-            self.invalid_operand_types(COMPLEX_CONSTRUCTOR_ARITY, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::ComplexConstructorArity,
+                span,
+            );
             return Some(target_resolved);
         }
         for elem in elements.iter_mut() {
@@ -254,7 +276,7 @@ impl TypeChecker<'_> {
                 elem_ty,
                 component,
                 elem.span,
-                ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
             );
         }
         source.ty = Some(self.types.tuple(vec![component, component]));
@@ -303,7 +325,10 @@ impl TypeChecker<'_> {
                 .is_some();
             if src_complex.is_some() || src_is_float {
                 if !params.is_empty() {
-                    self.invalid_conversion(COMPLEX_VIA_NOT_ALLOWED, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::ComplexViaNotAllowed,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 return Some(
@@ -317,11 +342,17 @@ impl TypeChecker<'_> {
             && self.is_byte_buffer_type(source_ty)
         {
             if !self.has_valid_endian_hint(params) {
-                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianHintRequired,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.is_byte_aligned_complex_component(dst_comp) {
-                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianWidthUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
@@ -330,11 +361,17 @@ impl TypeChecker<'_> {
             && self.is_byte_buffer_type(target_ty)
         {
             if !self.has_valid_endian_hint(params) {
-                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianHintRequired,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.is_byte_aligned_complex_component(src_comp) {
-                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianWidthUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
@@ -345,11 +382,17 @@ impl TypeChecker<'_> {
             && self.is_byte_buffer_type(source_ty)
         {
             if !self.has_valid_endian_hint(params) {
-                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianHintRequired,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.is_byte_aligned_complex_component(dst_comp) {
-                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianWidthUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
@@ -358,11 +401,17 @@ impl TypeChecker<'_> {
             && self.is_byte_buffer_type(target_ty)
         {
             if !self.has_valid_endian_hint(params) {
-                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianHintRequired,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.is_byte_aligned_complex_component(src_comp) {
-                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianWidthUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
@@ -381,18 +430,24 @@ impl TypeChecker<'_> {
         };
         if let Some(component) = tensor_component {
             if !self.has_valid_endian_hint(params) {
-                self.invalid_conversion(COMPLEX_ENDIAN_HINT_REQUIRED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianHintRequired,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.is_byte_aligned_complex_component(component) {
-                self.invalid_conversion(COMPLEX_ENDIAN_WIDTH_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ComplexEndianWidthUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target_ty, false, recovery, span));
         }
 
         // 5. All other conversions involving complex are refused cleanly.
-        self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+        self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
         Some(self.error_type)
     }
 

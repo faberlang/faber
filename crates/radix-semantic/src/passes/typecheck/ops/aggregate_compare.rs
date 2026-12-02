@@ -29,22 +29,10 @@
 
 use super::tensor_lift::{LiftSide, RegisterKind, RegisterOperand};
 use super::{
-    BOOLEAN_OPERAND_REQUIRED, BOOLEAN_OPERANDS_REQUIRED, HirBinOp, HirExpression,
-    NUMERIC_OPERANDS_REQUIRED, Type, TypeChecker, TypeId, integer_range, is_numeric_literal,
+    HirBinOp, HirExpression, Type, TypeChecker, TypeId, integer_range, is_numeric_literal,
 };
 use crate::{IndexConstraint, IndexId};
 use radix_types::IndexExpr;
-
-/// Diagnostic issue for whole-value equality between an aggregate and a numeric/bool scalar.
-/// Non-scalar peers and null tests are left to ordinary equality checking.
-pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_EQUALITY_SCALAR_OPERAND: &str =
-    "aggregate_equality_scalar_operand";
-/// `a ≡ b` over aggregates whose shapes (part of the type) differ.
-pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_EQUALITY_SHAPE_MISMATCH: &str =
-    "aggregate_equality_shape_mismatch";
-/// `if mask { … }`: a bool aggregate is not a truth value.
-pub(in crate::passes::typecheck) const ISSUE_AGGREGATE_MASK_NOT_TRUTH_VALUE: &str =
-    "aggregate_mask_not_truth_value";
 
 /// Aggregate families recognized by equality and mask policy, not a backend capability list.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,7 +254,7 @@ impl TypeChecker<'_> {
                 ("right", self.format_type_for_diagnostic(rhs_ty)),
             ];
             self.invalid_operand_types_with_args(
-                ISSUE_AGGREGATE_EQUALITY_SHAPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::AggregateEqualityShapeMismatch,
                 span,
                 &args,
             );
@@ -347,7 +335,7 @@ impl TypeChecker<'_> {
             return None;
         }
         self.invalid_operand_types_with_args(
-            ISSUE_AGGREGATE_EQUALITY_SCALAR_OPERAND,
+            radix_diagnostics::DiagnosticId::AggregateEqualityScalarOperand,
             span,
             &[("kind", aggregate.kind.name().to_owned())],
         );
@@ -428,7 +416,10 @@ impl TypeChecker<'_> {
             }
             let resolved = self.resolve_inferred_type(other_ty);
             if !self.is_infer(resolved) && self.numeric_shape(resolved).is_none() {
-                self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                    span,
+                );
                 return Some(self.error_type);
             }
             other_ty
@@ -472,7 +463,10 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let register = self.register_operand(operand_ty)?;
         if !self.is_bool(register.elem) {
-            self.invalid_operand_types(BOOLEAN_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+                operand.span,
+            );
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
@@ -496,12 +490,18 @@ impl TypeChecker<'_> {
         let (register, peer, other_ty) = self.register_lift_pairing(lhs_ty, rhs_ty)?;
         let bivalens = self.bool_type();
         if !self.is_bool(register.elem) {
-            self.invalid_operand_types(BOOLEAN_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+                span,
+            );
             return Some(self.error_type);
         }
         if let Some(peer) = &peer {
             if !self.is_bool(peer.elem) {
-                self.invalid_operand_types(BOOLEAN_OPERANDS_REQUIRED, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+                    span,
+                );
                 return Some(self.error_type);
             }
             let before = self.errors.len();
@@ -512,9 +512,17 @@ impl TypeChecker<'_> {
         } else {
             let resolved = self.resolve_inferred_type(other_ty);
             if self.is_infer(resolved) {
-                self.unify_assign_issue(other_ty, bivalens, span, BOOLEAN_OPERANDS_REQUIRED);
+                self.unify_assign_issue(
+                    other_ty,
+                    bivalens,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+                );
             } else if !self.is_bool(other_ty) {
-                self.invalid_operand_types(BOOLEAN_OPERANDS_REQUIRED, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+                    span,
+                );
                 return Some(self.error_type);
             }
         }
@@ -542,15 +550,15 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) {
         let Some(aggregate) = self.aggregate_operand(ty) else {
-            self.invalid_operand_types("condition_must_be_bivalens", span);
+            self.invalid_operand_types(radix_diagnostics::DiagnosticId::ConditionMustBeBool, span);
             return;
         };
         if !self.is_bool(aggregate.elem) {
-            self.invalid_operand_types("condition_must_be_bivalens", span);
+            self.invalid_operand_types(radix_diagnostics::DiagnosticId::ConditionMustBeBool, span);
             return;
         }
         self.invalid_operand_types_with_args(
-            ISSUE_AGGREGATE_MASK_NOT_TRUTH_VALUE,
+            radix_diagnostics::DiagnosticId::AggregateMaskNotTruthValue,
             span,
             &[("kind", aggregate.kind.name().to_owned())],
         );

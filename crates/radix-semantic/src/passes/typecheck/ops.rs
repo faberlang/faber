@@ -65,76 +65,17 @@ pub(in crate::passes::typecheck) use inclusion::InclusionOp;
 pub(super) use numeric::{IntFamily, NumericShape};
 pub(super) use operands::{is_numeric_literal, numeric_literal_family};
 
-/// Comparison issue for a non-`instans` peer when instant comparison has been selected.
-const INSTANS_ORDERING_OPERANDS_REQUIRED: &str = "instans_ordering_operands_required";
-/// Comparison issue for unequal types that cannot use numeric value equality.
-const NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED: &str = "numeric_value_equality_operands_required";
-/// Conversion-assignment issue for an enum route that its HIR node cannot retain.
-const ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_unsupported";
-/// Conversion-assignment issue when the destination probe finds a monomorphic hole.
-pub(super) const ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
-    "conversio_assign_inference_hole_destination";
-
 // Scalar and lifted paths share these issue keys to report the same failed contract.
-const NUMERIC_OPERANDS_REQUIRED: &str = "numeric_operands_required";
-const TENSOR_MULTIPLY_REQUIRES_GLYPH: &str = "tensor_multiply_requires_glyph";
 /// Diagnostic issue for scalar arithmetic peers that cannot share the required representation.
 ///
 /// Shared by operand inference and arithmetic admission; the spelling is a catalog
 /// key, not rendered prose. More specific family diagnostics can take precedence.
 pub(super) const NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL: &str =
     "numeric_arithmetic_operands_identical";
-/// Diagnostic issue for a device body refusing implicit float widening into `f64`.
-pub(super) const KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION: &str =
-    "kernel_float_widening_requires_conversion";
 /// Diagnostic issue for incompatible policy-float widths, families, or value origins.
 ///
 /// Policy-float involvement takes precedence over general family mismatch issues.
 pub(super) const POLICY_FLOAT_FAMILY_MISMATCH: &str = "policy_float_family_mismatch";
-
-// Glyph admission issues carry `op` so diagnostics identify the rejected product
-// independently of localized prose. Other constants below name scalar/store issues.
-const GLYPH_OPERANDS_UNSUPPORTED: &str = "glyph_operands_unsupported";
-/// `⊙`/`⊘` with an aggregate on one side and a scalar on the other.
-const GLYPH_SCALAR_OPERAND: &str = "glyph_scalar_operand";
-const GLYPH_STATIC_SHAPE_REQUIRED: &str = "glyph_static_shape_required";
-const GLYPH_OP_NUMERIC_ELEMENT_REQUIRED: &str = "glyph_op_numeric_element_required";
-const GLYPH_ELEMENT_TYPE_MISMATCH: &str = "glyph_element_type_mismatch";
-const GLYPH_INNER_DIM_MISMATCH: &str = "glyph_inner_dim_mismatch";
-const GLYPH_CROSS_WIDTH_MISMATCH: &str = "glyph_cross_width_mismatch";
-const GLYPH_CROSS_WIDTH_THREE_REQUIRED: &str = "glyph_cross_width_three_required";
-const GLYPH_HADAMARD_SHAPES_MISMATCH: &str = "glyph_hadamard_shapes_mismatch";
-const EQUALITY_FIELD_NOT_COMPARABLE: &str = "equality_field_not_comparable";
-const EQUALITY_EXACT_TYPES_REQUIRED: &str = "equality_exact_types_required";
-const COMMON_TYPE_MISMATCH: &str = "common_type_mismatch";
-const ASSIGNMENT_TYPE_MISMATCH: &str = "assignment_type_mismatch";
-const MEMBERSHIP_OPERAND_TYPE_MISMATCH: &str = "membership_operand_type_mismatch";
-const MEMBERSHIP_REQUIRES_COLLECTION: &str = "membership_requires_collection";
-const MEMBERSHIP_OPERAND_UNRESOLVED: &str = "membership_operand_unresolved";
-const MEMBERSHIP_OVER_TEXT: &str = "membership_over_text";
-const INCLUSION_REQUIRES_SET: &str = "inclusion_requires_set";
-const INCLUSION_OPERAND_TYPE_MISMATCH: &str = "inclusion_operand_type_mismatch";
-const COALESCE_FALLBACK_TYPE_MISMATCH: &str = "coalesce_fallback_type_mismatch";
-const ISSUE_COALESCE_ON_FAILABLE_CALL: &str = "coalesce_on_failable_call";
-const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";
-const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
-const SAME_WIDTH_INTEGER_OPERANDS_REQUIRED: &str = "same_width_integer_operands_required";
-const POSTFIX_INC_DEC_NUMBER_OPERAND: &str = "postfix_inc_dec_numerus_operand";
-const NUMERIC_OPERAND_REQUIRED: &str = "numeric_operand_required";
-/// Unary `-` on an `unsigned U` generic value: no instance has negative values.
-const UNSIGNED_PARAM_NEGATION_REFUSED: &str = "unsigned_param_negation_refused";
-/// `÷` on a `signed I` / `unsigned U` value: its float result width depends on the instance.
-const INTEGER_PARAM_TRUE_DIVISION_REFUSED: &str = "integer_param_true_division_refused";
-const BOOLEAN_OPERAND_REQUIRED: &str = "boolean_operand_required";
-const INTEGER_OPERAND_REQUIRED: &str = "integer_operand_required";
-const STRING_OPERANDS_REQUIRED: &str = "string_operands_required";
-const NUMERIC_LIST_OPERATOR_LAW: &str = "numeric_lista_operator_law";
-const NUMERIC_QUEUE_STACK_OPERATOR_LAW: &str = "numeric_queue_stack_operator_law";
-const TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
-    "tensor_arithmetic_numeric_element_required";
-const MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED: &str =
-    "matrix_arithmetic_numeric_element_required";
-const ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 
 impl TypeChecker<'_> {
     /// Check a unary expression's operand and return its result type.
@@ -205,7 +146,7 @@ impl TypeChecker<'_> {
                 operand_ty,
                 number,
                 operand.span,
-                NUMERIC_OPERAND_REQUIRED,
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired,
             );
         }
         if let Some(result) = self
@@ -215,10 +156,16 @@ impl TypeChecker<'_> {
             return result;
         }
         if !self.is_numeric(operand_ty) {
-            self.invalid_operand_types(NUMERIC_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
+                operand.span,
+            );
         }
         if self.is_unsigned_param_type(operand_ty) {
-            self.invalid_operand_types(UNSIGNED_PARAM_NEGATION_REFUSED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::UnsignedParamNegationRefused,
+                operand.span,
+            );
             return self.error_type;
         }
         if let Some((_, width, ..)) = self.types.ranged_float_parts(operand_ty) {
@@ -252,11 +199,19 @@ impl TypeChecker<'_> {
         }
         if self.is_infer(self.resolve_inferred_type(operand_ty)) {
             let bivalens = self.bool_type();
-            self.unify_assign_issue(operand_ty, bivalens, operand.span, BOOLEAN_OPERAND_REQUIRED);
+            self.unify_assign_issue(
+                operand_ty,
+                bivalens,
+                operand.span,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired,
+            );
             return self.bool_type();
         }
         if !self.is_bool(operand_ty) {
-            self.invalid_operand_types(BOOLEAN_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+                operand.span,
+            );
         }
         self.bool_type()
     }
@@ -274,7 +229,12 @@ impl TypeChecker<'_> {
         let operand_resolved = self.resolve_inferred_type(operand_ty);
         if self.is_infer(operand_resolved) {
             let number = self.number_type();
-            self.unify_assign_issue(operand_ty, number, operand.span, INTEGER_OPERAND_REQUIRED);
+            self.unify_assign_issue(
+                operand_ty,
+                number,
+                operand.span,
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandRequired,
+            );
             return self.number_type();
         }
         if self.is_raw_bit_carrier(operand_resolved) {
@@ -282,7 +242,10 @@ impl TypeChecker<'_> {
             return self.numeric_expected_type(operand_resolved);
         }
         if self.integer_shape(operand_resolved).is_none() {
-            self.invalid_operand_types(INTEGER_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandRequired011,
+                operand.span,
+            );
             return self.error_type;
         }
         self.unary_range_type(HirUnOp::BitNot, operand, operand_resolved)
@@ -432,17 +395,30 @@ impl TypeChecker<'_> {
         let rhs_text = self.is_cord_text(rhs_ty);
         if self.is_infer(self.resolve_inferred_type(lhs_ty)) && rhs_text {
             let text = self.text_type();
-            self.unify_assign_issue(lhs_ty, text, lhs_span, STRING_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                lhs_ty,
+                text,
+                lhs_span,
+                radix_diagnostics::DiagnosticId::SemanticStringOperandsRequired,
+            );
         }
         if self.is_infer(self.resolve_inferred_type(rhs_ty)) && lhs_text {
             let text = self.text_type();
-            self.unify_assign_issue(rhs_ty, text, lhs_span, STRING_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                rhs_ty,
+                text,
+                lhs_span,
+                radix_diagnostics::DiagnosticId::SemanticStringOperandsRequired,
+            );
         }
         if !lhs_text && !rhs_text {
             return None;
         }
         if !lhs_text || !rhs_text {
-            self.invalid_operand_types(STRING_OPERANDS_REQUIRED, lhs_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticStringOperandsRequired011,
+                lhs_span,
+            );
             return Some(self.error_type);
         }
         Some(self.text_type())
@@ -517,7 +493,10 @@ impl TypeChecker<'_> {
         if self.is_integer_param_type(lhs_ty) || self.is_integer_param_type(rhs_ty) {
             // WHY: integer `÷` yields `f32` for 8/16-bit and `f64` for 32/64-bit
             // operands, so a width-generic body has no single result type.
-            self.invalid_operand_types(INTEGER_PARAM_TRUE_DIVISION_REFUSED, lhs.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::IntegerParamTrueDivisionRefused,
+                lhs.span,
+            );
             return self.error_type;
         }
         if let Some(result) =
@@ -639,7 +618,10 @@ impl TypeChecker<'_> {
             )
             && lhs_resolved != self.error_type
         {
-            self.invalid_operand_types(ISSUE_COALESCE_ON_FAILABLE_CALL, lhs.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::CoalesceOnFailableCall,
+                lhs.span,
+            );
         }
     }
 
@@ -655,13 +637,18 @@ impl TypeChecker<'_> {
                     rhs_inner,
                     inner,
                     rhs.span,
-                    COALESCE_FALLBACK_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
                 );
                 self.types.option(inner)
             }
             Type::Primitive(Primitive::None) => self.types.option(inner),
             _ => {
-                self.unify_assign_issue(rhs_ty, inner, rhs.span, COALESCE_FALLBACK_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    rhs_ty,
+                    inner,
+                    rhs.span,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+                );
                 inner
             }
         }

@@ -65,133 +65,11 @@ mod collection;
 // Stable refusal labels owned by this module. Diagnostics carry an `issue`
 // argument for locale rendering and structured assertions; delegated checks
 // can also report labels owned by their respective modules.
-const ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED: &str = "intervallum_helper_bound_unsupported";
-const ISSUE_SERMO_MATERIALIZE_TARGET_UNSUPPORTED: &str = "sermo_materialize_target_unsupported";
-const ISSUE_INTERVALLUM_MATERIALIZE_LIST_ELEMENT_MISMATCH: &str =
-    "intervallum_materialize_lista_element_mismatch";
-const ISSUE_INTERVALLUM_MATERIALIZE_TENSOR_ELEMENT_MISMATCH: &str =
-    "intervallum_materialize_tensor_element_mismatch";
-const ISSUE_VALUE_TO_REGEX_UNSUPPORTED: &str = "valor_to_regex_unsupported";
-const ISSUE_VALUE_TO_SIZED_NUMERIC_UNSUPPORTED: &str = "valor_to_sized_numeric_unsupported";
-const ISSUE_VALUE_TO_CURSOR_BOUNDARY: &str = "valor_to_cursor_boundary";
-const ISSUE_VALUE_TO_PROMISSUM_BOUNDARY: &str = "valor_to_promissum_boundary";
-const ISSUE_PROMISSUM_TO_VALUE_BOUNDARY: &str = "promissum_to_valor_boundary";
-const ISSUE_CURSOR_TO_VALUE_BOUNDARY: &str = "cursor_to_valor_boundary";
-const ISSUE_CONVERSION_MAP_KEY_NOT_TEXT: &str = "conversio_map_key_not_textus";
-const ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED: &str = "numeric_to_octeti_unspecified";
-const ISSUE_BYTES_TO_NUMBER_UNSPECIFIED: &str = "octeti_to_numerus_unspecified";
-const ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH: &str = "octeti_endian_width_mismatch";
-const ISSUE_ASCII_FORMAT_HINT_NOT_CAPACITY: &str = "ascii_format_hint_not_capacity";
-const ISSUE_ASCII_LITERAL_TOO_LONG: &str = "ascii_literal_too_long";
-const ISSUE_TEXT_LITERAL_TOO_LONG: &str = "textus_literal_too_long";
-const ISSUE_ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
-const ISSUE_ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii_pack_negative_source";
-const ISSUE_BYTES_TO_FLOAT_UNSPECIFIED: &str = "octeti_to_fractus_unspecified";
-const ISSUE_BYTES_TO_TENSOR_UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
-const ISSUE_BYTES_TO_TENSOR_ELEMENT_UNSUPPORTED: &str = "list_b8_to_tensor_element_unsupported";
-const ISSUE_BYTES_TO_TENSOR_RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
-const ISSUE_TENSOR_TO_BYTES_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
-const ISSUE_TENSOR_TO_BYTES_ELEMENT_UNSUPPORTED: &str = "tensor_to_list_b8_element_unsupported";
 // The conversion `via` hints are integer-family machinery: radix text parse
 // (hex/bin/oct) and endian unpack (be/le) reject decimal targets and sources
 // with these named teaching issues instead of a generic mismatch.
-const ISSUE_DECIMAL_RADIX_HINT_REJECTED: &str = "decimal_radix_hint_rejected";
-const ISSUE_DECIMAL_ENDIAN_HINT_REJECTED: &str = "decimal_endianness_hint_rejected";
 // A float or decimal does not become an integer bare; the rounding mode is
 // named (`via floor|ceil|half_even|trunc`).
-const ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING: &str = "float_to_integer_requires_rounding";
-const ISSUE_CONVERSION_VIA_UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
-const ISSUE_CONVERSION_VIA_POLICY_PARAM_INFERRED_SINK: &str =
-    "conversio_via_policy_param_inferred_sink";
-const ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED: &str = "octeti_to_bivalens_unsupported";
-const ISSUE_LIST_TO_TEXT_UNSUPPORTED: &str = "lista_to_textus_unsupported";
-const ISSUE_TEXT_TO_LIST_UNSUPPORTED: &str = "textus_to_lista_unsupported";
-const ISSUE_PROMISSUM_TARGET_BOUNDARY: &str = "promissum_target_boundary";
-const ISSUE_PROMISSUM_SOURCE_BOUNDARY: &str = "promissum_source_boundary";
-const ISSUE_SPARSA_COLLECTION_UNSUPPORTED: &str = "sparsa_collection_unsupported";
-const ISSUE_SPARSA_TENSOR_ELEMENT_MISMATCH: &str = "sparsa_tensor_element_mismatch";
-const ISSUE_SPARSA_TENSOR_SHAPE_MISMATCH: &str = "sparsa_tensor_shape_mismatch";
-const ISSUE_TENSOR_TO_SCALAR_UNSUPPORTED: &str = "tensor_to_scalar_unsupported";
-const ISSUE_SCALAR_TO_TENSOR_UNSUPPORTED: &str = "scalar_to_tensor_unsupported";
-const ISSUE_TENSOR_SHAPE_MISMATCH: &str = "tensor_shape_mismatch";
-const ISSUE_TENSOR_ELEMENT_MISMATCH: &str = "tensor_element_mismatch";
-const ISSUE_CONVERSION_FAILURE_CHANNEL_TYPE_MISMATCH: &str =
-    "conversio_failure_channel_type_mismatch";
-const ISSUE_CONVERSION_RECOVERY_TYPE_MISMATCH: &str = "conversio_recovery_type_mismatch";
-const ISSUE_BIVALENS_RECOVERY_UNSUPPORTED: &str = "bivalens_recovery_unsupported";
-const ISSUE_WORD_CONVERSION_RECOVERY_UNSUPPORTED: &str = "word_conversio_recovery_unsupported";
-const ISSUE_REGEX_CONVERSION_OPERAND_TYPE_MISMATCH: &str = "regex_conversion_operand_type_mismatch";
-const ISSUE_CONVERSION_FAILURE_CHANNEL_TEXT_REQUIRED: &str =
-    "conversio_failure_channel_textus_required";
-const ISSUE_CONVERSION_FAILURE_CHANNEL_VALUE_REQUIRED: &str =
-    "conversio_failure_channel_value_required";
-const ISSUE_FAILABLE_CONVERSION_REQUIRES_HANDLER: &str = "failable_conversio_requires_handler";
-const ISSUE_REGEX_OPERAND_UNSUPPORTED: &str = "regex_operand_unsupported";
-const ISSUE_REGEX_RECOVERY_UNSUPPORTED: &str = "regex_recovery_unsupported";
-const ISSUE_UNSUPPORTED_CONVERSION: &str = "unsupported_conversio";
-const ISSUE_RECORD_CONVERSION_REQUIRES_RECONSTRUCTION: &str =
-    "record_conversion_requires_reconstruction";
-const ISSUE_RATIO_FIELD_MISSING: &str = "ratio_field_missing";
-const ISSUE_UNKNOWN_RECORD_FIELD: &str = "unknown_record_field";
-const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
-const ISSUE_VALUE_VERTE_UNSUPPORTED: &str = "valor_verte_unsupported";
-/// An inferred constructor (`_ …`) has no expected type to name its target,
-/// or one of its values stayed untyped for the same reason.
-pub(super) const ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE: &str =
-    "inferred_constructor_no_expected_type";
-/// A brace-entry constructor form sits at a slot that is neither a map nor
-/// `json` data, so the entries have nothing to construct.
-pub(super) const ISSUE_INFERRED_CONSTRUCTOR_ENTRIES_NEED_MAP: &str =
-    "inferred_constructor_entries_need_map";
-/// A field-list constructor form sits at a map slot: fields construct genera
-/// and records, never maps.
-pub(super) const ISSUE_INFERRED_CONSTRUCTOR_FIELDS_FOR_MAP: &str =
-    "inferred_constructor_fields_for_map";
-/// A constructor slot narrowed to a union still holds several non-`nihil`
-/// members, so the constructor cannot pick one.
-pub(super) const ISSUE_INFERRED_CONSTRUCTOR_AMBIGUOUS_UNION: &str =
-    "inferred_constructor_ambiguous_union";
-const ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION: &str = "numeric_ascription_requires_conversion";
-const ISSUE_NOMINAL_ASCRIPTION_NOT_PROVABLE: &str = "nominal_ascription_not_provable";
-const ISSUE_INVALID_CAST: &str = "invalid_cast";
-const ISSUE_ARRAY_ELEMENT_TYPE_MISMATCH: &str = "array_element_type_mismatch";
-const ISSUE_ARRAY_SPREAD_ELEMENT_TYPE_MISMATCH: &str = "array_spread_element_type_mismatch";
-const ISSUE_VECTOR_ELEMENT_TYPE_MISMATCH: &str = "vector_element_type_mismatch";
-const ISSUE_MAP_KEY_TYPE_MISMATCH: &str = "map_key_type_mismatch";
-const ISSUE_MAP_SPREAD_KEY_TYPE_MISMATCH: &str = "map_spread_key_type_mismatch";
-const ISSUE_MAP_SPREAD_VALUE_TYPE_MISMATCH: &str = "map_spread_value_type_mismatch";
-const ISSUE_MAP_VALUE_TYPE_MISMATCH: &str = "map_value_type_mismatch";
-const ISSUE_LIST_TO_TABULA_UNSUPPORTED: &str = "lista_to_tabula_unsupported";
-const ISSUE_ARRAY_ASCRIPTION_TO_MAP: &str = "array_ascription_to_map";
-const ISSUE_ARRAY_ASCRIPTION_TO_TENSOR: &str = "array_ascription_to_tensor";
-const ISSUE_CROSS_COLLECTION_UNSUPPORTED: &str = "cross_collection_unsupported";
-const ISSUE_LIST_TO_TENSOR_NESTED: &str = "lista_to_tensor_nested";
-const ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH: &str = "lista_to_tensor_element_mismatch";
-const ISSUE_LIST_TO_TENSOR_NON_NUMERIC: &str = "lista_to_tensor_non_numeric";
-const ISSUE_LIST_TO_TENSOR_CAPACITY_MISMATCH: &str = "lista_to_tensor_capacity_mismatch";
-const ISSUE_RECTANGULAR_LIST_LITERAL_TARGET: &str = "rectangular_lista_literal_target";
-const ISSUE_RECTANGULAR_LIST_LITERAL_RAGGED: &str = "rectangular_lista_literal_ragged";
-const ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH: &str = "rectangular_lista_literal_row_length";
-const ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE: &str = "rectangular_lista_literal_shape";
-const ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD: &str = "rectangular_lista_literal_spread";
-const ISSUE_RECTANGULAR_LIST_LITERAL_LEAF: &str = "rectangular_lista_literal_leaf";
-const ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED: &str = "lista_to_vector_literal_required";
-const ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH: &str = "lista_to_vector_element_mismatch";
-const ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH: &str = "lista_to_vector_literal_width";
-const ISSUE_BYTES_TO_VECTOR_UNSPECIFIED: &str = "octeti_to_vector_unspecified";
-const ISSUE_VECTOR_TO_BYTES_UNSPECIFIED: &str = "vector_to_octeti_unspecified";
-const ISSUE_REGISTER_WINDOW_WIDTH_MISMATCH: &str = "register_window_width_mismatch";
-const ISSUE_REGISTER_OUT_ELEMENT_MISMATCH: &str = "register_out_element_mismatch";
-const ISSUE_REGISTER_BRIDGE_WIDTH_MISMATCH: &str = "register_bridge_width_mismatch";
-const ISSUE_REGISTER_BRIDGE_ELEMENT_UNSUPPORTED: &str = "register_bridge_element_unsupported";
-const ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED: &str = "matrix_materialize_unsupported";
-const ISSUE_DEREF_REQUIRES_REFERENCE: &str = "deref_requires_reference";
-const ISSUE_ARRAY_SPREAD_REQUIRES_LIST: &str = "array_spread_requires_lista";
-const ISSUE_VECTOR_CONSTRUCTOR_FORBIDS_SPREAD: &str = "vector_constructor_forbids_spread";
-const ISSUE_OBJECT_SPREAD_REQUIRES_TABULA: &str = "object_spread_requires_tabula";
-const ISSUE_OBJECT_FIELD_REQUIRES_VALUE: &str = "object_field_requires_value";
-const ISSUE_JSON_GENUS_CONVERSION_REQUIRES_JSON: &str =
-    "json_genus_conversion_requires_json_annotation";
 
 /// Scalar classification for byte refusals and failure-channel predicates.
 ///
@@ -241,13 +119,21 @@ impl CollectionConversionFamily {
 /// The issue name for a flat `lista ↦ tensor` refusal, or `None` when the
 /// error is not this pass's to report (`NonListaSource` means the pair never
 /// entered the row and checking continues elsewhere).
-fn list_to_tensor_issue(error: ListaToTensorError) -> Option<&'static str> {
+fn list_to_tensor_issue(error: ListaToTensorError) -> Option<radix_diagnostics::DiagnosticId> {
     match error {
         ListaToTensorError::NonListaSource => None,
-        ListaToTensorError::NestedLista => Some(ISSUE_LIST_TO_TENSOR_NESTED),
-        ListaToTensorError::ElementMismatch => Some(ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH),
-        ListaToTensorError::NonNumericElement => Some(ISSUE_LIST_TO_TENSOR_NON_NUMERIC),
-        ListaToTensorError::CapacityMismatch => Some(ISSUE_LIST_TO_TENSOR_CAPACITY_MISMATCH),
+        ListaToTensorError::NestedLista => {
+            Some(radix_diagnostics::DiagnosticId::ListToTensorNested)
+        }
+        ListaToTensorError::ElementMismatch => {
+            Some(radix_diagnostics::DiagnosticId::ListToTensorElementMismatch)
+        }
+        ListaToTensorError::NonNumericElement => {
+            Some(radix_diagnostics::DiagnosticId::ListToTensorNotNumeric)
+        }
+        ListaToTensorError::CapacityMismatch => {
+            Some(radix_diagnostics::DiagnosticId::ListToTensorCapacityMismatch)
+        }
     }
 }
 
@@ -272,11 +158,11 @@ pub(super) fn endian_read_length_issue(
     need: usize,
     window: Option<usize>,
     capacity: Option<usize>,
-) -> Option<&'static str> {
+) -> Option<radix_diagnostics::DiagnosticId> {
     match window {
-        Some(got) if got != need => Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH),
+        Some(got) if got != need => Some(radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch),
         _ if capacity.is_some_and(|capacity| capacity < need) => {
-            Some(ISSUE_BYTES_ENDIAN_WIDTH_MISMATCH)
+            Some(radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch)
         }
         _ => None,
     }
@@ -290,8 +176,8 @@ pub(super) fn endian_scalar_read_issue(
     width: Option<usize>,
     window: Option<usize>,
     capacity: Option<usize>,
-    unspecified_issue: &'static str,
-) -> Option<&'static str> {
+    unspecified_issue: radix_diagnostics::DiagnosticId,
+) -> Option<radix_diagnostics::DiagnosticId> {
     if !has_endian {
         return Some(unspecified_issue);
     }
@@ -686,10 +572,10 @@ pub(super) fn rounding_conversion_issue(
     from_real: bool,
     to_integer: bool,
     has_rounding_hint: bool,
-) -> Option<&'static str> {
+) -> Option<radix_diagnostics::DiagnosticId> {
     match (from_real && to_integer, has_rounding_hint) {
-        (true, false) => Some(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING),
-        (false, true) => Some(ISSUE_CONVERSION_VIA_UNKNOWN_HINT),
+        (true, false) => Some(radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding),
+        (false, true) => Some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint),
         _ => None,
     }
 }
@@ -699,13 +585,13 @@ pub(super) fn rounding_conversion_issue(
 pub(super) fn decimal_target_policy_issue<'a>(
     is_decimal_target: bool,
     hints: impl IntoIterator<Item = &'a str>,
-) -> Option<&'static str> {
+) -> Option<radix_diagnostics::DiagnosticId> {
     if !is_decimal_target {
         return None;
     }
     hints.into_iter().find_map(|hint| match hint {
-        "hex" | "bin" | "oct" => Some(ISSUE_DECIMAL_RADIX_HINT_REJECTED),
-        "be" | "le" => Some(ISSUE_DECIMAL_ENDIAN_HINT_REJECTED),
+        "hex" | "bin" | "oct" => Some(radix_diagnostics::DiagnosticId::DecimalRadixHintRejected),
+        "be" | "le" => Some(radix_diagnostics::DiagnosticId::DecimalEndiannessHintRejected),
         _ => None,
     })
 }
@@ -732,16 +618,16 @@ pub(super) fn ascii_format_pack_const_issue(
     source: &HirExpression,
     capacity: radix_types::IndexId,
     radix: Option<u32>,
-) -> Option<&'static str> {
+) -> Option<radix_diagnostics::DiagnosticId> {
     let value = static_integer_magnitude(source)?;
     if value < 0 {
-        return Some(ISSUE_ASCII_PACK_NEGATIVE_SOURCE);
+        return Some(radix_diagnostics::DiagnosticId::AsciiPackNegativeSource);
     }
     let IndexExpr::Literal(width) = types.get_index(capacity) else {
         return None;
     };
     let digits = ascii_pack_digit_count(value.unsigned_abs(), radix?);
-    (digits > *width).then_some(ISSUE_ASCII_PACK_WIDTH_OVERFLOW)
+    (digits > *width).then_some(radix_diagnostics::DiagnosticId::AsciiPackWidthOverflow)
 }
 
 /// Count digits needed to write `value` in `radix` (zero takes one digit).
@@ -793,19 +679,35 @@ fn static_exclusive_range_len(index: &HirExpression) -> Option<usize> {
 /// shared analyzer (an absent leaf type, an element mismatch) share the
 /// element-mismatch issue: both mean the literal's elements are not the
 /// target element's.
-fn rectangular_list_literal_issue(error: RectangularListaLiteralError) -> &'static str {
+fn rectangular_list_literal_issue(
+    error: RectangularListaLiteralError,
+) -> radix_diagnostics::DiagnosticId {
     match error {
-        RectangularListaLiteralError::NonNestedLiteral => ISSUE_LIST_TO_TENSOR_NESTED,
-        RectangularListaLiteralError::NonLiteralTarget => ISSUE_RECTANGULAR_LIST_LITERAL_TARGET,
-        RectangularListaLiteralError::Ragged => ISSUE_RECTANGULAR_LIST_LITERAL_RAGGED,
-        RectangularListaLiteralError::RowLengthMismatch => {
-            ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH
+        RectangularListaLiteralError::NonNestedLiteral => {
+            radix_diagnostics::DiagnosticId::ListToTensorNested
         }
-        RectangularListaLiteralError::ShapeMismatch => ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE,
-        RectangularListaLiteralError::Spread => ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD,
-        RectangularListaLiteralError::NonLiteralLeaf => ISSUE_RECTANGULAR_LIST_LITERAL_LEAF,
+        RectangularListaLiteralError::NonLiteralTarget => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralTarget
+        }
+        RectangularListaLiteralError::Ragged => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralRagged
+        }
+        RectangularListaLiteralError::RowLengthMismatch => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralRowLength
+        }
+        RectangularListaLiteralError::ShapeMismatch => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralShape
+        }
+        RectangularListaLiteralError::Spread => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralSpread
+        }
+        RectangularListaLiteralError::NonLiteralLeaf => {
+            radix_diagnostics::DiagnosticId::RectangularListLiteralLeaf
+        }
         RectangularListaLiteralError::AbsentLeafType
-        | RectangularListaLiteralError::ElementMismatch => ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH,
+        | RectangularListaLiteralError::ElementMismatch => {
+            radix_diagnostics::DiagnosticId::ListToTensorElementMismatch
+        }
     }
 }
 
@@ -876,7 +778,10 @@ impl TypeChecker<'_> {
         if let Type::Ref(_, inner) = self.types.get(self.resolve_inferred_type(expr_ty)) {
             *inner
         } else {
-            self.invalid_operand_types(ISSUE_DEREF_REQUIRES_REFERENCE, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::DerefRequiresReference,
+                span,
+            );
             self.error_type
         }
     }
@@ -967,7 +872,7 @@ impl TypeChecker<'_> {
         if target_marker.is_some() && self.is_byte_view_payload(target_payload) {
             // A read-only byte view names source storage and cannot be a
             // conversion destination; the target would need writable storage.
-            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return self.error_type;
         }
         // A byte view reads its payload bytes, so conversions use the same
@@ -1039,7 +944,10 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if recovery.is_none() && self.conversion_sink_is_policy_dependent() {
-            self.invalid_conversion(ISSUE_CONVERSION_VIA_POLICY_PARAM_INFERRED_SINK, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ConversionViaPolicyParamInferredSink,
+                span,
+            );
             return target_resolved;
         }
         if let Some(recovery_expr) = recovery.as_deref_mut() {
@@ -1276,11 +1184,17 @@ impl TypeChecker<'_> {
                 return self.reject_conversion_via_hint_unsupported(params, span);
             }
             if !rounded && !self.is_policy_word_conversion_source(source_ty) {
-                self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                    span,
+                );
                 return self.error_type;
             }
             if recovery.is_some() {
-                self.invalid_conversion(ISSUE_WORD_CONVERSION_RECOVERY_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::WordConversionRecoveryUnsupported,
+                    span,
+                );
             } else if self.float_word_conversion_can_fail(source, source_ty)
                 && self.body.error_sink.is_some()
             {
@@ -1359,12 +1273,16 @@ impl TypeChecker<'_> {
                 _ => false,
             };
             let issue = match shapes {
-                _ if axes_mismatch => "matrix_conversion_shape_mismatch",
-                (Some(_), Some(_)) => "matrix_conversion_requires_shaped_arrow",
-                _ if self.types.index_equals(source_shape, target_shape) => {
-                    "matrix_conversion_requires_shaped_arrow"
+                _ if axes_mismatch => {
+                    radix_diagnostics::DiagnosticId::MatrixConversionShapeMismatch
                 }
-                _ => ISSUE_UNSUPPORTED_CONVERSION,
+                (Some(_), Some(_)) => {
+                    radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
+                }
+                _ if self.types.index_equals(source_shape, target_shape) => {
+                    radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow
+                }
+                _ => radix_diagnostics::DiagnosticId::UnsupportedConversion,
             };
             self.invalid_conversion(issue, span);
             return self.error_type;
@@ -1598,7 +1516,10 @@ impl TypeChecker<'_> {
         if recovery.is_some()
             && self.is_infallible_numeric_truthiness_conversion(source_ty, target_resolved)
         {
-            self.invalid_conversion(ISSUE_BIVALENS_RECOVERY_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BoolRecoveryUnsupported,
+                span,
+            );
         }
 
         if let Some(error_ty) =
@@ -1724,7 +1645,10 @@ impl TypeChecker<'_> {
                 self.settle_conversion_result(recovery, source_ty, target_resolved, span);
                 return target_resolved;
             }
-            self.invalid_conversion(ISSUE_RECORD_CONVERSION_REQUIRES_RECONSTRUCTION, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::RecordConversionRequiresReconstruction,
+                span,
+            );
             return self.error_type;
         }
 
@@ -1768,7 +1692,7 @@ impl TypeChecker<'_> {
             .equals(self.resolve_inferred_type(source_ty), target_resolved)
             && !self.conversion_fallback_allowed(source_ty, target_resolved)
         {
-            self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return self.error_type;
         }
 
@@ -1864,7 +1788,10 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if !self.is_sermo_materialize_target(target_resolved) {
-            self.invalid_conversion(ISSUE_SERMO_MATERIALIZE_TARGET_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::StreamMaterializeTargetUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
         if propagates {
@@ -1935,12 +1862,15 @@ impl TypeChecker<'_> {
                 }
             }
             Type::Array(_) => {
-                self.invalid_conversion(ISSUE_INTERVALLUM_MATERIALIZE_LIST_ELEMENT_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::IntervalMaterializeListElementMismatch,
+                    span,
+                );
                 Some(self.error_type)
             }
             Type::Tensor(_, _) => {
                 self.invalid_conversion(
-                    ISSUE_INTERVALLUM_MATERIALIZE_TENSOR_ELEMENT_MISMATCH,
+                    radix_diagnostics::DiagnosticId::IntervalMaterializeTensorElementMismatch,
                     span,
                 );
                 Some(self.error_type)
@@ -1960,7 +1890,10 @@ impl TypeChecker<'_> {
         if self.is_intervallum_runtime_number_bound(bound) {
             return true;
         }
-        self.invalid_operand_types(ISSUE_INTERVALLUM_HELPER_BOUND_UNSUPPORTED, span);
+        self.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::IntervalHelperBoundUnsupported,
+            span,
+        );
         false
     }
 
@@ -1987,27 +1920,33 @@ impl TypeChecker<'_> {
 
         let issue = if source_is_value {
             match self.types.get(target_resolved) {
-                Type::Primitive(Primitive::Regex) => Some(ISSUE_VALUE_TO_REGEX_UNSUPPORTED),
-                _ if self.value_extraction_contains_unsupported_sized_numeric(target_resolved) => {
-                    Some(ISSUE_VALUE_TO_SIZED_NUMERIC_UNSUPPORTED)
+                Type::Primitive(Primitive::Regex) => {
+                    Some(radix_diagnostics::DiagnosticId::ValorToRegexUnsupported)
                 }
-                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_VALUE_TO_CURSOR_BOUNDARY),
+                _ if self.value_extraction_contains_unsupported_sized_numeric(target_resolved) => {
+                    Some(radix_diagnostics::DiagnosticId::ValorToSizedNumericUnsupported)
+                }
+                Type::Cursor(_) | Type::AsyncCursor(_, _) => {
+                    Some(radix_diagnostics::DiagnosticId::ValorToCursorBoundary)
+                }
                 Type::Promise(_) | Type::PromiseFailable(_, _) => {
-                    Some(ISSUE_VALUE_TO_PROMISSUM_BOUNDARY)
+                    Some(radix_diagnostics::DiagnosticId::ValorToPromiseBoundary)
                 }
                 _ if self.value_extraction_contains_non_text_map_key(target_resolved) => {
-                    Some(ISSUE_CONVERSION_MAP_KEY_NOT_TEXT)
+                    Some(radix_diagnostics::DiagnosticId::ConversionMapKeyNotString)
                 }
                 _ => None,
             }
         } else if target_is_value {
             match self.types.get(source_resolved) {
                 Type::Promise(_) | Type::PromiseFailable(_, _) => {
-                    Some(ISSUE_PROMISSUM_TO_VALUE_BOUNDARY)
+                    Some(radix_diagnostics::DiagnosticId::PromiseToValorBoundary)
                 }
-                Type::Cursor(_) | Type::AsyncCursor(_, _) => Some(ISSUE_CURSOR_TO_VALUE_BOUNDARY),
+                Type::Cursor(_) | Type::AsyncCursor(_, _) => {
+                    Some(radix_diagnostics::DiagnosticId::CursorToValorBoundary)
+                }
                 _ if self.value_extraction_contains_non_text_map_key(source_resolved) => {
-                    Some(ISSUE_CONVERSION_MAP_KEY_NOT_TEXT)
+                    Some(radix_diagnostics::DiagnosticId::ConversionMapKeyNotString)
                 }
                 _ => None,
             }
@@ -2041,7 +1980,10 @@ impl TypeChecker<'_> {
                 if self.json_structs.contains(def_id) {
                     Some(target_resolved)
                 } else {
-                    self.invalid_conversion(ISSUE_JSON_GENUS_CONVERSION_REQUIRES_JSON, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::JsonClassConversionRequiresJsonAnnotation,
+                        span,
+                    );
                     Some(self.error_type)
                 }
             }
@@ -2218,7 +2160,7 @@ impl TypeChecker<'_> {
                 (!(self.is_inf_type(source_ty)
                     && (self.conversion_has_endian_hint(params)
                         || self.conversion_has_symbolic_policy(params))))
-                .then_some(ISSUE_NUMERIC_TO_BYTES_UNSPECIFIED)
+                .then_some(radix_diagnostics::DiagnosticId::NumericToBytesUnspecified)
             }
             (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Number) => {
                 self.bytes_to_number_issue(source, source_ty, target_resolved, params)
@@ -2227,7 +2169,7 @@ impl TypeChecker<'_> {
                 self.bytes_to_float_issue(source, source_ty, target_resolved, params)
             }
             (PrimitiveConversionFamily::Bytes, PrimitiveConversionFamily::Bivalens) => {
-                Some(ISSUE_BYTES_TO_BIVALENS_UNSUPPORTED)
+                Some(radix_diagnostics::DiagnosticId::BytesToBoolUnsupported)
             }
             _ => None,
         };
@@ -2252,14 +2194,14 @@ impl TypeChecker<'_> {
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
-    ) -> Option<&'static str> {
+    ) -> Option<radix_diagnostics::DiagnosticId> {
         endian_scalar_read_issue(
             self.conversion_has_endian_hint(params) || self.conversion_has_symbolic_policy(params),
             self.is_inf_type(target_resolved),
             endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
             self.bounded_bytes_literal_capacity(source_ty),
-            ISSUE_BYTES_TO_NUMBER_UNSPECIFIED,
+            radix_diagnostics::DiagnosticId::BytesToIntUnspecified,
         )
     }
 
@@ -2273,14 +2215,14 @@ impl TypeChecker<'_> {
         source_ty: TypeId,
         target_resolved: TypeId,
         params: &[Symbol],
-    ) -> Option<&'static str> {
+    ) -> Option<radix_diagnostics::DiagnosticId> {
         endian_scalar_read_issue(
             self.conversion_has_endian_hint(params) || self.conversion_has_symbolic_policy(params),
             false,
             endian_read_width_bytes(self.types.get(target_resolved)),
             self.static_bytes_window_len(source),
             self.bounded_bytes_literal_capacity(source_ty),
-            ISSUE_BYTES_TO_FLOAT_UNSPECIFIED,
+            radix_diagnostics::DiagnosticId::BytesToFloatUnspecified,
         )
     }
 
@@ -2382,8 +2324,11 @@ impl TypeChecker<'_> {
             return Ok(true);
         }
         match rounding_conversion_issue(from_real, to_integer, hint.is_some()) {
-            Some(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING) => {
-                self.invalid_conversion(ISSUE_FLOAT_TO_INTEGER_REQUIRES_ROUNDING, span);
+            Some(radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding) => {
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding,
+                    span,
+                );
                 Err(())
             }
             Some(issue) => {
@@ -2408,7 +2353,7 @@ impl TypeChecker<'_> {
         &self,
         target_resolved: TypeId,
         params: &[Symbol],
-    ) -> Option<&'static str> {
+    ) -> Option<radix_diagnostics::DiagnosticId> {
         let is_decimal_target = matches!(
             self.types.get(target_resolved),
             Type::Primitive(Primitive::Decimal)
@@ -2456,7 +2401,10 @@ impl TypeChecker<'_> {
                     self.primitive_conversion_family(source_ty),
                     PrimitiveConversionFamily::Number
                 ) {
-                    self.invalid_conversion(ISSUE_UNSUPPORTED_CONVERSION, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 // `n ↦ ascii<N> via hex` is integer digit packing; a scaled
@@ -2469,7 +2417,10 @@ impl TypeChecker<'_> {
                     Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
                 ) || self.is_decimal_param_type(source_ty)
                 {
-                    self.invalid_conversion(ISSUE_DECIMAL_RADIX_HINT_REJECTED, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::DecimalRadixHintRejected,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
 
@@ -2489,7 +2440,10 @@ impl TypeChecker<'_> {
                             let witness = self.types.intern_index(IndexExpr::Literal(digits));
                             self.constrain_index_equal(capacity, witness, span);
                         } else if !has_recovery {
-                            self.invalid_conversion(ISSUE_ASCII_PACK_NEGATIVE_SOURCE, span);
+                            self.invalid_conversion(
+                                radix_diagnostics::DiagnosticId::AsciiPackNegativeSource,
+                                span,
+                            );
                             return Some(self.error_type);
                         }
                     }
@@ -2510,7 +2464,10 @@ impl TypeChecker<'_> {
                 Some(target_resolved)
             }
             Type::Primitive(Primitive::Ascii) => {
-                self.invalid_conversion(ISSUE_ASCII_FORMAT_HINT_NOT_CAPACITY, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::SemanticAsciiFormatHintNotCapacity016,
+                    span,
+                );
                 Some(self.error_type)
             }
             _ => None,
@@ -2567,8 +2524,8 @@ impl TypeChecker<'_> {
         let target_promissum = matches!(self.types.get(target_resolved), Type::Promise(_));
 
         let issue = match (source_promissum, target_promissum) {
-            (false, true) => Some(ISSUE_PROMISSUM_TARGET_BOUNDARY),
-            (true, false) => Some(ISSUE_PROMISSUM_SOURCE_BOUNDARY),
+            (false, true) => Some(radix_diagnostics::DiagnosticId::PromiseTargetBoundary),
+            (true, false) => Some(radix_diagnostics::DiagnosticId::PromiseSourceBoundary),
             _ => None,
         };
 
@@ -2643,9 +2600,9 @@ impl TypeChecker<'_> {
         };
         if decoded_len > *capacity {
             let issue = if ascii {
-                ISSUE_ASCII_LITERAL_TOO_LONG
+                radix_diagnostics::DiagnosticId::AsciiLiteralTooLong
             } else {
-                ISSUE_TEXT_LITERAL_TOO_LONG
+                radix_diagnostics::DiagnosticId::StringLiteralTooLong
             };
             self.invalid_operand_types_with_args(
                 issue,
@@ -3221,16 +3178,19 @@ impl TypeChecker<'_> {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
                     let Some(field_ty) = fields.get(name).copied() else {
                         let error_span = field.value.as_ref().map_or(span, |expr| expr.span);
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::VariableUndefined,
-                            ISSUE_UNKNOWN_RECORD_FIELD,
+                            radix_diagnostics::DiagnosticId::UnknownRecordField,
                             error_span,
                         );
                         continue;
                     };
                     supplied.insert(*name);
                     let Some(value) = &mut field.value else {
-                        self.invalid_operand_types(ISSUE_OBJECT_FIELD_REQUIRES_VALUE, span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ObjectFieldRequiresValue,
+                            span,
+                        );
                         continue;
                     };
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
@@ -3239,20 +3199,20 @@ impl TypeChecker<'_> {
                         value,
                         value_ty,
                         Some(field_ty),
-                        "bounded_buffer_named_place",
+                        radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
                     );
                     self.unify_carrier_assign(
                         value_ty,
                         field_ty,
                         value.span,
-                        ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
                     );
                 }
                 HirObjectKey::Computed(expr) => {
                     self.check_expr(expr);
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::VariableUndefined,
-                        ISSUE_UNKNOWN_RECORD_FIELD,
+                        radix_diagnostics::DiagnosticId::UnknownRecordField,
                         expr.span,
                     );
                 }
@@ -3269,7 +3229,7 @@ impl TypeChecker<'_> {
         }
         for name in fields.keys() {
             if !supplied.contains(name) {
-                self.undefined_member(ISSUE_RATIO_FIELD_MISSING, span);
+                self.undefined_member(radix_diagnostics::DiagnosticId::RatioFieldMissing, span);
             }
         }
     }
@@ -3304,7 +3264,7 @@ impl TypeChecker<'_> {
             recovery_ty,
             target_resolved,
             recovery.span,
-            ISSUE_CONVERSION_RECOVERY_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::ConversionRecoveryTypeMismatch,
         );
     }
 
@@ -3328,10 +3288,13 @@ impl TypeChecker<'_> {
                 source_ty,
                 text,
                 source.span,
-                ISSUE_REGEX_CONVERSION_OPERAND_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::RegexConversionOperandTypeMismatch,
             );
         } else if !self.is_text(source_resolved) {
-            self.invalid_conversion(ISSUE_REGEX_OPERAND_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::RegexOperandUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
 
@@ -3341,7 +3304,10 @@ impl TypeChecker<'_> {
         // conversion can still fail to compile its pattern at runtime and
         // therefore follows the text-channel predicate below.
         if recovery_present {
-            self.invalid_conversion(ISSUE_REGEX_RECOVERY_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::RegexRecoveryUnsupported,
+                span,
+            );
         }
         None
     }

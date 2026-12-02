@@ -28,9 +28,11 @@ use super::*;
 use radix_lexer::Span;
 
 /// Issue emitted when a map or ledger key fails semantic hash eligibility.
-pub(super) const ISSUE_TABULA_KEY_NOT_HASHABLE: &str = "tabula_key_not_hashable";
+pub(super) const ISSUE_TABULA_KEY_NOT_HASHABLE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::MapKeyNotHashable;
 /// Issue emitted when a set element fails semantic hash eligibility.
-pub(super) const ISSUE_COPIA_ELEMENT_NOT_HASHABLE: &str = "copia_element_not_hashable";
+pub(super) const ISSUE_COPIA_ELEMENT_NOT_HASHABLE: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::CopiaElementNotHashable;
 
 impl TypeChecker<'_> {
     /// Diagnose ineligible collection keys/elements reachable through `ty`.
@@ -48,7 +50,7 @@ impl TypeChecker<'_> {
         let mut found = Vec::new();
         self.collect_key_violations(ty, &mut FxHashSet::default(), &mut found);
         for issue in found {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         }
     }
 
@@ -64,7 +66,7 @@ impl TypeChecker<'_> {
         &self,
         ty: TypeId,
         seen: &mut FxHashSet<TypeId>,
-        found: &mut Vec<&'static str>,
+        found: &mut Vec<radix_diagnostics::DiagnosticId>,
     ) {
         if !seen.insert(ty) {
             return;

@@ -34,42 +34,32 @@
 use super::*;
 
 // Structured issue slugs shared by literal validation and diagnostic presentation.
-const ISSUE_ASCII_LITERAL_INVALID_ESCAPE: &str = "ascii_literal_invalid_escape";
-const ISSUE_ASCII_LITERAL_NON_ASCII_SCALAR: &str = "ascii_literal_non_ascii_scalar";
-const ISSUE_ASCII_LITERAL_UNESCAPED_CONTROL: &str = "ascii_literal_unescaped_control";
-const ISSUE_JSON_DUPLICATE_KEY: &str = "json_duplicate_key";
-const ISSUE_JSON_MAP_KEY_MUST_BE_TEXT: &str = "json_map_key_must_be_textus";
-const ISSUE_JSON_NESTED_VALUE_REQUIRES_VALUE: &str = "json_nested_value_requires_valor";
-const ISSUE_JSON_VALUE_TYPE_MISMATCH: &str = "json_value_type_mismatch";
-const ISSUE_BYTES_LITERAL_INVALID_CHARACTER: &str = "octeti_literal_invalid_character";
-const ISSUE_BYTES_LITERAL_ODD_DIGIT_COUNT: &str = "octeti_literal_odd_digit_count";
 
 impl TypeChecker<'_> {
-    /// Append a structured error with an issue slug and primary source span.
+    /// Append a structured error identified by a central [`radix_diagnostics::DiagnosticId`].
     ///
-    /// Does not stop checking or render localized text. The caller chooses the
-    /// error kind and an issue understood by diagnostic presentation.
-    pub fn error_issue(
+    /// Does not stop checking or render localized text.
+    pub fn error_id(
         &mut self,
         kind: SemanticErrorKind,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
     ) {
-        self.error_issue_with_args(kind, issue, span, &[]);
+        self.error_id_with_args(kind, id, span, &[]);
     }
 
-    /// Append an issue-bearing error with owned, named presentation arguments.
+    /// Append a structured error with owned, named presentation arguments.
     ///
-    /// `args` may be empty. Argument names must match the selected issue's
+    /// `args` may be empty. Argument names must match the selected diagnostic's
     /// message contract; this helper does not validate names or localize values.
-    pub fn error_issue_with_args(
+    pub fn error_id_with_args(
         &mut self,
         kind: SemanticErrorKind,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        let mut error = super::diagnostic_ids::typecheck_error(kind, issue, span);
+        let mut error = SemanticError::from_id(id, kind, span);
         for (name, value) in args {
             error = error.with_arg(name, value);
         }
@@ -80,16 +70,24 @@ impl TypeChecker<'_> {
     ///
     /// Attaches the compiler's `copy` suggestion; the caller establishes that
     /// explicit copying is the relevant remedy before choosing this helper.
-    pub fn reject_own_bind(&mut self, issue: &'static str, span: radix_lexer::Span) {
+    pub fn reject_own_bind(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
         self.errors.push(
-            super::diagnostic_ids::typecheck_error(SemanticErrorKind::ModeMismatch, issue, span)
+            SemanticError::from_id(id, SemanticErrorKind::ModeMismatch, span)
                 .with_arg("suggestion", crate::SUGGESTION_COPY),
         );
     }
 
-    /// Append an operand-types error for `issue`; the caller handles recovery.
-    pub fn invalid_operand_types(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::OperandTypesInvalid, issue, span);
+    /// Append an operand-types error for `id`; the caller handles recovery.
+    pub fn invalid_operand_types(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
+        self.error_id(SemanticErrorKind::OperandTypesInvalid, id, span);
     }
 
     /// Record a runtime type use and reject compiler-only tensor policy markers in it.
@@ -104,9 +102,9 @@ impl TypeChecker<'_> {
             .types
             .contains_tensor_edge_policy(self.resolve_inferred_type(ty))
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "tensor_edge_policy_marker_not_runtime_value",
+                radix_diagnostics::DiagnosticId::TensorEdgePolicyMarkerNotRuntimeValue,
                 span,
             );
         }
@@ -115,26 +113,30 @@ impl TypeChecker<'_> {
     /// Append an operand-types error with named arguments, allowing an empty slice.
     pub fn invalid_operand_types_with_args(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        self.error_issue_with_args(SemanticErrorKind::OperandTypesInvalid, issue, span, args);
+        self.error_id_with_args(SemanticErrorKind::OperandTypesInvalid, id, span, args);
     }
 
     /// Append a missing-member error; no member lookup is performed here.
-    pub fn undefined_member(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::MemberUndefined, issue, span);
+    pub fn undefined_member(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
+        self.error_id(SemanticErrorKind::MemberUndefined, id, span);
     }
 
     /// Append a missing-member error with caller-supplied details; empty arguments are allowed.
     pub fn undefined_member_with_args(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        self.error_issue_with_args(SemanticErrorKind::MemberUndefined, issue, span, args);
+        self.error_id_with_args(SemanticErrorKind::MemberUndefined, id, span, args);
     }
 
     /// Append an availability refusal naming the method or declaration.
@@ -143,17 +145,13 @@ impl TypeChecker<'_> {
     /// empty one. The caller has already selected the matching availability row.
     pub fn unavailable_declaration(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         method: impl Into<String>,
         reason: Option<String>,
     ) {
-        let mut error = super::diagnostic_ids::typecheck_error(
-            SemanticErrorKind::UnavailableDeclaration,
-            issue,
-            span,
-        )
-        .with_arg("method", method);
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::UnavailableDeclaration, span)
+            .with_arg("method", method);
         if let Some(reason) = reason {
             error = error.with_arg("reason", reason);
         }
@@ -161,42 +159,50 @@ impl TypeChecker<'_> {
     }
 
     /// Append an immutable-assignment error at the attempted store.
-    pub fn immutable_assignment(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::ImmutableAssignment, issue, span);
+    pub fn immutable_assignment(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
+        self.error_id(SemanticErrorKind::ImmutableAssignment, id, span);
     }
 
     /// Append an immutable-assignment error with named details, or none for an empty slice.
     pub fn immutable_assignment_with_args(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        self.error_issue_with_args(SemanticErrorKind::ImmutableAssignment, issue, span, args);
+        self.error_id_with_args(SemanticErrorKind::ImmutableAssignment, id, span, args);
     }
 
     /// Append a missing-annotation error; inference and recovery remain with the caller.
-    pub fn missing_type_annotation(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::TypeAnnotationAbsent, issue, span);
+    pub fn missing_type_annotation(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
+        self.error_id(SemanticErrorKind::TypeAnnotationAbsent, id, span);
     }
 
     /// Append a conversion-invalid error without choosing a recovery type.
-    pub fn invalid_conversion(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::ConversionInvalid, issue, span);
+    pub fn invalid_conversion(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        span: radix_lexer::Span,
+    ) {
+        self.error_id(SemanticErrorKind::ConversionInvalid, id, span);
     }
 
     /// Append a conversion-invalid error with static named values; an empty slice is valid.
     pub fn invalid_conversion_with_args(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, &'static str)],
     ) {
-        let mut error = super::diagnostic_ids::typecheck_error(
-            SemanticErrorKind::ConversionInvalid,
-            issue,
-            span,
-        );
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::ConversionInvalid, span);
         for (name, value) in args {
             error = error.with_arg(name, *value);
         }
@@ -204,27 +210,27 @@ impl TypeChecker<'_> {
     }
 
     /// Append a non-callable error without rechecking the callee or its arguments.
-    pub fn not_callable(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::NonCallable, issue, span);
+    pub fn not_callable(&mut self, id: radix_diagnostics::DiagnosticId, span: radix_lexer::Span) {
+        self.error_id(SemanticErrorKind::NonCallable, id, span);
     }
 
     /// Append an arity-mismatch error without supplying expected/actual counts.
-    pub fn wrong_arity(&mut self, issue: &'static str, span: radix_lexer::Span) {
-        self.error_issue(SemanticErrorKind::ArityMismatch, issue, span);
+    pub fn wrong_arity(&mut self, id: radix_diagnostics::DiagnosticId, span: radix_lexer::Span) {
+        self.error_id(SemanticErrorKind::ArityMismatch, id, span);
     }
 
     /// Append an arity-mismatch error carrying one named presentation value.
     ///
-    /// `name` identifies the issue's expected argument, not a source identifier.
+    /// `name` identifies the diagnostic's expected argument, not a source identifier.
     pub fn wrong_arity_with_arg(
         &mut self,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         name: &'static str,
         value: impl Into<String>,
     ) {
         self.errors.push(
-            super::diagnostic_ids::typecheck_error(SemanticErrorKind::ArityMismatch, issue, span)
+            SemanticError::from_id(id, SemanticErrorKind::ArityMismatch, span)
                 .with_arg(name, value),
         );
     }
@@ -892,9 +898,9 @@ impl TypeChecker<'_> {
                         .integer_range()
                         .is_some_and(|(_, hi)| i128::from(*value) <= hi);
                     if !in_range {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            MODULAR_WORD_LITERAL_OUT_OF_RANGE,
+                            radix_diagnostics::DiagnosticId::ModularWordLiteralOutOfRange,
                             span,
                         );
                         return self.error_type;
@@ -904,9 +910,9 @@ impl TypeChecker<'_> {
                     // The lexer now carries a u64 magnitude, so the signed
                     // number cap that used to be lexical lives here: magnitudes
                     // above i64::MAX need a `u64` or unbounded `inf` target.
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        NUMBER_LITERAL_OUT_OF_RANGE,
+                        radix_diagnostics::DiagnosticId::IntLiteralOutOfRange,
                         span,
                     );
                     self.error_type
@@ -1128,9 +1134,9 @@ impl TypeChecker<'_> {
         let digits = interner.resolve(text);
         let Some((mantissa, exp10)) = radix_types::numeric_width::decimal_text_to_scaled(digits)
         else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                DECIMAL_LITERAL_UNPARSEABLE,
+                radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
                 span,
             );
             return Some(self.error_type);
@@ -1174,9 +1180,9 @@ impl TypeChecker<'_> {
 
     /// Emit the decimal range issue and return the checker error sentinel.
     fn decimal_literal_out_of_range(&mut self, span: radix_lexer::Span) -> TypeId {
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            DECIMAL_LITERAL_OUT_OF_RANGE,
+            radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
             span,
         );
         self.error_type
@@ -1248,7 +1254,7 @@ impl TypeChecker<'_> {
             if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
                 if scalar_count > *capacity {
                     self.invalid_operand_types_with_args(
-                        "textus_literal_too_long",
+                        radix_diagnostics::DiagnosticId::StringLiteralTooLong,
                         span,
                         &[("capacity", capacity.to_string())],
                     );
@@ -1295,7 +1301,7 @@ impl TypeChecker<'_> {
                     if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
                         if decoded.len() as u64 > *capacity {
                             self.invalid_operand_types_with_args(
-                                "ascii_literal_too_long",
+                                radix_diagnostics::DiagnosticId::AsciiLiteralTooLong,
                                 span,
                                 &[("capacity", capacity.to_string())],
                             );
@@ -1327,7 +1333,7 @@ impl TypeChecker<'_> {
             }
             Err(radix_lexer::ascii_literal::AsciiLiteralError::NonAsciiScalar(ch)) => {
                 self.invalid_operand_types_with_args(
-                    ISSUE_ASCII_LITERAL_NON_ASCII_SCALAR,
+                    radix_diagnostics::DiagnosticId::AsciiLiteralNotAsciiScalar,
                     span,
                     &[("character", ch.to_string())],
                 );
@@ -1335,14 +1341,17 @@ impl TypeChecker<'_> {
             }
             Err(radix_lexer::ascii_literal::AsciiLiteralError::UnescapedControl(ch)) => {
                 self.invalid_operand_types_with_args(
-                    ISSUE_ASCII_LITERAL_UNESCAPED_CONTROL,
+                    radix_diagnostics::DiagnosticId::AsciiLiteralUnescapedControl,
                     span,
                     &[("codepoint", format!("{:04X}", ch as u32))],
                 );
                 self.error_type
             }
             Err(radix_lexer::ascii_literal::AsciiLiteralError::InvalidEscape) => {
-                self.invalid_operand_types(ISSUE_ASCII_LITERAL_INVALID_ESCAPE, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::AsciiLiteralInvalidEscape,
+                    span,
+                );
                 self.error_type
             }
         }
@@ -1361,14 +1370,17 @@ impl TypeChecker<'_> {
             Ok(_) => self.bytes_type(),
             Err(radix_lexer::byte_literal::OctetiLiteralError::InvalidCharacter(ch)) => {
                 self.invalid_operand_types_with_args(
-                    ISSUE_BYTES_LITERAL_INVALID_CHARACTER,
+                    radix_diagnostics::DiagnosticId::BytesLiteralInvalidCharacter,
                     span,
                     &[("character", ch.to_string())],
                 );
                 self.error_type
             }
             Err(radix_lexer::byte_literal::OctetiLiteralError::OddDigitCount) => {
-                self.invalid_operand_types(ISSUE_BYTES_LITERAL_ODD_DIGIT_COUNT, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::BytesLiteralOddDigitCount,
+                    span,
+                );
                 self.error_type
             }
         }
@@ -1415,9 +1427,9 @@ impl TypeChecker<'_> {
         let text = self.text_type();
         if !self.types.is_assignable(text, key_ty) {
             let key_span = members.first().map_or(span, |member| member.key_span);
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_JSON_MAP_KEY_MUST_BE_TEXT,
+                radix_diagnostics::DiagnosticId::JsonMapKeyMustBeString,
                 key_span,
             );
             return self.json_type();
@@ -1433,9 +1445,9 @@ impl TypeChecker<'_> {
         for member in members {
             let nested = matches!(member.value, JsonValue::Object(_) | JsonValue::Array(_));
             if nested && !accepts_nested {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_JSON_NESTED_VALUE_REQUIRES_VALUE,
+                    radix_diagnostics::DiagnosticId::JsonNestedValueRequiresValor,
                     member.key_span,
                 );
                 ok = false;
@@ -1444,9 +1456,9 @@ impl TypeChecker<'_> {
 
             let inferred = self.json_scalar_value_type(&member.value);
             if !(self.types.is_assignable(inferred, value_ty) || nested && accepts_nested) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_JSON_VALUE_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::JsonValueTypeMismatch,
                     member.key_span,
                 );
                 ok = false;
@@ -1490,7 +1502,7 @@ impl TypeChecker<'_> {
                     let key_text = interner.resolve(member.key);
                     if !seen.insert(key_text) {
                         self.invalid_operand_types_with_args(
-                            ISSUE_JSON_DUPLICATE_KEY,
+                            radix_diagnostics::DiagnosticId::JsonDuplicateKey,
                             member.key_span,
                             &[("key", key_text.to_owned())],
                         );
@@ -1515,7 +1527,3 @@ impl TypeChecker<'_> {
 }
 
 // Numeric literal refusals remain distinct so presentation can explain the carrier limit.
-const MODULAR_WORD_LITERAL_OUT_OF_RANGE: &str = "modular_word_literal_out_of_range";
-const NUMBER_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
-const DECIMAL_LITERAL_UNPARSEABLE: &str = "decimal_literal_unparseable";
-const DECIMAL_LITERAL_OUT_OF_RANGE: &str = "decimal_literal_out_of_range";

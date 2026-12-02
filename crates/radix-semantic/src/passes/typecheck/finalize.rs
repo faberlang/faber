@@ -87,9 +87,9 @@ impl TypeChecker<'_> {
                 }
             }
             if has_unsolved_hole {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::LoweringError,
-                    "policy_hole_unsolved",
+                    radix_diagnostics::DiagnosticId::PolicyHoleUnsolved,
                     call.span,
                 );
                 continue;
@@ -513,7 +513,12 @@ impl TypeChecker<'_> {
     /// later passes and generated code treat their `TypeId`s as stable contract
     /// facts. Missing constraints become missing-annotation diagnostics. `None` is left alone;
     /// a present slot is written back even when its canonical result still contains a hole.
-    fn finalize_decl_type(&mut self, ty: &mut Option<TypeId>, span: Span, issue: &'static str) {
+    fn finalize_decl_type(
+        &mut self,
+        ty: &mut Option<TypeId>,
+        span: Span,
+        issue: radix_diagnostics::DiagnosticId,
+    ) {
         if let Some(current) = *ty {
             self.collect_hole_shape_warnings(current, span);
             let canonical = self.canonicalize_type(current);
@@ -525,7 +530,12 @@ impl TypeChecker<'_> {
 
     /// Normalize a mandatory field slot, warning before writeback and reporting unresolved
     /// inference with the caller's issue. Unlike an optional declaration, this always has a type.
-    fn finalize_required_type(&mut self, ty: &mut TypeId, span: Span, issue: &'static str) {
+    fn finalize_required_type(
+        &mut self,
+        ty: &mut TypeId,
+        span: Span,
+        issue: radix_diagnostics::DiagnosticId,
+    ) {
         self.collect_hole_shape_warnings(*ty, span);
         let canonical = self.canonicalize_type(*ty);
         self.report_unresolved_type_inference(canonical, span, issue);
@@ -553,7 +563,7 @@ impl TypeChecker<'_> {
             if !self.report_unresolved_type_inference(
                 canonical,
                 span,
-                "cannot_infer_expression_type",
+                radix_diagnostics::DiagnosticId::CannotInferExpressionType,
             ) {
                 self.validate_complex_types_in(canonical, span);
                 *ty = Some(canonical);
@@ -582,7 +592,10 @@ impl TypeChecker<'_> {
             _ => return,
         };
         if self.is_infer(element) {
-            self.missing_type_annotation("cannot_infer_empty_list_element_type", expr.span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::CannotInferEmptyListElementType,
+                expr.span,
+            );
         }
     }
 
@@ -594,7 +607,7 @@ impl TypeChecker<'_> {
         &mut self,
         ty: TypeId,
         span: Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         if self.is_infer(ty) {
             self.missing_type_annotation(issue, span);
@@ -604,13 +617,19 @@ impl TypeChecker<'_> {
             self.types.get(self.resolve_inferred_type(ty)),
             Type::MarkerHole { .. }
         ) {
-            self.missing_type_annotation("marker_width_unsolved", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::MarkerWidthUnsolved,
+                span,
+            );
             return true;
         }
         // An unsolved union hole is an error, not a shape warning. Inspect supported compound
         // forms too: an unconstrained list element must not hide behind a known outer type.
         if self.type_has_unsolved_union_hole(ty) {
-            self.missing_type_annotation("cannot_infer_union_type", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::CannotInferUnionType,
+                span,
+            );
             return true;
         }
         if self.tensor_shape_has_unresolved_hole(ty) {
@@ -621,16 +640,18 @@ impl TypeChecker<'_> {
                 | Type::BoundedBytes { .. }
                 | Type::Words { .. }
                 | Type::Pages { .. }
-                | Type::BoundedArray { .. } => "bounded_capacity_unsolved",
-                _ => "cannot_infer_tensor_shape",
+                | Type::BoundedArray { .. } => {
+                    radix_diagnostics::DiagnosticId::BoundedCapacityUnsolved
+                }
+                _ => radix_diagnostics::DiagnosticId::CannotInferTensorShape,
             };
             self.missing_type_annotation(issue, span);
             return true;
         }
         if self.type_has_unsolved_policy_hole(ty) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::LoweringError,
-                "policy_hole_unsolved",
+                radix_diagnostics::DiagnosticId::PolicyHoleUnsolved,
                 span,
             );
             return true;
@@ -722,9 +743,9 @@ impl TypeChecker<'_> {
     fn finalize_non_inferred_policy_slot(&mut self, ty: &mut TypeId, span: Span) {
         let canonical = self.canonicalize_type(*ty);
         if self.type_has_unsolved_policy_hole(canonical) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::LoweringError,
-                "policy_hole_unsolved",
+                radix_diagnostics::DiagnosticId::PolicyHoleUnsolved,
                 span,
             );
         }
@@ -841,7 +862,7 @@ impl TypeChecker<'_> {
         &mut self,
         var: InferVar,
         kind: WarningKind,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         type_arg: &'static str,
         span: Span,
         value: &str,
@@ -858,9 +879,8 @@ impl TypeChecker<'_> {
         if !first {
             return;
         }
-        let error =
-            super::diagnostic_ids::typecheck_error(SemanticErrorKind::Warning(kind), issue, span)
-                .with_arg(type_arg, value.to_owned());
+        let error = SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span)
+            .with_arg(type_arg, value.to_owned());
         self.errors.push(error);
     }
 
@@ -894,7 +914,7 @@ impl TypeChecker<'_> {
                         self.warn_hole_shape_once(
                             var,
                             WarningKind::MonomorphicHoleSolvedToUnion,
-                            "monomorphic_hole_solved_to_union",
+                            radix_diagnostics::DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
                             "union",
                             span,
                             &display,
@@ -917,7 +937,7 @@ impl TypeChecker<'_> {
                     self.warn_hole_shape_once(
                         var,
                         WarningKind::UnionHoleSolvedMonomorphically,
-                        "union_hole_solved_monomorphically",
+                        radix_diagnostics::DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
                         "type",
                         span,
                         &display,
@@ -1009,11 +1029,15 @@ impl TypeChecker<'_> {
         if function.field_walk_template {
             return;
         }
-        self.finalize_decl_type(&mut function.ret_ty, span, "cannot_infer_return_type");
+        self.finalize_decl_type(
+            &mut function.ret_ty,
+            span,
+            radix_diagnostics::DiagnosticId::CannotInferReturnType,
+        );
         self.finalize_decl_type(
             &mut function.err_ty,
             span,
-            "cannot_infer_alternate_exit_type",
+            radix_diagnostics::DiagnosticId::CannotInferAlternateExitType,
         );
         for param in &mut function.params {
             self.finalize_param_type(param);
@@ -1055,7 +1079,11 @@ impl TypeChecker<'_> {
         if let (Some(ty), Some(init)) = (local.ty, local.init.as_ref()) {
             self.solve_bounded_array_capacity_from_literal(ty, init);
         }
-        self.finalize_decl_type(&mut local.ty, span, "cannot_infer_variable_type");
+        self.finalize_decl_type(
+            &mut local.ty,
+            span,
+            radix_diagnostics::DiagnosticId::CannotInferVariableType,
+        );
 
         walk_local_mut(self, local);
     }
@@ -1072,7 +1100,7 @@ impl HirVisitorMut for TypeChecker<'_> {
                 self.finalize_decl_type(
                     &mut const_item.ty,
                     const_item.value.span,
-                    "cannot_infer_constant_type",
+                    radix_diagnostics::DiagnosticId::CannotInferConstantType,
                 );
                 self.visit_expr_mut(&mut const_item.value);
             }
@@ -1117,7 +1145,11 @@ impl HirVisitorMut for TypeChecker<'_> {
 
     /// Fields have mandatory type slots; normalize before walking any default expression.
     fn visit_field_mut(&mut self, field: &mut HirField) {
-        self.finalize_required_type(&mut field.ty, field.span, "cannot_infer_field_type");
+        self.finalize_required_type(
+            &mut field.ty,
+            field.span,
+            radix_diagnostics::DiagnosticId::CannotInferFieldType,
+        );
 
         walk_field_mut(self, field);
     }

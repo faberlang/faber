@@ -24,13 +24,6 @@ use radix_hir::{HirAnnotation, HirAnnotationValue, HirExpressionKind, HirField, 
 
 // Declaration eligibility, field representation, and naming failures stay distinct
 // so diagnostics can explain which part of the JSON contract was refused.
-const ISSUE_JSON_FIELD_ANNOTATION_OUTSIDE_JSON_GENUS: &str =
-    "json_field_annotation_outside_json_genus";
-const ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED: &str = "json_genus_field_type_unsupported";
-const ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXT: &str = "json_genus_map_key_not_textus";
-const ISSUE_JSON_GENUS_NESTED_REQUIRES_JSON: &str = "json_genus_nested_requires_json";
-const ISSUE_JSON_FIELD_ANNOTATION_OPTION: &str = "json_field_annotation_option";
-const ISSUE_JSON_FIELD_NOMEN_EMPTY: &str = "json_field_nomen_empty";
 
 impl TypeChecker<'_> {
     /// Whether any annotation family spells `json` in this checker's interner.
@@ -89,9 +82,9 @@ impl TypeChecker<'_> {
         for field in &strukt.fields {
             let json_field = self.json_field_nomen(field);
             if !is_json && json_field.is_some() {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::AnnotationInvalid,
-                    ISSUE_JSON_FIELD_ANNOTATION_OUTSIDE_JSON_GENUS,
+                    radix_diagnostics::DiagnosticId::JsonFieldAnnotationOutsideJsonClass,
                     field.span,
                 );
                 continue;
@@ -102,9 +95,9 @@ impl TypeChecker<'_> {
             }
 
             if field.is_static() {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::AnnotationInvalid,
-                    ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED,
+                    radix_diagnostics::DiagnosticId::JsonClassFieldTypeUnsupported,
                     field.span,
                 );
                 continue;
@@ -166,9 +159,9 @@ impl TypeChecker<'_> {
                     self.types.get(self.resolve_inferred_type(key)),
                     Type::Primitive(Primitive::String)
                 ) {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::AnnotationInvalid,
-                        ISSUE_JSON_GENUS_MAP_KEY_NOT_TEXT,
+                        radix_diagnostics::DiagnosticId::JsonClassMapKeyNotString,
                         span,
                     );
                 }
@@ -177,16 +170,16 @@ impl TypeChecker<'_> {
             Type::Union(members) => self.check_json_union(members, span),
             Type::Struct(nested) if self.json_structs.contains(&nested) => {}
             Type::Struct(_) => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::AnnotationInvalid,
-                    ISSUE_JSON_GENUS_NESTED_REQUIRES_JSON,
+                    radix_diagnostics::DiagnosticId::JsonClassNestedRequiresJson,
                     span,
                 );
             }
             _ => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::AnnotationInvalid,
-                    ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED,
+                    radix_diagnostics::DiagnosticId::JsonClassFieldTypeUnsupported,
                     span,
                 );
             }
@@ -210,9 +203,9 @@ impl TypeChecker<'_> {
             non_nil.push(resolved);
         }
         if non_nil.len() != 1 {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::AnnotationInvalid,
-                ISSUE_JSON_GENUS_FIELD_TYPE_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::JsonClassFieldTypeUnsupported,
                 span,
             );
             return;
@@ -233,9 +226,9 @@ impl TypeChecker<'_> {
             .iter()
             .find(|annotation| self.annotation_is_json(annotation))?;
         if annotation.fields.len() != 1 {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::AnnotationInvalid,
-                ISSUE_JSON_FIELD_ANNOTATION_OPTION,
+                radix_diagnostics::DiagnosticId::JsonFieldAnnotationOption,
                 annotation.span,
             );
             return None;
@@ -245,25 +238,25 @@ impl TypeChecker<'_> {
             &self.resolve_symbol_for_diag(option.name),
         ) != Some(radix_syntax::AnnotationFieldKey::Name)
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::AnnotationInvalid,
-                ISSUE_JSON_FIELD_ANNOTATION_OPTION,
+                radix_diagnostics::DiagnosticId::JsonFieldAnnotationOption,
                 option.span,
             );
             return None;
         }
         let Some(name) = Self::annotation_string_value(&option.value) else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::AnnotationInvalid,
-                ISSUE_JSON_FIELD_ANNOTATION_OPTION,
+                radix_diagnostics::DiagnosticId::JsonFieldAnnotationOption,
                 option.span,
             );
             return None;
         };
         if self.resolve_symbol_for_diag(name).is_empty() {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::AnnotationInvalid,
-                ISSUE_JSON_FIELD_NOMEN_EMPTY,
+                radix_diagnostics::DiagnosticId::JsonFieldNomenEmpty,
                 option.span,
             );
             return None;

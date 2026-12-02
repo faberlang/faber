@@ -16,9 +16,6 @@
 use super::{IndexExpr, IndexId, SemanticErrorKind, TypeChecker};
 use radix_lexer::Span;
 
-/// Diagnostic issue for both known shape contradictions and insufficient evidence.
-const ISSUE_TENSOR_SHAPE_UNPROVEN: &str = "itera_lockstep_tensor_shape_unproven";
-
 /// Why equal rank and per-axis extents could not be proved.
 ///
 /// Unknown cases are refusals to infer equality, not proof of inequality. The
@@ -60,9 +57,9 @@ pub(super) fn check_tensor_shapes(checker: &mut TypeChecker<'_>, shapes: &[(Inde
     };
     for (shape, span) in shapes.iter().skip(1) {
         if let Err(failure) = prove_equal_shapes(checker, *first, *shape) {
-            checker.error_issue_with_args(
+            checker.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_TENSOR_SHAPE_UNPROVEN,
+                radix_diagnostics::DiagnosticId::ForLoopLockstepTensorShapeUnproven,
                 *span,
                 &[("reason", failure.reason().to_owned())],
             );

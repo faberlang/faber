@@ -11,14 +11,6 @@ use radix_hir::{HirBinOp, HirExpression};
 use radix_lexer::{Span, Symbol};
 use radix_types::{IndexExpr, IndexId, Type, TypeId};
 
-const PAGES_ARITHMETIC_REFUSED: &str = "pages_arithmetic_refused";
-const PAGES_ORDERING_REFUSED: &str = "pages_ordering_refused";
-const PAGES_SHIFT_REFUSED: &str = "pages_shift_refused";
-const PAGES_OPERAND_MISMATCH: &str = "pages_operand_mismatch";
-
-const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
-const UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
-
 #[derive(Clone, Copy)]
 pub(super) enum PagesKey {
     /// A concrete `p1`..`p32` / `paginae<magnitudo N>`.
@@ -60,7 +52,10 @@ impl TypeChecker<'_> {
     /// Refuses unary negation `-x` on a `pN` or `page P` operand.
     pub(super) fn pages_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
         if self.pages_key_of(operand_ty).is_some() {
-            self.invalid_operand_types(PAGES_ARITHMETIC_REFUSED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::PagesArithmeticRefused,
+                span,
+            );
             return Some(self.error_type);
         }
         None
@@ -92,25 +87,37 @@ impl TypeChecker<'_> {
             | HirBinOp::Mod
             | HirBinOp::TrueDiv => {
                 if !either_error {
-                    self.invalid_operand_types(PAGES_ARITHMETIC_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PagesArithmeticRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 if !either_error {
-                    self.invalid_operand_types(PAGES_ORDERING_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PagesOrderingRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Shl | HirBinOp::Shr => {
                 if !either_error {
-                    self.invalid_operand_types(PAGES_SHIFT_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PagesShiftRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
                 if !either_error && !same_width {
-                    self.invalid_operand_types(PAGES_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PagesOperandMismatch,
+                        span,
+                    );
                 }
                 Some(self.bool_type())
             }
@@ -119,7 +126,10 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
                 if !same_width {
-                    self.invalid_operand_types(PAGES_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::PagesOperandMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 let resolved = self.resolve_inferred_type(lhs_ty);
@@ -177,7 +187,10 @@ impl TypeChecker<'_> {
         // 1. pN ↔ pM (or P ↔ P)
         if let (Some(sc), Some(dc)) = (src_pages, dst_pages) {
             if !self.pages_keys_equal(sc, dc) {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_none(params, span) {
@@ -198,7 +211,10 @@ impl TypeChecker<'_> {
             if let PagesKey::Count(count) = key
                 && !self.words_scaled_index_matches(count, cap, 32)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_none(params, span) {
@@ -219,7 +235,10 @@ impl TypeChecker<'_> {
             if let PagesKey::Count(count) = key
                 && !self.words_scaled_index_matches(count, cap, 1024)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_none(params, span) {
@@ -240,7 +259,10 @@ impl TypeChecker<'_> {
             if let PagesKey::Count(count) = key
                 && !self.words_scaled_index_matches(count, cap, 4096)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_endian(params, span) {
@@ -258,7 +280,7 @@ impl TypeChecker<'_> {
 
         // All other conversions (direct pN ↔ string, scalar or single wM ↔ pN,
         // pN ↔ list<b16|b64|u32>, pN ↔ tensor<…>) are refused per #2559.
-        self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+        self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
         Some(self.error_type)
     }
 }

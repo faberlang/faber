@@ -31,9 +31,9 @@ use radix_lexer::Span;
 use radix_types::{AccessMarker, AppliedArg, Type, TypeId};
 
 use super::TypeChecker;
+use crate::SemanticErrorKind;
 use crate::builtins::frame_types;
 use crate::locale::{FrameTypeKind, LocalePack, TypeBindingKind};
-use crate::{ISSUE_COPY_NONDUPLICABLE_MEMBER, SemanticErrorKind};
 
 /// Deepest walk through one type. Bounds both cyclic genus graphs (together
 /// with the path-local `seen` set below) and pathologically deep nesting;
@@ -92,9 +92,9 @@ impl TypeChecker<'_> {
         if !reported.is_empty() {
             args.push(("path", reported));
         }
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::CopyNonduplicable,
-            ISSUE_COPY_NONDUPLICABLE_MEMBER,
+            radix_diagnostics::DiagnosticId::CopyNonduplicableMember,
             span,
             &args,
         );

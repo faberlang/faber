@@ -28,9 +28,6 @@ use radix_hir::HirStoreKind;
 
 // Keep mismatch issues specific to the declaration boundary: these sites preserve
 // their declared type after reporting an incompatible initializer or default.
-const ISSUE_PARAMETER_DEFAULT_TYPE_MISMATCH: &str = "parameter_default_type_mismatch";
-const ISSUE_CONSTANT_ANNOTATION_MISMATCH: &str = "constant_annotation_mismatch";
-const ISSUE_FIELD_DEFAULT_TYPE_MISMATCH: &str = "field_default_type_mismatch";
 
 impl TypeChecker<'_> {
     /// Check a named function's defaults, bindings, and optional body.
@@ -105,7 +102,7 @@ impl TypeChecker<'_> {
                         default_ty,
                         param.ty,
                         default.span,
-                        ISSUE_PARAMETER_DEFAULT_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::ParameterDefaultTypeMismatch,
                     );
                 }
                 let scalar_text = tc.interval_bound_param_is_scalar_text(&func_name, idx, param.ty);
@@ -233,7 +230,7 @@ impl TypeChecker<'_> {
                 value_ty,
                 annotated,
                 const_item.value.span,
-                ISSUE_CONSTANT_ANNOTATION_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConstantAnnotationMismatch,
             );
             annotated
         } else {
@@ -327,7 +324,7 @@ impl TypeChecker<'_> {
                                 init_ty,
                                 field.ty,
                                 init.span,
-                                ISSUE_FIELD_DEFAULT_TYPE_MISMATCH,
+                                radix_diagnostics::DiagnosticId::FieldDefaultTypeMismatch,
                             );
                         }
                     }
@@ -356,9 +353,9 @@ impl TypeChecker<'_> {
                 // Until conformance carries size requirements across modules, accepting
                 // these declarations would silently admit incomplete implementations.
                 for size in &interface_item.sizes {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        "interface_assoc_size_unsupported_not_yet",
+                        radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
                         size.span,
                     );
                 }

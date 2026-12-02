@@ -296,7 +296,12 @@ fn nested_union_hole_solved_monomorphically_warns_warn017() {
     let list_ty = checker.types.array(hole);
 
     // One direct flow into the nested element hole.
-    checker.unify_assign_issue(hole, number, span, "test");
+    checker.unify_assign_issue(
+        hole,
+        number,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
 
     // Finalize classifies the annotation `lista<∪>` (the hole is nested one
     // level inside the array shape).

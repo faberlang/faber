@@ -1541,7 +1541,7 @@ fn conversio_assign_ascii_pack_literal_capacity_and_recovery() {
 #[test]
 fn conversio_endian_read_length_distinguishes_window_and_capacity() {
     use super::convert::endian_read_length_issue;
-    let mismatch = Some("octeti_endian_width_mismatch");
+    let mismatch = Some(radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch);
     assert_eq!(endian_read_length_issue(4, Some(3), Some(8)), mismatch);
     assert_eq!(endian_read_length_issue(4, Some(5), Some(8)), mismatch);
     assert_eq!(endian_read_length_issue(4, None, Some(3)), mismatch);
@@ -1558,25 +1558,25 @@ fn conversio_decimal_target_policy_verdict() {
     for hint in ["hex", "bin", "oct"] {
         assert_eq!(
             decimal_target_policy_issue(true, [hint]),
-            Some("decimal_radix_hint_rejected")
+            Some(radix_diagnostics::DiagnosticId::DecimalRadixHintRejected)
         );
         assert_eq!(decimal_target_policy_issue(false, [hint]), None);
     }
     for hint in ["be", "le"] {
         assert_eq!(
             decimal_target_policy_issue(true, [hint]),
-            Some("decimal_endianness_hint_rejected")
+            Some(radix_diagnostics::DiagnosticId::DecimalEndiannessHintRejected)
         );
         assert_eq!(decimal_target_policy_issue(false, [hint]), None);
     }
     assert_eq!(decimal_target_policy_issue(true, ["trunc"]), None);
     assert_eq!(
         decimal_target_policy_issue(true, ["other", "le", "hex"]),
-        Some("decimal_endianness_hint_rejected")
+        Some(radix_diagnostics::DiagnosticId::DecimalEndiannessHintRejected)
     );
     assert_eq!(
         decimal_target_policy_issue(true, ["hex", "le"]),
-        Some("decimal_radix_hint_rejected")
+        Some(radix_diagnostics::DiagnosticId::DecimalRadixHintRejected)
     );
     assert_eq!(decimal_target_policy_issue(true, []), None);
 }
@@ -1584,8 +1584,8 @@ fn conversio_decimal_target_policy_verdict() {
 #[test]
 fn conversio_endian_scalar_read_verdict() {
     use super::convert::endian_scalar_read_issue;
-    let missing = "missing";
-    let mismatch = Some("octeti_endian_width_mismatch");
+    let missing = radix_diagnostics::DiagnosticId::BytesToIntUnspecified;
+    let mismatch = Some(radix_diagnostics::DiagnosticId::BytesEndianWidthMismatch);
     assert_eq!(
         endian_scalar_read_issue(false, true, None, None, None, missing),
         Some(missing)

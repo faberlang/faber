@@ -87,7 +87,10 @@ impl TypeChecker<'_> {
             return result;
         }
         if json_entries_for_genus {
-            self.invalid_conversion(ISSUE_INFERRED_CONSTRUCTOR_ENTRIES_NEED_MAP, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::InferredConstructorEntriesNeedMap,
+                span,
+            );
             // The named error stands alone: the node takes the target's type.
             return effective_target;
         }
@@ -172,7 +175,10 @@ impl TypeChecker<'_> {
                     | Type::Struct(_)
             ) || self.is_nominal_construction_target(effective_target))
         {
-            self.invalid_operand_types("verte_source_not_constructor", span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::VerteSourceNotConstructor,
+                span,
+            );
             return effective_target;
         }
 
@@ -180,14 +186,19 @@ impl TypeChecker<'_> {
             self.types.get(source_resolved),
             Type::Primitive(Primitive::Value)
         ) {
-            self.invalid_conversion(ISSUE_VALUE_VERTE_UNSUPPORTED, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::ValorVerteUnsupported, span);
             return self.error_type;
         }
 
         // WHY: an infer target carries no conversion shape, so the source use
         // site is the only evidence available to constrain it.
         if self.is_infer(effective_target) {
-            return self.unify_join(source_ty, target, source.span, ISSUE_INVALID_CAST);
+            return self.unify_join(
+                source_ty,
+                target,
+                source.span,
+                radix_diagnostics::DiagnosticId::InvalidCast,
+            );
         }
 
         match self.types.get(effective_target).clone() {
@@ -226,14 +237,14 @@ impl TypeChecker<'_> {
             Type::Map(..) => {
                 self.check_array_source_cross_kind_ascription(
                     source_resolved,
-                    ISSUE_ARRAY_ASCRIPTION_TO_MAP,
+                    radix_diagnostics::DiagnosticId::ArrayAscriptionToMap,
                     span,
                 );
             }
             Type::Tensor(..) => {
                 self.check_array_source_cross_kind_ascription(
                     source_resolved,
-                    ISSUE_ARRAY_ASCRIPTION_TO_TENSOR,
+                    radix_diagnostics::DiagnosticId::ArrayAscriptionToTensor,
                     span,
                 );
             }
@@ -270,7 +281,7 @@ impl TypeChecker<'_> {
     fn check_array_source_cross_kind_ascription(
         &mut self,
         source: TypeId,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
     ) {
         if matches!(
@@ -318,7 +329,10 @@ impl TypeChecker<'_> {
                 None => self.types.is_assignable(source_ty, target_ty),
             };
             if !holds {
-                self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
+                    span,
+                );
             }
             return;
         }
@@ -334,7 +348,10 @@ impl TypeChecker<'_> {
                     .and_then(integer_width_range)
                     .is_some_and(|(min, max)| value >= min && value <= max);
             if !holds {
-                self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
+                    span,
+                );
             }
             return;
         }
@@ -346,7 +363,10 @@ impl TypeChecker<'_> {
                 _ => false,
             };
             if !holds {
-                self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
+                    span,
+                );
             }
             return;
         }
@@ -360,13 +380,19 @@ impl TypeChecker<'_> {
             )
         };
         if (is_cell(source_ty) || is_cell(target_ty)) && !self.types.equals(source_ty, target_ty) {
-            self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
+                span,
+            );
             return;
         }
 
         // Non-literal sources: lossless widening inside one family only.
         if !source_fact.family.admits(target_fact.family) {
-            self.invalid_conversion(ISSUE_NUMERIC_ASCRIPTION_REQUIRES_CONVERSION, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
+                span,
+            );
         }
     }
 
@@ -412,9 +438,9 @@ impl TypeChecker<'_> {
         }
         let found = self.format_union_constituent_type(source_ty);
         let expected = self.format_union_constituent_type(target_ty);
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_NOMINAL_ASCRIPTION_NOT_PROVABLE,
+            radix_diagnostics::DiagnosticId::NominalAscriptionNotProvable,
             span,
             &[("found", found), ("expected", expected)],
         );
@@ -443,7 +469,12 @@ impl TypeChecker<'_> {
         }
         let errors_before = self.errors.len();
         let substitutions_before = self.substitutions.borrow().clone();
-        self.unify_assign_issue(source, target, span, ISSUE_NOMINAL_ASCRIPTION_NOT_PROVABLE);
+        self.unify_assign_issue(
+            source,
+            target,
+            span,
+            radix_diagnostics::DiagnosticId::NominalAscriptionNotProvable,
+        );
         if self.errors.len() == errors_before {
             return true;
         }
@@ -787,7 +818,7 @@ impl TypeChecker<'_> {
                         element_ty,
                         elem_ty,
                         expr.span,
-                        ISSUE_ARRAY_ELEMENT_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::ArrayElementTypeMismatch,
                     );
                 }
                 HirArrayElement::Spread(expr) => {
@@ -800,17 +831,20 @@ impl TypeChecker<'_> {
                                 *inner,
                                 elem_ty,
                                 expr.span,
-                                ISSUE_ARRAY_SPREAD_ELEMENT_TYPE_MISMATCH,
+                                radix_diagnostics::DiagnosticId::ArraySpreadElementTypeMismatch,
                             );
                         }
                         _ => {
-                            self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
+                            self.invalid_operand_types(
+                                radix_diagnostics::DiagnosticId::ArraySpreadRequiresList,
+                                expr.span,
+                            );
                         }
                     }
                 }
                 HirArrayElement::Infer(_) => {
                     self.invalid_operand_types(
-                        super::super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                        radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
                         source.span,
                     );
                 }
@@ -837,7 +871,10 @@ impl TypeChecker<'_> {
         if let Some(width) = crate::literal_vector_width(width, self.types)
             && elements.len() != usize::from(width)
         {
-            self.wrong_arity("vector_constructor_width_arity", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::VectorConstructorWidthArity,
+                span,
+            );
         }
 
         for element in elements {
@@ -848,16 +885,19 @@ impl TypeChecker<'_> {
                         element_ty,
                         elem_ty,
                         expr.span,
-                        ISSUE_VECTOR_ELEMENT_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::VectorElementTypeMismatch,
                     );
                 }
                 HirArrayElement::Spread(expr) => {
                     self.check_expr(expr);
-                    self.invalid_operand_types(ISSUE_VECTOR_CONSTRUCTOR_FORBIDS_SPREAD, expr.span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::VectorConstructorForbidsSpread,
+                        expr.span,
+                    );
                 }
                 HirArrayElement::Infer(_) => {
                     self.invalid_operand_types(
-                        super::super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                        radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
                         source.span,
                     );
                 }
@@ -887,7 +927,12 @@ impl TypeChecker<'_> {
             match &mut field.key {
                 HirObjectKey::Ident(_) | HirObjectKey::String(_) => {
                     let text = self.text_type();
-                    self.unify_join(text, key_ty, span, ISSUE_MAP_KEY_TYPE_MISMATCH);
+                    self.unify_join(
+                        text,
+                        key_ty,
+                        span,
+                        radix_diagnostics::DiagnosticId::MapKeyTypeMismatch,
+                    );
                 }
                 HirObjectKey::Computed(key) => {
                     // A key lands in the declared key type as a store.
@@ -896,7 +941,12 @@ impl TypeChecker<'_> {
                         key_ty,
                         StoreSite::new(HirStoreKind::Element),
                     );
-                    self.unify_join(actual_key_ty, key_ty, key.span, ISSUE_MAP_KEY_TYPE_MISMATCH);
+                    self.unify_join(
+                        actual_key_ty,
+                        key_ty,
+                        key.span,
+                        radix_diagnostics::DiagnosticId::MapKeyTypeMismatch,
+                    );
                 }
                 HirObjectKey::Spread(expr) => {
                     let spread_ty = self.check_expr(expr);
@@ -911,7 +961,7 @@ impl TypeChecker<'_> {
                                 spread_key_ty,
                                 key_ty,
                                 expr.span,
-                                ISSUE_MAP_SPREAD_KEY_TYPE_MISMATCH,
+                                radix_diagnostics::DiagnosticId::MapSpreadKeyTypeMismatch,
                             );
                             inferred_values.push(self.resolve_inferred_type(spread_value_ty));
                             if !self.is_infer(self.resolve_inferred_type(value_ty)) {
@@ -919,13 +969,13 @@ impl TypeChecker<'_> {
                                     spread_value_ty,
                                     value_ty,
                                     expr.span,
-                                    ISSUE_MAP_SPREAD_VALUE_TYPE_MISMATCH,
+                                    radix_diagnostics::DiagnosticId::MapSpreadValueTypeMismatch,
                                 );
                             }
                         }
                         _ => {
                             self.invalid_operand_types(
-                                ISSUE_OBJECT_SPREAD_REQUIRES_TABULA,
+                                radix_diagnostics::DiagnosticId::ObjectSpreadRequiresMap,
                                 expr.span,
                             );
                         }
@@ -935,7 +985,10 @@ impl TypeChecker<'_> {
             }
 
             let Some(value) = &mut field.value else {
-                self.invalid_operand_types(ISSUE_OBJECT_FIELD_REQUIRES_VALUE, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ObjectFieldRequiresValue,
+                    span,
+                );
                 continue;
             };
             let value_ty_actual =
@@ -959,7 +1012,7 @@ impl TypeChecker<'_> {
                     value_ty_actual,
                     value_ty,
                     value.span,
-                    ISSUE_MAP_VALUE_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::MapValueTypeMismatch,
                 );
             }
         }

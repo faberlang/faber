@@ -42,61 +42,6 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
-/// Throwing where no enclosing error channel (a declared `⇥` or a trap)
-/// exists.
-const ISSUE_IACE_REQUIRES_ALTERNATE_EXIT: &str = "iace_requires_alternate_exit";
-/// A thrown value does not unify with the enclosing error channel's type.
-const ISSUE_IACE_VALUE_TYPE_MISMATCH: &str = "iace_value_type_mismatch";
-/// An `adfirma` condition is not a boolean.
-pub(super) const ISSUE_ASSERT_CONDITION_TYPE_MISMATCH: &str = "assert_condition_type_mismatch";
-/// The opener expression of an `ad` stream route does not unify with the
-/// `valor` the route accepts (used by the route checker in `sermo_route`).
-pub(super) const ISSUE_STREAM_AD_OPENER_TYPE_MISMATCH: &str = "stream_ad_opener_type_mismatch";
-/// A synthesized expression type does not unify with its expected slot; the
-/// issue of last resort in `unify_expected`.
-const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
-/// An integer quotient stored into a float slot; the diagnostic's help points
-/// at `÷`, which divides integers into a float.
-const ISSUE_INTEGER_QUOTIENT_TO_FLOAT: &str = "integer_quotient_to_float_requires_true_division";
-/// An `itera ab` source is not a range.
-const ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE: &str = "itera_ab_source_requires_range";
-/// Iterating a cursor requires `ex` iteration (used by the iterable dispatch
-/// in `itera_element`).
-pub(super) const ISSUE_CURSOR_ITERATION_REQUIRES_EX: &str = "cursor_iteration_requires_ex";
-/// `apud` coordinates require `ex` (or zero-origin unstepped `ab`) iteration.
-const ISSUE_ITERA_APUD_REQUIRES_EX: &str = "itera_apud_requires_ex";
-/// Non-`thread` range clause with `apud` requires literal zero origin and no step.
-const ISSUE_RANGE_COORD_REQUIRES_ZERO_ORIGIN: &str = "itera_apud_range_requires_zero_origin";
-/// `apud` coordinates over an iterable that carries no shape.
-pub(super) const ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE: &str =
-    "itera_apud_requires_shaped_iterable";
-/// `itera ex … apud` over a source with no index surface (copia,
-/// cursors and generators, text, sparsa).
-const ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE: &str = "itera_apud_requires_indexed_iterable";
-/// More than one shared `apud` coordinate in a lockstep walk.
-pub(super) const ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY: &str =
-    "itera_lockstep_at_coordinate_cardinality";
-/// Every lockstep source must be a `lista`.
-pub(super) const ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST: &str =
-    "itera_lockstep_source_requires_lista";
-/// All lockstep sources must have the same length.
-#[cfg(test)]
-pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH: &str = "itera_lockstep_length_mismatch";
-/// Awaiting (`reddet`, `tacebit`) a value that is not a promissum.
-pub(super) const ISSUE_CEDE_REQUIRES_PROMISSUM: &str = "cede_requires_promissum";
-/// `cede` outside a generator function.
-pub(super) const ISSUE_CEDE_REQUIRES_GENERATOR: &str = "cede_requires_generator";
-/// `reddet` outside an async function.
-pub(super) const ISSUE_REDDET_REQUIRES_ASYNC_FUNCTION: &str = "reddet_requires_async_function";
-/// `tacebit` outside an async context.
-pub(super) const ISSUE_TACEBIT_REQUIRES_ASYNC_CONTEXT: &str = "tacebit_requires_async_context";
-/// A lowered recovery form that cannot be typed normally. `Error` nodes use
-/// `errored_exprs` to avoid duplicate reports; legacy `Cede` reports directly.
-pub(super) const ISSUE_INVALID_LOWERED_EXPRESSION: &str = "invalid_lowered_expression";
-/// The gradient HIR form has no implemented operand/selector/result typing
-/// here; every occurrence receives this explicit unsupported-form diagnostic.
-pub(super) const ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED: &str = "gradient_expression_unsupported";
-
 /// Classify the stored shape's rank without resolving index substitutions.
 ///
 /// Scalar index forms (literal, parameter, runtime, affine, division) denote
@@ -592,9 +537,9 @@ impl TypeChecker<'_> {
         let mut seen = Vec::with_capacity(named.len());
         for (name, value) in named {
             if self.field_conversion_assigns.contains(&value.id) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    super::ops::ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                    radix_diagnostics::DiagnosticId::ConversionAssignInferenceHoleDestination,
                     value.span,
                 );
                 if let HirExpressionKind::Conversion {
@@ -613,14 +558,14 @@ impl TypeChecker<'_> {
             let value_ty = self.resolve_inferred_type(checked);
             if self.is_infer(value_ty) {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                    radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                     span,
                 );
                 return Some(self.error_type);
             }
             if seen.contains(&name) {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                    radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                     value.span,
                 );
                 return Some(self.error_type);
@@ -662,7 +607,7 @@ impl TypeChecker<'_> {
             [only] => Ok(Some(*only)),
             _ => {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_AMBIGUOUS_UNION,
+                    radix_diagnostics::DiagnosticId::InferredConstructorAmbiguousUnion,
                     expr.span,
                 );
                 // The named error stands alone: the node takes the slot's type.
@@ -743,7 +688,7 @@ impl TypeChecker<'_> {
             return None;
         }
         self.invalid_conversion(
-            super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+            radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
             expr.span,
         );
         // `{}` has no later backstop diagnostic, so settle it on the error
@@ -797,7 +742,7 @@ impl TypeChecker<'_> {
         let Some(concrete) = concrete else {
             if entry_form {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                    radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                     span,
                 );
                 return Some(self.error_type);
@@ -809,7 +754,7 @@ impl TypeChecker<'_> {
         if entry_form {
             if !(is_map || concrete == json) {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_ENTRIES_NEED_MAP,
+                    radix_diagnostics::DiagnosticId::InferredConstructorEntriesNeedMap,
                     span,
                 );
                 // The named error stands alone: the node takes the slot's type.
@@ -841,7 +786,7 @@ impl TypeChecker<'_> {
         if is_map {
             if !no_fields {
                 self.invalid_conversion(
-                    super::convert::ISSUE_INFERRED_CONSTRUCTOR_FIELDS_FOR_MAP,
+                    radix_diagnostics::DiagnosticId::InferredConstructorFieldsForMap,
                     span,
                 );
                 // The named error stands alone: the node takes the slot's type.
@@ -891,7 +836,7 @@ impl TypeChecker<'_> {
             .filter(|ty| !self.is_infer(*ty));
         if hole && concrete.is_none() {
             self.invalid_conversion(
-                super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                 expr.span,
             );
             return Some(self.error_type);
@@ -1013,7 +958,7 @@ impl TypeChecker<'_> {
             .filter(|ty| !self.is_infer(*ty));
         if concrete.is_none() {
             self.invalid_conversion(
-                super::convert::ISSUE_INFERRED_CONSTRUCTOR_NO_EXPECTED_TYPE,
+                radix_diagnostics::DiagnosticId::InferredConstructorNoExpectedType,
                 expr.span,
             );
             return Some(self.error_type);
@@ -1330,9 +1275,9 @@ impl TypeChecker<'_> {
                 if matches!(expr.kind, HirExpressionKind::Binary(HirBinOp::Div, ..))
                     && self.is_integer_into_float(ty, expected) =>
             {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_INTEGER_QUOTIENT_TO_FLOAT,
+                    radix_diagnostics::DiagnosticId::IntegerQuotientToFloatRequiresTrueDivision,
                     expr.span,
                 );
                 self.error_type
@@ -1485,11 +1430,16 @@ impl TypeChecker<'_> {
             // funnel, no channel-specific typing.
             ErrorSink::Trap { hole: var, .. } => self.trap_sink_type(var),
         }) {
-            self.unify_assign_issue(value_ty, err_ty, value.span, ISSUE_IACE_VALUE_TYPE_MISMATCH);
+            self.unify_assign_issue(
+                value_ty,
+                err_ty,
+                value.span,
+                radix_diagnostics::DiagnosticId::ThrowValueTypeMismatch,
+            );
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_IACE_REQUIRES_ALTERNATE_EXIT,
+                radix_diagnostics::DiagnosticId::ThrowRequiresAlternateExit,
                 span,
             );
         }
@@ -1712,18 +1662,18 @@ impl TypeChecker<'_> {
                             ex_head_rank = Some(rank);
                         }
                         SourceCoordRank::RecordOrStruct => {
-                            self.error_issue(
+                            self.error_id(
                                 SemanticErrorKind::TypeMismatch,
-                                super::for_fields::ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
+                                radix_diagnostics::DiagnosticId::ForLoopCampiLockstepUnsupported,
                                 iter.span,
                             );
                             comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
                         }
                         SourceCoordRank::UnresolvedParam => {
                             let ty_name = self.format_type_for_diagnostic(dispatch_ty);
-                            self.error_issue_with_args(
+                            self.error_id_with_args(
                                 SemanticErrorKind::TypeMismatch,
-                                super::for_fields::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                                radix_diagnostics::DiagnosticId::ForLoopCampiStructureUnresolved,
                                 iter.span,
                                 &[("type", ty_name)],
                             );
@@ -1733,9 +1683,9 @@ impl TypeChecker<'_> {
                             comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
                         }
                         SourceCoordRank::Unindexed => {
-                            self.error_issue(
+                            self.error_id(
                                 SemanticErrorKind::TypeMismatch,
-                                ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE,
+                                radix_diagnostics::DiagnosticId::ForLoopApudRequiresIndexedIterable,
                                 iter.span,
                             );
                             comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
@@ -1743,9 +1693,9 @@ impl TypeChecker<'_> {
                     }
                 }
                 radix_hir::HirForMode::Ref => {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_ITERA_APUD_REQUIRES_EX,
+                        radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
                         iter.span,
                     );
                     comma_head_unclaimed = self.claim_comma_head_coordinates(0, true).1;
@@ -1773,9 +1723,9 @@ impl TypeChecker<'_> {
             super::range::check_range_extent_binder_shadowing(self, iter, binding_name);
             let is_unbounded = radix_hir::is_unbounded_intervallum(iter);
             if lane_domain && is_unbounded {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    "unbounded_range_thread_refused",
+                    radix_diagnostics::DiagnosticId::UnboundedRangeThreadRefused,
                     iter.span,
                 );
             } else if lane_domain
@@ -1792,9 +1742,9 @@ impl TypeChecker<'_> {
                 && self.intervallum_bound_type(iter_ty).is_some()
                 && !is_zero_origin_unstepped
             {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_RANGE_COORD_REQUIRES_ZERO_ORIGIN,
+                    radix_diagnostics::DiagnosticId::ForLoopApudRangeRequiresZeroOrigin,
                     iter.span,
                 );
             }
@@ -1834,9 +1784,9 @@ impl TypeChecker<'_> {
             && matches!(self.types.get(dispatch_ty), Type::Param(_))
         {
             let ty_name = self.format_type_for_diagnostic(dispatch_ty);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                super::for_fields::ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED,
+                radix_diagnostics::DiagnosticId::ForLoopCampiStructureUnresolved,
                 iter.span,
                 &[("type", ty_name)],
             );
@@ -1846,9 +1796,9 @@ impl TypeChecker<'_> {
         // Mode checking is independent of source/arity checking so a bad
         // coordinate clause does not prevent binding and checking the body.
         if has_coordinates && matches!(mode, radix_hir::HirForMode::Ref) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_APUD_REQUIRES_EX,
+                radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn,
                 iter.span,
             );
         }
@@ -1890,9 +1840,9 @@ impl TypeChecker<'_> {
                 coordinate_bindings.len(),
             ) {
                 IteraApud::Admitted(types) => coordinate_types = types,
-                IteraApud::RequiresIndexed => self.error_issue(
+                IteraApud::RequiresIndexed => self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_APUD_REQUIRES_INDEXED_ITERABLE,
+                    radix_diagnostics::DiagnosticId::ForLoopApudRequiresIndexedIterable,
                     iter.span,
                 ),
                 IteraApud::Mismatch { expected, actual } => self.errors.push(
@@ -1931,9 +1881,9 @@ impl TypeChecker<'_> {
             if let Some(bound) = self.intervallum_bound_type(iter_ty) {
                 self.constant_range_loop_type(iter, bound)
             } else {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_AB_SOURCE_REQUIRES_RANGE,
+                    radix_diagnostics::DiagnosticId::ForLoopAbSourceRequiresRange,
                     iter.span,
                 );
                 self.number_type()
@@ -2107,9 +2057,9 @@ impl TypeChecker<'_> {
             .0
             .is_some();
         let mismatch_issue = if self.bounded_ascii_text_conversion_required(ty, expected) {
-            super::call::ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION
+            radix_diagnostics::DiagnosticId::BoundedAsciiRequiresExplicitTextConversion
         } else {
-            ISSUE_EXPRESSION_TYPE_MISMATCH
+            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch
         };
         if src_marked || dest_marked {
             // Keep the synthesized type so a `ref` Path retains its fact;
@@ -2193,7 +2143,10 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> TypeId {
         let Some(expected) = expected else {
-            self.missing_type_annotation("vacua_requires_declared_type", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::VacuaRequiresDeclaredType,
+                span,
+            );
             return self.error_type;
         };
 
@@ -2202,7 +2155,10 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(expected))
             .1;
         if self.is_infer(resolved) {
-            self.missing_type_annotation("vacua_requires_declared_type", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::VacuaRequiresDeclaredType,
+                span,
+            );
             return self.error_type;
         }
         // An optional / union slot (`list<T> ∪ none`) hands the literal its
@@ -2231,7 +2187,10 @@ impl TypeChecker<'_> {
             }
             Type::Tensor(_, shape) | Type::Sparse(_, shape) => *shape,
             _ => {
-                self.invalid_operand_types("vacua_requires_collection_type", span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::VacuaRequiresCollectionType,
+                    span,
+                );
                 return self.error_type;
             }
         };
@@ -2269,7 +2228,7 @@ impl TypeChecker<'_> {
         if !self.is_float(operand_ty) {
             let type_name = self.display_union_constituent(operand_ty);
             self.invalid_operand_types_with_args(
-                "est_finite_requires_float",
+                radix_diagnostics::DiagnosticId::IsFiniteRequiresFloat,
                 expr.span,
                 &[("type", type_name)],
             );

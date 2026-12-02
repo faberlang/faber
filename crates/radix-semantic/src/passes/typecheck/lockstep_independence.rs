@@ -20,8 +20,6 @@ use super::*;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local};
 use radix_lexer::Span;
 
-/// The independence issue shared with lane proofs; this module adds reasons.
-const ISSUE_INDEPENDENCE_UNPROVEN: &str = "filum_independence_unproven";
 const REASON_SOURCE_ALIAS: &str = "source_alias";
 const REASON_SOURCE_IDENTITY_UNPROVEN: &str = "source_identity_unproven";
 const REASON_WHOLE_SOURCE_ACCESS: &str = "whole_source_access";
@@ -48,9 +46,9 @@ pub(super) fn prove_tensor_independence(
         match root {
             Some(root) => roots.push((root, source.span)),
             None => {
-                checker.error_issue_with_args(
+                checker.error_id_with_args(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_INDEPENDENCE_UNPROVEN,
+                    radix_diagnostics::DiagnosticId::LaneIndependenceUnproven,
                     source.span,
                     &[("reason", REASON_SOURCE_IDENTITY_UNPROVEN.to_owned())],
                 );
@@ -61,9 +59,9 @@ pub(super) fn prove_tensor_independence(
     let mut distinct = FxHashSet::default();
     for (root, span) in roots {
         if !distinct.insert(root) {
-            checker.error_issue_with_args(
+            checker.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INDEPENDENCE_UNPROVEN,
+                radix_diagnostics::DiagnosticId::LaneIndependenceUnproven,
                 span,
                 &[("reason", REASON_SOURCE_ALIAS.to_owned())],
             );

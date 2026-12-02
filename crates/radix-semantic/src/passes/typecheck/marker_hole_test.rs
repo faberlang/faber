@@ -159,9 +159,19 @@ fn harness_exact_u32_does_not_join_u64() {
     let u32_ty = checker.types.intern(Type::ModularWord(NumericWidth::U32));
     let u64_ty = checker.types.intern(Type::ModularWord(NumericWidth::U64));
     let span = radix_lexer::Span::default();
-    checker.unify_assign_issue(u32_ty, hole, span, "expression_type_mismatch");
+    checker.unify_assign_issue(
+        u32_ty,
+        hole,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
-    checker.unify_assign_issue(u64_ty, hole, span, "expression_type_mismatch");
+    checker.unify_assign_issue(
+        u64_ty,
+        hole,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(
         !checker.errors.is_empty(),
         "modulus<_> solved to u32 must not then accept u64"
@@ -182,7 +192,12 @@ fn harness_family_mismatch_does_not_bind() {
         .types
         .sized_numeric(Primitive::Float, NumericWidth::F32);
     let span = radix_lexer::Span::default();
-    let unified = checker.unify_assign_issue(f32_ty, hole, span, "expression_type_mismatch");
+    let unified = checker.unify_assign_issue(
+        f32_ty,
+        hole,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(!checker.errors.is_empty());
     assert_eq!(unified, checker.error_type);
 }
@@ -199,7 +214,12 @@ fn harness_exact_marker_does_not_widen() {
     });
     let u32_ty = checker.types.intern(Type::ModularWord(NumericWidth::U32));
     let span = radix_lexer::Span::default();
-    let unified = checker.unify_assign_issue(u32_ty, hole, span, "expression_type_mismatch");
+    let unified = checker.unify_assign_issue(
+        u32_ty,
+        hole,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(
         checker.errors.is_empty(),
         "u32 → modulus<_> must unify: {:?}",

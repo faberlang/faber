@@ -30,49 +30,12 @@
 //! finalization, HIR consumers or MIR lowering own target admission and execution shape.
 
 use super::{
-    ARGUMENT_TYPE_MISMATCH, BOOLEAN_OPERAND_REQUIRED, BOOLEAN_OPERANDS_REQUIRED,
-    COALESCE_FALLBACK_TYPE_MISMATCH, COMMON_TYPE_MISMATCH, HirBinOp, HirBlock, HirExpression,
-    MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, NUMERIC_OPERANDS_REQUIRED, Primitive,
-    SemanticErrorKind, TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, TENSOR_MULTIPLY_REQUIRES_GLYPH,
-    Type, TypeChecker, TypeId, is_numeric_literal,
+    HirBinOp, HirBlock, HirExpression, Primitive, SemanticErrorKind, Type, TypeChecker, TypeId,
+    is_numeric_literal,
 };
 use crate::IndexId;
 use crate::passes::typecheck::integer_range::const_int_value;
 use radix_hir::HirCallArg;
-
-/// `≈`/`≉` over a tensor, register or sparsa: refused at check time with a
-/// deferral diagnostic, because the tolerance semantics for aggregates is
-/// not settled.
-pub(in crate::passes::typecheck) const ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED: &str =
-    "tensor_approx_comparison_deferred";
-/// `vel` lifts only over `T ∪ nihil` elements.
-pub(in crate::passes::typecheck) const ISSUE_TENSOR_COALESCE_ELEMENT_NULLABLE_REQUIRED: &str =
-    "tensor_coalesce_element_nullable_required";
-/// A plain `vel` acts on the whole value, and a tensor is never none: filling its none cells is
-/// `vel singula` (ruling 2026-11-16).
-pub(in crate::passes::typecheck) const ISSUE_TENSOR_COALESCE_REQUIRES_EACH: &str =
-    "tensor_coalesce_requires_each";
-/// `vel singula` reaches one level into a tensor; any other left operand has no cells.
-pub(in crate::passes::typecheck) const ISSUE_COALESCE_EACH_REQUIRES_TENSOR: &str =
-    "coalesce_each_requires_tensor";
-/// Decimal elements have no lifted form yet.
-pub(in crate::passes::typecheck) const ISSUE_TENSOR_LIFT_DECIMAL_ELEMENT: &str =
-    "tensor_lift_decimal_element_unsupported";
-/// A select mask whose elements are not `bivalens`.
-const ISSUE_CONDITION_MUST_BE_BIVALENS: &str = "condition_must_be_bivalens";
-/// `vector * vector` is not elementwise; the glyphs say which product is meant.
-pub(in crate::passes::typecheck) const ISSUE_VECTOR_MULTIPLY_REQUIRES_GLYPH: &str =
-    "vector_multiply_requires_glyph";
-/// `matrix * matrix` is not elementwise either.
-pub(in crate::passes::typecheck) const ISSUE_MATRIX_MULTIPLY_REQUIRES_GLYPH: &str =
-    "matrix_multiply_requires_glyph";
-/// `/` between two aggregates is not elementwise; `⊘` (floor) and `÷` (true)
-/// are. The `kind` argument names the aggregate.
-pub(in crate::passes::typecheck) const ISSUE_ELEMENTWISE_DIVISION_REQUIRES_GLYPH: &str =
-    "elementwise_division_requires_glyph";
-/// `%` lifts only against a scalar; there is no elementwise glyph for it.
-pub(in crate::passes::typecheck) const ISSUE_ELEMENTWISE_REMAINDER_REQUIRES_SCALAR: &str =
-    "elementwise_remainder_requires_scalar";
 
 /// Spelling used by fuzzy-comparison diagnostics.
 /// `FuzzyNotEq` gives `≉`; every other value gives `≈`. Callers supply only the two
@@ -254,7 +217,10 @@ impl TypeChecker<'_> {
         }
         let resolved = self.resolve_inferred_type(scalar_ty);
         if !self.is_infer(resolved) && self.numeric_shape(resolved).is_none() {
-            self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                span,
+            );
             return Some(self.error_type);
         }
         let (l_elem, r_elem) = if register_first {
@@ -292,17 +258,21 @@ impl TypeChecker<'_> {
         match op {
             HirBinOp::Mul => {
                 let issue = match left.kind {
-                    RegisterKind::Vector => ISSUE_VECTOR_MULTIPLY_REQUIRES_GLYPH,
-                    RegisterKind::Matrix => ISSUE_MATRIX_MULTIPLY_REQUIRES_GLYPH,
+                    RegisterKind::Vector => {
+                        radix_diagnostics::DiagnosticId::VectorMultiplyRequiresGlyph
+                    }
+                    RegisterKind::Matrix => {
+                        radix_diagnostics::DiagnosticId::MatrixMultiplyRequiresGlyph
+                    }
                 };
                 self.invalid_operand_types(issue, span);
                 Some(self.error_type)
             }
             HirBinOp::Div | HirBinOp::Mod => {
                 let issue = if op == HirBinOp::Div {
-                    ISSUE_ELEMENTWISE_DIVISION_REQUIRES_GLYPH
+                    radix_diagnostics::DiagnosticId::ElementwiseDivisionRequiresGlyph
                 } else {
-                    ISSUE_ELEMENTWISE_REMAINDER_REQUIRES_SCALAR
+                    radix_diagnostics::DiagnosticId::ElementwiseRemainderRequiresScalar
                 };
                 self.invalid_operand_types_with_args(issue, span, &[("kind", kind.to_owned())]);
                 Some(self.error_type)
@@ -339,8 +309,12 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> bool {
         let issue = match register.kind {
-            RegisterKind::Vector => TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
-            RegisterKind::Matrix => MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
+            RegisterKind::Vector => {
+                radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired
+            }
+            RegisterKind::Matrix => {
+                radix_diagnostics::DiagnosticId::MatrixArithmeticNumericElementRequired
+            }
         };
         self.lift_element_admitted_as(register.elem, span, issue)
     }
@@ -445,7 +419,11 @@ impl TypeChecker<'_> {
 
     /// A tensor element must be a numeric, non-decimal scalar.
     fn lift_element_admitted(&mut self, elem: TypeId, span: radix_lexer::Span) -> bool {
-        self.lift_element_admitted_as(elem, span, TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED)
+        self.lift_element_admitted_as(
+            elem,
+            span,
+            radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
+        )
     }
 
     /// Apply `lift_element_admitted` with the caller's nonnumeric-element issue.
@@ -455,7 +433,7 @@ impl TypeChecker<'_> {
         &mut self,
         elem: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         if self.is_error(elem) {
             return false;
@@ -468,7 +446,10 @@ impl TypeChecker<'_> {
             .numeric_shape(elem)
             .is_some_and(super::NumericShape::is_decimal)
         {
-            self.invalid_operand_types(ISSUE_TENSOR_LIFT_DECIMAL_ELEMENT, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorLiftDecimalElementUnsupported,
+                span,
+            );
             return false;
         }
         true
@@ -488,7 +469,7 @@ impl TypeChecker<'_> {
         &mut self,
         pair: &LiftPair,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         let scalar = if pair.l_tensor {
             pair.r_elem
@@ -598,14 +579,17 @@ impl TypeChecker<'_> {
                 if tensor_pair {
                     match op {
                         HirBinOp::Mul => {
-                            self.invalid_operand_types(TENSOR_MULTIPLY_REQUIRES_GLYPH, span);
+                            self.invalid_operand_types(
+                                radix_diagnostics::DiagnosticId::TensorMultiplyRequiresGlyph,
+                                span,
+                            );
                             return Some(self.error_type);
                         }
                         HirBinOp::Div | HirBinOp::Mod => {
                             let issue = if op == HirBinOp::Div {
-                                ISSUE_ELEMENTWISE_DIVISION_REQUIRES_GLYPH
+                                radix_diagnostics::DiagnosticId::ElementwiseDivisionRequiresGlyph
                             } else {
-                                ISSUE_ELEMENTWISE_REMAINDER_REQUIRES_SCALAR
+                                radix_diagnostics::DiagnosticId::ElementwiseRemainderRequiresScalar
                             };
                             self.invalid_operand_types_with_args(
                                 issue,
@@ -623,7 +607,11 @@ impl TypeChecker<'_> {
             LiftPairing::Lifted(pair) => pair,
         };
         if !self.lift_pair_elements_admitted(&pair, span)
-            || !self.lift_scalar_numeric(&pair, span, NUMERIC_OPERANDS_REQUIRED)
+            || !self.lift_scalar_numeric(
+                &pair,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+            )
         {
             return Some(self.error_type);
         }
@@ -664,7 +652,10 @@ impl TypeChecker<'_> {
             return self.check_register_lift_not(operand, operand_ty);
         };
         if !self.is_bool(elem) {
-            self.invalid_operand_types(BOOLEAN_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+                operand.span,
+            );
             return Some(self.error_type);
         }
         Some(self.lift_bool_result(shape))
@@ -696,9 +687,17 @@ impl TypeChecker<'_> {
         for elem in [pair.l_elem, pair.r_elem] {
             let resolved = self.resolve_inferred_type(elem);
             if self.is_infer(resolved) {
-                self.unify_assign_issue(elem, bivalens, span, BOOLEAN_OPERANDS_REQUIRED);
+                self.unify_assign_issue(
+                    elem,
+                    bivalens,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+                );
             } else if !self.is_bool(elem) {
-                self.invalid_operand_types(BOOLEAN_OPERANDS_REQUIRED, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+                    span,
+                );
                 return Some(self.error_type);
             }
         }
@@ -740,7 +739,7 @@ impl TypeChecker<'_> {
         {
             let kind = self.aggregate_kind_of_pair(lhs_ty, rhs_ty);
             self.invalid_operand_types_with_args(
-                ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED,
+                radix_diagnostics::DiagnosticId::TensorApproxComparisonDeferred,
                 span,
                 &[
                     ("op", approx_glyph(op).to_owned()),
@@ -822,7 +821,10 @@ impl TypeChecker<'_> {
         }
         if let Some(other) = self.register_operand(arg_ty) {
             if other.kind != register.kind {
-                self.invalid_operand_types(ARGUMENT_TYPE_MISMATCH, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                    span,
+                );
                 return self.error_type;
             }
             let before = self.errors.len();
@@ -837,10 +839,18 @@ impl TypeChecker<'_> {
             return self.register_result(register, joined);
         }
         if let LiftSide::Scalar(_) = self.lift_side(arg_ty) {
-            self.unify_assign_issue(arg_ty, register.elem, arg.expr.span, ARGUMENT_TYPE_MISMATCH);
+            self.unify_assign_issue(
+                arg_ty,
+                register.elem,
+                arg.expr.span,
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            );
             receiver_ty
         } else {
-            self.invalid_operand_types(ARGUMENT_TYPE_MISMATCH, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                span,
+            );
             self.error_type
         }
     }
@@ -892,11 +902,19 @@ impl TypeChecker<'_> {
                 self.lift_result(joined, shape)
             }
             LiftSide::Register => {
-                self.invalid_operand_types(ARGUMENT_TYPE_MISMATCH, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                    span,
+                );
                 self.error_type
             }
             LiftSide::Scalar(_) => {
-                self.unify_assign_issue(arg_ty, elem, arg.expr.span, ARGUMENT_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    arg_ty,
+                    elem,
+                    arg.expr.span,
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                );
                 receiver_ty
             }
         }
@@ -925,9 +943,9 @@ impl TypeChecker<'_> {
             return None;
         };
         self.check_expr(rhs);
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_TENSOR_COALESCE_REQUIRES_EACH,
+            radix_diagnostics::DiagnosticId::TensorCoalesceRequiresEach,
             lhs_span,
         );
         Some(self.error_type)
@@ -947,9 +965,9 @@ impl TypeChecker<'_> {
         if !matches!(self.lift_side(lhs_ty), LiftSide::Tensor { .. }) {
             self.check_expr(rhs);
             if self.resolve_inferred_type(lhs_ty) != self.error_type {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_COALESCE_EACH_REQUIRES_TENSOR,
+                    radix_diagnostics::DiagnosticId::CoalesceEachRequiresTensor,
                     lhs.span,
                 );
             }
@@ -973,9 +991,9 @@ impl TypeChecker<'_> {
             // Still check the fallback so a bad left element does not hide independent
             // errors in the right expression; the row itself remains rejected.
             self.check_expr(rhs);
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_TENSOR_COALESCE_ELEMENT_NULLABLE_REQUIRED,
+                radix_diagnostics::DiagnosticId::TensorCoalesceElementNullableRequired,
                 lhs_span,
             );
             return Some(self.error_type);
@@ -988,7 +1006,11 @@ impl TypeChecker<'_> {
         let fallback_elem = match self.lift_side(rhs_ty) {
             // `vel singula v` fills each cell with one value of the cell's type.
             LiftSide::Tensor { .. } if scalar_fill_only => {
-                self.invalid_operand_types(COALESCE_FALLBACK_TYPE_MISMATCH, rhs.span);
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+                    rhs.span,
+                );
                 return Some(self.error_type);
             }
             LiftSide::Tensor {
@@ -1003,7 +1025,11 @@ impl TypeChecker<'_> {
                 other
             }
             LiftSide::Register => {
-                self.invalid_operand_types(COALESCE_FALLBACK_TYPE_MISMATCH, rhs.span);
+                self.error_id(
+                    SemanticErrorKind::TypeMismatch,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
+                    rhs.span,
+                );
                 return Some(self.error_type);
             }
             LiftSide::Scalar(scalar) => scalar,
@@ -1018,7 +1044,7 @@ impl TypeChecker<'_> {
                     rhs_inner,
                     inner,
                     rhs.span,
-                    COALESCE_FALLBACK_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
                 );
                 self.types.option(inner)
             }
@@ -1028,7 +1054,7 @@ impl TypeChecker<'_> {
                     fallback_elem,
                     inner,
                     rhs.span,
-                    COALESCE_FALLBACK_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
                 );
                 inner
             }
@@ -1081,7 +1107,7 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         if !self.is_bool(mask_elem) {
-            self.invalid_operand_types(ISSUE_CONDITION_MUST_BE_BIVALENS, span);
+            self.invalid_operand_types(radix_diagnostics::DiagnosticId::ConditionMustBeBool, span);
             return self.error_type;
         }
         let hint = expected.and_then(|ty| match self.lift_side(ty) {
@@ -1139,7 +1165,10 @@ impl TypeChecker<'_> {
         let konst = block.expr.as_deref().and_then(const_int_value);
         if let (SelectFrame::Register(mask), Some(branch)) = (frame, self.register_operand(ty)) {
             if branch.kind != mask.kind {
-                self.invalid_operand_types(COMMON_TYPE_MISMATCH, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::CommonTypeMismatchOperand,
+                    span,
+                );
                 return None;
             }
             let before = self.errors.len();
@@ -1152,7 +1181,10 @@ impl TypeChecker<'_> {
                 shape: branch_shape,
             } => {
                 let SelectFrame::Tensor(shape) = frame else {
-                    self.invalid_operand_types(COMMON_TYPE_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::CommonTypeMismatchOperand,
+                        span,
+                    );
                     return None;
                 };
                 let before = self.errors.len();
@@ -1160,7 +1192,10 @@ impl TypeChecker<'_> {
                 (self.errors.len() == before).then_some((elem, None))
             }
             LiftSide::Register => {
-                self.invalid_operand_types(COMMON_TYPE_MISMATCH, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::CommonTypeMismatchOperand,
+                    span,
+                );
                 None
             }
             LiftSide::Scalar(scalar) => Some((scalar, konst)),

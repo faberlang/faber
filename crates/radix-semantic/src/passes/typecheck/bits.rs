@@ -28,25 +28,6 @@
 use super::*;
 use radix_types::BitsWidth;
 
-/// Diagnostic issue for arithmetic applied to raw bits instead of numbers.
-const BITS_ARITHMETIC_REFUSED: &str = "bits_arithmetic_refused";
-/// Diagnostic issue for mixed bits widths or a bits/non-bits operand pairing.
-const BITS_OPERAND_MISMATCH: &str = "bits_operand_mismatch";
-/// Diagnostic issue for an oversized magnitude or written negation in a contextual bits slot.
-pub(super) const BITS_LITERAL_OUT_OF_RANGE: &str = "bits_literal_out_of_range";
-/// Diagnostic issue for a shift count outside the shared `Number`-family shape check.
-const INTEGER_OPERANDS_REQUIRED: &str = "integer_operands_required";
-/// Diagnostic issue for incompatible scalar/numeric widths or a 64-bit bits-list/text row.
-const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
-/// Diagnostic issue for a hint on a bits conversion row that accepts no `via` clause.
-pub(super) const BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowed";
-/// Diagnostic issue for a width-changing list conversion lacking a recognized endian hint.
-const BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
-/// Diagnostic issue for a numeric-list target with hints but no bits-list source.
-const CONVERSION_VIA_TARGET_TAKES_NO_HINT: &str = "conversio_via_target_takes_no_hint";
-/// Diagnostic issue for a conversion pair outside every supported row.
-const UNSUPPORTED_CONVERSION: &str = "unsupported_conversio";
-
 /// Classification of the scalar or list element opposite a bits type in a conversion.
 ///
 /// Width matching selects bit-pattern reinterpretation rather than numeric value conversion.
@@ -206,9 +187,9 @@ impl TypeChecker<'_> {
         // Short-circuit the full-width case: shifting a u64 by 64 is invalid.
         let fits = magnitude.is_some_and(|value| width.bits() == 64 || value >> width.bits() == 0);
         if !fits {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                BITS_LITERAL_OUT_OF_RANGE,
+                radix_diagnostics::DiagnosticId::BitsLiteralOutOfRange,
                 span,
             );
         }
@@ -241,9 +222,9 @@ impl TypeChecker<'_> {
                 if expected.and_then(|slot| self.bits_key_of(slot)).is_some()
                     && Self::is_written_integer(operand)
                 {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        BITS_LITERAL_OUT_OF_RANGE,
+                        radix_diagnostics::DiagnosticId::BitsLiteralOutOfRange,
                         operand.span,
                     );
                     return expected.map(|slot| self.bits_type_of(slot));
@@ -252,7 +233,10 @@ impl TypeChecker<'_> {
             }
             Some(ty) => {
                 self.bits_key_of(ty)?;
-                self.invalid_operand_types(BITS_ARITHMETIC_REFUSED, operand.span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::BitsArithmeticRefused,
+                    operand.span,
+                );
                 Some(self.error_type)
             }
         }
@@ -302,7 +286,10 @@ impl TypeChecker<'_> {
                 if either_error {
                     return Some(self.error_type);
                 }
-                self.invalid_operand_types(BITS_ARITHMETIC_REFUSED, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::BitsArithmeticRefused,
+                    span,
+                );
                 Some(self.error_type)
             }
             HirBinOp::Eq
@@ -316,7 +303,10 @@ impl TypeChecker<'_> {
             | HirBinOp::LtEq
             | HirBinOp::GtEq => {
                 if !either_error && !self.bits_keys_equal(lhs_width, rhs_width) {
-                    self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::BitsOperandMismatch,
+                        span,
+                    );
                 }
                 // Keep the predicate's type after a mismatch so enclosing conditions do not
                 // add a boolean-store error to the operand diagnostic.
@@ -327,7 +317,10 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
                 if !self.bits_keys_equal(lhs_width, rhs_width) {
-                    self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::BitsOperandMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 Some(self.bits_type_of(lhs_ty))
@@ -339,15 +332,26 @@ impl TypeChecker<'_> {
                 // A bits pattern is not a count. Keep pairing errors separate from an
                 // otherwise shaped count that fails the numeric-family check below.
                 if lhs_width.is_none() || rhs_width.is_some() {
-                    self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::BitsOperandMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 let count = self.resolve_inferred_type(rhs_ty);
                 if self.is_infer(count) {
                     let number = self.number_type();
-                    self.unify_assign_issue(rhs_ty, number, span, INTEGER_OPERANDS_REQUIRED);
+                    self.unify_assign_issue(
+                        rhs_ty,
+                        number,
+                        span,
+                        radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired,
+                    );
                 } else if self.integer_shape(count).is_none() {
-                    self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired011,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 Some(self.bits_type_of(lhs_ty))
@@ -532,11 +536,17 @@ impl TypeChecker<'_> {
         };
         let result = self.resolve_inferred_type(target);
         if !matches!(width, BitsWidth::B8 | BitsWidth::B16 | BitsWidth::B32) {
-            self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         if !params.is_empty() {
-            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return Some(self.error_type);
         }
         if let Some(recovery) = recovery {
@@ -599,7 +609,10 @@ impl TypeChecker<'_> {
 
         if scalar_param {
             if list_param {
-                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                    span,
+                );
                 return Some(self.error_type);
             }
             let other = if source_is_scalar_param {
@@ -612,15 +625,24 @@ impl TypeChecker<'_> {
                 return Some(self.error_type);
             }
             if is_unsized_peer(self, other_resolved) {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !is_fixed_binary_peer(self, other_resolved, false) {
-                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !params.is_empty() {
-                self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(result);
@@ -640,13 +662,16 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::String)
         ) {
             if !params.is_empty() {
-                self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(result);
         }
         let (Some(src_elem), Some(dst_elem)) = (source_elem, target_elem) else {
-            self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return Some(self.error_type);
         };
         let other_elem = if source_is_list_param {
@@ -660,15 +685,21 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if is_unsized_peer(self, other_elem_resolved) {
-            self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         if !is_fixed_binary_peer(self, other_elem_resolved, true) {
-            self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return Some(self.error_type);
         }
         if !params.is_empty() && !self.conversion_has_endian_hint(params) {
-            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(result)
@@ -745,7 +776,10 @@ impl TypeChecker<'_> {
                     Type::SizedNumeric(..) | Type::Primitive(Primitive::Int | Primitive::Float)
                 )
             {
-                self.invalid_conversion(CONVERSION_VIA_TARGET_TAKES_NO_HINT, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return None;
@@ -772,7 +806,10 @@ impl TypeChecker<'_> {
             self.resolve_inferred_type(target),
         ) {
             if has_hint && !byte_order_noop {
-                self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if byte_order_noop {
@@ -784,17 +821,19 @@ impl TypeChecker<'_> {
         // width-mismatch diagnostic shared by the fixed binary representations below.
         let issue = match self.bits_conversion_peer(width, other, lists)? {
             BitsConversionPeer::SameWidth if has_hint && !byte_order_noop => {
-                BITS_VIA_CLAUSE_NOT_ALLOWED
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed
             }
             BitsConversionPeer::SameWidth => return Some(self.resolve_inferred_type(target)),
             BitsConversionPeer::OtherWidth if lists && self.conversion_has_endian_hint(params) => {
                 return Some(self.resolve_inferred_type(target));
             }
-            BitsConversionPeer::OtherWidth if lists => BITS_VIA_CLAUSE_REQUIRED,
-            BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized => {
-                BITS_CONVERSION_WIDTH_MISMATCH
+            BitsConversionPeer::OtherWidth if lists => {
+                radix_diagnostics::DiagnosticId::BitsViaClauseRequired
             }
-            BitsConversionPeer::NonRaw => UNSUPPORTED_CONVERSION,
+            BitsConversionPeer::OtherWidth | BitsConversionPeer::Unsized => {
+                radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch
+            }
+            BitsConversionPeer::NonRaw => radix_diagnostics::DiagnosticId::UnsupportedConversion,
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)
@@ -828,7 +867,10 @@ impl TypeChecker<'_> {
             return Some(self.error_type);
         }
         if !params.is_empty() {
-            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return Some(self.error_type);
         }
         let peer_width_matches = match self.types.get(other).clone() {
@@ -895,18 +937,27 @@ impl TypeChecker<'_> {
                 | Primitive::Float
                 | Primitive::Decimal,
             ) => {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             _ => {
-                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                    span,
+                );
                 return Some(self.error_type);
             }
         };
         if peer_width_matches {
             Some(result)
         } else {
-            self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                span,
+            );
             Some(self.error_type)
         }
     }

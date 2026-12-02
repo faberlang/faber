@@ -35,25 +35,6 @@ use super::store::StoreSite;
 use super::*;
 use radix_hir::HirStoreKind;
 
-/// A discarded expression leaves a top-level inference hole with no consumer to constrain it.
-const ISSUE_IGNORED_EXPR_RESULT_INFER: &str = "ignored_expression_result_must_resolve";
-/// A local initializer or awaited payload does not assign to its annotation.
-const ISSUE_INITIALIZER_ANNOTATION_MISMATCH: &str = "initializer_annotation_mismatch";
-/// An await declaration appears outside a context that permits awaiting.
-const ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT: &str = "await_bind_requires_async_context";
-/// An await declaration receives neither a plain nor a failable promissum.
-const ISSUE_AWAIT_BIND_REQUIRES_PROMISSUM: &str = "await_bind_requires_promissum";
-/// An awaited alternate channel has no enclosing sink outside the main frame.
-const ISSUE_AWAIT_FAILABLE_REQUIRES_ALTERNATE_EXIT: &str = "await_failable_requires_alternate_exit";
-/// An awaited alternate payload does not assign to the active error sink.
-const ISSUE_AWAIT_FAILABLE_ALTERNATE_TYPE_MISMATCH: &str = "await_failable_alternate_type_mismatch";
-/// Caller-enabled inferred returns fail their symmetric type join.
-const ISSUE_INCOMPATIBLE_RETURN_TYPES: &str = "incompatible_return_types";
-/// An explicit return does not assign to the active declared normal channel.
-const ISSUE_RETURN_TYPE_MISMATCH: &str = "return_type_mismatch";
-/// A writable local would share state rooted in a constant or read-only parameter.
-const ISSUE_CONST_SHARED_INTO_VAR: &str = "const_shared_into_var";
-
 /// Whether `expr` is a bare integer literal (optionally unary-negated) that
 /// has no surrounding typed operand to fix its width.
 fn is_untyped_int_literal_expr(expr: &HirExpression) -> bool {
@@ -161,7 +142,7 @@ impl TypeChecker<'_> {
 
             if unresolved_edge_value {
                 tc.invalid_operand_types(
-                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                    radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                     value_span,
                 );
                 return None;
@@ -174,17 +155,19 @@ impl TypeChecker<'_> {
             // concrete, mismatched values always reach the check below.
             if tc.resolve_inferred_type(value_ty) == tc.error_type
                 && tc.errors[errors_before_value..].iter().any(|error| {
-                    error.is_error()
-                        && error
-                            .issue()
-                            .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+                    error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
                 })
             {
                 return None;
             }
 
             if let Some(expected) = expected_return {
-                tc.unify_carrier_assign(value_ty, expected, span, ISSUE_RETURN_TYPE_MISMATCH);
+                tc.unify_carrier_assign(
+                    value_ty,
+                    expected,
+                    span,
+                    radix_diagnostics::DiagnosticId::ReturnTypeMismatch,
+                );
                 return None;
             }
             Some(value_ty)
@@ -195,7 +178,12 @@ impl TypeChecker<'_> {
         {
             // Neither branch is a receiving slot, so use a symmetric join rather than
             // letting source order choose the direction of assignment compatibility.
-            self.unify_join(value_ty, existing, span, ISSUE_INCOMPATIBLE_RETURN_TYPES);
+            self.unify_join(
+                value_ty,
+                existing,
+                span,
+                radix_diagnostics::DiagnosticId::IncompatibleReturnTypes,
+            );
         }
     }
 
@@ -338,7 +326,7 @@ impl TypeChecker<'_> {
                             let resolved_element = tc.resolve_inferred_type(element);
                             if !matches!(tc.types.get(resolved_element), Type::Option(_)) {
                                 tc.invalid_operand_types(
-                                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                                    radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                                     init_span,
                                 );
                             }
@@ -362,17 +350,14 @@ impl TypeChecker<'_> {
                     }
                     let refused_axis_reduction = tc.resolve_inferred_type(init_ty) == tc.error_type
                         && tc.errors[errors_before_init..].iter().any(|error| {
-                            error.is_error()
-                                && error
-                                    .issue()
-                                    .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+                            error.is_error() && is_axis_reduction_diagnostic(error.diagnostic_id)
                         });
                     if !refused_axis_reduction {
                         tc.unify_carrier_assign(
                             init_ty,
                             *ty,
                             init_span,
-                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                            radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
                         );
                     }
                 });
@@ -538,9 +523,9 @@ impl TypeChecker<'_> {
         } else {
             "constant"
         };
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::ConstSharedIntoVar,
-            ISSUE_CONST_SHARED_INTO_VAR,
+            radix_diagnostics::DiagnosticId::ConstSharedIntoVar,
             init.span,
             &[
                 ("binding", binding),
@@ -886,17 +871,20 @@ impl TypeChecker<'_> {
     fn check_await_local(&mut self, local: &mut HirLocal) {
         if !self.body.posture.allows_await() {
             let span = Self::local_init_span(local);
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT,
+                radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext,
                 span,
             );
         }
 
         let awaited = if let Some(init) = &mut local.init {
             let future_ty = self.check_expr(init);
-            let awaited =
-                self.await_success_type(future_ty, init.span, ISSUE_AWAIT_BIND_REQUIRES_PROMISSUM);
+            let awaited = self.await_success_type(
+                future_ty,
+                init.span,
+                radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise,
+            );
             super::tensor_index::record_shape_witness_from_init(self, local.def_id, init);
             self.invalidate_assignments_in_expr(init);
             awaited
@@ -917,7 +905,7 @@ impl TypeChecker<'_> {
                     awaited,
                     ty,
                     Self::local_init_span(local),
-                    ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                    radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
                 );
                 ty
             }
@@ -947,21 +935,24 @@ impl TypeChecker<'_> {
     /// recorded.
     fn check_await_discard(&mut self, expr: &mut HirExpression) -> TypeId {
         if !self.body.posture.allows_await() {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT,
+                radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext,
                 expr.span,
             );
         }
         let future_ty = self.check_expr(expr);
-        let awaited =
-            self.await_success_type(future_ty, expr.span, ISSUE_AWAIT_BIND_REQUIRES_PROMISSUM);
+        let awaited = self.await_success_type(
+            future_ty,
+            expr.span,
+            radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise,
+        );
         if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
             self.unify_assign_issue(
                 awaited,
                 slot_ty,
                 expr.span,
-                ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
             );
         }
         awaited
@@ -987,7 +978,7 @@ impl TypeChecker<'_> {
         &mut self,
         future_ty: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         match self.types.get(self.resolve_inferred_type(future_ty)) {
             Type::Promise(inner) => *inner,
@@ -998,7 +989,7 @@ impl TypeChecker<'_> {
                 success
             }
             _ => {
-                self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                 self.error_type
             }
         }
@@ -1026,9 +1017,9 @@ impl TypeChecker<'_> {
             if self.body.posture.in_main_frame() {
                 return;
             }
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AWAIT_FAILABLE_REQUIRES_ALTERNATE_EXIT,
+                radix_diagnostics::DiagnosticId::AwaitFailableRequiresAlternateExit,
                 span,
             );
             return;
@@ -1037,7 +1028,7 @@ impl TypeChecker<'_> {
             alternate,
             error_ty,
             span,
-            ISSUE_AWAIT_FAILABLE_ALTERNATE_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::AwaitFailableAlternateTypeMismatch,
         );
     }
 
@@ -1082,7 +1073,7 @@ impl TypeChecker<'_> {
                             init_ty,
                             slot_ty,
                             expr.span,
-                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                            radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
                         );
                     });
                     slot_ty
@@ -1103,7 +1094,7 @@ impl TypeChecker<'_> {
                         expr_ty,
                         vacuum,
                         expr.span,
-                        ISSUE_IGNORED_EXPR_RESULT_INFER,
+                        radix_diagnostics::DiagnosticId::IgnoredExpressionResultMustResolve,
                     );
                 }
             }
@@ -1166,4 +1157,20 @@ impl TypeChecker<'_> {
         self.pop_scope();
         ty
     }
+}
+
+/// Whether `id` is one of the six axis-reduction refusal diagnostics.
+const fn is_axis_reduction_diagnostic(id: Option<radix_diagnostics::DiagnosticId>) -> bool {
+    use radix_diagnostics::DiagnosticId;
+    matches!(
+        id,
+        Some(
+            DiagnosticId::AxisReductionExtentUnknown
+                | DiagnosticId::AxisReductionMeanRequiresFloat
+                | DiagnosticId::AxisReductionNotConstant
+                | DiagnosticId::AxisReductionOutOfRange
+                | DiagnosticId::AxisReductionRankUnsupported
+                | DiagnosticId::AxisReductionRepeated
+        )
+    )
 }

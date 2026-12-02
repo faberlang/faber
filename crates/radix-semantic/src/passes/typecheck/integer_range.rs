@@ -37,23 +37,6 @@ use radix_types::Magnus;
 use radix_types::big_literal::parse_big_literal;
 use radix_types::numeric_range::{self as range, IntRange};
 
-/// Diagnostic for a typed `u64`/signed pair requiring an explicit conversion.
-pub(super) const U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION: &str =
-    "u64_signed_arithmetic_requires_conversion";
-/// Diagnostic for an implicit crossing between integer, decimal, and float families.
-pub(super) const NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION: &str =
-    "numeric_family_crossing_requires_conversio";
-/// Diagnostic for implicit constant shaping that would lose integer precision.
-const FLOAT_CONSTANT_INEXACT: &str = "float_constant_inexact";
-/// Diagnostic for a constant beyond the selected float width's finite range.
-const FLOAT_CONSTANT_OUT_OF_RANGE: &str = "float_constant_out_of_range";
-/// Diagnostic for a statically negative integer shift count.
-const SHIFT_COUNT_NEGATIVE: &str = "shift_count_negative";
-/// Diagnostic for an exact integer constant inadmissible at its join or destination.
-const NUMBER_LITERAL_OUT_OF_RANGE: &str = "numerus_literal_out_of_range";
-/// Diagnostic for a statically negative integer-power exponent.
-const POWER_EXPONENT_NEGATIVE: &str = "power_exponent_negative";
-
 /// Bit-length budget for bignum binary constant folds (one mebibit).
 ///
 /// A declined fold returns `None`; callers then use their nonconstant typing path.
@@ -576,9 +559,9 @@ impl TypeChecker<'_> {
 
     /// Append the named integer-constant range error at `span`, without changing HIR.
     pub(super) fn number_literal_out_of_range(&mut self, span: radix_lexer::Span) {
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            NUMBER_LITERAL_OUT_OF_RANGE,
+            radix_diagnostics::DiagnosticId::IntLiteralOutOfRange,
             span,
         );
     }
@@ -694,16 +677,16 @@ impl TypeChecker<'_> {
             .iter()
             .any(|&width| radix_types::float_overflows(width, value as f64))
         {
-            FLOAT_CONSTANT_OUT_OF_RANGE
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange
         } else if widths
             .iter()
             .any(|&width| !radix_types::float_holds_integer(width, value))
         {
-            FLOAT_CONSTANT_INEXACT
+            radix_diagnostics::DiagnosticId::FloatConstantInexact
         } else {
             return true;
         };
-        self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+        self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         false
     }
 
@@ -731,13 +714,13 @@ impl TypeChecker<'_> {
             .iter()
             .any(|&width| Self::float_constant_overflows(width, approx))
         {
-            FLOAT_CONSTANT_OUT_OF_RANGE
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange
         } else if Magnus::from_f64(approx).ok().as_ref() != Some(value) {
-            FLOAT_CONSTANT_INEXACT
+            radix_diagnostics::DiagnosticId::FloatConstantInexact
         } else {
             return true;
         };
-        self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+        self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         false
     }
 
@@ -764,9 +747,9 @@ impl TypeChecker<'_> {
             .iter()
             .any(|&width| Self::float_constant_overflows(width, value.to_f64()))
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                FLOAT_CONSTANT_OUT_OF_RANGE,
+                radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
                 span,
             );
             return false;
@@ -797,9 +780,9 @@ impl TypeChecker<'_> {
             .iter()
             .any(|&width| radix_types::float_overflows(width, value))
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                FLOAT_CONSTANT_OUT_OF_RANGE,
+                radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
                 span,
             );
             return false;
@@ -821,9 +804,9 @@ impl TypeChecker<'_> {
         {
             return false;
         }
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            SHIFT_COUNT_NEGATIVE,
+            radix_diagnostics::DiagnosticId::ShiftCountNegative,
             count.span,
         );
         true
@@ -854,9 +837,9 @@ impl TypeChecker<'_> {
         else {
             return false;
         };
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            POWER_EXPONENT_NEGATIVE,
+            radix_diagnostics::DiagnosticId::PowerExponentNegative,
             exponent.expr.span,
         );
         true
@@ -906,7 +889,10 @@ impl TypeChecker<'_> {
         if let (Operand::Plain(a), Operand::Plain(b)) = (l, r)
             && u64_meets_signed(a, b)
         {
-            self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+                span,
+            );
             return Some(self.error_type);
         }
         let (a, b) = (Self::operand_range(l)?, Self::operand_range(r)?);
@@ -1355,7 +1341,10 @@ impl TypeChecker<'_> {
             && matches!(op, HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor)
             && u64_meets_signed(x, y)
         {
-            self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+                span,
+            );
             return Some(self.error_type);
         }
         let result = match op {
@@ -1365,7 +1354,10 @@ impl TypeChecker<'_> {
                 // bitwise results. Store analysis uses binary_value_range instead.
                 let joined = range::hull(a, b);
                 if joined.0 < 0 && joined.1 > i128::from(i64::MAX) {
-                    self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 joined
@@ -1514,7 +1506,10 @@ impl TypeChecker<'_> {
         // Full signed and `u64` ranges have no bounded lossless join; constants
         // are exempt because they contribute only their known singleton interval.
         if l.1.is_none() && r.1.is_none() && u64_meets_signed(wa, wb) {
-            self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+                span,
+            );
             return Some(self.error_type);
         }
         let (a, b) = (
@@ -1531,7 +1526,10 @@ impl TypeChecker<'_> {
     /// signed/`u64` join error at `span` and returns the checker error type.
     fn join_range_type(&mut self, joined: IntRange, span: radix_lexer::Span) -> TypeId {
         if joined.0 < 0 && joined.1 > i128::from(i64::MAX) {
-            self.invalid_operand_types(U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+                span,
+            );
             return self.error_type;
         }
         self.width_type(range::smallest_width(joined))

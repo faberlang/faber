@@ -37,28 +37,6 @@ use radix_hir::HirStoreKind;
 /// both are `None` for a dynamic list. All handles belong to the checker's tables.
 type ExpectedListShape = (TypeId, Option<radix_types::IndexId>, Option<TypeId>);
 
-/// Diagnostic issue for a statically known length outside a ranged list's bounds.
-/// Used for literal construction and collection conversions, not as a runtime bounds-check marker.
-pub(super) const ISSUE_RANGED_LIST_LENGTH_OUT_OF_RANGE: &str = "ranged_list_length_out_of_range";
-
-/// Diagnostic issue for a spread operand that is not a dynamic, bounded, or ranged list.
-const ISSUE_ARRAY_SPREAD_REQUIRES_LIST: &str = "array_spread_requires_lista";
-/// Diagnostic issue for a shape-inference element used in an ordinary array literal.
-pub(super) const ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT: &str =
-    "tensor_shape_hole_requires_shape_argument";
-/// Diagnostic issue for a closure parameter incompatible with its contextual parameter.
-const ISSUE_CLOSURE_PARAMETER_TYPE_MISMATCH: &str = "closure_parameter_type_mismatch";
-/// Diagnostic issue for a closure body incompatible with its return contract.
-const ISSUE_CLOSURE_RETURN_TYPE_MISMATCH: &str = "closure_return_type_mismatch";
-/// Diagnostic issue for an incompatible nominal copy-with-changes source.
-const ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH: &str = "construction_source_type_mismatch";
-/// Diagnostic issue for an initializer incompatible with its declared struct field.
-const ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH: &str = "field_initializer_type_mismatch";
-/// Diagnostic issue for a computed key where struct construction requires a field name.
-const ISSUE_STRUCT_COMPUTED_KEY_FORBIDDEN: &str = "struct_computed_key_forbidden";
-/// Diagnostic issue for a struct definition absent from the collected field metadata.
-const ISSUE_UNKNOWN_STRUCT: &str = "unknown_struct";
-
 impl TypeChecker<'_> {
     /// Checks object-field entries against a collected struct and its applied arguments.
     ///
@@ -90,9 +68,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) {
         let Some(info) = self.structs.get(&def_id) else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeUndefined,
-                ISSUE_UNKNOWN_STRUCT,
+                radix_diagnostics::DiagnosticId::UnknownStruct,
                 fields
                     .first()
                     .and_then(|field| field.value.as_ref().map(|expr| expr.span))
@@ -145,14 +123,20 @@ impl TypeChecker<'_> {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
                     let Some(field_info) = field_types.get(name).copied() else {
                         let error_span = field.value.as_ref().map_or(span, |expr| expr.span);
-                        self.undefined_member("unknown_field", error_span);
+                        self.undefined_member(
+                            radix_diagnostics::DiagnosticId::UnknownField,
+                            error_span,
+                        );
                         continue;
                     };
                     // Count a known name even when its value is missing or ill-typed.
                     // The entry's own error is more useful than a second "missing" error.
                     supplied.insert(*name);
                     let Some(value) = &mut field.value else {
-                        self.undefined_member("struct_field_requires_value", span);
+                        self.undefined_member(
+                            radix_diagnostics::DiagnosticId::StructFieldRequiresValue,
+                            span,
+                        );
                         continue;
                     };
                     let site = StoreSite::new(HirStoreKind::Field)
@@ -163,18 +147,21 @@ impl TypeChecker<'_> {
                         value,
                         value_ty,
                         Some(field_info.ty),
-                        "bounded_buffer_named_place",
+                        radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
                     );
                     self.unify_carrier_assign(
                         value_ty,
                         field_info.ty,
                         value.span,
-                        ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
                     );
                 }
                 HirObjectKey::Computed(expr) => {
                     self.check_expr(expr);
-                    self.invalid_operand_types(ISSUE_STRUCT_COMPUTED_KEY_FORBIDDEN, expr.span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::StructComputedKeyForbidden,
+                        expr.span,
+                    );
                 }
                 // Lowering encodes the copy-with-changes suffix as a spread key;
                 // it supplies omitted fields rather than an additional named field.
@@ -195,7 +182,10 @@ impl TypeChecker<'_> {
                 && !supplied.contains(&name)
                 && self.member_reachable(def_id, info.visibility)
             {
-                self.undefined_member("missing_required_struct_field", info.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::MissingRequiredStructField,
+                    info.span,
+                );
             }
         }
     }
@@ -232,12 +222,12 @@ impl TypeChecker<'_> {
                 resolved,
                 target,
                 source.span,
-                ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
             );
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
                 source.span,
             );
         }
@@ -261,9 +251,9 @@ impl TypeChecker<'_> {
         {
             return;
         }
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
             source.span,
         );
     }
@@ -331,7 +321,7 @@ impl TypeChecker<'_> {
                     param.ty,
                     expected_param.ty,
                     param.span,
-                    ISSUE_CLOSURE_PARAMETER_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
                 );
             }
             let scalar_text = self.expr_handoff.mark_chorda_scalar_closure_param && idx == 0;
@@ -387,7 +377,7 @@ impl TypeChecker<'_> {
                         body_ty,
                         *ty,
                         body.span,
-                        ISSUE_CLOSURE_RETURN_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::ClosureReturnTypeMismatch,
                     );
                 }
                 *ty
@@ -398,7 +388,7 @@ impl TypeChecker<'_> {
                         body_ty,
                         expected,
                         body.span,
-                        ISSUE_CLOSURE_RETURN_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::ClosureReturnTypeMismatch,
                     );
                 }
                 body_ty
@@ -472,7 +462,7 @@ impl TypeChecker<'_> {
             && elems.len() != items.len()
         {
             self.wrong_arity(
-                "iuncta_construction_arity_mismatch",
+                radix_diagnostics::DiagnosticId::TupleConstructionArityMismatch,
                 items
                     .first()
                     .map_or(radix_lexer::Span::default(), |e| e.span),
@@ -522,9 +512,9 @@ impl TypeChecker<'_> {
         fields: &mut Vec<(Symbol, HirExpression)>,
     ) -> TypeId {
         let Some(info) = self.structs.get(&def_id) else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeUndefined,
-                ISSUE_UNKNOWN_STRUCT,
+                radix_diagnostics::DiagnosticId::UnknownStruct,
                 fields
                     .first()
                     .map(|(_, expr)| expr.span)
@@ -567,7 +557,7 @@ impl TypeChecker<'_> {
         let mut supplied = FxHashSet::default();
         for (name, value) in fields.iter_mut() {
             let Some(field_info) = field_types.get(name).copied() else {
-                self.undefined_member("unknown_field", value.span);
+                self.undefined_member(radix_diagnostics::DiagnosticId::UnknownField, value.span);
                 continue;
             };
             supplied.insert(*name);
@@ -579,13 +569,13 @@ impl TypeChecker<'_> {
                 value,
                 value_ty,
                 Some(field_info.ty),
-                "bounded_buffer_named_place",
+                radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
             );
             self.unify_assign_issue(
                 value_ty,
                 field_info.ty,
                 value.span,
-                ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
             );
         }
 
@@ -594,7 +584,10 @@ impl TypeChecker<'_> {
                 && !supplied.contains(&name)
                 && self.member_reachable(def_id, info.visibility)
             {
-                self.undefined_member("missing_required_struct_field", info.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::MissingRequiredStructField,
+                    info.span,
+                );
             }
         }
 
@@ -639,7 +632,12 @@ impl TypeChecker<'_> {
         if self.infer_union_var_of(a_resolved).is_some()
             || self.infer_union_var_of(b_resolved).is_some()
         {
-            return self.unify_join(a, b, span, "common_type_mismatch");
+            return self.unify_join(
+                a,
+                b,
+                span,
+                radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            );
         }
 
         match (
@@ -750,7 +748,10 @@ impl TypeChecker<'_> {
         if length >= min && max.is_none_or(|max| length <= max) {
             return ranged;
         }
-        self.invalid_operand_types(ISSUE_RANGED_LIST_LENGTH_OUT_OF_RANGE, span);
+        self.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::RangedListLengthOutOfRange,
+            span,
+        );
         self.error_type
     }
 
@@ -792,7 +793,10 @@ impl TypeChecker<'_> {
             HirArrayElement::Infer(span) => Some(*span),
             _ => None,
         }) {
-            self.invalid_operand_types(ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
+                span,
+            );
             return self.error_type;
         }
         let expected_is_open =
@@ -860,7 +864,10 @@ impl TypeChecker<'_> {
                 HirArrayElement::Spread(expr) => (expr, true),
                 HirArrayElement::Infer(span) => {
                     // Rejected before the loop; keep the same diagnostic if reached.
-                    self.invalid_operand_types(ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT, *span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
+                        *span,
+                    );
                     return self.error_type;
                 }
             };
@@ -895,7 +902,10 @@ impl TypeChecker<'_> {
                     {
                         *element
                     } else {
-                        self.invalid_operand_types(ISSUE_ARRAY_SPREAD_REQUIRES_LIST, expr.span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ArraySpreadRequiresList,
+                            expr.span,
+                        );
                         self.error_type
                     };
                 // The enclosing list's marker does not mark its spread operands.

@@ -9,12 +9,7 @@
 //! conversion assignment destinations contain no unresolved monomorphic inference holes.
 //! Invalid source appends diagnostics without rolling back partial metadata updates.
 
-use super::{
-    ASSIGNMENT_TYPE_MISMATCH, ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
-    ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, POSTFIX_INC_DEC_NUMBER_OPERAND,
-};
 use crate::passes::typecheck::TypeChecker;
-use crate::passes::typecheck::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION;
 use crate::passes::typecheck::store::StoreSite;
 use crate::{Primitive, SemanticErrorKind, Type, TypeId};
 use handroll::FxHashSet;
@@ -44,7 +39,10 @@ impl TypeChecker<'_> {
         self.invalidate_assignment_target(target);
         let target_ty = self.check_lvalue(target);
         if !self.is_integer(target_ty) {
-            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::PostfixIncDecIntOperand,
+                span,
+            );
         }
         let (_, payload) = self
             .types
@@ -53,7 +51,10 @@ impl TypeChecker<'_> {
             self.types.get(payload),
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
         ) {
-            self.invalid_operand_types(POSTFIX_INC_DEC_NUMBER_OPERAND, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::PostfixIncDecIntOperand,
+                span,
+            );
         }
     }
 
@@ -120,7 +121,12 @@ impl TypeChecker<'_> {
         if !self.update_assigned_edge_view_facts(target, value) {
             return self.error_type;
         }
-        self.unify_carrier_assign(value_ty, target_ty, value.span, ASSIGNMENT_TYPE_MISMATCH);
+        self.unify_carrier_assign(
+            value_ty,
+            target_ty,
+            value.span,
+            radix_diagnostics::DiagnosticId::AssignmentTypeMismatch,
+        );
         self.update_assigned_namespace_alias(target, value);
         if self.types.is_own_view(target_ty) {
             self.check_own_bind_rhs(value);
@@ -145,7 +151,10 @@ impl TypeChecker<'_> {
             .copied();
         if unresolved_edge_view {
             let HirExpressionKind::Path(binding) = &target.kind else {
-                self.invalid_operand_types(ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION, value.span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
+                    value.span,
+                );
                 return false;
             };
             self.tensor_edge_policies.shifted_bindings.insert(*binding);
@@ -250,9 +259,9 @@ impl TypeChecker<'_> {
         // conversion target.
         let target_resolved = self.resolve_inferred_type(target_ty);
         if self.destination_type_has_inference_hole(target_resolved) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                radix_diagnostics::DiagnosticId::ConversionAssignInferenceHoleDestination,
                 target.span,
             );
             self.check_expr(source);
@@ -277,7 +286,10 @@ impl TypeChecker<'_> {
         if matches!(route, Some(radix_hir::HirConversionRoute::Enum { .. }))
             && result_ty != self.error_type
         {
-            self.invalid_conversion(ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ConversionAssignRouteUnsupported,
+                span,
+            );
             return self.error_type;
         }
         target_ty

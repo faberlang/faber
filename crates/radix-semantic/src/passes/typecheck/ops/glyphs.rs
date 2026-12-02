@@ -9,13 +9,6 @@
 //! result shapes, constrain tensor shape indices, and append glyph-specific diagnostics with
 //! `op` identifying the rejected glyph independently of locale prose.
 
-use super::{
-    ARGUMENT_TYPE_MISMATCH, GLYPH_CROSS_WIDTH_MISMATCH, GLYPH_CROSS_WIDTH_THREE_REQUIRED,
-    GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_HADAMARD_SHAPES_MISMATCH, GLYPH_INNER_DIM_MISMATCH,
-    GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED, GLYPH_SCALAR_OPERAND,
-    GLYPH_STATIC_SHAPE_REQUIRED, MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
-    TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
-};
 use crate::passes::typecheck::{TypeChecker, tensor_index};
 use crate::{IndexId, Type, TypeId};
 use radix_hir::{HirBinOp, HirExpression};
@@ -70,7 +63,11 @@ impl TypeChecker<'_> {
                 self.check_dot_vector_matrix(op, (lhs_elem, lhs_width), (rhs_elem, rhs_shape), span)
             }
             _ => {
-                self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+                self.glyph_invalid_operand(
+                    op,
+                    radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                    span,
+                );
                 self.error_type
             }
         }
@@ -90,7 +87,11 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         if lhs_n != rhs_n {
-            self.glyph_invalid_operand(op, GLYPH_INNER_DIM_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphInnerDimMismatch,
+                span,
+            );
             return self.error_type;
         }
         elem
@@ -141,11 +142,19 @@ impl TypeChecker<'_> {
                     .intern_index(IndexExpr::Tuple(vec![lhs_rows, rhs_cols]));
                 return self.types.matrix_with_shape(elem, shape);
             }
-            self.glyph_invalid_operand(op, GLYPH_INNER_DIM_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphInnerDimMismatch,
+                span,
+            );
             return self.error_type;
         };
         if lhs_k != rhs_k {
-            self.glyph_invalid_operand(op, GLYPH_INNER_DIM_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphInnerDimMismatch,
+                span,
+            );
             return self.error_type;
         }
         self.glyph_matrix_type(elem, lhs_m, rhs_p)
@@ -162,15 +171,27 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let Some((lhs_m, lhs_k)) = crate::literal_matrix_shape(lhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         let Some(rhs_n) = crate::literal_vector_width(rhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         if lhs_k != rhs_n {
-            self.glyph_invalid_operand(op, GLYPH_INNER_DIM_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphInnerDimMismatch,
+                span,
+            );
             return self.error_type;
         }
         self.glyph_vector_type(elem, lhs_m)
@@ -187,15 +208,27 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let Some(lhs_n) = crate::literal_vector_width(lhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         let Some((rhs_k, rhs_p)) = crate::literal_matrix_shape(rhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         if lhs_n != rhs_k {
-            self.glyph_invalid_operand(op, GLYPH_INNER_DIM_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphInnerDimMismatch,
+                span,
+            );
             return self.error_type;
         }
         self.glyph_vector_type(elem, rhs_p)
@@ -227,16 +260,28 @@ impl TypeChecker<'_> {
                 return self.error_type;
             };
             if lhs_n != rhs_n {
-                self.glyph_invalid_operand(op, GLYPH_CROSS_WIDTH_MISMATCH, lhs.span);
+                self.glyph_invalid_operand(
+                    op,
+                    radix_diagnostics::DiagnosticId::GlyphCrossWidthMismatch,
+                    lhs.span,
+                );
                 return self.error_type;
             }
             if lhs_n != 3 {
-                self.glyph_invalid_operand(op, GLYPH_CROSS_WIDTH_THREE_REQUIRED, lhs.span);
+                self.glyph_invalid_operand(
+                    op,
+                    radix_diagnostics::DiagnosticId::GlyphCrossWidthThreeRequired,
+                    lhs.span,
+                );
                 return self.error_type;
             }
             lhs_resolved
         } else {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, lhs.span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                lhs.span,
+            );
             self.error_type
         }
     }
@@ -276,10 +321,18 @@ impl TypeChecker<'_> {
             if let Some(shape) = self.glyph_symbolic_outer_shape(lhs_width, rhs_width) {
                 return self.types.matrix_with_shape(elem, shape);
             }
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, lhs.span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                lhs.span,
+            );
             self.error_type
         } else {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, lhs.span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                lhs.span,
+            );
             self.error_type
         }
     }
@@ -324,7 +377,7 @@ impl TypeChecker<'_> {
                     op,
                     (lhs_resolved, lhs_elem),
                     (rhs_resolved, rhs_elem),
-                    TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
+                    radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
                     span,
                 ))
             }
@@ -333,7 +386,7 @@ impl TypeChecker<'_> {
                     op,
                     (lhs_resolved, lhs_elem),
                     (rhs_resolved, rhs_elem),
-                    MATRIX_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED,
+                    radix_diagnostics::DiagnosticId::MatrixArithmeticNumericElementRequired,
                     span,
                 ))
             }
@@ -358,7 +411,10 @@ impl TypeChecker<'_> {
         let (lhs_elem, lhs_shape) = lhs;
         let (rhs_elem, rhs_shape) = rhs;
         if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
-            self.invalid_operand_types(TENSOR_ARITHMETIC_NUMERIC_ELEMENT_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorArithmeticNumericElementRequired,
+                span,
+            );
             return self.error_type;
         }
         // Compute the element's value range without an implicit store to its old width:
@@ -435,7 +491,7 @@ impl TypeChecker<'_> {
         op: HirBinOp,
         lhs: (TypeId, TypeId),
         rhs: (TypeId, TypeId),
-        non_numeric_issue: &'static str,
+        non_numeric_issue: radix_diagnostics::DiagnosticId,
         span: Span,
     ) -> TypeId {
         let (lhs_ty, lhs_elem) = lhs;
@@ -445,7 +501,10 @@ impl TypeChecker<'_> {
             return self.error_type;
         }
         if !self.types.equals(lhs_ty, rhs_ty) {
-            self.invalid_operand_types(ARGUMENT_TYPE_MISMATCH, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch011,
+                span,
+            );
             return self.error_type;
         }
         // A register operation computes values; only a later store applies the old width.
@@ -546,11 +605,19 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let Some((lhs_rows, lhs_cols)) = crate::literal_matrix_shape(lhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         let Some((rhs_rows, rhs_cols)) = crate::literal_matrix_shape(rhs.1, self.types) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return self.error_type;
         };
         self.glyph_same_shape_result(
@@ -581,7 +648,11 @@ impl TypeChecker<'_> {
             self.constrain_index_equal(result_shape, merged, span);
             result
         } else {
-            self.glyph_invalid_operand(op, GLYPH_HADAMARD_SHAPES_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphHadamardShapesMismatch,
+                span,
+            );
             self.error_type
         }
     }
@@ -611,14 +682,18 @@ impl TypeChecker<'_> {
         };
         match scalar_peer {
             Some(kind) => self.invalid_operand_types_with_args(
-                GLYPH_SCALAR_OPERAND,
+                radix_diagnostics::DiagnosticId::GlyphScalarOperand,
                 span,
                 &[
                     ("op", op.glyph_spelling().unwrap_or("?").to_owned()),
                     ("kind", kind.to_owned()),
                 ],
             ),
-            None => self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span),
+            None => self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                span,
+            ),
         }
         self.error_type
     }
@@ -648,7 +723,11 @@ impl TypeChecker<'_> {
         let (_, lhs_resolved) = self.types.peel_access_marker(lhs_resolved);
         let (_, rhs_resolved) = self.types.peel_access_marker(rhs_resolved);
         if self.is_infer(lhs_resolved) || self.is_infer(rhs_resolved) {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, lhs.span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                lhs.span,
+            );
             return None;
         }
         Some((lhs_resolved, rhs_resolved))
@@ -668,7 +747,11 @@ impl TypeChecker<'_> {
         span: Span,
     ) -> Option<TypeId> {
         if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
-            self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOpNumericElementRequired,
+                span,
+            );
             return None;
         }
         let mixed_bf16_f32 = op == HirBinOp::Dot
@@ -700,11 +783,19 @@ impl TypeChecker<'_> {
         span: Span,
     ) -> Option<TypeId> {
         if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
-            self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOpNumericElementRequired,
+                span,
+            );
             return None;
         }
         if !self.types.equals(lhs_elem, rhs_elem) {
-            self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphElementTypeMismatch,
+                span,
+            );
             return None;
         }
         Some(lhs_elem)
@@ -724,7 +815,11 @@ impl TypeChecker<'_> {
         span: Span,
     ) -> Option<TypeId> {
         if !self.is_tensor_numeric_element(lhs_elem) || !self.is_tensor_numeric_element(rhs_elem) {
-            self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOpNumericElementRequired,
+                span,
+            );
             return None;
         }
         if self.types.equals(lhs_elem, rhs_elem) {
@@ -735,7 +830,11 @@ impl TypeChecker<'_> {
             (Some(l), Some(r)) if l.prim == r.prim && l.is_decimal() == r.is_decimal()
         );
         if !one_family {
-            self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphElementTypeMismatch,
+                span,
+            );
             return None;
         }
         let joined = self.lift_join_element((lhs_elem, None), (rhs_elem, None), span);
@@ -760,7 +859,11 @@ impl TypeChecker<'_> {
             crate::literal_vector_width(lhs, self.types),
             crate::literal_vector_width(rhs, self.types),
         ) else {
-            self.glyph_invalid_operand(op, GLYPH_STATIC_SHAPE_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphStaticShapeRequired,
+                span,
+            );
             return None;
         };
         Some((lhs_n, rhs_n))
@@ -780,7 +883,11 @@ impl TypeChecker<'_> {
         if identical {
             operand
         } else {
-            self.glyph_invalid_operand(op, GLYPH_HADAMARD_SHAPES_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphHadamardShapesMismatch,
+                span,
+            );
             self.error_type
         }
     }
@@ -850,7 +957,12 @@ impl TypeChecker<'_> {
     /// Append an invalid-operand issue with the glyph spelling as the `op` argument.
     ///
     /// Uses `?` for a non-glyph operator; callers normally pass a product glyph.
-    pub(super) fn glyph_invalid_operand(&mut self, op: HirBinOp, issue: &'static str, span: Span) {
+    pub(super) fn glyph_invalid_operand(
+        &mut self,
+        op: HirBinOp,
+        issue: radix_diagnostics::DiagnosticId,
+        span: Span,
+    ) {
         self.invalid_operand_types_with_args(
             issue,
             span,

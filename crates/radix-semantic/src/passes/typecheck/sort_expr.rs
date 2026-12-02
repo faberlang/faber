@@ -25,20 +25,6 @@ use super::*;
 use radix_hir::HirSortSource;
 use radix_lexer::Span;
 
-/// `ref` (key ordering) on a source that has no keys (list or set).
-const ISSUE_SORT_REF_REQUIRES_MAP: &str = "sort_ref_requires_map";
-/// A tensor, matrix or sparsa source: refused by name, never implicitly
-/// flattened.
-const ISSUE_SORT_TENSOR_UNSUPPORTED: &str = "sort_tensor_unsupported";
-/// Without a body, the ordered terms themselves must be orderable.
-pub(super) const ISSUE_SORT_SOURCE_UNORDERED: &str = "sort_source_unordered";
-/// With a body, the key it returns must be orderable.
-const ISSUE_SORT_KEY_UNORDERED: &str = "sort_key_unordered";
-/// The source is not one of the admitted collections.
-const ISSUE_SORT_SOURCE_NOT_COLLECTION: &str = "sort_source_not_collection";
-/// The selector contributed no `redde` type; a tail expression alone supplies no key.
-const ISSUE_SORT_BODY_REQUIRES_REDDE: &str = "sort_body_requires_redde";
-
 /// The admitted source families, with the element type each one orders.
 enum SortSource {
     /// A list (bounded or ranged included): orders its elements.
@@ -92,25 +78,25 @@ pub(super) fn check_sort_expr(
     };
     let element = match (kind, source_mode) {
         (SortSource::Tensor, _) => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_TENSOR_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::SortTensorUnsupported,
                 source.span,
             );
             return checker.error_type;
         }
         (SortSource::Other, _) => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_SOURCE_NOT_COLLECTION,
+                radix_diagnostics::DiagnosticId::SortSourceNotCollection,
                 source.span,
             );
             return checker.error_type;
         }
         (SortSource::Array(_) | SortSource::Set(_), HirSortSource::Keys) => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_REF_REQUIRES_MAP,
+                radix_diagnostics::DiagnosticId::SortRefRequiresMap,
                 source.span,
             );
             return checker.error_type;
@@ -132,9 +118,9 @@ pub(super) fn check_sort_expr(
         });
         checker.pop_scope();
         let Some(key) = inferred else {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_BODY_REQUIRES_REDDE,
+                radix_diagnostics::DiagnosticId::SortBodyRequiresReturn,
                 body.span,
             );
             return checker.error_type;
@@ -143,9 +129,9 @@ pub(super) fn check_sort_expr(
         // The error type is exempt: the body's own diagnostic already
         // explains the key, and repeating it as "unordered" would mislead.
         if key != checker.error_type && !is_sort_orderable(checker, key) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_KEY_UNORDERED,
+                radix_diagnostics::DiagnosticId::SortKeyUnordered,
                 span,
             );
             return checker.error_type;
@@ -155,9 +141,9 @@ pub(super) fn check_sort_expr(
         // No body: the terms themselves are the keys, so they must be
         // orderable. The error type is exempt for the same reason as above.
         if element != checker.error_type && !is_sort_orderable(checker, element) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SORT_SOURCE_UNORDERED,
+                radix_diagnostics::DiagnosticId::SortSourceUnordered,
                 span,
             );
             return checker.error_type;

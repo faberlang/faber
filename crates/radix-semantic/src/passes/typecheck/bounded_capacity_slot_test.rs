@@ -169,7 +169,12 @@ fn harness_twins_unify_same_family() {
     let dest = checker.types.bounded_textus(hole);
     let src = checker.types.bounded_textus(n4);
     let span = radix_lexer::Span::default();
-    let unified = checker.unify_assign_issue(src, dest, span, "expression_type_mismatch");
+    let unified = checker.unify_assign_issue(
+        src,
+        dest,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(
         checker.errors.is_empty(),
         "textus<magnitudo 4> → textus<magnitudo _> must unify: {:?}",
@@ -192,7 +197,12 @@ fn harness_twins_unify_same_family() {
         checker.types.bounded_octeti(hole)
     };
     let bytes_src = checker.types.bounded_octeti(n4);
-    let _ = checker.unify_assign_issue(bytes_src, bytes_dest, span, "expression_type_mismatch");
+    let _ = checker.unify_assign_issue(
+        bytes_src,
+        bytes_dest,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(
         checker.errors.is_empty(),
         "octeti<4> → octeti<magnitudo _> must unify: {:?}",
@@ -206,7 +216,12 @@ fn harness_twins_unify_same_family() {
         checker.types.bounded_array(number, hole)
     };
     let list_src = checker.types.bounded_array(number, n4);
-    let _ = checker.unify_assign_issue(list_src, list_dest, span, "expression_type_mismatch");
+    let _ = checker.unify_assign_issue(
+        list_src,
+        list_dest,
+        span,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+    );
     assert!(
         checker.errors.is_empty(),
         "lista<numerus, magnitudo 4> → lista<numerus, magnitudo _> must unify: {:?}",

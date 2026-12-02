@@ -847,22 +847,14 @@ pub fn analyze_with_cli(
             }
         }
         Err(err) => {
-            // Preserve a diagnostic for hard interface-install failures as well
-            // as skipped exports. Attach the central DiagnosticId while keeping
-            // the sanitized debug detail issue during the transition bridge.
-            let detail = format!("{err:?}")
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect::<String>();
-            let mut semantic_error = SemanticError::structured(
-                SemanticErrorKind::TypeUndefined,
-                radix_lexer::Span::default(),
-            )
-            .with_arg("issue", format!("file_interface_import_failed_{detail}"))
-            .with_arg("error", format!("{err:?}"));
-            semantic_error.diagnostic_id =
-                Some(radix_diagnostics::DiagnosticId::FileInterfaceImportFailed);
-            diagnostics.push(semantic_error);
+            diagnostics.push(
+                SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::FileInterfaceImportFailed,
+                    SemanticErrorKind::TypeUndefined,
+                    radix_lexer::Span::default(),
+                )
+                .with_arg("error", format!("{err:?}")),
+            );
         }
     }
 

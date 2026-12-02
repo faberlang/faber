@@ -40,35 +40,6 @@ use super::member_privacy::MemberAccess;
 use super::*;
 use crate::{AccessMarker, WarningKind};
 
-/// Diagnostic issue for a text/ASCII index outside the integer-or-range surface.
-const ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "textus_index_must_be_numerus_or_range";
-/// Warning issue for scalar indexing of unbounded text, whose access may be expensive.
-/// Diagnostic issue for a byte-container index outside the integer-or-range surface.
-const ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE: &str = "octeti_index_must_be_numerus_or_range";
-/// Diagnostic issue for a literal byte window outside the literal's live payload.
-const ISSUE_BYTES_INDEX_OUT_OF_BOUNDS: &str = "octeti_index_out_of_bounds";
-/// Diagnostic issue for a non-integer collection index or a range in a list store.
-const ISSUE_ARRAY_INDEX_MUST_BE_NUMBER: &str = "array_index_must_be_numerus";
-/// Diagnostic issue for a receiver without an admitted bracket-indexing rule.
-const ISSUE_INDEXING_REQUIRES_ARRAY_OR_MAP: &str = "indexing_requires_array_or_map";
-/// Diagnostic issue for a range reaching the generic rule on a non-list receiver.
-const ISSUE_WINDOW_REQUIRES_LIST: &str = "window_requires_list";
-/// Diagnostic issue for a map/ledger index incompatible with its declared key.
-const ISSUE_MAP_INDEX_TYPE_MISMATCH: &str = "map_index_type_mismatch";
-/// Diagnostic issue for an admitted tensor index list with non-integer elements.
-const ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS: &str = "tensor_index_vector_integer_elements";
-/// Diagnostic issue for a scalar tensor index on a known rank other than one.
-/// Shared with the tensor-specific syntax checker to keep rejection identity stable.
-pub(super) const ISSUE_TENSOR_SCALAR_INDEX_RANK: &str = "tensor_scalar_index_rank";
-/// Diagnostic issue for a tensor bracket index that is neither an integer
-/// scalar nor an admitted integer-list shape; decimal scalars have a separate issue.
-pub(super) const ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST: &str =
-    "tensor_bracket_index_integer_or_lista";
-/// Diagnostic issue for a decimal scalar used as a tensor bracket index.
-const ISSUE_TENSOR_BRACKET_INDEX_DECIMAL: &str = "tensor_bracket_index_decimal_rejected";
-/// Diagnostic issue for a HIR form or definition that cannot denote an assignment place.
-const ISSUE_INVALID_ASSIGNMENT_TARGET: &str = "invalid_assignment_target";
-
 impl TypeChecker<'_> {
     /// Check an assignment place and return the type expected of its new value.
     ///
@@ -109,33 +80,42 @@ impl TypeChecker<'_> {
                 if let Some(binding) = self.lookup_binding(*def_id) {
                     binding.ty
                 } else if let Some(ty) = self.consts.get(def_id).copied() {
-                    self.immutable_assignment("assignment_to_constant", target.span);
+                    self.immutable_assignment(
+                        radix_diagnostics::DiagnosticId::AssignmentToConstant,
+                        target.span,
+                    );
                     ty
                 } else if self.fn_scope.size_params.defs().contains(def_id) {
                     // Lexical size parameters denote extents, not writable storage.
-                    self.immutable_assignment("assignment_to_size_param", target.span);
+                    self.immutable_assignment(
+                        radix_diagnostics::DiagnosticId::AssignmentToSizeParam,
+                        target.span,
+                    );
                     self.types.primitive(Primitive::Int)
                 } else if let Some(symbol) = self.resolver.get_symbol(*def_id) {
                     // Resolver-owned size parameters are read-only as well.
                     if symbol.kind == crate::SymbolKind::IndexParam {
-                        self.immutable_assignment("assignment_to_size_param", target.span);
+                        self.immutable_assignment(
+                            radix_diagnostics::DiagnosticId::AssignmentToSizeParam,
+                            target.span,
+                        );
                         self.types.primitive(Primitive::Int)
                     // Resolver-registered symbols may carry their own declared type.
                     } else if let Some(ty) = symbol.ty {
                         self.insert_binding(*def_id, ty);
                         ty
                     } else {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::AssignmentTargetInvalid,
-                            ISSUE_INVALID_ASSIGNMENT_TARGET,
+                            radix_diagnostics::DiagnosticId::InvalidAssignmentTarget,
                             target.span,
                         );
                         self.error_type
                     }
                 } else {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::AssignmentTargetInvalid,
-                        ISSUE_INVALID_ASSIGNMENT_TARGET,
+                        radix_diagnostics::DiagnosticId::InvalidAssignmentTarget,
                         target.span,
                     );
                     self.error_type
@@ -148,15 +128,18 @@ impl TypeChecker<'_> {
                     && let Some(enum_def) = self.enum_def_from_type(object_ty)
                     && self.resolver.commune_field(enum_def, *name).is_some()
                 {
-                    self.immutable_assignment("assignment_to_commune_field", target.span);
+                    self.immutable_assignment(
+                        radix_diagnostics::DiagnosticId::AssignmentToCommuneField,
+                        target.span,
+                    );
                 }
                 ty
             }
             HirExpressionKind::Index(object, index) => self.check_index_lvalue(object, index),
             _ => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::AssignmentTargetInvalid,
-                    ISSUE_INVALID_ASSIGNMENT_TARGET,
+                    radix_diagnostics::DiagnosticId::InvalidAssignmentTarget,
                     target.span,
                 );
                 self.error_type
@@ -207,7 +190,7 @@ impl TypeChecker<'_> {
             .1;
         if matches!(self.types.get(peeled), Type::Record(_)) {
             self.immutable_assignment_with_args(
-                "assignment_to_fixum_field",
+                radix_diagnostics::DiagnosticId::AssignmentToConstField,
                 span,
                 &[("field", self.member_display_name(name))],
             );
@@ -227,7 +210,7 @@ impl TypeChecker<'_> {
             self.check_union_write_visibility(&members, name, span);
             if !not_varia.is_empty() {
                 self.immutable_assignment_with_args(
-                    "union_member_not_varia",
+                    radix_diagnostics::DiagnosticId::UnionMemberNotMut,
                     span,
                     &[
                         ("member", self.member_display_name(name)),
@@ -240,7 +223,7 @@ impl TypeChecker<'_> {
         match self.declared_field_modifier(object_ty, name) {
             Some(radix_syntax::FieldModifier::Let) => {
                 self.immutable_assignment_with_args(
-                    "assignment_to_fixum_field",
+                    radix_diagnostics::DiagnosticId::AssignmentToConstField,
                     span,
                     &[("field", self.member_display_name(name))],
                 );
@@ -249,7 +232,7 @@ impl TypeChecker<'_> {
             // store reaches it, through the type name, `self` or an instance.
             Some(radix_syntax::FieldModifier::Const) => {
                 self.immutable_assignment_with_args(
-                    "assignment_to_const_member",
+                    radix_diagnostics::DiagnosticId::AssignmentToConstMember,
                     span,
                     &[("field", self.member_display_name(name))],
                 );
@@ -322,7 +305,10 @@ impl TypeChecker<'_> {
         ) {
             let valid_index = self.is_text_index_type(idx_ty);
             if !valid_index {
-                self.invalid_operand_types(ISSUE_TEXT_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::StringIndexMustBeIntOrRange,
+                    index_span,
+                );
             }
             if self.is_range_index(idx_ty) {
                 return self.types.primitive(Primitive::String);
@@ -349,7 +335,10 @@ impl TypeChecker<'_> {
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. }
         ) {
             if !self.is_text_index_type(idx_ty) {
-                self.invalid_operand_types(ISSUE_BYTES_INDEX_MUST_BE_NUMBER_OR_RANGE, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::BytesIndexMustBeIntOrRange,
+                    index_span,
+                );
             }
             if self.is_range_index(idx_ty) {
                 return self.types.primitive(Primitive::Bytes);
@@ -365,7 +354,10 @@ impl TypeChecker<'_> {
                 | Type::BoundedArray { element: elem, .. }
                 | Type::RangedArray { element: elem, .. } => {
                     if !self.is_text_index_type(idx_ty) {
-                        self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                            index_span,
+                        );
                     }
                     return self.types.array(*elem);
                 }
@@ -375,13 +367,19 @@ impl TypeChecker<'_> {
                 | Type::Primitive(_)
                 | Type::Words { .. }
                 | Type::Pages { .. } => {
-                    self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WindowRequiresList,
+                        object_span,
+                    );
                     return self.error_type;
                 }
                 _ if self.words_key_of(object_ty).is_some()
                     || self.pages_key_of(object_ty).is_some() =>
                 {
-                    self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WindowRequiresList,
+                        object_span,
+                    );
                     return self.error_type;
                 }
                 _ => {}
@@ -394,19 +392,28 @@ impl TypeChecker<'_> {
         // widths. Literal bounds are checked by expression-aware callers.
         if let Type::Vector(elem, _) = resolved_kind {
             if !self.is_integer(idx_ty) {
-                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                    index_span,
+                );
             }
             return elem;
         }
         if self.words_key_of(object_ty).is_some() {
             if !self.is_integer(idx_ty) {
-                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                    index_span,
+                );
             }
             return self.types.bits(radix_types::BitsWidth::B32);
         }
         if self.pages_key_of(object_ty).is_some() {
             if !self.is_integer(idx_ty) {
-                self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                    index_span,
+                );
             }
             let w32_count = self.types.intern_index(radix_types::IndexExpr::Literal(32));
             return self.types.words(w32_count);
@@ -423,7 +430,10 @@ impl TypeChecker<'_> {
                 // guess an element; an integer index gets only the error type,
                 // while a wrong index type also receives a diagnostic here.
                 if !self.is_integer(idx_ty) {
-                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                        index_span,
+                    );
                 }
                 return self.error_type;
             }
@@ -438,16 +448,27 @@ impl TypeChecker<'_> {
         match kind {
             Some((Some(elem), None, None)) => {
                 if !self.is_integer(idx_ty) {
-                    self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index_span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                        index_span,
+                    );
                 }
                 elem
             }
             Some((None, Some(key), Some(value))) => {
-                self.unify_assign_issue(idx_ty, key, index_span, ISSUE_MAP_INDEX_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    idx_ty,
+                    key,
+                    index_span,
+                    radix_diagnostics::DiagnosticId::MapIndexTypeMismatch,
+                );
                 value
             }
             _ => {
-                self.invalid_operand_types(ISSUE_INDEXING_REQUIRES_ARRAY_OR_MAP, object_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::IndexingRequiresArrayOrMap,
+                    object_span,
+                );
                 self.error_type
             }
         }
@@ -494,10 +515,16 @@ impl TypeChecker<'_> {
         // Distinguishing decimal scalars gives a targeted diagnostic rather
         // than conflating them with an entirely unsupported index shape.
         if crate::numeric_width::is_decimal_index_scalar(self.types, resolved_idx) {
-            self.invalid_operand_types(ISSUE_TENSOR_BRACKET_INDEX_DECIMAL, index_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorBracketIndexDecimalRejected,
+                index_span,
+            );
         } else if crate::tensor_bracket::is_bracket_index_list_type(self.types, resolved_idx) {
             if !crate::numeric_width::is_integer_index_vector(self.types, resolved_idx) {
-                self.invalid_operand_types(ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorIndexVectorIntegerElements,
+                    index_span,
+                );
             }
         } else if self.is_index_scalar(resolved_idx) {
             // A scalar addresses one axis, so a known rank must be one. Rank-N
@@ -506,10 +533,16 @@ impl TypeChecker<'_> {
             if let Some(rank) = self.static_tensor_rank(shape)
                 && rank != 1
             {
-                self.invalid_operand_types(ISSUE_TENSOR_SCALAR_INDEX_RANK, index_span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorScalarIndexRank,
+                    index_span,
+                );
             }
         } else {
-            self.invalid_operand_types(ISSUE_TENSOR_BRACKET_INDEX_INTEGER_OR_LIST, index_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,
+                index_span,
+            );
         }
         elem
     }
@@ -577,7 +610,10 @@ impl TypeChecker<'_> {
         // payload so a reference view does not bypass the chain requirement.
         let (_, payload) = self.types.peel_access_marker(resolved);
         if matches!(self.types.get(payload), Type::Option(_)) {
-            self.undefined_member("optional_receiver_requires_chain", span);
+            self.undefined_member(
+                radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
+                span,
+            );
             return self.error_type;
         }
         if let Some(field_ty) = self.variant_field_from_type(object_ty, name) {
@@ -601,7 +637,7 @@ impl TypeChecker<'_> {
                 }
                 return self.project_ref_view(object_ty, field_ty);
             }
-            self.undefined_member("unknown_struct_field", span);
+            self.undefined_member(radix_diagnostics::DiagnosticId::UnknownStructField, span);
             return self.error_type;
         }
         if let Some(enum_def) = self.enum_def_from_type(object_ty) {
@@ -609,7 +645,7 @@ impl TypeChecker<'_> {
                 return self.project_ref_view(object_ty, field.ty);
             }
             if !self.resolver.commune_fields(enum_def).is_empty() {
-                self.undefined_member("unknown_union_field", span);
+                self.undefined_member(radix_diagnostics::DiagnosticId::UnknownUnionField, span);
                 return self.error_type;
             }
         }
@@ -626,15 +662,18 @@ impl TypeChecker<'_> {
             if let Some(field_ty) = fields.get(&name).copied() {
                 return field_ty;
             }
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::VariableUndefined,
-                "unknown_record_field",
+                radix_diagnostics::DiagnosticId::UnknownRecordField,
                 span,
             );
             return self.error_type;
         }
         if matches!(self.types.get(resolved), Type::Tuple(_)) {
-            self.undefined_member("unknown_tuple_element_label", span);
+            self.undefined_member(
+                radix_diagnostics::DiagnosticId::SemanticUnknownTupleElementLabel,
+                span,
+            );
             return self.error_type;
         }
         // A union field is useful only when every constituent exposes it with
@@ -756,12 +795,12 @@ impl TypeChecker<'_> {
                 | Type::RangedArray { .. }
         );
         if is_length && sequence_receiver {
-            self.undefined_member("length_is_method", span);
+            self.undefined_member(radix_diagnostics::DiagnosticId::LengthIsMethod, span);
             return;
         }
         let type_name = self.display_union_constituent(resolved);
         self.undefined_member_with_args(
-            "type_has_no_field",
+            radix_diagnostics::DiagnosticId::TypeHasNoField,
             span,
             &[("member", member), ("type", type_name)],
         );
@@ -793,7 +832,7 @@ impl TypeChecker<'_> {
         }
         if !lacking.is_empty() {
             self.undefined_member_with_args(
-                "union_member_not_common",
+                radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
                 span,
                 &[
                     ("member", self.member_display_name(name)),
@@ -823,7 +862,7 @@ impl TypeChecker<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         self.undefined_member_with_args(
-            "union_member_differs",
+            radix_diagnostics::DiagnosticId::UnionMemberDiffers,
             span,
             &[
                 ("member", self.member_display_name(name)),
@@ -1036,33 +1075,33 @@ impl TypeChecker<'_> {
             HirExpressionKind::Path(_) => match self.rhs_access_marker(rhs) {
                 Some(AccessMarker::Own | AccessMarker::Copy) | None => {}
                 Some(AccessMarker::Ref) => {
-                    self.reject_own_bind(crate::ISSUE_REF_INTO_OWN, rhs.span);
+                    self.reject_own_bind(radix_diagnostics::DiagnosticId::RefIntoOwn, rhs.span);
                 }
                 Some(AccessMarker::Mut) => {
-                    self.reject_own_bind(crate::ISSUE_MUT_INTO_OWN, rhs.span);
+                    self.reject_own_bind(radix_diagnostics::DiagnosticId::MutIntoOwn, rhs.span);
                 }
             },
             HirExpressionKind::Field(_, _) => {
-                self.reject_own_bind(crate::ISSUE_FIELD_INTO_OWN, rhs.span);
+                self.reject_own_bind(radix_diagnostics::DiagnosticId::FieldIntoOwn, rhs.span);
             }
             HirExpressionKind::Index(_, _) => {
-                self.reject_own_bind(crate::ISSUE_INDEX_INTO_OWN, rhs.span);
+                self.reject_own_bind(radix_diagnostics::DiagnosticId::IndexIntoOwn, rhs.span);
             }
             HirExpressionKind::Deref(_) => {
-                self.reject_own_bind(crate::ISSUE_DEREF_INTO_OWN, rhs.span);
+                self.reject_own_bind(radix_diagnostics::DiagnosticId::DerefIntoOwn, rhs.span);
             }
             HirExpressionKind::OptionalChain(_, _) | HirExpressionKind::NonNull(_, _) => {
-                self.reject_own_bind(crate::ISSUE_PROJECTION_INTO_OWN, rhs.span);
+                self.reject_own_bind(radix_diagnostics::DiagnosticId::ProjectionIntoOwn, rhs.span);
             }
             HirExpressionKind::Ref(_, _) => {
-                self.reject_own_bind(crate::ISSUE_REF_INTO_OWN, rhs.span);
+                self.reject_own_bind(radix_diagnostics::DiagnosticId::RefIntoOwn, rhs.span);
             }
             HirExpressionKind::Block(block) => {
                 if let Some(expr) = &block.expr {
                     self.check_own_bind_rhs(expr);
                 }
             }
-            _ => self.reject_own_bind(crate::ISSUE_SHARED_INTO_OWN, rhs.span),
+            _ => self.reject_own_bind(radix_diagnostics::DiagnosticId::SharedIntoOwn, rhs.span),
         }
     }
 
@@ -1268,7 +1307,7 @@ impl TypeChecker<'_> {
         {
             self.check_expr(index);
             self.invalid_operand_types(
-                super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                 object.span,
             );
             return self.error_type;
@@ -1405,7 +1444,10 @@ impl TypeChecker<'_> {
         };
         let idx_ty = self.check_expr_allowing_direct_intervallum_step(index);
         if self.is_range_index(idx_ty) {
-            self.invalid_operand_types(ISSUE_WINDOW_REQUIRES_LIST, object_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::WindowRequiresList,
+                object_span,
+            );
             return Some(self.error_type);
         }
         Some(self.check_tuple_index(&elements, index, index.span))
@@ -1427,14 +1469,17 @@ impl TypeChecker<'_> {
             // so it saturates to `usize::MAX` and falls out of bounds below.
             usize::try_from(*n).unwrap_or(usize::MAX)
         } else {
-            self.invalid_operand_types("tuple_index_must_be_constant", index_span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TupleIndexMustBeConstant,
+                index_span,
+            );
             return self.error_type;
         };
 
         if const_idx >= elements.len() {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "tuple_index_out_of_bounds",
+                radix_diagnostics::DiagnosticId::TupleIndexOutOfBounds,
                 index_span,
             );
             return self.error_type;
@@ -1494,7 +1539,10 @@ impl TypeChecker<'_> {
                 Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
             )
         {
-            self.invalid_operand_types(ISSUE_ARRAY_INDEX_MUST_BE_NUMBER, index.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::ArrayIndexMustBeInt,
+                index.span,
+            );
             return self.error_type;
         }
         let result = self.check_index_from_type(obj_ty, idx_ty, object.span, index.span);
@@ -1525,9 +1573,9 @@ impl TypeChecker<'_> {
         if let Some((start, end)) = static_bytes_index_window(index)
             && (start > end || end > len)
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_BYTES_INDEX_OUT_OF_BOUNDS,
+                radix_diagnostics::DiagnosticId::BytesIndexOutOfBounds,
                 index.span,
             );
         }
@@ -1640,7 +1688,7 @@ impl TypeChecker<'_> {
             .contains(&object.id)
         {
             self.invalid_operand_types(
-                super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                 object.span,
             );
             return self.error_type;
@@ -1651,7 +1699,7 @@ impl TypeChecker<'_> {
                 == Some(radix_syntax::FieldModifier::Const)
         {
             self.undefined_member_with_args(
-                "static_field_read_through_instance",
+                radix_diagnostics::DiagnosticId::StaticFieldReadThroughInstance,
                 object.span,
                 &[("field", self.member_display_name(name))],
             );
@@ -1696,12 +1744,12 @@ impl TypeChecker<'_> {
             .and_then(|info| info.fields.get(&name))
             .copied()
         else {
-            self.undefined_member("unknown_struct_field", span);
+            self.undefined_member(radix_diagnostics::DiagnosticId::UnknownStructField, span);
             return self.error_type;
         };
         if field.modifier != Some(radix_syntax::FieldModifier::Const) {
             self.undefined_member_with_args(
-                "instance_field_read_through_type",
+                radix_diagnostics::DiagnosticId::InstanceFieldReadThroughType,
                 span,
                 &[("field", self.member_display_name(name))],
             );
@@ -1778,9 +1826,9 @@ impl TypeChecker<'_> {
         if self.access_state.kernel_slice_bindings.contains(&def_id)
             && !self.access_state.allow_kernel_slice_receiver
         {
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                super::tensor_index::ISSUE_KERNEL_SLICE_UNPROVEN,
+                radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch,
                 span,
                 &[("slot", "binding used as a value".to_owned())],
             );
@@ -1847,11 +1895,11 @@ impl TypeChecker<'_> {
 
         // Distinguish a known type-only import from a genuinely unknown value.
         let issue = if self.resolver.selective_import_type(def_id).is_some() {
-            "name_not_value"
+            radix_diagnostics::DiagnosticId::NameNotValue
         } else {
-            "unknown_identifier"
+            radix_diagnostics::DiagnosticId::UnknownIdentifier
         };
-        self.error_issue(SemanticErrorKind::VariableUndefined, issue, span);
+        self.error_id(SemanticErrorKind::VariableUndefined, issue, span);
         self.error_type
     }
 }

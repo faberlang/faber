@@ -24,9 +24,6 @@ use radix_hir::{DefId, HirBlock, HirExpression, HirExpressionKind};
 use radix_intrinsics::{IntrinsicId, IntrinsicReceiver, MethodIntrinsic};
 use radix_lexer::Span;
 
-/// Issue attached when an intrinsic can invalidate an enclosing iteration's shape or order.
-pub(super) const ISSUE_LOOP_COLLECTION_SHAPE_CHANGE: &str = "loop_collection_shape_change";
-
 /// Canonical intrinsic receiver/name pairs forbidden on active iteration roots.
 ///
 /// This is a conservative method-level rule: map insertion is included even if a
@@ -142,9 +139,9 @@ impl TypeChecker<'_> {
             .and_then(|symbol| self.interner.map(|interner| interner.resolve(*symbol)))
             .unwrap_or("value")
             .to_owned();
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::OperandTypesInvalid,
-            ISSUE_LOOP_COLLECTION_SHAPE_CHANGE,
+            radix_diagnostics::DiagnosticId::LoopCollectionShapeChange,
             span,
             &[("binding", binding), ("method", method.to_owned())],
         );

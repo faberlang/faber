@@ -31,29 +31,6 @@ use radix_hir::{
 };
 use radix_types::{NumericWidth, Primitive, Type};
 
-/// The source is not a shaped tensor or matrix.
-const ISSUE_SCAN_SOURCE_REQUIRES_SHAPE: &str = "scan_requires_shaped_iterable";
-/// A scan outside an `@ nucleum` entry-kernel context, where distributed lanes are admitted.
-const ISSUE_SCAN_REQUIRES_KERNEL: &str = "scan_thread_requires_nucleum_kernel";
-/// A non-boolean operator whose term is not a numeric scalar.
-const ISSUE_SCAN_TERM_TYPE_NON_SCALAR: &str = "scan_term_type_non_scalar";
-/// A boolean operator (`omnia`, `quilibet`, `numeratio`) whose term is not
-/// `bivalens`.
-const ISSUE_SCAN_TERM_TYPE_NOT_BOOL: &str = "scan_term_type_not_bool";
-/// `argmax`, `argmin` and `first` have no prefix-scan form.
-const ISSUE_SCAN_OPERATOR_UNSUPPORTED: &str = "scan_operator_unsupported";
-/// An exclusive scan of `max`/`min` has no identity element to seed the
-/// carry with.
-const ISSUE_SCAN_EXCLUSIVE_EXTREMUM_UNSUPPORTED: &str = "scan_exclusive_extremum_unsupported";
-/// Group syntax is not a nonempty array of plain key expressions or a single scalar key.
-/// This rejects spreads, holes, and collection-valued non-array spellings, not dynamic keys.
-const ISSUE_SCAN_GROUP_KEYS_NOT_LITERAL: &str = "scan_group_keys_not_literal";
-/// A group key whose type is not an integer width.
-const ISSUE_SCAN_GROUP_KEY_NOT_INTEGER: &str = "scan_group_key_not_integer";
-/// No finite domain could be proven for a group key; device lowering cannot
-/// size its key space.
-const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
-
 /// Check a source-shaped prefix scan and replace its optional finite grouping-domain fact.
 ///
 /// The source must resolve through access markers to a tensor or matrix. Coordinate arity is
@@ -108,9 +85,9 @@ pub(super) fn check_scan_expr(
         op,
         HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First
     ) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_SCAN_OPERATOR_UNSUPPORTED,
+            radix_diagnostics::DiagnosticId::ScanOperatorUnsupported,
             span,
         );
     }
@@ -122,9 +99,9 @@ pub(super) fn check_scan_expr(
     let (element, shape) = match checker.types.get(dispatch) {
         Type::Tensor(element, shape) | Type::Matrix(element, shape) => (*element, *shape),
         _ => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SCAN_SOURCE_REQUIRES_SHAPE,
+                radix_diagnostics::DiagnosticId::ScanRequiresShapedIterable,
                 span,
             );
             return checker.error_type;
@@ -134,9 +111,9 @@ pub(super) fn check_scan_expr(
     let dimensions = crate::i64s_from_literal_index(shape, checker.types);
     match super::expr::apud_arity(checker.types, dispatch, true, coordinates.len()) {
         super::expr::ApudArity::Admitted => {}
-        super::expr::ApudArity::RequiresShaped => checker.error_issue(
+        super::expr::ApudArity::RequiresShaped => checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            super::expr::ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE,
+            radix_diagnostics::DiagnosticId::ForLoopApudRequiresShapedIterable,
             span,
         ),
         super::expr::ApudArity::Mismatch { expected, actual } => checker.errors.push(
@@ -150,18 +127,18 @@ pub(super) fn check_scan_expr(
         ),
     }
     if !checker.body.posture.is_nucleum_entry() {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_SCAN_REQUIRES_KERNEL,
+            radix_diagnostics::DiagnosticId::ScanThreadRequiresKernelKernel,
             span,
         );
     }
     if matches!(total, HirScanTotal::Exclusive)
         && matches!(op, HirReductionOp::Max | HirReductionOp::Min)
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_SCAN_EXCLUSIVE_EXTREMUM_UNSUPPORTED,
+            radix_diagnostics::DiagnosticId::ScanExclusiveExtremumUnsupported,
             span,
         );
     }
@@ -200,9 +177,9 @@ pub(super) fn check_scan_expr(
                     checker.types,
                     checker.types.peel_access_marker(key_ty).1,
                 ) else {
-                    checker.error_issue(
+                    checker.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_SCAN_GROUP_KEY_NOT_INTEGER,
+                        radix_diagnostics::DiagnosticId::ScanGroupKeyNotInteger,
                         key.span,
                     );
                     proven = false;
@@ -213,9 +190,9 @@ pub(super) fn check_scan_expr(
                 if let Some(domain) = domain {
                     domains.push(domain);
                 } else {
-                    checker.error_issue(
+                    checker.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED,
+                        radix_diagnostics::DiagnosticId::ScanGroupDomainUnbounded,
                         key.span,
                     );
                     proven = false;
@@ -246,18 +223,18 @@ pub(super) fn check_scan_expr(
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count
     ) {
         if term_ty != boolean {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SCAN_TERM_TYPE_NOT_BOOL,
+                radix_diagnostics::DiagnosticId::ScanTermTypeNotBool,
                 body.span,
             );
         }
     } else if !matches!(op, HirReductionOp::Param(_))
         && !super::reduction::is_numeric_scalar(checker.types, term_ty)
     {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_SCAN_TERM_TYPE_NON_SCALAR,
+            radix_diagnostics::DiagnosticId::ScanTermTypeNotScalar,
             body.span,
         );
     }
@@ -272,9 +249,9 @@ pub(super) fn check_scan_expr(
         HirReductionOp::Param(_) => {
             let Some(expected_ty) = super::reduction::concrete_expected_type(checker, expected)
             else {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::LoweringError,
-                    super::reduction::ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                    radix_diagnostics::DiagnosticId::ReductionParamRequiresExpectedType,
                     span,
                 );
                 return checker.error_type;
@@ -286,9 +263,9 @@ pub(super) fn check_scan_expr(
                 Type::Tensor(elem, _) | Type::Matrix(elem, _) => {
                     let elem = checker.resolve_inferred_type(*elem);
                     if checker.is_infer(elem) || checker.infer_union_var_of(elem).is_some() {
-                        checker.error_issue(
+                        checker.error_id(
                             SemanticErrorKind::LoweringError,
-                            super::reduction::ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                            radix_diagnostics::DiagnosticId::ReductionParamRequiresExpectedType,
                             span,
                         );
                         return checker.error_type;
@@ -334,9 +311,9 @@ fn scan_group_components<'a>(
                 .iter()
                 .any(|element| !matches!(element, HirArrayElement::Expr(_)))
         {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SCAN_GROUP_KEYS_NOT_LITERAL,
+                radix_diagnostics::DiagnosticId::ScanGroupKeysNotLiteral,
                 group.span,
             );
             return None;
@@ -360,9 +337,9 @@ fn scan_group_components<'a>(
             | Type::Tensor(..)
             | Type::Matrix(..)
     ) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_SCAN_GROUP_KEYS_NOT_LITERAL,
+            radix_diagnostics::DiagnosticId::ScanGroupKeysNotLiteral,
             span,
         );
         None

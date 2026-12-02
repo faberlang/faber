@@ -39,7 +39,12 @@ fn closed_error_slot_flattens_late_solved_union() {
         .union_members
         .borrow_mut()
         .insert(var, vec![text, pending]);
-    checker.unify_assign_issue(pending, union, radix_lexer::Span::default(), "test");
+    checker.unify_assign_issue(
+        pending,
+        union,
+        radix_lexer::Span::default(),
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let result = checker.solve_trap_error_slot(var);
     assert_eq!(checker.types.get(result), &Type::Union(vec![text, number]));
     assert!(checker.errors.is_empty());

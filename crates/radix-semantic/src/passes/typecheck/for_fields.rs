@@ -25,16 +25,6 @@ use radix_hir::visit::{
     walk_block, walk_expr_mut, walk_function, walk_local_mut, walk_pattern_mut, walk_stmt_mut,
 };
 
-const ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET: &str = "itera_campi_binder_requires_let";
-const ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD: &str = "itera_campi_requires_single_apud";
-pub(super) const ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED: &str = "itera_campi_lockstep_unsupported";
-const ISSUE_ITERA_CAMPI_FIELD_UNMATCHED: &str = "itera_campi_field_unmatched";
-pub(super) const ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS: &str =
-    "itera_campi_requires_record_or_genus";
-pub(super) const ISSUE_ITERA_CAMPI_STRUCTURE_UNRESOLVED: &str = "itera_campi_structure_unresolved";
-pub(super) const ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED: &str =
-    "itera_campi_template_call_unresolved";
-
 /// Checked field-walk pieces handed back to expression dispatch.
 ///
 /// Expression dispatch owns the authored body's move into the new node; this
@@ -69,9 +59,9 @@ pub(super) fn refuse_joined_field_walk(
     if !matches!(checker.types.get(peeled), Type::Record(_) | Type::Struct(_)) {
         return false;
     }
-    checker.error_issue(
+    checker.error_id(
         SemanticErrorKind::TypeMismatch,
-        ISSUE_ITERA_CAMPI_LOCKSTEP_UNSUPPORTED,
+        radix_diagnostics::DiagnosticId::ForLoopCampiLockstepUnsupported,
         span,
     );
     true
@@ -100,9 +90,9 @@ pub(super) fn check_field_walk(
     // The two-or-more `apud` names are the shape that would need one position
     // per name; a field walk names the field with exactly one.
     if coordinate_bindings.len() != 1 {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_ITERA_CAMPI_REQUIRES_SINGLE_APUD,
+            radix_diagnostics::DiagnosticId::ForLoopCampiRequiresSingleApud,
             span,
         );
         return None;
@@ -110,9 +100,9 @@ pub(super) fn check_field_walk(
     // A field value is a read of an immutable member, so a writable element
     // binder has nothing to write.
     if mutable {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_ITERA_CAMPI_BINDER_REQUIRES_LET,
+            radix_diagnostics::DiagnosticId::ForLoopCampiBinderRequiresLet,
             span,
         );
         return None;
@@ -120,9 +110,9 @@ pub(super) fn check_field_walk(
     let fields = match field_slots(checker, dispatch_ty, source.span) {
         Some(fields) => fields,
         None => {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_CAMPI_REQUIRES_RECORD_OR_GENUS,
+                radix_diagnostics::DiagnosticId::ForLoopCampiRequiresRecordOrClass,
                 source.span,
             );
             return None;
@@ -305,9 +295,9 @@ fn prune_field_walk_matches(
                 if arms.is_empty() {
                     let field = self.checker.spelling_of(self.field_name).to_owned();
                     let ty = self.checker.format_type_for_diagnostic(self.field_ty);
-                    self.checker.error_issue_with_args(
+                    self.checker.error_id_with_args(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_ITERA_CAMPI_FIELD_UNMATCHED,
+                        radix_diagnostics::DiagnosticId::ForLoopCampiFieldUnmatched,
                         expr.span,
                         &[("field", field), ("type", ty)],
                     );

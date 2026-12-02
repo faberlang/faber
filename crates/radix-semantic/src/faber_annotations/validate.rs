@@ -2,9 +2,7 @@
 
 use std::str::FromStr;
 
-use radix_diagnostics::{
-    DIAGNOSTIC_CODES, DiagnosticGroups, DiagnosticId, Edition, lookup_by_code,
-};
+use radix_diagnostics::{DiagnosticGroups, DiagnosticId, Edition, lookup_by_code};
 use radix_hir::{
     HirAnnotation, HirAnnotationValue, HirDeprecation, HirDeprecationTable, HirDiagnosticDirective,
     HirDiagnosticLevel, HirItemKind, HirModule,
@@ -137,19 +135,13 @@ pub(super) fn validate_annotations(
     }
 }
 
-/// Return whether `target` names a valid diagnostic group, `"warnings"`, flat `[EWI]nnnn` code,
-/// or legacy catalog code recognized by `DiagnosticPolicy`.
+/// Return whether `target` names a valid diagnostic group, `"warnings"`, or flat `[EWI]nnnn` code
+/// recognized by `DiagnosticPolicy`.
 #[must_use]
 pub fn is_valid_policy_target(target: &str) -> bool {
-    if target == "warnings" || DiagnosticGroups::parse_group(target).is_some() {
-        return true;
-    }
-    if lookup_by_code(target).is_some() {
-        return true;
-    }
-    DIAGNOSTIC_CODES
-        .iter()
-        .any(|entry| entry.id.legacy_identity().code == target)
+    target == "warnings"
+        || DiagnosticGroups::parse_group(target).is_some()
+        || lookup_by_code(target).is_some()
 }
 
 /// Extract lowered [`HirDeprecation`] from AST annotations, if any `@ faber deprecated` is present.

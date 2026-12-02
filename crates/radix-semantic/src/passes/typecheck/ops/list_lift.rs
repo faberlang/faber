@@ -28,31 +28,11 @@
 //! are touched. Later HIR consumers and MIR lowering must independently admit the form;
 //! a semantic result type is not proof of target or runtime support.
 
-use super::tensor_lift::{ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED, approx_glyph};
+use super::tensor_lift::approx_glyph;
 use super::{
-    BOOLEAN_OPERAND_REQUIRED, BOOLEAN_OPERANDS_REQUIRED, GLYPH_ELEMENT_TYPE_MISMATCH,
-    GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, HirBinOp, HirExpression, IndexExpr,
-    NUMERIC_LIST_OPERATOR_LAW, NUMERIC_OPERAND_REQUIRED, Type, TypeChecker, TypeId,
-    list_operator_spelling,
+    HirBinOp, HirExpression, IndexExpr, Type, TypeChecker, TypeId, list_operator_spelling,
 };
 use crate::passes::typecheck::integer_range::const_int_value;
-
-/// `list * list` is not elementwise; the glyph says which product is meant.
-const ISSUE_LIST_MULTIPLY_REQUIRES_GLYPH: &str = "lista_multiply_requires_glyph";
-/// `list / list` is not elementwise; the glyphs name the two divisions.
-const ISSUE_LIST_DIVIDE_REQUIRES_GLYPH: &str = "lista_divide_requires_glyph";
-/// `list % list` has no pairing; `%` takes a scalar on one side.
-const ISSUE_LIST_SCALAR_REQUIRED: &str = "lista_scalar_required";
-/// Two lists with different literal capacities are different types: a fixed
-/// capacity is part of the list type.
-const ISSUE_LIST_CAPACITY_MISMATCH: &str = "lista_capacity_mismatch";
-/// Bits are not numbers: a `lista<bN>` has whole-value equality only.
-const ISSUE_LIST_BITS_WHOLE_EQUALITY_ONLY: &str = "lista_bits_whole_equality_only";
-/// `≈ ≉` compare numbers; a list, set, map or other aggregate that is not a
-/// numeric tensor is refused by name.
-const ISSUE_APPROX_REQUIRES_NUMERIC_OPERANDS: &str = "approx_requires_numeric_operands";
-/// Decimal elements have no `÷` yet.
-const ISSUE_LIST_DECIMAL_ELEMENT: &str = "lista_decimal_element_unsupported";
 
 /// Result of pairing list capacities: diagnosed mismatch, unbounded left, or retained bound.
 enum ListPairCapacity {
@@ -188,7 +168,7 @@ impl TypeChecker<'_> {
         let operator = list_operator_spelling(op);
         let law_error = |checker: &mut Self| {
             checker.invalid_operand_types_with_args(
-                NUMERIC_LIST_OPERATOR_LAW,
+                radix_diagnostics::DiagnosticId::NumericListOperatorLaw,
                 span,
                 &[("operator", operator.to_owned())],
             );
@@ -199,16 +179,22 @@ impl TypeChecker<'_> {
             (Some(left), Some(right)) => {
                 match op {
                     HirBinOp::Mul => {
-                        self.invalid_operand_types(ISSUE_LIST_MULTIPLY_REQUIRES_GLYPH, span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ListMultiplyRequiresGlyph,
+                            span,
+                        );
                         return Some(self.error_type);
                     }
                     HirBinOp::Div => {
-                        self.invalid_operand_types(ISSUE_LIST_DIVIDE_REQUIRES_GLYPH, span);
+                        self.invalid_operand_types(
+                            radix_diagnostics::DiagnosticId::ListDivideRequiresGlyph,
+                            span,
+                        );
                         return Some(self.error_type);
                     }
                     HirBinOp::Mod => {
                         self.invalid_operand_types_with_args(
-                            ISSUE_LIST_SCALAR_REQUIRED,
+                            radix_diagnostics::DiagnosticId::ListScalarRequired,
                             span,
                             &[("operator", operator.to_owned())],
                         );
@@ -316,7 +302,10 @@ impl TypeChecker<'_> {
                 .flatten()
                 .any(|shape| self.bits_key_of(shape.element).is_some())
         {
-            self.invalid_operand_types(ISSUE_LIST_BITS_WHOLE_EQUALITY_ONLY, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::ListBitsWholeEqualityOnly,
+                span,
+            );
             return Some(self.error_type);
         }
         let numeric = |checker: &Self, element: TypeId| {
@@ -335,7 +324,7 @@ impl TypeChecker<'_> {
         // refuses the pair rather than guessing a semantics.
         if matches!(op, HirBinOp::FuzzyEq | HirBinOp::FuzzyNotEq) {
             self.invalid_operand_types_with_args(
-                ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED,
+                radix_diagnostics::DiagnosticId::TensorApproxComparisonDeferred,
                 span,
                 &[
                     ("op", approx_glyph(op).to_owned()),
@@ -400,11 +389,19 @@ impl TypeChecker<'_> {
         if !self.is_numeric_list_element(left.element)
             || !self.is_numeric_list_element(right.element)
         {
-            self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOpNumericElementRequired,
+                span,
+            );
             return Some(self.error_type);
         }
         if !self.numeric_shapes_match(left.element, right.element) {
-            self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphElementTypeMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(self.list_result(left.element, capacity))
@@ -420,7 +417,10 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let shape = self.list_arithmetic_shape(operand_ty)?;
         if !self.is_numeric_list_element(shape.element) {
-            self.invalid_operand_types(NUMERIC_OPERAND_REQUIRED, operand.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
+                operand.span,
+            );
             return Some(self.error_type);
         }
         Some(self.list_result(shape.element, shape.capacity))
@@ -434,7 +434,12 @@ impl TypeChecker<'_> {
         operand_ty: TypeId,
     ) -> Option<TypeId> {
         let shape = self.list_arithmetic_shape(operand_ty)?;
-        if !self.list_bool_element(shape.element, operand.span, BOOLEAN_OPERAND_REQUIRED) {
+        if !self.list_bool_element(
+            shape.element,
+            operand.span,
+            radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired,
+            radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+        ) {
             return Some(self.error_type);
         }
         let bivalens = self.bool_type();
@@ -472,10 +477,20 @@ impl TypeChecker<'_> {
         };
         let mut admitted = true;
         for shape in [left, right].into_iter().flatten() {
-            admitted &= self.list_bool_element(shape.element, span, BOOLEAN_OPERANDS_REQUIRED);
+            admitted &= self.list_bool_element(
+                shape.element,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+            );
         }
         if let Some(scalar_ty) = scalar_ty {
-            admitted &= self.list_bool_element(scalar_ty, span, BOOLEAN_OPERANDS_REQUIRED);
+            admitted &= self.list_bool_element(
+                scalar_ty,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+            );
         }
         if !admitted {
             return Some(self.error_type);
@@ -486,13 +501,14 @@ impl TypeChecker<'_> {
 
     /// Check a boolean element or bind a monomorphic inference slot to boolean.
     /// An existing error returns `false` without another diagnostic. Other concrete
-    /// non-booleans report `issue` and return `false`; the inference arm returns `true`
-    /// after requesting unification, leaving any resulting diagnostics in the checker.
+    /// non-booleans report `operand_issue` and return `false`; the inference arm returns `true`
+    /// after requesting unification with `unify_issue`, leaving any resulting diagnostics in the checker.
     fn list_bool_element(
         &mut self,
         ty: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        unify_issue: radix_diagnostics::DiagnosticId,
+        operand_issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         let resolved = self.resolve_inferred_type(ty);
         if self.is_error(resolved) {
@@ -500,13 +516,13 @@ impl TypeChecker<'_> {
         }
         if self.is_infer(resolved) {
             let bivalens = self.bool_type();
-            self.unify_assign_issue(ty, bivalens, span, issue);
+            self.unify_assign_issue(ty, bivalens, span, unify_issue);
             return true;
         }
         if self.is_bool(ty) {
             return true;
         }
-        self.invalid_operand_types(issue, span);
+        self.invalid_operand_types(operand_issue, span);
         false
     }
 
@@ -527,7 +543,7 @@ impl TypeChecker<'_> {
             .into_iter()
             .find_map(|ty| self.approx_aggregate_kind(ty))?;
         self.invalid_operand_types_with_args(
-            ISSUE_APPROX_REQUIRES_NUMERIC_OPERANDS,
+            radix_diagnostics::DiagnosticId::ApproxRequiresNumericOperands,
             span,
             &[
                 ("op", approx_glyph(op).to_owned()),
@@ -624,7 +640,7 @@ impl TypeChecker<'_> {
             ) && !self.types.index_equals(left_capacity, right_capacity)
             {
                 self.invalid_operand_types_with_args(
-                    ISSUE_LIST_CAPACITY_MISMATCH,
+                    radix_diagnostics::DiagnosticId::ListCapacityMismatch,
                     span,
                     &[
                         ("operator", list_operator_spelling(op).to_owned()),
@@ -709,7 +725,10 @@ impl TypeChecker<'_> {
                 .is_some_and(super::NumericShape::is_decimal)
         };
         if decimal(self, left) || decimal(self, right) {
-            self.invalid_operand_types(ISSUE_LIST_DECIMAL_ELEMENT, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::ListDecimalElementUnsupported,
+                span,
+            );
             return true;
         }
         false

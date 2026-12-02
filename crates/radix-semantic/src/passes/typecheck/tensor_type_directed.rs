@@ -26,18 +26,10 @@
 //! result for subsequent semantic analyses and HIR consumers.
 
 use super::TypeChecker;
-use super::intrinsics::ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS;
 use crate::tensor_type_directed::complete_tensor_type;
 use crate::{Type, TypeId, numeric_width};
 use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
 use radix_lexer::{Span, Symbol};
-
-const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
-const ISSUE_TENSOR_RECEIVER_STRUCTA_RENAMED: &str = "tensor_receiver_structa_renamed";
-const ISSUE_TENSOR_RECEIVER_CREATA_TYPE_ARGS: &str = "tensor_receiver_creata_type_args";
-const ISSUE_TENSOR_STRUE_RETIRED: &str = "tensor_strue_retired";
-const ISSUE_TENSOR_CREA_RETIRED: &str = "tensor_crea_retired";
-const ISSUE_TENSOR_STRUCTA_FORMA_REMOVED: &str = "tensor_structa_forma_removed";
 
 impl TypeChecker<'_> {
     /// Recognize a namespace by its resolver symbol's canonical name `tensor`.
@@ -104,13 +96,19 @@ impl TypeChecker<'_> {
         }
 
         if method_name == "structa" {
-            self.invalid_operand_types(ISSUE_TENSOR_RECEIVER_STRUCTA_RENAMED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorReceiverStructaRenamed,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return Some(self.error_type);
         }
 
         if method_name == "creata" && !explicit_type_args.is_empty() {
-            self.invalid_operand_types(ISSUE_TENSOR_RECEIVER_CREATA_TYPE_ARGS, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorReceiverCreataTypeArgs,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return Some(self.error_type);
         }
@@ -142,11 +140,11 @@ impl TypeChecker<'_> {
             return Some(self.check_tensor_construct(receiver_ty, name, args, span));
         }
         let retired = if method_name == strue_surface || method_name == "from_flat" {
-            Some(ISSUE_TENSOR_STRUE_RETIRED)
+            Some(radix_diagnostics::DiagnosticId::TensorStrueRetired)
         } else if method_name == crea_surface
             || method_name == radix_intrinsics::IntrinsicId::Create.canonical_key()
         {
-            Some(ISSUE_TENSOR_CREA_RETIRED)
+            Some(radix_diagnostics::DiagnosticId::TensorCreaRetired)
         } else {
             None
         };
@@ -190,10 +188,18 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         let fill = self.check_expr_with_expected(&mut args[0].expr, Some(elem));
-        self.unify_assign_issue(fill, elem, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+        self.unify_assign_issue(
+            fill,
+            elem,
+            args[0].span,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+        );
         let extents = self.check_expr(&mut args[1].expr);
         if !numeric_width::is_integer_index_vector(self.types, extents) {
-            self.invalid_operand_types(ISSUE_TENSOR_INDEX_VECTOR_INTEGER_ELEMENTS, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorIndexVectorIntegerElements,
+                span,
+            );
             return self.error_type;
         }
         if let Some(interner) = self.interner
@@ -238,7 +244,10 @@ impl TypeChecker<'_> {
         }
 
         if method_name == "structa_forma" {
-            self.invalid_operand_types(ISSUE_TENSOR_STRUCTA_FORMA_REMOVED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::TensorStructaShapeRemoved,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return Some(self.error_type);
         }
@@ -346,7 +355,10 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         if args.len() != 1 {
-            self.wrong_arity("wrong_number_of_arguments", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return self.error_type;
         }
@@ -355,7 +367,7 @@ impl TypeChecker<'_> {
             arg_ty,
             complete.elem,
             args[0].span,
-            ISSUE_ARGUMENT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
         );
         self.types.tensor_with_shape(complete.elem, complete.shape)
     }
@@ -379,13 +391,21 @@ impl TypeChecker<'_> {
             return self.error_type;
         };
         if args.len() != 1 {
-            self.wrong_arity("wrong_number_of_arguments", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return self.error_type;
         }
         let list_ty = self.types.array(complete.elem);
         let arg_ty = self.check_expr_with_expected(&mut args[0].expr, Some(list_ty));
-        self.unify_assign_issue(arg_ty, list_ty, args[0].span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+        self.unify_assign_issue(
+            arg_ty,
+            list_ty,
+            args[0].span,
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+        );
         self.types.tensor_with_shape(complete.elem, complete.shape)
     }
 }

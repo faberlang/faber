@@ -17,21 +17,12 @@
 //! through to scalar rules. Helpers may intern types/indices but neither rewrite HIR nor
 //! perform I/O. List lifting lives in `list_lift.rs`.
 
-use super::{
-    GLYPH_ELEMENT_TYPE_MISMATCH, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, GLYPH_OPERANDS_UNSUPPORTED,
-    NUMERIC_QUEUE_STACK_OPERATOR_LAW, list_operator_spelling,
-};
+use super::list_operator_spelling;
 use crate::passes::typecheck::TypeChecker;
 use crate::{Type, TypeId};
 use radix_hir::HirBinOp;
 use radix_lexer::Span;
 use radix_types::{IndexExpr, IndexId};
-
-/// `queue * queue` / `stack * stack` is not elementwise; the glyph says which
-/// product is meant.
-const ISSUE_QUEUE_STACK_MULTIPLY_REQUIRES_GLYPH: &str = "queue_stack_multiply_requires_glyph";
-/// `queue / queue` / `stack / stack` is not elementwise; the glyph names it.
-const ISSUE_QUEUE_STACK_DIVIDE_REQUIRES_GLYPH: &str = "queue_stack_divide_requires_glyph";
 
 /// Result of combining queue/stack bounds: conflict, unbounded, or a bound.
 enum QueueStackCapacity {
@@ -161,7 +152,7 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let operator = list_operator_spelling(op);
         self.invalid_operand_types_with_args(
-            NUMERIC_QUEUE_STACK_OPERATOR_LAW,
+            radix_diagnostics::DiagnosticId::NumericQueueStackOperatorLaw,
             span,
             &[
                 ("collection", collection.to_owned()),
@@ -198,28 +189,48 @@ impl TypeChecker<'_> {
             return None;
         }
         let (Some(left), Some(right)) = (lhs, rhs) else {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                span,
+            );
             return Some(self.error_type);
         };
         if left.kind != right.kind {
-            self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
         if !self.is_numeric_queue_stack_element(left.element)
             || !self.is_numeric_queue_stack_element(right.element)
         {
-            self.glyph_invalid_operand(op, GLYPH_OP_NUMERIC_ELEMENT_REQUIRED, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphOpNumericElementRequired,
+                span,
+            );
             return Some(self.error_type);
         }
         if !self.numeric_shapes_match(left.element, right.element) {
-            self.glyph_invalid_operand(op, GLYPH_ELEMENT_TYPE_MISMATCH, span);
+            self.glyph_invalid_operand(
+                op,
+                radix_diagnostics::DiagnosticId::GlyphElementTypeMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         // There is no symbolic-minimum index constructor on this path. Rejecting an
         // uncombinable pair avoids publishing a guessed result bound to later stores.
         let capacity = match self.queue_stack_min_capacity(left.capacity, right.capacity) {
             QueueStackCapacity::Conflict => {
-                self.glyph_invalid_operand(op, GLYPH_OPERANDS_UNSUPPORTED, span);
+                self.glyph_invalid_operand(
+                    op,
+                    radix_diagnostics::DiagnosticId::GlyphOperandsUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             QueueStackCapacity::Unbounded => None,
@@ -320,10 +331,10 @@ impl TypeChecker<'_> {
     }
 }
 
-fn queue_stack_pair_glyph_issue(op: HirBinOp) -> Option<&'static str> {
+fn queue_stack_pair_glyph_issue(op: HirBinOp) -> Option<radix_diagnostics::DiagnosticId> {
     match op {
-        HirBinOp::Mul => Some(ISSUE_QUEUE_STACK_MULTIPLY_REQUIRES_GLYPH),
-        HirBinOp::Div => Some(ISSUE_QUEUE_STACK_DIVIDE_REQUIRES_GLYPH),
+        HirBinOp::Mul => Some(radix_diagnostics::DiagnosticId::QueueStackMultiplyRequiresGlyph),
+        HirBinOp::Div => Some(radix_diagnostics::DiagnosticId::QueueStackDivideRequiresGlyph),
         _ => None,
     }
 }

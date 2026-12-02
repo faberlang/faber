@@ -35,15 +35,6 @@
 use super::*;
 use radix_lexer::Span;
 
-#[cfg(test)]
-use super::expr::ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH;
-use super::expr::{
-    ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY, ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
-};
-
-const ISSUE_ITERA_LOCKSTEP_MAP_OR_SET_UNSUPPORTED: &str = "itera_lockstep_map_or_set_unsupported";
-pub(super) const ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN: &str = "itera_lockstep_length_unproven";
-
 /// Check source/binder alignment, type loop-local names, and check the body.
 ///
 /// The caller supplies lowered name bindings with distinct definition identities
@@ -89,9 +80,9 @@ pub(super) fn check_lockstep_expr(
     // Shared `apud` cardinality: one coordinate names the shared index; more
     // than one never grows with the series.
     if coordinates.len() > 1 {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_ITERA_LOCKSTEP_AT_COORDINATE_CARDINALITY,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepAtCoordinateCardinality,
             span,
         );
     }
@@ -160,9 +151,9 @@ pub(super) fn check_lockstep_expr(
             Type::Map(..) | Type::Ledger(..) | Type::Set(_) => {
                 all_tensor_sources = false;
                 all_length_sources = false;
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_LOCKSTEP_MAP_OR_SET_UNSUPPORTED,
+                    radix_diagnostics::DiagnosticId::ForLoopLockstepMapOrSetUnsupported,
                     source.span,
                 );
                 (checker.error_type, None)
@@ -180,9 +171,9 @@ pub(super) fn check_lockstep_expr(
                 let errors_before = checker.errors.len();
                 checker.itera_element_type(dispatch_ty, radix_hir::HirForMode::From, source.span);
                 if checker.errors.len() == errors_before {
-                    checker.error_issue(
+                    checker.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
+                        radix_diagnostics::DiagnosticId::ForLoopLockstepSourceRequiresList,
                         source.span,
                     );
                 }
@@ -213,9 +204,9 @@ pub(super) fn check_lockstep_expr(
         );
     } else {
         for (_, span) in &tensor_shapes {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_LOCKSTEP_SOURCE_REQUIRES_LIST,
+                radix_diagnostics::DiagnosticId::ForLoopLockstepSourceRequiresList,
                 *span,
             );
         }
@@ -274,9 +265,9 @@ pub(super) fn check_lockstep_expr(
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN,
+                radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
                 span,
             );
         }
@@ -345,9 +336,9 @@ pub(super) fn check_range_lockstep_lengths(
             .with_arg("actual", actual.to_string()),
         );
     } else if lengths.iter().any(Option::is_none) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
             span,
         );
     }

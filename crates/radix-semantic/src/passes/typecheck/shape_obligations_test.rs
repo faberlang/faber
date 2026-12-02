@@ -353,7 +353,7 @@ fn same_runtime_local_extent_keeps_declared_tensor_shape_consistent() {
         tensor,
         tensor,
         radix_lexer::Span::default(),
-        "initializer_type_mismatch",
+        radix_diagnostics::DiagnosticId::TypeMismatch,
     );
 
     assert!(matches!(checker.types.get(unified), Type::Tensor(_, _)));
@@ -393,7 +393,7 @@ fn unrelated_runtime_local_initializer_is_rejected_without_false_shape_fact() {
         actual,
         expected,
         radix_lexer::Span::default(),
-        "initializer_type_mismatch",
+        radix_diagnostics::DiagnosticId::TypeMismatch,
     );
 
     assert!(matches!(checker.types.get(unified), Type::Error));

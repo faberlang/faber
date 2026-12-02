@@ -38,12 +38,6 @@ use super::{
 use radix_hir::visit::{HirVisitor, walk_expr, walk_function, walk_item, walk_method};
 use radix_hir::{TensorEdgePolicyProviderImpl, TensorEdgePolicyRequirement};
 
-/// Diagnostic issue for builtin selectors bound as values or nested inside value types.
-const ISSUE_TENSOR_EDGE_POLICY_MARKER_NOT_RUNTIME: &str =
-    "tensor_edge_policy_marker_not_runtime_value";
-/// Diagnostic issue for an invalid provider or a policy parameter observed in runtime types.
-const ISSUE_TENSOR_LIMES_POLICY_INVALID: &str = "tensor_limes_policy_invalid";
-
 /// Generic-call witnesses retained until all local policy requirements are known.
 ///
 /// `generic.rs` records this alongside a `ResolvedGenericCall` whenever binding resolution
@@ -377,7 +371,7 @@ impl TypeChecker<'_> {
                                 .contains(&(owner, symbol))
                         }) {
                             self.invalid_operand_types(
-                                ISSUE_TENSOR_LIMES_POLICY_INVALID,
+                                radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
                                 fact.span,
                             );
                         } else {
@@ -502,7 +496,10 @@ impl TypeChecker<'_> {
             }
 
             for span in runtime_forward_spans {
-                self.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+                    span,
+                );
             }
             // Compare complete rows, not just policy parameters: one policy can serve multiple
             // element types or ranks, and each combination must propagate independently.
@@ -557,7 +554,7 @@ impl TypeChecker<'_> {
                 }
                 let Some(callee) = call.callee else {
                     self.invalid_operand_types(
-                        ISSUE_TENSOR_EDGE_POLICY_MARKER_NOT_RUNTIME,
+                        radix_diagnostics::DiagnosticId::TensorEdgePolicyMarkerNotRuntimeValueOperand,
                         call.span,
                     );
                     invalid_marker_bindings.insert((call_index, binding.name));
@@ -567,7 +564,7 @@ impl TypeChecker<'_> {
                     || self.types.tensor_edge_policy_kind(actual).is_none()
                 {
                     self.invalid_operand_types(
-                        ISSUE_TENSOR_EDGE_POLICY_MARKER_NOT_RUNTIME,
+                        radix_diagnostics::DiagnosticId::TensorEdgePolicyMarkerNotRuntimeValueOperand,
                         call.span,
                     );
                     invalid_marker_bindings.insert((call_index, binding.name));
@@ -632,7 +629,10 @@ impl TypeChecker<'_> {
                         )
                     };
                 let Some(policy) = dispatch else {
-                    self.invalid_operand_types(ISSUE_TENSOR_LIMES_POLICY_INVALID, call.span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::TensorLimesPolicyInvalid,
+                        call.span,
+                    );
                     continue;
                 };
                 push_provider(

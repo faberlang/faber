@@ -11,16 +11,6 @@ use radix_hir::{HirBinOp, HirExpression};
 use radix_lexer::{Span, Symbol};
 use radix_types::{BitsWidth, IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId};
 
-const WORDS_ARITHMETIC_REFUSED: &str = "words_arithmetic_refused";
-const WORDS_ORDERING_REFUSED: &str = "words_ordering_refused";
-const WORDS_SHIFT_REFUSED: &str = "words_shift_refused";
-const WORDS_OPERAND_MISMATCH: &str = "words_operand_mismatch";
-
-const BITS_CONVERSION_WIDTH_MISMATCH: &str = "bits_conversion_width_mismatch";
-const BITS_VIA_CLAUSE_NOT_ALLOWED: &str = "bits_via_clause_not_allowed";
-const BITS_VIA_CLAUSE_REQUIRED: &str = "bits_via_clause_required";
-const UNSUPPORTED_CONVERSIO: &str = "unsupported_conversio";
-
 enum WordsScalarKind {
     Word32,
     Word64,
@@ -76,7 +66,10 @@ impl TypeChecker<'_> {
     /// Refuses unary negation `-x` on a `wN` or `word W` operand.
     pub(super) fn words_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
         if self.words_key_of(operand_ty).is_some() {
-            self.invalid_operand_types(WORDS_ARITHMETIC_REFUSED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::WordsArithmeticRefused,
+                span,
+            );
             return Some(self.error_type);
         }
         None
@@ -108,25 +101,37 @@ impl TypeChecker<'_> {
             | HirBinOp::Mod
             | HirBinOp::TrueDiv => {
                 if !either_error {
-                    self.invalid_operand_types(WORDS_ARITHMETIC_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WordsArithmeticRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
                 if !either_error {
-                    self.invalid_operand_types(WORDS_ORDERING_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WordsOrderingRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Shl | HirBinOp::Shr => {
                 if !either_error {
-                    self.invalid_operand_types(WORDS_SHIFT_REFUSED, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WordsShiftRefused,
+                        span,
+                    );
                 }
                 Some(self.error_type)
             }
             HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
                 if !either_error && !same_width {
-                    self.invalid_operand_types(WORDS_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WordsOperandMismatch,
+                        span,
+                    );
                 }
                 Some(self.bool_type())
             }
@@ -135,7 +140,10 @@ impl TypeChecker<'_> {
                     return Some(self.error_type);
                 }
                 if !same_width {
-                    self.invalid_operand_types(WORDS_OPERAND_MISMATCH, span);
+                    self.invalid_operand_types(
+                        radix_diagnostics::DiagnosticId::WordsOperandMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 let resolved = self.resolve_inferred_type(lhs_ty);
@@ -223,7 +231,10 @@ impl TypeChecker<'_> {
 
     pub(super) fn check_words_via_none(&mut self, params: &[Symbol], span: Span) -> bool {
         if !params.is_empty() {
-            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+                span,
+            );
             return false;
         }
         true
@@ -231,11 +242,11 @@ impl TypeChecker<'_> {
 
     pub(super) fn check_words_via_endian(&mut self, params: &[Symbol], span: Span) -> bool {
         if params.is_empty() {
-            self.invalid_conversion(BITS_VIA_CLAUSE_REQUIRED, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::BitsViaClauseRequired, span);
             return false;
         }
         if !self.conversion_is_byte_order_only(params) {
-            self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return false;
         }
         true
@@ -243,11 +254,11 @@ impl TypeChecker<'_> {
 
     fn check_words_via_hex(&mut self, params: &[Symbol], span: Span) -> bool {
         if params.is_empty() {
-            self.invalid_conversion(BITS_VIA_CLAUSE_REQUIRED, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::BitsViaClauseRequired, span);
             return false;
         }
         if !self.conversion_is_hex(params) {
-            self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return false;
         }
         true
@@ -338,7 +349,10 @@ impl TypeChecker<'_> {
             if let (WordsKey::Count(sc_idx), WordsKey::Count(dc_idx)) = (sc, dc)
                 && !self.types.index_equals(sc_idx, dc_idx)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_none(params, span) {
@@ -369,7 +383,7 @@ impl TypeChecker<'_> {
                     self.finish_words_conversion(source_ty, target, failable, recovery, span),
                 );
             }
-            self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
             return Some(self.error_type);
         }
 
@@ -384,12 +398,18 @@ impl TypeChecker<'_> {
         if let Some(scalar) = self.classify_words_scalar_peer(peer) {
             match (scalar, key) {
                 (WordsScalarKind::Unsupported, _) => {
-                    self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 (WordsScalarKind::Word32, WordsKey::Count(count)) => {
                     if self.words_literal_count(count) != Some(1) {
-                        self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                        self.invalid_conversion(
+                            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                            span,
+                        );
                         return Some(self.error_type);
                     }
                     if !self.check_words_via_none(params, span) {
@@ -409,7 +429,10 @@ impl TypeChecker<'_> {
                 }
                 (WordsScalarKind::Word64, WordsKey::Count(count)) => {
                     if self.words_literal_count(count) != Some(2) {
-                        self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                        self.invalid_conversion(
+                            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                            span,
+                        );
                         return Some(self.error_type);
                     }
                     if !self.check_words_via_endian(params, span) {
@@ -437,11 +460,17 @@ impl TypeChecker<'_> {
             if let WordsKey::Count(count) = key
                 && !matches!(self.words_literal_count(count), Some(1 | 2))
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
-                self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
@@ -452,7 +481,10 @@ impl TypeChecker<'_> {
             if let WordsKey::Count(count) = key
                 && !self.types.index_equals(count, cap)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_none(params, span) {
@@ -473,7 +505,10 @@ impl TypeChecker<'_> {
             if let WordsKey::Count(count) = key
                 && !self.words_scaled_index_matches(count, cap, 4)
             {
-                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             }
             if !self.check_words_via_endian(params, span) {
@@ -506,7 +541,10 @@ impl TypeChecker<'_> {
                 if let WordsKey::Count(count) = key
                     && !self.words_scaled_index_matches(count, capacity, 8)
                 {
-                    self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 return Some(
@@ -516,7 +554,7 @@ impl TypeChecker<'_> {
             _ => {}
         }
 
-        self.invalid_conversion(UNSUPPORTED_CONVERSIO, span);
+        self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
         Some(self.error_type)
     }
 }

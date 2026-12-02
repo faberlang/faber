@@ -41,88 +41,44 @@ use radix_hir::HirCallArg;
 use radix_syntax::NumericParamKind;
 use radix_types::{add_index_constant, divide_index_exact};
 
-/// Issue for an explicit type witness outside its parameter's finite domain.
-const ISSUE_GENERIC_TYPE_ARG_DOMAIN: &str = "generic_type_arg_domain";
-/// Issue for a type witness that is not a binary float for a `float` generic parameter.
-const ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT: &str = "float_param_type_arg_not_float";
-/// Issue for a default type that is not a binary float on a `float` generic parameter.
-const ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT: &str = "float_param_default_not_float";
-/// A `signed I` type argument that is not a fixed signed integer (`i2`..`i64`).
-const ISSUE_SIGNED_PARAM_TYPE_ARG_NOT_SIGNED: &str = "signed_param_type_arg_not_signed";
-/// A `signed I` default that is not a fixed signed integer (`i2`..`i64`).
-const ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED: &str = "signed_param_default_not_signed";
-/// An `unsigned U` type argument that is not a fixed unsigned integer (`u1`..`u64`).
-const ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED: &str = "unsigned_param_type_arg_not_unsigned";
-/// An `unsigned U` default that is not a fixed unsigned integer (`u1`..`u64`).
-const ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED: &str = "unsigned_param_default_not_unsigned";
-/// A `bits B` type argument that is not `b8`, `b16`, `b32` or `b64`.
-const ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS: &str = "bits_param_type_arg_not_bits";
-/// A `bits B` default that is not `b8`, `b16`, `b32` or `b64`.
-const ISSUE_BITS_PARAM_DEFAULT_NOT_BITS: &str = "bits_param_default_not_bits";
-/// A `word W` type argument that is not a `w1`..`w32` / `words<size N>` type.
-const ISSUE_WORD_PARAM_TYPE_ARG_NOT_WORD: &str = "word_param_type_arg_not_word";
-/// A `word W` default that is not a `w1`..`w32` / `words<size N>` type.
-const ISSUE_WORD_PARAM_DEFAULT_NOT_WORD: &str = "word_param_default_not_word";
-/// A `page P` type argument that is not a `p1`..`p32` / `pages<size N>` type.
-const ISSUE_PAGE_PARAM_TYPE_ARG_NOT_PAGE: &str = "page_param_type_arg_not_page";
-/// A `page P` default that is not a `p1`..`p32` / `pages<size N>` type.
-const ISSUE_PAGE_PARAM_DEFAULT_NOT_PAGE: &str = "page_param_default_not_page";
-/// A `decimal D` type argument that is not a concrete decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
-const ISSUE_DECIMAL_PARAM_TYPE_ARG_NOT_DECIMAL: &str = "decimal_param_type_arg_not_decimal";
-/// A `decimal D` default that is not a concrete decimal width (`d64`, `decimal[S]`, `decimal[W, S]`).
-const ISSUE_DECIMAL_PARAM_DEFAULT_NOT_DECIMAL: &str = "decimal_param_default_not_decimal";
-
 /// Type-argument and default refusal issues for one numeric parameter family.
-fn numeric_param_issues(family: NumericParamKind) -> (&'static str, &'static str) {
+fn numeric_param_issues(
+    family: NumericParamKind,
+) -> (
+    radix_diagnostics::DiagnosticId,
+    radix_diagnostics::DiagnosticId,
+) {
     match family {
         NumericParamKind::Float => (
-            ISSUE_FLOAT_PARAM_TYPE_ARG_NOT_FLOAT,
-            ISSUE_FLOAT_PARAM_DEFAULT_NOT_FLOAT,
+            radix_diagnostics::DiagnosticId::FloatParamTypeArgNotFloat,
+            radix_diagnostics::DiagnosticId::FloatParamDefaultNotFloat,
         ),
         NumericParamKind::Signed => (
-            ISSUE_SIGNED_PARAM_TYPE_ARG_NOT_SIGNED,
-            ISSUE_SIGNED_PARAM_DEFAULT_NOT_SIGNED,
+            radix_diagnostics::DiagnosticId::SignedParamTypeArgNotSigned,
+            radix_diagnostics::DiagnosticId::SignedParamDefaultNotSigned,
         ),
         NumericParamKind::Unsigned => (
-            ISSUE_UNSIGNED_PARAM_TYPE_ARG_NOT_UNSIGNED,
-            ISSUE_UNSIGNED_PARAM_DEFAULT_NOT_UNSIGNED,
+            radix_diagnostics::DiagnosticId::UnsignedParamTypeArgNotUnsigned,
+            radix_diagnostics::DiagnosticId::UnsignedParamDefaultNotUnsigned,
         ),
         NumericParamKind::Bits => (
-            ISSUE_BITS_PARAM_TYPE_ARG_NOT_BITS,
-            ISSUE_BITS_PARAM_DEFAULT_NOT_BITS,
+            radix_diagnostics::DiagnosticId::BitsParamTypeArgNotBits,
+            radix_diagnostics::DiagnosticId::BitsParamDefaultNotBits,
         ),
         NumericParamKind::Word => (
-            ISSUE_WORD_PARAM_TYPE_ARG_NOT_WORD,
-            ISSUE_WORD_PARAM_DEFAULT_NOT_WORD,
+            radix_diagnostics::DiagnosticId::WordParamTypeArgNotWord,
+            radix_diagnostics::DiagnosticId::WordParamDefaultNotWord,
         ),
         NumericParamKind::Page => (
-            ISSUE_PAGE_PARAM_TYPE_ARG_NOT_PAGE,
-            ISSUE_PAGE_PARAM_DEFAULT_NOT_PAGE,
+            radix_diagnostics::DiagnosticId::PageParamTypeArgNotPage,
+            radix_diagnostics::DiagnosticId::PageParamDefaultNotPage,
         ),
         NumericParamKind::Decimal => (
-            ISSUE_DECIMAL_PARAM_TYPE_ARG_NOT_DECIMAL,
-            ISSUE_DECIMAL_PARAM_DEFAULT_NOT_DECIMAL,
+            radix_diagnostics::DiagnosticId::DecimalParamTypeArgNotDecimal,
+            radix_diagnostics::DiagnosticId::DecimalParamDefaultNotDecimal,
         ),
     }
 }
-/// Issue used when the instantiated result cannot reach its expected carrier type.
-const ISSUE_EXPRESSION_TYPE_MISMATCH: &str = "expression_type_mismatch";
-/// Issue for an explicit generic argument of the wrong declared sort.
-pub(super) const ISSUE_GENERIC_TYPE_ARG_SORT: &str = "generic_type_arg_sort";
-/// Issue for a required `via` policy parameter left unbound at a call site.
-const ISSUE_GENERIC_POLICY_ARG_REQUIRED: &str = "generic_policy_arg_required";
-/// Issue for an unrecognized or foreign-locale concrete `via` policy name.
-const ISSUE_GENERIC_POLICY_ARG_INVALID: &str = "generic_policy_arg_invalid";
-/// A magnitudo default that cannot unify with the already-inferred hole shares
-/// the shape-constraint sites' incompatibility code.
-const ISSUE_INCOMPATIBLE_TENSOR_INDEX: &str = "incompatible_tensor_index";
-
-/// Issue for a negative size-lift witness, shared with runtime size checks.
-///
-/// A size-slot argument must be nonnegative. A negative compile-time constant
-/// is rejected here; runtime sources are retained in the size-binding side table
-/// for MIR lowering rather than evaluated by the typechecker.
-pub(super) const ISSUE_SIZE_LIFT_NEGATIVE: &str = "size_lift_negative";
 
 /// Per-call signature, type-witness map, size-witness map, policy-witness map,
 /// explicitly bound symbols, and explicit `via _` policy-hole symbols.
@@ -487,8 +443,9 @@ impl TypeChecker<'_> {
             let message = crate::shape::figura_arithmetic_error_message(error);
             let reason = crate::shape::figura_arithmetic_reason(message)
                 .unwrap_or("invalid dimension arithmetic");
-            self.invalid_operand_types_with_args(
-                "figura_arithmetic_invalid",
+            self.error_id_with_args(
+                SemanticErrorKind::LoweringError,
+                radix_diagnostics::DiagnosticId::ShapeArithmeticInvalid,
                 span,
                 &[("reason", reason.to_owned())],
             );
@@ -547,12 +504,17 @@ impl TypeChecker<'_> {
                         sig.ret,
                         expected,
                         span,
-                        ISSUE_EXPRESSION_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
                     );
                     tc.store_state.current_expr = saved_store;
                 });
             } else {
-                self.unify_carrier_assign(sig.ret, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
+                self.unify_carrier_assign(
+                    sig.ret,
+                    expected,
+                    span,
+                    radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+                );
             }
         }
         // Collect any explicit `via _` holes still unsolved after immediate
@@ -867,7 +829,7 @@ impl TypeChecker<'_> {
             };
             if let Some(total) = negative {
                 self.invalid_operand_types_with_args(
-                    ISSUE_SIZE_LIFT_NEGATIVE,
+                    radix_diagnostics::DiagnosticId::SizeLiftNegativeOperand,
                     span,
                     &[("value", total.to_string())],
                 );
@@ -907,7 +869,7 @@ impl TypeChecker<'_> {
                         continue;
                     };
                     self.invalid_operand_types_with_args(
-                        ISSUE_SIZE_LIFT_NEGATIVE,
+                        radix_diagnostics::DiagnosticId::SizeLiftNegativeOperand,
                         span,
                         &[("value", total.to_string())],
                     );
@@ -962,30 +924,36 @@ impl TypeChecker<'_> {
             .filter(|param| param.sort == GenericParamSort::Policy)
             .collect();
         if sig.type_params.is_empty() {
-            self.wrong_arity("callee_type_args_unsupported", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::CalleeTypeArgsUnsupported,
+                span,
+            );
             return Some(self.reject_explicit_args(args));
         }
         if magnitudo.is_empty() && !size_args.is_empty() {
             // The marker is written where the callee declares no `size`
             // parameter at all, as `axis` is on a parameter not declared
             // `axis`.
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::ModeMismatch,
-                crate::ISSUE_SIZE_MARKER_UNEXPECTED,
+                radix_diagnostics::DiagnosticId::SizeMarkerUnexpected,
                 span,
             );
             return Some(self.reject_explicit_args(args));
         }
         if via.is_empty() && !policy_args.is_empty() {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::ModeMismatch,
-                crate::ISSUE_VIA_MARKER_UNEXPECTED,
+                radix_diagnostics::DiagnosticId::ViaMarkerUnexpected,
                 span,
             );
             return Some(self.reject_explicit_args(args));
         }
         if size_args.len() > magnitudo.len() || policy_args.len() > via.len() {
-            self.wrong_arity("wrong_number_of_type_arguments", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                span,
+            );
             return Some(self.reject_explicit_args(args));
         }
         // Validate each explicit `via` argument: reject forwarding a non-policy
@@ -1021,7 +989,7 @@ impl TypeChecker<'_> {
                             .is_some_and(|source| self.policy_domain_is_subset_of(source, target))
                     {
                         self.invalid_operand_types_with_args(
-                            "policy_domain_not_subset",
+                            radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
                             span,
                             &[("policy", name)],
                         );
@@ -1033,7 +1001,7 @@ impl TypeChecker<'_> {
             if let Some(domain) = &param.domain {
                 if !self.concrete_policy_in_domain(&name, domain) {
                     self.invalid_operand_types_with_args(
-                        "policy_arg_outside_domain",
+                        radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                         span,
                         &[("policy", name)],
                     );
@@ -1043,7 +1011,7 @@ impl TypeChecker<'_> {
             }
             if !is_valid_concrete_policy_name(&name, self.config.locale_pack) {
                 self.invalid_operand_types_with_args(
-                    ISSUE_GENERIC_POLICY_ARG_INVALID,
+                    radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                     span,
                     &[("policy", name)],
                 );
@@ -1057,9 +1025,9 @@ impl TypeChecker<'_> {
                 .take(via.len().saturating_sub(policy_args.len()))
                 .any(|ty| matches!(self.types.get(*ty), Type::Infer(_)))
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::LoweringError,
-                "policy_hole_requires_via",
+                radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia,
                 span,
             );
             return Some(self.reject_explicit_args(args));
@@ -1077,9 +1045,9 @@ impl TypeChecker<'_> {
                 return Some(self.reject_explicit_args(args));
             }
             let issue = if typus.is_empty() {
-                "callee_type_args_unsupported"
+                radix_diagnostics::DiagnosticId::CalleeTypeArgsUnsupported
             } else {
-                "wrong_number_of_type_arguments"
+                radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments
             };
             self.wrong_arity(issue, span);
             return Some(self.reject_explicit_args(args));
@@ -1103,7 +1071,10 @@ impl TypeChecker<'_> {
             || (!size_args.is_empty() && size_args.len() < magnitudo_min)
             || (!policy_args.is_empty() && policy_args.len() < via_min)
         {
-            self.wrong_arity("wrong_number_of_type_arguments", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                span,
+            );
             return Some(self.reject_explicit_args(args));
         }
         if type_args
@@ -1114,7 +1085,10 @@ impl TypeChecker<'_> {
             // Accumulation does not solve the callee param, so reject with a
             // named issue rather than leaking an unsolved InferUnion into
             // later variable-type inference diagnostics.
-            self.invalid_operand_types("explicit_union_type_arg_unsupported", span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::ExplicitUnionTypeArgUnsupported,
+                span,
+            );
             return Some(self.reject_explicit_args(args));
         }
         None
@@ -1144,7 +1118,7 @@ impl TypeChecker<'_> {
             GenericParamSort::Policy => "a policy argument",
         };
         self.invalid_operand_types_with_args(
-            ISSUE_GENERIC_TYPE_ARG_SORT,
+            radix_diagnostics::DiagnosticId::GenericTypeArgSort,
             span,
             &[("param", param_name), ("expected", expected.to_owned())],
         );
@@ -1403,7 +1377,7 @@ impl TypeChecker<'_> {
                     .join(", ");
                 let param_name = self.param_name_for_diagnostic(param);
                 self.invalid_operand_types_with_args(
-                    ISSUE_GENERIC_TYPE_ARG_DOMAIN,
+                    radix_diagnostics::DiagnosticId::GenericTypeArgDomain,
                     span,
                     &[
                         ("rejected", rejected),
@@ -2643,7 +2617,7 @@ impl TypeChecker<'_> {
                                 if let Some(domain) = &param.domain {
                                     if !domain.contains(member) {
                                         self.invalid_operand_types_with_args(
-                                            "policy_arg_outside_domain",
+                                            radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                                             span,
                                             &[],
                                         );
@@ -2666,7 +2640,7 @@ impl TypeChecker<'_> {
                                         });
                                     if let Some(name) = invalid {
                                         self.invalid_operand_types_with_args(
-                                            ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                            radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                                             span,
                                             &[("policy", name)],
                                         );
@@ -2782,7 +2756,12 @@ impl TypeChecker<'_> {
             return None;
         }
         if let Some(var) = self.infer_var_of(var_ty) {
-            self.bind_infer_exact_issue(var, default_ty, span, ISSUE_GENERIC_TYPE_ARG_DOMAIN);
+            self.bind_infer_exact_issue(
+                var,
+                default_ty,
+                span,
+                radix_diagnostics::DiagnosticId::GenericTypeArgDomain,
+            );
         }
         let bound = self.resolve_inferred_type(var_ty);
         if self.is_infer(bound) {
@@ -2804,9 +2783,9 @@ impl TypeChecker<'_> {
         if let Ok(bound) = unifier.unify(hole, literal) {
             Some(bound)
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                 span,
             );
             None
@@ -2929,7 +2908,7 @@ impl TypeChecker<'_> {
                 if let Some(domain) = domain {
                     if !domain.contains(member) {
                         self.invalid_operand_types_with_args(
-                            "policy_arg_outside_domain",
+                            radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                             span,
                             &[("policy", name)],
                         );
@@ -2940,7 +2919,7 @@ impl TypeChecker<'_> {
                     && !is_valid_concrete_policy_name(&name, self.config.locale_pack)
                 {
                     self.invalid_operand_types_with_args(
-                        ISSUE_GENERIC_POLICY_ARG_INVALID,
+                        radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                         span,
                         &[("policy", name)],
                     );
@@ -2960,7 +2939,7 @@ impl TypeChecker<'_> {
                             .interner
                             .map_or_else(String::new, |interner| interner.resolve(sym).to_owned());
                         self.invalid_operand_types_with_args(
-                            "policy_domain_not_subset",
+                            radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
                             span,
                             &[("policy", name)],
                         );
@@ -3038,7 +3017,7 @@ impl TypeChecker<'_> {
             }
             let param_name = self.param_name_for_diagnostic(param.name);
             self.invalid_operand_types_with_args(
-                ISSUE_GENERIC_POLICY_ARG_REQUIRED,
+                radix_diagnostics::DiagnosticId::GenericPolicyArgRequired,
                 span,
                 &[("param", param_name)],
             );
@@ -3145,7 +3124,7 @@ impl TypeChecker<'_> {
                                     if let Some(domain) = param_domain {
                                         if !domain.contains(sym) {
                                             self.invalid_operand_types_with_args(
-                                                "policy_arg_outside_domain",
+                                                radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                                                 span,
                                                 &[("policy", name)],
                                             );
@@ -3157,7 +3136,7 @@ impl TypeChecker<'_> {
                                         self.config.locale_pack,
                                     ) {
                                         self.invalid_operand_types_with_args(
-                                            ISSUE_GENERIC_POLICY_ARG_INVALID,
+                                            radix_diagnostics::DiagnosticId::GenericPolicyArgInvalid,
                                             span,
                                             &[("policy", name)],
                                         );
@@ -3179,7 +3158,7 @@ impl TypeChecker<'_> {
                                             .map(|interner| interner.resolve(sym).to_owned())
                                             .unwrap_or_default();
                                         self.invalid_operand_types_with_args(
-                                            "policy_domain_not_subset",
+                                            radix_diagnostics::DiagnosticId::PolicyDomainNotSubset,
                                             span,
                                             &[("policy", name)],
                                         );

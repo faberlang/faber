@@ -4,8 +4,10 @@
 
 use crate::test_support;
 
-const REQUIRES: &str = "float_to_integer_requires_rounding";
-const UNKNOWN_HINT: &str = "conversio_via_unknown_hint";
+const REQUIRES: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding;
+const UNKNOWN_HINT: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::ConversionViaUnknownHint;
 
 const INTEGER_TARGETS: [&str; 11] = [
     "numerus",

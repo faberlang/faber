@@ -7072,6 +7072,26 @@ help = "remove the associated size until conformance checking supports it"
 message = "conflicting policy witnesses `{existing}` and `{incoming}` for one `via _` hole"
 help = "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole"
 
+[diagnostics.E1720]
+message = "cannot infer union type"
+help = "add an explicit union type annotation"
+
+[diagnostics.E1721]
+message = "kernel tensor slice requires a proven slot or axis at {slot}"
+help = "use literal range bounds and a static base extent, and index the slice only with proven coordinates"
+
+[diagnostics.E1722]
+message = "incompatible types"
+help = "give both values a shared type, converting one explicitly with `↦` where appropriate"
+
+[diagnostics.E1723]
+message = "negative size argument"
+help = "use a non-negative value after `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "tensor edge-policy markers are type arguments, not runtime values"
+help = "use clamp, reflect, or wrap only as the type argument to {limes}"
+
 [diagnostics.E1726]
 message = "operator {op} requires at least one shaped numeric aggregate ({tensor}, {vector}, or {matrix})"
 help = "use ⊏/⊑/⊐/⊒ on numeric {tensor}, {vector}, or {matrix} operands; use ≺/≼/≻/≽ for scalars or subset/subseteq/supset/supseteq for sets"
@@ -7095,6 +7115,14 @@ help = "convert one operand with `↦` so both operands share the same numeric e
 [diagnostics.E1738]
 message = "unsupported Faber edition `{edition}`"
 help = "set `edition` to one of: {accepted}"
+
+[diagnostics.E1741]
+message = "package feature is not yet supported"
+help = "use a supported package configuration or target for this feature"
+
+[diagnostics.E1765]
+message = "target construct is not yet supported"
+help = "rewrite the construct with supported operations or select a target that implements it"
 
 [diagnostics.E1766]
 message = "`{donec}` must precede `{si}` in a `{itera}` loop head"
@@ -7135,6 +7163,14 @@ help = "compare two `{copia}` values with the same element type or two `{interva
 [diagnostics.E1788]
 message = "a conversion with an unbounded via policy parameter cannot infer an enclosing error channel or trap hole"
 help = "add an inline `⊥` recovery value or enclose the conversion in an explicit `⇥ E` or typed `catch` error channel"
+
+[diagnostics.E1789]
+message = "cannot assign to a size parameter"
+help = "size parameters are compile-time constants; bind a mutable local instead"
+
+[diagnostics.E1790]
+message = "integer literal is out of range for the modular word width"
+help = "use a value within the modular width range or convert explicitly with `↦`"
 
 [diagnostics.E1791]
 message = "a reduction or scan with a `{via}` policy parameter requires an explicit expected result type"

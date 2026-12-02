@@ -3,8 +3,6 @@
 use super::{LocalePack, latin_locale_pack};
 use std::collections::BTreeSet;
 
-const CODEGEN_DIAGNOSTIC_CODE: &str = "CODEGEN001";
-
 #[test]
 fn constructor_intrinsic_locale_rows_are_separate_from_value_methods() {
     use radix_intrinsics::IntrinsicReceiver;

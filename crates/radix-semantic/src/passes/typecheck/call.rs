@@ -52,83 +52,11 @@ enum DirectionalViewKind {
     Tuus,
 }
 
-/// An ASCII literal cannot serve as a template callee.
-const ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION: &str = "ascii_literal_template_application";
-
 /// Selection result for the shared into glyph's target-directed typechecking.
 pub(crate) enum CopyIntoDecision {
     Checked(TypeId),
     Sink(TypeId),
 }
-/// A checked argument cannot be stored in its declared parameter slot.
-const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
-pub(super) const ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION: &str =
-    "bounded_ascii_requires_explicit_text_conversion";
-/// A mutable scalar argument must match the borrowed cell's declared type exactly.
-const ISSUE_MUT_ARGUMENT_TYPE_MISMATCH: &str = "mut_argument_type_mismatch";
-/// A numeric collection was passed to a scalar user function without supported lifting.
-pub(crate) const ISSUE_TENSOR_FUNCTION_NOT_LIFTED: &str = "tensor_function_not_lifted";
-/// An inferred callee cannot be unified with the provisional function type built from its use.
-const ISSUE_CALLEE_NOT_CALLABLE: &str = "callee_not_callable";
-/// A module binding is a namespace, not a first-class callable value.
-///
-/// Reject it before the `ignotum` recovery path; members must be reached through qualified
-/// lookup or selective imports instead of treating the namespace itself as a function.
-const ISSUE_NAMESPACE_NOT_CALLABLE: &str = "namespace_not_callable";
-/// The two sides of `⇇` differ in element type or shape.
-pub(crate) const ISSUE_COPY_INTO_TYPE_MISMATCH: &str = "copy_into_type_mismatch";
-/// The target/value types do not form a defined `⇇` pair.
-pub(crate) const ISSUE_INTO_PAIR_UNDEFINED: &str = "into_pair_undefined";
-/// A `⇇` statement has no result to store as a value.
-pub(crate) const ISSUE_COPY_INTO_VALUE_USED: &str = "copy_into_value_used";
-/// The item is not mutually assignable with the sink's item type.
-pub(crate) const ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH: &str = "sink_into_item_type_mismatch";
-/// The old callable-target form of `⇇` is rejected rather than interpreted as a sink operation.
-pub(crate) const ISSUE_TRANSFER_SINK_RETIRED: &str = "transfer_sink_retired";
-/// Directional view methods use the receiver's payload and accept no method type arguments.
-pub(super) const ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS: &str =
-    "directional_view_method_type_args";
-/// An `ignotum` callee has no declared generic parameters to bind explicitly.
-const ISSUE_DYNAMIC_CALLEE_TYPE_ARGS: &str = "dynamic_callee_type_args";
-/// A method on an `ignotum` receiver cannot bind explicit type arguments.
-const ISSUE_DYNAMIC_RECEIVER_METHOD_TYPE_ARGS: &str = "dynamic_receiver_method_type_args";
-/// A propagated error cannot be assigned to the enclosing function's error channel.
-const ISSUE_FAILABLE_CALL_ENCLOSING_ERROR_TYPE_MISMATCH: &str =
-    "failable_call_enclosing_error_type_mismatch";
-/// No usable registered conversion connects the call's error type to the function's channel.
-pub(crate) const ISSUE_FAILABLE_CALL_CONVERSION_ABSENT: &str = "failable_call_conversion_absent";
-/// A call's error type is incompatible with its local handler's expected type.
-const ISSUE_FAILABLE_CALL_HANDLER_ERROR_TYPE_MISMATCH: &str =
-    "failable_call_handler_error_type_mismatch";
-/// A synchronous failable call has neither an error sink nor the direct-main exemption.
-pub(super) const ISSUE_FAILABLE_CALL_REQUIRES_HANDLER: &str = "failable_call_requires_handler";
-/// A GPU builtin read is only legal in a device function.
-const ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED: &str = "gpu_builtin_device_function_required";
-/// GPU builtin reads have no generic parameters.
-const ISSUE_GPU_BUILTIN_TYPE_ARGS: &str = "gpu_builtin_type_args";
-/// An inferred callable shape cannot bind explicit type arguments without a declaration.
-const ISSUE_INFERRED_CALLEE_TYPE_ARGS: &str = "inferred_callee_type_args";
-/// An unresolved concrete method cannot bind explicit type arguments.
-const ISSUE_METHOD_CALL_TYPE_ARGS: &str = "method_call_type_args";
-/// A byte-buffer literal cannot serve as a template callee.
-const ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION: &str = "octeti_literal_template_application";
-/// Literal template applications do not accept explicit type arguments.
-const ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS: &str = "template_application_type_args";
-/// At least one union constituent lacks the requested declared method.
-const ISSUE_UNION_MEMBER_NOT_COMMON: &str = "union_member_not_common";
-/// An annotation's union has no declared member name common to all constituents.
-const ISSUE_UNION_NO_COMMON_MEMBERS: &str = "union_no_common_members";
-/// Every union constituent declares the method, but their callable signatures disagree.
-const ISSUE_UNION_MEMBER_DIFFERS: &str = "union_member_differs";
-/// A shared method name hides incompatible signatures in a union annotation.
-const ISSUE_UNION_METHOD_SIGNATURE_SHADOWED: &str = "union_method_signature_shadowed";
-/// Explicit type arguments were supplied for a non-generic enum variant constructor.
-const ISSUE_VARIANT_CONSTRUCTOR_TYPE_ARGS: &str = "variant_constructor_type_args";
-
-/// The argument of an `axis` parameter was written without the `axis` word.
-pub(crate) const ISSUE_AXIS_MARKER_REQUIRED: &str = "axis_marker_required";
-/// `axis` was written before an argument whose parameter is not `axis`.
-pub(crate) const ISSUE_AXIS_MARKER_UNEXPECTED: &str = "axis_marker_unexpected";
 
 /// Borrowed call-site inputs threaded through direct path dispatch.
 struct CallSite<'a> {
@@ -146,16 +74,18 @@ struct CallSite<'a> {
 const fn literal_template_rejection_issue(
     kind: &HirExpressionKind,
     has_explicit_type_args: bool,
-) -> Option<&'static str> {
+) -> Option<radix_diagnostics::DiagnosticId> {
     match kind {
         HirExpressionKind::Literal(
             HirLiteral::String(_) | HirLiteral::Ascii(_) | HirLiteral::Bytes(_),
-        ) if has_explicit_type_args => Some(ISSUE_TEMPLATE_APPLICATION_TYPE_ARGS),
+        ) if has_explicit_type_args => {
+            Some(radix_diagnostics::DiagnosticId::TemplateApplicationTypeArgs)
+        }
         HirExpressionKind::Literal(HirLiteral::Ascii(_)) => {
-            Some(ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION)
+            Some(radix_diagnostics::DiagnosticId::AsciiLiteralTemplateApplication)
         }
         HirExpressionKind::Literal(HirLiteral::Bytes(_)) => {
-            Some(ISSUE_BYTES_LITERAL_TEMPLATE_APPLICATION)
+            Some(radix_diagnostics::DiagnosticId::BytesLiteralTemplateApplication)
         }
         _ => None,
     }
@@ -172,7 +102,7 @@ impl TypeChecker<'_> {
         explicit_type_args: &[TypeId],
         args: &mut [HirCallArg],
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         if explicit_type_args.is_empty() {
             return false;
@@ -199,7 +129,7 @@ impl TypeChecker<'_> {
                 explicit_type_args,
                 args,
                 span,
-                ISSUE_INFERRED_CALLEE_TYPE_ARGS,
+                radix_diagnostics::DiagnosticId::InferredCalleeTypeArgs,
             ) {
                 return Some(self.error_type);
             }
@@ -214,7 +144,7 @@ impl TypeChecker<'_> {
                 explicit_type_args,
                 args,
                 span,
-                ISSUE_DYNAMIC_CALLEE_TYPE_ARGS,
+                radix_diagnostics::DiagnosticId::DynamicCalleeTypeArgs,
             ) {
                 return Some(self.error_type);
             }
@@ -239,7 +169,7 @@ impl TypeChecker<'_> {
                 .contains(&arg.expr.id)
             {
                 self.invalid_operand_types(
-                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                    radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                     arg.span,
                 );
             }
@@ -302,7 +232,12 @@ impl TypeChecker<'_> {
             self.interner
                 .map(|interner| interner.resolve(reason).to_owned())
         });
-        self.unavailable_declaration("nondum_method_for_target", span, method_name, reason);
+        self.unavailable_declaration(
+            radix_diagnostics::DiagnosticId::NondumMethodForTarget,
+            span,
+            method_name,
+            reason,
+        );
         true
     }
 
@@ -441,7 +376,12 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         let sig = self.build_call_signature(args);
         let func_ty = self.types.function(sig.clone());
-        self.unify_assign_issue(callee_ty, func_ty, span, ISSUE_CALLEE_NOT_CALLABLE);
+        self.unify_assign_issue(
+            callee_ty,
+            func_ty,
+            span,
+            radix_diagnostics::DiagnosticId::SemanticCalleeNotCallable,
+        );
         sig.ret
     }
 
@@ -494,7 +434,10 @@ impl TypeChecker<'_> {
         }
 
         self.typecheck_call_arg_exprs(args);
-        self.not_callable("callee_not_callable", span);
+        self.not_callable(
+            radix_diagnostics::DiagnosticId::SemanticCalleeNotCallable012,
+            span,
+        );
         self.error_type
     }
     /// Probe the compatibility path that supplies all fixed parameters from one spread array.
@@ -526,7 +469,12 @@ impl TypeChecker<'_> {
             }
         };
         for param in &sig.params {
-            self.unify_assign_issue(inner, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            self.unify_assign_issue(
+                inner,
+                param.ty,
+                arg.span,
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            );
         }
         true
     }
@@ -579,7 +527,10 @@ impl TypeChecker<'_> {
             && sig.params.len() > 1
             && self.check_spread_array_compat(sig, &mut args[0]);
         if !spread_compat && (args.len() < required || args.len() > sig.params.len()) {
-            self.wrong_arity("wrong_number_of_arguments", span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                span,
+            );
         }
         if spread_compat {
             return false;
@@ -612,7 +563,7 @@ impl TypeChecker<'_> {
                     .contains(&arg.expr.id)
                 {
                     tc.invalid_operand_types(
-                        super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                        radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                         arg.span,
                     );
                     return false;
@@ -633,9 +584,9 @@ impl TypeChecker<'_> {
                         SemanticParamMode::MutRef | SemanticParamMode::Move
                     ) || tc.types.is_mut_or_own_view(param.ty))
                 {
-                    tc.error_issue(
+                    tc.error_id(
                         SemanticErrorKind::ModeMismatch,
-                        crate::ISSUE_REF_TO_MUT_OR_OWN_POSITION,
+                        radix_diagnostics::DiagnosticId::RefToMutOrOwnPosition,
                         arg.span,
                     );
                 }
@@ -663,7 +614,8 @@ impl TypeChecker<'_> {
                 }
                 let errors_before_unify = tc.errors.len();
                 let bounded_ascii_text_refusal = tc.errors[errors_before..].iter().any(|error| {
-                    error.issue() == Some(ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION)
+                    error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::BoundedAsciiRequiresExplicitTextConversion)
                 });
                 // A named text-slot refusal was already emitted while checking the argument in its
                 // expected-type context; do not add the generic argument mismatch as a cascade.
@@ -672,7 +624,7 @@ impl TypeChecker<'_> {
                         arg_ty,
                         param.ty,
                         arg.span,
-                        ISSUE_ARGUMENT_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                     );
                 }
                 // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
@@ -708,10 +660,12 @@ impl TypeChecker<'_> {
             Some(Declared::Ref) | None => None,
         };
         let issue = match (required, arg.marker) {
-            (Some(_), None) => crate::ISSUE_CALL_MARKER_MISSING,
-            (Some(need), Some(got)) if need != got => crate::ISSUE_CALL_MARKER_MISMATCH,
+            (Some(_), None) => radix_diagnostics::DiagnosticId::CallMarkerMissing,
+            (Some(need), Some(got)) if need != got => {
+                radix_diagnostics::DiagnosticId::CallMarkerMismatch
+            }
             (None, Some(Written::Mut | Written::Own | Written::Copy)) => {
-                crate::ISSUE_CALL_MARKER_ON_READ_ONLY
+                radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly
             }
             _ => return,
         };
@@ -723,7 +677,7 @@ impl TypeChecker<'_> {
             Some(Written::Axis) => "axis",
             None => "none",
         };
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::ModeMismatch,
             issue,
             arg.span,
@@ -745,11 +699,11 @@ impl TypeChecker<'_> {
         }
         let written = arg.marker == Some(radix_hir::HirArgMarker::Axis);
         let issue = match (declared, written) {
-            (true, false) => ISSUE_AXIS_MARKER_REQUIRED,
-            (false, true) => ISSUE_AXIS_MARKER_UNEXPECTED,
+            (true, false) => radix_diagnostics::DiagnosticId::AxisMarkerRequired,
+            (false, true) => radix_diagnostics::DiagnosticId::AxisMarkerUnexpected,
             _ => return,
         };
-        self.error_issue(SemanticErrorKind::ModeMismatch, issue, arg.span);
+        self.error_id(SemanticErrorKind::ModeMismatch, issue, arg.span);
     }
 
     /// Reject scalar widening across a mutable parameter's borrowed cell boundary.
@@ -782,9 +736,9 @@ impl TypeChecker<'_> {
                 .1,
         );
         if !self.types.equals(arg_ty, param_ty) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_MUT_ARGUMENT_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::MutArgumentTypeMismatch,
                 span,
             );
         }
@@ -820,13 +774,19 @@ impl TypeChecker<'_> {
         self.errors.retain(|error| {
             let keep = index < errors_before
                 || !matches!(
-                    error.issue(),
-                    Some("expression_type_mismatch" | ISSUE_ARGUMENT_TYPE_MISMATCH)
+                    error.diagnostic_id,
+                    Some(
+                        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch
+                            | radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch
+                    )
                 );
             index += 1;
             keep
         });
-        self.invalid_operand_types(ISSUE_TENSOR_FUNCTION_NOT_LIFTED, span);
+        self.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::TensorFunctionNotLifted,
+            span,
+        );
     }
 
     /// Check an imported namespace function before treating its receiver as a value.
@@ -877,9 +837,9 @@ impl TypeChecker<'_> {
                 .namespace_file_field_walk_template_canonical(namespace, name)
                 .is_none()
             {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                     receiver.span,
                 );
                 self.typecheck_call_arg_exprs(args);
@@ -1110,7 +1070,10 @@ impl TypeChecker<'_> {
             // channel view method is a wrong-locale miss, the same compile
             // error an ordinary intrinsic gets (no Latin fallback).
             self.typecheck_call_arg_exprs(args);
-            self.undefined_member("unknown_method", receiver.span);
+            self.undefined_member(
+                radix_diagnostics::DiagnosticId::UnknownMethod,
+                receiver.span,
+            );
             return self.error_type;
         }
         let method_name = self.method_display_name(*name);
@@ -1122,14 +1085,23 @@ impl TypeChecker<'_> {
             if !explicit_type_args.is_empty() || !args.is_empty() {
                 self.typecheck_call_arg_exprs(args);
                 self.invalid_operand_types(
-                    "glyph_transpose_suffix_takes_no_arguments",
+                    radix_diagnostics::DiagnosticId::GlyphTransposeSuffixTakesNoArguments,
                     receiver.span,
                 );
                 return self.error_type;
             }
             if let Some(issue) = super::tensor_index::glyph_transpose_rank_issue(self, receiver_ty)
             {
-                self.invalid_operand_types(issue, receiver.span);
+                let id = match issue {
+                    super::tensor_index::ISSUE_GLYPH_TRANSPOSE_RANK_REQUIRED => {
+                        radix_diagnostics::DiagnosticId::GlyphTransposeStaticRankRequired
+                    }
+                    super::tensor_index::ISSUE_GLYPH_TRANSPOSE_RANK1 => {
+                        radix_diagnostics::DiagnosticId::GlyphTransposeRank1NoRowColumnDistinction
+                    }
+                    _ => radix_diagnostics::DiagnosticId::GlyphTransposeOperandsUnsupported,
+                };
+                self.invalid_operand_types(id, receiver.span);
                 return self.error_type;
             }
             // The parser interns the canonical and English pack spellings
@@ -1161,7 +1133,7 @@ impl TypeChecker<'_> {
             ) {
                 self.typecheck_call_arg_exprs(args);
                 self.invalid_operand_types(
-                    super::intrinsics::ISSUE_TENSOR_EDGE_VIEW_REQUIRES_RESOLUTION,
+                    radix_diagnostics::DiagnosticId::TensorEdgeViewRequiresResolution,
                     receiver.span,
                 );
                 return self.error_type;
@@ -1219,7 +1191,10 @@ impl TypeChecker<'_> {
             Type::Option(_)
         ) {
             self.typecheck_call_arg_exprs(args);
-            self.undefined_member("optional_receiver_requires_chain", receiver.span);
+            self.undefined_member(
+                radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
+                receiver.span,
+            );
             return self.error_type;
         }
         // Bound contracts expose a generic receiver's methods even without a concrete struct.
@@ -1320,7 +1295,7 @@ impl TypeChecker<'_> {
                 // No declaration is missing, so show the contracts that prevent a common call.
                 let detail = self.union_method_signature_detail(&members, *name);
                 self.undefined_member_with_args(
-                    ISSUE_UNION_MEMBER_DIFFERS,
+                    radix_diagnostics::DiagnosticId::UnionMemberDiffers,
                     receiver.span,
                     &[
                         ("member", self.method_display_name(*name)),
@@ -1329,7 +1304,7 @@ impl TypeChecker<'_> {
                 );
             } else {
                 self.undefined_member_with_args(
-                    ISSUE_UNION_MEMBER_NOT_COMMON,
+                    radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
                     receiver.span,
                     &[
                         ("member", self.method_display_name(*name)),
@@ -1372,20 +1347,23 @@ impl TypeChecker<'_> {
             self.typecheck_call_arg_exprs(args);
             if receiver_is_atomic {
                 self.invalid_operand_types(
-                    super::intrinsics::ISSUE_UNSUPPORTED_ATOMIC_METHOD,
+                    radix_diagnostics::DiagnosticId::UnsupportedAtomicMethod,
                     receiver.span,
                 );
                 return self.error_type;
             }
             if radix_intrinsics::is_atomic_operator_method(&method_name) {
                 self.invalid_operand_types(
-                    super::intrinsics::ISSUE_ATOMIC_METHOD_REQUIRES_ATOMIC_RECEIVER,
+                    radix_diagnostics::DiagnosticId::AtomicMethodRequiresAtomicReceiver,
                     receiver.span,
                 );
                 return self.error_type;
             }
             if !tensor_higher_order_method {
-                self.undefined_member("unknown_method", receiver.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::UnknownMethod,
+                    receiver.span,
+                );
                 return self.error_type;
             }
             // Higher-order tensor callback/result typing belongs to the later AIR analyses,
@@ -1426,12 +1404,15 @@ impl TypeChecker<'_> {
                     ));
                 } else if self.resolver.namespace_has_file_interface(namespace) {
                     self.undefined_member_with_args(
-                        "namespace_missing_export",
+                        radix_diagnostics::DiagnosticId::NamespaceMissingExport,
                         receiver.span,
                         &[("member", method_name.clone())],
                     );
                 } else {
-                    self.undefined_member("unknown_method", receiver.span);
+                    self.undefined_member(
+                        radix_diagnostics::DiagnosticId::UnknownMethod,
+                        receiver.span,
+                    );
                 }
                 return self.error_type;
             }
@@ -1455,7 +1436,7 @@ impl TypeChecker<'_> {
                 explicit_type_args,
                 args,
                 receiver.span,
-                ISSUE_DYNAMIC_RECEIVER_METHOD_TYPE_ARGS,
+                radix_diagnostics::DiagnosticId::DynamicReceiverMethodTypeArgs,
             ) {
                 return self.error_type;
             }
@@ -1465,7 +1446,10 @@ impl TypeChecker<'_> {
 
         if self.interface_def_from_type(receiver_ty).is_some() {
             self.typecheck_call_arg_exprs(args);
-            self.undefined_member("unknown_method", receiver.span);
+            self.undefined_member(
+                radix_diagnostics::DiagnosticId::UnknownMethod,
+                receiver.span,
+            );
             return self.error_type;
         }
 
@@ -1473,13 +1457,16 @@ impl TypeChecker<'_> {
             explicit_type_args,
             args,
             receiver.span,
-            ISSUE_METHOD_CALL_TYPE_ARGS,
+            radix_diagnostics::DiagnosticId::MethodCallTypeArgs,
         ) {
             return self.error_type;
         }
 
         self.typecheck_call_arg_exprs(args);
-        self.undefined_member("unknown_method", receiver.span);
+        self.undefined_member(
+            radix_diagnostics::DiagnosticId::UnknownMethod,
+            receiver.span,
+        );
         self.error_type
     }
 
@@ -1541,7 +1528,12 @@ impl TypeChecker<'_> {
         let method_label = entry.diagnostic_method.unwrap_or(entry.faber_name);
         if !args.is_empty() {
             self.typecheck_call_arg_exprs(args);
-            self.wrong_arity_with_arg("method_accepts_no_arguments", span, "method", method_label);
+            self.wrong_arity_with_arg(
+                radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+                span,
+                "method",
+                method_label,
+            );
             return Some(self.error_type);
         }
         if let Some(view_ty) =
@@ -1593,7 +1585,10 @@ impl TypeChecker<'_> {
             radix_intrinsics::NamespaceReturnKind::GenericType => return None,
         };
         let Some(view_def) = view_def else {
-            self.missing_type_annotation("directional_view_type_not_registered", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::DirectionalViewTypeNotRegistered,
+                span,
+            );
             return Some(self.error_type);
         };
         Some(
@@ -1624,7 +1619,10 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let (view_kind, payload_ty) = self.directional_view_payload(receiver_ty)?;
         if !explicit_type_args.is_empty() {
-            self.invalid_operand_types(ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::DirectionalViewMethodTypeArgs,
+                span,
+            );
             self.typecheck_call_arg_exprs(args);
             return Some(self.error_type);
         }
@@ -1641,9 +1639,9 @@ impl TypeChecker<'_> {
         ) {
             (DirectionalViewKind::Meus, _, "sink") if self.is_closed_meus(receiver_ty) => {
                 self.typecheck_call_arg_exprs(args);
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    super::channel_route::ISSUE_AD_HANDLER_SEND_CLOSED,
+                    radix_diagnostics::DiagnosticId::AnswerHandlerSendClosed,
                     span,
                 );
                 Some(self.error_type)
@@ -1678,7 +1676,10 @@ impl TypeChecker<'_> {
                 let Some(scrinium_def) =
                     crate::builtins::frame_types::scrinium_def_id(self.resolver)
                 else {
-                    self.missing_type_annotation("scrinium_type_not_registered", span);
+                    self.missing_type_annotation(
+                        radix_diagnostics::DiagnosticId::ScriniumTypeNotRegistered,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 let frame_ty = crate::builtins::frame_types::scrinium_payload_type_id(
@@ -1695,7 +1696,10 @@ impl TypeChecker<'_> {
                 let Some(scrinium_def) =
                     crate::builtins::frame_types::scrinium_def_id(self.resolver)
                 else {
-                    self.missing_type_annotation("scrinium_type_not_registered", span);
+                    self.missing_type_annotation(
+                        radix_diagnostics::DiagnosticId::ScriniumTypeNotRegistered,
+                        span,
+                    );
                     return Some(self.error_type);
                 };
                 let frame_ty = crate::builtins::frame_types::scrinium_payload_type_id(
@@ -1736,7 +1740,12 @@ impl TypeChecker<'_> {
             return false;
         }
         self.typecheck_call_arg_exprs(args);
-        self.wrong_arity_with_arg("method_accepts_no_arguments", span, "method", method);
+        self.wrong_arity_with_arg(
+            radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+            span,
+            "method",
+            method,
+        );
         true
     }
 
@@ -1898,7 +1907,10 @@ impl TypeChecker<'_> {
             }
         };
         let Some(view_def) = view_def else {
-            self.missing_type_annotation("directional_view_type_not_registered", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::DirectionalViewTypeNotRegistered,
+                span,
+            );
             return Some(self.error_type);
         };
         Some(match view {
@@ -2022,7 +2034,10 @@ impl TypeChecker<'_> {
             return result;
         }
 
-        self.not_callable(ISSUE_CALLEE_NOT_CALLABLE, callee.span);
+        self.not_callable(
+            radix_diagnostics::DiagnosticId::SemanticCalleeNotCallable012,
+            callee.span,
+        );
         self.error_type
     }
 
@@ -2123,7 +2138,10 @@ impl TypeChecker<'_> {
         // lowering emits the package-provider fetch the backends refuse.
         if self.is_namespace_binding(def_id) {
             self.typecheck_call_arg_exprs(site.args);
-            self.not_callable(ISSUE_NAMESPACE_NOT_CALLABLE, site.span);
+            self.not_callable(
+                radix_diagnostics::DiagnosticId::NamespaceNotCallable,
+                site.span,
+            );
             return Some(self.error_type);
         }
 
@@ -2133,15 +2151,24 @@ impl TypeChecker<'_> {
     /// Validate a GPU builtin read call (no type args, zero value args, device context only).
     fn check_gpu_builtin_call(&mut self, def_id: DefId, site: &mut CallSite<'_>) -> TypeId {
         if !site.explicit_type_args.is_empty() {
-            self.invalid_operand_types(ISSUE_GPU_BUILTIN_TYPE_ARGS, site.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::GpuBuiltinTypeArgs,
+                site.span,
+            );
         }
         if !site.args.is_empty() {
             self.typecheck_call_arg_exprs(site.args);
-            self.wrong_arity("gpu_builtin_expects_no_arguments", site.span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::GpuBuiltinExpectsNoArguments,
+                site.span,
+            );
             return self.error_type;
         }
         if !self.body.posture.is_device_function() {
-            self.invalid_operand_types(ISSUE_GPU_BUILTIN_DEVICE_FUNCTION_REQUIRED, site.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::GpuBuiltinDeviceFunctionRequired,
+                site.span,
+            );
             return self.error_type;
         }
         if let Some(symbol) = self.resolver.get_symbol(def_id)
@@ -2193,22 +2220,28 @@ impl TypeChecker<'_> {
         site: &mut CallSite<'_>,
     ) -> TypeId {
         if !site.explicit_type_args.is_empty() && !self.nominal_is_generic(parent) {
-            self.invalid_operand_types(ISSUE_VARIANT_CONSTRUCTOR_TYPE_ARGS, site.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::VariantConstructorTypeArgs,
+                site.span,
+            );
         }
         let (Some(fields), Some(field_names)) = (
             self.variant_fields.get(&def_id).cloned(),
             self.variant_field_names.get(&def_id).cloned(),
         ) else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::VariableUndefined,
-                "unknown_variant_fields",
+                radix_diagnostics::DiagnosticId::UnknownVariantFields,
                 site.span,
             );
             self.typecheck_call_arg_exprs(site.args);
             return self.error_type;
         };
         if site.args.len() != fields.len() {
-            self.wrong_arity("wrong_number_of_arguments", site.span);
+            self.wrong_arity(
+                radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
+                site.span,
+            );
         }
         // Payloads must see this construction's witnesses, not the enum declaration's
         // raw type parameters. The same witnesses form the resulting applied enum.
@@ -2262,17 +2295,26 @@ impl TypeChecker<'_> {
                     arg_ty,
                     self.error_type,
                     arg.span,
-                    ISSUE_ARGUMENT_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
                 );
-                self.undefined_member("missing_variant_field_name", arg.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::MissingVariantFieldName,
+                    arg.span,
+                );
                 continue;
             };
             if !seen.insert(name) {
-                self.undefined_member("duplicate_variant_field", arg.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::DuplicateVariantField,
+                    arg.span,
+                );
             }
             let Some(index) = field_names.iter().position(|field| *field == name) else {
                 self.check_expr(&mut arg.expr);
-                self.undefined_member("unknown_variant_field", arg.span);
+                self.undefined_member(
+                    radix_diagnostics::DiagnosticId::UnknownVariantField,
+                    arg.span,
+                );
                 continue;
             };
             if let Some(field_ty) = field_types.get(index).copied() {
@@ -2285,9 +2327,14 @@ impl TypeChecker<'_> {
                     &arg.expr,
                     arg_ty,
                     Some(field_ty),
-                    "bounded_buffer_named_place",
+                    radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
                 );
-                self.unify_assign_issue(arg_ty, field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+                self.unify_assign_issue(
+                    arg_ty,
+                    field_ty,
+                    arg.span,
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                );
             }
         }
     }
@@ -2304,9 +2351,14 @@ impl TypeChecker<'_> {
                 &arg.expr,
                 arg_ty,
                 Some(*field_ty),
-                "bounded_buffer_named_place",
+                radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace,
             );
-            self.unify_assign_issue(arg_ty, *field_ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            self.unify_assign_issue(
+                arg_ty,
+                *field_ty,
+                arg.span,
+                radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+            );
         }
     }
 
@@ -2327,9 +2379,9 @@ impl TypeChecker<'_> {
             .namespace_file_field_walk_template(namespace, exported)
             .is_none()
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                 span,
             );
             self.typecheck_call_arg_exprs(args);
@@ -2373,7 +2425,11 @@ impl TypeChecker<'_> {
         {
             args.push(("suggestion", name));
         }
-        self.invalid_operand_types_with_args(ISSUE_FAILABLE_CALL_CONVERSION_ABSENT, span, &args);
+        self.invalid_operand_types_with_args(
+            radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
+            span,
+            &args,
+        );
     }
 
     /// Format a table-local constituent type for diagnostics using resolver definition names.
@@ -2545,7 +2601,7 @@ impl TypeChecker<'_> {
         if self.union_common_member_names(&members).is_empty() {
             self.push_warning(
                 WarningKind::UnionNoCommonMembers,
-                ISSUE_UNION_NO_COMMON_MEMBERS,
+                radix_diagnostics::DiagnosticId::WarnUnionNoCommonMembers025,
                 span,
                 &[("union", display)],
             );
@@ -2573,7 +2629,7 @@ impl TypeChecker<'_> {
                     .unwrap_or_default();
                 self.push_warning(
                     WarningKind::UnionMethodSignatureShadowed,
-                    ISSUE_UNION_METHOD_SIGNATURE_SHADOWED,
+                    radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026,
                     span,
                     &[("method", method), ("union", display.clone())],
                 );
@@ -2589,12 +2645,11 @@ impl TypeChecker<'_> {
     pub(crate) fn push_warning(
         &mut self,
         kind: WarningKind,
-        issue: &'static str,
+        id: radix_diagnostics::DiagnosticId,
         span: radix_lexer::Span,
         args: &[(&'static str, String)],
     ) {
-        let mut error =
-            super::diagnostic_ids::typecheck_error(SemanticErrorKind::Warning(kind), issue, span);
+        let mut error = SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span);
         for (name, value) in args {
             error = error.with_arg(name, value.clone());
         }
@@ -2729,7 +2784,7 @@ impl TypeChecker<'_> {
                     err_ty,
                     handler_ty,
                     span,
-                    ISSUE_FAILABLE_CALL_HANDLER_ERROR_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::FailableCallHandlerErrorTypeMismatch,
                 );
                 return false;
             }
@@ -2741,7 +2796,7 @@ impl TypeChecker<'_> {
                     err_ty,
                     hole,
                     span,
-                    super::control::ISSUE_TRAP_MEMBER_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::TrapMemberTypeMismatch,
                 );
                 return false;
             }
@@ -2769,7 +2824,7 @@ impl TypeChecker<'_> {
                     err_ty,
                     func_err_ty,
                     span,
-                    ISSUE_FAILABLE_CALL_ENCLOSING_ERROR_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::FailableCallEnclosingErrorTypeMismatch,
                 );
                 return false;
             }
@@ -2781,7 +2836,10 @@ impl TypeChecker<'_> {
         if self.body.posture.in_main_frame() {
             return false;
         }
-        self.invalid_operand_types(ISSUE_FAILABLE_CALL_REQUIRES_HANDLER, span);
+        self.invalid_operand_types(
+            radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
+            span,
+        );
         true
     }
 
@@ -2830,7 +2888,7 @@ impl TypeChecker<'_> {
         if self.signature_from_type(resolved).is_some() {
             // Diagnose the obsolete callable-target spelling rather than accepting it as a copy.
             self.check_expr(value);
-            self.not_callable(ISSUE_TRANSFER_SINK_RETIRED, span);
+            self.not_callable(radix_diagnostics::DiagnosticId::TransferSinkRetired, span);
             return CopyIntoDecision::Checked(self.error_type);
         }
 
@@ -2842,7 +2900,7 @@ impl TypeChecker<'_> {
                 value_ty,
                 target_ty,
                 value.span,
-                ISSUE_COPY_INTO_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::CopyIntoTypeMismatch,
             );
             self.attach_copy_into_mismatch_args(before, target_ty, value_ty);
             return CopyIntoDecision::Checked(vacuum);
@@ -2869,7 +2927,10 @@ impl TypeChecker<'_> {
             && self.lookup_binding(*def_id).is_none()
             && self.consts.contains_key(def_id)
         {
-            self.immutable_assignment("assignment_to_constant", target.span);
+            self.immutable_assignment(
+                radix_diagnostics::DiagnosticId::AssignmentToConstant,
+                target.span,
+            );
         }
 
         let value_ty =
@@ -2882,7 +2943,7 @@ impl TypeChecker<'_> {
             value_ty,
             target_ty,
             value.span,
-            ISSUE_COPY_INTO_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::CopyIntoTypeMismatch,
         );
         self.attach_copy_into_mismatch_args(before, target_ty, value_ty);
         if unified == self.error_type {
@@ -2949,9 +3010,9 @@ impl TypeChecker<'_> {
         {
             if self.is_closed_meus(resolved) {
                 self.check_expr(item);
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    super::channel_route::ISSUE_AD_HANDLER_SEND_CLOSED,
+                    radix_diagnostics::DiagnosticId::AnswerHandlerSendClosed,
                     span,
                 );
                 return self.error_type;
@@ -3019,9 +3080,9 @@ impl TypeChecker<'_> {
             } else {
                 let target = self.format_type_for_diagnostic(target_ty);
                 let value = self.format_type_for_diagnostic(item_ty);
-                self.error_issue_with_args(
+                self.error_id_with_args(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_SINK_INTO_ITEM_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::SinkIntoItemTypeMismatch,
                     item.span,
                     &[("target", target), ("value", value)],
                 );
@@ -3037,10 +3098,8 @@ impl TypeChecker<'_> {
         let target = self.format_type_for_diagnostic(self.resolve_inferred_type(target));
         let value = self.format_type_for_diagnostic(self.resolve_inferred_type(value));
         for diagnostic in &mut self.errors[start..] {
-            if diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == ISSUE_COPY_INTO_TYPE_MISMATCH)
+            if diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::CopyIntoTypeMismatch)
             {
                 diagnostic.args.push(radix_diagnostics::DiagnosticArg::new(
                     "target",
@@ -3063,9 +3122,9 @@ impl TypeChecker<'_> {
     ) {
         let target = self.format_type_for_diagnostic(target);
         let value = self.format_type_for_diagnostic(value);
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::OperandTypesInvalid,
-            ISSUE_INTO_PAIR_UNDEFINED,
+            radix_diagnostics::DiagnosticId::IntoPairUndefined,
             span,
             &[("target", target), ("value", value)],
         );
@@ -3077,9 +3136,9 @@ impl TypeChecker<'_> {
             && self.loop_iterated.contains(def_id)
         {
             let binding = self.binding_display_name(*def_id);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::OperandTypesInvalid,
-                super::loop_shape::ISSUE_LOOP_COLLECTION_SHAPE_CHANGE,
+                radix_diagnostics::DiagnosticId::LoopCollectionShapeChange,
                 span,
                 &[("binding", binding), ("method", "sink".to_owned())],
             );
@@ -3170,9 +3229,9 @@ impl TypeChecker<'_> {
         if !exact {
             let target = self.format_type_for_diagnostic(target_ty);
             let value = self.format_type_for_diagnostic(value_ty);
-            self.error_issue_with_args(
+            self.error_id_with_args(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_COPY_INTO_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::CopyIntoTypeMismatch,
                 span,
                 &[("target", target), ("value", value)],
             );
@@ -3191,9 +3250,9 @@ impl TypeChecker<'_> {
             HirExpressionKind::CopyInto { .. } | HirExpressionKind::SinkInto { .. } => {}
             _ => return false,
         }
-        self.error_issue(
+        self.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_COPY_INTO_VALUE_USED,
+            radix_diagnostics::DiagnosticId::CopyIntoValueUsed,
             value.span,
         );
         true
@@ -3238,7 +3297,10 @@ impl TypeChecker<'_> {
         let arity = params.len();
         if !explicit_type_args.is_empty() {
             if explicit_type_args.len() != arity {
-                self.wrong_arity("wrong_number_of_type_arguments", span);
+                self.wrong_arity(
+                    radix_diagnostics::DiagnosticId::WrongNumberOfTypeArguments,
+                    span,
+                );
             }
             // Keep exactly the declaration's arity after reporting the mismatch. Extra explicit
             // arguments cannot create extra parameters; missing ones remain inferable from fields.

@@ -267,9 +267,9 @@ impl TypeChecker<'_> {
             }
 
             if instances.len() >= MAX_FIELD_WALK_MONOMORPHIZATIONS {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                    radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                     call.call_span,
                 );
                 continue;
@@ -453,9 +453,9 @@ impl TypeChecker<'_> {
         template_func: &HirFunction,
     ) -> Option<Vec<crate::GenericWitness>> {
         if call.bindings.len() != template_func.type_params.len() {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                 call.call_span,
             );
             return None;
@@ -469,9 +469,9 @@ impl TypeChecker<'_> {
                         return None;
                     }
                     if self.type_has_param_or_infer(resolved) {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                             call.call_span,
                         );
                         return None;
@@ -484,9 +484,9 @@ impl TypeChecker<'_> {
                         self.types.get_index(resolved),
                         crate::IndexExpr::Param(_) | crate::IndexExpr::Infer(_)
                     ) {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                             call.call_span,
                         );
                         return None;
@@ -499,9 +499,9 @@ impl TypeChecker<'_> {
                         radix_types::GenericPolicyArg::Param(_)
                             | radix_types::GenericPolicyArg::Infer(_)
                     ) {
-                        self.error_issue(
+                        self.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            super::for_fields::ISSUE_ITERA_CAMPI_TEMPLATE_CALL_UNRESOLVED,
+                            radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved,
                             call.call_span,
                         );
                         return None;

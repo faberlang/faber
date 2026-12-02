@@ -48,9 +48,6 @@ const ISSUE_ORDERING_CONTRACT_SHAPE: radix_diagnostics::DiagnosticId =
 const ISSUE_ORDERING_CONTRACT_DUPLICATE: radix_diagnostics::DiagnosticId =
     radix_diagnostics::DiagnosticId::RadixContractDuplicate;
 
-/// Contract-ordered glyph operands differ in type.
-const ISSUE_ORDERING_OPERAND_MISMATCH: &str = "ordering_operands_differ";
-
 impl TypeChecker<'_> {
     /// Register a marked local interface after its methods have been collected.
     ///
@@ -287,7 +284,10 @@ impl TypeChecker<'_> {
         let lhs_peeled = self.types.peel_access_marker(lhs_resolved).1;
         let rhs_peeled = self.types.peel_access_marker(rhs_resolved).1;
         if !self.types.equals(lhs_peeled, rhs_peeled) {
-            self.invalid_operand_types(ISSUE_ORDERING_OPERAND_MISMATCH, rhs.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::OrderingOperandsDiffer,
+                rhs.span,
+            );
             return Some(self.bool_type());
         }
         if matches!(kind, OrderingKind::Class(_) | OrderingKind::Param) {

@@ -37,14 +37,6 @@ use radix_hir::{
     HirPresentation,
 };
 
-/// A numeric `ordo` row met a string-valued member: a member spelled as
-/// `= "text"` has no discriminant, so only the `textus` row applies.
-pub(super) const ISSUE_ORDO_CONVERSION_STRING_MEMBER: &str = "ordo_conversio_string_member";
-/// A `⊥` recovery on a row that cannot fail (`Ordo ↦ numerus`,
-/// `Ordo ↦ textus`).
-pub(super) const ISSUE_ORDO_CONVERSION_RECOVERY_UNSUPPORTED: &str =
-    "ordo_conversio_recovery_unsupported";
-
 /// Authored member metadata retained before conversion checking.
 ///
 /// A fact is not a resolved route: implicit discriminants and duplicate reverse probes
@@ -187,14 +179,20 @@ impl TypeChecker<'_> {
                 self.check_conversion_propagation_channel(source_ty, target_resolved, span);
             }
             (_, Some(_)) => {
-                self.invalid_conversion(ISSUE_ORDO_CONVERSION_RECOVERY_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::EnumConversionRecoveryUnsupported,
+                    span,
+                );
                 return Some((self.error_type, None));
             }
             (_, None) => {}
         }
 
         let Some(members) = self.ordo_route_members(ordo, row) else {
-            self.invalid_conversion(ISSUE_ORDO_CONVERSION_STRING_MEMBER, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::EnumConversionStringMember,
+                span,
+            );
             return Some((self.error_type, None));
         };
         Some((

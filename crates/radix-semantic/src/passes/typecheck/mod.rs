@@ -61,6 +61,11 @@ pub mod aggregate;
 #[cfg(test)]
 #[path = "applied_nullable_fields_test.rs"]
 mod applied_nullable_fields_test;
+/// Compile-time `(SemanticErrorKind, issue)` to `DiagnosticId` mapping for typecheck helpers.
+
+#[cfg(test)]
+#[path = "at_read_test.rs"]
+mod at_read_test;
 #[cfg(test)]
 #[path = "axis_reduction_multi_test.rs"]
 mod axis_reduction_multi_test;
@@ -72,12 +77,6 @@ mod call_default_test;
 #[cfg(test)]
 #[path = "call_test.rs"]
 mod call_test;
-/// Compile-time `(SemanticErrorKind, issue)` to `DiagnosticId` mapping for typecheck helpers.
-mod diagnostic_ids;
-
-#[cfg(test)]
-#[path = "at_read_test.rs"]
-mod at_read_test;
 #[cfg(test)]
 #[path = "cfa_join_test.rs"]
 mod cfa_join_test;
@@ -463,11 +462,6 @@ struct StructFieldInfo {
     /// Member visibility used to gate access outside construction literals.
     visibility: radix_syntax::MemberVisibility,
 }
-
-/// Main's explicit exit value is a process status and must have an integer type.
-const ISSUE_MAIN_EXIT_REQUIRES_INTEGER: &str = "main_exit_requires_integer";
-/// A compile-time-known main process status must be representable by POSIX.
-const ISSUE_MAIN_EXIT_OUT_OF_RANGE: &str = "main_exit_out_of_range";
 
 /// Mutable state for one HIR typecheck run.
 ///
@@ -1447,15 +1441,15 @@ impl<'a> TypeChecker<'a> {
                 let entry_ty = tc.check_block(entry, None);
                 if let Some(exit_expr) = entry.expr.as_deref() {
                     if !tc.is_integer(entry_ty) {
-                        tc.error_issue(
+                        tc.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                            radix_diagnostics::DiagnosticId::MainExitRequiresInteger,
                             exit_expr.span,
                         );
                     } else if tc.main_exit_is_const_out_of_range(exit_expr) {
-                        tc.error_issue(
+                        tc.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_MAIN_EXIT_OUT_OF_RANGE,
+                            radix_diagnostics::DiagnosticId::MainExitOutOfRange,
                             exit_expr.span,
                         );
                     }

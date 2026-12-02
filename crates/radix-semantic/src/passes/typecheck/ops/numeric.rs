@@ -10,11 +10,7 @@
 //! helpers resolve substitutions before dispatch. Invalid pairs append structured diagnostics
 //! without aborting traversal and return `error_type` (or `bivalens` for boolean recovery).
 
-use super::{
-    BOOLEAN_OPERANDS_REQUIRED, COMMON_TYPE_MISMATCH, INTEGER_OPERANDS_REQUIRED,
-    KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL,
-    NUMERIC_OPERANDS_REQUIRED, POLICY_FLOAT_FAMILY_MISMATCH, SAME_WIDTH_INTEGER_OPERANDS_REQUIRED,
-};
+use super::{NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, POLICY_FLOAT_FAMILY_MISMATCH};
 use crate::passes::typecheck::{TypeChecker, integer_range};
 use crate::{NumericWidth, Primitive, SemanticErrorKind, Type, TypeId};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
@@ -130,14 +126,17 @@ impl TypeChecker<'_> {
         }
         self.bind_numeric_bin_holes(lhs, lhs_resolved, rhs, rhs_resolved, span);
         if !self.is_numeric(lhs) || !self.is_numeric(rhs) {
-            self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                span,
+            );
             return self.error_type;
         }
 
         let lhs_shape = self.numeric_shape(self.resolve_inferred_type(lhs));
         let rhs_shape = self.numeric_shape(self.resolve_inferred_type(rhs));
         if numeric_bin_shapes_conflict(lhs_shape, rhs_shape) {
-            let issue = family_mismatch_issue(lhs_shape, rhs_shape);
+            let issue = family_mismatch_diagnostic(lhs_shape, rhs_shape);
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
@@ -163,10 +162,20 @@ impl TypeChecker<'_> {
         }
         let number = self.number_type();
         if self.is_infer(lhs_resolved) {
-            self.unify_assign_issue(lhs, number, span, NUMERIC_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                lhs,
+                number,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired,
+            );
         }
         if self.is_infer(rhs_resolved) {
-            self.unify_assign_issue(rhs, number, span, NUMERIC_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                rhs,
+                number,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired,
+            );
         }
     }
 
@@ -351,14 +360,20 @@ impl TypeChecker<'_> {
             .numeric_shape(lhs_resolved)
             .map(NumericShape::without_integer_policy)
         else {
-            self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                span,
+            );
             return self.error_type;
         };
         let Some(rhs_shape) = self
             .numeric_shape(rhs_resolved)
             .map(NumericShape::without_integer_policy)
         else {
-            self.invalid_operand_types(NUMERIC_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                span,
+            );
             return self.error_type;
         };
 
@@ -376,9 +391,9 @@ impl TypeChecker<'_> {
             // Prefer the policy-cell diagnostic when a width mismatch involves a float cell;
             // callers must not mistake that case for ordinary plain-float widening.
             let issue = if lhs_shape.prim == rhs_shape.prim && either_policy(lhs_shape, rhs_shape) {
-                POLICY_FLOAT_FAMILY_MISMATCH
+                radix_diagnostics::DiagnosticId::PolicyFloatFamilyMismatch
             } else {
-                NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
+                radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical011
             };
             self.invalid_operand_types(issue, span);
             return self.error_type;
@@ -386,7 +401,7 @@ impl TypeChecker<'_> {
         // Generic float parameters unify only with themselves, and an explicit
         // policy-float cell never mixes with a bare float at its own width.
         if lhs_shape.family != rhs_shape.family {
-            let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
+            let issue = family_mismatch_diagnostic(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
@@ -433,8 +448,18 @@ impl TypeChecker<'_> {
         match (self.is_infer(lhs_resolved), self.is_infer(rhs_resolved)) {
             (true, true) => {
                 let number = self.number_type();
-                self.unify_assign_issue(lhs, number, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
-                self.unify_assign_issue(rhs, number, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL);
+                self.unify_assign_issue(
+                    lhs,
+                    number,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical,
+                );
+                self.unify_assign_issue(
+                    rhs,
+                    number,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical,
+                );
                 Some(number)
             }
             (true, false) => Some(self.bind_single_numeric_hole(lhs, rhs_resolved, span)),
@@ -446,9 +471,17 @@ impl TypeChecker<'_> {
     /// Bind one inference variable to its concrete numeric peer, or diagnose if non-numeric.
     fn bind_single_numeric_hole(&mut self, hole: TypeId, peer: TypeId, span: Span) -> TypeId {
         if self.numeric_shape(peer).is_some() {
-            self.unify_assign_issue(hole, peer, span, NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL)
+            self.unify_assign_issue(
+                hole,
+                peer,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical,
+            )
         } else {
-            self.invalid_operand_types(NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
+                span,
+            );
             self.error_type
         }
     }
@@ -469,9 +502,9 @@ impl TypeChecker<'_> {
             let issue = if self.body.posture.is_device_function()
                 && float_f64_shape(lhs_shape, rhs_shape)
             {
-                KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION
+                radix_diagnostics::DiagnosticId::KernelFloatWideningRequiresConversion
             } else {
-                integer_range::NUMERIC_FAMILY_CROSSING_REQUIRES_CONVERSION
+                radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion
             };
             self.invalid_operand_types(issue, span);
             return Some(self.error_type);
@@ -483,7 +516,7 @@ impl TypeChecker<'_> {
             && u64_signed_width_pair(lw, rw)
         {
             self.invalid_operand_types(
-                integer_range::U64_SIGNED_ARITHMETIC_REQUIRES_CONVERSION,
+                radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
                 span,
             );
             return Some(self.error_type);
@@ -531,7 +564,10 @@ impl TypeChecker<'_> {
             && rhs_shape.prim == Primitive::Float
             && joined_shape.width == Some(NumericWidth::F64)
         {
-            self.invalid_operand_types(KERNEL_FLOAT_WIDENING_REQUIRES_CONVERSION, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::KernelFloatWideningRequiresConversion,
+                span,
+            );
             return Some(self.error_type);
         }
         // An unbounded join stays on the identical-width refusal:
@@ -741,13 +777,26 @@ impl TypeChecker<'_> {
 
         let bivalens = self.bool_type();
         if self.is_infer(lhs_resolved) {
-            self.unify_assign_issue(lhs, bivalens, span, BOOLEAN_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                lhs,
+                bivalens,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+            );
         }
         if self.is_infer(rhs_resolved) {
-            self.unify_assign_issue(rhs, bivalens, span, BOOLEAN_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                rhs,
+                bivalens,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired,
+            );
         }
         if !self.is_bool(lhs) || !self.is_bool(rhs) {
-            self.invalid_operand_types(BOOLEAN_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticBooleanOperandsRequired011,
+                span,
+            );
         }
         self.bool_type()
     }
@@ -775,23 +824,32 @@ impl TypeChecker<'_> {
             .integer_shape(lhs_resolved)
             .map(NumericShape::without_integer_policy)
         else {
-            self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired011,
+                span,
+            );
             return self.error_type;
         };
         let Some(rhs_shape) = self
             .integer_shape(rhs_resolved)
             .map(NumericShape::without_integer_policy)
         else {
-            self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired011,
+                span,
+            );
             return self.error_type;
         };
 
         if lhs_shape.width != rhs_shape.width {
-            self.invalid_operand_types(SAME_WIDTH_INTEGER_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SameWidthIntegerOperandsRequired,
+                span,
+            );
             return self.error_type;
         }
         if lhs_shape.family != rhs_shape.family {
-            let issue = family_mismatch_issue(Some(lhs_shape), Some(rhs_shape));
+            let issue = family_mismatch_diagnostic(Some(lhs_shape), Some(rhs_shape));
             self.invalid_operand_types(issue, span);
             return self.error_type;
         }
@@ -815,8 +873,18 @@ impl TypeChecker<'_> {
         match (self.is_infer(lhs_resolved), self.is_infer(rhs_resolved)) {
             (true, true) => {
                 let number = self.number_type();
-                self.unify_assign_issue(lhs, number, span, INTEGER_OPERANDS_REQUIRED);
-                self.unify_assign_issue(rhs, number, span, INTEGER_OPERANDS_REQUIRED);
+                self.unify_assign_issue(
+                    lhs,
+                    number,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired,
+                );
+                self.unify_assign_issue(
+                    rhs,
+                    number,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired,
+                );
                 Some(number)
             }
             (true, false) => Some(self.bind_single_integer_hole(lhs, rhs_resolved, span)),
@@ -828,9 +896,17 @@ impl TypeChecker<'_> {
     /// Bind one inference variable to its concrete integer peer, or diagnose if non-integer.
     fn bind_single_integer_hole(&mut self, hole: TypeId, peer: TypeId, span: Span) -> TypeId {
         if self.integer_shape(peer).is_some() {
-            self.unify_assign_issue(hole, peer, span, INTEGER_OPERANDS_REQUIRED)
+            self.unify_assign_issue(
+                hole,
+                peer,
+                span,
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired,
+            )
         } else {
-            self.invalid_operand_types(INTEGER_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired011,
+                span,
+            );
             self.error_type
         }
     }
@@ -870,7 +946,12 @@ impl TypeChecker<'_> {
         // Open union holes accumulate peers instead of binding to the first branch.
         // Preserve the hole so finalization can solve it after all contributions.
         if self.infer_union_var_of(left).is_some() || self.infer_union_var_of(right).is_some() {
-            return self.unify_join(a, b, span, COMMON_TYPE_MISMATCH);
+            return self.unify_join(
+                a,
+                b,
+                span,
+                radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            );
         }
 
         // Test optional lifting before general assignment direction, otherwise a
@@ -886,7 +967,12 @@ impl TypeChecker<'_> {
             (self.types.get(left), self.types.get(right)),
             (Type::Tensor(..), Type::Tensor(..))
         ) {
-            return self.unify_join(a, b, span, COMMON_TYPE_MISMATCH);
+            return self.unify_join(
+                a,
+                b,
+                span,
+                radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            );
         }
         if !self.body.posture.is_device_function()
             && let Some(joined) = self.integer_hull_type(left, right, span)
@@ -902,7 +988,11 @@ impl TypeChecker<'_> {
         if self.is_numeric(left) && self.is_numeric(right) {
             return self.numeric_bin(left, right, span);
         }
-        self.error_issue(SemanticErrorKind::TypeMismatch, COMMON_TYPE_MISMATCH, span);
+        self.error_id(
+            SemanticErrorKind::TypeMismatch,
+            radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            span,
+        );
         self.error_type
     }
 
@@ -978,6 +1068,16 @@ pub(super) fn family_mismatch_issue(
         return POLICY_FLOAT_FAMILY_MISMATCH;
     }
     NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL
+}
+
+fn family_mismatch_diagnostic(
+    lhs: Option<NumericShape>,
+    rhs: Option<NumericShape>,
+) -> radix_diagnostics::DiagnosticId {
+    match family_mismatch_issue(lhs, rhs) {
+        POLICY_FLOAT_FAMILY_MISMATCH => radix_diagnostics::DiagnosticId::PolicyFloatFamilyMismatch,
+        _ => radix_diagnostics::DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
+    }
 }
 
 #[cfg(test)]

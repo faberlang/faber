@@ -10,10 +10,6 @@
 //! discriminants in `tensor_edge_policies.ordo_order` under the left operand's `HirId`.
 
 use super::numeric::{IntFamily, NumericShape};
-use super::{
-    EQUALITY_EXACT_TYPES_REQUIRED, EQUALITY_FIELD_NOT_COMPARABLE,
-    INSTANS_ORDERING_OPERANDS_REQUIRED, NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED,
-};
 use crate::passes::typecheck::{TypeChecker, integer_range};
 use crate::{Primitive, SemanticErrorKind, Type, TypeId};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
@@ -65,14 +61,27 @@ impl TypeChecker<'_> {
         if self.is_infer(lhs_resolved) || self.is_infer(rhs_resolved) {
             let bare = self.types.primitive(Primitive::Instant);
             if self.is_infer(lhs_resolved) {
-                self.unify_assign_issue(lhs, bare, span, INSTANS_ORDERING_OPERANDS_REQUIRED);
+                self.unify_assign_issue(
+                    lhs,
+                    bare,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticInstansOrderingOperandsRequired,
+                );
             }
             if self.is_infer(rhs_resolved) {
-                self.unify_assign_issue(rhs, bare, span, INSTANS_ORDERING_OPERANDS_REQUIRED);
+                self.unify_assign_issue(
+                    rhs,
+                    bare,
+                    span,
+                    radix_diagnostics::DiagnosticId::SemanticInstansOrderingOperandsRequired,
+                );
             }
         }
         if !self.is_instans(lhs) || !self.is_instans(rhs) {
-            self.invalid_operand_types(INSTANS_ORDERING_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticInstansOrderingOperandsRequired011,
+                span,
+            );
             return self.error_type;
         }
         rhs_resolved
@@ -170,7 +179,10 @@ impl TypeChecker<'_> {
             return;
         }
         if !self.is_numeric(lhs) || !self.is_numeric(rhs) {
-            self.invalid_operand_types(NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
+                span,
+            );
             return;
         }
         // Unequal numeric types use comparison admission rather than exact-type binding.
@@ -201,18 +213,28 @@ impl TypeChecker<'_> {
         }
 
         if let Some(var) = self.infer_var_of(lhs_resolved) {
-            self.bind_infer_exact_issue(var, rhs_resolved, span, EQUALITY_EXACT_TYPES_REQUIRED);
+            self.bind_infer_exact_issue(
+                var,
+                rhs_resolved,
+                span,
+                radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
+            );
             return;
         }
         if let Some(var) = self.infer_var_of(rhs_resolved) {
-            self.bind_infer_exact_issue(var, lhs_resolved, span, EQUALITY_EXACT_TYPES_REQUIRED);
+            self.bind_infer_exact_issue(
+                var,
+                lhs_resolved,
+                span,
+                radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
+            );
             return;
         }
 
         if !self.types.equals(lhs_resolved, rhs_resolved) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                EQUALITY_EXACT_TYPES_REQUIRED,
+                radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
                 span,
             );
         }
@@ -429,7 +451,10 @@ impl TypeChecker<'_> {
             && !unresolved
             && (!self.is_numeric(lhs_ty) || !self.is_numeric(rhs_ty))
         {
-            self.invalid_operand_types(NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED, lhs.span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
+                lhs.span,
+            );
         } else {
             self.numeric_value_equality_types(lhs_ty, rhs_ty, lhs.span);
         }
@@ -464,9 +489,9 @@ impl TypeChecker<'_> {
             && lhs_ty != self.error_type
             && rhs_ty != self.error_type
         {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                EQUALITY_EXACT_TYPES_REQUIRED,
+                radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
                 lhs.span,
             );
             return self.bool_type();
@@ -490,9 +515,9 @@ impl TypeChecker<'_> {
                             .unwrap_or("?")
                             .to_owned();
                         let owner = self.format_type_for_diagnostic(left);
-                        self.error_issue_with_args(
+                        self.error_id_with_args(
                             SemanticErrorKind::TypeMismatch,
-                            EQUALITY_FIELD_NOT_COMPARABLE,
+                            radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
                             lhs.span,
                             &[("field", field), ("owner", owner)],
                         );

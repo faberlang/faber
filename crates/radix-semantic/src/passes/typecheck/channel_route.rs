@@ -28,24 +28,6 @@ use frame_types::SermoShape;
 use radix_hir::{HirExpression, HirItemKind, HirModule};
 use radix_lexer::Symbol;
 
-/// The written opener is not assignable to the handler's parameter type.
-pub(super) const ISSUE_AD_ROUTE_OPENER_TYPE_MISMATCH: &str = "ad_route_opener_type_mismatch";
-/// The handler takes an opener but the call site supplies none.
-pub(super) const ISSUE_AD_ROUTE_OPENER_MISSING: &str = "ad_route_opener_missing";
-/// The call supplies an opener to a handler that takes none.
-pub(super) const ISSUE_AD_ROUTE_OPENER_UNEXPECTED: &str = "ad_route_opener_unexpected";
-/// `sermo<O, R> ↦ T` with `T` neither `R` nor `lista<R>`.
-pub(super) const ISSUE_SERMO_REPLY_TYPE_MISMATCH: &str = "sermo_reply_type_mismatch";
-/// A written `s.tuus<T>()` / `s.meus<T>()` payload that is not the
-/// conversation's `R` / `O`.
-pub(super) const ISSUE_SERMO_VIEW_TYPE_MISMATCH: &str = "sermo_view_type_mismatch";
-/// `meus.sink` toward a Faber handler: handlers cannot read later frames.
-pub(super) const ISSUE_AD_HANDLER_SEND_CLOSED: &str = "answer_handler_send_closed";
-/// A bare `sermo` flowing into a `sermo<O, R>` slot.
-pub(super) const ISSUE_SERMO_TYPED_FROM_UNTYPED: &str = "sermo_typed_from_untyped";
-/// Two typed conversations whose `O`/`R` arguments disagree.
-pub(super) const ISSUE_SERMO_TYPE_ARGUMENTS_MISMATCH: &str = "sermo_type_arguments_mismatch";
-
 /// Caller-visible payload types of a statically known Faber route handler.
 ///
 /// Both IDs belong to the type table accompanying the route registry. This is a signature
@@ -136,7 +118,10 @@ impl TypeChecker<'_> {
             if let Some(opener) = opener {
                 self.check_expr(opener);
             }
-            self.missing_type_annotation("sermo_type_not_registered", span);
+            self.missing_type_annotation(
+                radix_diagnostics::DiagnosticId::StreamTypeNotRegistered,
+                span,
+            );
             return self.types.primitive(Primitive::Unknown);
         };
         let Some(route_types) = self.ad_routes.get(&route).copied() else {
@@ -147,7 +132,7 @@ impl TypeChecker<'_> {
                     opener_ty,
                     value,
                     opener.span,
-                    super::expr::ISSUE_STREAM_AD_OPENER_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::StreamAdOpenerTypeMismatch,
                 );
             }
             return frame_types::sermo_type_id(self.types, sermo_def);
@@ -163,14 +148,22 @@ impl TypeChecker<'_> {
                     opener_ty,
                     route_types.opener,
                     opener.span,
-                    ISSUE_AD_ROUTE_OPENER_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::AdRouteOpenerTypeMismatch,
                 );
             }
             (Some(opener), false) => {
                 self.check_expr(opener);
-                self.ad_route_error(ISSUE_AD_ROUTE_OPENER_UNEXPECTED, route, opener.span);
+                self.ad_route_error(
+                    radix_diagnostics::DiagnosticId::AdRouteOpenerUnexpected,
+                    route,
+                    opener.span,
+                );
             }
-            (None, true) => self.ad_route_error(ISSUE_AD_ROUTE_OPENER_MISSING, route, span),
+            (None, true) => self.ad_route_error(
+                radix_diagnostics::DiagnosticId::AdRouteOpenerMissing,
+                route,
+                span,
+            ),
             (None, false) => {}
         }
         frame_types::sermo_typed_type_id(
@@ -181,11 +174,14 @@ impl TypeChecker<'_> {
         )
     }
 
-    /// Emit a route diagnostic: the issue plus the route's spelling as a
-    /// named argument, so tests assert identity rather than message text.
-    fn ad_route_error(&mut self, issue: &'static str, route: Symbol, span: radix_lexer::Span) {
-        let mut error =
-            super::diagnostic_ids::typecheck_error(SemanticErrorKind::TypeMismatch, issue, span);
+    /// Emit a route diagnostic with the route's spelling as a named argument.
+    fn ad_route_error(
+        &mut self,
+        id: radix_diagnostics::DiagnosticId,
+        route: Symbol,
+        span: radix_lexer::Span,
+    ) {
+        let mut error = crate::SemanticError::from_id(id, SemanticErrorKind::TypeMismatch, span);
         if let Some(interner) = self.interner {
             error = error.with_arg("route", interner.resolve(route));
         }
@@ -279,9 +275,9 @@ impl TypeChecker<'_> {
         let matches = self.types.equals(target, reply)
             || matches!(self.types.get(target), Type::Array(element) if self.types.equals(*element, reply));
         if !matches {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SERMO_REPLY_TYPE_MISMATCH,
+                radix_diagnostics::DiagnosticId::StreamReplyTypeMismatch,
                 span,
             );
         }
@@ -313,9 +309,9 @@ impl TypeChecker<'_> {
                 let written_resolved = self.resolve_inferred_type(*written);
                 let expected_resolved = self.resolve_inferred_type(expected);
                 if !self.types.equals(written_resolved, expected_resolved) {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_SERMO_VIEW_TYPE_MISMATCH,
+                        radix_diagnostics::DiagnosticId::StreamViewTypeMismatch,
                         span,
                     );
                     return Some(self.error_type);
@@ -347,9 +343,9 @@ impl TypeChecker<'_> {
         };
         match self.sermo_shape(from)? {
             SermoShape::Bare => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_SERMO_TYPED_FROM_UNTYPED,
+                    radix_diagnostics::DiagnosticId::StreamTypedFromUntyped,
                     span,
                 );
                 Some(self.error_type)
@@ -365,9 +361,9 @@ impl TypeChecker<'_> {
                 if agree {
                     return None;
                 }
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_SERMO_TYPE_ARGUMENTS_MISMATCH,
+                    radix_diagnostics::DiagnosticId::StreamTypeArgumentsMismatch,
                     span,
                 );
                 Some(self.error_type)

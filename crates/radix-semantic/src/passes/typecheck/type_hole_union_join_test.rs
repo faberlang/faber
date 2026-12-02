@@ -86,7 +86,12 @@ fn common_type_union_hole_flattens_explicit_union_and_merges() {
     // A second union hole merges its member set into this one (copy).
     let var_b = InferVar(8103);
     let hole_b = fresh_union_hole(&mut checker, var_b.0);
-    checker.unify_assign_issue(hole_b, number, span, "test");
+    checker.unify_assign_issue(
+        hole_b,
+        number,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let result = checker.common_type(hole, hole_b, span);
     assert_eq!(result, hole);
     assert_eq!(

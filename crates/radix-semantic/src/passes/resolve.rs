@@ -368,7 +368,7 @@ fn type_mismatch_error(issue: &'static str, span: radix_lexer::Span) -> Semantic
 }
 
 /// Map a resolve/type-lowering SEM008 issue key onto its central-registry [`DiagnosticId`].
-fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::DiagnosticId {
+pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::DiagnosticId {
     use radix_diagnostics::DiagnosticId;
     match issue {
         "ascii_format_hint_not_capacity" => DiagnosticId::SemanticAsciiFormatHintNotCapacity,

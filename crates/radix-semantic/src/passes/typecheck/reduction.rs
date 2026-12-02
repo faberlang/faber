@@ -35,52 +35,6 @@ use crate::passes::kernel_legality::{is_allowed_device_method, struct_def_from_t
 use radix_hir::{HirAxisMethod, HirAxisSugar, HirCallArg, HirReductionOp, HirStoreKind};
 use radix_lexer::Span;
 
-/// The source is not a shaped tensor or matrix.
-const ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE: &str = "reducta_requires_shaped_iterable";
-/// A non-boolean operator whose term is not a numeric scalar.
-const ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR: &str = "reducta_term_type_non_scalar";
-/// The distributed `filum` carry outside an `@ nucleum` kernel.
-const ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL: &str = "reducta_filum_requires_nucleum_kernel";
-/// The body must hold exactly one `redde`, and it must carry a value.
-const ISSUE_REDUCTA_BODY_REQUIRES_SINGLE_REDDE: &str = "reducta_body_requires_single_redde";
-/// `rumpe` inside a term body: the fold has no enclosing loop to break.
-const ISSUE_REDUCTA_BODY_FORBIDS_RUMPE: &str = "reducta_body_forbids_rumpe";
-/// `cede`/`yield` inside a term body: the fold is not a generator frame.
-const ISSUE_REDUCTA_BODY_FORBIDS_CEDE: &str = "reducta_body_forbids_cede";
-/// `cape` (and the `cape`-shaped forms: handled blocks, traps,
-/// call-defaults) inside a term body: an alternate exit the fold cannot
-/// host.
-const ISSUE_REDUCTA_BODY_FORBIDS_CAPE: &str = "reducta_body_forbids_cape";
-/// `iace` inside a term body.
-const ISSUE_REDUCTA_BODY_FORBIDS_IACE: &str = "reducta_body_forbids_iace";
-/// Group syntax must be a nonempty array of plain key expressions or one scalar key.
-const ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL: &str = "reducta_group_keys_not_literal";
-/// The group's key count must equal the result bucket's known rank.
-const ISSUE_REDUCTA_GROUP_RANK_MISMATCH: &str = "reducta_group_rank_mismatch";
-/// `first` selects the first source element admitted by a predicate, so it requires a body.
-const ISSUE_REDUCTA_FIRST_REQUIRES_BODY: &str = "reducta_first_requires_body";
-/// A `return <value>` step in a carried reduction does not match the carried state type.
-const ISSUE_REDUCTA_CARRY_NEXT_TYPE: &str = "reducta_carry_next_type";
-/// A nonempty prelude needs both the authored binder and a body; without a term
-/// there is nothing for the ordered locals to feed.
-const ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM: &str = "reducta_prelude_requires_term";
-/// A nonempty prelude must name the raw source element it converts from.
-const ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW: &str = "reducta_prelude_requires_raw_binder";
-/// The raw binder must be a distinct definition: the authored binder receives
-/// the converted type and must not inherit the raw element's facts.
-const ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED: &str =
-    "reducta_prelude_raw_binder_aliases_authored";
-/// Every prelude statement is an initialized local, checked in order.
-const ISSUE_REDUCTA_PRELUDE_REQUIRES_INITIALIZED_LOCAL: &str =
-    "reducta_prelude_requires_initialized_local";
-/// The last prelude local is the authored reduction binder.
-const ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL: &str =
-    "reducta_prelude_requires_authored_final_binder";
-/// A `reduce via V` or `scan via V` head with a symbolic policy parameter cannot
-/// determine its output type without an explicit written expectation.
-pub(super) const ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE: &str =
-    "reducta_param_requires_expected_type";
-
 /// Synthetic coordinate spellings shared by axis expansion and the interning pre-pass.
 ///
 /// A rank-N expansion uses the first N names in source-axis order. `numeric_twin.rs` must
@@ -94,23 +48,6 @@ pub(crate) const AXIS_REDUCTION_COORDINATES: [&str; MAX_AXIS_REDUCTION_RANK] = [
 /// Highest source rank the axis sugar expands: the length of
 /// `AXIS_REDUCTION_COORDINATES`, which provides one binder name per axis.
 const MAX_AXIS_REDUCTION_RANK: usize = 8;
-
-/// A receiver whose rank is outside 2 to 8, or a call that would remove
-/// every axis (rank zero is the scalar collapse, not this family).
-const ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED: &str = "axis_reduction_rank_unsupported";
-/// The axis is not a compile-time constant.
-const ISSUE_AXIS_REDUCTION_NOT_CONSTANT: &str = "axis_reduction_not_constant";
-/// The axis is not in `0..rank` of the source tensor.
-const ISSUE_AXIS_REDUCTION_OUT_OF_RANGE: &str = "axis_reduction_out_of_range";
-/// The same axis named twice in one call.
-const ISSUE_AXIS_REDUCTION_REPEATED: &str = "axis_reduction_repeated";
-/// A `mean` whose removed-axis extent product is not a known literal (or
-/// overflows), so the divisor cannot be built.
-const ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN: &str = "axis_reduction_extent_unknown";
-/// A `mean` over an element that is neither integer nor float.
-const ISSUE_AXIS_REDUCTION_MEAN_REQUIRES_FLOAT: &str = "axis_reduction_mean_requires_float";
-/// `softmax` normalizes over the last axis only; any other named axis.
-const ISSUE_SOFTMAX_AXIS_NOT_LAST: &str = "softmax_axis_not_last";
 
 /// Dispatch outcome of an axis-marked sum or mean probe.
 ///
@@ -234,9 +171,9 @@ impl TypeChecker<'_> {
                 dims.clone()
             }
             _ => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                    radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
                     span,
                 );
                 return AxisReduction::Refused;
@@ -244,9 +181,9 @@ impl TypeChecker<'_> {
         };
         let rank = dims.len();
         let Ok(rank_u32) = u32::try_from(rank) else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
                 span,
             );
             return AxisReduction::Refused;
@@ -262,33 +199,33 @@ impl TypeChecker<'_> {
             let Some(position) =
                 super::integer_range::const_int_value_resolved(&arg.expr, &self.const_int_values)
             else {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_NOT_CONSTANT,
+                    radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
                     arg.span,
                 );
                 return AxisReduction::Refused;
             };
             if !(0..rank as i128).contains(&position) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_OUT_OF_RANGE,
+                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
                     arg.span,
                 );
                 return AxisReduction::Refused;
             }
             let Ok(index) = usize::try_from(position) else {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_OUT_OF_RANGE,
+                    radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
                     arg.span,
                 );
                 return AxisReduction::Refused;
             };
             if axes.contains(&index) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_REPEATED,
+                    radix_diagnostics::DiagnosticId::AxisReductionRepeated,
                     arg.span,
                 );
                 return AxisReduction::Refused;
@@ -298,17 +235,17 @@ impl TypeChecker<'_> {
         // Removing every axis would leave a rank-zero result; the closed
         // family covers rank 2 to 8, not the scalar collapse.
         if axes.len() >= rank {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
                 span,
             );
             return AxisReduction::Refused;
         }
         if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) && axes.len() != 1 {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
                 span,
             );
             return AxisReduction::Refused;
@@ -320,9 +257,9 @@ impl TypeChecker<'_> {
             .collect::<Result<Vec<_>, _>>()
             .ok()
         else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_RANK_UNSUPPORTED,
+                radix_diagnostics::DiagnosticId::AxisReductionRankUnsupported,
                 span,
             );
             return AxisReduction::Refused;
@@ -336,9 +273,9 @@ impl TypeChecker<'_> {
             if self.is_integer(element) {
                 mean_float_element = Some(self.types.primitive(Primitive::Float));
             } else if !self.is_float(element) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_MEAN_REQUIRES_FLOAT,
+                    radix_diagnostics::DiagnosticId::AxisReductionMeanRequiresFloat,
                     span,
                 );
                 return AxisReduction::Refused;
@@ -354,9 +291,9 @@ impl TypeChecker<'_> {
                     product.checked_mul(*count)
                 });
                 let Some(product) = product else {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
+                        radix_diagnostics::DiagnosticId::AxisReductionExtentUnknown,
                         span,
                     );
                     return AxisReduction::Refused;
@@ -396,9 +333,9 @@ impl TypeChecker<'_> {
         let identity = match op {
             HirReductionOp::Max | HirReductionOp::Min => {
                 let Some(identity) = axis_extremum_identity(self, element, op, span) else {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR,
+                        radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
                         span,
                     );
                     return AxisReduction::Refused;
@@ -511,9 +448,9 @@ impl TypeChecker<'_> {
             // materializing an axis extent: this works for formal tensor parameters whose
             // runtime dimensions have no scalar source-level binding.
             let Some(count_source) = count_source else {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
+                    radix_diagnostics::DiagnosticId::AxisReductionExtentUnknown,
                     span,
                 );
                 return AxisReduction::Refused;
@@ -586,9 +523,9 @@ impl TypeChecker<'_> {
                 span,
             );
             let Some(local) = source_local else {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
+                    radix_diagnostics::DiagnosticId::AxisReductionExtentUnknown,
                     span,
                 );
                 return AxisReduction::Refused;
@@ -820,25 +757,25 @@ impl TypeChecker<'_> {
         let Some(axis) =
             super::integer_range::const_int_value_resolved(&args[0].expr, &self.const_int_values)
         else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_NOT_CONSTANT,
+                radix_diagnostics::DiagnosticId::AxisReductionNotConstant,
                 args[0].span,
             );
             return SoftmaxAxis::Refused;
         };
         if !(0..rank as i128).contains(&axis) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_AXIS_REDUCTION_OUT_OF_RANGE,
+                radix_diagnostics::DiagnosticId::AxisReductionOutOfRange,
                 args[0].span,
             );
             return SoftmaxAxis::Refused;
         }
         if axis != (rank - 1) as i128 {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_SOFTMAX_AXIS_NOT_LAST,
+                radix_diagnostics::DiagnosticId::SoftmaxAxisNotLast,
                 args[0].span,
             );
             return SoftmaxAxis::Refused;
@@ -931,9 +868,9 @@ pub(super) fn check_reduction_expr(
     span: Span,
 ) -> TypeId {
     if !lockstep.is_empty() && (group.is_some() || thread) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::LoweringError,
-            "reducta_lockstep_unsupported",
+            radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported,
             span,
         );
         return checker.error_type;
@@ -973,9 +910,9 @@ pub(super) fn check_reduction_expr(
                             if let Err(failure) =
                                 super::lockstep_shape::prove_equal_shapes(checker, first, shape)
                             {
-                                checker.error_issue_with_args(
+                                checker.error_id_with_args(
                                     SemanticErrorKind::TypeMismatch,
-                                    "reducta_lockstep_shape_unproven",
+                                    radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
                                     extra.source.span,
                                     &[("reason", failure.reason().to_owned())],
                                 );
@@ -987,9 +924,9 @@ pub(super) fn check_reduction_expr(
                     }
                     _ => {
                         extras_proven_nonempty = false;
-                        checker.error_issue(
+                        checker.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
+                            radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
                             extra.source.span,
                         );
                         checker.number_type()
@@ -1034,9 +971,9 @@ pub(super) fn check_reduction_expr(
             for extra in lockstep.iter_mut() {
                 checker.check_expr_allowing_direct_intervallum_step(&mut extra.source);
             }
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
+                radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
                 span,
             );
             return checker.error_type;
@@ -1059,9 +996,9 @@ pub(super) fn check_reduction_expr(
     let rank = match super::expr::tensor_shape_rank(checker.types, shape) {
         Some(n) => {
             let Ok(rank) = usize::try_from(n) else {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE,
+                    radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
                     span,
                 );
                 return checker.error_type;
@@ -1089,9 +1026,9 @@ pub(super) fn check_reduction_expr(
     };
     match arity {
         ApudArity::Admitted => {}
-        ApudArity::RequiresShaped => checker.error_issue(
+        ApudArity::RequiresShaped => checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            super::expr::ISSUE_ITERA_APUD_REQUIRES_SHAPED_ITERABLE,
+            radix_diagnostics::DiagnosticId::ForLoopApudRequiresShapedIterable,
             span,
         ),
         ApudArity::Mismatch { expected, actual } => checker.errors.push(
@@ -1106,16 +1043,16 @@ pub(super) fn check_reduction_expr(
     }
     if thread {
         if !checker.body.posture.is_nucleum_entry() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_THREAD_REQUIRES_NUCLEUM_KERNEL,
+                radix_diagnostics::DiagnosticId::ReductionLaneRequiresKernelKernel,
                 span,
             );
         }
         if body.is_none() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_filum_requires_body",
+                radix_diagnostics::DiagnosticId::ReductionLaneRequiresBody,
                 span,
             );
         }
@@ -1164,9 +1101,9 @@ pub(super) fn check_reduction_expr(
         .and_then(|group| grouped_arg_reduced_axis(group, coordinates));
     if let Some(group) = group {
         if coordinates.is_empty() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_group_requires_apud",
+                radix_diagnostics::DiagnosticId::ReductionGroupRequiresApud,
                 span,
             );
         }
@@ -1184,15 +1121,15 @@ pub(super) fn check_reduction_expr(
             })
         });
         if expected_rank.is_none() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_group_extent_unknown",
+                radix_diagnostics::DiagnosticId::ReductionGroupExtentUnknown,
                 span,
             );
         } else if key_count.is_some_and(|keys| Some(keys) != expected_rank) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_GROUP_RANK_MISMATCH,
+                radix_diagnostics::DiagnosticId::ReductionGroupRankMismatch,
                 span,
             );
         }
@@ -1203,18 +1140,18 @@ pub(super) fn check_reduction_expr(
         {
             // First has no grouped meaning. Grouped arg-extrema need one source axis to name;
             // multi-axis coordinates stay refused. Empty arg buckets are optional.
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_group_op_unsupported",
+                radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
                 span,
             );
         }
     }
     let body_missing = body.is_none();
     if op == HirReductionOp::First && body_missing {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_REDUCTA_FIRST_REQUIRES_BODY,
+            radix_diagnostics::DiagnosticId::ReductionFirstRequiresBody,
             span,
         );
     }
@@ -1268,9 +1205,9 @@ pub(super) fn check_reduction_expr(
         // A shaped prelude without a term is malformed metadata: the ordered
         // locals exist to feed a filter and body that are not there.
         if !prelude.is_empty() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM,
+                radix_diagnostics::DiagnosticId::ReductionPreludeRequiresTerm,
                 span,
             );
         }
@@ -1296,16 +1233,16 @@ pub(super) fn check_reduction_expr(
     // predicate, so the term law below would only repeat that error.
     if bool_op {
         if term_ty != boolean && !(op == HirReductionOp::First && body_missing) {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_term_type_not_bool",
+                radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
                 span,
             );
         }
     } else if !is_numeric_scalar(checker.types, term_ty) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR,
+            radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
             span,
         );
     }
@@ -1331,9 +1268,9 @@ pub(super) fn check_reduction_expr(
     let identity_absent = identity.is_none();
     if let Some(identity) = identity {
         if !extremum {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_identity_not_applicable",
+                radix_diagnostics::DiagnosticId::ReductionIdentityNotApplicable,
                 identity.span,
             );
         }
@@ -1342,7 +1279,7 @@ pub(super) fn check_reduction_expr(
             identity_ty,
             result,
             identity.span,
-            "reducta_identity_type_mismatch",
+            radix_diagnostics::DiagnosticId::ReductionIdentityTypeMismatch,
         );
     } else if (op == HirReductionOp::First && !grouped)
         || (extremum
@@ -1359,9 +1296,9 @@ pub(super) fn check_reduction_expr(
                 checker.types.get(expected),
                 Type::Option(_) | Type::Union(_)
             ) {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    "reducta_nullable_result_requires_coalesce",
+                    radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
                     span,
                 );
             }
@@ -1385,9 +1322,9 @@ pub(super) fn check_reduction_expr(
                         Type::Option(_) | Type::Union(_) | Type::Infer(_)
                     ) && expected_cell != checker.error_type
                     {
-                        checker.error_issue(
+                        checker.error_id(
                             SemanticErrorKind::TypeMismatch,
-                            "reducta_group_cells_may_be_empty",
+                            radix_diagnostics::DiagnosticId::ReductionGroupCellsMayBeEmpty,
                             span,
                         );
                     }
@@ -1427,18 +1364,27 @@ fn check_reduction_prelude(
     seed_range_source: Option<&HirExpression>,
     span: Span,
 ) -> Option<TypeId> {
-    let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str, at: Span| {
-        checker.error_issue(SemanticErrorKind::TypeMismatch, issue, at);
-    };
+    let refuse =
+        |checker: &mut TypeChecker<'_>, issue: radix_diagnostics::DiagnosticId, at: Span| {
+            checker.error_id(SemanticErrorKind::TypeMismatch, issue, at);
+        };
     if prelude.is_empty() || (raw_binding.is_none() && extra_seeds.is_empty()) {
         // A prelude with nothing to convert from is malformed: the primary binder
         // needs its raw member, and a lockstep-only prelude needs a converted binder.
-        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW, span);
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresRawBinder,
+            span,
+        );
         return None;
     }
     if let Some((raw_id, raw_name)) = raw_binding {
         if Some(raw_id) == authored.map(|(id, _)| id) {
-            refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionPreludeRawBinderAliasesAuthored,
+                span,
+            );
             return None;
         }
         checker.insert_binding_with_scalar(raw_id, raw_element, false, false);
@@ -1450,11 +1396,19 @@ fn check_reduction_prelude(
     // local's conversion; bind that raw at the member's type before checking the local.
     for (authored_id, element) in extra_seeds {
         let Some(raw_id) = prelude_conversion_raw(prelude, *authored_id) else {
-            refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_RAW, span);
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionPreludeRequiresRawBinder,
+                span,
+            );
             continue;
         };
         if raw_id == *authored_id || authored.is_some_and(|(id, _)| raw_id == id) {
-            refuse(checker, ISSUE_REDUCTA_PRELUDE_RAW_ALIASES_AUTHORED, span);
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionPreludeRawBinderAliasesAuthored,
+                span,
+            );
             continue;
         }
         checker.insert_binding_with_scalar(raw_id, *element, false, false);
@@ -1511,7 +1465,7 @@ fn check_reduction_prelude(
                 well_formed = false;
                 refuse(
                     checker,
-                    ISSUE_REDUCTA_PRELUDE_REQUIRES_INITIALIZED_LOCAL,
+                    radix_diagnostics::DiagnosticId::ReductionPreludeRequiresInitializedLocal,
                     stmt.span,
                 );
             }
@@ -1534,14 +1488,22 @@ fn check_reduction_prelude(
         match local_ty(authored_id) {
             Some(ty) if well_formed => authored_ty = Some(ty),
             _ => {
-                refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
+                refuse(
+                    checker,
+                    radix_diagnostics::DiagnosticId::ReductionPreludeRequiresAuthoredFinalBinder,
+                    span,
+                );
                 return None;
             }
         }
     }
     for (authored_id, _) in extra_seeds {
         if local_ty(*authored_id).is_none() {
-            refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL, span);
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionPreludeRequiresAuthoredFinalBinder,
+                span,
+            );
             return None;
         }
     }
@@ -1610,25 +1572,40 @@ fn check_range_reduction_expr(
     span: Span,
 ) -> TypeId {
     let has_filter = filter.is_some();
-    let refuse = |checker: &mut TypeChecker<'_>, issue: &'static str| {
-        checker.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+    let refuse = |checker: &mut TypeChecker<'_>, issue: radix_diagnostics::DiagnosticId| {
+        checker.error_id(SemanticErrorKind::TypeMismatch, issue, span);
     };
     if !coordinates.is_empty() {
-        refuse(checker, "reducta_range_source_apud");
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionRangeSourceApud,
+        );
     }
     if let Some(group) = group {
         checker.check_expr(group);
-        refuse(checker, "reducta_range_source_grouped");
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionRangeSourceGrouped,
+        );
     }
     if thread {
-        refuse(checker, "reducta_range_source_filum");
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionRangeSourceLane,
+        );
     }
     if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin) {
-        refuse(checker, "reducta_range_source_positional");
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionRangeSourcePositional,
+        );
     }
     if !prelude.is_empty() && (binding.is_none() || body.is_none()) {
         // A prelude without a term is malformed metadata, as on the shaped path.
-        refuse(checker, ISSUE_REDUCTA_PRELUDE_REQUIRES_TERM);
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresTerm,
+        );
         return checker.error_type;
     }
     let boolean = checker.types.primitive(Primitive::Bool);
@@ -1712,7 +1689,10 @@ fn check_range_reduction_expr(
             term_ty
         }
         _ => {
-            refuse(checker, "reducta_range_source_requires_body");
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionRangeSourceRequiresBody,
+            );
             return checker.error_type;
         }
     };
@@ -1726,10 +1706,16 @@ fn check_range_reduction_expr(
         let bodyless_fold =
             bodyless_value && matches!(op, HirReductionOp::Count | HirReductionOp::First);
         if !bodyless_fold && term_ty != boolean {
-            refuse(checker, "reducta_term_type_not_bool");
+            refuse(
+                checker,
+                radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
+            );
         }
     } else if !is_numeric_scalar(checker.types, term_ty) {
-        refuse(checker, ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR);
+        refuse(
+            checker,
+            radix_diagnostics::DiagnosticId::ReductionTermTypeNotScalar,
+        );
     }
     let result = match op {
         HirReductionOp::All | HirReductionOp::Any => boolean,
@@ -1746,9 +1732,9 @@ fn check_range_reduction_expr(
     let extremum = matches!(op, HirReductionOp::Max | HirReductionOp::Min);
     if let Some(identity) = identity {
         if !extremum {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_identity_not_applicable",
+                radix_diagnostics::DiagnosticId::ReductionIdentityNotApplicable,
                 identity.span,
             );
         }
@@ -1757,7 +1743,7 @@ fn check_range_reduction_expr(
             identity_ty,
             result,
             identity.span,
-            "reducta_identity_type_mismatch",
+            radix_diagnostics::DiagnosticId::ReductionIdentityTypeMismatch,
         );
     } else if op == HirReductionOp::First
         || (extremum && (has_filter || !range_proven_nonempty(source) || !extras_proven_nonempty))
@@ -1769,7 +1755,10 @@ fn check_range_reduction_expr(
                 checker.types.get(expected),
                 Type::Option(_) | Type::Union(_)
             ) {
-                refuse(checker, "reducta_nullable_result_requires_coalesce");
+                refuse(
+                    checker,
+                    radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
+                );
             }
         }
         return nullable;
@@ -1815,9 +1804,9 @@ fn check_param_reduction_result(
                 checker.check_expr(identity);
             }
             if concrete.is_none() {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::LoweringError,
-                    ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                    radix_diagnostics::DiagnosticId::ReductionParamRequiresExpectedType,
                     span,
                 );
             }
@@ -1828,9 +1817,9 @@ fn check_param_reduction_result(
             if let Some(identity) = identity {
                 checker.check_expr(identity);
             }
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::LoweringError,
-                ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                radix_diagnostics::DiagnosticId::ReductionParamRequiresExpectedType,
                 span,
             );
             return checker.error_type;
@@ -1841,7 +1830,7 @@ fn check_param_reduction_result(
                 identity_ty,
                 cell,
                 identity.span,
-                "reducta_identity_type_mismatch",
+                radix_diagnostics::DiagnosticId::ReductionIdentityTypeMismatch,
             );
         }
         checker.types.array(cell);
@@ -1851,9 +1840,9 @@ fn check_param_reduction_result(
         if let Some(identity) = identity {
             checker.check_expr(identity);
         }
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::LoweringError,
-            ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+            radix_diagnostics::DiagnosticId::ReductionParamRequiresExpectedType,
             span,
         );
         return checker.error_type;
@@ -1864,7 +1853,7 @@ fn check_param_reduction_result(
             identity_ty,
             expected_ty,
             identity.span,
-            "reducta_identity_type_mismatch",
+            radix_diagnostics::DiagnosticId::ReductionIdentityTypeMismatch,
         );
     }
     expected_ty
@@ -1918,9 +1907,9 @@ fn check_group_keys(
             .iter()
             .all(|element| matches!(element, radix_hir::HirArrayElement::Expr(_)));
         if !plain || elements.is_empty() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL,
+                radix_diagnostics::DiagnosticId::ReductionGroupKeysNotLiteral,
                 group.span,
             );
             return None;
@@ -1934,9 +1923,9 @@ fn check_group_keys(
             | Type::Tensor(..)
             | Type::Matrix(..)
     ) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_REDUCTA_GROUP_KEYS_NOT_LITERAL,
+            radix_diagnostics::DiagnosticId::ReductionGroupKeysNotLiteral,
             group.span,
         );
         return None;
@@ -1945,9 +1934,9 @@ fn check_group_keys(
     for key in &keys {
         let key_ty = checker.resolve_inferred_type(key.ty.unwrap_or(checker.error_type));
         if crate::numeric_width::numerus_integer_width(checker.types, key_ty).is_none() {
-            checker.error_issue(
+            checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                "reducta_group_key_not_integer",
+                radix_diagnostics::DiagnosticId::ReductionGroupKeyNotInteger,
                 key.span,
             );
         }
@@ -2006,19 +1995,19 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         let issue = match &stmt.kind {
             HirStatementKind::Break if self.closure_depth == 0 => {
-                Some(ISSUE_REDUCTA_BODY_FORBIDS_RUMPE)
+                Some(radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak)
             }
             HirStatementKind::Return(None) if self.closure_depth == 0 => {
-                Some("reducta_carry_bare_return")
+                Some(radix_diagnostics::DiagnosticId::ReductionCarryBareReturn)
             }
             HirStatementKind::UnsupportedReduceStop if self.closure_depth > 0 => {
-                Some("reducta_stop_in_closure")
+                Some(radix_diagnostics::DiagnosticId::ReductionStopInClosure)
             }
             _ => None,
         };
         if let Some(issue) = issue {
             self.checker
-                .error_issue(SemanticErrorKind::TypeMismatch, issue, stmt.span);
+                .error_id(SemanticErrorKind::TypeMismatch, issue, stmt.span);
         }
         radix_hir::visit::walk_stmt(self, stmt);
     }
@@ -2036,18 +2025,18 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
             HirExpressionKind::LegacySuspend(_) | HirExpressionKind::Yield(_)
                 if self.closure_depth == 0 =>
             {
-                self.checker.error_issue(
+                self.checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CEDE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsYield,
                     expr.span,
                 );
             }
             HirExpressionKind::Trap(_) | HirExpressionKind::CallDefault { .. }
                 if self.closure_depth == 0 =>
             {
-                self.checker.error_issue(
+                self.checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
                     expr.span,
                 );
             }
@@ -2058,9 +2047,9 @@ impl radix_hir::visit::HirVisitor for CarriedBodyState<'_, '_> {
 
     fn visit_cape(&mut self, cape: &HirCatch) {
         if self.closure_depth == 0 {
-            self.checker.error_issue(
+            self.checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
                 cape.span,
             );
         }
@@ -2085,7 +2074,12 @@ pub(super) fn check_carried_reduction_expr(
     checker.carried_reduce_stack.pop();
     checker.pop_scope();
     if let Some(term) = term {
-        checker.unify_carrier_assign(term, state, span, "reducta_carry_term_type_mismatch");
+        checker.unify_carrier_assign(
+            term,
+            state,
+            span,
+            radix_diagnostics::DiagnosticId::ReductionCarryTermTypeMismatch,
+        );
     }
     state
 }
@@ -2114,7 +2108,7 @@ pub(super) fn check_carried_reduce_expr(
             init_ty,
             dest_ty,
             init.span,
-            "initializer_annotation_mismatch",
+            radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
         );
         dest_ty
     } else {
@@ -2140,7 +2134,12 @@ pub(super) fn check_reduce_next(
     if let Some(&expected) = checker.carried_reduce_stack.last() {
         let value_ty =
             checker.check_store_expr(value, expected, StoreSite::new(HirStoreKind::Return));
-        checker.unify_carrier_assign(value_ty, expected, span, ISSUE_REDUCTA_CARRY_NEXT_TYPE);
+        checker.unify_carrier_assign(
+            value_ty,
+            expected,
+            span,
+            radix_diagnostics::DiagnosticId::ReductionCarryNextType,
+        );
     } else {
         checker.check_expr(value);
     }
@@ -2175,9 +2174,9 @@ pub(super) fn check_reducta_body_laws(
     };
     state.walk_block(checker, body);
     if state.redde_count != 1 || state.valued_redde != 1 {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_REDUCTA_BODY_REQUIRES_SINGLE_REDDE,
+            radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
             body.span,
         );
     }
@@ -2221,9 +2220,9 @@ impl ReductionBodyState {
             HirStatementKind::ReduceNext(value) => self.walk_expr(checker, value),
             HirStatementKind::ReduceStop | HirStatementKind::UnsupportedReduceStop => {}
             HirStatementKind::Expr(expr) => self.walk_expr(checker, expr),
-            HirStatementKind::Break => checker.error_issue(
+            HirStatementKind::Break => checker.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_REDUCTA_BODY_FORBIDS_RUMPE,
+                radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
                 stmt.span,
             ),
             HirStatementKind::Continue | HirStatementKind::Pass => {}
@@ -2492,17 +2491,17 @@ impl ReductionBodyState {
                 self.walk_expr(checker, message);
             }
             HirExpressionKind::Throw(value) => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_IACE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsThrow,
                     expr.span,
                 );
                 self.walk_expr(checker, value);
             }
             HirExpressionKind::Handled { body, catch } => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
                     expr.span,
                 );
                 self.walk_block(checker, body);
@@ -2511,17 +2510,17 @@ impl ReductionBodyState {
             // A trap inside a term body is an alternate-exit dataflow the
             // fold cannot host — same rejection class as cape.
             HirExpressionKind::Trap(body) => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
                     expr.span,
                 );
                 self.walk_block(checker, body);
             }
             HirExpressionKind::CallDefault { body, default, .. } => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
                     expr.span,
                 );
                 self.walk_block(checker, body);
@@ -2537,9 +2536,9 @@ impl ReductionBodyState {
                 self.walk_expr(checker, body);
             }
             HirExpressionKind::LegacySuspend(value) | HirExpressionKind::Yield(value) => {
-                checker.error_issue(
+                checker.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_REDUCTA_BODY_FORBIDS_CEDE,
+                    radix_diagnostics::DiagnosticId::ReductionBodyForbidsYield,
                     expr.span,
                 );
                 self.walk_expr(checker, value);
@@ -2609,9 +2608,9 @@ impl ReductionBodyState {
     /// Walk a `cape` clause: always refused inside a term body, but its
     /// block is still walked so effects inside it are not missed.
     fn walk_cape(&mut self, checker: &mut TypeChecker<'_>, cape: &HirCatch) {
-        checker.error_issue(
+        checker.error_id(
             SemanticErrorKind::TypeMismatch,
-            ISSUE_REDUCTA_BODY_FORBIDS_CAPE,
+            radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
             cape.span,
         );
         self.walk_block(checker, &cape.body);

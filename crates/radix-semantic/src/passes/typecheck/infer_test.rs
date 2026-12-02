@@ -84,7 +84,12 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     let int_b = checker.types.intervallum(number);
 
     // Vector: unify element types, width must match
-    let joined = checker.unify_join(vec_a, vec_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        vec_a,
+        vec_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Vector(_, _)),
@@ -93,7 +98,12 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     );
 
     // Matrix: unify element types, shape must match
-    let joined = checker.unify_join(mat_a, mat_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        mat_a,
+        mat_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Matrix(_, _)),
@@ -102,7 +112,12 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     );
 
     // Sparsa: unify element types, shape must match
-    let joined = checker.unify_join(sp_a, sp_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        sp_a,
+        sp_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Sparse(_, _)),
@@ -111,7 +126,12 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     );
 
     // Atomic: unify inner types
-    let joined = checker.unify_join(atom_a, atom_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        atom_a,
+        atom_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Atomic(_)),
@@ -120,7 +140,12 @@ fn unify_with_policy_handles_vector_matrix_sparse_atomic_interval() {
     );
 
     // Intervallum: unify inner types
-    let joined = checker.unify_join(int_a, int_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        int_a,
+        int_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Range(..)),
@@ -220,7 +245,12 @@ fn function_type_join_uses_contravariant_params() {
     // contravariant Join using Assign for params, incompatible param types
     // cause the join to fail because Assign checks is_assignable(param_b, param_a)
     // = is_assignable(float, f32) = false.
-    let joined = checker.unify_join(func_a, func_b, vacuous_span, "test");
+    let joined = checker.unify_join(
+        func_a,
+        func_b,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         matches!(checker.types.get(resolved), Type::Error),
@@ -229,7 +259,12 @@ fn function_type_join_uses_contravariant_params() {
     );
 
     // When params are the same, join should succeed contravariantly.
-    let joined = checker.unify_join(func_a, func_c, vacuous_span, "test");
+    let joined = checker.unify_join(
+        func_a,
+        func_c,
+        vacuous_span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         !matches!(checker.types.get(resolved), Type::Error),
@@ -279,7 +314,7 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
         (free_pure, free_pure, false, true),
         (capturing_impure, capturing_impure, true, false),
     ] {
-        let joined = checker.unify_join(a, b, span, "test");
+        let joined = checker.unify_join(a, b, span, radix_diagnostics::DiagnosticId::TypeMismatch);
         assert!(
             checker.errors.is_empty(),
             "unexpected diagnostics: {:?}",
@@ -326,19 +361,39 @@ fn function_qualifier_static_unification_and_join() {
     let span = radix_lexer::Span::default();
 
     // static <: allocating
-    let _ = checker.unify_assign_issue(static_only, plain, span, "test");
+    let _ = checker.unify_assign_issue(
+        static_only,
+        plain,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
-    let _ = checker.unify_assign_issue(pure_static, static_only, span, "test");
+    let _ = checker.unify_assign_issue(
+        pure_static,
+        static_only,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
 
     // Join retains static only when both arms are static.
-    let joined_both = checker.unify_join(static_only, pure_static, span, "test");
+    let joined_both = checker.unify_join(
+        static_only,
+        pure_static,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let joined_both = checker.resolve_inferred_type(joined_both);
     assert!(matches!(
         checker.types.get(joined_both),
         Type::Func(sig) if !sig.is_pure && sig.is_static
     ));
-    let joined_one = checker.unify_join(static_only, plain, span, "test");
+    let joined_one = checker.unify_join(
+        static_only,
+        plain,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let joined_one = checker.resolve_inferred_type(joined_one);
     assert!(matches!(
         checker.types.get(joined_one),
@@ -346,7 +401,12 @@ fn function_qualifier_static_unification_and_join() {
     ));
 
     // allocating is not assignable to static
-    let _ = checker.unify_assign_issue(plain, static_only, span, "test");
+    let _ = checker.unify_assign_issue(
+        plain,
+        static_only,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(
         !checker.errors.is_empty(),
         "expected mismatch assigning non-static to static"
@@ -391,7 +451,12 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
     let span = radix_lexer::Span::default();
 
     for (left, right) in [(sponte_fn, defaulted_fn), (defaulted_fn, sponte_fn)] {
-        let joined = checker.unify_join(left, right, span, "test");
+        let joined = checker.unify_join(
+            left,
+            right,
+            span,
+            radix_diagnostics::DiagnosticId::TypeMismatch,
+        );
         let resolved = checker.resolve_inferred_type(joined);
         assert!(
             matches!(checker.types.get(resolved), Type::Error),
@@ -400,7 +465,12 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
         );
     }
 
-    let joined = checker.unify_join(sponte_fn, sponte_again, span, "test");
+    let joined = checker.unify_join(
+        sponte_fn,
+        sponte_again,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
         !matches!(checker.types.get(resolved), Type::Error),
@@ -596,11 +666,21 @@ fn unify_applied_args_pairs_type_and_size_slots() {
 
     // Type arguments are invariant: a different argument is a mismatch, not a
     // join to the wider one.
-    checker.unify_join(left, other, span, "test");
+    checker.unify_join(
+        left,
+        other,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(!checker.errors.is_empty());
     checker.errors.clear();
 
-    let joined = checker.unify_join(left, same, span, "test");
+    let joined = checker.unify_join(
+        left,
+        same,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(checker.errors.is_empty(), "{:?}", checker.errors);
     let resolved = checker.resolve_inferred_type(joined);
     assert!(
@@ -618,7 +698,12 @@ fn unify_applied_args_pairs_type_and_size_slots() {
         base,
         vec![radix_types::AppliedArg::Type(number)],
     ));
-    let failed = checker.unify_join(size_only, type_only, span, "test");
+    let failed = checker.unify_join(
+        size_only,
+        type_only,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     assert!(!checker.errors.is_empty());
     assert_eq!(failed, checker.error_type);
 }
@@ -638,7 +723,12 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     let atomic_hole = checker.fresh_infer();
     let atomic_infer = checker.types.atomic(atomic_hole);
     let atomic_number = checker.types.atomic(number);
-    let atomic_joined = checker.unify_join(atomic_infer, atomic_number, span, "test");
+    let atomic_joined = checker.unify_join(
+        atomic_infer,
+        atomic_number,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let atomic_resolved = checker.resolve_inferred_type(atomic_joined);
     assert_eq!(
         atomic_resolved,
@@ -651,7 +741,12 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     let record_hole = checker.fresh_infer();
     let record_infer = checker.types.record([(field, record_hole)]);
     let record_number = checker.types.record([(field, number)]);
-    let record_joined = checker.unify_join(record_infer, record_number, span, "test");
+    let record_joined = checker.unify_join(
+        record_infer,
+        record_number,
+        span,
+        radix_diagnostics::DiagnosticId::TypeMismatch,
+    );
     let record_resolved = checker.resolve_inferred_type(record_joined);
     assert_eq!(
         record_resolved,

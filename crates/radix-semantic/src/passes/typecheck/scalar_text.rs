@@ -40,10 +40,6 @@ const SCALAR_INTERVAL_METHODS: &[&str] = &[
 /// Zero-based positions of the low and high bounds in the helper's value-argument list.
 /// Position zero is the text being filtered; these are not receiver-excluded method indices.
 const INTERVAL_BOUND_PARAM_INDICES: [usize; 2] = [1, 2];
-/// An interval helper's bound argument is not provably a single character.
-const ISSUE_INTERVAL_BOUND_SINGLE_SCALAR: &str = "interval_bound_single_scalar";
-/// An ordering operand is text-family but not provably a single character.
-const ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED: &str = "scalar_text_operands_required";
 
 impl TypeChecker<'_> {
     /// Recognize an interval-helper spelling without resolving a symbol or normalizing locale.
@@ -139,7 +135,10 @@ impl TypeChecker<'_> {
                 continue;
             };
             if !self.is_provably_single_scalar_text(&arg.expr) {
-                self.invalid_operand_types(ISSUE_INTERVAL_BOUND_SINGLE_SCALAR, arg.expr.span);
+                self.invalid_operand_types(
+                    radix_diagnostics::DiagnosticId::IntervalBoundSingleScalar,
+                    arg.expr.span,
+                );
             }
         }
     }
@@ -386,14 +385,27 @@ impl TypeChecker<'_> {
         }
         if lhs_is_infer {
             let text = self.text_type();
-            self.unify_assign_issue(lhs_ty, text, lhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                lhs_ty,
+                text,
+                lhs.span,
+                radix_diagnostics::DiagnosticId::SemanticScalarTextOperandsRequired,
+            );
         }
         if rhs_is_infer {
             let text = self.text_type();
-            self.unify_assign_issue(rhs_ty, text, rhs.span, ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED);
+            self.unify_assign_issue(
+                rhs_ty,
+                text,
+                rhs.span,
+                radix_diagnostics::DiagnosticId::SemanticScalarTextOperandsRequired,
+            );
         }
         if !self.is_text_family(lhs_ty) || !self.is_text_family(rhs_ty) {
-            self.invalid_operand_types(ISSUE_SCALAR_TEXT_OPERANDS_REQUIRED, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::SemanticScalarTextOperandsRequired011,
+                span,
+            );
         }
         true
     }

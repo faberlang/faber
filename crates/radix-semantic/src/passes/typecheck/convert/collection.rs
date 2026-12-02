@@ -29,19 +29,28 @@ impl TypeChecker<'_> {
         let Some((from_elem, from_shape, to_elem, to_shape)) = sparse_tensor_pair(source, target)
         else {
             if matches!(source, Type::Sparse(_, _)) || matches!(target, Type::Sparse(_, _)) {
-                self.invalid_conversion(ISSUE_SPARSA_COLLECTION_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::SparsaCollectionUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return None;
         };
 
         if !self.types.equals(from_elem, to_elem) {
-            self.invalid_conversion(ISSUE_SPARSA_TENSOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::SparsaTensorElementMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
 
         if !self.index_shapes_unify(from_shape, to_shape) {
-            self.invalid_conversion(ISSUE_SPARSA_TENSOR_SHAPE_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::SparsaTensorShapeMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
 
@@ -78,20 +87,20 @@ impl TypeChecker<'_> {
             self.types.get(target_resolved),
         ) {
             (Type::Tensor(_, _), target) if Self::is_tensor_scalar_extract_target(target) => {
-                Some(ISSUE_TENSOR_TO_SCALAR_UNSUPPORTED)
+                Some(radix_diagnostics::DiagnosticId::TensorToScalarUnsupported)
             }
             (source, Type::Tensor(_, _)) if Self::is_tensor_scalar_extract_target(source) => {
-                Some(ISSUE_SCALAR_TO_TENSOR_UNSUPPORTED)
+                Some(radix_diagnostics::DiagnosticId::ScalarToTensorUnsupported)
             }
             (Type::Tensor(_, _), Type::Tensor(_, _)) if !shapes_unify => {
-                Some(ISSUE_TENSOR_SHAPE_MISMATCH)
+                Some(radix_diagnostics::DiagnosticId::TensorShapeMismatch)
             }
             (Type::Tensor(from_elem, _), Type::Tensor(to_elem, _))
                 if !crate::numeric_width::tensor_element_conversio_allowed(
                     self.types, *from_elem, *to_elem,
                 ) =>
             {
-                Some(ISSUE_TENSOR_ELEMENT_MISMATCH)
+                Some(radix_diagnostics::DiagnosticId::TensorElementMismatch)
             }
             _ => None,
         };
@@ -119,11 +128,11 @@ impl TypeChecker<'_> {
         let (source_elem, target_elem, source_extents, target_extents) =
             self.collection_family_bridge_pair(source_resolved, target_resolved)?;
         if source_extents != target_extents {
-            self.invalid_conversion(ISSUE_TENSOR_SHAPE_MISMATCH, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::TensorShapeMismatch, span);
             return Some(self.error_type);
         }
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_TENSOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(radix_diagnostics::DiagnosticId::TensorElementMismatch, span);
             return Some(self.error_type);
         }
         // The MIR bridge rows flatten the tensor through a `lista<elem>` carrier; intern it
@@ -315,7 +324,10 @@ impl TypeChecker<'_> {
         };
 
         if crate::literal_vector_width(width, self.types).is_none() {
-            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListToVectorLiteralWidth,
+                span,
+            );
             return Some(self.error_type);
         }
 
@@ -326,14 +338,23 @@ impl TypeChecker<'_> {
 
         let source_resolved = self.resolve_inferred_type(source_ty);
         let Type::Array(source_elem) = self.types.get(source_resolved).clone() else {
-            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListToVectorLiteralRequired,
+                span,
+            );
             return Some(self.error_type);
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListToVectorElementMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
-        self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_REQUIRED, span);
+        self.invalid_conversion(
+            radix_diagnostics::DiagnosticId::ListToVectorLiteralRequired,
+            span,
+        );
         Some(self.error_type)
     }
 
@@ -360,7 +381,10 @@ impl TypeChecker<'_> {
             return None;
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LIST_TO_VECTOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListToVectorElementMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         match self.types.get_index(capacity) {
@@ -368,7 +392,10 @@ impl TypeChecker<'_> {
                 Some(target_resolved)
             }
             _ => {
-                self.invalid_conversion(ISSUE_LIST_TO_VECTOR_LITERAL_WIDTH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::ListToVectorLiteralWidth,
+                    span,
+                );
                 Some(self.error_type)
             }
         }
@@ -397,13 +424,19 @@ impl TypeChecker<'_> {
             // statically known extent, so only a runtime list source can
             // materialize; a literal source cannot be matched to unknown dims.
             if matches!(source.kind, HirExpressionKind::Array(_)) {
-                self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::MatrixMaterializeUnsupported,
+                    span,
+                );
                 return Some(self.error_type);
             }
             return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if rows > 4 || columns > 4 {
-            self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::MatrixMaterializeUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
 
@@ -413,7 +446,10 @@ impl TypeChecker<'_> {
             return self.check_list_source_materializes_to_matrix(source_ty, target_resolved, span);
         };
         if row_elements.len() != usize::from(rows) {
-            self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_SHAPE, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::RectangularListLiteralShape,
+                span,
+            );
             return Some(self.error_type);
         }
 
@@ -421,12 +457,15 @@ impl TypeChecker<'_> {
             match row {
                 HirArrayElement::Spread(expr) => {
                     self.check_expr(expr);
-                    self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD, span);
+                    self.invalid_conversion(
+                        radix_diagnostics::DiagnosticId::RectangularListLiteralSpread,
+                        span,
+                    );
                     return Some(self.error_type);
                 }
                 HirArrayElement::Infer(_) => {
                     self.invalid_operand_types(
-                        super::super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                        radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
                         span,
                     );
                     return Some(self.error_type);
@@ -434,11 +473,17 @@ impl TypeChecker<'_> {
                 HirArrayElement::Expr(row_expr) => {
                     let HirExpressionKind::Array(cells) = &mut row_expr.kind else {
                         self.check_expr(row_expr);
-                        self.invalid_conversion(ISSUE_LIST_TO_TENSOR_NESTED, span);
+                        self.invalid_conversion(
+                            radix_diagnostics::DiagnosticId::ListToTensorNested,
+                            span,
+                        );
                         return Some(self.error_type);
                     };
                     if cells.len() != usize::from(columns) {
-                        self.invalid_conversion(ISSUE_RECTANGULAR_LIST_LITERAL_ROW_LENGTH, span);
+                        self.invalid_conversion(
+                            radix_diagnostics::DiagnosticId::RectangularListLiteralRowLength,
+                            span,
+                        );
                         return Some(self.error_type);
                     }
                     for cell in cells.iter_mut() {
@@ -446,14 +491,14 @@ impl TypeChecker<'_> {
                             HirArrayElement::Spread(expr) => {
                                 self.check_expr(expr);
                                 self.invalid_conversion(
-                                    ISSUE_RECTANGULAR_LIST_LITERAL_SPREAD,
+                                    radix_diagnostics::DiagnosticId::RectangularListLiteralSpread,
                                     span,
                                 );
                                 return Some(self.error_type);
                             }
                             HirArrayElement::Infer(_) => {
                                 self.invalid_operand_types(
-                                    super::super::aggregate::ISSUE_SHAPE_HOLE_REQUIRES_SHAPE_ARGUMENT,
+                                    radix_diagnostics::DiagnosticId::TensorShapeHoleRequiresShapeArgument,
                                     span,
                                 );
                                 return Some(self.error_type);
@@ -465,7 +510,7 @@ impl TypeChecker<'_> {
                                     cell_ty,
                                     target_elem,
                                     cell_expr.span,
-                                    ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH,
+                                    radix_diagnostics::DiagnosticId::ListToTensorElementMismatch,
                                 );
                             }
                         }
@@ -499,11 +544,17 @@ impl TypeChecker<'_> {
             ..
         }) = self.types.get(source_resolved).clone()
         else {
-            self.invalid_conversion(ISSUE_MATRIX_MATERIALIZE_UNSUPPORTED, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::MatrixMaterializeUnsupported,
+                span,
+            );
             return Some(self.error_type);
         };
         if !self.types.equals(source_elem, target_elem) {
-            self.invalid_conversion(ISSUE_LIST_TO_TENSOR_ELEMENT_MISMATCH, span);
+            self.invalid_conversion(
+                radix_diagnostics::DiagnosticId::ListToTensorElementMismatch,
+                span,
+            );
             return Some(self.error_type);
         }
         Some(target_resolved)
@@ -735,12 +786,12 @@ impl TypeChecker<'_> {
     fn collection_conversion_rejection_issue(
         source: &CollectionConversionShape,
         target: &CollectionConversionShape,
-    ) -> &'static str {
+    ) -> radix_diagnostics::DiagnosticId {
         match (source.family, target.family) {
             (CollectionConversionFamily::Array, CollectionConversionFamily::Map) => {
-                ISSUE_LIST_TO_TABULA_UNSUPPORTED
+                radix_diagnostics::DiagnosticId::ListToMapUnsupported
             }
-            _ => ISSUE_CROSS_COLLECTION_UNSUPPORTED,
+            _ => radix_diagnostics::DiagnosticId::CrossCollectionUnsupported,
         }
     }
 }

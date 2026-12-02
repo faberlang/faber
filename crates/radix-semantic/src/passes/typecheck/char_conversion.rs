@@ -22,9 +22,6 @@
 use super::{HirExpression, NumericWidth, Primitive, Symbol, Type, TypeChecker, TypeId};
 use radix_types::TypeTable;
 
-/// Diagnostic issue for a `Code` hint attached to an unsupported source/target pair.
-pub(super) const ISSUE_CODE_HINT_PAIR_MISMATCH: &str = "code_hint_pair_mismatch";
-
 /// Whether a selected conversion row requires a recovery or alternate-exit channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LitteraRow {
@@ -92,7 +89,10 @@ impl TypeChecker<'_> {
         // digit/text conversion on a bad pair would silently discard the hint.
         let row = if self.conversion_has_code_hint(params) {
             let Some(row) = code_point_conversion_row(self.types, source, target_resolved) else {
-                self.invalid_conversion(ISSUE_CODE_HINT_PAIR_MISMATCH, span);
+                self.invalid_conversion(
+                    radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
+                    span,
+                );
                 return Some(self.error_type);
             };
             row

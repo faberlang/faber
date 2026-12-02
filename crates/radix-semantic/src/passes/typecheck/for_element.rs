@@ -12,14 +12,6 @@ use super::*;
 use radix_hir::HirForMode;
 use radix_lexer::Span;
 
-use super::expr::ISSUE_CURSOR_ITERATION_REQUIRES_EX;
-
-/// Issue emitted when source-type dispatch has no iteration surface for the mode.
-///
-/// Reported as `TypeMismatch` at the source expression span. Cursor mode errors
-/// have their own issue, so an `Ex`-only source need not use this generic refusal.
-pub(super) const ISSUE_ITERA_SOURCE_NOT_ITERABLE: &str = "itera_source_not_iterable";
-
 impl TypeChecker<'_> {
     /// Return `littera`, the element type for text iteration and text cursors.
     /// ASCII scalar indexing shares this type; general text indexing is checked
@@ -68,9 +60,9 @@ impl TypeChecker<'_> {
             // key/index iteration has no corresponding enum surface.
             Type::Enum(_) if ex => dispatch_ty,
             Type::Cursor(_) | Type::AsyncCursor(_, _) => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_CURSOR_ITERATION_REQUIRES_EX,
+                    radix_diagnostics::DiagnosticId::CursorIterationRequiresOwn,
                     span,
                 );
                 self.error_type
@@ -121,9 +113,9 @@ impl TypeChecker<'_> {
                 self.number_type()
             }
             _ => {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_ITERA_SOURCE_NOT_ITERABLE,
+                    radix_diagnostics::DiagnosticId::ForLoopSourceNotIterable,
                     span,
                 );
                 self.error_type

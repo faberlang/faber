@@ -15,14 +15,11 @@
 //! lowers glyphs and methods identically while `radix-hir-faber` preserves the
 //! authored glyph via its presentation mark.
 
-use super::{INCLUSION_OPERAND_TYPE_MISMATCH, INCLUSION_REQUIRES_SET};
 use crate::passes::typecheck::TypeChecker;
 use crate::{SemanticErrorKind, Type, TypeId};
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::{HirCallArg, HirExpression, HirExpressionKind};
 use radix_lexer::{Span, Symbol};
-
-const ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED: &str = "intervallum_value_step_unsupported";
 
 /// Closed set of recognized inclusion glyph operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,23 +162,23 @@ impl TypeChecker<'_> {
                     rhs_payload,
                     lhs_payload,
                     rhs.span,
-                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::InclusionOperandTypeMismatch,
                 );
                 self.attach_inclusion_mismatch_args(before, op_glyph, lhs_ty, rhs_ty);
             }
             (Type::Range(lhs_bound, _), Type::Range(rhs_bound, _)) => {
                 if !self.intervallum_step_is_one(lhs_payload) {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                        radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
                         lhs.span,
                     );
                     return self.bool_type();
                 }
                 if !self.intervallum_step_is_one(rhs_payload) {
-                    self.error_issue(
+                    self.error_id(
                         SemanticErrorKind::TypeMismatch,
-                        ISSUE_INTERVALLUM_VALUE_STEP_UNSUPPORTED,
+                        radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported,
                         rhs.span,
                     );
                     return self.bool_type();
@@ -191,16 +188,16 @@ impl TypeChecker<'_> {
                     rhs_bound,
                     lhs_bound,
                     rhs.span,
-                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::InclusionOperandTypeMismatch,
                 );
                 self.attach_inclusion_mismatch_args(before, op_glyph, lhs_ty, rhs_ty);
             }
             (Type::Set(_), Type::Range(..)) | (Type::Range(..), Type::Set(_)) => {
                 let expected = self.format_type_for_diagnostic(lhs_ty);
                 let found = self.format_type_for_diagnostic(rhs_ty);
-                self.error_issue_with_args(
+                self.error_id_with_args(
                     SemanticErrorKind::TypeMismatch,
-                    INCLUSION_OPERAND_TYPE_MISMATCH,
+                    radix_diagnostics::DiagnosticId::InclusionOperandTypeMismatch,
                     rhs.span,
                     &[
                         ("op", op_glyph.to_owned()),
@@ -234,10 +231,8 @@ impl TypeChecker<'_> {
         let expected = self.format_type_for_diagnostic(lhs_ty);
         let found = self.format_type_for_diagnostic(rhs_ty);
         for err in &mut self.errors[before..] {
-            if err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == INCLUSION_OPERAND_TYPE_MISMATCH)
+            if err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::InclusionOperandTypeMismatch)
             {
                 err.args.push(DiagnosticArg::new("op", op_glyph));
                 err.args
@@ -257,9 +252,9 @@ impl TypeChecker<'_> {
     /// Report a non-set operand with `op` and its formatted type as `found`.
     fn reject_inclusion_non_set(&mut self, op_glyph: &'static str, operand_ty: TypeId, span: Span) {
         let found = self.format_type_for_diagnostic(operand_ty);
-        self.error_issue_with_args(
+        self.error_id_with_args(
             SemanticErrorKind::TypeMismatch,
-            INCLUSION_REQUIRES_SET,
+            radix_diagnostics::DiagnosticId::InclusionRequiresSet,
             span,
             &[("op", op_glyph.to_owned()), ("found", found)],
         );

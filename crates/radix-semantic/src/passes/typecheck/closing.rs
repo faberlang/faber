@@ -167,12 +167,18 @@ impl TypeChecker<'_> {
         }
         if !explicit_type_args.is_empty() {
             self.typecheck_call_arg_exprs(args);
-            self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::DirectionalViewMethodTypeArgs,
+                span,
+            );
             return Some(self.error_type);
         }
         if self.config.check_backend && !self.config.target.supports_resource_identity() {
             self.typecheck_call_arg_exprs(args);
-            self.invalid_operand_types("sermo_resource_target_unsupported", span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::StreamResourceTargetUnsupported,
+                span,
+            );
             return Some(self.error_type);
         }
         let text = self.types.primitive(Primitive::String);
@@ -224,12 +230,20 @@ impl TypeChecker<'_> {
         }
         if !explicit_type_args.is_empty() {
             self.typecheck_call_arg_exprs(args);
-            self.invalid_operand_types(super::call::ISSUE_DIRECTIONAL_VIEW_METHOD_TYPE_ARGS, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::DirectionalViewMethodTypeArgs,
+                span,
+            );
             return Some(self.error_type);
         }
         if !args.is_empty() {
             self.typecheck_call_arg_exprs(args);
-            self.wrong_arity_with_arg("method_accepts_no_arguments", span, "method", "sermo.close");
+            self.wrong_arity_with_arg(
+                radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
+                span,
+                "method",
+                "sermo.close",
+            );
             return Some(self.error_type);
         }
         let ret = self.bool_type();

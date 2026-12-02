@@ -23,13 +23,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-/// The `axis` argument is not a compile-time constant.
-const ISSUE_EXPANDED_AXIS_NOT_CONSTANT: &str = "expanded_axis_not_constant";
-/// The target list does not hold exactly rank + 1 extents.
-const ISSUE_EXPANDED_AXIS_RANK_MISMATCH: &str = "expanded_axis_rank_mismatch";
-/// The named axis lies outside `0..=rank`.
-const ISSUE_EXPANDED_AXIS_OUT_OF_RANGE: &str = "expanded_axis_out_of_range";
-
 /// Probe result used to decide whether ordinary expression dispatch continues.
 ///
 /// This is not a typecheck-success result: receiver checking and later ordinary
@@ -136,25 +129,25 @@ impl TypeChecker<'_> {
         let Some(axis) =
             super::integer_range::const_int_value_resolved(&args[1].expr, &self.const_int_values)
         else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_EXPANDED_AXIS_NOT_CONSTANT,
+                radix_diagnostics::DiagnosticId::ExpandedAxisNotConstant,
                 args[1].span,
             );
             return ExpandedAxis::Refused;
         };
         if target_rank != rank + 1 {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_EXPANDED_AXIS_RANK_MISMATCH,
+                radix_diagnostics::DiagnosticId::ExpandedAxisRankMismatch,
                 args[0].span,
             );
             return ExpandedAxis::Refused;
         }
         if !(0..=rank as i128).contains(&axis) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_EXPANDED_AXIS_OUT_OF_RANGE,
+                radix_diagnostics::DiagnosticId::ExpandedAxisOutOfRange,
                 args[1].span,
             );
             return ExpandedAxis::Refused;

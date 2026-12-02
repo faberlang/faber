@@ -29,7 +29,6 @@
 //! arena IDs panic rather than produce source diagnostics; recursive walks assume the
 //! acyclic inputs above. No file or process I/O is performed here.
 
-use super::index_infer::ISSUE_INCOMPATIBLE_TENSOR_INDEX;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
 use super::*;
@@ -167,7 +166,7 @@ impl TypeChecker<'_> {
         var: InferVar,
         ty: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let resolved = self.resolve_inferred_type(ty);
         let existing = self.substitutions.borrow().get(&var).copied();
@@ -176,7 +175,7 @@ impl TypeChecker<'_> {
         }
 
         if self.occurs_in(var, resolved) {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
 
@@ -196,10 +195,10 @@ impl TypeChecker<'_> {
         family: MarkerFamily,
         witness: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let Some(witness) = self.materialize_marker_witness(family, witness) else {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         };
         let before = self.errors.len();
@@ -272,20 +271,20 @@ impl TypeChecker<'_> {
         var: InferVar,
         ty: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) {
         let resolved = self.resolve_inferred_type(ty);
         let existing = self.substitutions.borrow().get(&var).copied();
         if let Some(existing) = existing {
             let existing_resolved = self.resolve_inferred_type(existing);
             if !self.types.equals(existing_resolved, resolved) {
-                self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             }
             return;
         }
 
         if self.occurs_in(var, resolved) {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return;
         }
 
@@ -314,7 +313,7 @@ impl TypeChecker<'_> {
         a: TypeId,
         b: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Join)
     }
@@ -341,7 +340,7 @@ impl TypeChecker<'_> {
         a: TypeId,
         b: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         // Contract subsumption enters at one insertion point, Assign only,
         // before the `types.is_assignable` delegation. Implemented as a
@@ -358,7 +357,7 @@ impl TypeChecker<'_> {
             return destination;
         }
         let issue = if self.is_integer_into_float(a, b) {
-            INTEGER_TO_FLOAT_REQUIRES_CONVERSION
+            radix_diagnostics::DiagnosticId::IntegerToFloatRequiresConversion
         } else {
             issue
         };
@@ -371,7 +370,7 @@ impl TypeChecker<'_> {
         a: TypeId,
         b: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         self.unify_with_policy(a, b, span, issue, UnifyPolicy::Invariant)
     }
@@ -475,7 +474,7 @@ impl TypeChecker<'_> {
         a: TypeId,
         b: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let a = self
             .types
@@ -525,7 +524,7 @@ impl TypeChecker<'_> {
         a: TypeId,
         b: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
         policy: UnifyPolicy,
     ) -> TypeId {
         let left = self.normalize_applied_alias(self.resolve_inferred_type(a));
@@ -632,7 +631,7 @@ impl TypeChecker<'_> {
             }
             (Type::Tuple(from), Type::Tuple(to)) => {
                 if from.len() != to.len() {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
                 let elements = from
@@ -664,13 +663,13 @@ impl TypeChecker<'_> {
             }
             (Type::Record(from), Type::Record(to)) => {
                 if from.len() != to.len() {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
                 let mut fields = Vec::with_capacity(from.len());
                 for (name, from_ty) in from {
                     let Some(to_ty) = to.get(&name).copied() else {
-                        self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                        self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                         return self.error_type;
                     };
                     // Preserve the field path while relating tensor children so a
@@ -1114,7 +1113,7 @@ impl TypeChecker<'_> {
                 // so an assignment across steps is a type error, never a silent
                 // conversion to step 1.
                 if !self.types.index_equals(a_step, b_step) {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
                 return self.types.intervallum_with_step(inner, b_step);
@@ -1162,7 +1161,7 @@ impl TypeChecker<'_> {
             },
         }
 
-        self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+        self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
         self.error_type
     }
 
@@ -1182,11 +1181,11 @@ impl TypeChecker<'_> {
         from: Vec<TypeId>,
         to: Vec<TypeId>,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
         policy: UnifyPolicy,
     ) -> TypeId {
         if from.len() != to.len() {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
         let mut from_pool = from;
@@ -1228,7 +1227,7 @@ impl TypeChecker<'_> {
         source: TypeId,
         members: Vec<TypeId>,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let mut unified = Vec::with_capacity(members.len());
         for member in members {
@@ -1261,7 +1260,7 @@ impl TypeChecker<'_> {
         args_a: Vec<radix_types::AppliedArg>,
         args_b: Vec<radix_types::AppliedArg>,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
         policy: UnifyPolicy,
     ) -> Option<Vec<radix_types::AppliedArg>> {
         let mut args = Vec::with_capacity(args_a.len());
@@ -1294,7 +1293,7 @@ impl TypeChecker<'_> {
                     args.push(radix_types::AppliedArg::Policy(unified));
                 }
                 _ => {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return None;
                 }
             }
@@ -1346,7 +1345,7 @@ impl TypeChecker<'_> {
         actual: radix_types::GenericPolicyArg,
         expected: radix_types::GenericPolicyArg,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> Option<radix_types::GenericPolicyArg> {
         let term_a = radix_types::policy_inference::PolicyTerm::from_arg(actual);
         let term_b = radix_types::policy_inference::PolicyTerm::from_arg(expected);
@@ -1359,7 +1358,7 @@ impl TypeChecker<'_> {
             if actual == expected {
                 return Some(actual);
             }
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return None;
         }
         match self.policy_infer.unify(term_a, term_b) {
@@ -1406,9 +1405,9 @@ impl TypeChecker<'_> {
             return Some(result);
         }
         if self.index_contains_length_range(actual) || self.index_contains_length_range(expected) {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::TypeMismatch,
-                ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                 span,
             );
             return Some(actual);
@@ -1421,9 +1420,9 @@ impl TypeChecker<'_> {
             .flatten();
         if let (Some(left), Some(right)) = (actual_static, expected_static) {
             if left != right {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::TypeMismatch,
-                    ISSUE_INCOMPATIBLE_TENSOR_INDEX,
+                    radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
                     span,
                 );
                 return Some(actual);
@@ -1496,15 +1495,15 @@ impl TypeChecker<'_> {
         sig_a: &FuncSig,
         sig_b: &FuncSig,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
         policy: UnifyPolicy,
     ) -> TypeId {
         if sig_a.params.len() != sig_b.params.len() {
-            self.error_issue(SemanticErrorKind::ArityMismatch, issue, span);
+            self.error_id(SemanticErrorKind::ArityMismatch, issue, span);
             return self.error_type;
         }
         if sig_a.is_async != sig_b.is_async || sig_a.is_generator != sig_b.is_generator {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
         let (is_capturing, is_pure, is_readonly, is_static) = match policy {
@@ -1514,7 +1513,7 @@ impl TypeChecker<'_> {
                     || (!sig_a.is_readonly && sig_b.is_readonly)
                     || (!sig_a.is_static && sig_b.is_static)
                 {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
                 (
@@ -1530,7 +1529,7 @@ impl TypeChecker<'_> {
                     || sig_a.is_readonly != sig_b.is_readonly
                     || sig_a.is_static != sig_b.is_static
                 {
-                    self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                    self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
                 (
@@ -1553,7 +1552,7 @@ impl TypeChecker<'_> {
                 || param_a.optional != param_b.optional
                 || param_a.sponte != param_b.sponte
             {
-                self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                 return self.error_type;
             }
             // Function types are invariant:
@@ -1577,7 +1576,7 @@ impl TypeChecker<'_> {
             }
             (None, None) => None,
             _ => {
-                self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+                self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
                 return self.error_type;
             }
         };
@@ -1901,13 +1900,13 @@ impl TypeChecker<'_> {
         var: InferVar,
         member: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         if member == self.error_type {
             return false;
         }
         if self.occurs_in(var, member) {
-            self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
+            self.error_id(SemanticErrorKind::TypeMismatch, issue, span);
             return false;
         }
         self.accumulate_union_member(var, member);
@@ -1927,7 +1926,7 @@ impl TypeChecker<'_> {
         expected: TypeId,
         member: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> bool {
         let expected = self.resolve_inferred_type(expected);
         let union_var = if let Some(var) = self.infer_union_var_of(expected) {
@@ -1969,7 +1968,7 @@ impl TypeChecker<'_> {
         var: InferVar,
         incoming: TypeId,
         span: radix_lexer::Span,
-        issue: &'static str,
+        issue: radix_diagnostics::DiagnosticId,
     ) -> TypeId {
         let incoming = self.resolve_inferred_type(incoming);
         if incoming == self.error_type {
@@ -2025,6 +2024,3 @@ impl TypeChecker<'_> {
         self.union_hole_type_id(var)
     }
 }
-
-/// Diagnostic directing typed integer-to-float assignment to an explicit conversion.
-const INTEGER_TO_FLOAT_REQUIRES_CONVERSION: &str = "integer_to_float_requires_conversio";

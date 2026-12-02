@@ -65,11 +65,6 @@ impl SemanticError {
     /// Construct a semantic diagnostic identified by a central-registry [`DiagnosticId`].
     #[must_use]
     pub fn from_id(id: DiagnosticId, kind: SemanticErrorKind, span: Span) -> Self {
-        debug_assert_eq!(
-            crate::semantic_spec(kind).code,
-            id.legacy_identity().code,
-            "DiagnosticId::{id:?} legacy code does not match SemanticErrorKind::{kind:?}",
-        );
         Self {
             kind,
             args: Vec::new(),

@@ -117,23 +117,6 @@ pub(super) enum FactKey {
 /// `and` / `or` / `not` shapes composed from leaf conditions.
 type ConditionRefinement = (Facts, Facts);
 
-/// Issue tag for a failable call or conversion whose error type does not fit
-/// the enclosing `capta` boundary's error slot. Shared with the call and
-/// conversion checkers, which flow error types into the trap hole.
-pub(super) const ISSUE_TRAP_MEMBER_TYPE_MISMATCH: &str = "trap_member_type_mismatch";
-
-/// Issue tag for the `capta` warning: nothing inside the boundary can fail,
-/// so the reified error channel is empty and its slot types as `numquam`.
-const ISSUE_TRAP_ERROR_CHANNEL_EMPTY: &str = "trap_error_channel_empty";
-
-/// Issue tag for `call ⊥ default` whose call cannot fail: the default is
-/// unreachable, so the form is rejected instead of typed around.
-const ISSUE_CALL_DEFAULT_ON_INFALLIBLE_CALL: &str = "call_default_on_infallible_call";
-
-/// Issue tag for a `call ⊥ default` whose default expression does not match
-/// the call's success type.
-const ISSUE_CALL_DEFAULT_TYPE_MISMATCH: &str = "call_default_type_mismatch";
-
 impl TypeChecker<'_> {
     /// Check a catch clause using its enclosing handled body's error type.
     ///
@@ -222,7 +205,7 @@ impl TypeChecker<'_> {
         } else {
             self.push_warning(
                 WarningKind::TrapErrorChannelEmpty,
-                ISSUE_TRAP_ERROR_CHANNEL_EMPTY,
+                radix_diagnostics::DiagnosticId::WarnTrapErrorChannelEmpty036,
                 span,
                 &[],
             );
@@ -332,7 +315,10 @@ impl TypeChecker<'_> {
 
         let resolved_err = self.resolve_inferred_type(err_ty);
         if self.is_infer(resolved_err) {
-            self.invalid_operand_types(ISSUE_CALL_DEFAULT_ON_INFALLIBLE_CALL, span);
+            self.invalid_operand_types(
+                radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall,
+                span,
+            );
             self.check_expr(default);
             return self.error_type;
         }
@@ -345,7 +331,7 @@ impl TypeChecker<'_> {
             default_ty,
             success_ty,
             default.span,
-            ISSUE_CALL_DEFAULT_TYPE_MISMATCH,
+            radix_diagnostics::DiagnosticId::CallDefaultTypeMismatch,
         );
         body_ty
     }
@@ -457,9 +443,9 @@ impl TypeChecker<'_> {
             match pattern {
                 radix_hir::HirPolicyPattern::Member(member) => {
                     if !domain.contains(*member) {
-                        checker.error_issue(
+                        checker.error_id(
                             SemanticErrorKind::OperandTypesInvalid,
-                            "policy_arg_outside_domain",
+                            radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                             arm_span,
                         );
                     }
@@ -478,9 +464,9 @@ impl TypeChecker<'_> {
                 check_pattern_members(self, &arm.pattern, &domain, arm.span);
             }
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::OperandTypesInvalid,
-                "policy_dispatch_requires_domain",
+                radix_diagnostics::DiagnosticId::PolicyDispatchRequiresDomain,
                 param_span,
             );
         }
@@ -527,16 +513,16 @@ impl TypeChecker<'_> {
     ) -> TypeId {
         if let Some(domain) = self.fn_scope.generics.policy_domains.get(&param) {
             if !domain.contains(member) {
-                self.error_issue(
+                self.error_id(
                     SemanticErrorKind::OperandTypesInvalid,
-                    "policy_arg_outside_domain",
+                    radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain,
                     member_span,
                 );
             }
         } else {
-            self.error_issue(
+            self.error_id(
                 SemanticErrorKind::OperandTypesInvalid,
-                "policy_dispatch_requires_domain",
+                radix_diagnostics::DiagnosticId::PolicyDispatchRequiresDomain,
                 expr_span,
             );
         }
@@ -580,7 +566,12 @@ impl TypeChecker<'_> {
         }
         // An open hole binds to `bivalens`; anything else stays a mask report.
         if self.is_infer(resolved) {
-            self.unify_assign_issue(cond_ty, bivalens, cond.span, "expression_type_mismatch");
+            self.unify_assign_issue(
+                cond_ty,
+                bivalens,
+                cond.span,
+                radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+            );
             return;
         }
         self.report_mask_not_truth_value(cond_ty, cond.span);
@@ -682,7 +673,12 @@ impl TypeChecker<'_> {
         // Same report as the hinted check: an open hole binds to `bivalens`,
         // anything else is one expression mismatch (no follow-on error).
         let bivalens = self.bool_type();
-        self.unify_assign_issue(cond_ty, bivalens, cond.span, "expression_type_mismatch");
+        self.unify_assign_issue(
+            cond_ty,
+            bivalens,
+            cond.span,
+            radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
+        );
         None
     }
 
@@ -798,7 +794,12 @@ impl TypeChecker<'_> {
                 .infer_union_var_of(self.resolve_inferred_type(expected))
                 .is_some()
         {
-            return self.unify_join(then_ty, else_ty, cond.span, "common_type_mismatch");
+            return self.unify_join(
+                then_ty,
+                else_ty,
+                cond.span,
+                radix_diagnostics::DiagnosticId::CommonTypeMismatch,
+            );
         }
 
         self.common_type_with_consts((then_ty, then_const), (else_ty, else_const), cond.span)
@@ -1270,7 +1271,7 @@ impl TypeChecker<'_> {
             .join(" ∪ ");
         self.push_warning(
             WarningKind::TypeTestMemberAbsent,
-            "type_test_member_absent",
+            radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023,
             span,
             &[("type", member_display), ("union", operand_display)],
         );
