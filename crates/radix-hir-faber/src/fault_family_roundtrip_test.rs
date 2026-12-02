@@ -328,3 +328,96 @@ fn array_marker_roundtrip() {
     ));
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
 }
+
+#[test]
+fn construction_equals_format_fixtures_keep_facts_and_reparses() {
+    // These are the only format fixtures with construction `=`. Other golden
+    // drift is an emitter regression to fix, not a reason to repin goldens.
+    for (fixture, facts, binding) in [
+        (
+            include_str!("../../../corpus/format/keyword-ex-objectum.fab"),
+            &[
+                "nomen = \"Marcus\"",
+                "aetas = 30",
+                "urbs = \"Roma\"",
+                "nomen = \"Julia\"",
+                "epistula = \"julia@roma.com\"",
+                "numerus = 100",
+                "activus = true",
+                "hospes = \"localis\"",
+                "portus = 8080",
+                "tutus = true",
+                "signum = 1",
+                "nomen = \"Gaius\"",
+                "epistula = \"g@roma.com\"",
+                "munus = \"admin\"",
+                "datum = Relatus",
+                "civis = Sodalis",
+                "nomen = \"Claudia\"",
+                "probatus = true",
+                "modus = \"nigrum\"",
+                "lingua = \"la\"",
+            ][..],
+            "let _ persona ←",
+        ),
+        (
+            include_str!("../../../corpus/format/width-16/copy-with-changes-and-return.fab"),
+            &["x = 1", "y = 2", "z = 3", "x = 0", "y = 0", "z = 0"][..],
+            "let Point q ←",
+        ),
+        (
+            include_str!("../../../corpus/format/width-12/lists-and-annotations.fab"),
+            &["x = 1", "y = 2", "z = 3"][..],
+            "let int x ←",
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        let pack = radix_semantic::locale::LocalePack::from_toml_path(
+            radix_semantic::locale::workspace_locale_pack_path("en"),
+        )
+        .unwrap();
+        let mut config = PassConfig::base();
+        config.locale_pack = Some(pack);
+        let emit = |input: &str| {
+            let mut parsed = parse(lex_with_locale_pack(
+                input,
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            assert!(parsed.success(), "{:?}\n{input}", parsed.errors);
+            let program = parsed.program.take().unwrap();
+            let analysis = radix_semantic::analyze(&program, &config, &mut parsed.interner);
+            assert!(analysis.success(), "{:?}\n{input}", analysis.diagnostics);
+            let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+                config.locale_pack.as_ref().unwrap(),
+            ));
+            FaberCodegen::new(&analysis.types, &parsed.interner)
+                .generate(
+                    analysis.hir.as_ref().unwrap(),
+                    &analysis.presentation,
+                    &surface,
+                )
+                .unwrap()
+                .code
+        };
+        let emitted = emit(source);
+        for fact in facts {
+            assert!(source.contains(fact), "missing fixture fact {fact}");
+            assert_eq!(
+                source.matches(fact).count(),
+                emitted.matches(fact).count(),
+                "{fact}\n{emitted}"
+            );
+        }
+        assert!(
+            source.contains(binding) && emitted.contains(binding),
+            "{binding}\n{emitted}"
+        );
+        assert_eq!(emit(&emitted), emitted);
+    }
+}
