@@ -237,6 +237,54 @@ fn scan_via_policy_case_passes_on_swift_as_a_plain_entry_run() {
     assert_eq!(row["exit"], 0, "{row}");
 }
 
+/// The edge-c regression: a `norma:` import in a corpus child must reach the C
+/// emitter through the corpus route's forwarded library home, never stop at
+/// PKG001 in package resolution.
+#[cfg(feature = "hir-c")]
+#[test]
+fn c_corpus_route_resolves_norma_import() {
+    // The reference suite as a whole is not loadable here (an unrelated reject
+    // case declares no category), so run its norma:text case from a one-case
+    // suite: the corpus route, the embedded fallback and the C emit session are
+    // the same.
+    let reference = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/importa/default-minimal.fab");
+    let suite = tempfile::tempdir().expect("temporary suite");
+    fs::copy(&reference, suite.path().join("default-minimal.fab")).expect("copy case");
+    fs::write(
+        suite.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
+    )
+    .expect("write suite manifest");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["corpus", "--target", "c"])
+        .arg(suite.path())
+        .output()
+        .expect("run importa/default-minimal case on c");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    let row = &records(&output.stdout)[0];
+    assert_eq!(
+        row["case"].as_str().unwrap_or(""),
+        "default-minimal.fab",
+        "{stdout}"
+    );
+    assert_eq!(row["status"], "refused", "{row}");
+    assert_eq!(row["refusal"], "not-yet", "{row}");
+    assert_eq!(row["phase"], "emit", "{row}");
+    let reason = row["reason"].as_str().unwrap_or("");
+    assert!(
+        reason.starts_with("CODEGEN001:c_target_unsupported_not_yet"),
+        "the norma:text import must resolve before C codegen refuses: {row}"
+    );
+    assert!(
+        !reason
+            .split_whitespace()
+            .any(|token| token.starts_with("PKG001")),
+        "the corpus route must not leave norma:text unresolved: {row}"
+    );
+}
+
 #[cfg(feature = "mir-clif")]
 #[test]
 fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {

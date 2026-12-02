@@ -2091,3 +2091,75 @@ fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
         "expected C codegen refusal after resolving customlib:answer, got {with_identities:?}"
     );
 }
+
+#[cfg(feature = "hir-c")]
+#[test]
+fn c_run_case_forwards_library_home_to_the_emit_session() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let custom_home = dir.path().join("custom-home");
+    let custom_src = custom_home.join("customlib").join("src");
+    fs::create_dir_all(&custom_src).expect("create custom provider src");
+    fs::write(
+        custom_src.join("answer.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn answer() → int {\n    return 42\n}\n",
+    )
+    .expect("write custom library module");
+
+    let input = dir.path().join("custom_import.fab");
+    fs::write(
+        &input,
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"customlib:answer\"\n\nmain {\n    print answer.answer()\n}\n",
+    )
+    .expect("write source");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.id = "custom-import".to_owned();
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+
+    let recipe: crate::commands::corpus::SuiteTarget =
+        toml::from_str("emit = \"c\"\nextension = \"c\"\n").expect("c emit recipe");
+    let workspace = dir.path().join("workspace");
+    let faber = dir.path().join("faber");
+    let run = |home: Option<&std::path::Path>| {
+        let mut build_ms = 0.0;
+        super::run_case(
+            &test_case,
+            0,
+            "c",
+            "emit",
+            &recipe,
+            &faber,
+            dir.path(),
+            &workspace,
+            std::time::Instant::now(),
+            &mut build_ms,
+            home,
+        )
+    };
+
+    let refused = run(Some(&custom_home));
+    assert_eq!(refused["status"], "refused", "{refused}");
+    assert_eq!(refused["refusal"], "not-yet", "{refused}");
+    assert_eq!(refused["phase"], "emit", "{refused}");
+    let refused_reason = refused["reason"].as_str().unwrap_or("");
+    assert!(
+        refused_reason.starts_with("CODEGEN001:c_target_unsupported_not_yet"),
+        "forwarded library home must resolve customlib:answer before C codegen refuses: {refused}"
+    );
+    assert!(
+        !refused_reason
+            .split_whitespace()
+            .any(|token| token.starts_with("PKG001")),
+        "forwarded library home must not leave the import unresolved: {refused}"
+    );
+
+    let absent = run(None);
+    assert_eq!(absent["status"], "fail", "{absent}");
+    assert_eq!(absent["phase"], "emit", "{absent}");
+    let absent_reason = absent["reason"].as_str().unwrap_or("");
+    assert!(
+        absent_reason.starts_with("PKG001:unknown_library_module"),
+        "an absent library home must still refuse customlib:answer with PKG001: {absent}"
+    );
+}
