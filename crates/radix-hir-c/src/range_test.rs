@@ -705,6 +705,60 @@ fn lockstep_empty_implied_range_rejects_nonpositive_step() {
     }
 }
 
+/// A statically empty implied axis makes an all-range lockstep head a clean
+/// no-op even when the companion length differs, while a nonempty mismatch and
+/// a mixed list companion keep the runtime equal-length guard.
+#[test]
+fn lockstep_empty_implied_head_is_a_no_op() {
+    for head in [
+        "exclusive 0 with exclusive 2",
+        "inclusive -1 with inclusive 6",
+        "exclusive -3 with 0 ‥ -3",
+        "exclusive 0 with inclusive 0",
+    ] {
+        let source = format!("main {{\n for {head} let i with j {{ print i, j }}\n print 9\n}}");
+        assert_eq!(run_c(&source), "9\n", "{head}");
+        assert!(
+            !emitted(&source).contains("iteration sources must have equal length"),
+            "{head}"
+        );
+    }
+    let dynamic_step = "fn stride() → int { print 7\n return 1 }\nmain {\n for exclusive -1 step stride() with exclusive 2 let i with j { print i, j }\n print 9\n}";
+    assert_eq!(run_c(dynamic_step), "7\n9\n");
+    let aligned = "main {\n for exclusive 2 with inclusive 1 let i with j { print i, j }\n}";
+    assert_eq!(run_c(aligned), "0 0\n1 1\n");
+    let mismatch = "main {\n for exclusive 2 { for inclusive 3 let j { print j } }\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mismatch));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
+    let mixed = "main {\n for exclusive 0 { for from [10, 20] { print 7 } }\n print 9\n}";
+    let run = crate::test_support::run_c_output(&lockstep_code_from_nested(mixed));
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("iteration sources must have equal length")
+    );
+}
+
+/// The corpus no-op head drives the whole C pipeline and prints exactly its
+/// declared stdout: an empty implied axis walks nothing instead of aborting on
+/// the unequal companion length.
+#[test]
+fn lockstep_empty_implied_no_op_reference_case_prints_its_declared_stdout_on_c() {
+    let (source, oracle) = reference_case_and_oracle(
+        "../../corpus/reference/concept/range-head-sugar-en/lockstep-empty-implied-no-op.fab",
+        "en",
+    );
+    assert_eq!(
+        crate::test_support::run_c_code(&crate::test_support::program(
+            "lockstep-empty-implied-no-op.fab",
+            &source
+        )),
+        oracle
+    );
+}
+
 /// Stepped ranges align by member index rather than by their numeric values.
 #[test]
 fn lockstep_stepped_implied_and_descending_ranges() {

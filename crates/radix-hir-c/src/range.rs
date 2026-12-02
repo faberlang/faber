@@ -103,6 +103,10 @@ pub(crate) struct Axis {
     /// condition uses inclusive-style bounds and the advance helper receives this
     /// expression, so the stored struct's tag decides the endpoint at run time.
     inclusive_expr: Option<String>,
+    /// A literal implied range whose held bounds prove it holds no member. An
+    /// aligned walk over such a head visits nothing, so an unequal companion
+    /// length is not a mismatch there.
+    empty_implied: bool,
 }
 
 impl Axis {
@@ -248,6 +252,25 @@ fn bounded_walk(
     i64::try_from(overshoot).is_ok().then_some(rising)
 }
 
+/// Whether a literal implied range provably holds no member. An implied zero start
+/// only ascends, so a far bound at or below the start holds nothing: equal bounds
+/// are empty when exclusive, and a lower far bound is empty either way. A known
+/// nonpositive stride is left to the entry abort instead of being folded in.
+fn implied_empty(
+    start: Option<i128>,
+    end: Option<i128>,
+    stride: Option<i128>,
+    inclusive: bool,
+) -> bool {
+    let (Some(start), Some(end)) = (start, end) else {
+        return false;
+    };
+    if stride.is_some_and(|stride| stride <= 0) {
+        return false;
+    }
+    end < start || (!inclusive && end == start)
+}
+
 impl Emitter<'_> {
     /// Emit aligned finite integer-range sources for one reduction fold or statement walk.
     /// All source expressions are held before exact lengths are computed; mismatches trap
@@ -344,6 +367,20 @@ impl Emitter<'_> {
                     }
                 }
             }
+        }
+        // A statically empty implied range on an all-range head walks no member:
+        // the checker admits it and the MIR runner drops the walk, so an unequal
+        // companion length must not reach the runtime equal-length guard. Every
+        // source's bounds and written stride were still evaluated and validated
+        // above, including the entry stride abort on an empty axis.
+        if held.iter().all(|walk| matches!(walk, Walk::Range(_)))
+            && held
+                .iter()
+                .any(|walk| matches!(walk, Walk::Range(axis) if axis.empty_implied))
+        {
+            self.depth = base;
+            self.line(out, "}");
+            return Ok(());
         }
         let lengths = held
             .iter()
@@ -1142,6 +1179,13 @@ impl Emitter<'_> {
                 Carrier::Exact
             },
             inclusive_expr: None,
+            empty_implied: implied
+                && implied_empty(
+                    start.constant,
+                    end.constant,
+                    stride,
+                    matches!(kind, HirRangeKind::Inclusive),
+                ),
         })
     }
 
@@ -1237,6 +1281,7 @@ impl Emitter<'_> {
             narrow: None,
             carrier: Carrier::Exact,
             inclusive_expr: Some(format!("{name}.inclusive")),
+            empty_implied: false,
         })
     }
 
