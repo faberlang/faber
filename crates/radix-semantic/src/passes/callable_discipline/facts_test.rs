@@ -240,3 +240,29 @@ functio indirect_plain((numerus) → numerus f, numerus x) → numerus { redde f
         }
     }
 }
+
+#[test]
+fn purity_facts_record_local_effects_and_skip_uninvoked_closures() {
+    let fixture = analyze_source_la(
+        r#"
+functio clean() → numerus { redde 1 }
+functio effect() → vacuum { scribe 1 }
+functio asynchronous() fiet → numerus { redde 1 }
+functio nested() → vacuum {
+    sit () → vacuum f ← () → vacuum ∴ fac { scribe 1 }
+}
+"#,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let facts = scan_fixture(&fixture);
+    for item in &fixture.hir.as_ref().unwrap().items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            assert_eq!(
+                facts[&CallableKey::Function(item.def_id)].intrinsic.is_pure,
+                name == "clean" || name == "nested",
+                "{name}"
+            );
+        }
+    }
+}

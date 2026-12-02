@@ -9,8 +9,8 @@
 //! strictly their signature flags (`InterfaceCallable` / HIR flags), never
 //! cross-module or dynamic body inference.
 //!
-//! Note: `intrinsic.is_pure` is seeded from authored `is_pure` marks for now;
-//! purity falsifier scanning is added in the purity-seeding follow-up.
+//! Purity collection currently records local effects; call contracts are not yet
+//! included, so settled purity must not be used for admission.
 
 use super::alloc::{
     StaticExprAction, classify_static_expr, has_allocating_copy_arg, is_interface_boxing,
@@ -80,6 +80,7 @@ pub(super) fn scan(
         bindings: FxHashMap::default(),
         return_ty: None,
         static_ok: true,
+        pure_ok: true,
         callees: Vec::new(),
     };
 
@@ -132,6 +133,7 @@ struct FactScanner<'a> {
     bindings: FxHashMap<DefId, TypeId>,
     return_ty: Option<TypeId>,
     static_ok: bool,
+    pure_ok: bool,
     callees: Vec<CallableKey>,
 }
 
@@ -165,6 +167,7 @@ impl FactScanner<'_> {
         }
         self.return_ty = func.ret_ty;
         self.static_ok = !func.is_async && !func.is_capturing;
+        self.pure_ok = !func.is_async && !func.is_generator;
         self.callees.clear();
 
         self.visit_block(body);
@@ -172,7 +175,7 @@ impl FactScanner<'_> {
         CallableFacts {
             authored,
             intrinsic: Discipline {
-                is_pure: authored.is_pure,
+                is_pure: self.pure_ok,
                 is_static: self.static_ok,
             },
             callees: std::mem::take(&mut self.callees),
@@ -320,6 +323,19 @@ impl HirVisitor for FactScanner<'_> {
             }
             // Creating a closure does not execute its body.
             return;
+        }
+
+        if matches!(
+            expr.kind,
+            HirExpressionKind::Output(..)
+                | HirExpressionKind::ReadLine(_)
+                | HirExpressionKind::Route { .. }
+                | HirExpressionKind::LegacySuspend(_)
+                | HirExpressionKind::Yield(_)
+                | HirExpressionKind::ReturnAwait(_)
+                | HirExpressionKind::Await(_)
+        ) {
+            self.pure_ok = false;
         }
 
         match classify_static_expr(expr) {
