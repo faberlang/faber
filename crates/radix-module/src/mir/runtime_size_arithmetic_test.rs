@@ -68,7 +68,7 @@ incipit {
 }
 ";
 
-fn dump_with(kernel_lowering: KernelLowering) -> String {
+fn dump_with(kernel_lowering: KernelLowering) -> (String, radix_types::TypeTable) {
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -81,55 +81,100 @@ fn dump_with(kernel_lowering: KernelLowering) -> String {
         MirLoweringOptions { kernel_lowering, ..MirLoweringOptions::default() },
     )
     .expect("MIR lowering and validation succeed");
-    dump_program(lowered.validated.program())
+    (dump_program(lowered.validated.program()), unit.types)
 }
 
-/// `ty#N` ids shift when the type-interning order changes (they moved once already
-/// when tensor conversion element lists were pre-interned), so assertions on lowering
-/// structure drop the digits after `ty#` before matching. Temps (`%N`) are function-local
-/// and keep their numbering.
-fn strip_type_ids(dump: &str) -> String {
-    let mut out = String::with_capacity(dump.len());
-    let mut rest = dump;
-    while let Some(at) = rest.find("ty#") {
-        let digits_after = rest[at + 3..]
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
-        out.push_str(&rest[..at + 3]);
-        rest = &rest[at + 3 + digits_after..];
-    }
-    out.push_str(rest);
-    out
+/// `ty#N` ids shift when the type-interning order changes, so tests read the ids
+/// out of the dump and check the interned types they name instead of hard-coding
+/// the numbers.
+fn conversion_type_ids(line: &str) -> (u32, u32) {
+    let source = line
+        .split_once("runtime ty#")
+        .expect("conversion names its source type")
+        .1;
+    let target = line
+        .split_once(" -> ty#")
+        .expect("conversion names its target type")
+        .1;
+    let parse = |text: &str| -> u32 {
+        text.split(|c: char| !c.is_ascii_digit())
+            .next()
+            .expect("type id has digits")
+            .parse()
+            .expect("type id is numeric")
+    };
+    (parse(source), parse(target))
+}
+
+fn call_result_type_id(line: &str) -> u32 {
+    let result = line
+        .split_once(" -> ty#")
+        .expect("collection call names its result type")
+        .1;
+    result
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .expect("type id has digits")
+        .parse()
+        .expect("type id is numeric")
 }
 
 #[test]
 fn kernel_size_arithmetic_with_runtime_size_binding_lowers_device_form() {
-    let dump = strip_type_ids(&dump_with(KernelLowering::Device));
+    let (dump, types) = dump_with(KernelLowering::Device);
+    let line_with = |needle: &str| {
+        dump.lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing `{needle}` in:\n{dump}"))
+    };
     // The `2` of `NR - 2` converts at its plain-`numerus` MIR carrier into the i64
     // join, and the `.minimus(NR - 1)` receiver lifts to the call's i64 width
     // beside the i32 size read that feeds the argument.
-    assert!(
-        dump.contains("runtime convert runtime ty# -> ty#(const int 2) -> ty#"),
-        "constant width-lift must declare the number carrier:\n{dump}"
+    let constant_line = line_with("(const int 2)");
+    let (constant_source, constant_target) = conversion_type_ids(constant_line);
+    assert_eq!(
+        types.get(radix_types::TypeId(constant_source)),
+        &radix_types::Type::Primitive(radix_types::Primitive::Int),
+        "constant width-lift must declare the plain numerus carrier:\n{dump}"
     );
+    assert_eq!(
+        types.get(radix_types::TypeId(constant_target)),
+        &radix_types::Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::I64),
+        "constant width-lift must land on the i64 join:\n{dump}"
+    );
+
+    let receiver_line = line_with("(%9)");
+    let (_, receiver_target) = conversion_type_ids(receiver_line);
+    let argument_line = line_with("%13 = runtime convert runtime");
     assert!(
-        dump.contains("runtime convert runtime ty# -> ty#(%9) -> ty#"),
+        argument_line.contains("(%12)"),
+        "clamp argument conversion must consume %12 and produce %13:\n{dump}"
+    );
+    let (_, argument_target) = conversion_type_ids(argument_line);
+    let call_line = line_with("runtime collection minimum(%10, %13)");
+    let call_type = call_result_type_id(call_line);
+    assert_eq!(
+        types.get(radix_types::TypeId(call_type)),
+        &radix_types::Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::I64),
+        "clamp call must land at the lifted i64 width:\n{dump}"
+    );
+    assert_eq!(
+        receiver_target, call_type,
         "clamp receiver must lift to the call result width:\n{dump}"
     );
-    assert!(
-        dump.contains("%13 = runtime convert runtime ty# -> ty#(%12) -> ty#"),
-        "clamp argument must lift from the size arithmetic result:\n{dump}"
+    assert_eq!(
+        argument_target, call_type,
+        "clamp argument must lift to the call result width:\n{dump}"
     );
-    assert!(
-        dump.contains("runtime collection minimum(%10, %13) -> ty#"),
-        "clamp call must land at the lifted width:\n{dump}"
+    assert_eq!(
+        constant_target, call_type,
+        "constant and clamp lifts must join at the same width:\n{dump}"
     );
 }
 
 #[test]
 fn kernel_size_arithmetic_with_runtime_size_binding_lowers_host_form() {
-    let dump = dump_with(KernelLowering::Host);
+    let (dump, _) = dump_with(KernelLowering::Host);
     assert!(
         dump.contains("runtime collection minimum("),
         "host form must keep the clamp call:\n{dump}"
@@ -310,6 +355,16 @@ incipit {
     );
     let unit =
         analyze_source(&session, "scalar-methods.fab", source, AnalyzeRequest::default()).expect("analysis succeeds");
+    // Integer arithmetic joins use an explicit i64 value type for a numerus
+    // receiver; it has the same carrier width, but a distinct type id.
+    assert_eq!(
+        unit.types.get(radix_types::TypeId(1)),
+        &radix_types::Type::Primitive(radix_types::Primitive::Int)
+    );
+    assert_eq!(
+        unit.types.get(radix_types::TypeId(36)),
+        &radix_types::Type::SizedNumeric(radix_types::Primitive::Int, radix_types::NumericWidth::I64)
+    );
     let dump = dump_analyzed_unit(unit.application_view()).expect("lowering succeeds");
     assert!(
         dump.contains("runtime collection absolute(_0)"),
@@ -320,8 +375,12 @@ incipit {
         "signum keeps its receiver:\n{dump}"
     );
     assert!(
-        dump.contains("runtime collection minimum(_0, const int 3) -> ty#1"),
+        dump.contains("runtime collection minimum(_0, const int 3) -> ty#36"),
         "numerus clamp keeps its receiver and width:\n{dump}"
+    );
+    assert!(
+        dump.contains("runtime collection maximum(_0, const int 3) -> ty#36"),
+        "numerus maximum keeps its receiver and width:\n{dump}"
     );
     assert!(
         dump.contains("runtime collection minimum(_1, const float 2.5) -> ty#2"),
