@@ -32,7 +32,7 @@ fn reverse(string s) → string {
 
     while i ≻ 0 {
         i ← i - 1
-        out ← out + (s.slice(i, i + 1))
+        out ← out + s[i ‥ i + 1]
     }
 
     return out
@@ -77,7 +77,7 @@ fn count(string s, string pattern) → int {
     # Advance by the query length on a match so overlapping occurrences are
     # intentionally not counted.
     while pos + pattern_length ≼ s.length() {
-        if (s.slice(pos, pos + pattern_length)) ≡ pattern {
+        if s[pos ‥ pos + pattern_length] ≡ pattern {
             count ← count + 1
             pos ← pos + pattern_length
         }
@@ -259,16 +259,16 @@ fn delimiter_end(string document, string delimiter, int search_from) → int {
     mut int pos ← search_from
 
     while pos ≺ document.length() {
-        if (document.slice(pos, pos + 1)) ≡ nl {
+        if document[pos ‥ pos + 1] ≡ nl {
             let int line_start ← pos + 1
 
             if line_start + delim_len ≼ document.length() {
-                if (document.slice(line_start, line_start + delim_len)) ≡ delimiter {
+                if document[line_start ‥ line_start + delim_len] ≡ delimiter {
                     let int line_end ← line_start + delim_len
 
                     if line_end ≡ document.length() then return pos
 
-                    if (document.slice(line_end, line_end + 1)) ≡ nl then return pos
+                    if document[line_end ‥ line_end + 1] ≡ nl then return pos
                 }
             }
         }
@@ -290,11 +290,11 @@ fn trim_trailing_newlines(string s) → string {
     mut int len ← s.length()
     let string nl ← newline()
 
-    while len ≻ 0 and (s.slice(len - 1, len)) ≡ nl {
+    while len ≻ 0 and s[len - 1 ‥ len] ≡ nl {
         len ← len - 1
     }
 
-    return s.slice(0, len)
+    return s[0 ‥ len]
 }
 
 # Name: split_frontmatter (Latin locale: diducta) from deducere, "to lead apart."
@@ -437,8 +437,8 @@ fn split_n(string s, string separator, int limit) → list<string> {
             return out
         }
 
-        out.append(rest.slice(0, pos))
-        rest ← rest.slice(pos + separator.length(), rest.length())
+        out.append(rest[0 ‥ pos])
+        rest ← rest[pos + separator.length() ‥ rest.length()]
         cuts ← cuts + 1
     }
 
@@ -455,7 +455,7 @@ fn index_of(string s, string needle) → int {
     mut int i ← 0
 
     while i + nlen ≼ s.length() {
-        if (s.slice(i, i + nlen)) ≡ needle then return i
+        if s[i ‥ i + nlen] ≡ needle then return i
 
         i ← i + 1
     }

@@ -28,7 +28,7 @@ fn skip_whitespace(string s, int i) → int {
     mut int pos ← i
 
     while pos ≺ s_size {
-        if is_whitespace(s.slice(pos, pos + 1)) {
+        if is_whitespace(s[pos ‥ pos + 1]) {
             pos ← pos + 1
         }
         else then return pos
@@ -114,7 +114,7 @@ fn control_escape(string c) → string {
 }
 
 fn hex_digit(int digit) → string {
-    return "0123456789abcdef".slice(digit, digit + 1)
+    return "0123456789abcdef"[digit ‥ digit + 1]
 }
 
 # =========================================================================

@@ -4,7 +4,7 @@ kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "text"
 canonical = false
-summary = "A text window s.slice(a, b) is infallible and returns the half-open character slice [a, b); out-of-range bounds trap instead of clamping or reporting."
+summary = "A text window s.slice(a, b) is failable on `⇥` (discharged when bounds are proven in range) and returns the half-open character slice [a, b); s[a ‥ b] is the unchecked fatal window."
 syntax = "s.slice(<start>, <end>)"
 related = ["textus", "lista", "at"]
 locale = "en"
@@ -15,30 +15,36 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `s.slice(a, b)` is the half-open window of characters `a` up to `b`.
-#     It is infallible and traps when the window does not lie inside the text:
-#     an end past the length, a negative bound, or a start past the end. The
-#     text is never clamped and never reports on the error channel.
+#   • `s.slice(a, b)` is the failable half-open window of characters `a` up to `b`:
+#     out-of-range, negative, or inverted bounds report on the error channel
+#     (`⊥ <default>`, `do`/`catch`, or `⇥`), matching `list.slice(a, b)` 1-to-1.
+#   • Statically proven bounds (e.g. `0 ‥ s.length()`) discharge the handler
+#     requirement automatically.
 #   • An empty window at a legal position is fine: `s.slice(2, 2)` is "".
 #
 # Common mistakes:
-#   • expecting `"hello".slice(2, 99)` to give "llo" — it traps
-#   • attaching `⊥ <default>` to `s.slice(a, b)` — that is
-#     `SEM011 call_default_on_infallible_call`
+#   • expecting `"hello".slice(2, 99)` to give "llo" — it reports on `⇥`
+#   • calling `s.slice(lo, hi)` with unproven bounds outside `main` without a
+#     handler or `⊥ <default>` — that is `SEM011 failable_call_requires_handler`
 #
 # See also: corpus/reject/textus/slice-default-reject.fab, corpus/keyword/lista/methodi-copiae.fab
 # =============================================================================
 
 fn window(string s, int lo, int hi) → string {
-    return s.slice(lo, hi)
+    return s.slice(lo, hi) ⊥ ""
+}
+
+fn whole(string s) → string {
+    return s.slice(0, s.length())
 }
 
 main {
     let string s ← "héllo"
     print s.slice(1, 3)
     print s.slice(2, 2)
-    print s.slice(0, 5)
+    print whole(s)
     print window(s, 1, 4)
+    print window(s, 2, 99)
 }
 
 +++ text stdout
@@ -46,3 +52,4 @@ main {
 
 héllo
 éll
+

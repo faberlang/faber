@@ -1,0 +1,87 @@
++++ toml
+term = "ascii"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
+category = "text"
+canonical = false
+summary = "Full text method surface, uniform `char` reads, and flow-discharged `.at()` / `.slice()` on bare `ascii`."
+syntax = "let ascii a ← ' Hello '; a.trim() | a[1] | a.get(1) | a.at(1) | a.slice(1, 4)"
+related = ["ascii", "ascii-methods", "textus", "littera"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ascii — full text method surface on bare `ascii`
+# =============================================================================
+#
+# What this teaches:
+#   • Bare `ascii` exposes the full text method surface alongside `.cursor()`:
+#     length, is_empty, slice, get, at, uppercase, lowercase, trim, contains,
+#     starts_with, ends_with, replace, split, and escape.
+#   • Element reads (`a[i]`, `a.get(i)`, `a.at(i)`) uniformly yield `char` /
+#     `char ∪ none` / `char ⇥ E`.
+#   • Flow range checks discharge `.at(i)` and `.slice(lo, hi)` on bare `ascii`.
+#
+# See also: ascii-methods, textus, slice-window
+# =============================================================================
+
+fn proven_ops(ascii a, int lo, int hi) → string {
+    if lo ≽ 0 and lo ≼ hi and hi ≼ a.length() {
+        return a.slice(lo, hi)
+    }
+
+    return ""
+}
+
+fn proven_char(ascii a, int i) → char {
+    if i ≽ 0 and i ≺ a.length() {
+        return a.at(i)
+    }
+
+    return '?'
+}
+
+main {
+    let ascii a ← ' Hello '
+    let char c0 ← a[1]
+    let char c1 ← a.get(1) coalesce '?'
+    let char c2 ← a.at(1) ⊥ '?'
+    let char c3 ← a.at(99) ⊥ '?'
+
+    print a.length(), a.is_empty()
+    print c0
+    print c1
+    print c2
+    print c3
+    print proven_char(a, 1)
+    print proven_char(a, 99)
+    print a[1 ‥ 4]
+    print a.slice(1, 4) ⊥ ""
+    print a.slice(1, 99) ⊥ "oor"
+    print proven_ops(a, 1, 4)
+    print a.trim()
+    print a.uppercase()
+    print a.lowercase()
+    print a.starts_with(' H'), a.ends_with('o '), a.contains('ell')
+    print a.replace('l', 'L')
+    print a.split('l')
+}
+
++++ text stdout
+7 false
+H
+H
+H
+?
+H
+?
+Hel
+Hel
+oor
+Hel
+Hello
+ HELLO 
+ hello 
+true true true
+ HeLLo 
+[" He", "", "o "]

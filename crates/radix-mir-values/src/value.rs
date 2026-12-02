@@ -4822,9 +4822,7 @@ pub fn ascii1_from_scalar(ch: char, span: Span) -> Result<Value, RunnerError> {
     Ok(Value::Ascii(ch as u8))
 }
 
-/// Scalar `[i]` on a text/ascii payload: the i-th Unicode character. An
-/// ASCII character keeps the compact one-byte `ascii<1>` carrier; any other
-/// scalar is a one-character heap text (the one-byte carrier cannot hold it).
+/// Scalar `[i]` on a text/ascii payload: the i-th Unicode scalar (`char` / `littera`).
 /// Counts Unicode scalars, not UTF-8 bytes or grapheme clusters; reaching index `i`
 /// scans the preceding scalars rather than using a byte offset.
 ///
@@ -4836,11 +4834,7 @@ pub fn scalar_text_index(text: &str, index: usize, span: Span) -> Result<Value, 
         .chars()
         .nth(index)
         .ok_or_else(|| RunnerError::internal(span, trap_text::TEXT_INDEX_OUT_OF_BOUNDS))?;
-    if ch.is_ascii() {
-        ascii1_from_scalar(ch, span)
-    } else {
-        Ok(Value::Str(ch.to_string().into()))
-    }
+    Ok(Value::Char(ch))
 }
 
 /// The position a proven index names. The checker showed `0 <= index`, so the

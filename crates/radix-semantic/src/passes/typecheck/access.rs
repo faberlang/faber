@@ -336,15 +336,9 @@ impl TypeChecker<'_> {
                     index_span,
                 ));
             }
-            // An ASCII element is `littera`; the text scalar access contract
-            // instead uses `ascii<1>`. This phase selects types, not runtime traps.
-            if matches!(
-                resolved_kind,
-                Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
-            ) {
-                return self.text_element_type();
-            }
-            return self.ascii_one_type();
+            // Scalar indexing on text and ASCII uniformly yields one Unicode
+            // scalar (`char` / `littera`). This phase selects types, not runtime traps.
+            return self.text_element_type();
         }
         // WHY: bytes[i] is one byte (`numerus<u8>`), O(1). bytes[lo‥hi] is a
         // half-open window that stays `octeti`. Do not reuse the text return

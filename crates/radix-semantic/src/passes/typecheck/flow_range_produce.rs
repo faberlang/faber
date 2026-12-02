@@ -186,7 +186,10 @@ impl TypeChecker<'_> {
             .1;
         matches!(
             self.types.get(peeled),
-            Type::Array(_) | Type::BoundedArray { .. }
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
         ) || self.is_text_family(peeled)
     }
 
@@ -256,6 +259,7 @@ impl TypeChecker<'_> {
             IntrinsicReturnKind::SameAsReceiver => self.builtin_families(receiver),
             IntrinsicReturnKind::ArrayInner => Some(vec![IntrinsicReceiver::List]),
             IntrinsicReturnKind::String => Some(vec![IntrinsicReceiver::String]),
+            IntrinsicReturnKind::Char => Some(vec![IntrinsicReceiver::Char]),
             IntrinsicReturnKind::Int => Some(vec![IntrinsicReceiver::Numeric]),
             _ => None,
         }

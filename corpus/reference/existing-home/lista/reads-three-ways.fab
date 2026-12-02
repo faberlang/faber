@@ -52,8 +52,8 @@ main {
     # at: the element, or a report that a default or a handler takes
     print xs.at(1) ⊥ 0
     print xs.at(far) ⊥ 0
-    print s.at(1) ⊥ "?"
-    print s.at(far) ⊥ "?"
+    print s.at(1) ⊥ '?'
+    print s.at(far) ⊥ '?'
 
     do {
         print xs.at(far)

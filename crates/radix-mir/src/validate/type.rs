@@ -599,7 +599,7 @@ impl Validator<'_, '_> {
         )
     }
 
-    /// Keep text indexing and range windows in the `text` carrier.
+    /// Index text: a range produces a `text` window, a scalar index reads one character (`char`).
     /// Supplied scalar indices or range bounds must be integer-assignable; an
     /// absent index type skips this check. Type errors do not suppress the result.
     fn project_textus_index(
@@ -621,10 +621,10 @@ impl Validator<'_, '_> {
             }
             self.require_numerus_index(index, span, "textus index is not numerus");
         }
-        self.primitive(Primitive::String)
+        self.primitive(Primitive::Char)
     }
 
-    /// Index ascii text: a range keeps the `ascii` carrier, a scalar index reads one character.
+    /// Index ascii text: a range produces a `text` window, a scalar index reads one character.
     /// Supplied scalar indices or range bounds must be integer-assignable; an absent index
     /// type skips this check. Type errors do not suppress the result.
     fn project_ascii_index(
@@ -640,7 +640,7 @@ impl Validator<'_, '_> {
                     span,
                     "ascii index range bounds are not numerus",
                 );
-                return self.primitive(Primitive::Ascii);
+                return self.primitive(Primitive::String);
             }
             self.require_numerus_index(index, span, "ascii index is not numerus");
         }

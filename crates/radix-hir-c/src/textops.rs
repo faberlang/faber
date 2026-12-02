@@ -52,9 +52,6 @@ enum Call {
     /// Replace nonoverlapping occurrences of one text with another. An empty search
     /// text matches at every code-point boundary, including both ends.
     Replace,
-    /// A checked half-open code-point window. Invalid endpoints take the
-    /// failable error channel; the runtime receives only a validated window.
-    Slice,
     /// Read one code point as text; invalid positions trap in the runtime.
     At,
 }
@@ -70,7 +67,7 @@ impl Call {
         match self {
             Call::Length => (Value::Int, Helper::TextRead),
             Call::IsEmpty | Call::Test(_) => (Value::Truth, Helper::TextRead),
-            Call::Case(_) | Call::Trim | Call::Replace | Call::Slice | Call::At => {
+            Call::Case(_) | Call::Trim | Call::Replace | Call::At => {
                 (Value::Text, Helper::TextAlloc)
             }
             Call::Split => (Value::List(Elem::Text), Helper::TextAlloc),
@@ -96,10 +93,6 @@ impl Call {
             Call::Split => format!("faber_text_split(faber_a, {}, {})", o[0].text, o[1].text),
             Call::Replace => format!(
                 "faber_text_replace(faber_a, {}, {}, {})",
-                o[0].text, o[1].text, o[2].text
-            ),
-            Call::Slice => format!(
-                "faber_text_slice(faber_a, {}, {}, {})",
                 o[0].text, o[1].text, o[2].text
             ),
             Call::At => format!("faber_text_at(faber_a, {}, {})", o[0].text, o[1].text),
@@ -189,14 +182,24 @@ impl Emitter<'_> {
                     && index(&operands[1])
                     && index(&operands[2]) =>
             {
-                Call::Slice
+                let mut operands = operands;
+                let prelude = self.sequence(&mut operands)?;
+                return self.checked_text_slice(
+                    &prelude,
+                    &operands[0].text,
+                    &operands[1].text,
+                    &operands[2].text,
+                );
             }
             // The optional read needs a presence-bearing result representation;
             // reusing the trapping `At` helper would erase that distinction.
             MirCollectionOp::Index
                 if count == 2 && texts(0, &operands[..1]) && index(&operands[1]) =>
             {
-                if entry.return_kind == IntrinsicReturnKind::OptionString {
+                if matches!(
+                    entry.return_kind,
+                    IntrinsicReturnKind::OptionString | IntrinsicReturnKind::OptionChar
+                ) {
                     let effect = operands.iter().any(|operand| operand.effect);
                     let mut operands = operands;
                     let prelude = self.sequence(&mut operands)?;
@@ -228,6 +231,43 @@ impl Emitter<'_> {
             text
         };
         Ok(Operand::new(text, value).with_effect(effect))
+    }
+
+    /// Emit a checked failable text slice `s.slice(lo, hi)`: routes out-of-range
+    /// bounds through `fault_route` with `slice_out_of_range lo hi len`.
+    fn checked_text_slice(
+        &mut self,
+        prelude: &str,
+        base: &str,
+        lo: &str,
+        hi: &str,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::TextAlloc);
+        let start = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let end = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let len = format!("faber_w{}", self.temps);
+        self.temps += 1;
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let opening = self.text_literal("slice_out_of_range ")?;
+        let space = self.text_literal(" ")?;
+        let payload = format!(
+            "faber_join(faber_a, 6, {opening}, faber_int_text(faber_a, {start}), {space}, faber_int_text(faber_a, {end}), {space}, faber_int_text(faber_a, {len}))"
+        );
+        let route = self.fault_route(&payload);
+        let body = format!(
+            "int64_t {start} = (int64_t)({lo}); int64_t {end} = (int64_t)({hi}); \
+            int64_t {len} = faber_text_length({base}); const char *{slot} = 0; \
+            if (!({start} >= 0 && {start} <= {end} && {end} <= {len})) {{ {route} }} \
+            else {{ {slot} = faber_text_slice(faber_a, {base}, {start}, {end}); }} {slot};"
+        );
+        Ok(Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Text,
+        )
+        .with_effect(true))
     }
 
     /// Emit a nontrapping text `get`/`accipe`: invalid code-point positions

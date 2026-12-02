@@ -25,10 +25,15 @@ impl FunctionLower<'_, '_> {
             let picked = self.builder.ins().select(none, fallback, lhs.0);
             return Ok((picked, Rep::Opt));
         }
-        if rhs.1 != result {
+        if rhs.1 != result
+            && !matches!(
+                (rhs.1, result),
+                (Rep::Text, Rep::Char) | (Rep::Char, Rep::Text)
+            )
+        {
             return Err(Decline::new("coalesce fallback representation"));
         }
-        let fallback = self.element_bits(rhs.0, rhs.1);
+        let fallback = self.element_bits(rhs.0, result);
         let bits = self
             .call_runtime(&abi::OPT_BITS_OR, &[lhs.0, fallback])?
             .ok_or_else(|| Decline::new("coalesce result"))?;

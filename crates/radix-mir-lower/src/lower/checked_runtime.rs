@@ -576,6 +576,18 @@ impl FunctionBuilder<'_> {
         })
     }
 
+    /// Recognize any text or ASCII receiver (bare or bounded) after payload normalization.
+    pub(super) fn is_text_receiver(&self, receiver: &HirExpression) -> bool {
+        receiver.ty.is_some_and(|ty| {
+            matches!(
+                self.types.get(self.method_receiver_payload_id(ty)),
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+                    | Type::BoundedString { .. }
+                    | Type::BoundedAscii { .. }
+            )
+        })
+    }
+
     /// Call a strict axis-zero slice helper through ordinary failable-call routing.
     ///
     /// `params` contains receiver, start, end, and optional step types. The helper

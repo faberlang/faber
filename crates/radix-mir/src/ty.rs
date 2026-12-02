@@ -346,9 +346,9 @@ pub fn index_projection_result_ty(
         | Type::Tensor(inner, _)
         | Type::Vector(inner, _) => Ok(MirType::semantic(*inner)),
         Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
-        Type::Primitive(Primitive::String) => {
-            Ok(MirType::semantic(types.primitive(Primitive::String)))
-        }
+        Type::Primitive(Primitive::String | Primitive::Ascii)
+        | Type::BoundedAscii { .. }
+        | Type::BoundedString { .. } => Ok(MirType::semantic(types.primitive(Primitive::Char))),
         Type::Primitive(Primitive::Bytes) => types
             .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)
@@ -359,10 +359,6 @@ pub fn index_projection_result_ty(
             .find_sized_numeric(Primitive::Int, NumericWidth::U8)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("bounded octeti element type")),
-        Type::BoundedAscii { .. } => Ok(MirType::semantic(types.primitive(Primitive::Char))),
-        Type::BoundedString { .. } => find_bounded_ascii_one(types)
-            .map(MirType::semantic)
-            .ok_or_else(|| MirTypeError::unsupported("ascii<size 1> element type")),
         Type::Tuple(_) => Err(MirTypeError::not_yet(
             "tuple index projection (use tuple_index_projection for tuple element reads)",
         )),

@@ -1,0 +1,79 @@
++++ toml
+term = "textus"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
+category = "text"
+canonical = false
+summary = "Direct string literal initialization of bounded `string<size N>` slots checked by Unicode scalar count, with uniform `char` reads and failable `.slice()`."
+syntax = "let string<size 8> s ← \"hello\""
+related = ["textus", "ascii", "littera", "slice-window"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# string<size N> — bounded string literal initialization
+# =============================================================================
+#
+# What this teaches:
+#   • A bounded `string<size N>` slot accepts a string literal directly when
+#     its Unicode scalar count is at most `N`.
+#   • Capacity is counted in Unicode scalars, not UTF-8 bytes: `"héll"` has
+#     4 scalars (5 UTF-8 bytes) and fits `string<size 4>`.
+#   • Element reads (`s[i]`, `s.get(i)`, `s.at(i)`) uniformly yield `char` /
+#     `char ∪ none` / `char ⇥ E`, and `.slice(a, b)` is failable while
+#     `s[a ‥ b]` is the unchecked window.
+#
+# See also: textus, slice-window, ascii-methods
+# =============================================================================
+
+fn take_bounded(string<size 4> s) → int {
+    return s.length()
+}
+
+fn make_bounded() → string<size 4> {
+    return "héll"
+}
+
+main {
+    let string<size 8> greeting ← "hello"
+    let string<size 4> accented ← "héll"
+    let string<size 2> pair ← "🚀✨"
+    mut string<size 4> cell ← "ok"
+    cell ← "héll"
+    let int taken ← take_bounded("héll")
+    let string<size 4> made ← make_bounded()
+
+    let char c0 ← accented[1]
+    let char c1 ← accented.get(1) coalesce '?'
+    let char c2 ← accented.at(1) ⊥ '?'
+    let char c3 ← accented.at(99) ⊥ '?'
+
+    print greeting
+    print accented
+    print pair.length()
+    print cell
+    print taken
+    print made
+    print c0
+    print c1
+    print c2
+    print c3
+    print accented.slice(1, 3) ⊥ ""
+    print accented.slice(1, 99) ⊥ "oor"
+    print accented[1 ‥ 3]
+}
+
++++ text stdout
+hello
+héll
+2
+héll
+4
+héll
+é
+é
+é
+?
+él
+oor
+él

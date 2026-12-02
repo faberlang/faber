@@ -549,7 +549,7 @@ pub unsafe extern "C" fn __faber_clif_v1_text_index_opt(
             let mut buffer = [0_u8; 4];
             let character = text_new(arena, found.encode_utf8(&mut buffer).as_bytes());
             arena.put(Present {
-                tag: TAG_TEXT,
+                tag: TAG_CHAR,
                 bits: character as i64,
             })
         }

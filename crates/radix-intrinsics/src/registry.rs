@@ -372,6 +372,10 @@ pub enum IntrinsicReturnKind {
     Int,
     /// A text result, not the receiver element type.
     String,
+    /// A single Unicode scalar (`char` / `littera`).
+    Char,
+    /// A single Unicode scalar or `nihil` for an unavailable element read.
+    OptionChar,
     /// The receiver element or atomic payload type; sparse reads use zero for absent entries.
     Inner,
     /// The map value type `V`, used for the checked `tabula.apud` read.
@@ -1187,12 +1191,12 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // ascii
     intrinsic!(Ascii, "cursor", 0, &[], CursorChar, collection CordCursor),
     // textus
-    intrinsic!(String, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionString, collection Index),
-    // Text follows the same optional/checked read split as lists: a checked result is text,
-    // while an out-of-range index uses the alternate exit.
+    intrinsic!(String, "accipe", 1, &[IntrinsicParamKind::IntIndex], OptionChar, collection Index),
+    // Text follows the same optional/checked element read split as lists: both read a single
+    // Unicode scalar (`char` / `littera`), while an out-of-range index uses the alternate exit.
     MethodIntrinsic {
         failable: true,
-        ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], String, collection Index)
+        ..intrinsic!(String, "apud", 1, &[IntrinsicParamKind::IntIndex], Char, collection Index)
     },
     intrinsic!(String, "continet", 1, &[IntrinsicParamKind::String], Bool, collection Contains),
     intrinsic!(String, "cursor", 0, &[], CursorChar, collection CordCursor),
@@ -1205,14 +1209,19 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(String, "munita", 0, &[], String, collection TextEscape),
     intrinsic!(String, "muta", 2, &[IntrinsicParamKind::String, IntrinsicParamKind::String], String, collection Replace),
     intrinsic!(String, "recide", 0, &[], String, collection Trim),
-    intrinsic!(
-        String,
-        "sectio",
-        2,
-        &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
-        String,
-        collection Slice
-    ),
+    // Text windows share the list `sectio` alternate-exit bounds contract (`failable: true`),
+    // discharged by `flow_range` when `0 <= a <= b <= len` is proven.
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            String,
+            "sectio",
+            2,
+            &[IntrinsicParamKind::IntIndex, IntrinsicParamKind::IntIndex],
+            String,
+            collection Slice
+        )
+    },
     intrinsic!(String, "vacua", 0, &[], Bool, collection IsEmpty),
     // queue (FIFO)
     intrinsic!(Queue, "appende", 1, &[IntrinsicParamKind::Inner], Void, collection Append),

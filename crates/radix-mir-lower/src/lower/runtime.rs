@@ -808,6 +808,7 @@ impl FunctionBuilder<'_> {
             lowered_receiver = self.settle_unsized_float_receiver(receiver, lowered_receiver, expr_ty, expr.span)?;
         }
         // The registry admits bounded cords, but these text intrinsic rows require `textus`.
+        let mut widened_text_receiver = false;
         if is_text_receiver_op(op)
             && let Some(source_ty) = self.expr_ty(receiver)
             && matches!(
@@ -831,6 +832,7 @@ impl FunctionBuilder<'_> {
                 textus,
                 expr.span,
             );
+            widened_text_receiver = true;
         }
         if matches!(op, MirCollectionOp::TensorGet | MirCollectionOp::TensorSet)
             && let Some(lowered) = self.lower_kernel_checked_tensor_access(
@@ -896,10 +898,13 @@ impl FunctionBuilder<'_> {
         // Restore the optional carrier only after the checked read has produced its element.
         let call_ty = match op {
             MirCollectionOp::Length => MirType::semantic(self.types.primitive(Primitive::Int)),
-            MirCollectionOp::Index | MirCollectionOp::TensorGet => self
-                .checked_read_result_type(op, receiver.ty, expr_ty)
-                .or_else(|| self.index_read_result_type(receiver.ty, expr_ty))
-                .unwrap_or(expr_ty),
+            MirCollectionOp::Index | MirCollectionOp::TensorGet => (op == MirCollectionOp::TensorGet
+                || radix_intrinsics::IntrinsicId::from_canonical_key(&method_name)
+                    != Some(radix_intrinsics::IntrinsicId::Get))
+            .then(|| self.checked_read_result_type(op, receiver.ty, expr_ty))
+            .flatten()
+            .or_else(|| self.index_read_result_type(receiver.ty, expr_ty))
+            .unwrap_or(expr_ty),
             // The bound form binds the fresh tensor into an optional slot; the call itself
             // still yields the tensor.
             MirCollectionOp::TensorFill => self
@@ -940,9 +945,12 @@ impl FunctionBuilder<'_> {
             return self.lower_checked_tensor_access(op, lowered_args, &[receiver_ty, index_ty], expr_ty, expr.span);
         }
         if op == MirCollectionOp::Index && method_name == "apud" && args.len() == 1 && self.device.role.is_none() {
-            let (Some(index_ty), Some(receiver_ty)) =
-                (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
-            else {
+            let receiver_ty = if widened_text_receiver {
+                Some(MirType::semantic(self.types.primitive(Primitive::String)))
+            } else {
+                self.checked_tensor_receiver_ty(receiver)
+            };
+            let (Some(index_ty), Some(receiver_ty)) = (self.expr_ty(&args[0].expr), receiver_ty) else {
                 return None;
             };
             let keyed = matches!(self.types.get(receiver_ty.semantic_id()), Type::Map(..) | Type::Ledger(..));
@@ -962,24 +970,30 @@ impl FunctionBuilder<'_> {
             && method_name == "sectio"
             && args.len() == 2
             && self.device.role.is_none()
-            && (self.is_lista_receiver(receiver) || self.is_byte_list_receiver(receiver))
-            && let (Some(start_ty), Some(end_ty), Some(receiver_ty)) = (
-                self.expr_ty(&args[0].expr),
-                self.expr_ty(&args[1].expr),
-                self.checked_tensor_receiver_ty(receiver),
-            )
+            && (self.is_lista_receiver(receiver)
+                || self.is_byte_list_receiver(receiver)
+                || self.is_text_receiver(receiver))
         {
-            let textus = MirType::semantic(self.types.primitive(Primitive::String));
-            let helper =
-                self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
-            return Some(self.lower_failable_call(
-                MirCallee::Function(helper),
-                lowered_args,
-                expr_ty,
-                textus,
-                None,
-                expr.span,
-            ));
+            let receiver_ty = if widened_text_receiver {
+                Some(MirType::semantic(self.types.primitive(Primitive::String)))
+            } else {
+                self.checked_tensor_receiver_ty(receiver)
+            };
+            if let (Some(start_ty), Some(end_ty), Some(receiver_ty)) =
+                (self.expr_ty(&args[0].expr), self.expr_ty(&args[1].expr), receiver_ty)
+            {
+                let textus = MirType::semantic(self.types.primitive(Primitive::String));
+                let helper =
+                    self.push_checked_trim_helper(op, &[receiver_ty, start_ty, end_ty], expr_ty, textus, expr.span);
+                return Some(self.lower_failable_call(
+                    MirCallee::Function(helper),
+                    lowered_args,
+                    expr_ty,
+                    textus,
+                    None,
+                    expr.span,
+                ));
+            }
         }
         if matches!(
             op,

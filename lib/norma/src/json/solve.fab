@@ -362,7 +362,7 @@ fn scan_integer_part(string wire, int start) → int ⇥ string {
             throw "invalid JSON number at position §"(start)
         }
 
-        while index ≺ wire_size and lexer.is_digit(wire.slice(index, index + 1)) {
+        while index ≺ wire_size and lexer.is_digit(wire[index ‥ index + 1]) {
             index ← index + 1
         }
     }
@@ -414,7 +414,7 @@ fn scan_digits(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size and lexer.is_digit(wire.slice(index, index + 1)) {
+    while index ≺ wire_size and lexer.is_digit(wire[index ‥ index + 1]) {
         index ← index + 1
     }
 

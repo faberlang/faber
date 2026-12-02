@@ -9,6 +9,15 @@ use radix_lexer::Span;
 use radix_types::{Primitive, Type};
 
 impl Validator<'_, '_> {
+    fn is_text_like_receiver(&self, ty: MirType) -> bool {
+        matches!(
+            self.type_kind(ty),
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+                | Type::BoundedString { .. }
+                | Type::BoundedAscii { .. }
+        )
+    }
+
     pub(super) fn validate_text_predicate(
         &mut self,
         scope: &FunctionScope<'_, '_>,
@@ -22,13 +31,10 @@ impl Validator<'_, '_> {
             span,
             "text predicate result is not bivalens",
         );
-        if let Some(receiver_ty) = first_arg_ty {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(Primitive::String),
-                span,
-                "text predicate receiver is not textus",
-            );
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text predicate receiver is not textus");
         }
         if let Some(arg) = call.args.get(1)
             && let Some(arg_ty) = self.validate_operand(scope, arg, span)
@@ -87,13 +93,10 @@ impl Validator<'_, '_> {
             span,
             "text transform result is not textus",
         );
-        if let Some(receiver_ty) = first_arg_ty {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(Primitive::String),
-                span,
-                "text transform receiver is not textus",
-            );
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text transform receiver is not textus");
         }
     }
 
@@ -104,13 +107,10 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        if let Some(receiver_ty) = first_arg_ty {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(Primitive::String),
-                span,
-                "text split receiver is not textus",
-            );
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text split receiver is not textus");
         }
         if let Some(separator) = call.args.get(1)
             && let Some(separator_ty) = self.validate_operand(scope, separator, span)
@@ -141,13 +141,10 @@ impl Validator<'_, '_> {
             span,
             "text replace result is not textus",
         );
-        if let Some(receiver_ty) = first_arg_ty {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(Primitive::String),
-                span,
-                "text replace receiver is not textus",
-            );
+        if let Some(receiver_ty) = first_arg_ty
+            && !self.is_text_like_receiver(receiver_ty)
+        {
+            self.error(span, "text replace receiver is not textus");
         }
         for arg in call.args.iter().skip(1).take(2) {
             if let Some(arg_ty) = self.validate_operand(scope, arg, span) {
@@ -321,18 +318,17 @@ impl Validator<'_, '_> {
         call: &MirRuntimeCall,
         span: Span,
     ) {
-        let receiver = if matches!(op, MirCollectionOp::RegexReplace) {
-            Primitive::Regex
-        } else {
-            Primitive::String
-        };
         if let Some(receiver_ty) = first_arg_ty {
-            self.require_exact(
-                receiver_ty,
-                self.primitive(receiver),
-                span,
-                "regex text operation receiver type mismatch",
-            );
+            if matches!(op, MirCollectionOp::RegexReplace) {
+                self.require_exact(
+                    receiver_ty,
+                    self.primitive(Primitive::Regex),
+                    span,
+                    "regex text operation receiver type mismatch",
+                );
+            } else if !self.is_text_like_receiver(receiver_ty) {
+                self.error(span, "regex text operation receiver type mismatch");
+            }
         }
         self.require_exact(
             call.return_ty,

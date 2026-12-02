@@ -310,9 +310,33 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .map_err(|error| index_failure(error, idx, text.chars().count()))
             }
             Value::Ascii(byte) => {
+                if let Some((start, end)) = window_bounds(index, span)? {
+                    let Some((start, end)) = window_inside(start, end, 1) else {
+                        return Err(window_failure(
+                            RunnerError::internal_with_issue(
+                                span,
+                                text_window_outside(start, end, 1),
+                                "runner_text_range_out_of_bounds",
+                            )
+                            .with_fault_identity(
+                                &Trap::TextWindowOutOfBounds { start, end, len: 1 },
+                            ),
+                            start,
+                            end,
+                            1,
+                        ));
+                    };
+                    let _ = window_step(index, span)?;
+                    let window = if start < end {
+                        char::from(byte).to_string()
+                    } else {
+                        String::new()
+                    };
+                    return Ok(Value::Str(window.into()));
+                }
                 let idx = index.as_index(span)?;
                 if idx == 0 {
-                    Ok(Value::Ascii(byte))
+                    Ok(Value::Char(char::from(byte)))
                 } else {
                     Err(index_failure(
                         RunnerError::trap(span, &Trap::TextIndexOutOfBounds),
@@ -412,7 +436,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 .and_then(|idx| crate::value::scalar_text_index(&text, idx, span).ok())
                 .unwrap_or(Value::Nil)),
             Value::Ascii(byte) => Ok(optional_index
-                .and_then(|idx| (idx == 0).then_some(Value::Ascii(byte)))
+                .and_then(|idx| (idx == 0).then_some(Value::Char(char::from(byte))))
                 .unwrap_or(Value::Nil)),
             Value::Octeti(bytes) => Ok(optional_index
                 .and_then(|idx| bytes.get(idx).copied())

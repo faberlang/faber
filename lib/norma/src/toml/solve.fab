@@ -95,7 +95,7 @@ fn skip_space(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    while index ≺ wire_size and is_space(wire.slice(index, index + 1)) {
+    while index ≺ wire_size and is_space(wire[index ‥ index + 1]) {
         index ← index + 1
     }
 
@@ -106,8 +106,8 @@ fn skip_comment(string wire, int start) → int {
     let int wire_size ← wire.length()
     mut int index ← start
 
-    if index ≺ wire_size and (wire.slice(index, index + 1)) ≡ "#" {
-        while index ≺ wire_size and not is_newline(wire.slice(index, index + 1)) {
+    if index ≺ wire_size and wire[index ‥ index + 1] ≡ "#" {
+        while index ≺ wire_size and not is_newline(wire[index ‥ index + 1]) {
             index ← index + 1
         }
     }
@@ -120,7 +120,7 @@ fn skip_ignored(string wire, int start) → int {
     mut int index ← start
 
     while index ≺ wire_size {
-        let string c ← wire.slice(index, index + 1)
+        let string c ← wire[index ‥ index + 1]
 
         if is_space(c) or is_newline(c) {
             index ← index + 1
@@ -418,11 +418,11 @@ fn looks_like_datetime(string wire, int start) → bool {
 
     if start + 10 ≻ wire_size then return false
 
-    let string token ← wire.slice(start, start + 10)
+    let string token ← wire[start ‥ start + 10]
 
-    if (token.slice(4, 5)) ≢ "-" or (token.slice(7, 8)) ≢ "-" then return false
+    if token[4 ‥ 5] ≢ "-" or token[7 ‥ 8] ≢ "-" then return false
 
-    return is_digit(token.slice(0, 1))
+    return is_digit(token[0 ‥ 1])
 }
 
 fn parse_datetime(string wire, int start) → cursor.Scan ⇥ string {

@@ -927,8 +927,8 @@ impl TypeChecker<'_> {
                     self.float_type()
                 }
             }
-            HirLiteral::String(_) => self.text_type(),
-            HirLiteral::Ascii(sym) => self.check_ascii_literal(*sym, span, expected),
+            HirLiteral::String(sym) => self.check_string_literal(*sym, span, expected, member),
+            HirLiteral::Ascii(sym) => self.check_ascii_literal(*sym, span, expected, member),
             HirLiteral::Bytes(sym) => self.check_bytes_literal(*sym, span),
             HirLiteral::JsonValue(value) => self.check_json_value_literal(value, span, expected),
             // Regex engine syntax is target-specific: this phase checks no
@@ -1172,6 +1172,52 @@ impl TypeChecker<'_> {
         self.interner.map(|interner| interner.resolve(sym))
     }
 
+    /// Check a string literal against an optional bounded `string<size N>` slot.
+    ///
+    /// Counts decoded Unicode scalars (never UTF-8 bytes). When a concrete
+    /// bounded capacity is expected, rejects payloads over capacity with
+    /// `textus_literal_too_long` and otherwise retains the bounded carrier type.
+    /// Without a concrete bounded expectation (or interner), returns bare
+    /// `textus`.
+    fn check_string_literal(
+        &mut self,
+        sym: Symbol,
+        span: radix_lexer::Span,
+        expected: Option<TypeId>,
+        member: Option<TypeId>,
+    ) -> TypeId {
+        let Some(raw) = self.interned_literal_payload(sym) else {
+            return self.text_type();
+        };
+        let scalar_count = radix_lexer::string_literal::decode_textus_literal(raw)
+            .chars()
+            .count() as u64;
+        let bounded_slot = [expected, member].into_iter().flatten().find_map(|slot| {
+            let resolved = self.resolve_inferred_type(slot);
+            let (_, payload) = self.types.peel_access_marker(resolved);
+            let payload = self.resolve_inferred_type(payload);
+            match self.types.get(payload) {
+                Type::BoundedString { capacity } => Some((payload, *capacity)),
+                _ => None,
+            }
+        });
+        if let Some((slot_ty, capacity)) = bounded_slot {
+            let resolved_capacity = self.resolve_index(capacity);
+            if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
+                if scalar_count > *capacity {
+                    self.invalid_operand_types_with_args(
+                        "textus_literal_too_long",
+                        span,
+                        &[("capacity", capacity.to_string())],
+                    );
+                    return self.error_type;
+                }
+                return slot_ty;
+            }
+        }
+        self.text_type()
+    }
+
     /// Decode ASCII payloads, retaining a concrete expected capacity when it fits.
     ///
     /// Decode/capacity failures append operand diagnostics and return the error
@@ -1183,6 +1229,7 @@ impl TypeChecker<'_> {
         sym: Symbol,
         span: radix_lexer::Span,
         expected: Option<TypeId>,
+        member: Option<TypeId>,
     ) -> TypeId {
         let Some(raw) = self.interned_literal_payload(sym) else {
             return self.ascii_type();
@@ -1192,11 +1239,18 @@ impl TypeChecker<'_> {
                 // A bounded expected type is the literal's real carrier
                 // contract. Check concrete capacities here so a literal cannot
                 // silently widen to bare `ascii` before the assignment check.
-                if let Some(expected) = expected.map(|ty| self.resolve_inferred_type(ty))
-                    && let Type::BoundedAscii { capacity } = self.types.get(expected)
-                {
-                    let capacity = self.resolve_index(*capacity);
-                    if let IndexExpr::Literal(capacity) = self.types.get_index(capacity) {
+                let bounded_slot = [expected, member].into_iter().flatten().find_map(|slot| {
+                    let resolved = self.resolve_inferred_type(slot);
+                    let (_, payload) = self.types.peel_access_marker(resolved);
+                    let payload = self.resolve_inferred_type(payload);
+                    match self.types.get(payload) {
+                        Type::BoundedAscii { capacity } => Some((payload, *capacity)),
+                        _ => None,
+                    }
+                });
+                if let Some((slot_ty, capacity)) = bounded_slot {
+                    let resolved_capacity = self.resolve_index(capacity);
+                    if let IndexExpr::Literal(capacity) = self.types.get_index(resolved_capacity) {
                         if decoded.len() as u64 > *capacity {
                             self.invalid_operand_types_with_args(
                                 "ascii_literal_too_long",
@@ -1207,7 +1261,7 @@ impl TypeChecker<'_> {
                         }
                         // Retaining the concrete carrier lets downstream
                         // consumers distinguish bounded storage from bare ASCII.
-                        return expected;
+                        return slot_ty;
                     }
                 }
 
@@ -1215,8 +1269,10 @@ impl TypeChecker<'_> {
                 // the expected scalar type so consumers do not mistake it for
                 // a one-byte string carrier.
                 if decoded.len() == 1
-                    && let Some(expected) = expected
-                    && self.is_littera(expected)
+                    && [expected, member]
+                        .into_iter()
+                        .flatten()
+                        .any(|slot| self.is_littera(slot))
                 {
                     return self.littera_type();
                 }

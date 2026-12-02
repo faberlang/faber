@@ -1240,6 +1240,30 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                             crate::text_slice::slice_text_by_characters(&text, start, end).into(),
                         ))
                     }
+                    Value::Ascii(byte) => {
+                        if start > end || end > 1 {
+                            let (start, end) = (start as i128, end as i128);
+                            return Err(window_failure(
+                                RunnerError::internal_with_issue(
+                                    span,
+                                    text_window_outside(start, end, 1),
+                                    "runner_text_range_out_of_bounds",
+                                )
+                                .with_fault_identity(
+                                    &Trap::TextWindowOutOfBounds { start, end, len: 1 },
+                                ),
+                                start,
+                                end,
+                                1,
+                            ));
+                        }
+                        let window = if start < end {
+                            char::from(byte).to_string()
+                        } else {
+                            String::new()
+                        };
+                        Ok(Value::Str(window.into()))
+                    }
                     Value::ComplexList(_) => Err(RunnerError::internal_with_issue(
                         span,
                         "packed complex list slice is not implemented",

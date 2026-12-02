@@ -260,11 +260,12 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         Type::Primitive(Primitive::String) | Type::BoundedString { .. } => {
             &[IntrinsicReceiver::String]
         }
-        Type::Primitive(Primitive::Ascii) => &[IntrinsicReceiver::Ascii],
-        // Include Textus here, not just in method lookup: locale authorization is also
-        // family-scoped and must see bounded ASCII's shared text vocabulary. Bare ASCII
-        // remains cursor-only.
-        Type::BoundedAscii { .. } => &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String],
+        // Include String alongside Ascii for both bare and bounded ASCII so
+        // locale authorization and method dispatch expose the full text method
+        // surface alongside `.cursor()`.
+        Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. } => {
+            &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
+        }
         Type::Primitive(Primitive::Regex) => &[IntrinsicReceiver::Regex],
         Type::Primitive(Primitive::Match) => &[IntrinsicReceiver::Match],
         Type::Primitive(Primitive::Int)

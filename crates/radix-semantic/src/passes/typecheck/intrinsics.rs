@@ -2540,6 +2540,11 @@ fn resolve_return_type(
             resolve_rounding_return_type(checker, ctx.receiver_ty, ctx.expected_ty)
         }
         IntrinsicReturnKind::String => checker.text_type(),
+        IntrinsicReturnKind::Char => checker.text_element_type(),
+        IntrinsicReturnKind::OptionChar => {
+            let ch = checker.text_element_type();
+            checker.types.option(ch)
+        }
         IntrinsicReturnKind::NumericInner | IntrinsicReturnKind::NumericSum => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;

@@ -58,7 +58,7 @@ impl FunctionLower<'_, '_> {
             let character = self
                 .call_runtime(&abi::TEXT_INDEX, &[handle, index])?
                 .ok_or_else(|| Decline::new("text index result"))?;
-            (Some(character), Rep::Text)
+            (Some(character), Rep::Char)
         };
         self.finish_collection(destination, result)
     }

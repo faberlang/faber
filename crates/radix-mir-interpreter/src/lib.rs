@@ -3339,6 +3339,11 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
         (MirConstant::Ascii(symbol), Value::Ascii(right)) => {
             decode_ascii_payload(interner.resolve(*symbol)).as_bytes() == [*right]
         }
+        (MirConstant::Ascii(symbol), Value::Char(right)) => {
+            let decoded = decode_ascii_payload(interner.resolve(*symbol));
+            let mut chars = decoded.chars();
+            chars.next() == Some(*right) && chars.next().is_none()
+        }
         (MirConstant::Regex { pattern, flags }, Value::Regex(right)) => {
             regex_pattern(
                 interner.resolve(*pattern),

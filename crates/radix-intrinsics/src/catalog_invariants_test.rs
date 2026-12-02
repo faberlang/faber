@@ -111,6 +111,7 @@ fn macro_rows_keep_default_policy_unless_named() {
         (IntrinsicReceiver::List, "sectio", 1),
         (IntrinsicReceiver::Map, "apud", 1),
         (IntrinsicReceiver::String, "apud", 1),
+        (IntrinsicReceiver::String, "sectio", 2),
         // Issue #2453: Fractus rounding methods report NaN, ±∞, and out-of-i64-range on `⇥ textus`.
         (IntrinsicReceiver::Float, "floor", 0),
         (IntrinsicReceiver::Float, "round", 0),
@@ -505,10 +506,14 @@ fn receivers_for_type_maps_semantic_families() {
         receivers_for_type(&bounded_textus),
         &[IntrinsicReceiver::String]
     );
+    let bare_ascii = Type::Primitive(Primitive::Ascii);
+    assert_eq!(
+        receivers_for_type(&bare_ascii),
+        &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
+    );
     let bounded_ascii = Type::BoundedAscii { capacity };
-    // ascii<N> shares the textus cord vocabulary, so the family list names
-    // Textus too: a family-scoped consumer (the locale pack's surface spelling
-    // lookup) must see `length` / `is_empty` on it.
+    // Bare and bounded ASCII share the textus cord vocabulary alongside `.cursor()`,
+    // so family-scoped consumers (such as locale pack spelling lookup) see every text method.
     assert_eq!(
         receivers_for_type(&bounded_ascii),
         &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
@@ -1140,13 +1145,23 @@ fn tensor_slice_rows_are_failable_and_keep_the_tensor_slice_operation() {
     }
 }
 
-/// Text `sectio` is infallible and traps on out-of-range bounds rather than
-/// reporting on `⇥`.
+/// Text `sectio` is failable (`⇥ E`), matching `List.sectio`, and `accipe` /
+/// `apud` read `OptionChar` / `Char`.
 #[test]
-fn text_slice_row_is_infallible() {
-    let row = lookup_method(IntrinsicReceiver::String, "sectio", 2).expect("textus sectio");
-    assert!(!row.failable);
-    assert_eq!(mir_collection_op(row), Some(MirCollectionOp::Slice));
+fn text_slice_and_element_read_rows_match_ruling_5673() {
+    let slice = lookup_method(IntrinsicReceiver::String, "sectio", 2).expect("textus sectio");
+    assert!(slice.failable);
+    assert_eq!(mir_collection_op(slice), Some(MirCollectionOp::Slice));
+
+    let get = lookup_method(IntrinsicReceiver::String, "accipe", 1).expect("textus accipe");
+    assert!(!get.failable);
+    assert_eq!(get.return_kind, IntrinsicReturnKind::OptionChar);
+    assert_eq!(mir_collection_op(get), Some(MirCollectionOp::Index));
+
+    let at = lookup_method(IntrinsicReceiver::String, "apud", 1).expect("textus apud");
+    assert!(at.failable);
+    assert_eq!(at.return_kind, IntrinsicReturnKind::Char);
+    assert_eq!(mir_collection_op(at), Some(MirCollectionOp::Index));
 }
 
 #[test]

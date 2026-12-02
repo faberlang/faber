@@ -76,7 +76,7 @@ fn hex_string(int n) → string {
 
     while v ≻ 0 {
         let int d ← v % 16
-        acc ← (digits.slice(d, d + 1)) + acc
+        acc ← digits[d ‥ d + 1] + acc
         v ← v / 16
     }
 

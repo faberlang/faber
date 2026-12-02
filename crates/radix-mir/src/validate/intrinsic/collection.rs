@@ -1059,7 +1059,9 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         match self.type_kind(receiver_ty) {
-            Type::Primitive(Primitive::String) => {
+            Type::Primitive(Primitive::String | Primitive::Ascii)
+            | Type::BoundedString { .. }
+            | Type::BoundedAscii { .. } => {
                 self.require_exact(
                     return_ty,
                     self.primitive(Primitive::String),

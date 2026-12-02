@@ -210,11 +210,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     | (
                         Value::Str(_),
                         Type::Primitive(Primitive::String | Primitive::Ascii)
+                            | Type::BoundedString { .. }
+                            | Type::BoundedAscii { .. }
                     )
                     | (
                         Value::Ascii(_),
                         Type::Primitive(Primitive::Ascii) | Type::BoundedAscii { .. }
                     )
+                    | (Value::Char(_), Type::Primitive(Primitive::Char))
                     | (
                         Value::Octeti(_),
                         Type::Primitive(Primitive::Bytes)

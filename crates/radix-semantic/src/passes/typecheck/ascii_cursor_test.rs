@@ -17,7 +17,10 @@ fn ascii_cursor_type_is_cursor_of_character() {
     let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
     let ascii = checker.ascii_type();
     let ascii_ty = checker.types.get(ascii).clone();
-    assert_eq!(receivers_for_type(&ascii_ty), &[IntrinsicReceiver::Ascii]);
+    assert_eq!(
+        receivers_for_type(&ascii_ty),
+        &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
+    );
     let entry = lookup_method_for_type(&ascii_ty, "cursor", 0).expect("ascii.cursor");
     assert_eq!(entry.return_kind, IntrinsicReturnKind::CursorChar);
     let element = checker.text_element_type();

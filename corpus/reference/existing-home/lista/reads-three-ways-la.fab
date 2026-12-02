@@ -52,8 +52,8 @@ incipit {
     # apud: the element, or a report that a default or a handler takes
     nota xs.apud(1) ⊥ 0
     nota xs.apud(far) ⊥ 0
-    nota s.apud(1) ⊥ "?"
-    nota s.apud(far) ⊥ "?"
+    nota s.apud(1) ⊥ '?'
+    nota s.apud(far) ⊥ '?'
 
     fac {
         nota xs.apud(far)

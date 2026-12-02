@@ -42,7 +42,7 @@ fn slice_binding_mixed_ascii_order_rejects() {
             r#"
 incipit {
     sit textus s ← "az"
-    sit textus c ← s.sectio(0, 1)
+    sit textus c ← s.sectio(0, 1) ⊥ ""
     si c ≽ 'a' { nota "ok" }
 }
 "#,

@@ -269,7 +269,10 @@ fn ascii_cursor_is_registered_as_cord_cursor() {
     let types = TypeTable::new();
     let ascii = types.get(types.primitive(Primitive::Ascii));
 
-    assert_eq!(receivers_for_type(ascii), &[IntrinsicReceiver::Ascii]);
+    assert_eq!(
+        receivers_for_type(ascii),
+        &[IntrinsicReceiver::Ascii, IntrinsicReceiver::String]
+    );
     let cursor = lookup_method_for_type(ascii, "cursor", 0).expect("ascii cursor");
     assert_eq!(cursor.receiver, IntrinsicReceiver::Ascii);
     assert_eq!(cursor.return_kind, super::IntrinsicReturnKind::CursorChar);
