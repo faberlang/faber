@@ -829,6 +829,121 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     let def = |expr: &HirExpression, want: u32| matches!(&expr.kind, HirExpressionKind::Path(radix_hir::DefId(v)) if *v == want);
     assert!(def(got.y, 4) && def(got.x, 5) && def(got.w, 6));
 
+    // The hand-written accumulator has the same product term and range as the reduction.
+    let mut accumulator_loop = loop_with(Vec::new(), None);
+    let HirExpressionKind::For { body, .. } = &mut accumulator_loop.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(store) = &mut body.statements[0].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Assign(_, value) = &mut store.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Reduction { source, body: Some(term_body), .. } = &value.kind else {
+        unreachable!()
+    };
+    let source = source.clone();
+    let HirStatementKind::Return(Some(term)) = &term_body.statements[0].kind else {
+        unreachable!()
+    };
+    let term = term.clone();
+    let acc = radix_hir::DefId(77);
+    *value = Box::new(path(HirId(100), acc, Some(f32_ty)));
+    let store = body.statements[0].clone();
+    let local = HirStatement {
+        id: HirId(101),
+        span,
+        kind: HirStatementKind::Local(radix_hir::HirLocal {
+            def_id: acc,
+            name: radix_lexer::Symbol(77),
+            ty: Some(f32_ty),
+            init: Some(HirExpression {
+                id: HirId(102),
+                kind: HirExpressionKind::Literal(HirLiteral::FloatText { value: 0.0, text: radix_lexer::Symbol(78) }),
+                ty: Some(f32_ty),
+                span,
+            }),
+            mutable: true,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: radix_hir::HirLocalSize::None,
+        }),
+    };
+    let update = HirExpression {
+        id: HirId(103),
+        ty: Some(vacuum_ty),
+        span,
+        kind: HirExpressionKind::Assign(
+            Box::new(path(HirId(104), acc, Some(f32_ty))),
+            Box::new(HirExpression {
+                id: HirId(105),
+                ty: Some(f32_ty),
+                span,
+                kind: HirExpressionKind::Binary(
+                    HirBinOp::Add,
+                    Box::new(path(HirId(106), acc, Some(f32_ty))),
+                    Box::new(term),
+                ),
+            }),
+        ),
+    };
+    let inner = HirExpression {
+        id: HirId(107),
+        ty: Some(vacuum_ty),
+        span,
+        kind: HirExpressionKind::For {
+            mode: HirForMode::Range,
+            coordinates: vec![],
+            filum: None,
+            binding: k,
+            binding_name: radix_lexer::Symbol(11),
+            binding_ty: None,
+            iter: source,
+            guard_prelude_len: 0,
+            until: None,
+            filter: None,
+            body: HirBlock::simple(
+                vec![HirStatement { id: HirId(108), kind: HirStatementKind::Expr(update), span }],
+                None,
+                span,
+            ),
+            mutable: false,
+        },
+    };
+    body.statements = vec![
+        local,
+        HirStatement { id: HirId(109), kind: HirStatementKind::Expr(inner), span },
+        store,
+    ];
+    assert!(
+        FunctionBuilder::new(&types)
+            .contraction(&accumulator_loop)
+            .is_some()
+    );
+    let mut nonzero = accumulator_loop.clone();
+    let HirExpressionKind::For { body, .. } = &mut nonzero.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Local(local) = &mut body.statements[0].kind else {
+        unreachable!()
+    };
+    local.init.as_mut().unwrap().kind = HirExpressionKind::Literal(HirLiteral::Float(1.0));
+    assert!(FunctionBuilder::new(&types).contraction(&nonzero).is_none());
+    let mut guarded = accumulator_loop.clone();
+    let HirExpressionKind::For { body, .. } = &mut guarded.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::For { guard_prelude_len, .. } = &mut inner.kind else {
+        unreachable!()
+    };
+    *guard_prelude_len = 1;
+    assert!(FunctionBuilder::new(&types).contraction(&guarded).is_none());
+
     // Control: the enclosing route must specialize the same loop end to end.
     // The recognizer's match hands `lower_contraction` the product, and the
     // copy `y ⇇ x ⋅ w` must lower with the operands bound and no error.

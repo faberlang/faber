@@ -956,10 +956,66 @@ impl FunctionBuilder<'_> {
             (path(first)? == first_index && path(second)? == second_index).then_some(&**object)
         };
         let y_def = path(iter)?;
-        if body.expr.is_some() || body.statements.len() != 1 {
+        if body.expr.is_some() {
             return None;
         }
-        let HirStatementKind::Expr(store) = &body.statements[0].kind else {
+        // Both forms end in a single store; only the accumulator form has preceding statements.
+        let (store, accumulator) = match body.statements.as_slice() {
+            [store] => (store, None),
+            [local, loop_stmt, store] => {
+                let HirStatementKind::Local(local) = &local.kind else {
+                    return None;
+                };
+                if !local.mutable || local.is_await || local.runtime_provided || local.await_store.is_some() {
+                    return None;
+                }
+                let init = local.init.as_ref()?;
+                if !matches!(init.kind, HirExpressionKind::Literal(HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. }) if v.to_bits() == 0.0f64.to_bits())
+                {
+                    return None;
+                }
+                let HirStatementKind::Expr(loop_expr) = &loop_stmt.kind else {
+                    return None;
+                };
+                let HirExpressionKind::For {
+                    mode: HirForMode::Range,
+                    coordinates,
+                    filum: None,
+                    binding,
+                    iter,
+                    guard_prelude_len: 0,
+                    until: None,
+                    filter: None,
+                    body: loop_body,
+                    mutable: false,
+                    ..
+                } = &loop_expr.kind
+                else {
+                    return None;
+                };
+                if !coordinates.is_empty() || loop_body.expr.is_some() || loop_body.statements.len() != 1 {
+                    return None;
+                }
+                let HirStatementKind::Expr(update) = &loop_body.statements[0].kind else {
+                    return None;
+                };
+                let HirExpressionKind::Assign(target, value) = &update.kind else {
+                    return None;
+                };
+                if path(target)? != local.def_id {
+                    return None;
+                }
+                let HirExpressionKind::Binary(HirBinOp::Add, acc, term) = &value.kind else {
+                    return None;
+                };
+                if path(acc)? != local.def_id {
+                    return None;
+                }
+                (store, Some((local.def_id, *binding, &**iter, &**term, init, local.ty)))
+            }
+            _ => return None,
+        };
+        let HirStatementKind::Expr(store) = &store.kind else {
             return None;
         };
         let HirExpressionKind::Assign(target, value) = &store.kind else {
@@ -968,28 +1024,41 @@ impl FunctionBuilder<'_> {
         if path(indexed(target, *row_index, *column_index)?)? != y_def {
             return None;
         }
-        let HirExpressionKind::Reduction {
-            op: HirReductionOp::Sum,
-            source,
-            coordinates: reduce_coordinates,
-            group: None,
-            filum: false,
-            binding: Some((inner_index, _)),
-            body: Some(term_body),
-            identity: None,
-            prelude,
-            raw_binding,
-            ..
-        } = &value.kind
-        else {
-            return None;
+        let (inner_index, source, term, init) = if let Some((acc, inner, source, term, init, local_ty)) = accumulator {
+            if path(value)? != acc {
+                return None;
+            }
+            (inner, source, term, Some((init, local_ty, value.ty)))
+        } else {
+            let HirExpressionKind::Reduction {
+                op: HirReductionOp::Sum,
+                source,
+                coordinates: reduce_coordinates,
+                group: None,
+                filum: false,
+                binding: Some((inner, _)),
+                body: Some(term_body),
+                identity: None,
+                prelude,
+                raw_binding,
+                ..
+            } = &value.kind
+            else {
+                return None;
+            };
+            if !prelude.is_empty()
+                || raw_binding.is_some()
+                || !reduce_coordinates.is_empty()
+                || term_body.expr.is_some()
+                || term_body.statements.len() != 1
+            {
+                return None;
+            }
+            let HirStatementKind::Return(Some(term)) = &term_body.statements[0].kind else {
+                return None;
+            };
+            (*inner, &**source, term, None)
         };
-        if !prelude.is_empty() || raw_binding.is_some() {
-            return None;
-        }
-        if !reduce_coordinates.is_empty() || term_body.expr.is_some() || term_body.statements.len() != 1 {
-            return None;
-        }
         let HirExpressionKind::Range { start, end, step: None, kind: HirRangeKind::Exclusive, .. } = &source.kind
         else {
             return None;
@@ -997,16 +1066,13 @@ impl FunctionBuilder<'_> {
         if !matches!(start.kind, HirExpressionKind::Literal(HirLiteral::Int(0))) {
             return None;
         }
-        let HirStatementKind::Return(Some(term)) = &term_body.statements[0].kind else {
-            return None;
-        };
         let HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) = &term.kind else {
             return None;
         };
         let factors = |left: &'h HirExpression, right: &'h HirExpression| {
             Some((
-                indexed(left, *row_index, *inner_index)?,
-                indexed(right, *inner_index, *column_index)?,
+                indexed(left, *row_index, inner_index)?,
+                indexed(right, inner_index, *column_index)?,
             ))
         };
         let (left_factor, right_factor) = factors(lhs, rhs).or_else(|| factors(rhs, lhs))?;
@@ -1035,7 +1101,13 @@ impl FunctionBuilder<'_> {
             self.normalized_type(y_element),
             radix_types::Type::Primitive(Primitive::Float) | radix_types::Type::SizedNumeric(Primitive::Float, _)
         );
-        if !float || left_element != y_element || right_element != y_element {
+        if !float
+            || left_element != y_element
+            || right_element != y_element
+            || init.is_some_and(|(init, local_ty, value_ty)| {
+                init.ty != Some(y_element) || value_ty != Some(y_element) || local_ty.is_some_and(|ty| ty != y_element)
+            })
+        {
             return None;
         }
         // Extents are compared by value: one size parameter or one literal, however many
