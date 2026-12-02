@@ -5161,14 +5161,14 @@ impl Parser {
             let mut domain = None;
             let mut domain_end = name.span;
             if kind == GenericParamKind::Policy && self.eat(&TokenKind::ElementOf) {
-                domain = Some(self.parse_type_param_domain()?);
-                domain_end = match domain.as_ref() {
-                    Some(TypeParamDomain::Named(ident)) => ident.span,
-                    Some(TypeParamDomain::Members(members)) => members
+                let parsed_domain = self.parse_type_param_domain()?;
+                domain_end = match &parsed_domain {
+                    TypeParamDomain::Named(ident) => ident.span,
+                    TypeParamDomain::Members(members) => members
                         .last()
                         .map_or(self.previous_span(), |last| last.span),
-                    None => name.span,
                 };
+                domain = Some(parsed_domain);
             }
 
             if self.check_keyword_ident(TokenKind::Vel) {
