@@ -860,7 +860,7 @@ fn transpose_is_resident_matmul_rhs(
     destination.projections.is_empty()
         && crate::resident_transpose::resident_transposes(function, validation)
             .iter()
-            .any(|resident| destination.base == MirPlaceBase::Temp(resident.temp))
+            .any(|resident| destination.base == resident.destination_slot())
 }
 
 /// Resolve a dense matmul grid or a runtime marker from the first two operand types.

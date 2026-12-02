@@ -9,8 +9,8 @@
 //!
 //! A transpose is resident when all of these hold:
 //! - it is a `TensorTranspose` call of exactly one unprojected kernel parameter, which no
-//!   statement writes, and its rank-2 result lands in an unprojected temp;
-//! - that temp is read either directly, or only through one bare `Local <- Temp` forward into a
+//!   statement writes, and its rank-2 result lands in an unprojected temp or non-parameter local;
+//! - a temp is read either directly, or through one bare `Local <- Temp` forward into a
 //!   non-parameter local that nothing else writes (the `let` form);
 //! - the view (the temp, or that local) is read exactly once in the whole function, as the
 //!   right operand of a `TensorMatMul` whose left operand is rank 2, and never by a terminator.
@@ -25,14 +25,23 @@ use crate::{
     MirRuntimeCall, MirStatement, MirStatementKind, MirTempId, MirValidationContext, MirValueKind,
 };
 
+/// The destination of the transpose call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResidentTransposeDestination {
+    /// A temporary, possibly forwarded into a local.
+    Temp(MirTempId),
+    /// A local containing the view directly.
+    Local(MirLocalId),
+}
+
 /// One resident transpose: the parameter it reads and the slots that carry the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResidentTranspose {
     /// The kernel parameter whose physical buffer the product reads out-major.
     pub source: MirLocalId,
-    /// The transpose call's result temp.
-    pub temp: MirTempId,
-    /// The `let`-bound local the temp is forwarded into, when the source binds the view.
+    /// The transpose call's destination.
+    pub destination: ResidentTransposeDestination,
+    /// The destination local, or the `let`-bound local the temp is forwarded into.
     pub local: Option<MirLocalId>,
 }
 
@@ -42,7 +51,16 @@ impl ResidentTranspose {
     pub fn view_slot(&self) -> MirPlaceBase {
         match self.local {
             Some(local) => MirPlaceBase::Local(local),
-            None => MirPlaceBase::Temp(self.temp),
+            None => self.destination_slot(),
+        }
+    }
+
+    /// The transpose call destination (which can differ from the forwarded view).
+    #[must_use]
+    pub fn destination_slot(&self) -> MirPlaceBase {
+        match self.destination {
+            ResidentTransposeDestination::Temp(temp) => MirPlaceBase::Temp(temp),
+            ResidentTransposeDestination::Local(local) => MirPlaceBase::Local(local),
         }
     }
 
@@ -64,12 +82,12 @@ impl ResidentTranspose {
                         intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
                         ..
                     },
-            } => destination.projections.is_empty() && destination.base == MirPlaceBase::Temp(self.temp),
+            } => destination.projections.is_empty() && destination.base == self.destination_slot(),
             MirStatementKind::Assign { place, value } => {
                 self.local.is_some_and(|local| {
                     place.projections.is_empty()
                         && place.base == MirPlaceBase::Local(local)
-                        && matches!(&value.kind, MirValueKind::Operand(MirOperand::Temp(t)) if *t == self.temp)
+                        && matches!((&value.kind, self.destination), (MirValueKind::Operand(MirOperand::Temp(t)), ResidentTransposeDestination::Temp(temp)) if *t == temp)
                 })
             }
             _ => false,
@@ -100,7 +118,13 @@ fn resident_transposes_by(
     let statements = || function.blocks.iter().flat_map(|block| &block.statements);
     statements()
         .filter_map(|statement| resident_candidate(function, statement))
-        .filter(|resident| rank2(&MirOperand::Temp(resident.temp)))
+        .filter(|resident| match resident.view_slot() {
+            MirPlaceBase::Temp(temp) => rank2(&MirOperand::Temp(temp)),
+            MirPlaceBase::Local(local) => rank2(&MirOperand::Place(crate::MirPlace {
+                base: MirPlaceBase::Local(local),
+                projections: vec![],
+            })),
+        })
         .filter(|resident| {
             let slot = resident.view_slot();
             let mut product_reads = 0usize;
@@ -161,7 +185,7 @@ pub fn is_resident_transpose_statement(
 }
 
 /// The structural part of the test for one transpose call: a parameter source nothing writes,
-/// an unprojected temp result, and at most one forward into a local nothing else writes.
+/// an unprojected temp or local result, and at most one forward into a local nothing else writes.
 fn resident_candidate(
     function: &MirFunction,
     statement: &MirStatement,
@@ -176,9 +200,6 @@ fn resident_candidate(
             },
     } = &statement.kind
     else {
-        return None;
-    };
-    let MirPlaceBase::Temp(temp) = destination.base else {
         return None;
     };
     if !destination.projections.is_empty() {
@@ -196,18 +217,48 @@ fn resident_candidate(
     {
         return None;
     }
-    let local = if crate::read_analysis::temp_directly_read(function, temp) {
-        None
-    } else {
-        let local = crate::read_analysis::temp_forward_local(function, temp)?;
-        if is_param(function, local) {
-            return None;
+    let (view_destination, local) = match destination.base {
+        MirPlaceBase::Temp(temp) => {
+            let local = if crate::read_analysis::temp_directly_read(function, temp) {
+                None
+            } else {
+                let local = crate::read_analysis::temp_forward_local(function, temp)?;
+                if is_param(function, local) {
+                    return None;
+                }
+                Some(local)
+            };
+            (ResidentTransposeDestination::Temp(temp), local)
         }
-        Some(local)
+        MirPlaceBase::Local(local) if local != source && !is_param(function, local) => {
+            // Do not exempt other writes to the same local, including another transpose.
+            let writes = function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .filter(|s| {
+                    crate::read_analysis::statement_destination_place(s)
+                        .is_some_and(|place| place.base == MirPlaceBase::Local(local))
+                })
+                .count();
+            if writes != 1
+                || function.blocks.iter().any(|block| {
+                    matches!(
+                        &block.terminator.kind,
+                        crate::MirTerminatorKind::TryCall { destination: Some(place), .. }
+                            if place.base == MirPlaceBase::Local(local)
+                    )
+                })
+            {
+                return None;
+            }
+            (ResidentTransposeDestination::Local(local), Some(local))
+        }
+        _ => return None,
     };
     let resident = ResidentTranspose {
         source,
-        temp,
+        destination: view_destination,
         local,
     };
     if let Some(local) = local

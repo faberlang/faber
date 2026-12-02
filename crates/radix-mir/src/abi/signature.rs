@@ -1503,7 +1503,7 @@ fn matmul_runtime_operand_axes(
             let MirPlaceBase::Local(local) = place.base else {
                 return None;
             };
-            // A `let`-bound resident transposed view reads its source parameter out-major.
+            // A resident transposed view reads its source parameter out-major.
             match crate::resident_transpose::resident_transposes(function, validation)
                 .into_iter()
                 .find(|resident| resident.local == Some(local))
