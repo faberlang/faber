@@ -23,6 +23,20 @@ const U8S: &str = "sit u8 a ← 200\nsit u8 b ← 100";
 const I8S: &str = "sit i8 a ← 100\nsit i8 b ← 100";
 
 #[test]
+fn computed_matrix_index_preserves_widened_integer_width() {
+    let decls = "sit numerus i ← 1\nsit numerus k ← 32\nsit numerus q ← 2";
+    assert_eq!(width_of(decls, "i"), Some(I64));
+    assert_eq!(
+        width_of(decls, "i * k"),
+        Some(NumericWidth::SignedBits(128))
+    );
+    assert_eq!(
+        width_of(decls, "i * k + q"),
+        Some(NumericWidth::SignedBits(256))
+    );
+}
+
+#[test]
 fn u8_table_types() {
     assert_eq!(width_of(U8S, "a + b"), Some(U16));
     assert_eq!(width_of(U8S, "a * b"), Some(U16));
