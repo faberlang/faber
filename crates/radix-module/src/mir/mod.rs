@@ -59,6 +59,10 @@ pub mod test_support;
 #[path = "corpus_u64_jit_test.rs"]
 mod corpus_u64_jit_test;
 
+#[cfg(all(test, feature = "mir-clif"))]
+#[path = "corpus_euler_jit_test.rs"]
+mod corpus_euler_jit_test;
+
 #[cfg(test)]
 #[path = "float_literal_receiver_test.rs"]
 mod float_literal_receiver_test;
