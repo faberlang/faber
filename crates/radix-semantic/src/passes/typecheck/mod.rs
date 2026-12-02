@@ -1571,11 +1571,14 @@ impl TypeChecker<'_> {
         &mut self,
         owner: DefId,
         numeric_params: FxHashMap<Symbol, radix_syntax::NumericParamKind>,
+        width_params: FxHashMap<DefId, (Symbol, Option<radix_syntax::NumericParamKind>)>,
         body: impl FnOnce(&mut Self) -> T,
     ) -> T {
         let prev_owner = self.access_state.enter_member_owner(owner);
         let prev_numeric = self.fn_scope.enter_numeric_params(numeric_params);
+        let prev_width_names = self.fn_scope.enter_width_params(width_params);
         let result = body(self);
+        self.fn_scope.enter_width_params(prev_width_names);
         self.fn_scope.restore_numeric_params(prev_numeric);
         self.access_state.restore_member_owner(prev_owner);
         result

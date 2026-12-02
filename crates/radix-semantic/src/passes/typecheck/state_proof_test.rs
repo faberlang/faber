@@ -1149,3 +1149,29 @@ fn size_param_context_maintains_bijection() {
     assert_eq!(ctx.name_for_def(DefId(30)), Some(n));
     assert_eq!(ctx.defs().len(), 2);
 }
+
+#[test]
+fn width_parameter_scopes_restore_outer_identities() {
+    use super::state::FunctionScopeFrame;
+    use radix_syntax::NumericParamKind;
+
+    let mut outer = FunctionScopeFrame::default();
+    let root = FxHashMap::from_iter([(DefId(1), (Symbol(1), Some(NumericParamKind::Signed)))]);
+    let genus = FxHashMap::from_iter([(DefId(2), (Symbol(1), Some(NumericParamKind::Float)))]);
+    let empty = outer.enter_width_params(root.clone());
+    let saved = outer.enter_width_params(genus.clone());
+    assert_eq!(saved, root);
+    let mut function = FunctionScopeFrame::default();
+    function.generics.width_params = FxHashMap::from_iter([(DefId(3), (Symbol(1), None))]);
+    outer.swap_with(&mut function);
+    assert_eq!(
+        outer.generics.width_params.get(&DefId(3)),
+        Some(&(Symbol(1), None))
+    );
+    outer.swap_with(&mut function);
+    assert_eq!(outer.generics.width_params, genus);
+    outer.enter_width_params(saved);
+    assert_eq!(outer.generics.width_params, root);
+    outer.enter_width_params(empty);
+    assert!(outer.generics.width_params.is_empty());
+}

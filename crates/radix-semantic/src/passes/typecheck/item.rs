@@ -78,6 +78,7 @@ impl TypeChecker<'_> {
                     .collect(),
                 policy_domains: collect_policy_domains(genus_type_params, &func.type_params),
                 numeric_params,
+                width_params: width_params(genus_type_params, &func.type_params),
             },
             size_params: SizeParamContext::from_type_params(&func.type_params),
             generic_bounds: GenericBoundsContext::default(),
@@ -303,7 +304,8 @@ impl TypeChecker<'_> {
                 // Field defaults and methods execute within the type's access
                 // boundary, so its private members are visible while checking them.
                 let numeric_params = numeric_type_param_families(&struct_item.type_params);
-                self.with_struct_member_scope(item.def_id, numeric_params, |tc| {
+                let width_params = width_params(&struct_item.type_params, &[]);
+                self.with_struct_member_scope(item.def_id, numeric_params, width_params, |tc| {
                     tc.validate_numeric_type_param_defaults(&struct_item.type_params);
                     for contract in &struct_item.implements {
                         for arg in &contract.args {
@@ -381,6 +383,24 @@ impl TypeChecker<'_> {
     }
 }
 
+/// Collect HIR type parameter identities and families for the active generic scope.
+fn width_params(
+    genus_params: &[radix_hir::HirTypeParam],
+    function_params: &[radix_hir::HirTypeParam],
+) -> FxHashMap<DefId, (Symbol, Option<radix_syntax::NumericParamKind>)> {
+    genus_params
+        .iter()
+        .chain(function_params)
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Type)
+        .map(|param| {
+            (
+                param.def_id,
+                (param.name, param.constraint.numeric_family()),
+            )
+        })
+        .collect()
+}
+
 /// Numeric-family markers declared on one generic row, keyed by parameter name.
 fn numeric_type_param_families(
     params: &[radix_hir::HirTypeParam],
@@ -432,3 +452,7 @@ fn collect_policy_domains(
     }
     domains
 }
+
+#[cfg(test)]
+#[path = "width_param_test.rs"]
+mod width_param_test;

@@ -933,6 +933,8 @@ pub(crate) struct GenericParamContext {
     pub(crate) genus_param_kinds: FxHashMap<Symbol, GenericParamKind>,
     pub(crate) policy_domains: FxHashMap<Symbol, radix_types::PolicyDomain>,
     pub(crate) numeric_params: FxHashMap<Symbol, NumericParamKind>,
+    /// HIR type parameter identities and their own constraints, including unconstrained parameters.
+    pub(crate) width_params: FxHashMap<DefId, (Symbol, Option<NumericParamKind>)>,
 }
 
 impl GenericParamContext {
@@ -982,6 +984,14 @@ impl FunctionScopeFrame {
         next: FxHashMap<Symbol, NumericParamKind>,
     ) -> FxHashMap<Symbol, NumericParamKind> {
         std::mem::replace(&mut self.generics.numeric_params, next)
+    }
+
+    /// Install the HIR type parameter row for an enclosing genus.
+    pub(crate) fn enter_width_params(
+        &mut self,
+        next: FxHashMap<DefId, (Symbol, Option<NumericParamKind>)>,
+    ) -> FxHashMap<DefId, (Symbol, Option<NumericParamKind>)> {
+        std::mem::replace(&mut self.generics.width_params, next)
     }
 
     /// Restore numeric type parameters saved by [`Self::enter_numeric_params`].
