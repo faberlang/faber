@@ -15,8 +15,10 @@ fn rust_code(result: crate::CompileResult) -> String {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn bounded_text_scalar_index_emits_o1_ascii_one() {
+    // The receiver is bounded text; the scalar result is `littera` (ruling
+    // #5673), which the O(1) carrier get/trap path emits.
     let result = compile_and_get_result_la(
-        r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
+        r"functio probe(textus<magnitudo 32> xs) → littera {
     redde xs[0]
 }
 
@@ -31,7 +33,7 @@ incipit {
         "bounded textus must retain N in Rust type, got: {code}"
     );
     assert!(
-        code.contains(".get(0usize)") && code.contains("text index trap"),
+        code.contains(".get(0usize)") && code.contains("faber::Trap::TextusIndex"),
         "bounded textus scalar index must use the carrier O(1) get/trap path, got: {code}"
     );
     assert!(
@@ -67,7 +69,7 @@ incipit {
 #[cfg(feature = "hir-ts")]
 #[test]
 fn bounded_text_is_carried_on_typescript() {
-    let source = r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
+    let source = r"functio probe(textus<magnitudo 32> xs) → littera {
     redde xs[0]
 }
 
@@ -96,7 +98,7 @@ incipit {
 #[cfg(feature = "hir-go")]
 #[test]
 fn bounded_text_is_carried_on_go() {
-    let source = r"functio probe(textus<magnitudo 32> xs) → ascii<magnitudo 1> {
+    let source = r"functio probe(textus<magnitudo 32> xs) → littera {
     redde xs[0]
 }
 

@@ -180,19 +180,22 @@ incipit {
     );
 }
 
-/// An bytes to tensor conversion whose extent is a size parameter that no
+/// A bytes to tensor conversion whose extent is a size parameter that no
 /// value binding supplies on TypeScript is declined by name, never emitted
 /// with a scalar shape. A tensor parameter whose axis names the size is the
-/// witness the entry scan binds it from, so that form emits.
+/// witness the entry scan binds it from, and a free function carries an
+/// unwitnessed size as a leading run-time parameter, so those forms emit.
 #[cfg(feature = "hir-ts")]
 #[test]
 fn bytes_to_tensor_with_an_unbound_size_extent_is_declined_on_typescript() {
-    // No tensor parameter witnesses `N`, so no value binding supplies its
-    // extent: the bytes-to-tensor conversion must decline by name. (A
-    // witnessing axis binds the size and the conversion emits; that case is
-    // covered by the emission tests.)
-    let source = r"functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
-    redde raw ↦ tensor<f32, [N]> via le
+    // A method cannot gain a leading run-time size parameter, so no value
+    // binding supplies `N` and the bytes-to-tensor conversion must decline by
+    // name. (A free function carries the unwitnessed size as a leading run-time
+    // parameter and emits; that case is covered by the emission tests.)
+    let source = r"genus Decoder {
+    functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
+        redde raw ↦ tensor<f32, [N]> via le
+    }
 }
 
 incipit {
@@ -224,5 +227,34 @@ incipit {
         result.success(),
         "a size parameter bound from a tensor parameter axis must emit: {:?}",
         result.diagnostics
+    );
+}
+
+/// An unwitnessed size parameter on a free function is passed as a leading
+/// run-time parameter (need 3342/#5282), so the conversion emits instead of
+/// reaching the method-only shape decline.
+#[cfg(feature = "hir-ts")]
+#[test]
+fn bytes_to_tensor_with_an_unwitnessed_size_extent_emits_a_runtime_size_parameter_on_typescript() {
+    let source = r"functio decode<magnitudo N>(lista<b8> raw) → tensor<f32, [N]> ⇥ textus {
+    redde raw ↦ tensor<f32, [N]> via le
+}
+
+incipit {
+    nota 0
+}";
+    let result = compile_for_target_and_get_result_la(source, Target::HirTypeScript);
+    assert!(
+        result.success(),
+        "a free function must carry the unwitnessed size: {:?}",
+        result.diagnostics
+    );
+    let code = match &result.output {
+        Some(crate::Output::TypeScript(output)) => output.code.as_str(),
+        _ => "",
+    };
+    assert!(
+        code.contains("function decode(N: number,"),
+        "the unwitnessed size must be a leading run-time parameter, got: {code}"
     );
 }
