@@ -87,8 +87,8 @@ impl FunctionBuilder<'_> {
             return None;
         }
         // Supported binder conversions lower on the sequential tensor fold, range walk,
-        // and filum/lane nodes. Device nodes retain a refusal for conversions their
-        // backends cannot yet execute safely. The checker pairs a nonempty prelude
+        // and filum/lane nodes. Device nodes require a recognized plain conversion.
+        // The checker pairs a nonempty prelude
         // with a term body; a shaped conversion without one is malformed metadata.
         let conversion = match conversion {
             None => None,

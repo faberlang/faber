@@ -8,7 +8,7 @@ use super::{
     MirDeviceRole, MirError, MirFilumCoordinate, MirFilumForm, MirFilumGroupKey, MirFilumGroupOp, MirFilumReduceOp,
     MirFunction, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility, MirIntrinsic, MirKernelShaderStage,
     MirLocalDecl, MirLocalId, MirOperand, MirParam, MirParamMode, MirStatement, MirSyntheticFunctionIdentity,
-    MirTerminatorKind, MirType, NumericWidth, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type,
+    MirTerminatorKind, MirType, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type,
     grouped_key_tensor_reads_are_proven, i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
 };
 use crate::lower::lane_form::{grid_arg_coordinate_form, grid_result_form, tensor_rank};
@@ -176,25 +176,19 @@ impl FunctionBuilder<'_> {
             }
             None => None,
         };
-        // Device conversion lowering does not implement integer narrowing/recovery.
-        // Do not let a node silently discard those semantics; retain the refusal
-        // until the device conversion backend supports them.
+        // The term helper executes plain conversions on each raw element. Keep
+        // callable and otherwise unrecognized preludes behind the node gate.
         if let Some((prelude, raw)) = conversion {
             let safe = matches!(prelude, [HirStatement {
                 kind: radix_hir::HirStatementKind::Local(local), ..
             }] if binding.is_some_and(|(id, _)| local.def_id == *id)
             && matches!(&local.init, Some(HirExpression {
                 kind: HirExpressionKind::Conversion {
-                    source, target: radix_hir::HirConversionTarget::Type(target),
-                    params, recovery: None, route: None, implicit: None,
+                    source, target: radix_hir::HirConversionTarget::Type(_),
+                    params, route: None, implicit: None, ..
                 }, ..
             }) if params.is_empty()
-                && raw.is_some_and(|(id, _)| matches!(source.kind, HirExpressionKind::Path(path) if path == *id))
-                && source.ty.is_some_and(|ty| ty == *target || matches!(self.normalized_type(ty),
-                    Type::Primitive(Primitive::Int)
-                    | Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64)))
-                && matches!(self.normalized_type(*target),
-                    Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, NumericWidth::F32 | NumericWidth::F64))));
+                && raw.is_some_and(|(id, _)| matches!(source.kind, HirExpressionKind::Path(path) if path == *id))));
             if !safe {
                 self.errors
                     .push(MirError::not_yet(expr.span, "reduction binder conversion prelude"));

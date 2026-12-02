@@ -372,8 +372,7 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
         }),
         "the helper runs the conversion ahead of the term"
     );
-    // A fallible conversion cannot use the node while the device conversion
-    // backend does not honor integer recovery.
+    // A fallible conversion also passes through the term helper.
     let mut fallible = fixture.reduction_with_conversion();
     if let HirExpressionKind::Reduction { prelude, .. } = &mut fallible.kind {
         if let HirStatementKind::Local(local) = &mut prelude[0].kind {
@@ -392,27 +391,62 @@ fn coalesce_route_refuses_carried_fields_and_specializes_without_them() {
     assert!(
         builder
             .lower_grid_reduce_coalesce(&fallible, &identity, &outer, MirFilumForm::Grid)
-            .is_none()
-    );
-    assert_eq!(
-        builder.errors.len(),
-        1,
-        "the fallible conversion must refuse exactly once: {:?}",
+            .is_some(),
+        "{:?}",
         builder.errors
     );
-    assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
-    assert_eq!(builder.errors[0].span, fallible.span);
+    let functions = builder.take_synthetic_functions();
+    assert!(functions.iter().flat_map(|f| &f.blocks).flat_map(|b| &b.statements).any(|stmt|
+        matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(&call.intrinsic, MirIntrinsic::Convert(c) if c.recovery.is_some()))));
 }
 
-/// The device node gate admits only an int→float widening: a conversion whose
-/// target is not float — here a raw `i8` element converted into `u8` over a
-/// `tensor<i8,[4]>`, term and result `u8` — must refuse by name exactly once,
-/// never silently dropping the prelude, while the same byte source through a
-/// safe i8→f32 widening still specializes.
 #[test]
-fn an_int_to_int_binder_conversion_refuses_at_the_node_gate_while_widening_passes() {
-    // The refusal: raw `i8` element, prelude converts it into `u8`, the term returns
-    // the converted binder, result `u8`.
+fn conversion_prelude_for_another_binder_is_refused() {
+    let fixture = GridReductionFixture::new();
+    let mut reduction = fixture.reduction_with_conversion();
+    if let HirExpressionKind::Reduction { prelude, .. } = &mut reduction.kind {
+        if let HirStatementKind::Local(local) = &mut prelude[0].kind {
+            local.def_id = DefId(999);
+        }
+    }
+    let mut builder = fixture.bound_builder();
+    let identity = fixture.literal(HirId(7));
+    let outer = fixture.literal(HirId(8));
+    assert!(
+        builder
+            .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid)
+            .is_none()
+    );
+    assert_eq!(builder.errors.len(), 1);
+    assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
+}
+
+#[test]
+fn a_float_narrowing_binder_conversion_reaches_the_grid_node() {
+    let mut fixture = GridReductionFixture::with_element(
+        (TypesPrimitive::Float, NumericWidth::F64),
+        (TypesPrimitive::Float, NumericWidth::F32),
+    );
+    let raw = fixture
+        .types
+        .sized_numeric(TypesPrimitive::Float, NumericWidth::F64);
+    let reduction = fixture.reduction_with_raw_element(raw);
+    let mut builder = fixture.bound_builder();
+    let identity = fixture.literal(HirId(7));
+    let outer = fixture.literal(HirId(8));
+    assert!(
+        builder
+            .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid)
+            .is_some(),
+        "{:?}",
+        builder.errors
+    );
+    assert!(builder.errors.is_empty());
+}
+
+/// Integer and floating conversions both reach the node helper.
+#[test]
+fn an_int_to_int_binder_conversion_and_widening_pass_the_node_gate() {
     let mut fixture = GridReductionFixture::with_element(
         (TypesPrimitive::Int, NumericWidth::I8),
         (TypesPrimitive::Int, NumericWidth::U8),
@@ -427,18 +461,11 @@ fn an_int_to_int_binder_conversion_refuses_at_the_node_gate_while_widening_passe
     assert!(
         builder
             .lower_grid_reduce_coalesce(&reduction, &identity, &outer, MirFilumForm::Grid)
-            .is_none(),
-        "a conversion whose target is not float must refuse at the node gate: {:?}",
+            .is_some(),
+        "{:?}",
         builder.errors
     );
-    assert_eq!(
-        builder.errors.len(),
-        1,
-        "the non-float-target conversion must refuse exactly once: {:?}",
-        builder.errors
-    );
-    assert_eq!(builder.errors[0].issue, PRELUDE_REFUSAL_ISSUE);
-    assert_eq!(builder.errors[0].span, reduction.span);
+    assert!(builder.errors.is_empty());
 
     // Control: the same byte source through a safe i8→f32 widening still takes
     // the node, with the raw binder as the element parameter.
