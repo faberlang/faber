@@ -5314,6 +5314,15 @@ impl Emitter<'_> {
         }
         match class {
             Ty::Int => self.fit(value),
+            // An `ascii<1>` operand (including a bare `'x'` literal typed that way)
+            // is one scalar text; the `char` cell holds its code point.
+            Ty::Char if value.value == Value::Text => {
+                self.support.need(Helper::TextRead);
+                Ok(
+                    Operand::new(format!("faber_text_char({}, 0)", value.text), Value::Int)
+                        .with_effect(value.effect),
+                )
+            }
             Ty::Inf if value.value == Value::Inf => Ok(value),
             Ty::Inf if matches!(value.value, Value::Int | Value::Exact) => {
                 let text = self.magnus_value(&value);

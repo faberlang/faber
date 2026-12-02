@@ -373,7 +373,11 @@ impl Emitter<'_> {
         };
         let r = self.expr(right)?;
         let class = inner.ty();
-        let r = if class == Ty::Int { self.fit(r)? } else { r };
+        let r = if matches!(class, Ty::Int | Ty::Char) {
+            self.settle(r, class)?
+        } else {
+            r
+        };
         let n = self.temps;
         self.temps += 1;
         let t = format!("faber_c{n}");
@@ -533,7 +537,14 @@ impl Emitter<'_> {
                 Operand::new(t.clone(), Value::from(class)),
             ),
         };
-        let shown = self.show(&payload)?;
+        // A character payload is a code point in the integer slot, but displays as
+        // the Unicode scalar itself rather than its number.
+        let shown = if class == Ty::Char {
+            self.support.need(Helper::TextAlloc);
+            format!("faber_char_text(faber_a, (uint32_t)({}))", payload.text)
+        } else {
+            self.show(&payload)?
+        };
         Ok(format!(
             "(__extension__ ({{ {declaration} {present} ? {shown} : {none}; }}))"
         ))

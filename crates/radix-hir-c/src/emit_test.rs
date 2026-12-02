@@ -1,6 +1,6 @@
 //! Pinned-output tests for the scalar-and-print subset.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, program, run_c, run_c_code};
 
 const C_EDGES: &str = include_str!("../tests/fixtures/run/c_edges.c");
 
@@ -213,5 +213,66 @@ fn class_members_are_prefixed_and_forward_declared() {
         "(l_p)->m_default, (l_p)->m_static",
     ] {
         assert!(code.contains(line), "{line:?} missing in {code}");
+    }
+}
+
+/// A text read yields the `char` carrier's code point, so display must not cast
+/// the result as if it were text; `.get` uses the scalar optional, not a text slot.
+#[test]
+fn text_character_reads_use_the_character_carrier() {
+    let code = emitted(
+        "main {\n    let string s ← \"héj\"\n    print s[1]\n    print s.get(1)\n    print s.at(9) ⊥ '?'\n}",
+    );
+    assert!(code.contains("faber_text_char("), "{code}");
+    assert!(!code.contains("faber_text_at("), "{code}");
+    assert!(code.contains("faber_opt_i64"), "{code}");
+}
+
+/// Bracket, `get`, and `at` on text and bare ascii keep the runner's output:
+/// a character for a present read, the none token for an absent `get`, and the
+/// default for an out-of-range `at`.
+#[test]
+fn text_and_ascii_character_reads_print_characters() {
+    let out = run_c(
+        "main {\n    let string s ← \"héj\"\n    print s[1]\n    print s.get(1)\n    print s.get(9)\n    print s.at(1) ⊥ '?'\n    print s.at(9) ⊥ '?'\n    let char c ← s.get(1) coalesce '?'\n    print c\n    let ascii a ← 'hey'\n    print a[1]\n    print a.at(9) ⊥ '?'\n    print a.get(1) coalesce '?'\n}",
+    );
+    assert_eq!(out, "é\né\nnone\né\n?\né\ne\n?\ne\n");
+}
+
+/// The reference cases that regressed on the C target: bracket, `get`, and `at`
+/// reads on text in all three forms keep the stdout their own headers pin.
+#[test]
+fn text_index_reference_cases_keep_their_stdout_on_c() {
+    for (name, source, stdout) in [
+        (
+            "reads-three-ways.fab",
+            include_str!("../../../corpus/reference/existing-home/lista/reads-three-ways.fab"),
+            "20\né\n20\nnone\né\nnone\n20\n0\né\n?\nlist at reported\ntext at reported\n",
+        ),
+        (
+            "reads-three-ways-la.fab",
+            include_str!("../../../corpus/reference/existing-home/lista/reads-three-ways-la.fab"),
+            "20\né\n20\nnihil\né\nnihil\n20\n0\né\n?\nlist at reported\ntext at reported\n",
+        ),
+        (
+            "index-unicode.fab",
+            include_str!("../../../corpus/reference/type/textus/index-unicode.fab"),
+            "G\nü\nß\ne\n",
+        ),
+        (
+            "text-get-is-an-optional-character",
+            include_str!(
+                "../../../corpus/behavior/text-get/text-get-is-an-optional-character/main.fab"
+            ),
+            "é\nnihil\nnihil\né\n?\n",
+        ),
+        (
+            "u64-index-in-bounds",
+            include_str!("../../../corpus/behavior/text-get/u64-index-in-bounds/main.fab"),
+            "b\nc\n?\n",
+        ),
+    ] {
+        let code = program(name, source);
+        assert_eq!(run_c_code(&code), stdout, "{name}");
     }
 }

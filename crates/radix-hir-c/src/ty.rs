@@ -165,6 +165,9 @@ impl IntWidth {
 pub(crate) enum Inner {
     /// Signed 64-bit integer in `faber_opt_i64`.
     Int,
+    /// Unicode scalar value in the integer `faber_opt_i64` payload; the declared
+    /// class stays `char`, so display renders the character rather than its number.
+    Char,
     /// Nullable counted UTF-8 text pointer.
     Text,
     /// Nullable regex carrier pointer.
@@ -205,6 +208,7 @@ impl Inner {
     pub(crate) fn ty(self) -> Ty {
         match self {
             Inner::Int => Ty::Int,
+            Inner::Char => Ty::Char,
             Inner::Text => Ty::Text,
             Inner::Regex => Ty::Regex,
             Inner::Match => Ty::Match,
@@ -229,6 +233,7 @@ impl Inner {
     pub(crate) fn from_ty(ty: Ty) -> Option<Inner> {
         match ty {
             Ty::Int => Some(Inner::Int),
+            Ty::Char => Some(Inner::Char),
             Ty::Text => Some(Inner::Text),
             Ty::Regex => Some(Inner::Regex),
             Ty::Match => Some(Inner::Match),
@@ -244,7 +249,6 @@ impl Inner {
             Ty::Range => Some(Inner::Range),
             Ty::Sized(_)
             | Ty::Saturating(_)
-            | Ty::Char
             | Ty::Opt(_)
             | Ty::Record(_)
             | Ty::None
@@ -283,6 +287,9 @@ impl Inner {
         match self {
             Inner::Modular(IntWidth::U64) | Inner::Bits(BitsWidth::B64) => Some("faber_opt_u64"),
             Inner::Int | Inner::Modular(_) | Inner::Bits(_) => Some("faber_opt_i64"),
+            // A code point fits the signed payload, and display reads the class to
+            // render a character rather than the integer.
+            Inner::Char => Some("faber_opt_i64"),
             Inner::Bool => Some("faber_opt_bool"),
             Inner::Float | Inner::Float32 => Some("faber_opt_f64"),
             Inner::Range => Some("faber_opt_range"),

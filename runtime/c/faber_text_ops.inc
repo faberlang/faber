@@ -109,8 +109,8 @@ static inline faber_text faber_text_slice(faber_arena *arena, faber_text text, f
                            (int64_t)(index - from));
 }
 
-/* `s[i]`: the code point at `index` as text. */
-static inline faber_text faber_text_at(faber_arena *arena, faber_text text, faber_i128 index) {
+/* `s[i]`: the Unicode scalar at `index`, in the `char` carrier's code-point form. */
+static inline uint32_t faber_text_char(faber_text text, faber_i128 index) {
     const unsigned char *p = (const unsigned char *)text;
     faber_i128 at = 0;
     if (index < 0) {
@@ -123,10 +123,7 @@ static inline faber_text faber_text_at(faber_arena *arena, faber_text text, fabe
     if (*p == 0) {
         faber_trap("text index out of bounds");
     }
-    {
-        size_t step = faber_utf8_step(p);
-        return faber_text_make(arena, (const char *)p, step, 1);
-    }
+    return faber_utf8_decode(p, faber_utf8_step(p));
 }
 
 static inline bool faber_text_contains(faber_text text, faber_text needle) {

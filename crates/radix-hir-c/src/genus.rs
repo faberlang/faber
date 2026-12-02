@@ -1404,6 +1404,7 @@ impl Emitter<'_> {
                 | Inner::Regex
                 | Inner::Match
                 | Inner::Int
+                | Inner::Char
                 | Inner::Bool
                 | Inner::Float
                 | Inner::Float32

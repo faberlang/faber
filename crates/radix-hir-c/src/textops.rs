@@ -67,9 +67,8 @@ impl Call {
         match self {
             Call::Length => (Value::Int, Helper::TextRead),
             Call::IsEmpty | Call::Test(_) => (Value::Truth, Helper::TextRead),
-            Call::Case(_) | Call::Trim | Call::Replace | Call::At => {
-                (Value::Text, Helper::TextAlloc)
-            }
+            Call::Case(_) | Call::Trim | Call::Replace => (Value::Text, Helper::TextAlloc),
+            Call::At => (Value::Int, Helper::TextRead),
             Call::Split => (Value::List(Elem::Text), Helper::TextAlloc),
         }
     }
@@ -95,7 +94,7 @@ impl Call {
                 "faber_text_replace(faber_a, {}, {}, {})",
                 o[0].text, o[1].text, o[2].text
             ),
-            Call::At => format!("faber_text_at(faber_a, {}, {})", o[0].text, o[1].text),
+            Call::At => format!("faber_text_char({}, {})", o[0].text, o[1].text),
         }
     }
 }
@@ -107,9 +106,10 @@ impl Emitter<'_> {
     /// `self.types`. Catalog lookup uses the interned method spelling and argument
     /// count, rather than a separate table of locale spellings. The receiver and
     /// arguments are sequenced together when source calls require ordering.
-    /// Optional text reads use a nullable pointer, while `Call::At` returns text
-    /// or traps. Queries request `TextRead`; reads, transformations and splitting
-    /// request `TextAlloc` and therefore the hidden arena parameter.
+    /// A `char` optional uses the scalar presence struct, while `Call::At` returns
+    /// the code point or traps. Queries and character reads request `TextRead`;
+    /// text reads, transformations and splitting request `TextAlloc` and therefore
+    /// the hidden arena parameter.
     /// Integer positions retain either their signed or exact carrier: runtime index
     /// helpers accept `faber_i128`, so this path does not narrow them through an
     /// `int64_t` store. Truth results retain the parentheses required by statement
@@ -204,6 +204,9 @@ impl Emitter<'_> {
                     let mut operands = operands;
                     let prelude = self.sequence(&mut operands)?;
                     let [base, position] = [operands[0].text.clone(), operands[1].text.clone()];
+                    if entry.return_kind == IntrinsicReturnKind::OptionChar {
+                        return Ok(self.text_char_get_read(&prelude, &base, &position, effect));
+                    }
                     return Ok(self.text_get_read(&prelude, &base, &position, effect));
                 }
                 // The failable read faults the channel with the at-report
@@ -300,10 +303,43 @@ impl Emitter<'_> {
         .with_effect(effect)
     }
 
+    /// Emit a nontrapping text `get`/`accipe` returning `char ∪ none`.
+    ///
+    /// The invalid code-point guard mirrors the failable read, but absence is
+    /// the scalar optional's clear `has` flag instead of a channel fault. The
+    /// admitted path decodes the one-scalar value in the `char` carrier.
+    ///
+    /// # Errors
+    /// Propagates optional-type support errors.
+    fn text_char_get_read(
+        &mut self,
+        prelude: &str,
+        base: &str,
+        position: &str,
+        effect: bool,
+    ) -> Operand {
+        self.support.need(Helper::TextRead);
+        self.need_class(Ty::Opt(Inner::Char));
+        let slot = format!("faber_r{}", self.temps);
+        self.temps += 1;
+        let body = format!(
+            "faber_opt_i64 {slot} = {{0}}; \\
+            if (({position}) >= 0 && (faber_i128)({position}) < (faber_i128)faber_text_hdr({base})->cps) {{ \\
+                {slot} = (faber_opt_i64){{1, faber_text_char({base}, {position})}}; \\
+            }} {slot};"
+        );
+        Operand::new(
+            format!("(__extension__ ({{ {prelude}{body} }}))"),
+            Value::Opt(Inner::Char),
+        )
+        .with_effect(effect)
+    }
+
     /// Emit the failable text read `apud(i)`: a code-point bounds guard that
-    /// faults the channel with the at-report text, then the allocating at
-    /// helper on the admitted path. The length is the text header's code-point
-    /// count, so the guard and the helper agree on what the index may address.
+    /// faults the channel with the at-report text, then the nonallocating
+    /// character helper on the admitted path. The length is the text header's
+    /// code-point count, so the guard and the helper agree on what the index may
+    /// address.
     ///
     /// # Errors
     /// Propagates literal-pooling errors.
@@ -314,34 +350,35 @@ impl Emitter<'_> {
         position: String,
         effect: bool,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::TextAlloc);
+        self.support.need(Helper::TextRead);
         let payload = self.text_literal(crate::expr::AT_OUT_OF_RANGE)?;
         let route = self.fault_route(&payload);
         let slot = format!("faber_r{}", self.temps);
         self.temps += 1;
         let body = format!(
-            "const char *{slot} = 0; \
+            "uint32_t {slot} = 0; \
             if (({position}) < 0 || (faber_i128)({position}) >= (faber_i128)faber_text_hdr({base})->cps) {{ {route} }} \
-            else {{ {slot} = faber_text_at(faber_a, {base}, {position}); }} {slot};"
+            else {{ {slot} = faber_text_char({base}, {position}); }} {slot};"
         );
         // A statement body is only an expression through the extension wrapper,
         // even when the sequencing prelude is empty.
         Ok(Operand::new(
             format!("(__extension__ ({{ {prelude}{body} }}))"),
-            Value::Text,
+            Value::Int,
         )
         .with_effect(effect))
     }
 
-    /// Emit a trapping text index read as a one-code-point text value.
+    /// Emit a trapping text index read as one Unicode scalar in the `char`
+    /// carrier.
     ///
     /// `base` must already be a text operand. Integer and exact-integer index
     /// carriers are accepted; the runtime rejects negative or out-of-bounds values.
-    /// Records text allocation and sequences the base before the index when needed.
-    /// This path does not manufacture an optional result or check the base class;
-    /// `list_read` and `asserted_index` select it only after finding `Value::Text`.
-    /// The result propagates both input effect flags, not a new flag for the trap
-    /// or allocation performed by `faber_text_at`.
+    /// Records the nonallocating text read and sequences the base before the index
+    /// when needed. This path does not manufacture an optional result or check the
+    /// base class; `list_read` and `asserted_index` select it only after finding
+    /// `Value::Text`. The result propagates both input effect flags, not a new flag
+    /// for the trap performed by `faber_text_char`.
     ///
     /// # Errors
     /// Rejects a noninteger index and propagates expression/sequencing errors.
@@ -354,11 +391,11 @@ impl Emitter<'_> {
         if !matches!(position.value, Value::Int | Value::Exact) {
             return Err(unsupported("text index that is not an integer"));
         }
-        self.support.need(Helper::TextAlloc);
+        self.support.need(Helper::TextRead);
         let effect = base.effect || position.effect;
         let mut operands = [base, position];
         let prelude = self.sequence(&mut operands)?;
         let call = Call::At.text(&operands);
-        Ok(Operand::new(wrap(&prelude, &call), Value::Text).with_effect(effect))
+        Ok(Operand::new(wrap(&prelude, &call), Value::Int).with_effect(effect))
     }
 }
