@@ -673,6 +673,10 @@ fn semantic_lowering_issue_help(args: &[DiagnosticArg]) -> Option<String> {
             "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole"
                 .to_owned(),
         ),
+        "reducta_param_requires_expected_type" => Some(
+            "write an explicit result type on the enclosing binding, parameter, or function return signature"
+                .to_owned(),
+        ),
         WidthLowerIssue::REMOVED_DECIMAL_WIDTH => {
             Some("d32 was removed; use d64, the only decimal width".to_owned())
         }

@@ -1,0 +1,230 @@
+//! Typechecking laws for `<via V>` policy parameters in `reducta via`, `scan via`,
+//! and `ordinata via` heads.
+
+use crate::SemanticErrorKind;
+use crate::test_support::{
+    analyze_and_get_diagnostics_la, assert_accepts_la, assert_rejects_with_issue_la,
+};
+
+#[test]
+fn via_param_reduce_accepts_numeric_and_predicate_templates_with_expected_type() {
+    assert_accepts_la(
+        r"
+@ publica
+functio fold_scalar<via Op>(tensor<f32, [4]> xs) → f32 {
+    redde reducta via Op ex xs
+}
+
+@ publica
+functio fold_bool_source<via Op>(tensor<bivalens, [4]> xs) → bivalens {
+    redde reducta via Op ex xs
+}
+
+@ publica
+functio fold_predicate_body<via Op>(tensor<f32, [4]> xs) → numerus {
+    redde reducta via Op ex xs sit x { redde x ≻ 0.0 }
+}
+
+@ publica
+functio fold_optional_expected<via Op>(tensor<f32, [4]> xs) → f32 ∪ nihil {
+    redde reducta via Op ex xs
+}
+
+@ publica
+functio fold_optional_then_coalesce<via Op>(tensor<f32, [4]> xs) → f32 {
+    sit f32 ∪ nihil raw ← reducta via Op ex xs
+    redde raw vel 0.0
+}
+
+@ publica
+functio fold_rows_coalesce_each<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v } vel singula 0.0
+}
+
+@ publica
+functio fold_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v }
+}
+
+@ publica
+functio fold_rows_predicate<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<bivalens, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v ≻ 0.0 }
+}
+
+@ publica
+functio fold_range_body<via Op>(numerus n) → numerus {
+    redde reducta via Op ex 0 ‥ n sit k { redde k }
+}
+
+@ publica
+functio fold_range_direct<via Op>(numerus n) → numerus {
+    redde reducta via Op ex 0 ‥ n
+}
+",
+    );
+}
+
+#[test]
+fn via_param_reduce_without_expected_type_is_refused() {
+    for source in [
+        r"
+@ publica
+functio missing_local<via Op>(tensor<f32, [4]> xs) {
+    sit _ out ← reducta via Op ex xs
+}
+",
+        r"
+@ publica
+functio missing_stmt<via Op>(tensor<f32, [4]> xs) {
+    reducta via Op ex xs
+}
+",
+        r"
+@ publica
+functio missing_range<via Op>(numerus n) {
+    sit _ out ← reducta via Op ex 0 ‥ n sit k { redde k }
+}
+",
+    ] {
+        let diagnostics = analyze_and_get_diagnostics_la(source);
+        assert!(
+            diagnostics.iter().any(|d| {
+                d.kind == SemanticErrorKind::LoweringError
+                    && d.issue() == Some("reducta_param_requires_expected_type")
+            }),
+            "expected SEM008 reducta_param_requires_expected_type, got: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn via_param_scan_accepts_numeric_and_predicate_templates_with_expected_type() {
+    assert_accepts_la(
+        r"
+@ publica
+@ nucleum
+functio scan_same<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+
+@ publica
+@ nucleum
+functio scan_widened<via Op>(tensor<i8, [4]> xs) → tensor<i64, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+
+@ publica
+@ nucleum
+functio scan_predicate_bool<via Op>(tensor<f32, [4]> xs) → tensor<bivalens, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v ≻ 0.0 }
+}
+
+@ publica
+@ nucleum
+functio scan_predicate_count<via Op>(tensor<f32, [4]> xs) → tensor<i32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v ≻ 0.0 }
+}
+",
+    );
+}
+
+#[test]
+fn via_param_scan_requires_expected_type_and_preserves_shape() {
+    let missing_expected = r"
+@ publica
+@ nucleum
+functio scan_inferred<via Op>(tensor<f32, [4]> xs) {
+    sit _ out ← scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+";
+    let diagnostics = analyze_and_get_diagnostics_la(missing_expected);
+    assert!(
+        diagnostics.iter().any(|d| {
+            d.kind == SemanticErrorKind::LoweringError
+                && d.issue() == Some("reducta_param_requires_expected_type")
+        }),
+        "expected SEM008 reducta_param_requires_expected_type, got: {diagnostics:?}"
+    );
+
+    let shape_mismatch = r"
+@ publica
+@ nucleum
+functio scan_wrong_shape<via Op>(tensor<f32, [4]> xs) → tensor<f32, [8]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+";
+    let mismatch_diagnostics = analyze_and_get_diagnostics_la(shape_mismatch);
+    assert!(
+        !mismatch_diagnostics.is_empty(),
+        "scan shape mismatch should still be rejected when op is a policy param"
+    );
+    assert!(
+        mismatch_diagnostics
+            .iter()
+            .all(|d| d.issue() != Some("reducta_param_requires_expected_type")),
+        "concrete mismatched tensor shape should not report missing expected type: {mismatch_diagnostics:?}"
+    );
+}
+
+#[test]
+fn via_param_sort_accepts_keyless_and_keyed_templates() {
+    assert_accepts_la(
+        r"
+genus Item {
+    sit numerus score
+}
+
+@ publica
+functio sort_plain<via Dir>(lista<numerus> xs) → lista<numerus> {
+    redde ordinata via Dir ex xs
+}
+
+@ publica
+functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
+    redde ordinata via Dir ex items sit x { redde x.score }
+}
+",
+    );
+}
+
+#[test]
+fn via_param_undeclared_and_concrete_scan_prima_still_reject() {
+    assert_rejects_with_issue_la(
+        r"
+@ publica
+functio bad_reduce(tensor<f32, [4]> xs) → f32 {
+    redde reducta via bogus ex xs
+}
+",
+        "reducta_unknown_operator",
+    );
+    assert_rejects_with_issue_la(
+        r"
+@ publica
+@ nucleum
+functio bad_scan(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via bogus ex xs apud [i] filum lane sit v { redde v }
+}
+",
+        "scan_unknown_operator",
+    );
+    assert_rejects_with_issue_la(
+        r"
+@ publica
+functio bad_sort(lista<numerus> xs) → lista<numerus> {
+    redde ordinata via bogus ex xs
+}
+",
+        "sort_unknown_direction",
+    );
+    assert_rejects_with_issue_la(
+        r"
+@ publica
+@ nucleum
+functio scan_concrete_prima<via V>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via prima ex xs apud [i] filum lane sit v { redde v }
+}
+",
+        "scan_operator_unsupported",
+    );
+}

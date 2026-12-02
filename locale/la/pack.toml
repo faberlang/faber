@@ -7318,6 +7318,10 @@ message = "E1789"
 [diagnostics.E1790]
 message = "E1790"
 
+[diagnostics.E1791]
+message = "reductio vel scan cum parametro `via` typum expectatum explicitum requirit"
+help = "scribe typum explicitum in vinculo, parametro, aut typo reditus functionis"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

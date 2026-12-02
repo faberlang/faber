@@ -1947,6 +1947,7 @@ define_diagnostic_registry! {
     (ConversionViaPolicyParamInferredSink, "E1788", Error),
     (AssignmentToSizeParam, "E1789", Error),
     (ModularWordLiteralOutOfRange, "E1790", Error),
+    (ReductionParamRequiresExpectedType, "E1791", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

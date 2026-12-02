@@ -201,6 +201,9 @@ mod text_get_test;
 #[path = "unimplemented_function_test.rs"]
 mod unimplemented_function_test;
 #[cfg(test)]
+#[path = "via_param_test.rs"]
+mod via_param_test;
+#[cfg(test)]
 #[path = "word_route_test.rs"]
 mod word_route_test;
 

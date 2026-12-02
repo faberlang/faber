@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+term = "reducta-via-param-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "scan_expr", "scan_op", "sort_expr", "sort_direction", "generic_params", "policy_param"]
+canonical = false
+summary = "Generic templates admit enclosing via policy parameters in reduce, scan, and sort heads with written expected types."
+syntax = "fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> { return reduce via Op from x at [r, c] per r let v { return v } }"
+related = ["reducta", "scan", "sort", "policy-param"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Item {
+    let int score
+}
+
+@ public
+fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v ∴ v
+}
+
+@ public
+fn reduce_predicate<via Op>(tf32[4] xs) → bool {
+    return reduce via Op from xs let v ∴ v ≻ 0.0
+}
+
+@ public
+kernel scan_predicate<via Op>(tf32[4] xs) → tensor<bool, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v {
+        return v ≻ 0.0
+    }
+}
+
+@ public
+fn forward_scan<via W>(tf32[4] xs) → tensor<bool, [4]> {
+    return scan_predicate<via W>(xs)
+}
+
+@ public
+fn sort_by_score<via Dir>(list<Item> items) → list<Item> {
+    return sort via Dir from items let x {
+        return x.score
+    }
+}

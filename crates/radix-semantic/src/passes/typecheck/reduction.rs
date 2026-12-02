@@ -76,6 +76,10 @@ const ISSUE_REDUCTA_PRELUDE_REQUIRES_INITIALIZED_LOCAL: &str =
 /// The last prelude local is the authored reduction binder.
 const ISSUE_REDUCTA_PRELUDE_REQUIRES_AUTHORED_FINAL: &str =
     "reducta_prelude_requires_authored_final_binder";
+/// A `reduce via V` or `scan via V` head with a symbolic policy parameter cannot
+/// determine its output type without an explicit written expectation.
+pub(super) const ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE: &str =
+    "reducta_param_requires_expected_type";
 
 /// Synthetic coordinate spellings shared by axis expansion and the interning pre-pass.
 ///
@@ -1274,6 +1278,16 @@ pub(super) fn check_reduction_expr(
     };
     checker.release_range_binders(coordinates.iter().map(|(id, _)| *id));
     checker.pop_scope();
+    if matches!(op, HirReductionOp::Param(_)) {
+        return check_param_reduction_result(
+            checker,
+            grouped,
+            expected_group,
+            identity,
+            expected,
+            span,
+        );
+    }
     let bool_op = matches!(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
@@ -1622,6 +1636,7 @@ fn check_range_reduction_expr(
                     | HirReductionOp::Max
                     | HirReductionOp::Min
                     | HirReductionOp::First
+                    | HirReductionOp::Param(_)
             ) || (op == HirReductionOp::Count
                 && matches!(
                     &source.kind,
@@ -1695,6 +1710,9 @@ fn check_range_reduction_expr(
             return checker.error_type;
         }
     };
+    if matches!(op, HirReductionOp::Param(_)) {
+        return check_param_reduction_result(checker, false, None, identity, expected, span);
+    }
     if matches!(
         op,
         HirReductionOp::All | HirReductionOp::Any | HirReductionOp::Count | HirReductionOp::First
@@ -1751,6 +1769,99 @@ fn check_range_reduction_expr(
         return nullable;
     }
     result
+}
+
+/// Resolve a written expected type, excluding missing expectations and open inference holes.
+///
+/// Access markers are peeled so a `mut` slot or `ref` destination still supplies its
+/// underlying value type. An `error_type` expectation is returned as `Some(error_type)`
+/// so callers avoid stacking a duplicate missing-expectation diagnostic.
+pub(super) fn concrete_expected_type(
+    checker: &TypeChecker<'_>,
+    expected: Option<TypeId>,
+) -> Option<TypeId> {
+    let ty = expected?;
+    let resolved = checker.resolve_inferred_type(ty);
+    let (_, peeled) = checker.types.peel_access_marker(resolved);
+    let peeled = checker.resolve_inferred_type(peeled);
+    (!checker.is_infer(peeled) && checker.infer_union_var_of(peeled).is_none()).then_some(peeled)
+}
+
+/// Type the result and optional identity of a reduction whose operator is a symbolic
+/// `<via V>` policy parameter.
+///
+/// Op-specific term, nullability, and extremum-identity laws are deferred until
+/// specialization binds `V` to a concrete operator. The template therefore requires a
+/// written expected result type and returns that type directly (for grouped reductions,
+/// using the expected bucket tensor's element and shape).
+fn check_param_reduction_result(
+    checker: &mut TypeChecker<'_>,
+    grouped: bool,
+    expected_group: Option<(TypeId, IndexId)>,
+    identity: Option<&mut Box<HirExpression>>,
+    expected: Option<TypeId>,
+    span: Span,
+) -> TypeId {
+    let concrete = concrete_expected_type(checker, expected);
+    if grouped {
+        let Some((expected_cell, shape)) = expected_group else {
+            if let Some(identity) = identity {
+                checker.check_expr(identity);
+            }
+            if concrete.is_none() {
+                checker.error_issue(
+                    SemanticErrorKind::LoweringError,
+                    ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                    span,
+                );
+            }
+            return checker.error_type;
+        };
+        let cell = checker.resolve_inferred_type(expected_cell);
+        if checker.is_infer(cell) || checker.infer_union_var_of(cell).is_some() {
+            if let Some(identity) = identity {
+                checker.check_expr(identity);
+            }
+            checker.error_issue(
+                SemanticErrorKind::LoweringError,
+                ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                span,
+            );
+            return checker.error_type;
+        }
+        if let Some(identity) = identity {
+            let identity_ty = checker.check_expr_with_expected(identity, Some(cell));
+            checker.unify_assign_issue(
+                identity_ty,
+                cell,
+                identity.span,
+                "reducta_identity_type_mismatch",
+            );
+        }
+        checker.types.array(cell);
+        return checker.types.tensor_with_shape(cell, shape);
+    }
+    let Some(expected_ty) = concrete else {
+        if let Some(identity) = identity {
+            checker.check_expr(identity);
+        }
+        checker.error_issue(
+            SemanticErrorKind::LoweringError,
+            ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+            span,
+        );
+        return checker.error_type;
+    };
+    if let Some(identity) = identity {
+        let identity_ty = checker.check_expr_with_expected(identity, Some(expected_ty));
+        checker.unify_assign_issue(
+            identity_ty,
+            expected_ty,
+            identity.span,
+            "reducta_identity_type_mismatch",
+        );
+    }
+    expected_ty
 }
 
 /// Whether a written range's constant bounds prove it yields at least one value.

@@ -7135,6 +7135,10 @@ help = "compare two `{copia}` values with the same element type or two `{interva
 message = "a conversion with an unbounded via policy parameter cannot infer an enclosing error channel or trap hole"
 help = "add an inline `⊥` recovery value or enclose the conversion in an explicit `⇥ E` or typed `catch` error channel"
 
+[diagnostics.E1791]
+message = "a reduction or scan with a `via` policy parameter requires an explicit expected result type"
+help = "write an explicit type on the enclosing binding, parameter, or function return signature"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

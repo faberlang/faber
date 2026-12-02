@@ -2343,7 +2343,8 @@ impl TypeChecker<'_> {
                 op: radix_hir::HirReductionOp::Max
                     | radix_hir::HirReductionOp::Min
                     | radix_hir::HirReductionOp::ArgMax
-                    | radix_hir::HirReductionOp::ArgMin,
+                    | radix_hir::HirReductionOp::ArgMin
+                    | radix_hir::HirReductionOp::Param(_),
                 group: Some(_),
                 identity: None,
                 ..

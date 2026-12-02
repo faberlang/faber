@@ -1835,6 +1835,7 @@ define_legacy_bridge! {
     (ConversionViaPolicyParamInferredSink, "SEM016", Some("conversio_via_policy_param_inferred_sink")),
     (AssignmentToSizeParam, "SEM020", Some("assignment_to_size_param")),
     (ModularWordLiteralOutOfRange, "SEM010", Some("modular_word_literal_out_of_range")),
+    (ReductionParamRequiresExpectedType, "SEM008", Some("reducta_param_requires_expected_type")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

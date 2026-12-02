@@ -69,15 +69,17 @@ const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
 ///
 /// The term block uses isolated return inference and the reduction body's structural laws.
 /// Return state is restored, coordinate range facts released, and scope popped after checking.
-/// All/any/count need `bivalens` terms; other operators need plain numeric scalars. Count
-/// outputs the coordinate integer, all/any output `bivalens`, sum/product use the widened
-/// sum result, and min/max or a symbolic policy keep the term type provisionally. The output
-/// is a tensor even for a matrix source.
+/// Concrete operators enforce their own term law (all/any/count need `bivalens`, others need
+/// plain numeric scalars) and output element type. A symbolic `<via V>` policy parameter skips
+/// op-specific term laws until specialization and takes its output element from a written
+/// expected tensor/matrix type (refusing absent/inferred expectations with
+/// `reducta_param_requires_expected_type`) while keeping the source-shaped tensor output.
 ///
 /// # Diagnostics
 ///
 /// Appends errors for non-kernel placement, invalid coordinate counts or terms, unsupported
-/// positional operators, exclusive min/max (no identity seed), and invalid keys/domains.
+/// positional operators, exclusive min/max (no identity seed), missing expected type on a
+/// symbolic policy parameter, and invalid keys/domains.
 /// A non-shaped source returns the error type before group/body traversal. Failed group-domain
 /// proof also returns it, but other refusals may leave a provisional tensor type or domain;
 /// callers must use diagnostics for admission. Child HIR and arena changes are not rolled back.
@@ -93,6 +95,7 @@ pub(super) fn check_scan_expr(
     group_domain: &mut Option<HirScanGroupDomain>,
     binding: (radix_hir::DefId, Symbol),
     body: &mut HirBlock,
+    expected: Option<TypeId>,
     span: radix_lexer::Span,
 ) -> TypeId {
     // The node's domain field is this check's output: recompute it from
@@ -249,7 +252,9 @@ pub(super) fn check_scan_expr(
                 body.span,
             );
         }
-    } else if !super::reduction::is_numeric_scalar(checker.types, term_ty) {
+    } else if !matches!(op, HirReductionOp::Param(_))
+        && !super::reduction::is_numeric_scalar(checker.types, term_ty)
+    {
         checker.error_issue(
             SemanticErrorKind::TypeMismatch,
             ISSUE_SCAN_TERM_TYPE_NON_SCALAR,
@@ -263,7 +268,36 @@ pub(super) fn check_scan_expr(
         HirReductionOp::Count => coordinate_ty,
         HirReductionOp::All | HirReductionOp::Any => boolean,
         HirReductionOp::Sum | HirReductionOp::Product => checker.sum_result_type(term_ty),
-        HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::Param(_) => term_ty,
+        HirReductionOp::Max | HirReductionOp::Min => term_ty,
+        HirReductionOp::Param(_) => {
+            let Some(expected_ty) = super::reduction::concrete_expected_type(checker, expected)
+            else {
+                checker.error_issue(
+                    SemanticErrorKind::LoweringError,
+                    super::reduction::ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                    span,
+                );
+                return checker.error_type;
+            };
+            if expected_ty == checker.error_type {
+                return checker.error_type;
+            }
+            match checker.types.get(expected_ty) {
+                Type::Tensor(elem, _) | Type::Matrix(elem, _) => {
+                    let elem = checker.resolve_inferred_type(*elem);
+                    if checker.is_infer(elem) || checker.infer_union_var_of(elem).is_some() {
+                        checker.error_issue(
+                            SemanticErrorKind::LoweringError,
+                            super::reduction::ISSUE_REDUCTA_PARAM_REQUIRES_EXPECTED_TYPE,
+                            span,
+                        );
+                        return checker.error_type;
+                    }
+                    elem
+                }
+                _ => term_ty,
+            }
+        }
         // Positional operators are refused by name above; the error type keeps
         // the match exhaustive without inventing a positional result shape.
         HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First => {

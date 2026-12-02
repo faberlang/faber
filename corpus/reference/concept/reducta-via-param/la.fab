@@ -1,0 +1,49 @@
++++ toml
+locale = "la"
+term = "reducta-via-param-la"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "scan_expr", "scan_op", "sort_expr", "sort_direction", "generic_params", "policy_param"]
+canonical = false
+summary = "Generic templates admit enclosing via policy parameters in reducta, scan, and ordinata heads with written expected types."
+syntax = "functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> { redde reducta via Op ex x apud [r, c] pro r sit v { redde v } }"
+related = ["reducta", "scan", "sort", "policy-param"]
+no_expected = "declaration-only"
+
+[case.expect]
+check_only = true
+
++++ faber
+genus Item {
+    sit numerus score
+}
+
+@ publica
+functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v ∴ v
+}
+
+@ publica
+functio reduce_predicate<via Op>(tensor<f32, [4]> xs) → bivalens {
+    redde reducta via Op ex xs sit v ∴ v ≻ 0.0
+}
+
+@ publica
+@ nucleum
+functio scan_predicate<via Op>(tensor<f32, [4]> xs) → tensor<bivalens, [4]> {
+    redde scan via Op ex xs apud [i] order ascendens filum lane sit v {
+        redde v ≻ 0.0
+    }
+}
+
+@ publica
+functio forward_scan<via W>(tensor<f32, [4]> xs) → tensor<bivalens, [4]> {
+    redde scan_predicate<via W>(xs)
+}
+
+@ publica
+functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
+    redde ordinata via Dir ex items sit x {
+        redde x.score
+    }
+}

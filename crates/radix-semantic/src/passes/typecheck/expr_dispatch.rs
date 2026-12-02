@@ -444,6 +444,7 @@ impl TypeChecker<'_> {
                 group_domain,
                 *binding,
                 body,
+                expected,
                 expr.span,
             ),
             HirExpressionKind::Range {

@@ -628,6 +628,26 @@ fn conversio_via_policy_param_inferred_sink_has_catalog_and_pack_rows() {
 }
 
 #[test]
+fn reducta_param_requires_expected_type_has_catalog_and_pack_rows() {
+    let issue = "reducta_param_requires_expected_type";
+    let args = [DiagnosticArg::new("issue", issue)];
+    assert_eq!(
+        super::semantic_spec(SemanticErrorKind::LoweringError).code,
+        "SEM008"
+    );
+    assert!(super::semantic_help(SemanticErrorKind::LoweringError, &args).is_some());
+    for lang in ["en", "la"] {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
+        let text = fs::read_to_string(path).expect("read locale pack");
+        let pack: toml::Table = text.parse().expect("locale pack parses");
+        let row = &pack["diagnostics"]["E1791"];
+        assert!(!row["message"].as_str().unwrap().is_empty(), "{lang}");
+        assert!(!row["help"].as_str().unwrap().is_empty(), "{lang}");
+    }
+}
+
+#[test]
 fn via_slot_unknown_words_have_semantic_catalog_and_pack_rows() {
     assert_eq!(
         super::semantic_spec(SemanticErrorKind::TypeMismatch).code,
