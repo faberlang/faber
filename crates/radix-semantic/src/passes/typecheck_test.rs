@@ -1928,3 +1928,73 @@ functio discard() { sit _ pending ← fetch() }
         Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
     );
 }
+
+#[test]
+fn unused_failable_promise_parameter_is_error_without_lint() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/rejects-unused-failable-promise-parameter/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
+        );
+    }
+}
+
+#[test]
+fn hole_failable_promise_parameter_is_error_without_lint() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/rejects-hole-failable-promise-parameter/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
+        );
+    }
+}
+
+#[test]
+fn borrowed_failable_promise_parameter_is_not_dropped() {
+    let source = "functio inspect(de promissum<numerus ⇥ textus> pending) {}";
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        assert!(
+            !result.diagnostics.iter().any(|d| d.is_error()),
+            "{:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn returned_failable_promise_parameter_is_not_dropped() {
+    let source = r#"
+functio forward(promissum<numerus ⇥ textus> pending) → promissum<numerus ⇥ textus> {
+    redde pending
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.lint = false;
+    let result = test_support::analyze_source_with_config_la(source, config);
+    assert!(
+        !result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.diagnostics
+    );
+}

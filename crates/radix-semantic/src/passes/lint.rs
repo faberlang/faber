@@ -234,7 +234,7 @@ struct LintContext<'a> {
     mutated: FxHashSet<radix_hir::DefId>,
     /// Declaration-order candidates for unused-binding findings.
     defs: Vec<(radix_hir::DefId, Span, WarningKind)>,
-    /// Initialized failable promise bindings that must not be left unused.
+    /// Initialized failable promise locals and owned parameters that must not be left unused.
     failable_promise_defs: Vec<(radix_hir::DefId, Span)>,
     /// Mutable declarations eligible for unnecessary-mutability advice.
     mutable_locals: Vec<(radix_hir::DefId, Span)>,
@@ -578,6 +578,15 @@ impl<'a> LintContext<'a> {
         for param in &func.params {
             if !self.is_name_hole(param.name) {
                 self.declare_binding(param.name, param.def_id, param.span, func.body.is_some());
+            }
+            if func.body.is_some()
+                && matches!(
+                    param.mode,
+                    radix_hir::HirParamMode::Owned | radix_hir::HirParamMode::From
+                )
+                && matches!(self.types.get(param.ty), Type::PromiseFailable(..))
+            {
+                self.failable_promise_defs.push((param.def_id, param.span));
             }
             self.warn_on_explicit_ignotum(param.ty, param.span);
         }
