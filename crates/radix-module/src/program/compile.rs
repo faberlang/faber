@@ -2697,9 +2697,8 @@ fn import_target_identity(
     None
 }
 
-/// Test wrapper preserving parameter type access markers in syntax snapshots.
-#[cfg(test)]
-fn file_interface_for_program(
+/// Build a syntax-level [`FileInterface`] preserving parameter type access markers.
+pub(crate) fn file_interface_for_program(
     program: &Program,
     interner: &crate::lexer::Interner,
     module_identity: Option<&InterfaceLibraryIdentity>,

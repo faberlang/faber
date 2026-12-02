@@ -120,3 +120,65 @@ fn retired_imports_still_lower_without_new_errors() {
         );
     }
 }
+
+#[test]
+fn hyginus_retires_legacy_import_tails_to_hard_errors_while_keeping_target_native_exempt() {
+    use crate::PassConfig;
+    use radix_diagnostics::{DiagnosticId, Edition};
+    use radix_target::Target;
+
+    let analyze_hyginus = |source: &str| {
+        let lexed = radix_lexer::lex_with_options(
+            source,
+            None,
+            radix_lexer::LexOptions {
+                edition: Edition::Hyginus,
+            },
+        );
+        let mut parsed = radix_parser::parse_with_options(
+            lexed,
+            radix_parser::ParseOptions {
+                edition: Edition::Hyginus,
+                ..radix_parser::ParseOptions::default()
+            },
+        );
+        let program = parsed.program.expect("parses");
+        let mut config = PassConfig::base();
+        config.target = Target::HirRust;
+        config.edition = Edition::Hyginus;
+        crate::analyze(&program, &config, &mut parsed.interner)
+    };
+
+    for source in [
+        "importa ex \"norma:text\" chorda\n",
+        "importa ex \"norma:text\" * ut omne\n",
+        "importa ex \"norma:consolum\" fixum dic, funde\n",
+    ] {
+        let result = analyze_hyginus(source);
+        let retired = result
+            .diagnostics
+            .iter()
+            .find(|d| d.diagnostic_id == Some(DiagnosticId::ImportBindingRetired))
+            .unwrap_or_else(|| {
+                panic!(
+                    "expected ImportBindingRetired on {source}: {:?}",
+                    result.diagnostics
+                )
+            });
+        assert!(
+            retired.is_error(),
+            "legacy import tail must be a hard error in hyginus: {source}"
+        );
+    }
+
+    // Target-native import exemptions remain valid in Hyginus per ruling #7604.
+    let native = analyze_hyginus("importa python \"math\" m\n");
+    assert!(
+        !native
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportBindingRetired)),
+        "target-native imports stay exempt in hyginus: {:?}",
+        native.diagnostics
+    );
+}

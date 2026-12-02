@@ -449,3 +449,49 @@ fn manifest_diagnostics_table_rejects_unknown_selectors_legacy_slugs_and_bad_lev
     assert_eq!(err.code, Some("PKG001"));
     assert_eq!(err.issue(), Some("package_diagnostic_level_invalid"));
 }
+
+#[test]
+fn hyginus_retires_reader_table_and_typescript_target_aliases() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // 1. `[reader]` accepted in Balbus, rejected in Hyginus.
+    let balbus_path = dir.path().join("balbus.toml");
+    std::fs::write(
+        &balbus_path,
+        "[package]\nname = \"demo\"\nedition = \"balbus\"\n\n[reader]\nlocale = \"en\"\n",
+    )
+    .expect("write balbus manifest");
+    assert!(read_manifest(&balbus_path).is_ok());
+
+    let hyginus_path = dir.path().join("hyginus.toml");
+    std::fs::write(
+        &hyginus_path,
+        "[package]\nname = \"demo\"\nedition = \"hyginus\"\n\n[reader]\nlocale = \"en\"\n",
+    )
+    .expect("write hyginus manifest");
+    let reader_err = read_manifest(&hyginus_path).expect_err("hyginus must reject [reader]");
+    assert_eq!(reader_err.issue(), Some("package_reader_table_retired"));
+
+    // 2. `typescript` target alias accepted in Balbus, rejected in Hyginus (`ts` stays accepted).
+    assert_eq!(
+        manifest_build_target_for_edition(
+            Some("typescript"),
+            Edition::Balbus,
+            Path::new("faber.toml")
+        )
+        .expect("balbus accepts typescript alias"),
+        Target::HirTypeScript
+    );
+    let ts_err = manifest_build_target_for_edition(
+        Some("typescript"),
+        Edition::Hyginus,
+        Path::new("faber.toml"),
+    )
+    .expect_err("hyginus must reject typescript alias");
+    assert_eq!(ts_err.issue(), Some("package_build_target_unsupported"));
+    assert_eq!(
+        manifest_build_target_for_edition(Some("ts"), Edition::Hyginus, Path::new("faber.toml"))
+            .expect("hyginus accepts canonical ts"),
+        Target::HirTypeScript
+    );
+}

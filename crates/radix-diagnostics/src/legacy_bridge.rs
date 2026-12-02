@@ -1845,6 +1845,7 @@ define_legacy_bridge! {
     (ParamBitsInvalidWidth, "SEM008", Some("param_bits_invalid_width")),
     (BareBitsRequiresWidth, "SEM008", Some("bare_bits_requires_width")),
     (NonByteBitsTargetUnsupportedNotYet, "CODEGEN001", Some("non_byte_bits_target_unsupported_not_yet")),
+    (KernelAnnotationHeadRetired, "PARSE018", Some("kernel_annotation_head_retired")),
     (KernelSerializedOnDevice, "INFO001", None),
     (AvoidableSync, "INFO001", Some("avoidable_sync")),
     (DeviceEligibility, "INFO001", Some("device_eligibility")),

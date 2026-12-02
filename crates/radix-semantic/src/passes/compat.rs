@@ -50,11 +50,18 @@ pub struct CompatRule {
 pub const COMPAT_RULES: &[CompatRule] = &[];
 
 /// Construct a `future-incompat` warning carrying a semantics-preserving [`DiagnosticFix`].
+///
+/// The caller supplies both the central-registry [`DiagnosticId`] and its matching [`WarningKind`]
+/// so invalid registrations fail fast under [`SemanticError::from_id`] instead of silently falling
+/// back to an unrelated warning category.
 #[must_use]
-pub fn future_incompat_warning(id: DiagnosticId, span: Span, fix: DiagnosticFix) -> SemanticError {
-    let kind = crate::catalog_semantic::semantic_kind_for_legacy_code(id.legacy_identity().code)
-        .unwrap_or(SemanticErrorKind::Warning(WarningKind::UnusedVariable));
-    SemanticError::from_id(id, kind, span).with_fix(fix)
+pub fn future_incompat_warning(
+    id: DiagnosticId,
+    kind: WarningKind,
+    span: Span,
+    fix: DiagnosticFix,
+) -> SemanticError {
+    SemanticError::from_id(id, SemanticErrorKind::Warning(kind), span).with_fix(fix)
 }
 
 /// Run all built-in `future-incompat` rules applicable to `edition -> edition.next()`.

@@ -214,11 +214,16 @@ impl Parser {
                     Some(TokenKind::Requirit) => self.parse_require_stmt()?,
                     Some(TokenKind::Reice) => self.parse_reject_stmt()?,
                     // Scribe-family keywords claim statement-initial position only
-                    // when not immediately followed by `(`. `nota 5` is the output
-                    // statement; `nota (5)` falls through as a user call.
+                    // in `balbus` (1.x) when not immediately followed by `(`.
+                    // Hard-removed in `hyginus` (2.0) per ruling #7604 (`print(x)`
+                    // resolves directly to `norma:console`).
                     Some(
                         TokenKind::Scribe | TokenKind::Nota | TokenKind::Mone | TokenKind::Vide,
-                    ) if self.peek_at(1).kind != TokenKind::LParen => self.parse_output_stmt()?,
+                    ) if self.options.edition < radix_diagnostics::Edition::Hyginus
+                        && self.peek_at(1).kind != TokenKind::LParen =>
+                    {
+                        self.parse_output_stmt()?
+                    }
                     Some(TokenKind::Incipit) => self.parse_entry_stmt()?,
                     Some(TokenKind::Ex) => self.parse_extract_stmt()?,
                     Some(TokenKind::Discerne) => self.parse_match_stmt()?,
@@ -420,7 +425,24 @@ impl Parser {
         let head_annotation = std::mem::take(&mut stmt.annotations);
         stmt.annotations = match head_annotation.into_iter().next() {
             Some(head) => self.merge_kernel_head_annotation(annotations, head),
-            None => annotations,
+            None => {
+                if self.options.edition >= radix_diagnostics::Edition::Hyginus
+                    && matches!(stmt.kind, StmtKind::Func(_))
+                    && let Some(kernel_ann) = annotations
+                        .iter()
+                        .find(|a| matches!(a.kind, AnnotationKind::Kernel(_)))
+                {
+                    self.errors.push(
+                        ParseError::from_id(
+                            DiagnosticId::KernelAnnotationHeadRetired,
+                            ParseErrorKind::AnnotationInvalid,
+                            kernel_ann.span,
+                        )
+                        .with_arg("edition", self.options.edition.name()),
+                    );
+                }
+                annotations
+            }
         };
         let mut combined = leading_trivia;
         combined.append(&mut stmt.leading_trivia);
@@ -807,6 +829,16 @@ impl Parser {
             .as_ref()
             .is_some_and(|slot| matches!(slot.mode, Some(TypeMode::Copy | TypeMode::Own)))
         {
+            if self.options.edition >= radix_diagnostics::Edition::Hyginus {
+                // Hard-removed in hyginus (2.0) per ruling #7604: drop the 1.x
+                // `binding_marker_moved_to_value` recognizer and fail as an ordinary
+                // type syntax error.
+                return Err(ParseError::from_id(
+                    DiagnosticId::ExpectedTypeName,
+                    ParseErrorKind::TypeInvalid,
+                    marker_span,
+                ));
+            }
             self.record_binding_marker_retired(marker_span, keyword, marker, &binding);
         }
 
@@ -2075,6 +2107,21 @@ impl Parser {
                     &[radix_lexer::KeywordId::Functio],
                 ));
             };
+            if self.options.edition >= radix_diagnostics::Edition::Hyginus
+                && !func.kernel_head
+                && let Some(kernel_ann) = annotations
+                    .iter()
+                    .find(|a| matches!(a.kind, AnnotationKind::Kernel(_)))
+            {
+                self.errors.push(
+                    ParseError::from_id(
+                        DiagnosticId::KernelAnnotationHeadRetired,
+                        ParseErrorKind::AnnotationInvalid,
+                        kernel_ann.span,
+                    )
+                    .with_arg("edition", self.options.edition.name()),
+                );
+            }
             ClassMemberKind::Method(func)
         } else if self.at_kernel_decl_head() {
             // A kernel method head: same rule as a `functio` method, with the

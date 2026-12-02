@@ -7,5 +7,5 @@ edition = "balbus"
 source = "src"
 entry = "main.fab"
 
-[reader]
+[locale]
 locale = "zh-Hans"

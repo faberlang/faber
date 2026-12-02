@@ -28,11 +28,13 @@ pub use radix_diagnostics::{
     DEPRECATION_SPECS, DIAGNOSTIC_CODES, DeprecationCategory, DeprecationLifecycle, DeprecationOutcome,
     DeprecationSpec, Diagnostic, DiagnosticArg, DiagnosticEntry, DiagnosticFix, DiagnosticGroups, DiagnosticId,
     DiagnosticPhase, DiagnosticSpec, Edition, EditionParseError, FixApplicability, FixValidationError,
-    LegacyDiagnosticIdentity, LexErrorKind, MigrationId, ParseErrorKind, PhaseErrorKind, RETIRED_DIAGNOSTIC_CODES,
-    SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits, deprecation_lifecycle, deprecation_outcome,
-    diagnostic_identity, diagnostics_in_group, generic_air_specialization_spec, get_line_at_offset,
-    is_flat_diagnostic_code, is_retired_code, locale_suggestion_spec, locale_unknown_spec, lookup_by_code,
-    lookup_by_legacy, nearest_char_boundary, offset_to_line, parse_arg_value, validate_edits,
+    LegacyDiagnosticIdentity, LexErrorKind, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES,
+    MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS, MigrationId, ParseErrorKind,
+    PhaseErrorKind, RETIRED_DIAGNOSTIC_CODES, SemanticErrorKind, Severity, Span, TextEdit, WarningKind, apply_edits,
+    deprecation_lifecycle, deprecation_outcome, diagnostic_identity, diagnostics_in_group,
+    generic_air_specialization_spec, get_line_at_offset, is_flat_diagnostic_code, is_retired_code,
+    locale_suggestion_spec, locale_unknown_spec, lookup_by_code, lookup_by_legacy, nearest_char_boundary,
+    offset_to_line, parse_arg_value, validate_edits,
 };
 /// Catalog and named-argument queries owned by `radix-semantic`.
 pub use radix_semantic::{

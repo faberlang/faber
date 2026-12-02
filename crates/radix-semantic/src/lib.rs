@@ -943,6 +943,12 @@ pub fn analyze_with_cli(
         let mut semantic_error = SemanticError::structured(err.kind, err.span);
         semantic_error.diagnostic_id = err.diagnostic_id;
         semantic_error.args.extend(err.args);
+        if let Some(id) = err.diagnostic_id
+            && let Some(spec) = id.entry().deprecation
+            && spec.outcome(config.edition) == radix_diagnostics::DeprecationOutcome::Error
+        {
+            semantic_error.hard_error = true;
+        }
         diagnostics.push(semantic_error);
     }
 

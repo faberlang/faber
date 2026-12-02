@@ -30,8 +30,8 @@
 use crate::codegen::{CodegenError, Target};
 use crate::driver::source_inventory::{LostConstruct, lost as lost_constructs, parse_inventory};
 use crate::driver::{
-    AnalyzeRequest, AnalyzedModule, PackageKernelTemplateAdmissions, Session, adjust_diagnostic_lines_for_body,
-    analyze_source_with_kernel_template_admissions, peel_raw_source,
+    AnalyzeRequest, AnalyzedModule, ModuleImportContract, PackageKernelTemplateAdmissions, Session,
+    adjust_diagnostic_lines_for_body, analyze_source_with_kernel_template_admissions, peel_raw_source,
 };
 use crate::locale::{KeywordSurface, LocalePack, latin_locale_pack};
 use crate::program::compile::prepare_program_module_for_name;
@@ -110,14 +110,30 @@ impl FaberReemitResult {
 /// successful output reanalysis.
 #[must_use]
 pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str, source: &str) -> FaberReemitResult {
+    reemit_faber_with_extra_contract(source_session, emit_pack, name, source, None)
+}
+
+/// Re-emit one Faber source unit while merging an optional extra [`ModuleImportContract`]
+/// (used by `faber migrate` to normalize `+++ faber test` sections against their sibling program).
+#[must_use]
+pub(crate) fn reemit_faber_with_extra_contract(
+    source_session: &Session,
+    emit_pack: &LocalePack,
+    name: &str,
+    source: &str,
+    extra_contract: Option<&ModuleImportContract>,
+) -> FaberReemitResult {
     // Discovery runs only for names that identify existing files: those may carry package
     // export context. Other names keep empty contracts; analysis still covers this module only.
-    let prepared = match prepare_program_module_for_name(name, source, source_session) {
+    let mut prepared = match prepare_program_module_for_name(name, source, source_session) {
         Ok(prepared) => prepared,
         Err(diagnostic) => {
             return FaberReemitResult { output: None, diagnostics: vec![*diagnostic] };
         }
     };
+    if let Some(extra) = extra_contract {
+        merge_extra_contract(&mut prepared.contract, extra);
+    }
     let mut session = prepared.session;
     // Preserve expressions rather than their folded values: the output check clones this
     // session and must compare the same authored forms on both sides.
@@ -182,7 +198,7 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
     match crate::codegen::faber::FaberCodegen::new(&analysis.types, &analysis.interner)
         .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
         .with_deprecations(&analysis.deprecations)
-        .with_kernel_head_normalization(session.config.normalize_kernel_heads)
+        .with_normalizers(session.config.normalize.clone())
         .generate(
             &analysis.hir,
             &analysis.presentation,
@@ -202,8 +218,15 @@ pub fn reemit_faber(source_session: &Session, emit_pack: &LocalePack, name: &str
             // Structure comes after revalidation so the emitted text is known to
             // parse; it stays out of `revalidate_emitted_output`, which compares
             // analyzed facts and not statement structure.
-            let checked = revalidate_emitted_output(&session, name, &output.code, &analysis, emit_pack)
-                .and_then(|()| check_structure(&session, emit_pack, name, source, &output.code));
+            let checked = revalidate_emitted_output_with_extra_contract(
+                &session,
+                name,
+                &output.code,
+                &analysis,
+                emit_pack,
+                extra_contract,
+            )
+            .and_then(|()| check_structure(&session, emit_pack, name, source, &output.code));
             match checked {
                 Ok(()) => FaberReemitResult { output: Some(output), diagnostics: analysis.diagnostics },
                 Err(diagnostic) => {
@@ -659,12 +682,49 @@ fn structure_loss(name: &str, source: &str, first: &LostConstruct, all: &[LostCo
 /// Returns one boxed `CODEGEN006` diagnostic for preparation/reanalysis failure, variant-path
 /// divergence, selected authored-type differences, or the first canonical HIR difference.
 /// This does not run the parse-inventory check; the full workflow runs it afterward.
+fn merge_extra_contract(target: &mut ModuleImportContract, extra: &ModuleImportContract) {
+    for (key, value) in &extra.namespace_exports {
+        target.namespace_exports.insert(key.clone(), value.clone());
+    }
+    for (key, value) in &extra.file_interfaces {
+        target.file_interfaces.insert(key.clone(), value.clone());
+    }
+    for (key, value) in &extra.namespace_seams {
+        target.namespace_seams.insert(key.clone(), *value);
+    }
+    for (key, value) in &extra.namespace_declarations {
+        target
+            .namespace_declarations
+            .insert(key.clone(), value.clone());
+    }
+    for (key, value) in &extra.default_import_names {
+        target
+            .default_import_names
+            .insert(key.clone(), value.clone());
+    }
+    if extra.self_test_import.is_some() {
+        target.self_test_import = extra.self_test_import.clone();
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn revalidate_emitted_output(
     session: &Session,
     name: &str,
     emitted: &str,
     input: &AnalyzedModule,
     emit_pack: &LocalePack,
+) -> Result<(), Box<Diagnostic>> {
+    revalidate_emitted_output_with_extra_contract(session, name, emitted, input, emit_pack, None)
+}
+
+fn revalidate_emitted_output_with_extra_contract(
+    session: &Session,
+    name: &str,
+    emitted: &str,
+    input: &AnalyzedModule,
+    emit_pack: &LocalePack,
+    extra_contract: Option<&ModuleImportContract>,
 ) -> Result<(), Box<Diagnostic>> {
     let mut config = session
         .config
@@ -678,7 +738,7 @@ pub(crate) fn revalidate_emitted_output(
     let revalidation_session = Session::new(config);
     let expected_variants = variant_path_spelling_multiset(&input.presentation, &input.interner);
     let expected_types = authored_type_form_fingerprint(input);
-    let prepared = prepare_program_module_for_name(name, emitted, &revalidation_session).map_err(|diagnostic| {
+    let mut prepared = prepare_program_module_for_name(name, emitted, &revalidation_session).map_err(|diagnostic| {
         Box::new(revalidation_failure(
             name,
             crate::diagnostics::DiagnosticId::VariantPathSpellingReanalysisFailed,
@@ -687,6 +747,9 @@ pub(crate) fn revalidate_emitted_output(
             None,
         ))
     })?;
+    if let Some(extra) = extra_contract {
+        merge_extra_contract(&mut prepared.contract, extra);
+    }
     let admissions = package_kernel_template_admissions(&prepared.session, name, emitted);
     let reanalysis = analyze_source_with_kernel_template_admissions(
         &prepared.session,

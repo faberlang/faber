@@ -31,8 +31,8 @@ use serde::Deserialize;
 use radix::program::library::is_valid_provider_segment;
 use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
-    manifest_build_target, resolve_package_diagnostic_policy, validate_diagnostics_table,
-    validate_target_tables,
+    manifest_build_target_for_edition, manifest_edition, reject_retired_manifest_aliases,
+    resolve_package_diagnostic_policy, validate_diagnostics_table, validate_target_tables,
 };
 use radix::program::mir::DeviceSelection;
 
@@ -452,7 +452,8 @@ pub fn manifest_package_build_target(input: &Path) -> Result<Option<Target>, Box
     let Some((manifest, path)) = input_manifest(input)? else {
         return Ok(None);
     };
-    manifest_build_target(manifest.build.target.as_deref(), &path).map(Some)
+    let edition = manifest_edition(&manifest.package.edition, &path)?;
+    manifest_build_target_for_edition(manifest.build.target.as_deref(), edition, &path).map(Some)
 }
 
 /// The `[build] target` explicitly declared for an input's package.
@@ -472,9 +473,13 @@ pub fn manifest_declared_build_target(input: &Path) -> Result<Option<Target>, Bo
     let Some((manifest, path)) = input_manifest(input)? else {
         return Ok(None);
     };
+    let edition = manifest_edition(&manifest.package.edition, &path)?;
     match manifest.build.target.as_deref() {
         None => Ok(None),
-        Some(_) => manifest_build_target(manifest.build.target.as_deref(), &path).map(Some),
+        Some(_) => {
+            manifest_build_target_for_edition(manifest.build.target.as_deref(), edition, &path)
+                .map(Some)
+        }
     }
 }
 
@@ -1056,6 +1061,7 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
                 .with_arg("issue", "invalid_package_manifest"),
         )
     })?;
+    reject_retired_manifest_aliases(&source, &manifest.package.edition, path)?;
     if manifest.device.backend.is_some() {
         return Err(Box::new(
             crate::package_diagnostic_error(
@@ -1431,7 +1437,8 @@ fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Bo
             .with_arg("issue", "missing_binary_entry"),
         ));
     }
-    manifest_build_target(manifest.build.target.as_deref(), path)?;
+    let edition = manifest_edition(&manifest.package.edition, path)?;
+    manifest_build_target_for_edition(manifest.build.target.as_deref(), edition, path)?;
     if !manifest.build.targets.is_empty() {
         return Err(Box::new(
             crate::package_diagnostic_error(
@@ -1467,6 +1474,7 @@ fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), B
             .with_arg("issue", "missing_library_targets"),
         ));
     }
+    let edition = manifest_edition(&manifest.package.edition, path)?;
     for target in &manifest.build.targets {
         if target.trim().is_empty() {
             return Err(Box::new(
@@ -1477,7 +1485,7 @@ fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), B
                 .with_arg("issue", "empty_library_target"),
             ));
         }
-        manifest_build_target(Some(target), path)?;
+        manifest_build_target_for_edition(Some(target), edition, path)?;
     }
     Ok(())
 }

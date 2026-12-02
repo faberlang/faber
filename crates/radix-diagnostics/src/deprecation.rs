@@ -153,6 +153,21 @@ pub enum DeprecationCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MigrationId(pub &'static str);
 
+/// Apply all `MachineApplicable` `DiagnosticFix` edits emitted by frontend/semantic analysis.
+pub const MIGRATION_DIAGNOSTIC_FIXES: MigrationId = MigrationId("diagnostic-fixes");
+
+/// Rewrite deprecated `@ radix` annotation heads to `@ faber`.
+pub const MIGRATION_RADIX_TO_FABER: MigrationId = MigrationId("radix-to-faber");
+
+/// Rewrite deprecated locale keyword, type, intrinsic, and member spellings to canonical surfaces.
+pub const MIGRATION_DEPRECATED_SPELLINGS: MigrationId = MigrationId("deprecated-spellings");
+
+/// Rewrite deprecated and retired operator glyphs to their canonical Unicode glyphs.
+pub const MIGRATION_RETIRED_GLYPHS: MigrationId = MigrationId("retired-glyphs");
+
+/// Tier-2 HIR normalizer rewriting legacy `@ kernel fn` heads to the `kernel` keyword head.
+pub const MIGRATION_NORMALIZE_KERNEL_HEADS: MigrationId = MigrationId("normalize-kernel-heads");
+
 impl MigrationId {
     /// Return the underlying lowercase kebab-case migration identifier.
     #[must_use]

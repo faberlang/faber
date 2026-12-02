@@ -69,9 +69,11 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
     let mut imported_patterns = FxHashMap::default();
     imported_patterns.insert(DefId(9), "base.Kind.A".to_owned());
 
+    let mut normalizers = std::collections::BTreeSet::new();
+    normalizers.insert(radix_diagnostics::MIGRATION_NORMALIZE_KERNEL_HEADS);
     let mut codegen = FaberCodegen::new(&types, &interner)
         .with_imported_spellings(&imported_types, &imported_defs, &imported_patterns)
-        .with_kernel_head_normalization(true);
+        .with_normalizers(normalizers);
 
     let mut pres1 = empty_presentation();
     pres1
@@ -103,7 +105,7 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
         codegen.imported.types.get(&TypeId(7)).map(String::as_str),
         Some("base.Vec")
     );
-    assert!(codegen.kernel_head_policy.normalizes_all());
+    assert!(codegen.normalizers.normalizes_kernel_heads());
 
     // Preflight rejection (legacy Cede) must leave the previous presentation installed.
     let mut pres_rejected = empty_presentation();
@@ -154,7 +156,7 @@ fn generate_lifecycle_retains_config_and_replaces_presentation_atomically() {
         codegen.imported.defs.get(&DefId(8)).map(String::as_str),
         Some("base.Vec")
     );
-    assert!(codegen.kernel_head_policy.normalizes_all());
+    assert!(codegen.normalizers.normalizes_kernel_heads());
 }
 
 #[test]

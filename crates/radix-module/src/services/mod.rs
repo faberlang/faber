@@ -26,12 +26,10 @@
 mod check;
 mod commands;
 mod emit;
-mod fac_batch_codemod;
-mod field_modifier_codemod;
 mod inspect;
 /// Internal formatting fragments shared by inspection routes.
 pub(crate) mod json;
-mod range_word_codemod;
+mod migrate;
 #[cfg(feature = "mir-core")]
 mod reflection;
 mod targets;
@@ -46,21 +44,21 @@ pub use check::{
 pub use commands::{BuildCommand, CheckCommand, DiagnosticMode, EmitCommand};
 /// Pure artifact path naming and text extraction from `emit`.
 pub use emit::{build_output_path, output_code};
-/// Byte-preserving migration of legacy fac modifiers from `fac_batch_codemod`.
-pub use fac_batch_codemod::{FacBatchCodemod, rewrite_fac_batch_modifiers};
-/// Byte-preserving class-field modifier migration from `field_modifier_codemod`.
-pub use field_modifier_codemod::{FieldModifierCodemod, insert_field_modifiers};
 /// Phase summary payloads and source inspection entry points owned by `inspect`.
 pub use inspect::{
     SourceInspection, cli_ir_inspection_for_source, cli_ir_inspection_for_source_with_config,
     hir_inspection_for_source, hir_inspection_for_source_with_config, hir_inspection_json, lex_inspection_for_source,
     lex_inspection_for_source_with_config, parse_inspection_for_source, parse_inspection_for_source_with_config,
 };
-/// Fully analyzed, validated MIR dumps from `inspect`; no execution is requested.
+/// Analyzed, validated MIR dumps from `inspect`; no execution is requested.
 #[cfg(feature = "mir-core")]
 pub use inspect::{mir_output_for_source, mir_output_for_source_with_config};
-/// Byte-preserving zero-start loop-head rewrite from `range_word_codemod`.
-pub use range_word_codemod::{RangeWordCodemod, rewrite_zero_start_range_heads};
+/// Unified two-tier migration runner (`TextEdit` + HIR normalizers) from `migrate`.
+pub use migrate::{
+    MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext, MigrationSelection,
+    MigrationTier, REGISTERED_MIGRATIONS, lookup_migration, migrate_source, migrations_for_edition,
+    registered_migrations, splice_text_edits,
+};
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.
 /// Unsupported outputs return no payload rather than producing an empty reflection object.
 #[cfg(feature = "mir-core")]

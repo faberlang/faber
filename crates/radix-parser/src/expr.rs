@@ -3522,7 +3522,8 @@ impl Parser {
                     return self.parse_format_call_expr();
                 }
                 if self.check_keyword_ident(TokenKind::Lege)
-                    || self.check_keyword_ident(TokenKind::Lineam)
+                    || (self.options.edition < radix_diagnostics::Edition::Hyginus
+                        && self.check_keyword_ident(TokenKind::Lineam))
                 {
                     return self.parse_read_expr();
                 }

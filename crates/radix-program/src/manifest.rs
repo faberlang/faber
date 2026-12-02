@@ -413,12 +413,28 @@ fn manifest_build_target_spellings() -> String {
 /// with no package build route — `MirStepper` / `MirAmd` (issue
 /// `package_build_target_internal`). Both list the accepted spellings.
 pub fn manifest_build_target(target: Option<&str>, path: &Path) -> Result<Target, Box<Diagnostic>> {
+    manifest_build_target_for_edition(target, Edition::DEFAULT, path)
+}
+
+/// Edition-aware variant of [`manifest_build_target`].
+///
+/// The legacy `typescript` target alias is accepted in `balbus` (1.x) and retired in `hyginus`
+/// (2.0), where callers must spell the canonical `"ts"`.
+pub fn manifest_build_target_for_edition(
+    target: Option<&str>,
+    edition: Edition,
+    path: &Path,
+) -> Result<Target, Box<Diagnostic>> {
     let Some(raw) = target.map(str::trim) else {
         return Ok(Target::HirFhir);
     };
-    // `typescript` predates the canonical `ts` spelling; manifests already in
-    // the wild keep parsing.
-    let spelling = if raw == "typescript" { "ts" } else { raw };
+    // `typescript` predates the canonical `ts` spelling; accepted in balbus (1.x) and
+    // hard-removed in hyginus (2.0) per ruling #7604.
+    let spelling = if raw == "typescript" && edition < Edition::Hyginus {
+        "ts"
+    } else {
+        raw
+    };
     match Target::from_spelling(spelling) {
         None => {
             let accepted = manifest_build_target_spellings();
@@ -449,6 +465,37 @@ pub fn manifest_build_target(target: Option<&str>, path: &Path) -> Result<Target
             ))
         }
     }
+}
+
+/// Reject retired 1.x manifest aliases (`[reader]` -> `[locale]`) once `edition >= Edition::Hyginus`.
+///
+/// Called by both compiler and product `read_manifest` entry points so `[reader]` is rejected
+/// uniformly under `hyginus` while staying accepted in `balbus`.
+pub fn reject_retired_manifest_aliases(
+    source: &str,
+    edition_raw: &str,
+    path: &Path,
+) -> Result<(), Box<Diagnostic>> {
+    let Ok(edition) = manifest_edition(edition_raw, path) else {
+        return Ok(());
+    };
+    if edition < Edition::Hyginus {
+        return Ok(());
+    }
+    if let Ok(table) = toml::from_str::<toml::Table>(source)
+        && table.contains_key("reader")
+    {
+        return Err(Box::new(
+            crate::package_diagnostic_error(
+                "faber.toml [reader] was retired in edition 'hyginus'; use [locale] instead",
+            )
+            .with_file(path.display().to_string())
+            .with_arg("issue", "package_reader_table_retired")
+            .with_arg("edition", edition.name())
+            .with_arg("replacement", "[locale]"),
+        ));
+    }
+    Ok(())
 }
 
 /// Reject `[target.<key>]` tables whose key is not an accepted target
@@ -573,13 +620,15 @@ pub fn resolve_package_diagnostic_policy(
 pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     let source =
         fs::read_to_string(path).map_err(|err| Box::new(Diagnostic::io_error(path, &err)))?;
-    toml::from_str::<FaberManifest>(&source).map_err(|err| {
+    let manifest = toml::from_str::<FaberManifest>(&source).map_err(|err| {
         Box::new(
             crate::package_diagnostic_error(format!("invalid faber.toml manifest: {err}"))
                 .with_file(path.display().to_string())
                 .with_arg("issue", "invalid_package_manifest"),
         )
-    })
+    })?;
+    reject_retired_manifest_aliases(&source, &manifest.package.edition, path)?;
+    Ok(manifest)
 }
 
 #[cfg(test)]

@@ -27,5 +27,6 @@ mod meaning;
 /// Public test-facing gates; returned strings describe failures without asserting.
 pub mod test_gate;
 
+pub(crate) use compile::reemit_faber_with_extra_contract;
 /// Re-emission entry points and result carrier, defined in `compile`.
 pub use compile::{FaberReemitResult, emit_from_analyzed, reemit_faber};

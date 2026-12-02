@@ -715,12 +715,12 @@ pub struct Config {
     /// Configured maximum backing size for chunked device streaming; absent means disabled.
     pub stream_chunk_bytes: Option<std::num::NonZeroU64>,
 
-    /// Explicit kernel-head normalization for the Faber re-emit: every
-    /// function carrying the kernel marker re-emits the keyword declaration
-    /// head (`kernel name(..) [mode] ..`) rather than preserving the authored declaration head.
-    /// Off by default: ordinary `faber format` and `faber convert` preserve authored heads;
-    /// `--normalize-kernel-heads` requests this policy.
-    pub normalize_kernel_heads: bool,
+    /// Composable set of Tier-2 HIR structural normalizers applied during Faber re-emission
+    /// (for example `MIGRATION_NORMALIZE_KERNEL_HEADS`).
+    ///
+    /// Empty by default so ordinary `faber format` and `faber convert` preserve authored forms;
+    /// `faber migrate` populates this set for HIR-backed migrations.
+    pub normalize: BTreeSet<radix_diagnostics::MigrationId>,
 
     /// Skip literal-only float folding during target qualification.
     /// The Faber re-emitter requests this to retain authored expressions. Defaults to `false`;
@@ -838,7 +838,7 @@ impl Default for Config {
             deterministic_kernels: false,
             providers_none: false,
             stream_chunk_bytes: None,
-            normalize_kernel_heads: false,
+            normalize: BTreeSet::new(),
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,
             defer_imported_praefixum: false,
@@ -909,11 +909,17 @@ impl Config {
         self
     }
 
-    /// Opt the Faber re-emit in to kernel-head normalization: every kernel
-    /// re-emits the keyword declaration head whatever form was authored.
+    /// Enable one Tier-2 HIR structural normalizer (for example `MIGRATION_NORMALIZE_KERNEL_HEADS`).
     #[must_use]
-    pub fn with_normalize_kernel_heads(mut self) -> Self {
-        self.normalize_kernel_heads = true;
+    pub fn with_normalizer(mut self, id: radix_diagnostics::MigrationId) -> Self {
+        self.normalize.insert(id);
+        self
+    }
+
+    /// Replace the set of Tier-2 HIR structural normalizers enabled for Faber re-emission.
+    #[must_use]
+    pub fn with_normalizers(mut self, normalizers: BTreeSet<radix_diagnostics::MigrationId>) -> Self {
+        self.normalize = normalizers;
         self
     }
 

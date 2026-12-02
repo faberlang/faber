@@ -32,7 +32,9 @@ mod spec;
 /// Diagnostic warning groups, deprecation schedules, and edition-lifecycle helpers.
 pub use deprecation::{
     DeprecationCategory, DeprecationLifecycle, DeprecationOutcome, DeprecationSpec,
-    DiagnosticGroups, MigrationId, deprecation_lifecycle, deprecation_outcome,
+    DiagnosticGroups, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES,
+    MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS,
+    MigrationId, deprecation_lifecycle, deprecation_outcome,
 };
 /// Diagnostic records, phase taxonomies, argument lookup, and source-context helpers.
 pub use diagnostic::{

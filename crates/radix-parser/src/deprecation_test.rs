@@ -347,3 +347,148 @@ fn no_live_deprecation_spec_exceeds_purge_horizon() {
         );
     }
 }
+
+#[test]
+fn hyginus_sunsets_output_statements_read_line_binding_markers_and_kernel_annotation_heads() {
+    use radix_syntax::{ExprKind, StmtKind};
+
+    let parse_in = |source: &str, edition: Edition| {
+        let lexed = lex_with_options(source, None, LexOptions { edition });
+        parse_with_options(
+            lexed,
+            ParseOptions {
+                edition,
+                ..ParseOptions::default()
+            },
+        )
+    };
+
+    // 1. Output statements (`scribe "salve"`): accepted in Balbus as StmtKind::Output,
+    //    hard-removed as a statement form in Hyginus (multi-arg `scribe "a", "b"` fails parsing,
+    //    and single-arg `scribe "salve"` never parses as `StmtKind::Output`).
+    let out_balbus = parse_in("incipit {\n    scribe \"salve\"\n}\n", Edition::Balbus);
+    assert!(out_balbus.errors.is_empty(), "{:?}", out_balbus.errors);
+    let balbus_prog = out_balbus.program.as_ref().expect("balbus parses");
+    let StmtKind::Entry(balbus_entry) = &balbus_prog.statements[0].kind else {
+        panic!("expected entry stmt");
+    };
+    let radix_syntax::IfBody::Block(balbus_block) = &balbus_entry.body else {
+        panic!("expected block body");
+    };
+    assert!(matches!(
+        balbus_block.statements[0].kind,
+        StmtKind::Output(_)
+    ));
+
+    let out_hyginus = parse_in("incipit {\n    scribe \"salve\"\n}\n", Edition::Hyginus);
+    if let Some(prog) = &out_hyginus.program
+        && let Some(StmtKind::Entry(entry)) = prog.statements.first().map(|s| &s.kind)
+        && let radix_syntax::IfBody::Block(block) = &entry.body
+    {
+        assert!(
+            !block
+                .statements
+                .iter()
+                .any(|s| matches!(s.kind, StmtKind::Output(_))),
+            "output statements must not parse as StmtKind::Output in hyginus"
+        );
+    }
+    let out_multi_hyginus = parse_in("incipit {\n    scribe \"a\", \"b\"\n}\n", Edition::Hyginus);
+    assert!(
+        !out_multi_hyginus.errors.is_empty(),
+        "multi-arg output statement must fail parsing in hyginus"
+    );
+    // Call form `scribe("salve")` remains an ordinary call expression in Hyginus.
+    let call_hyginus = parse_in("incipit {\n    scribe(\"salve\")\n}\n", Edition::Hyginus);
+    assert!(call_hyginus.errors.is_empty(), "{:?}", call_hyginus.errors);
+
+    // 2. Line input (`lineam` / `read line`): accepted in Balbus as `ExprKind::Read { is_line: true }`,
+    //    hard-removed in Hyginus (bare `lege` remains).
+    let read_balbus = parse_in("incipit {\n    sit textus s ← lineam\n}\n", Edition::Balbus);
+    assert!(read_balbus.errors.is_empty(), "{:?}", read_balbus.errors);
+    let read_balbus_prog = read_balbus.program.as_ref().expect("balbus parses");
+    let StmtKind::Entry(read_balbus_entry) = &read_balbus_prog.statements[0].kind else {
+        panic!("expected entry stmt");
+    };
+    let radix_syntax::IfBody::Block(read_balbus_block) = &read_balbus_entry.body else {
+        panic!("expected block body");
+    };
+    let StmtKind::Var(read_balbus_var) = &read_balbus_block.statements[0].kind else {
+        panic!("expected var stmt");
+    };
+    assert!(matches!(
+        read_balbus_var.init.as_deref().map(|e| &e.kind),
+        Some(ExprKind::Read(read)) if read.is_line
+    ));
+
+    let read_hyginus = parse_in(
+        "incipit {\n    sit textus s ← lineam\n}\n",
+        Edition::Hyginus,
+    );
+    if let Some(prog) = &read_hyginus.program
+        && let Some(StmtKind::Entry(entry)) = prog.statements.first().map(|s| &s.kind)
+        && let radix_syntax::IfBody::Block(block) = &entry.body
+        && let Some(StmtKind::Var(var)) = block.statements.first().map(|s| &s.kind)
+    {
+        assert!(
+            !matches!(
+                var.init.as_deref().map(|e| &e.kind),
+                Some(ExprKind::Read(_))
+            ),
+            "`lineam` must not parse as ExprKind::Read in hyginus"
+        );
+    }
+
+    // 3. `binding_marker_moved_to_value` recognizer: fires in Balbus, purged in Hyginus.
+    let marker_balbus = parse_in(
+        "incipit {\n    varia copy numerus x ← 1\n}\n",
+        Edition::Balbus,
+    );
+    assert!(
+        marker_balbus
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::BindingMarkerMovedToValue)),
+        "Balbus should report BindingMarkerMovedToValue: {:?}",
+        marker_balbus.errors
+    );
+    let marker_hyginus = parse_in(
+        "incipit {\n    varia copy numerus x ← 1\n}\n",
+        Edition::Hyginus,
+    );
+    assert!(
+        !marker_hyginus
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::BindingMarkerMovedToValue)),
+        "Hyginus must purge BindingMarkerMovedToValue recognizer: {:?}",
+        marker_hyginus.errors
+    );
+    assert!(
+        !marker_hyginus.errors.is_empty(),
+        "Hyginus must still reject binding-side marker as ordinary syntax error"
+    );
+
+    // 4. `@ nucleum functio` head: accepted in Balbus, retired in Hyginus (keyword head accepted).
+    let kern_ann_balbus = parse_in("@ nucleum\nfunctio k() → vacuum {}\n", Edition::Balbus);
+    assert!(
+        kern_ann_balbus.errors.is_empty(),
+        "{:?}",
+        kern_ann_balbus.errors
+    );
+    let kern_ann_hyginus = parse_in("@ nucleum\nfunctio k() → vacuum {}\n", Edition::Hyginus);
+    assert!(
+        kern_ann_hyginus
+            .errors
+            .iter()
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::KernelAnnotationHeadRetired)),
+        "Hyginus must retire `@ nucleum functio`: {:?}",
+        kern_ann_hyginus.errors
+    );
+    let kern_head_hyginus = parse_in("nucleum k() → vacuum {}\n", Edition::Hyginus);
+    assert!(
+        kern_head_hyginus.errors.is_empty(),
+        "{:?}",
+        kern_head_hyginus.errors
+    );
+}

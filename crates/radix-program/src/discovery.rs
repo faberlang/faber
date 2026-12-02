@@ -29,8 +29,8 @@ use radix_module::diagnostics::Diagnostic;
 
 use crate::MANIFEST_FILE;
 use crate::manifest::{
-    FaberManifest, manifest_build_target, read_manifest, validate_diagnostics_table,
-    validate_target_tables,
+    FaberManifest, manifest_build_target_for_edition, manifest_edition, read_manifest,
+    validate_diagnostics_table, validate_target_tables,
 };
 use crate::member_path::resolve_package_member;
 use crate::paths::normalize_path;
@@ -499,7 +499,8 @@ fn validate_binary_build(manifest: &FaberManifest, path: &Path) -> Result<(), Bo
             .with_arg("issue", "missing_binary_entry"),
         ));
     }
-    manifest_build_target(manifest.build.target.as_deref(), path)?;
+    let edition = manifest_edition(&manifest.package.edition, path)?;
+    manifest_build_target_for_edition(manifest.build.target.as_deref(), edition, path)?;
     if !manifest.build.targets.is_empty() {
         return Err(Box::new(
             crate::package_diagnostic_error(
@@ -535,6 +536,7 @@ fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), B
             .with_arg("issue", "missing_library_targets"),
         ));
     }
+    let edition = manifest_edition(&manifest.package.edition, path)?;
     for target in &manifest.build.targets {
         if target.trim().is_empty() {
             return Err(Box::new(
@@ -545,7 +547,7 @@ fn validate_library_build(manifest: &FaberManifest, path: &Path) -> Result<(), B
                 .with_arg("issue", "empty_library_target"),
             ));
         }
-        manifest_build_target(Some(target), path)?;
+        manifest_build_target_for_edition(Some(target), edition, path)?;
     }
     Ok(())
 }

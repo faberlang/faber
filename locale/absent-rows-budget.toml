@@ -176,15 +176,17 @@
 # 2026-12-01: +10 each for es, pt-BR, de, fr, ru for E1796..E1800 (parameterized
 # bits[W] diagnostics, message + help each); en, la, ar, hi, th-TH, vi, zh-Hans,
 # and zh-Hant carry them.
+# 2026-12-01: +2 each for E1801 (KernelAnnotationHeadRetired, PARSE018.issues.kernel_annotation_head_retired),
+# message + help; en/la carry it, translated packs budget the absent translation.
 [budget]
-ar = 1150
-hi = 1149
-"th-TH" = 1149
-vi = 1150
-"zh-Hans" = 1155
-"zh-Hant" = 1157
-es = 2688
-"pt-BR" = 2688
-de = 2688
-fr = 2688
-ru = 2688
+ar = 1152
+hi = 1151
+"th-TH" = 1151
+vi = 1152
+"zh-Hans" = 1157
+"zh-Hant" = 1159
+es = 2690
+"pt-BR" = 2690
+de = 2690
+fr = 2690
+ru = 2690

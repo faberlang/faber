@@ -7183,6 +7183,10 @@ help = "write `{bits}[W]` with an explicit width in `1..=64`, or use `b8`, `b16`
 message = "target does not support non-byte-aligned `{bits}[W]` yet"
 help = "use a byte-aligned width (`b8`, `b16`, `b32`, or `b64`) or target CLIF / the MIR interpreter"
 
+[diagnostics.E1801]
+message = "`@ kernel fn` is retired in edition `{edition}`"
+help = "use the `kernel` declaration head or run `faber migrate --id normalize-kernel-heads`"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

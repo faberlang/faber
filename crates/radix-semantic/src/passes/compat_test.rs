@@ -14,6 +14,7 @@ fn simulated_hyginus_rule(ctx: &CompatContext<'_>, out: &mut Vec<SemanticError>)
                 );
                 out.push(future_incompat_warning(
                     DiagnosticId::IoFormDeprecated,
+                    WarningKind::IoFormDeprecated,
                     item.span,
                     fix,
                 ));

@@ -450,15 +450,16 @@ fn format_document(path: &Path) -> Result<String, Option<i32>> {
     Ok(String::from_utf8(output.stdout).expect("utf8 stdout"))
 }
 
-/// `faber format --stdout [--normalize-kernel-heads]` on one path.
+/// `faber migrate --id normalize-kernel-heads --stdout` on one path.
 fn format_document_normalized(path: &Path) -> Result<String, Option<i32>> {
     let output = faber()
-        .arg("format")
+        .arg("migrate")
+        .arg("--id")
+        .arg("normalize-kernel-heads")
         .arg("--stdout")
-        .arg("--normalize-kernel-heads")
         .arg(path)
         .output()
-        .expect("run faber format --normalize-kernel-heads");
+        .expect("run faber migrate --id normalize-kernel-heads");
     if !output.status.success() {
         return Err(output.status.code());
     }

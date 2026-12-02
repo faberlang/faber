@@ -193,7 +193,7 @@ pub mod services {
     /// Requests, result carriers, and service functions owned by [`radix_module::services`].
     ///
     /// Check/verify results carry diagnostics; inspections can return phase-local payloads and
-    /// separate error strings. Field/fac codemods return edited source rather than writing it.
+    /// separate error strings. Migration helpers return edited source rather than writing it.
     /// Locale-note normalization and declaration queries do not choose a new reader locale.
     /// `build_output_path` derives a path without creating it. `output_code` consumes an output:
     /// text outputs yield source, EVM yields hex deployment bytes, and Cranelift object/JIT
@@ -205,17 +205,18 @@ pub mod services {
     /// extensions.
     pub use radix_module::services::{
         BuildCommand, CheckCommand, CheckDiagnosticsResult, DiagnosticMode, EmitCommand,
-        FacBatchCodemod, FieldModifierCodemod, RangeWordCodemod, SourceInspection,
+        MigrateOptions, MigrateResult, MigrationEntry, MigrationPassFn, MigrationSectionContext,
+        MigrationSelection, MigrationTier, REGISTERED_MIGRATIONS, SourceInspection,
         TargetCapabilities, TargetCommandSurface, build_output_path, check_diagnostics_for_source,
         check_diagnostics_for_source_with_config, check_diagnostics_for_source_with_locale_pack,
         cli_ir_inspection_for_source, cli_ir_inspection_for_source_with_config,
         discoverable_targets, hir_inspection_for_source, hir_inspection_for_source_with_config,
-        hir_inspection_json, insert_field_modifiers, lex_inspection_for_source,
-        lex_inspection_for_source_with_config, normalize_locale002_notes, output_code,
-        parse_inspection_for_source, parse_inspection_for_source_with_config,
-        rewrite_fac_batch_modifiers, rewrite_zero_start_range_heads, source_declares_locale,
-        target_capabilities, target_capabilities_for_surface, target_extension, target_leaves,
-        target_leaves_label, target_name,
+        hir_inspection_json, lex_inspection_for_source, lex_inspection_for_source_with_config,
+        lookup_migration, migrate_source, migrations_for_edition, normalize_locale002_notes,
+        output_code, parse_inspection_for_source, parse_inspection_for_source_with_config,
+        registered_migrations, source_declares_locale, splice_text_edits, target_capabilities,
+        target_capabilities_for_surface, target_extension, target_leaves, target_leaves_label,
+        target_name,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or

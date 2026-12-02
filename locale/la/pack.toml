@@ -7366,6 +7366,10 @@ help = "scribe `{bits}[W]` cum latitudine explicita in `1..=64`, aut `b8`, `b16`
 message = "scopus `{bits}[W]` non ad octetos ordinatum nondum sustinet"
 help = "utere latitudine ad octetos ordinata (`b8`, `b16`, `b32`, `b64`) aut scopum CLIF vel interpretem MIR elige"
 
+[diagnostics.E1801]
+message = "`@ nucleum functio` in editione `{edition}` sublatum est"
+help = "utere capite declarationis `nucleum` vel exsequere `faber migrate --id normalize-kernel-heads`"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 

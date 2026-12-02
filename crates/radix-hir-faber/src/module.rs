@@ -18,7 +18,7 @@
 //! state and an in-memory writer: file writing, reparsing, and external tools belong to callers.
 
 use crate::state::{
-    ImportedSpellings, KernelHeadPolicy, ModuleDefFlags, ModuleDefIndex, PresentationIndex,
+    ImportedSpellings, ModuleDefFlags, ModuleDefIndex, NormalizerSet, PresentationIndex,
     RenderState,
 };
 use crate::surface::KeywordSurface;
@@ -26,11 +26,13 @@ use crate::trivia::write_leading_trivia;
 use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::MigrationId;
 use radix_hir::{DefId, HirDeprecationTable, HirExpressionKind};
 use radix_hir::{HirItem, HirItemKind, HirModule, HirPresentation, HirTypeSite};
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 /// Owned Faber source returned after the emitter's rejection checks succeed.
 ///
@@ -63,9 +65,9 @@ pub struct FaberCodegen<'a> {
     /// Caller-installed qualified spellings for imported types, values, and union patterns.
     /// Retained across [`Self::generate`] calls.
     pub(crate) imported: ImportedSpellings,
-    /// Caller-installed policy for normalizing annotation-form kernels to the keyword head.
+    /// Caller-installed set of Tier-2 HIR normalizers (for example `normalize-kernel-heads`).
     /// Retained across [`Self::generate`] calls.
-    pub(crate) kernel_head_policy: KernelHeadPolicy,
+    pub(crate) normalizers: NormalizerSet,
     /// Per-call presentation witnesses and trivia; replaced wholesale on installation.
     pub(crate) presentation: PresentationIndex,
     /// Per-call module definition roles (self, static fields, local/imported variants).
@@ -85,7 +87,7 @@ impl std::fmt::Debug for FaberCodegen<'_> {
         // `Debug`; the emission state below it is what a debug dump needs.
         f.debug_struct("FaberCodegen")
             .field("imported", &self.imported)
-            .field("kernel_head_policy", &self.kernel_head_policy)
+            .field("normalizers", &self.normalizers)
             .field("render_state", &self.render_state)
             .finish_non_exhaustive()
     }
@@ -103,7 +105,7 @@ impl<'a> FaberCodegen<'a> {
             types,
             interner,
             imported: ImportedSpellings::default(),
-            kernel_head_policy: KernelHeadPolicy::PreserveAuthored,
+            normalizers: NormalizerSet::default(),
             presentation: PresentationIndex::default(),
             module_defs: ModuleDefIndex::default(),
             runtime_value_names: FxHashMap::default(),
@@ -145,15 +147,14 @@ impl<'a> FaberCodegen<'a> {
         self
     }
 
-    /// Opt in to the explicit kernel-head normalization: every function
-    /// The declaration head carrying the `nucleum` marker re-emits as a keyword declaration.
-    /// (`kernel name(..) [mode] ..`), whatever form the author wrote. The
-    /// ordinary re-emission keeps the authored distinction. `false` (the default) disables
-    /// normalization without clearing authored kernel-head witnesses. This replaces a policy
-    /// flag only; no HIR, annotations, or presentation are modified.
+    /// Install the set of Tier-2 HIR structural normalizers to apply during re-emission
+    /// (for example `MIGRATION_NORMALIZE_KERNEL_HEADS`).
+    ///
+    /// An empty set preserves all authored surface distinctions. This replaces the normalizer
+    /// policy only; no HIR, annotations, or presentation are modified.
     #[must_use]
-    pub fn with_kernel_head_normalization(mut self, normalize: bool) -> Self {
-        self.kernel_head_policy = KernelHeadPolicy::from_normalize(normalize);
+    pub fn with_normalizers(mut self, normalizers: BTreeSet<MigrationId>) -> Self {
+        self.normalizers = NormalizerSet::from_ids(normalizers);
         self
     }
 }

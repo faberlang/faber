@@ -487,7 +487,7 @@ impl super::FaberCodegen<'_> {
         if !annotations.iter().any(|a| self.is_nucleum_annotation(a)) {
             return false;
         }
-        self.kernel_head_policy.normalizes_all()
+        self.normalizers.normalizes_kernel_heads()
             || owner.is_some_and(|def_id| {
                 self.presentation
                     .decls

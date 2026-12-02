@@ -90,9 +90,6 @@ pub struct FormatCommand {
     /// `None` uses the manifest, or disables wrapping if that is absent too. Protected tokens/spans
     /// can exceed the limit; it is not a maximum byte or character count.
     pub width: Option<NonZeroU32>,
-    /// `--normalize-kernel-heads`: re-emit every kernel with the keyword
-    /// declaration head instead of its authored `@ kernel fn` form.
-    pub normalize_kernel_heads: bool,
 }
 
 /// Effective wrap width for one file: `--width` > manifest `[format] width` > none.
@@ -181,7 +178,7 @@ pub fn cmd_format(command: &FormatCommand) {
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
             &command.diagnostic_policy,
-            command.normalize_kernel_heads,
+            false,
         ) {
             Ok(FormatDoc::Full(formatted)) => {
                 print!("{formatted}");
@@ -260,7 +257,7 @@ pub fn cmd_format(command: &FormatCommand) {
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
             &command.diagnostic_policy,
-            command.normalize_kernel_heads,
+            false,
         ) {
             Ok(FormatDoc::Full(formatted)) => formatted,
             Ok(FormatDoc::HeaderOnly { document, reason }) => {
@@ -377,6 +374,12 @@ impl RewriteVerb {
         imperative: "convert",
         past: "converted",
         applied: "converted",
+    };
+    /// Report vocabulary for source migrations (`faber migrate`).
+    pub(super) const MIGRATE: Self = Self {
+        imperative: "migrate",
+        past: "migrated",
+        applied: "migrated",
     };
 }
 
@@ -605,7 +608,10 @@ pub(crate) fn convert_single_doc_with_pack(
     // them during conversion just as formatting and checking do, so call-marked
     // mutable arguments are analyzed against the imported callee's real mode.
     if normalize_kernel_heads {
-        session.config.normalize_kernel_heads = true;
+        session
+            .config
+            .normalize
+            .insert(radix::diagnostics::MIGRATION_NORMALIZE_KERNEL_HEADS);
     }
     session.config = session
         .config
@@ -880,7 +886,10 @@ pub(crate) fn format_single_doc_with_pack(
     // read-only refusals.
     session.config.preserve_imported_param_access_markers = true;
     if normalize_kernel_heads {
-        session.config.normalize_kernel_heads = true;
+        session
+            .config
+            .normalize
+            .insert(radix::diagnostics::MIGRATION_NORMALIZE_KERNEL_HEADS);
     }
     session.config = session
         .config
@@ -1048,7 +1057,7 @@ fn wrap_preserves_program(
 /// failure to obtain the working directory also keeps the original path. This is lexical joining,
 /// not symlink canonicalization.
 #[cfg(feature = "hir-faber")]
-fn format_context_path(path: &Path) -> PathBuf {
+pub(super) fn format_context_path(path: &Path) -> PathBuf {
     if path.is_absolute() || !path.is_file() {
         return path.to_path_buf();
     }

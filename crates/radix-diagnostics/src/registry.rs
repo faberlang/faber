@@ -18,7 +18,9 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{DeprecationCategory, DeprecationSpec, DiagnosticGroups, Edition, Severity};
+use crate::{
+    DeprecationCategory, DeprecationSpec, DiagnosticGroups, Edition, MigrationId, Severity,
+};
 
 /// Static registry metadata for one compiler diagnostic code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +114,7 @@ pub const DEPRECATION_SPECS: &[DeprecationSpec] = &[
         since: "1.28",
         retired: None,
         purged: None,
-        migration: None,
+        migration: Some(MigrationId("deprecated-spellings")),
     },
     DeprecationSpec {
         diagnostic: DiagnosticId::DeprecatedApiUse,
@@ -128,7 +130,15 @@ pub const DEPRECATION_SPECS: &[DeprecationSpec] = &[
         since: "1.28",
         retired: Some(Edition::Hyginus),
         purged: None,
-        migration: None,
+        migration: Some(MigrationId("radix-to-faber")),
+    },
+    DeprecationSpec {
+        diagnostic: DiagnosticId::KernelAnnotationHeadRetired,
+        category: DeprecationCategory::Syntax,
+        since: "1.28",
+        retired: Some(Edition::Hyginus),
+        purged: None,
+        migration: Some(MigrationId("normalize-kernel-heads")),
     },
 ];
 
@@ -1973,6 +1983,7 @@ define_diagnostic_registry! {
     (ParamBitsInvalidWidth, "E1798", Error),
     (BareBitsRequiresWidth, "E1799", Error),
     (NonByteBitsTargetUnsupportedNotYet, "E1800", Error),
+    (KernelAnnotationHeadRetired, "E1801", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

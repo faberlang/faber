@@ -63,9 +63,6 @@ pub struct ConvertCommand {
     pub write: bool,
     /// Read one UTF-8 document from stdin and print its conversion, bypassing path discovery.
     pub stdin: bool,
-    /// Re-emit kernels with keyword declaration heads instead of authored `@ kernel fn` heads.
-    /// False retains the authored head form through the presentation sidecar.
-    pub normalize_kernel_heads: bool,
 }
 
 /// Run conversion over resolved files, or read and print one stdin document.
@@ -110,7 +107,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
             &command.diagnostic_policy,
-            command.normalize_kernel_heads,
+            false,
         ) {
             Ok(converted) => {
                 print!("{converted}");
@@ -177,7 +174,7 @@ pub fn cmd_convert(command: &ConvertCommand) {
             command.diagnostic_mode,
             diagnostics_pack.as_ref(),
             &command.diagnostic_policy,
-            command.normalize_kernel_heads,
+            false,
         ) {
             Ok(converted) => converted,
             Err(status) => {

@@ -85,14 +85,12 @@ pub(crate) mod init;
 #[cfg(test)]
 #[path = "locale_lanes_test.rs"]
 mod locale_lanes_test;
+mod migrate;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "mir_dump_test.rs"]
 mod mir_dump_test;
 mod model;
 mod perf;
-#[cfg(all(test, feature = "hir-faber"))]
-#[path = "range_word_sweep_test.rs"]
-mod range_word_sweep_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
@@ -789,7 +787,18 @@ fn dispatch(command: Command) {
                 stdout: args.stdout,
                 write: args.write,
                 stdin,
-                normalize_kernel_heads: args.normalize_kernel_heads,
+            });
+        }
+        Command::Migrate(args) => {
+            migrate::cmd_migrate(&migrate::MigrateCommand {
+                paths: args.paths,
+                library_home: args.library.library_home,
+                list: args.list,
+                id: args.id,
+                to_edition: args.to_edition,
+                check: args.check,
+                stdout: args.stdout,
+                write: args.write,
             });
         }
         Command::Format(args) => {
@@ -820,7 +829,6 @@ fn dispatch(command: Command) {
                 write: args.write,
                 stdin,
                 width: args.width.and_then(std::num::NonZeroU32::new),
-                normalize_kernel_heads: args.normalize_kernel_heads,
             });
         }
         Command::Host(args) => cmd_host(args.command),

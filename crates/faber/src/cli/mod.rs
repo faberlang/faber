@@ -520,6 +520,10 @@ pub enum Command {
     #[command(long_about = CONVERT_LONG_ABOUT)]
     Convert(ConvertArgs),
 
+    /// Migrate Faber source across deprecations and editions (report-only by
+    /// default; use `--write` to apply verified rewrites)
+    Migrate(MigrateArgs),
+
     /// Script host introspection (kernel manifest)
     Host(crate::commands::host::HostArgs),
 
@@ -797,14 +801,6 @@ pub struct FormatArgs {
     /// than N overflows rather than breaking
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub width: Option<u32>,
-
-    /// Normalize kernel declarations to the keyword head: every kernel
-    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
-    /// the canonical declaration form. Ordinary formatting keeps the authored
-    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
-    /// either way.
-    #[arg(long)]
-    pub normalize_kernel_heads: bool,
 }
 
 /// Complete-unit reader-locale conversion and output-mode selection.
@@ -850,14 +846,46 @@ pub struct ConvertArgs {
     /// Write converted source back to the file (default is report-only)
     #[arg(long, conflicts_with_all = ["check", "stdout"])]
     pub write: bool,
+}
 
-    /// Normalize kernel declarations to the keyword head: every kernel
-    /// written as `@ kernel fn name(..)` re-emits as `kernel name(..) [mode]`,
-    /// the canonical declaration form. Ordinary conversion keeps the authored
-    /// head; only this flag rewrites it. `@ kernel` markers stay accepted
-    /// either way.
-    #[arg(long)]
-    pub normalize_kernel_heads: bool,
+/// Source migration selection and output mode (`faber migrate`).
+///
+/// Report-only by default (exits 1 on drift), matching `faber format` and `faber convert`.
+/// `--list` prints registered migrations and exits 0 without reading source files.
+#[derive(clap::Args, Debug)]
+pub struct MigrateArgs {
+    /// Files or directories to migrate (default: current directory)
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Library-home override for import resolution; `None` defers to each input's manifest.
+    #[command(flatten)]
+    pub library: LibraryHomeArgs,
+
+    /// List registered migrations, execution tiers, and target editions, then exit 0
+    #[arg(long, conflicts_with_all = ["id", "to_edition", "check", "stdout", "write"])]
+    pub list: bool,
+
+    /// Run one named migration (see `faber migrate --list`)
+    #[arg(long, value_name = "MIGRATION", conflicts_with = "to_edition")]
+    pub id: Option<String>,
+
+    /// Run all migrations required to reach the target edition and verify under that edition
+    #[arg(long = "to-edition", value_name = "EDITION", conflicts_with = "id")]
+    pub to_edition: Option<String>,
+
+    /// Report files that would change without writing (the default; explicit spelling);
+    /// exit 1 if any file would change
+    #[arg(long, conflicts_with_all = ["write", "stdout"])]
+    pub check: bool,
+
+    /// Write migrated output to stdout instead of reporting (exactly one input file)
+    #[arg(long, conflicts_with_all = ["check", "write"])]
+    pub stdout: bool,
+
+    /// Write verified migrated source back to changed files (default is report-only)
+    #[arg(long, conflicts_with_all = ["check", "stdout"])]
+    pub write: bool,
 }
 
 /// File/package build policy and output destination.

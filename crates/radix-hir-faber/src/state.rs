@@ -29,31 +29,26 @@ use radix_hir::{
 use radix_lexer::{Interner, Symbol};
 use radix_types::TypeId;
 
-/// Policy controlling whether annotation-form kernels re-emit with the keyword head.
+use radix_diagnostics::{MIGRATION_NORMALIZE_KERNEL_HEADS, MigrationId};
+use std::collections::BTreeSet;
+
+/// Composable set of Tier-2 HIR structural normalizers applied during Faber re-emission.
 ///
 /// Retained across `generate` calls as part of caller-installed emitter configuration.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KernelHeadPolicy {
-    /// Keep each function's authored declaration head (`kernel` vs `@ kernel fn`).
-    #[default]
-    PreserveAuthored,
-    /// Normalize every kernel-marked function to the keyword `kernel` head.
-    NormalizeKeyword,
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct NormalizerSet {
+    active: BTreeSet<MigrationId>,
 }
 
-impl KernelHeadPolicy {
-    /// Convert the public boolean opt-in into a typed policy.
-    pub(crate) const fn from_normalize(normalize: bool) -> Self {
-        if normalize {
-            Self::NormalizeKeyword
-        } else {
-            Self::PreserveAuthored
-        }
+impl NormalizerSet {
+    /// Construct from an explicit set of registered migration IDs.
+    pub(crate) fn from_ids(active: BTreeSet<MigrationId>) -> Self {
+        Self { active }
     }
 
-    /// Whether every kernel-marked function should re-emit with the keyword head.
-    pub(crate) const fn normalizes_all(self) -> bool {
-        matches!(self, Self::NormalizeKeyword)
+    /// Whether every kernel-marked function should re-emit with the `kernel` keyword head.
+    pub(crate) fn normalizes_kernel_heads(&self) -> bool {
+        self.active.contains(&MIGRATION_NORMALIZE_KERNEL_HEADS)
     }
 }
 
