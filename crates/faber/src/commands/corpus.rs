@@ -786,8 +786,10 @@ fn run_multiple_embedded_suites(args: &CorpusRunArgs, suite_dirs: &[PathBuf]) {
     let mut last_empty_message = None;
     let mut exit_code: Option<i32> = None;
 
+    let profile = recipe_profile(args.release);
     for suite_dir in suite_dirs {
-        let suite = load_suite(suite_dir, &args.target).unwrap_or_else(|error| error.exit());
+        let suite =
+            load_suite_with_profile(suite_dir, &args.target, profile).unwrap_or_else(|e| e.exit());
         let selectors = selection::Selectors {
             domains: args.domain.clone(),
             categories: args.category.clone(),
@@ -807,6 +809,9 @@ fn run_multiple_embedded_suites(args: &CorpusRunArgs, suite_dirs: &[PathBuf]) {
         child.arg("corpus").arg("run").arg(suite_dir);
         child.args(["--target", &args.target]);
         child.args(["--device", &args.device]);
+        if args.release {
+            child.arg("--release");
+        }
         if let Some(lib_home) = &args.library.library_home {
             child.arg("--library-home").arg(lib_home);
         }
@@ -845,7 +850,8 @@ fn cmd_corpus_run_path(args: &CorpusRunArgs, input: &Path, pinned_case: Option<&
     let started = Instant::now();
     let discovering = Instant::now();
     let suite = if input.is_dir() && input.join("corpus.toml").is_file() {
-        let mut suite = load_suite(input, &args.target).unwrap_or_else(|error| error.exit());
+        let mut suite = load_suite_with_profile(input, &args.target, recipe_profile(args.release))
+            .unwrap_or_else(|error| error.exit());
         let cases = pinned_case.map_or_else(|| args.case.clone(), |id| vec![id.to_owned()]);
         let selectors = selection::Selectors {
             domains: if pinned_case.is_some() {
@@ -1332,10 +1338,29 @@ fn push_diagnostic_token(tokens: &mut Vec<String>, text: &str, what: &str) -> Re
 /// Returns `SuiteError` before any case runs: unreadable manifest/tree/runtime resolution uses
 /// `NO_INPUT`, a target with neither a suite recipe nor a harness default uses `USAGE` (as does a
 /// standard default that cannot be served here), an unavailable embedded runtime uses
+fn recipe_profile(release: bool) -> standard_targets::RecipeProfile {
+    if release {
+        standard_targets::RecipeProfile::Release
+    } else {
+        standard_targets::RecipeProfile::Correctness
+    }
+}
+
+/// Load a corpus suite using the default correctness recipe profile.
+#[cfg(test)]
+fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
+    load_suite_with_profile(root, target, standard_targets::RecipeProfile::Correctness)
+}
+
+/// Load a corpus suite manifest, discover its cases, and resolve target recipes under `profile`.
 /// `UNAVAILABLE`, and invalid versions, manifests, cases, domains, or missing runtime directories
 /// use `CONFIG`. External command-template validation remains in the external executor.
 /// Unrooted input existence is deliberately not checked here.
-fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
+fn load_suite_with_profile(
+    root: &Path,
+    target: &str,
+    profile: standard_targets::RecipeProfile,
+) -> Result<LoadedSuite, SuiteError> {
     let manifest_path = root.join("corpus.toml");
     let text = fs::read_to_string(&manifest_path).map_err(|error| {
         SuiteError::with_status(
@@ -1452,7 +1477,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     } else {
         match suite_recipe {
             Some(recipe) => Some(recipe.clone()),
-            None => match standard_targets::default_recipe(target)? {
+            None => match standard_targets::default_recipe(target, profile)? {
                 Some(recipe) => Some(recipe),
                 None => {
                     return Err(SuiteError::with_status(

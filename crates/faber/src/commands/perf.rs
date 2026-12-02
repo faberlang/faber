@@ -2142,6 +2142,7 @@ fn query_corpus_rows(
         .arg(input)
         .arg("--target")
         .arg(target)
+        .arg("--release")
         .current_dir(root);
     if let Some(home) = args.library.library_home.as_deref() {
         cmd.arg("--library-home")

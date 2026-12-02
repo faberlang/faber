@@ -1,4 +1,7 @@
-use super::standard_targets::{default_recipe_in, has_default, require_runtime_tool_in};
+use super::standard_targets::{
+    RecipeProfile, default_recipe_in, default_recipe_in_profile, has_default,
+    require_runtime_tool_in,
+};
 use std::fs;
 use std::path::PathBuf;
 
@@ -206,4 +209,79 @@ fn ts_recipe_compiles_the_esm_runtime_and_its_source_extensions() {
         recipe.build.last().map(String::as_str) == Some("{source}"),
         "the case source stays the compiled input: {build}"
     );
+}
+
+#[test]
+fn release_profile_optimizes_rust_c_and_swift_default_recipes() {
+    let rust_embedded = embedded_with("rust");
+    let rust_debug = default_recipe_in_profile(
+        "rust",
+        None,
+        Some(rust_embedded.path()),
+        RecipeProfile::Correctness,
+    )
+    .expect("no error")
+    .expect("rust correctness");
+    assert!(!rust_debug.release);
+    let rust_release = default_recipe_in_profile(
+        "rust",
+        None,
+        Some(rust_embedded.path()),
+        RecipeProfile::Release,
+    )
+    .expect("no error")
+    .expect("rust release");
+    assert!(rust_release.release);
+
+    let c_embedded = embedded_with("c");
+    let c_debug = default_recipe_in_profile(
+        "c",
+        None,
+        Some(c_embedded.path()),
+        RecipeProfile::Correctness,
+    )
+    .expect("no error")
+    .expect("c correctness");
+    assert!(
+        c_debug
+            .build
+            .iter()
+            .any(|arg| arg.starts_with("-fsanitize=")),
+        "correctness C recipe keeps sanitizers: {:?}",
+        c_debug.build
+    );
+    assert_eq!(c_debug.run.first().map(String::as_str), Some("env"));
+
+    let c_release =
+        default_recipe_in_profile("c", None, Some(c_embedded.path()), RecipeProfile::Release)
+            .expect("no error")
+            .expect("c release");
+    assert!(c_release.release);
+    assert!(
+        c_release.build.iter().any(|arg| arg == "-O2"),
+        "release C recipe passes -O2: {:?}",
+        c_release.build
+    );
+    assert!(
+        !c_release
+            .build
+            .iter()
+            .any(|arg| arg.starts_with("-fsanitize=")),
+        "release C recipe strips sanitizers: {:?}",
+        c_release.build
+    );
+    assert_eq!(c_release.run, ["{artifact}"]);
+
+    let swift_embedded = embedded_with("swift");
+    let swift_release = default_recipe_in_profile(
+        "swift",
+        None,
+        Some(swift_embedded.path()),
+        RecipeProfile::Release,
+    )
+    .expect("no error")
+    .expect("swift release");
+    assert!(swift_release.release);
+    assert!(swift_release.prepare.iter().any(|arg| arg == "-O"));
+    assert!(swift_release.build.iter().any(|arg| arg == "-O"));
 }

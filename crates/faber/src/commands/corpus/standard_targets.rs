@@ -52,19 +52,34 @@ pub(super) fn has_default(target: &str) -> bool {
     STANDARD_TARGETS.contains(&target)
 }
 
-/// The harness default recipe for `target`, resolving runtimes from this
-/// binary's build checkout or embedded cache. `Ok(None)` names a non-standard
-/// target; `Err` names a standard target whose default needs assets this host
-/// cannot provide (the message says which and asks for a suite table).
-pub(super) fn default_recipe(target: &str) -> Result<Option<SuiteTarget>, String> {
+/// Build profile selected for harness-level default recipes.
+///
+/// `Correctness` keeps sanitizer instrumentation on C and debug profiles on
+/// Rust/Swift; `Release` builds optimized binaries for timing (`faber corpus --release`
+/// and `faber perf`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecipeProfile {
+    Correctness,
+    Release,
+}
+
+/// The harness default recipe for `target` under the chosen build profile,
+/// resolving runtimes from this binary's build checkout or embedded cache.
+/// `Ok(None)` names a non-standard target; `Err` names a standard target whose
+/// default needs assets this host cannot provide (the message says which and
+/// asks for a suite table).
+pub(super) fn default_recipe(
+    target: &str,
+    profile: RecipeProfile,
+) -> Result<Option<SuiteTarget>, String> {
     let checkout = checkout_root();
     let embedded = faber_cli::package::embedded_runtime_root();
-    default_recipe_in(target, checkout.as_deref(), embedded.as_deref())
+    default_recipe_in_profile(target, checkout.as_deref(), embedded.as_deref(), profile)
 }
 
 /// The build checkout this binary was compiled from, when its runtime tree is
 /// still present. A worktree build names its own root; an installed or moved
-/// binary falls back to the embedded cache in `default_recipe_in`.
+/// binary falls back to the embedded cache in `default_recipe_in_profile`.
 fn checkout_root() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if !root.join("runtime").is_dir() {
@@ -73,12 +88,25 @@ fn checkout_root() -> Option<PathBuf> {
     Some(root.canonicalize().unwrap_or(root))
 }
 
-/// `default_recipe` against explicit roots, so tests can exercise the embedded
-/// fallback and the checkout-only refusals without the real checkout.
+/// `default_recipe` against explicit roots in the default `Correctness` profile,
+/// kept as a thin helper for tests exercising root resolution.
+#[cfg(test)]
 pub(super) fn default_recipe_in(
     target: &str,
     checkout: Option<&Path>,
     embedded: Option<&Path>,
+) -> Result<Option<SuiteTarget>, String> {
+    default_recipe_in_profile(target, checkout, embedded, RecipeProfile::Correctness)
+}
+
+/// `default_recipe` against explicit roots and build profile, so tests can
+/// exercise both the embedded fallback and release-flag overrides without the
+/// real checkout.
+pub(super) fn default_recipe_in_profile(
+    target: &str,
+    checkout: Option<&Path>,
+    embedded: Option<&Path>,
+    profile: RecipeProfile,
 ) -> Result<Option<SuiteTarget>, String> {
     // The runtime base for a checkout-relative name: the checkout's own tree
     // when present, then the embedded cache when it carries the runtime. `None`
@@ -89,14 +117,19 @@ pub(super) fn default_recipe_in(
             .map(|root| root.join(relative))
             .or_else(|| embedded.map(|root| root.join(relative)))
     };
+    let release = profile == RecipeProfile::Release;
     match target {
         // The Rust lanes need only the runtime crate; the loader resolves and
         // checks it (an embedded_only suite replaces it with the embedded one).
-        "rust" | "canonical" => Ok(base("runtime/rust").map(|runtime| shell(Some(runtime)))),
+        "rust" | "canonical" => Ok(base("runtime/rust").map(|runtime| {
+            let mut recipe = shell(Some(runtime));
+            recipe.release = release;
+            recipe
+        })),
         "go" => Ok(base("runtime/go").map(go_recipe)),
         "ts" => Ok(base("runtime/typescript").map(ts_recipe)),
-        "swift" => Ok(base("runtime/swift").map(swift_recipe)),
-        "c" => Ok(base("runtime/c").map(c_recipe)),
+        "swift" => Ok(base("runtime/swift").map(|runtime| swift_recipe(runtime, release))),
+        "c" => Ok(base("runtime/c").map(|runtime| c_recipe(runtime, release))),
         "clif" => match checkout {
             Some(checkout) => Ok(Some(clif_recipe(
                 checkout.join("runtime/clif"),
@@ -251,68 +284,118 @@ fn ts_recipe(runtime: PathBuf) -> SuiteTarget {
 }
 
 /// Swift: prepare compiles the runtime module once per lane, each case builds
-/// against it and runs the linked program.
-fn swift_recipe(runtime: PathBuf) -> SuiteTarget {
+/// against it and runs the linked program. Release mode adds `-O` to both steps.
+fn swift_recipe(runtime: PathBuf, release: bool) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("swift".to_owned());
     recipe.extension = Some("swift".to_owned());
     recipe.emit_threads = true;
-    recipe.prepare = args(&[
-        "swiftc",
-        "-parse-as-library",
-        "-module-name",
-        "FaberRuntime",
-        "-emit-module",
-        "-emit-module-path",
-        "{workspace}/FaberRuntime.swiftmodule",
-        "-static",
-        "-emit-library",
-        "-o",
-        "{workspace}/libFaberRuntime.a",
-        "{runtime}/Sources/FaberRuntime/*.swift",
-    ]);
-    recipe.build = args(&[
-        "swiftc",
-        "{source}",
-        "-o",
-        "{artifact}",
-        "-I",
-        "{workspace}",
-        "-L",
-        "{workspace}",
-        "-lFaberRuntime",
-    ]);
+    recipe.release = release;
+    recipe.prepare = if release {
+        args(&[
+            "swiftc",
+            "-O",
+            "-parse-as-library",
+            "-module-name",
+            "FaberRuntime",
+            "-emit-module",
+            "-emit-module-path",
+            "{workspace}/FaberRuntime.swiftmodule",
+            "-static",
+            "-emit-library",
+            "-o",
+            "{workspace}/libFaberRuntime.a",
+            "{runtime}/Sources/FaberRuntime/*.swift",
+        ])
+    } else {
+        args(&[
+            "swiftc",
+            "-parse-as-library",
+            "-module-name",
+            "FaberRuntime",
+            "-emit-module",
+            "-emit-module-path",
+            "{workspace}/FaberRuntime.swiftmodule",
+            "-static",
+            "-emit-library",
+            "-o",
+            "{workspace}/libFaberRuntime.a",
+            "{runtime}/Sources/FaberRuntime/*.swift",
+        ])
+    };
+    recipe.build = if release {
+        args(&[
+            "swiftc",
+            "-O",
+            "{source}",
+            "-o",
+            "{artifact}",
+            "-I",
+            "{workspace}",
+            "-L",
+            "{workspace}",
+            "-lFaberRuntime",
+        ])
+    } else {
+        args(&[
+            "swiftc",
+            "{source}",
+            "-o",
+            "{artifact}",
+            "-I",
+            "{workspace}",
+            "-L",
+            "{workspace}",
+            "-lFaberRuntime",
+        ])
+    };
     recipe.run = args(&["{artifact}"]);
     recipe
 }
 
-/// C: strict C11 with UBSan/ASan against the in-tree header runtime, leak
-/// detection off (the arena never frees by design). Mirrors the diffcheck
-/// flags the full suite pins.
-fn c_recipe(runtime: PathBuf) -> SuiteTarget {
+/// C: strict C11 with UBSan/ASan in correctness mode (leak detection off, since
+/// the arena never frees by design), or `-O2` without sanitizers in release mode.
+fn c_recipe(runtime: PathBuf, release: bool) -> SuiteTarget {
     let mut recipe = shell(Some(runtime));
     recipe.emit = Some("c".to_owned());
     recipe.extension = Some("c".to_owned());
     recipe.emit_threads = true;
-    recipe.build = args(&[
-        "cc",
-        "-std=c11",
-        "-pedantic",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-        "-Wno-unused-variable",
-        "-pthread",
-        "-fsanitize=undefined,address",
-        "-fno-sanitize-recover=all",
-        "-I",
-        "{runtime}",
-        "-o",
-        "{artifact}",
-        "{source}",
-        "-lm",
-    ]);
-    recipe.run = args(&["env", "ASAN_OPTIONS=detect_leaks=0", "{artifact}"]);
+    recipe.release = release;
+    if release {
+        recipe.build = args(&[
+            "cc",
+            "-std=c11",
+            "-O2",
+            "-pthread",
+            "-I",
+            "{runtime}",
+            "-o",
+            "{artifact}",
+            "{source}",
+            "-lm",
+        ]);
+        recipe.run = args(&["{artifact}"]);
+    } else {
+        recipe.build = args(&[
+            "cc",
+            "-std=c11",
+            "-pedantic",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-variable",
+            "-pthread",
+            "-fsanitize=undefined,address",
+            "-fno-sanitize-recover=all",
+            "-I",
+            "{runtime}",
+            "-o",
+            "{artifact}",
+            "{source}",
+            "-lm",
+        ]);
+        recipe.run = args(&["env", "ASAN_OPTIONS=detect_leaks=0", "{artifact}"]);
+    }
     recipe
 }
 

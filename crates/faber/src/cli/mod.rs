@@ -1239,6 +1239,12 @@ pub struct CorpusRunArgs {
     /// example `--domain gpu --device metal`). Other targets accept only cpu
     #[arg(long, default_value = "cpu", value_parser = ["cpu", "metal", "cuda", "amd"])]
     pub device: String,
+
+    /// Build standard external targets with optimized release settings (`--release` for Rust,
+    /// `-O2` without sanitizers for C, `-O` for Swift). Defaults to correctness builds;
+    /// `faber perf` passes this automatically
+    #[arg(long)]
+    pub release: bool,
 }
 
 /// Shared source-input grammar for phase inspection commands (`lex`, `parse`, `mir`, `cli-ir`).
