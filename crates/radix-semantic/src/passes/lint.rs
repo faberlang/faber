@@ -234,8 +234,12 @@ struct LintContext<'a> {
     mutated: FxHashSet<radix_hir::DefId>,
     /// Declaration-order candidates for unused-binding findings.
     defs: Vec<(radix_hir::DefId, Span, WarningKind)>,
-    /// Initialized failable promise locals and owned parameters that must not be left unused.
-    failable_promise_defs: Vec<(radix_hir::DefId, Span)>,
+    /// Failable promise bindings, with whether they start initialized.
+    failable_promise_defs: Vec<(radix_hir::DefId, Span, bool)>,
+    /// Value reads, excluding a plain assignment target.
+    promise_reads: FxHashSet<radix_hir::DefId>,
+    /// Bindings assigned after their declaration.
+    promise_assignments: FxHashSet<radix_hir::DefId>,
     /// Mutable declarations eligible for unnecessary-mutability advice.
     mutable_locals: Vec<(radix_hir::DefId, Span)>,
     /// All mutable locals, including ref slots excluded from that advice.
@@ -312,6 +316,8 @@ impl<'a> LintContext<'a> {
             mutated: FxHashSet::default(),
             defs: Vec::new(),
             failable_promise_defs: Vec::new(),
+            promise_reads: FxHashSet::default(),
+            promise_assignments: FxHashSet::default(),
             mutable_locals: Vec::new(),
             mutable_local_defs: FxHashSet::default(),
             mutating_methods: MutatingMethods::default(),
@@ -483,8 +489,10 @@ impl<'a> LintContext<'a> {
             self.check_block(entry, false);
         }
 
-        for (def_id, span) in &self.failable_promise_defs {
-            if !self.used.contains(def_id) {
+        for (def_id, span, initialized) in &self.failable_promise_defs {
+            if (*initialized || self.promise_assignments.contains(def_id))
+                && !self.promise_reads.contains(def_id)
+            {
                 self.errors.push(SemanticError::from_id(
                     DiagnosticId::FailablePromiseDropped,
                     SemanticErrorKind::TypeMismatch,
@@ -586,7 +594,8 @@ impl<'a> LintContext<'a> {
                 )
                 && matches!(self.types.get(param.ty), Type::PromiseFailable(..))
             {
-                self.failable_promise_defs.push((param.def_id, param.span));
+                self.failable_promise_defs
+                    .push((param.def_id, param.span, true));
             }
             self.warn_on_explicit_ignotum(param.ty, param.span);
         }
@@ -702,11 +711,11 @@ impl<'a> LintContext<'a> {
             let ty = local
                 .ty
                 .or_else(|| local.init.as_ref().and_then(|init| init.ty));
-            if local.init.is_some()
-                && !local.is_await
+            if !local.is_await
                 && ty.is_some_and(|ty| matches!(self.types.get(ty), Type::PromiseFailable(..)))
             {
-                self.failable_promise_defs.push((local.def_id, span));
+                self.failable_promise_defs
+                    .push((local.def_id, span, local.init.is_some()));
             }
         }
         if let Some(ty) = local.ty {
@@ -1192,6 +1201,7 @@ impl HirVisitor for LintContext<'_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 self.used.insert(*def_id);
+                self.promise_reads.insert(*def_id);
             }
             // An explicit conversion through a registered function is a use
             // even though its HIR node is not an ordinary call expression.
@@ -1244,11 +1254,19 @@ impl HirVisitor for LintContext<'_> {
                 }
                 walk_expr(self, expr);
             }
-            // `⇇` writes the existing storage its target names exactly like
-            // ordinary assignment: for the `var` lint that is a mutation of
-            // the target place.
-            HirExpressionKind::Assign(target, value)
-            | HirExpressionKind::CopyInto { target, value } => {
+            // A plain assignment writes its binding without reading its value.
+            HirExpressionKind::Assign(target, value) => {
+                self.mark_place_mutated(target);
+                if let HirExpressionKind::Path(def_id) = &target.kind {
+                    self.promise_assignments.insert(*def_id);
+                    self.used.insert(*def_id);
+                } else {
+                    self.visit_expr(target);
+                }
+                self.visit_expr(value);
+            }
+            // `⇇` writes through the existing target storage.
+            HirExpressionKind::CopyInto { target, value } => {
                 self.mark_place_mutated(target);
                 self.visit_expr(target);
                 self.visit_expr(value);

@@ -1998,3 +1998,41 @@ functio forward(promissum<numerus ⇥ textus> pending) → promissum<numerus ⇥
         result.diagnostics
     );
 }
+
+#[test]
+fn deferred_failable_promise_assignment_requires_use() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/rejects-unused-deferred-failable-promise/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
+        assert!(errors.iter().all(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)));
+        assert!(errors.iter().any(|error| {
+            source[error.span.start as usize..error.span.end as usize].contains("varia promissum")
+        }));
+    }
+}
+
+#[test]
+fn uninitialized_failable_promise_is_not_dropped() {
+    let source = r#"
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio store() {
+    varia promissum<numerus ⇥ textus> pending
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.lint = false;
+    let result = test_support::analyze_source_with_config_la(source, config);
+    assert!(
+        !result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.diagnostics
+    );
+}
