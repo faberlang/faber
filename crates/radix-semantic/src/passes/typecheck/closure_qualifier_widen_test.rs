@@ -114,3 +114,42 @@ incipit {
         refused.diagnostics
     );
 }
+
+#[test]
+fn clausura_qualifier_widen_preserves_authored_static_signature() {
+    let fixture = analyze_source_la(
+        r#"
+typus Statica = (numerus) generis → numerus
+typus Nudus = (numerus) → numerus
+incipit {
+    sit Statica ∪ nihil a ← (numerus x) generis → numerus ∴ x + 1
+    sit Nudus ∪ nihil b ← (numerus x) generis → numerus ∴ x + 2
+}
+"#,
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let mut closures = Closures::default();
+    closures.visit_program(fixture.hir.as_ref().expect("hir"));
+    let types: Vec<_> = closures.0.iter().map(|id| fixture.types.get(*id)).collect();
+    assert_eq!(types.len(), 2);
+    for ty in types {
+        assert!(
+            matches!(ty, Type::Func(sig) if sig.is_static && !sig.is_capturing && !sig.is_pure),
+            "expected authored static closure signature, got {ty:?}"
+        );
+    }
+
+    let refused = analyze_source_la(
+        r#"
+typus Statica = (numerus) generis → numerus
+incipit {
+    sit Statica ∪ nihil a ← (numerus x) → numerus ∴ x + 1
+}
+"#,
+    );
+    assert!(
+        refused.diagnostics.iter().any(|d| d.is_error()),
+        "expected static mismatch, got {:?}",
+        refused.diagnostics
+    );
+}

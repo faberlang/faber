@@ -224,6 +224,7 @@ fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }
 }
 
@@ -346,6 +347,7 @@ fn async_callable_import_wraps_return_in_promise_failable() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
@@ -389,6 +391,7 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
@@ -429,6 +432,7 @@ fn generator_callable_import_wraps_return_in_array() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
@@ -771,6 +775,7 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let callable = snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)
@@ -825,6 +830,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let imported =
@@ -862,6 +868,7 @@ fn callable_float_type_param_constraint_round_trips() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let callable = snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)
@@ -1083,6 +1090,7 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
@@ -1127,6 +1135,7 @@ fn via_policy_domain_round_trips_through_the_interface() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let resolver = Resolver::new();
     let callable = snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)

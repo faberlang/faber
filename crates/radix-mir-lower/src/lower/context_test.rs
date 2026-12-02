@@ -57,6 +57,7 @@ fn verb_callable(failable: bool) -> InterfaceCallable {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }
 }
 
@@ -637,6 +638,7 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
                     is_capturing: false,
                     is_pure: false,
                     is_readonly: false,
+                    is_static: false,
                 },
                 visibility: radix_syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),

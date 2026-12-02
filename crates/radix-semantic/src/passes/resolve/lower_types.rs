@@ -641,6 +641,7 @@ fn lower_func_type_expr(
         is_capturing: func.is_capturing,
         is_pure: func.is_pure,
         is_readonly: func.is_readonly,
+        is_static: func.is_static,
     }))
 }
 

@@ -185,6 +185,7 @@ pub(super) fn check_sort_expr(
             is_capturing: true,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         checker.types.function(selector);
     }

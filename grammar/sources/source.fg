@@ -793,7 +793,6 @@ tree_sitter_missing = []
 # | Declarations | `typus` | type alias |
 # | Declarations | `varia` | mutable binding |
 # | Declarations | `visibilitas` | visibility field |
-# | Genus | `generis` | retired static member (`static_member_retired`) |
 # | Genus | `implet` | implements |
 # | Comptime | `insere` | build-time file embed |
 # | Control | `casu` | case |
@@ -887,6 +886,7 @@ tree_sitter_missing = []
 # | Params | `immutata` | explicit readonly callable modifier; receiver and parameters are protected from mutation, local mutable bindings remain permitted |
 # | Params | `captura` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 # | Params | `purus` | effect-free callable modifier (en `pure`) |
+# | Params | `generis` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 # | Params | `omnia` | all reduction operator / glob |
 # | Params | `optiones` | options modifier |
 # | Params | `sparge` | spread |
@@ -1305,8 +1305,8 @@ policy_arg      := 'via' (IDENTIFIER | '_')
 call_size_arg   := NATURAL dimension_tail? | IDENTIFIER dimension_tail | spelled_lift | '[' figura_list? ']'
 dimension_tail  := ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)+
 parameter    := 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
-func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
-callable_purity := ('captura' | 'immutata' | 'purus')+
+func_modifier := 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'generis' | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
+callable_purity := ('captura' | 'generis' | 'immutata' | 'purus')+
 callable_posture := ('fiet' 'fiunt'?) | 'fiunt'
 return_clause := '→' type_annotation
 alternate_exit_clause := '⇥' type_annotation

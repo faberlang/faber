@@ -1810,6 +1810,7 @@ fn f004_func_sig_equals_includes_type_params() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let sig_u = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(200))], // "U"
@@ -1826,6 +1827,7 @@ fn f004_func_sig_equals_includes_type_params() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let id_t = types.function(sig_t);
@@ -1863,6 +1865,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let sig_b = FuncSig {
         type_params: vec![type_param(radix_lexer::Symbol(42))], // same "T"
@@ -1879,6 +1882,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let id_a = types.function(sig_a);
@@ -2014,6 +2018,7 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let bare_id = types.function(sig_of(None, GenericParamSort::Type));
@@ -2065,6 +2070,7 @@ fn float_type_param_constraint_equals_only_itself() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let float_id = types.function(sig_of(TypeParamConstraint::Float));
@@ -2958,6 +2964,7 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let sponte_fn = types.function(sig_of(true));
     let defaulted_fn = types.function(sig_of(false));
@@ -2986,6 +2993,7 @@ fn func_sig_capture_and_pure_subtyping_lattice() {
             is_capturing,
             is_pure,
             is_readonly,
+            is_static: false,
         })
     };
 
@@ -3034,6 +3042,7 @@ fn func_sig_readonly_subtyping_lattice() {
             is_capturing,
             is_pure,
             is_readonly,
+            is_static: false,
         })
     };
 
@@ -3049,6 +3058,55 @@ fn func_sig_readonly_subtyping_lattice() {
     assert!(types.is_assignable(readonly_free, readonly_capturing));
     assert!(types.is_assignable(readonly_free, capturing));
     assert!(!types.is_assignable(readonly_capturing, readonly_free));
+}
+
+#[test]
+fn func_sig_static_subtyping_lattice() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let mut sig_of = |is_capturing: bool, is_pure: bool, is_static: bool| {
+        types.function(FuncSig {
+            type_params: Vec::new(),
+            params: vec![ParamType {
+                ty: number,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: number,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing,
+            is_pure,
+            is_readonly: false,
+            is_static,
+        })
+    };
+
+    let plain = sig_of(false, false, false);
+    let capturing = sig_of(true, false, false);
+    let static_only = sig_of(false, false, true);
+    let pure_only = sig_of(false, true, false);
+    let pure_static = sig_of(false, true, true);
+
+    assert!(!types.equals(static_only, plain));
+    assert!(!types.equals(pure_static, pure_only));
+    assert!(!types.equals(pure_static, static_only));
+
+    // static <: allocating; orthogonal to pure and capture-free
+    assert!(types.is_assignable(static_only, plain));
+    assert!(types.is_assignable(static_only, capturing));
+    assert!(!types.is_assignable(plain, static_only));
+    assert!(!types.is_assignable(capturing, static_only));
+
+    assert!(types.is_assignable(pure_static, pure_only));
+    assert!(types.is_assignable(pure_static, static_only));
+    assert!(types.is_assignable(pure_static, plain));
+    assert!(!types.is_assignable(pure_only, pure_static));
+    assert!(!types.is_assignable(static_only, pure_static));
+    assert!(!types.is_assignable(pure_only, static_only));
+    assert!(!types.is_assignable(static_only, pure_only));
 }
 
 #[test]
@@ -3072,6 +3130,7 @@ fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
             is_capturing,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         })
     };
     let capture_free = sig(number, number, false);

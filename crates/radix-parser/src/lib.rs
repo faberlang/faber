@@ -1322,12 +1322,14 @@ impl Parser {
         .with_arg("word", word)
     }
 
-    /// Parse optional `captura`/`purus`/`immutata` (`capture`/`pure`/`readonly`) postfix
-    /// modifiers in any order, rejecting duplicates of any modifier and retired `liber`/`free`.
-    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool, bool), ParseError> {
+    /// Parse optional `captura`/`purus`/`immutata`/`generis`
+    /// (`capture`/`pure`/`readonly`/`static`) postfix modifiers in any order,
+    /// rejecting duplicates of any modifier and retired `liber`/`free`.
+    fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool, bool, bool), ParseError> {
         let mut is_capturing = false;
         let mut is_pure = false;
         let mut is_readonly = false;
+        let mut is_static = false;
         loop {
             if self.eat_keyword_ident(TokenKind::Captura) {
                 if is_capturing {
@@ -1358,11 +1360,20 @@ impl Parser {
                     ));
                 }
                 is_readonly = true;
+            } else if self.eat_keyword_ident(TokenKind::Generis) {
+                if is_static {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                is_static = true;
             } else {
                 break;
             }
         }
-        Ok((is_capturing, is_pure, is_readonly))
+        Ok((is_capturing, is_pure, is_readonly, is_static))
     }
 
     /// Whether the current word is the generator posture (`fiunt`).

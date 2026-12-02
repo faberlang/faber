@@ -848,7 +848,8 @@ impl Parser {
         }
 
         self.expect_issue(&TokenKind::RParen, DiagnosticId::FunctionTypeParametersEnd)?;
-        let (is_capturing, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
+        let (is_capturing, is_pure, is_readonly, is_static) =
+            self.parse_callable_purity_modifiers()?;
         self.expect_issue(&TokenKind::Arrow, DiagnosticId::FunctionTypeReturnArrow)?;
 
         let ret = Box::new(self.parse_type()?);
@@ -863,6 +864,7 @@ impl Parser {
             is_capturing,
             is_pure,
             is_readonly,
+            is_static,
             ret,
             err,
         })

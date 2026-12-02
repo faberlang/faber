@@ -83,6 +83,7 @@ fn constant_argument_for_ref_callable_param_materializes_typed_temp_place() {
         is_generator: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
         is_capturing: false,
     }));
 

@@ -2990,6 +2990,10 @@ fn func_export_from_stmt(
                 .modifiers
                 .iter()
                 .any(|m| matches!(m, crate::syntax::FuncModifier::Unchanged)),
+            is_static: decl
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Static)),
         }),
     })
 }
@@ -3102,6 +3106,10 @@ fn class_export_from_stmt(
                         .modifiers
                         .iter()
                         .any(|m| matches!(m, crate::syntax::FuncModifier::Unchanged)),
+                    is_static: method
+                        .modifiers
+                        .iter()
+                        .any(|m| matches!(m, crate::syntax::FuncModifier::Static)),
                 },
                 visibility: match member_visibility(&member.annotations, interner) {
                     crate::syntax::MemberVisibility::Public => member_visibility(&method.annotations, interner),
@@ -3776,6 +3784,7 @@ fn interface_type_from_type_expr(
                 is_capturing: func.is_capturing,
                 is_pure: func.is_pure,
                 is_readonly: func.is_readonly,
+                is_static: func.is_static,
             }))
         }
         TypeExprKind::PromiseFailable(success, alternate) => {
@@ -4172,6 +4181,10 @@ fn interface_method_from_ast(
                 .modifiers
                 .iter()
                 .any(|m| matches!(m, crate::syntax::FuncModifier::Unchanged)),
+            is_static: method
+                .modifiers
+                .iter()
+                .any(|m| matches!(m, crate::syntax::FuncModifier::Static)),
         },
         visibility: crate::syntax::MemberVisibility::Public,
         unavailable: Vec::new(),

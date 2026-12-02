@@ -1,0 +1,49 @@
++++ toml
+term = "static"
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "Demonstrates the static postfix callable modifier in English."
+syntax = "fn <name>(...) static → <type>"
+related = ["generis", "purus", "captura"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# static — Allocation-free postfix callable modifier.
+# =============================================================================
+
+fn double_it(int x) pure static → int {
+    return x * 2
+}
+
+type StaticCallback = (int) pure static → int
+
+main {
+    let (int) static → int inc ← int n static → int ∴ n + 1
+    let (int) → int plain ← inc
+    let StaticCallback ∪ none opt ← int n pure static → int ∴ double_it(n) + 1
+
+    if opt not is none {
+        print opt(4)
+    }
+
+    let string ∪ (int) static → int mixed ← int n static → int ∴ n + 3
+
+    if mixed is string {
+        print mixed
+    }
+    else {
+        print mixed(5)
+    }
+
+    print double_it(6)
+    print plain(7)
+}
+
++++ text stdout
+9
+8
+12
+8

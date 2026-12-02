@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'còn_lại'? 'trục'? type_annotation name_slot 'tự_nguyện'? ('như' IDENTIFIER)? ('hoặc_nếu_rỗng' expression)?
 # [055] func_modifier
-func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'lựa_chọn' IDENTIFIER | 'thuần'
+func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'tĩnh' | 'bất_biến' | 'ném_lỗi' | 'lựa_chọn' IDENTIFIER | 'thuần'
 # [056] callable_purity
-callable_purity ::= ('thu_giữ' | 'bất_biến' | 'thuần')+
+callable_purity ::= ('thu_giữ' | 'tĩnh' | 'bất_biến' | 'thuần')+
 # [057] callable_posture
 callable_posture ::= ('async' 'sinh'?) | 'sinh'
 # [058] return_clause
@@ -1122,6 +1122,7 @@ productions. It is not a second keyword authority.
 | Kernel | `mảnh` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `hàm` | function |
 | Testing | `việc_cần_làm` | future |
+| Params | `tĩnh` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 | Declarations | `kiểu` | class |
 | Control | `gregatim` | `làm` deferred-fault modifier (en `batch`); contextual |
 | Error | `ném` | throw |
@@ -1594,15 +1595,18 @@ function. `biến T X = e` stays `varia_compile_time_initializer`, and a
 top-level declaration with no initializer is SEM008 `top_level_initializer`.
 `hằng _ X = 10` infers `int` as it does for a local.
 
-**Retired spelling.** The module-level static `generis T X = e` (en
-`static T X = e`) no longer exists. A statement-initial `generis` followed by an
+**Retired spelling.** The module-level static `tĩnh T X = e` (en
+`static T X = e`) no longer exists. A statement-initial `tĩnh` followed by an
 identifier or `(`, at the top level or in a block, parses as the old
 declaration whole and is reported as `PARSE010 static_decl_retired` (args
 `keyword`, the spelling written, and `name`; the help names the `hằng`
-spelling); there is no alias period, and the diagnostic stays. `generis`
+spelling); there is no alias period, and the diagnostic stays. `tĩnh`
 followed by anything else is an ordinary identifier. In a `kiểu` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `hằng T X = e` (see Classes).
+member is the constant `hằng T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `tĩnh` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
@@ -1875,7 +1879,7 @@ wire operation such as `json.pange(value ↦ json)`.
   `PARSE010` `const_member_requires_initializer` and `←` is
   `const_member_assign_initializer`. A write to a
   `đặt` field outside a construction literal is `SEM020`
-  (`assignment_to_fixum_field`). The retired `generis` (en `static`) member
+  (`assignment_to_fixum_field`). The retired `tĩnh` (en `static`) member
   word is `PARSE010 static_member_retired` (there is no alias) and `ra` (en
   `ref`) is `ref_field_refused`. The former `nexum` field modifier is removed
   and rejected with a migration diagnostic.

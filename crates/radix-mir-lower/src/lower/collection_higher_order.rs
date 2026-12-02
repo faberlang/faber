@@ -1092,6 +1092,7 @@ impl FunctionBuilder<'_> {
                     is_capturing: true,
                     is_pure: false,
                     is_readonly: false,
+                    is_static: false,
                 };
                 let closure = HirExpression {
                     id: expr.id,

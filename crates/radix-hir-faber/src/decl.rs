@@ -431,6 +431,7 @@ impl super::FaberCodegen<'_> {
             func.is_readonly,
             func.is_capturing,
             func.is_pure,
+            func.is_static,
             surface,
             writer,
         );
@@ -450,12 +451,13 @@ impl super::FaberCodegen<'_> {
         self.render_state.borrow_mut().clear_parameter_names();
     }
 
-    /// Append localized `immutata`, `captura`, and `purus` qualifiers in grammar order.
+    /// Append localized `immutata`, `captura`, `purus`, and `generis` qualifiers in grammar order.
     pub(super) fn write_callable_purity_modifiers(
         &self,
         is_readonly: bool,
         is_capturing: bool,
         is_pure: bool,
+        is_static: bool,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
@@ -463,6 +465,7 @@ impl super::FaberCodegen<'_> {
             (is_readonly, TokenKind::Immutata),
             (is_capturing, TokenKind::Captura),
             (is_pure, TokenKind::Purus),
+            (is_static, TokenKind::Generis),
         ] {
             if enabled {
                 writer.write(" ");
@@ -1074,6 +1077,7 @@ impl super::FaberCodegen<'_> {
                     method.is_readonly,
                     method.is_capturing,
                     method.is_pure,
+                    method.is_static,
                     surface,
                     writer,
                 );

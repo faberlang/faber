@@ -48,6 +48,7 @@ fn func(
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
         test: None,
         field_walk_template: false,
         field_walk_instance: false,

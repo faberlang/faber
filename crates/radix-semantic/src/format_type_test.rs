@@ -337,6 +337,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
         is_capturing: true,
         is_pure: true,
         is_readonly: false,
+        is_static: false,
     }));
 
     let en = load_pack("en");
@@ -487,4 +488,39 @@ fn semantic_type_mismatch_diagnostic_formats_types_in_reader_locale() {
         .map(|arg| arg.value.as_str());
     assert_eq!(la_found, Some("lista<numerus> ∪ nihil"));
     assert_eq!(la_expected, Some("lista<numerus>"));
+}
+
+#[test]
+fn format_faber_type_spells_static_callable_modifier_in_order() {
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let func_ty = types.function(radix_types::FuncSig {
+        type_params: Vec::new(),
+        params: vec![radix_types::ParamType {
+            ty: number,
+            mode: radix_types::SemanticParamMode::Owned,
+            optional: false,
+            sponte: false,
+        }],
+        ret: number,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: true,
+        is_pure: true,
+        is_readonly: true,
+        is_static: true,
+    });
+    let name = |_| "unused".to_owned();
+    let en_pack = load_pack("en");
+    let la_pack = load_pack("la");
+    assert_eq!(
+        format_faber_type_for_locale(func_ty, &types, &interner, Some(&en_pack), &name),
+        "(int) readonly capture pure static → int"
+    );
+    assert_eq!(
+        format_faber_type_for_locale(func_ty, &types, &interner, Some(&la_pack), &name),
+        "(numerus) immutata captura purus generis → numerus"
+    );
 }

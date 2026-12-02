@@ -292,6 +292,7 @@ impl<'a> LiftVisitor<'a> {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         let item_id = self.fresh_hir_id();
         self.pending.push(HirItem {

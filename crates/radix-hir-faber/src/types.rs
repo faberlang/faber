@@ -401,6 +401,10 @@ impl super::FaberCodegen<'_> {
                     signature.push(' ');
                     signature.push_str(surface.keyword(TokenKind::Purus));
                 }
+                if sig.is_static {
+                    signature.push(' ');
+                    signature.push_str(surface.keyword(TokenKind::Generis));
+                }
                 if let Some(err) = sig.err {
                     let err = self.type_to_faber(err, names, surface);
                     format!("{} → {} ⇥ {}", signature, ret, err)

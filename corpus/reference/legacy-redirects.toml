@@ -76,10 +76,10 @@ term = "nonnulla"
 canonical = "≢"
 message = "Retired prefix predicate; use value ≢ `nulla` (D23.4)."
 
-[[redirects]]
-term = "generis"
-canonical = "fixum"
-message = "Retired class member modifier (en `static`); a type-level member is the constant `fixum T X = e` (PARSE010 static_member_retired)."
+# The `generis` redirect is retired now that postfix `generis` (en `static`)
+# is an active callable modifier owned by `corpus/reference/modifier/generis/generis.fab`.
+# Prefix declaration/member uses remain refused by PARSE010 (`static_decl_retired`
+# / `static_member_retired`).
 
 # Retired posture annotations resolve to the active callable posture words.
 [[redirects]]

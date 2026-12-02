@@ -4249,6 +4249,7 @@ impl Parser {
                 || self.check_keyword_ident(TokenKind::Captura)
                 || self.check_keyword_ident(TokenKind::Purus)
                 || self.check_keyword_ident(TokenKind::Immutata)
+                || self.check_keyword_ident(TokenKind::Generis)
                 || self.at_retired_liber_modifier()
             {
                 break;
@@ -4259,6 +4260,7 @@ impl Parser {
             if self.check_keyword_ident(TokenKind::Captura)
                 || self.check_keyword_ident(TokenKind::Purus)
                 || self.check_keyword_ident(TokenKind::Immutata)
+                || self.check_keyword_ident(TokenKind::Generis)
                 || self.at_retired_liber_modifier()
             {
                 break;
@@ -4272,7 +4274,8 @@ impl Parser {
             }
         }
 
-        let (is_capturing, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
+        let (is_capturing, is_pure, is_readonly, is_static) =
+            self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_closure_signature()?;
 
         let body = if self.eat(&TokenKind::Colon) {
@@ -4292,6 +4295,7 @@ impl Parser {
                 is_capturing,
                 is_pure,
                 is_readonly,
+                is_static,
                 ret,
                 err,
                 body,
@@ -4417,7 +4421,8 @@ impl Parser {
             vec![self.parse_closure_param()?]
         };
 
-        let (is_capturing, is_pure, is_readonly) = self.parse_callable_purity_modifiers()?;
+        let (is_capturing, is_pure, is_readonly, is_static) =
+            self.parse_callable_purity_modifiers()?;
         let (ret, err) = self.parse_optional_closure_signature()?;
         if self.check_keyword_ident(TokenKind::Ergo) {
             return Err(ParseError::from_id(
@@ -4438,6 +4443,7 @@ impl Parser {
                 is_capturing,
                 is_pure,
                 is_readonly,
+                is_static,
                 ret,
                 err,
                 body,

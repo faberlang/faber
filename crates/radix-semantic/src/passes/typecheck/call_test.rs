@@ -68,6 +68,7 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }
 }
 

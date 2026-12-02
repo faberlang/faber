@@ -482,6 +482,7 @@ fn option_chain_call_value_callee_unwraps_option() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }));
     let option_fn = MirType::semantic(types.option(fn_ty));
     let option_int = MirType::semantic(types.option(int));

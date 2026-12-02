@@ -61,6 +61,7 @@ fn decimal_builtin_row_carries_no_declared_channel() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let admitted = checker.reject_failable_call(&sig, crate::test_support::test_span());
     assert!(!admitted);

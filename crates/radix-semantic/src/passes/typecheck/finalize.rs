@@ -357,6 +357,7 @@ impl TypeChecker<'_> {
                     is_capturing: sig.is_capturing,
                     is_pure: sig.is_pure,
                     is_readonly: sig.is_readonly,
+                    is_static: sig.is_static,
                 })
             }
             Type::Tensor(elem, shape) => {

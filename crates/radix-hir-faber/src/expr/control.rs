@@ -445,17 +445,23 @@ impl crate::FaberCodegen<'_> {
             }
         }
         self.write_clausura_params(spec.params, lexical_body, env, writer);
-        let (is_readonly, is_capturing, is_pure) =
-            spec.expr
-                .ty
-                .map_or((false, false, false), |ty| match self.types.get(ty) {
-                    Type::Func(sig) => (sig.is_readonly, sig.is_capturing, sig.is_pure),
-                    _ => (false, false, false),
-                });
+        let (is_readonly, is_capturing, is_pure, is_static) =
+            spec.expr.ty.map_or((false, false, false, false), |ty| {
+                match self.types.get(ty) {
+                    Type::Func(sig) => (
+                        sig.is_readonly,
+                        sig.is_capturing,
+                        sig.is_pure,
+                        sig.is_static,
+                    ),
+                    _ => (false, false, false, false),
+                }
+            });
         self.write_callable_purity_modifiers(
             is_readonly,
             is_capturing,
             is_pure,
+            is_static,
             env.surface,
             writer,
         );

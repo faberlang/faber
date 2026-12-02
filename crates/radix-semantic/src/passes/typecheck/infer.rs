@@ -1407,31 +1407,44 @@ impl TypeChecker<'_> {
             self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
-        let (is_capturing, is_pure, is_readonly) = match policy {
+        let (is_capturing, is_pure, is_readonly, is_static) = match policy {
             UnifyPolicy::Assign => {
                 if (sig_a.is_capturing && !sig_b.is_capturing)
                     || (!sig_a.is_pure && sig_b.is_pure)
                     || (!sig_a.is_readonly && sig_b.is_readonly)
+                    || (!sig_a.is_static && sig_b.is_static)
                 {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_capturing, sig_b.is_pure, sig_b.is_readonly)
+                (
+                    sig_b.is_capturing,
+                    sig_b.is_pure,
+                    sig_b.is_readonly,
+                    sig_b.is_static,
+                )
             }
             UnifyPolicy::Invariant => {
                 if sig_a.is_capturing != sig_b.is_capturing
                     || sig_a.is_pure != sig_b.is_pure
                     || sig_a.is_readonly != sig_b.is_readonly
+                    || sig_a.is_static != sig_b.is_static
                 {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_capturing, sig_b.is_pure, sig_b.is_readonly)
+                (
+                    sig_b.is_capturing,
+                    sig_b.is_pure,
+                    sig_b.is_readonly,
+                    sig_b.is_static,
+                )
             }
             UnifyPolicy::Join => (
                 sig_a.is_capturing || sig_b.is_capturing,
                 sig_a.is_pure && sig_b.is_pure,
                 sig_a.is_readonly && sig_b.is_readonly,
+                sig_a.is_static && sig_b.is_static,
             ),
         };
         let mut params = Vec::with_capacity(sig_a.params.len());
@@ -1478,6 +1491,7 @@ impl TypeChecker<'_> {
             is_capturing,
             is_pure,
             is_readonly,
+            is_static,
         })
     }
 

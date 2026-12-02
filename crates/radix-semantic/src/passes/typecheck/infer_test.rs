@@ -155,6 +155,7 @@ fn function_type_join_uses_contravariant_params() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let func_a = types.function(sig_a.clone());
 
@@ -174,6 +175,7 @@ fn function_type_join_uses_contravariant_params() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let func_b = types.function(sig_b);
 
@@ -195,6 +197,7 @@ fn function_type_join_uses_contravariant_params() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     });
 
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
@@ -256,6 +259,7 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
             is_capturing,
             is_pure,
             is_readonly: false,
+            is_static: false,
         })
     };
     let free_pure = sig(false, true);
@@ -291,6 +295,64 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
     }
 }
 
+#[test]
+fn function_qualifier_static_unification_and_join() {
+    let mut types = TypeTable::new();
+    let resolver = Resolver::new();
+    let number = types.primitive(Primitive::Int);
+    let mut sig = |is_pure, is_static| {
+        types.function(FuncSig {
+            type_params: vec![],
+            params: vec![ParamType {
+                ty: number,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            }],
+            ret: number,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure,
+            is_readonly: false,
+            is_static,
+        })
+    };
+    let plain = sig(false, false);
+    let static_only = sig(false, true);
+    let pure_static = sig(true, true);
+    let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
+    let span = radix_lexer::Span::default();
+
+    // static <: allocating
+    let _ = checker.unify_assign_issue(static_only, plain, span, "test");
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+    let _ = checker.unify_assign_issue(pure_static, static_only, span, "test");
+    assert!(checker.errors.is_empty(), "{:?}", checker.errors);
+
+    // Join retains static only when both arms are static.
+    let joined_both = checker.unify_join(static_only, pure_static, span, "test");
+    let joined_both = checker.resolve_inferred_type(joined_both);
+    assert!(matches!(
+        checker.types.get(joined_both),
+        Type::Func(sig) if !sig.is_pure && sig.is_static
+    ));
+    let joined_one = checker.unify_join(static_only, plain, span, "test");
+    let joined_one = checker.resolve_inferred_type(joined_one);
+    assert!(matches!(
+        checker.types.get(joined_one),
+        Type::Func(sig) if !sig.is_pure && !sig.is_static
+    ));
+
+    // allocating is not assignable to static
+    let _ = checker.unify_assign_issue(plain, static_only, span, "test");
+    assert!(
+        !checker.errors.is_empty(),
+        "expected mismatch assigning non-static to static"
+    );
+}
+
 // A-199: a `sponte` slot and a merely defaulted slot are distinct parameter
 // kinds (`types.equals` compares `sponte`), so unifying two function types
 // that differ only there must fail in both argument orders rather than keep
@@ -318,6 +380,7 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         })
     };
     let sponte_fn = sig_of(true);
@@ -371,6 +434,7 @@ fn occurs_in_detects_var_in_type_param_constraints() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let func_ty = checker.types.function(sig);
 
@@ -405,6 +469,7 @@ fn occurs_in_ignores_any_constraint() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let func_ty = checker.types.function(sig);
 

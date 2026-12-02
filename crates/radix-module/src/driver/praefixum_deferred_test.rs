@@ -105,6 +105,7 @@ fn box_contract() -> ModuleImportContract {
                     is_capturing: false,
                     is_pure: false,
                     is_readonly: false,
+                    is_static: false,
                 },
                 visibility: crate::syntax::MemberVisibility::Public,
                 unavailable: Vec::new(),

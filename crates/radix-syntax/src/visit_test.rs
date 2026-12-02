@@ -624,6 +624,7 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
             ret: None,
             err: None,
             body: ClosureBody::Do(DoStmt {
@@ -663,6 +664,7 @@ fn walk_type_expr_func_walks_err() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
             ret: Box::new(named_type(2)),
             err: Some(Box::new(named_type(3))),
         }),

@@ -845,6 +845,7 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         let field = |name, ty| StructFieldSnapshot {
             name: LexSymbol(name),
@@ -1278,6 +1279,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let gate = || {
         vec![UnavailableWire {
@@ -1475,6 +1477,7 @@ fn resolver_snapshot_round_trips_const_members_and_canonical_exports() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let snapshot = ResolverSnapshot {
         file_interfaces: vec![(
@@ -1883,6 +1886,7 @@ fn imported_axis_markers_round_trip_through_the_resolver() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let mut interface = FileInterface::new();

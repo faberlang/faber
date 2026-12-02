@@ -361,7 +361,10 @@ declaration whole and is reported as `PARSE010 static_decl_retired` (args
 spelling); there is no alias period, and the diagnostic stays. `generis`
 followed by anything else is an ordinary identifier. In a `genus` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `fixum T X = e` (see Classes).
+member is the constant `fixum T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `generis` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;

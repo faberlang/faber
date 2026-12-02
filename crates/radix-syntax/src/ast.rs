@@ -547,6 +547,8 @@ pub enum FuncModifier {
     Options(Ident),
     /// `purus` effect-free callable modifier (`en: pure`).
     Pure,
+    /// `generis` allocation-free callable modifier (`en: static`).
+    Static,
 }
 
 /// Authored exit-status modifier payload; resolving a name or checking a status is deferred.
@@ -2447,6 +2449,8 @@ pub struct ClosureExpr {
     pub is_pure: bool,
     /// Author-enforced read-only modifier (`immutata` / `readonly`).
     pub is_readonly: bool,
+    /// Allocation-free modifier (`generis` / `static`).
+    pub is_static: bool,
     /// Written success-result type, or `None` when omitted; inference/defaulting is semantic
     /// policy.
     pub ret: Option<TypeExpr>,
@@ -3158,6 +3162,8 @@ pub struct FuncTypeExpr {
     pub is_pure: bool,
     /// Author-enforced read-only modifier (`immutata` / `readonly`).
     pub is_readonly: bool,
+    /// Allocation-free modifier (`generis` / `static`).
+    pub is_static: bool,
     /// Required written success-result type.
     pub ret: Box<TypeExpr>,
     /// Optional written error-channel type; `None` when no alternate-exit type is present.

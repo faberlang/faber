@@ -116,7 +116,7 @@ than one it guessed.
 - row: ceteri - section: keywords - current: 其餘 - proposed: 其餘 - confidence: high - equals-latin-key: no - reason: no mismatch: 其餘 is the settled Traditional rendering of the rest keyword
 - row: errata - section: keywords - current: 錯誤 - proposed: 錯誤 - confidence: high - equals-latin-key: no - reason: 錯誤 is the noun for declared error types, distinct from iace 拋出 the verb
 - row: exitus - section: keywords - current: 出口 - proposed: 出口 - confidence: high - equals-latin-key: no - reason: no mismatch: 出口 is the settled Traditional rendering of the exit keyword
-- row: generis - section: keywords - current: 靜態 - proposed: 靜態 - confidence: high - equals-latin-key: no - reason: 靜態 is the adjective retained as the recognizer for the retired static member spelling
+- row: generis - section: keywords - current: 靜態 - proposed: 靜態 - confidence: high - equals-latin-key: no - reason: 靜態 renders the active postfix allocation-free callable modifier (en static) while prefix static declarations and members remain PARSE010
 - row: iacit - section: keywords - current: 可拋 - proposed: 可拋 - confidence: high - equals-latin-key: no - reason: no mismatch: 可拋 is the 可- modifier form for the throws posture; a finite verb here would be a form mismatch
 - row: immutata - section: keywords - current: 不變 - proposed: 唯讀 - confidence: medium - equals-latin-key: no - reason: 不變 reads as invariant, while the modifier is the set-once read-only posture that 唯讀 names
 - row: interna - section: keywords - current: 內部 - proposed: 內部 - confidence: high - equals-latin-key: no - reason: no mismatch: 內部 is the settled Traditional rendering of the internal keyword

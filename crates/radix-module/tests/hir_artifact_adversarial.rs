@@ -55,6 +55,7 @@ fn minimal_test_artifact() -> radix_hir_fhir::HirArtifact {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         })),
         span: radix_lexer::Span::default(),
     };

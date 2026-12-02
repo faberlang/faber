@@ -392,6 +392,10 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                 qualifiers.push(' ');
                 qualifiers.push_str(kw_word(TokenKind::Purus));
             }
+            if sig.is_static {
+                qualifiers.push(' ');
+                qualifiers.push_str(kw_word(TokenKind::Generis));
+            }
             if let Some(err) = sig.err {
                 let err = rec(err);
                 format!("({}){} → {} ⇥ {}", params.join(", "), qualifiers, ret, err)

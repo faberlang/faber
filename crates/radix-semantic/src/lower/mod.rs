@@ -1453,6 +1453,7 @@ impl<'a> Lowerer<'a> {
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             })),
             span: case.span,
         }

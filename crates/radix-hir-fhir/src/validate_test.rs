@@ -1981,6 +1981,7 @@ fn function_export_dangling_generic_param_name_fails_closed() {
                         is_capturing: false,
                         is_pure: false,
                         is_readonly: false,
+                        is_static: false,
                     }),
                 )],
                 unavailable: Vec::new(),
@@ -2052,6 +2053,7 @@ fn function_export_valid_generic_param_name_loads() {
                         is_capturing: false,
                         is_pure: false,
                         is_readonly: false,
+                        is_static: false,
                     }),
                 )],
                 unavailable: Vec::new(),
@@ -2688,6 +2690,7 @@ fn artifact_with_compiled_device_contract(
                     is_capturing: false,
                     is_pure: false,
                     is_readonly: false,
+                    is_static: false,
                 }),
             )],
             unavailable: Vec::new(),
@@ -2781,6 +2784,7 @@ fn interface_method_eligibility_row_loads() {
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             }],
         }),
         span: Span::default(),
@@ -3032,6 +3036,7 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             };
             if arena {
                 types.intern(Type::Func(sig));
@@ -3104,6 +3109,7 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         artifact.types = types.snapshot();
         artifact.resolver.file_interfaces.push((

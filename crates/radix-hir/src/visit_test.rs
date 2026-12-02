@@ -148,6 +148,7 @@ fn program_with_annotated_function() -> HirModule {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     HirModule {
         items: vec![HirItem {
@@ -417,6 +418,7 @@ fn program_with_interface_methods() -> HirModule {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     HirModule {
         items: vec![HirItem {

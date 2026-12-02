@@ -1,0 +1,50 @@
++++ toml
+term = "generis"
+explains = ["generis"]
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
+category = "function"
+canonical = true
+summary = "Marks a function, method, closure, or function type as allocation-free."
+syntax = "functio <name>(...) generis → <type>"
+related = ["purus", "captura", "immutata"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# generis — Marks a function, method, closure, or function type as allocation-free.
+# =============================================================================
+
+functio duplica(numerus x) purus generis → numerus {
+    redde x * 2
+}
+
+typus StaticaCallback = (numerus) purus generis → numerus
+
+incipit {
+    sit (numerus) generis → numerus inc ← numerus n generis → numerus ∴ n + 1
+    sit (numerus) → numerus nuda ← inc
+    sit StaticaCallback ∪ nihil opt ← numerus n purus generis → numerus ∴ duplica(n) + 1
+
+    si opt non est nihil {
+        nota opt(4)
+    }
+
+    sit textus ∪ (numerus) generis → numerus mixta ← numerus n generis → numerus ∴ n + 3
+
+    si mixta est textus {
+        nota mixta
+    }
+    secus {
+        nota mixta(5)
+    }
+
+    nota duplica(6)
+    nota nuda(7)
+}
+
++++ text stdout
+9
+8
+12
+8

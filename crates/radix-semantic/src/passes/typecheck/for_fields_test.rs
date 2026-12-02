@@ -382,6 +382,7 @@ fn private_genus_field_walk_is_read_checked() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
 
@@ -998,6 +999,7 @@ functio count_fields<T>(T res) → numerus {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
 
@@ -1112,6 +1114,7 @@ fn cross_package_template_call_without_body_reports_template_call_unresolved() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
 
@@ -1386,6 +1389,7 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let resolver = crate::Resolver::new();
@@ -1709,6 +1713,7 @@ mod reduction_prelude_remap_test {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
 
         let resolver = Resolver::new();

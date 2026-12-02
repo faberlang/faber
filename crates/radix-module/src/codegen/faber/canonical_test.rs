@@ -85,6 +85,7 @@ fn emits_basic_function_and_entry() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -140,6 +141,7 @@ fn emits_alternate_exit_signature() {
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             })),
             span: span(),
         }],
@@ -205,6 +207,7 @@ fn emits_post_name_declaration_markers_for_params_and_fields() {
                     is_capturing: false,
                     is_pure: false,
                     is_readonly: false,
+                    is_static: false,
                 })),
                 span: span(),
             },
@@ -413,6 +416,7 @@ fn emits_parameter_references_with_original_names() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -553,6 +557,7 @@ fn emits_if_elif_else_chain_with_then_return() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -658,6 +663,7 @@ fn canonical_if_continuations_start_on_new_lines() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -1073,6 +1079,7 @@ fn emits_synthetic_test_functions_as_test_cases() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -1477,6 +1484,7 @@ fn emits_async_posture_word_from_hir() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
 
     let program = HirModule {
@@ -1839,6 +1847,7 @@ fn re_emits_self_as_self_keyword_not_type_name() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         },
         receiver: HirReceiver::None,
         span: span(),

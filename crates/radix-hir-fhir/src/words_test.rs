@@ -56,6 +56,7 @@ fn word_param_constraint_round_trips_through_fhir() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     });
 
     let mut artifact = stub_artifact();

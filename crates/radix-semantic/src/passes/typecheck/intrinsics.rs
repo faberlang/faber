@@ -1587,6 +1587,7 @@ fn check_byte_slice_view(
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         checker.reject_failable_call(&sig, span);
     }
@@ -1641,6 +1642,7 @@ fn check_registered_intrinsic(
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         checker.check_instantiated_call(&sig, explicit_type_args, args, span, None)
     } else if matches!(
@@ -1670,6 +1672,7 @@ fn check_registered_intrinsic(
                         is_capturing: false,
                         is_pure: false,
                         is_readonly: false,
+                        is_static: false,
                     };
                     checker.reject_failable_call(&sig, span);
                 }
@@ -1721,6 +1724,7 @@ fn check_registered_intrinsic(
                                 is_capturing: false,
                                 is_pure: false,
                                 is_readonly: false,
+                                is_static: false,
                             };
                             checker.reject_failable_call(&sig, span);
                         }
@@ -1746,6 +1750,7 @@ fn check_registered_intrinsic(
                             is_capturing: false,
                             is_pure: false,
                             is_readonly: false,
+                            is_static: false,
                         };
                         checker.reject_failable_call(&sig, span);
                     }
@@ -1775,6 +1780,7 @@ fn check_registered_intrinsic(
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             };
             checker.reject_failable_call(&sig, span);
         }
@@ -1793,6 +1799,7 @@ fn check_registered_intrinsic(
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         checker.check_instantiated_call(&sig, &[], args, span, None)
     } else {
@@ -1912,6 +1919,7 @@ fn check_sort_by_key(
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     };
     let result = checker.check_instantiated_call(&sig, explicit_type_args, args, span, None);
     if !matches!(entry.return_kind, IntrinsicReturnKind::Void) {
@@ -2221,6 +2229,7 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }
 }
 

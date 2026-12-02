@@ -650,6 +650,7 @@ fn collection_map_calls_a_function_value_held_in_a_local() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     });
     let number = MirType::semantic(number_id);
     let list = MirType::semantic(list_id);

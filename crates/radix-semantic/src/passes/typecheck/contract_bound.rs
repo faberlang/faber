@@ -307,6 +307,7 @@ impl TypeChecker<'_> {
             || (!expected.is_capturing && found.is_capturing)
             || (expected.is_pure && !found.is_pure)
             || (expected.is_readonly && !found.is_readonly)
+            || (expected.is_static && !found.is_static)
         {
             return false;
         }

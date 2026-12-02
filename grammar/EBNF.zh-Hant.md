@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= '其餘'? '軸'? type_annotation name_slot '可選'? ('作為' IDENTIFIER)? ('或取' expression)?
 # [055] func_modifier
-func_modifier ::= '引數' IDENTIFIER | '錯誤' IDENTIFIER | '出口' (IDENTIFIER | NATURAL) | '不變' | '可拋' | '可選項' IDENTIFIER | '純'
+func_modifier ::= '引數' IDENTIFIER | '錯誤' IDENTIFIER | '出口' (IDENTIFIER | NATURAL) | '靜態' | '不變' | '可拋' | '可選項' IDENTIFIER | '純'
 # [056] callable_purity
-callable_purity ::= ('截獲' | '不變' | '純')+
+callable_purity ::= ('截獲' | '靜態' | '不變' | '純')+
 # [057] callable_posture
 callable_posture ::= ('異步' '流'?) | '流'
 # [058] return_clause
@@ -1122,6 +1122,7 @@ productions. It is not a second keyword authority.
 | Kernel | `片段` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `函式` | function |
 | Testing | `預期` | future |
+| Params | `靜態` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 | Declarations | `類型` | class |
 | Control | `gregatim` | `執行` deferred-fault modifier (en `batch`); contextual |
 | Error | `拋出` | throw |
@@ -1594,15 +1595,18 @@ function. `變值 T X = e` stays `varia_compile_time_initializer`, and a
 top-level declaration with no initializer is SEM008 `top_level_initializer`.
 `定值 _ X = 10` infers `int` as it does for a local.
 
-**Retired spelling.** The module-level static `generis T X = e` (en
-`static T X = e`) no longer exists. A statement-initial `generis` followed by an
+**Retired spelling.** The module-level static `靜態 T X = e` (en
+`static T X = e`) no longer exists. A statement-initial `靜態` followed by an
 identifier or `(`, at the top level or in a block, parses as the old
 declaration whole and is reported as `PARSE010 static_decl_retired` (args
 `keyword`, the spelling written, and `name`; the help names the `定值`
-spelling); there is no alias period, and the diagnostic stays. `generis`
+spelling); there is no alias period, and the diagnostic stays. `靜態`
 followed by anything else is an ordinary identifier. In a `類型` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `定值 T X = e` (see Classes).
+member is the constant `定值 T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `靜態` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
@@ -1875,7 +1879,7 @@ wire operation such as `json.pange(value ↦ json)`.
   `PARSE010` `const_member_requires_initializer` and `←` is
   `const_member_assign_initializer`. A write to a
   `設為` field outside a construction literal is `SEM020`
-  (`assignment_to_fixum_field`). The retired `generis` (en `static`) member
+  (`assignment_to_fixum_field`). The retired `靜態` (en `static`) member
   word is `PARSE010 static_member_retired` (there is no alias) and `從` (en
   `ref`) is `ref_field_refused`. The former `nexum` field modifier is removed
   and rejected with a migration diagnostic.

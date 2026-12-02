@@ -787,6 +787,8 @@ pub struct InterfaceCallable {
     pub is_pure: bool,
     /// Whether the callable is author-enforced read-only (`immutata` / `readonly`).
     pub is_readonly: bool,
+    /// Whether the callable is allocation-free (`generis` / `static`).
+    pub is_static: bool,
     /// Receiver-write evidence: `None` means no complete summary is available.
     pub mutates_receiver: Option<bool>,
     /// Closed typed-body proof, independent of authored device roles.
@@ -2279,6 +2281,7 @@ fn import_interface_callable_inner(
         is_capturing: callable.is_capturing,
         is_pure: callable.is_pure,
         is_readonly: callable.is_readonly,
+        is_static: callable.is_static,
     })
 }
 
@@ -2528,6 +2531,7 @@ fn snapshot_interface_callable_inner(
         is_capturing: sig.is_capturing,
         is_pure: sig.is_pure,
         is_readonly: sig.is_readonly,
+        is_static: sig.is_static,
         // A semantic `FuncSig` carries neither a body proof nor an authored device role.
         // Export builders with analyzed bodies attach proofs separately from role/body channels;
         // inferring either here would turn a matching signature into an unjustified body claim.

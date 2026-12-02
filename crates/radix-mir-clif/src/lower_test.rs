@@ -3599,6 +3599,7 @@ fn optional_parameter_function_value_declines() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }));
     let program = optional_parameter_program(
         &types,

@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'rest'? 'achse'? type_annotation name_slot 'optional'? ('als' IDENTIFIER)? ('sonstwert' expression)?
 # [055] func_modifier
-func_modifier ::= 'argumente' IDENTIFIER | 'fehlerfälle' IDENTIFIER | 'beenden' (IDENTIFIER | NATURAL) | 'schreibgeschützt' | 'wirft' | 'optionen' IDENTIFIER | 'rein'
+func_modifier ::= 'argumente' IDENTIFIER | 'fehlerfälle' IDENTIFIER | 'beenden' (IDENTIFIER | NATURAL) | 'statisch' | 'schreibgeschützt' | 'wirft' | 'optionen' IDENTIFIER | 'rein'
 # [056] callable_purity
-callable_purity ::= ('erfassend' | 'schreibgeschützt' | 'rein')+
+callable_purity ::= ('erfassend' | 'statisch' | 'schreibgeschützt' | 'rein')+
 # [057] callable_posture
 callable_posture ::= ('asynchron' 'generator'?) | 'generator'
 # [058] return_clause
@@ -1122,6 +1122,7 @@ productions. It is not a second keyword authority.
 | Kernel | `fragment` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `funktion` | function |
 | Testing | `unerledigt` | future |
+| Params | `statisch` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 | Declarations | `klasse` | class |
 | Control | `stapelweise` | `tue` deferred-fault modifier (en `batch`); contextual |
 | Error | `wirf` | throw |
@@ -1594,15 +1595,18 @@ function. `änderbar T X = e` stays `varia_compile_time_initializer`, and a
 top-level declaration with no initializer is SEM008 `top_level_initializer`.
 `konstante _ X = 10` infers `int` as it does for a local.
 
-**Retired spelling.** The module-level static `generis T X = e` (en
-`static T X = e`) no longer exists. A statement-initial `generis` followed by an
+**Retired spelling.** The module-level static `statisch T X = e` (en
+`static T X = e`) no longer exists. A statement-initial `statisch` followed by an
 identifier or `(`, at the top level or in a block, parses as the old
 declaration whole and is reported as `PARSE010 static_decl_retired` (args
 `keyword`, the spelling written, and `name`; the help names the `konstante`
-spelling); there is no alias period, and the diagnostic stays. `generis`
+spelling); there is no alias period, and the diagnostic stays. `statisch`
 followed by anything else is an ordinary identifier. In a `klasse` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `konstante T X = e` (see Classes).
+member is the constant `konstante T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `statisch` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
@@ -1875,7 +1879,7 @@ wire operation such as `json.pange(value ↦ json)`.
   `PARSE010` `const_member_requires_initializer` and `←` is
   `const_member_assign_initializer`. A write to a
   `sei` field outside a construction literal is `SEM020`
-  (`assignment_to_fixum_field`). The retired `generis` (en `static`) member
+  (`assignment_to_fixum_field`). The retired `statisch` (en `static`) member
   word is `PARSE010 static_member_retired` (there is no alias) and `verweis` (en
   `ref`) is `ref_field_refused`. The former `nexum` field modifier is removed
   and rejected with a migration diagnostic.

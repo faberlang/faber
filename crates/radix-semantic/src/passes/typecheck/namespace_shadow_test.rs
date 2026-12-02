@@ -60,6 +60,7 @@ fn shape_namespace_interface() -> FileInterface {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
     interface.insert(FileExport {
@@ -84,6 +85,7 @@ fn shape_namespace_interface() -> FileInterface {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
     interface

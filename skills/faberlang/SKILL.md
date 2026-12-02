@@ -450,7 +450,7 @@ commits of their own.
 ## Refusal invariants
 
 These current language boundaries have named diagnostics asserted in the tree:
-`PARSE010 static_decl_retired` / `static_member_retired`,
+prefix `PARSE010 static_decl_retired` / `static_member_retired` (postfix `generis` / `static` is the active allocation-free callable modifier),
 `PARSE010 runtime_const_retired` / `var_retired` / `binding_type_slot_required` /
 `binder_fixum_retired`, `ref_binder_refused`, `ref_field_refused`,
 `field_modifier_missing`, and `SEM010 discerne_pattern_not_in_closed_set` for

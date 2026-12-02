@@ -424,6 +424,7 @@ impl TypeChecker<'_> {
             is_capturing: true,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }
     }
 
@@ -1588,6 +1589,7 @@ impl TypeChecker<'_> {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         let mut bind_args = Vec::new();
         let payload_ty =
@@ -1954,6 +1956,7 @@ impl TypeChecker<'_> {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         self.check_rigid_method_call(&sig, args, span)
     }

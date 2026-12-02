@@ -26,6 +26,7 @@ fn plain_callable(ret: InterfaceTypeSnapshot) -> InterfaceCallable {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
         eligibility: None,
         device: None,
     }

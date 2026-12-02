@@ -137,7 +137,7 @@ included, so the pack's `apud` at line 3595 is deliberately unjudged here.
 - row: ceteri - section: keywords - current: 其余 - proposed: 其余 - confidence: high - equals-latin-key: no - reason: rest binding; 其余 names the remaining elements and matches rest
 - row: errata - section: keywords - current: 勘误 - proposed: 错误 - confidence: high - equals-latin-key: no - reason: 勘误 means a list of corrections/errata, not declared error types; the row declares errors, so 错误
 - row: exitus - section: keywords - current: 退出 - proposed: 退出 - confidence: high - equals-latin-key: no - reason: exit; 退出 is the standard process-exit word and matches exit
-- row: generis - section: keywords - current: 静态 - proposed: 静态 - confidence: high - equals-latin-key: no - reason: static member; 静态 matches static and the row survives only as the retired-spelling recognizer
+- row: generis - section: keywords - current: 静态 - proposed: 静态 - confidence: high - equals-latin-key: no - reason: active postfix allocation-free callable modifier (en static); 静态 matches static while prefix static declarations and members remain PARSE010
 - row: iacit - section: keywords - current: 可抛 - proposed: 抛出 - confidence: high - equals-latin-key: no - reason: 可抛 is the adjective throwable, not the effect verb throws; the verb form for the clause is 抛出
 - row: immutata - section: keywords - current: 不变 - proposed: 只读 - confidence: medium - equals-latin-key: no - reason: 不变 reads as an immutable value; the row means set once and never reassigned, which Chinese spells 只读 (read-only)
 - row: interna - section: keywords - current: 内部 - proposed: 内部 - confidence: high - equals-latin-key: no - reason: internal visibility; 内部 is the standard visibility word and matches internal

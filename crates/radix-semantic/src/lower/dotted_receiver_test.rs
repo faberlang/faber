@@ -39,6 +39,7 @@ fn console_interface() -> FileInterface {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         },
         visibility: MemberVisibility::Public,
         unavailable: Vec::new(),
@@ -141,6 +142,7 @@ fn multi_segment_namespace_reexport_call_still_resolves() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
     config.namespace_exports = BTreeMap::from([(

@@ -733,6 +733,7 @@ impl Lowerer<'_> {
             is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
+            is_static: qualifiers.is_static,
         };
 
         Some(HirItem {
@@ -1043,6 +1044,7 @@ impl Lowerer<'_> {
             is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
+            is_static: qualifiers.is_static,
         };
 
         let method_def_id = self.next_def_id();
@@ -1322,6 +1324,7 @@ impl Lowerer<'_> {
             is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
+            is_static: qualifiers.is_static,
             span: method.span,
         }
     }
@@ -1832,6 +1835,7 @@ fn callable_qualifiers_from_modifiers(
         match modifier {
             radix_syntax::FuncModifier::Pure => qualifiers.is_pure = true,
             radix_syntax::FuncModifier::Unchanged => qualifiers.is_readonly = true,
+            radix_syntax::FuncModifier::Static => qualifiers.is_static = true,
             _ => {}
         }
     }

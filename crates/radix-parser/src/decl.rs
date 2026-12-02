@@ -1739,6 +1739,18 @@ impl Parser {
                 modifiers.push(FuncModifier::Options(name));
             } else if self.eat_keyword_ident(TokenKind::Purus) {
                 modifiers.push(FuncModifier::Pure);
+            } else if self.eat_keyword_ident(TokenKind::Generis) {
+                if modifiers
+                    .iter()
+                    .any(|modifier| matches!(modifier, FuncModifier::Static))
+                {
+                    return Err(ParseError::from_id(
+                        DiagnosticId::ModifierDuplicate,
+                        ParseErrorKind::ModifierDuplicate,
+                        self.previous_span(),
+                    ));
+                }
+                modifiers.push(FuncModifier::Static);
             } else {
                 break;
             }

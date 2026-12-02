@@ -71,6 +71,7 @@ fn imported_calls_interface() -> FileInterface {
                 is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
+                is_static: false,
             }),
         });
     }

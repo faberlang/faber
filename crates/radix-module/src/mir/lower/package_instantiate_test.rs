@@ -433,6 +433,7 @@ fn artifact_restored_signature_only_device_route_fails_closed() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }),
     });
 

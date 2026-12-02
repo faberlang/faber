@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
 # [055] func_modifier
-func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
+func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'generis' | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
 # [056] callable_purity
-callable_purity ::= ('captura' | 'immutata' | 'purus')+
+callable_purity ::= ('captura' | 'generis' | 'immutata' | 'purus')+
 # [057] callable_posture
 callable_posture ::= ('fiet' 'fiunt'?) | 'fiunt'
 # [058] return_clause
@@ -1122,6 +1122,7 @@ productions. It is not a second keyword authority.
 | Kernel | `fragment` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `functio` | function |
 | Testing | `futurum` | future |
+| Params | `generis` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 | Declarations | `genus` | class |
 | Control | `gregatim` | `fac` deferred-fault modifier (en `batch`); contextual |
 | Error | `iace` | throw |
@@ -1602,7 +1603,10 @@ declaration whole and is reported as `PARSE010 static_decl_retired` (args
 spelling); there is no alias period, and the diagnostic stays. `generis`
 followed by anything else is an ordinary identifier. In a `genus` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `fixum T X = e` (see Classes).
+member is the constant `fixum T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `generis` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;

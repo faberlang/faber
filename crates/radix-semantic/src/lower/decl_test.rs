@@ -241,3 +241,24 @@ fn readonly_qualifier_survives_closure_side_table() {
             .is_readonly
     );
 }
+
+#[test]
+fn static_modifier_is_explicit_in_callable_qualifiers() {
+    use radix_syntax::FuncModifier;
+
+    let plain = super::callable_qualifiers_from_modifiers(&[]);
+    assert!(!plain.is_static);
+    let pure_static =
+        super::callable_qualifiers_from_modifiers(&[FuncModifier::Pure, FuncModifier::Static]);
+    assert!(pure_static.is_pure);
+    assert!(pure_static.is_static);
+    assert!(!pure_static.is_readonly);
+    assert!(!pure_static.is_capturing);
+
+    let mut resolver = crate::Resolver::new();
+    let id = radix_hir::HirId(7);
+    let static_only = super::callable_qualifiers_from_modifiers(&[FuncModifier::Static]);
+    resolver.record_clausura_qualifiers(id, static_only);
+    assert_eq!(resolver.clausura_qualifiers(id), static_only);
+    assert!(!resolver.clausura_qualifiers(radix_hir::HirId(8)).is_static);
+}

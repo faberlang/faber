@@ -16,6 +16,7 @@ impl KeywordSurface for Surface {
             TokenKind::Captura => "capture",
             TokenKind::Purus => "pure",
             TokenKind::Immutata => "readonly",
+            TokenKind::Generis => "static",
             TokenKind::Fixum => "fixum",
             TokenKind::Magnitudo => "magnitudo",
             _ => panic!("unexpected keyword: {kind:?}"),
@@ -41,6 +42,7 @@ fn sig(ret: radix_types::TypeId) -> FuncSig {
         is_capturing: true,
         is_pure: true,
         is_readonly: false,
+        is_static: false,
     }
 }
 
@@ -66,6 +68,7 @@ fn function_declarations_and_interface_methods_emit_purity_modifiers() {
         is_capturing: false,
         is_pure: true,
         is_readonly: false,
+        is_static: false,
         is_kernel: false,
         field_walk_instance: false,
         field_walk_template: false,
@@ -94,6 +97,7 @@ fn function_declarations_and_interface_methods_emit_purity_modifiers() {
         is_capturing: false,
         is_pure: true,
         is_readonly: false,
+        is_static: false,
         span: Span::new(0, 0),
     };
     let interface = HirInterface {
@@ -136,6 +140,7 @@ fn interface_emits_associated_size_rows_bodyless() {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
         span: Span::new(0, 0),
     };
     let interface = HirInterface {
@@ -287,6 +292,7 @@ fn interface_sizes_emit_in_order_before_methods_with_localized_keywords() {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
             span: Span::new(0, 0),
         }],
     };
@@ -355,4 +361,92 @@ fn interface_sizes_emit_in_order_before_methods_with_localized_keywords() {
         );
         assert_eq!(interface.methods.len(), 1);
     }
+}
+
+#[test]
+fn emits_static_modifier_in_canonical_order_on_functions_methods_and_types() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let mut interner = Interner::new();
+    let function_name = interner.intern("decode");
+    let method_name = interner.intern("step");
+    let contract_name = interner.intern("Stepper");
+
+    let function = HirFunction {
+        name: function_name,
+        type_params: Vec::new(),
+        params: Vec::new(),
+        cli_args: None,
+        ret_ty: Some(int),
+        err_ty: None,
+        body: None,
+        posture: radix_syntax::CallablePosture::SyncFinite,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: true,
+        is_readonly: true,
+        is_static: true,
+        is_kernel: false,
+        field_walk_instance: false,
+        field_walk_template: false,
+        test: None,
+    };
+    let mut signature = sig(int);
+    signature.is_readonly = true;
+    signature.is_capturing = true;
+    signature.is_pure = true;
+    signature.is_static = true;
+    let func_ty = types.function(signature);
+
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    let mut writer = CodeWriter::new();
+    codegen.generate_function(
+        &function,
+        &[],
+        None,
+        &FxHashMap::default(),
+        &Surface,
+        &mut writer,
+    );
+    assert_eq!(
+        writer.finish(),
+        "functio decode() readonly pure static → int\n"
+    );
+
+    assert_eq!(
+        codegen.type_to_faber(func_ty, &FxHashMap::default(), &Surface),
+        "() readonly capture pure static → int"
+    );
+
+    let interface = HirInterface {
+        name: contract_name,
+        type_params: Vec::new(),
+        sizes: Vec::new(),
+        methods: vec![HirInterfaceMethod {
+            def_id: DefId(1),
+            availability: Vec::new(),
+            name: method_name,
+            params: Vec::new(),
+            ret_ty: Some(int),
+            err_ty: None,
+            posture: radix_syntax::CallablePosture::SyncFinite,
+            is_capturing: false,
+            is_pure: true,
+            is_readonly: false,
+            is_static: true,
+            span: Span::new(0, 0),
+        }],
+    };
+    let mut iface_writer = CodeWriter::new();
+    codegen.generate_interface(
+        &interface,
+        &FxHashMap::default(),
+        &Surface,
+        &mut iface_writer,
+    );
+    assert_eq!(
+        iface_writer.finish(),
+        "implendum Stepper {\n    functio step() pure static → int\n}\n"
+    );
 }

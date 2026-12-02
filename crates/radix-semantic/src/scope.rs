@@ -1026,6 +1026,8 @@ pub struct CallableQualifiers {
     pub is_pure: bool,
     /// Explicit read-only modifier (`immutata` / `readonly`).
     pub is_readonly: bool,
+    /// Allocation-free modifier (`generis` / `static`).
+    pub is_static: bool,
 }
 
 #[derive(Clone)]
@@ -1149,20 +1151,24 @@ impl Resolver {
         self.side_tables.readonly_callables.contains(&def_id)
     }
 
-    /// Record authored `captura`/`purus`/`immutata` qualifiers for a lowered closure expression.
+    /// Record authored `captura`/`purus`/`immutata`/`generis` qualifiers for a lowered closure expression.
     pub(crate) fn record_clausura_qualifiers(
         &mut self,
         hir_id: radix_hir::HirId,
         qualifiers: CallableQualifiers,
     ) {
-        if qualifiers.is_capturing || qualifiers.is_pure || qualifiers.is_readonly {
+        if qualifiers.is_capturing
+            || qualifiers.is_pure
+            || qualifiers.is_readonly
+            || qualifiers.is_static
+        {
             self.side_tables
                 .clausura_qualifiers
                 .insert(hir_id, qualifiers);
         }
     }
 
-    /// Return authored `captura`/`purus`/`immutata` qualifiers for a lowered closure expression.
+    /// Return authored `captura`/`purus`/`immutata`/`generis` qualifiers for a lowered closure expression.
     #[must_use]
     pub fn clausura_qualifiers(&self, hir_id: radix_hir::HirId) -> CallableQualifiers {
         self.side_tables

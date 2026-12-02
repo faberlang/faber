@@ -178,6 +178,7 @@ impl TypeChecker<'_> {
             is_capturing: func.is_capturing,
             is_pure: func.is_pure,
             is_readonly: func.is_readonly,
+            is_static: func.is_static,
         }
     }
 
@@ -396,6 +397,7 @@ impl TypeChecker<'_> {
                         is_capturing: method.is_capturing,
                         is_pure: method.is_pure,
                         is_readonly: method.is_readonly,
+                        is_static: method.is_static,
                     },
                     axis: method
                         .params

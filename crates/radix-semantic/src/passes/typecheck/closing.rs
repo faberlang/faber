@@ -192,6 +192,7 @@ impl TypeChecker<'_> {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         // Use the ordinary call checks so the builtin shares argument-store and
         // alternate-exit rules with declared functions, without a nominal method row.
@@ -242,6 +243,7 @@ impl TypeChecker<'_> {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         };
         self.reject_failable_call(&sig, span);
         Some(ret)

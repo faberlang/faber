@@ -428,6 +428,7 @@ impl TypeChecker<'_> {
             is_capturing: qualifiers.is_capturing,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
+            is_static: qualifiers.is_static,
         };
         self.types.function(sig)
     }

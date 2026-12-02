@@ -37,6 +37,7 @@ impl KeywordPack for EnPurityPack {
             "capture" => Some("captura"),
             "pure" => Some("purus"),
             "readonly" => Some("immutata"),
+            "static" => Some("generis"),
             _ => None,
         }
     }
@@ -331,4 +332,115 @@ fn rejects_duplicate_readonly_on_closure_and_func_type() {
         "expected ModifierDuplicate, got {:?}",
         dup_ty.errors
     );
+}
+
+#[test]
+fn parses_static_on_functions_methods_closures_and_func_types_en_and_la() {
+    for result in [
+        parse_ok_en(
+            "fn decode(int x) pure static → int { return x }\nclass Decoder { fn step(int x) static → int { return x } }\ninterface Stepper { fn step(int x) pure static → int }",
+        ),
+        parse_ok_la(
+            "functio decoda(numerus x) purus generis → numerus { redde x }\ngenus Decodator { functio gradus(numerus x) generis → numerus { redde x } }\nimplendum Graduum { functio gradus(numerus x) purus generis → numerus }",
+        ),
+    ] {
+        let program = result.program.expect("program");
+        let StmtKind::Func(func) = &program.statements[0].kind else {
+            panic!("expected fn decl");
+        };
+        assert!(matches!(
+            func.modifiers.as_slice(),
+            [FuncModifier::Pure, FuncModifier::Static]
+        ));
+        let StmtKind::Class(class) = &program.statements[1].kind else {
+            panic!("expected class decl");
+        };
+        let ClassMemberKind::Method(method) = &class.members[0].kind else {
+            panic!("expected method");
+        };
+        assert!(matches!(
+            method.modifiers.as_slice(),
+            [FuncModifier::Static]
+        ));
+        let StmtKind::Interface(interface) = &program.statements[2].kind else {
+            panic!("expected interface decl");
+        };
+        assert!(matches!(
+            interface.methods[0].modifiers.as_slice(),
+            [FuncModifier::Pure, FuncModifier::Static]
+        ));
+    }
+
+    for (closure_src, ty_src, is_en) in [
+        (
+            "let _ f ← (int x) static pure → int ∴ x + 1",
+            "type F = (int) readonly pure static → int",
+            true,
+        ),
+        (
+            "sit _ f ← (numerus x) generis purus → numerus ∴ x + 1",
+            "typus F = (numerus) immutata purus generis → numerus",
+            false,
+        ),
+    ] {
+        let closure_res = if is_en {
+            parse_ok_en(closure_src)
+        } else {
+            parse_ok_la(closure_src)
+        };
+        let program = closure_res.program.expect("program");
+        let StmtKind::Var(var) = &program.statements[0].kind else {
+            panic!("expected var decl");
+        };
+        let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
+            panic!("expected closure");
+        };
+        assert!(closure.is_static);
+        assert!(closure.is_pure);
+        assert!(!closure.is_capturing);
+
+        let ty_res = if is_en {
+            parse_ok_en(ty_src)
+        } else {
+            parse_ok_la(ty_src)
+        };
+        let program = ty_res.program.expect("program");
+        let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
+            panic!("expected type alias");
+        };
+        let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
+            panic!("expected func type");
+        };
+        assert!(func_ty.is_readonly);
+        assert!(func_ty.is_pure);
+        assert!(func_ty.is_static);
+        assert!(!func_ty.is_capturing);
+    }
+}
+
+#[test]
+fn rejects_duplicate_static_on_fn_closure_and_func_type() {
+    for result in [
+        parse_en("fn f(int x) static static → int { return x }"),
+        parse_la("functio f(numerus x) generis generis → numerus { redde x }"),
+        parse_en("class C { fn m() static static → int { return 1 } }"),
+        parse_la("implendum I { functio m() generis generis → numerus }"),
+        parse_en("let _ f ← (int x) static static → int ∴ x"),
+        parse_la("typus F = (numerus) generis generis → numerus"),
+    ] {
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.kind == ParseErrorKind::ModifierDuplicate),
+            "expected ModifierDuplicate, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn static_remains_usable_as_identifier_in_en_and_la() {
+    let _ = parse_ok_en("let int static ← 4\nlet int doubled ← static + static");
+    let _ = parse_ok_la("sit numerus generis ← 4\nsit numerus duplex ← generis + generis");
 }

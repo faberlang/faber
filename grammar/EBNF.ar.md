@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'باقي'? 'محور'? type_annotation name_slot 'اختياري'? ('كـ' IDENTIFIER)? ('عوض' expression)?
 # [055] func_modifier
-func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER | 'نقي'
+func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'سكوني' | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER | 'نقي'
 # [056] callable_purity
-callable_purity ::= ('التقاط' | 'ثابتة' | 'نقي')+
+callable_purity ::= ('التقاط' | 'سكوني' | 'ثابتة' | 'نقي')+
 # [057] callable_posture
 callable_posture ::= ('غيرمتزامن' 'مولد'?) | 'مولد'
 # [058] return_clause
@@ -1122,6 +1122,7 @@ productions. It is not a second keyword authority.
 | Kernel | `جزء` | retired kernel-mode spelling; retained for migration diagnostics |
 | Declarations | `دالة` | function |
 | Testing | `مستقبلي` | future |
+| Params | `سكوني` | allocation-free callable modifier (en `static`); prefix declaration/member use remains retired |
 | Declarations | `صنف` | class |
 | Control | `gregatim` | `افعل` deferred-fault modifier (en `batch`); contextual |
 | Error | `ارم` | throw |
@@ -1594,15 +1595,18 @@ function. `متغير T X = e` stays `varia_compile_time_initializer`, and a
 top-level declaration with no initializer is SEM008 `top_level_initializer`.
 `ثابت _ X = 10` infers `int` as it does for a local.
 
-**Retired spelling.** The module-level static `generis T X = e` (en
-`static T X = e`) no longer exists. A statement-initial `generis` followed by an
+**Retired spelling.** The module-level static `سكوني T X = e` (en
+`static T X = e`) no longer exists. A statement-initial `سكوني` followed by an
 identifier or `(`, at the top level or in a block, parses as the old
 declaration whole and is reported as `PARSE010 static_decl_retired` (args
 `keyword`, the spelling written, and `name`; the help names the `ثابت`
-spelling); there is no alias period, and the diagnostic stays. `generis`
+spelling); there is no alias period, and the diagnostic stays. `سكوني`
 followed by anything else is an ordinary identifier. In a `صنف` body the
 same word is the separate `PARSE010 static_member_retired`; the type-level
-member is the constant `ثابت T X = e` (see Classes).
+member is the constant `ثابت T X = e` (see Classes). In the postfix callable
+modifier slot (after `(...)` and before `→` on functions, methods, closures,
+and function types), `سكوني` (en `static`) is the active allocation-free
+callable modifier.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
@@ -1875,7 +1879,7 @@ wire operation such as `json.pange(value ↦ json)`.
   `PARSE010` `const_member_requires_initializer` and `←` is
   `const_member_assign_initializer`. A write to a
   `ليكن` field outside a construction literal is `SEM020`
-  (`assignment_to_fixum_field`). The retired `generis` (en `static`) member
+  (`assignment_to_fixum_field`). The retired `سكوني` (en `static`) member
   word is `PARSE010 static_member_retired` (there is no alias) and `عن` (en
   `ref`) is `ref_field_refused`. The former `nexum` field modifier is removed
   and rejected with a migration diagnostic.

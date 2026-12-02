@@ -2712,6 +2712,7 @@ impl Lowerer<'_> {
                 is_capturing: closure.is_capturing,
                 is_pure: closure.is_pure,
                 is_readonly: closure.is_readonly,
+                is_static: closure.is_static,
             },
         );
         HirExpressionKind::Closure(params, ret, err, Box::new(body))

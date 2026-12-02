@@ -1446,6 +1446,7 @@ fn role_func(is_kernel: bool) -> HirFunction {
         is_capturing: false,
         is_pure: false,
         is_readonly: false,
+        is_static: false,
     }
 }
 

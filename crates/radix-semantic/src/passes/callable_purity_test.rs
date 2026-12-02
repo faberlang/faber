@@ -337,6 +337,7 @@ fn pure_checks_imported_method_contracts() {
                 is_capturing: false,
                 is_pure,
                 is_readonly: false,
+                is_static: false,
             },
             visibility: radix_syntax::MemberVisibility::Public,
             unavailable: vec![],

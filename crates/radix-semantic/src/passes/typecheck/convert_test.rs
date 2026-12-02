@@ -583,6 +583,7 @@ impl RowHarness {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }
     }
 
@@ -602,6 +603,7 @@ impl RowHarness {
             is_capturing: false,
             is_pure: false,
             is_readonly: false,
+            is_static: false,
         }
     }
 }
