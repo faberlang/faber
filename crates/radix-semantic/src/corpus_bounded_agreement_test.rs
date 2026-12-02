@@ -253,17 +253,30 @@ fn corpus_reference_bounded_exemplars_agree_with_semantic_analysis() {
 /// Textual heuristic for selecting cases that may name a bounded buffer.
 fn mentions_bounded_buffer(source: &str) -> bool {
     let bounded_word = source.contains("size") || source.contains("magnitudo");
-    [
-        "list<",
-        "lista<",
-        "string<size",
-        "textus<",
-        "ascii<",
-        "queue<",
-        "stack<",
-    ]
-    .iter()
-    .any(|needle| source.contains(needle) && bounded_word)
+    ["string[", "textus[", "ascii["]
+        .iter()
+        .any(|needle| source.contains(needle))
+        || ([
+            "list<", "lista<", "string<", "textus<", "ascii<", "queue<", "stack<",
+        ]
+        .iter()
+        .any(|needle| source.contains(needle))
+            && (bounded_word || source.contains(", [") || source.contains(",[")))
+}
+
+#[test]
+fn bounded_sweep_selects_bracket_capacities_and_transitional_neighbors() {
+    for source in [
+        "string[4]",
+        "textus[4]",
+        "ascii[4]",
+        "list<int, [4]>",
+        "queue<int,[4]>",
+        "stack<int, size 4>",
+    ] {
+        assert!(mentions_bounded_buffer(source), "missed {source}");
+    }
+    assert!(!mentions_bounded_buffer("let int x ← 1"));
 }
 
 /// Compare bounded diagnostic identities in selected standalone corpus and
