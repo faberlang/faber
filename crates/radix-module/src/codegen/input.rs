@@ -94,6 +94,11 @@ pub trait CodegenAnalysis {
         None
     }
 
+    /// Settled same-module callable discipline facts (`pure` / `static`), when carried.
+    fn callable_discipline(&self) -> Option<&crate::semantic::passes::callable_discipline::CallableDisciplineReport> {
+        None
+    }
+
     /// Declaring module identity for this unit when analyzed as part of a package.
     fn module_identity(&self) -> Option<&crate::file_interface::InterfaceLibraryIdentity> {
         None

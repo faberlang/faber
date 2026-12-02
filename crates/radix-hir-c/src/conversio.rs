@@ -1718,16 +1718,38 @@ impl Emitter<'_> {
         capacity: u64,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        self.support.need(Helper::List(elem, ListOp::New));
+        let static_body = self.current_is_static_body();
+        self.support.need(Helper::List(
+            elem,
+            if static_body {
+                ListOp::Struct
+            } else {
+                ListOp::New
+            },
+        ));
         let n = self.temps;
         self.temps += 1;
         let (v, s) = (format!("faber_v{n}"), format!("faber_s{n}"));
         let c_type = self.elem_list_c_pointer(elem)?;
-        let call = format!(
-            "faber_list_{}_bounded(faber_a, {}, {capacity}, &{v})",
-            self.elem_suffix(elem)?,
-            value.text
-        );
+        let suffix = self.elem_suffix(elem)?;
+        let call = if static_body {
+            let stack_cap = u64::try_from(capacity)
+                .map_err(|_| unsupported("negative bounded list capacity"))?;
+            let (slot, storage) = self.alloc_static_stack_list(
+                elem,
+                stack_cap,
+                "escaping bounded list conversion in an arena-elided static function",
+            )?;
+            format!(
+                "faber_list_{suffix}_bounded_into(&{slot}, {storage}, INT64_C({capacity}), {}, &{v})",
+                value.text
+            )
+        } else {
+            format!(
+                "faber_list_{suffix}_bounded(faber_a, {}, {capacity}, &{v})",
+                value.text
+            )
+        };
         let mut effect = value.effect;
         let tail = match recovery {
             Some(recovery) => {
@@ -1766,7 +1788,15 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let elem = Elem::Bits(BitsWidth::B8);
-        self.support.need(Helper::List(elem, ListOp::Of));
+        let static_body = self.current_is_static_body();
+        self.support.need(Helper::List(
+            elem,
+            if static_body {
+                ListOp::Struct
+            } else {
+                ListOp::Of
+            },
+        ));
         let mut source = Operand::new(value.text.clone(), value.value).with_effect(value.effect);
         let prelude = self.bind(&mut source)?;
         let n = self.temps;
@@ -1791,10 +1821,25 @@ impl Emitter<'_> {
                 )
             ),
         };
+        let copy_call = if static_body {
+            let stack_cap = u64::try_from(capacity)
+                .map_err(|_| unsupported("negative bounded byte list capacity"))?;
+            let (slot, storage) = self.alloc_static_stack_list(
+                elem,
+                stack_cap,
+                "escaping bounded byte list conversion in an arena-elided static function",
+            )?;
+            format!(
+                "faber_list_b8_copy_into_fixed(&{slot}, {storage}, INT64_C({capacity}), {})",
+                source.text
+            )
+        } else {
+            format!("faber_list_b8_copy(faber_a, {})", source.text)
+        };
         let text = format!(
             "(__extension__ ({{ {prelude} {c_type} {copy} = NULL; \
              bool {ok} = ({source})->len <= {capacity}; \
-             if ({ok}) {{ {copy} = faber_list_b8_copy(faber_a, {source}); }} {tail} }}))",
+             if ({ok}) {{ {copy} = {copy_call}; }} {tail} }}))",
             source = source.text,
         );
         let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
@@ -1858,13 +1903,19 @@ impl Emitter<'_> {
         };
         let endian = if be { "true" } else { "false" };
         let elem = Elem::Bits(BitsWidth::B8);
+        if self.current_is_static_body() {
+            return Err(not_yet(
+                "scalar to bounded byte list conversion in an arena-elided static function",
+            ));
+        }
         self.support.need(Helper::List(elem, ListOp::New));
         let n = self.temps;
         self.temps += 1;
+        let encode = format!(
+            "faber_bits_from_bytes(faber_a, &faber_scalar_bytes{n}, 1, sizeof faber_scalar_bytes{n}, {endian})"
+        );
         let text = format!(
-            "(__extension__ ({{ {c_type} faber_scalar_bytes{n} = ({c_type})({}); \
-             faber_bits_from_bytes(faber_a, &faber_scalar_bytes{n}, 1, \
-             sizeof faber_scalar_bytes{n}, {endian}); }}))",
+            "(__extension__ ({{ {c_type} faber_scalar_bytes{n} = ({c_type})({}); {encode}; }}))",
             value.text,
         );
         Ok(Operand::new(text, Value::List(elem)).with_effect(true))
@@ -2038,18 +2089,21 @@ impl Emitter<'_> {
         }
         let prelude = self.bind(&mut value)?;
         let be = if be { "true" } else { "false" };
+        if self.current_is_static_body() {
+            return Err(not_yet(
+                "bits list byte conversion in an arena-elided static function",
+            ));
+        }
         let call = if decode {
             self.support
                 .need(Helper::List(Elem::Bits(BitsWidth::B8), ListOp::New));
             self.support.need(Helper::List(to_elem, ListOp::New));
+            let suffix = self.elem_suffix(to_elem)?;
             let bytes = format!(
                 "faber_bits_to_bytes(faber_a, {items}->items, {items}->len, sizeof *{items}->items)",
                 items = value.text,
             );
-            format!(
-                "faber_bytes_to_{}(faber_a, {bytes}, {be})",
-                self.elem_suffix(to_elem)?
-            )
+            format!("faber_bytes_to_{suffix}(faber_a, {bytes}, {be})")
         } else {
             self.support.need(Helper::List(to_elem, ListOp::New));
             format!(

@@ -8,10 +8,10 @@ use super::alloc::{func_sig_from_type, interface_def_from_type, struct_def_from_
 use super::signatures::CallableContracts;
 use crate::passes::kernel_legality::ModuleFacts;
 use crate::passes::kernel_legality_types::allocating_family;
-use crate::{Resolver, SymbolKind, TypeId, TypeTable};
+use crate::{CollectionKind, Resolver, SymbolKind, TypeId, TypeTable};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::{DefId, HirCallArg, HirExpression, HirExpressionKind};
-use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
+use radix_intrinsics::{is_allocating_intrinsic, is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Span, Symbol};
 
 /// Read-only module context required to resolve call and method-call contracts.
@@ -72,6 +72,8 @@ pub(super) enum ResolvedMethodCall {
     },
     /// Unbounded collection growth/mutation intrinsic on an allocating receiver.
     MutatingReceiverGrowth { family: &'static str },
+    /// Intrinsic method that allocates a fresh heap/arena value (e.g. `trim`, `sorted`, `keys`).
+    AllocatingIntrinsic { family: &'static str },
     /// Non-allocating intrinsic or unresolved call.
     Other,
 }
@@ -120,6 +122,7 @@ pub(super) fn resolve_method_call_target(
     receiver: &HirExpression,
     method: Symbol,
     args: &[HirCallArg],
+    result_ty: Option<TypeId>,
     ctx: &CallResolutionCtx<'_>,
 ) -> ResolvedMethodCall {
     if let HirExpressionKind::Path(def_id) = &receiver.kind
@@ -179,17 +182,25 @@ pub(super) fn resolve_method_call_target(
         return ResolvedMethodCall::Other;
     }
 
-    // Unbounded collection growth/mutation on an allocating receiver is an allocation site.
-    if let Some(family) = allocating_family(receiver_ty, ctx.types, ctx.facts)
-        && lookup_method_for_type_id(
-            receiver_ty,
-            ctx.types,
-            ctx.interner.resolve(method),
-            args.len(),
-        )
-        .is_some_and(is_mutating_receiver)
-    {
-        return ResolvedMethodCall::MutatingReceiverGrowth { family };
+    if let Some(entry) = lookup_method_for_type_id(
+        receiver_ty,
+        ctx.types,
+        ctx.interner.resolve(method),
+        args.len(),
+    ) {
+        // Unbounded collection growth/mutation on an allocating receiver is an allocation site.
+        if is_mutating_receiver(entry)
+            && let Some(family) = allocating_family(receiver_ty, ctx.types, ctx.facts)
+        {
+            return ResolvedMethodCall::MutatingReceiverGrowth { family };
+        }
+        if is_allocating_intrinsic(entry) {
+            let family = result_ty
+                .and_then(|ty| allocating_family(ty, ctx.types, ctx.facts))
+                .or_else(|| allocating_family(receiver_ty, ctx.types, ctx.facts))
+                .unwrap_or(CollectionKind::List.canonical_name());
+            return ResolvedMethodCall::AllocatingIntrinsic { family };
+        }
     }
 
     ResolvedMethodCall::Other
@@ -240,11 +251,13 @@ impl StaticVerifier<'_> {
         receiver: &HirExpression,
         method: Symbol,
         args: &[HirCallArg],
+        result_ty: Option<TypeId>,
         call_span: Span,
     ) {
         self.check_copy_args(args);
 
-        let resolved = resolve_method_call_target(receiver, method, args, &self.call_ctx());
+        let resolved =
+            resolve_method_call_target(receiver, method, args, result_ty, &self.call_ctx());
         match resolved {
             ResolvedMethodCall::Namespace {
                 is_static,
@@ -276,7 +289,8 @@ impl StaticVerifier<'_> {
                     self.report(DiagnosticId::StaticCallForbidden, call_span);
                 }
             }
-            ResolvedMethodCall::MutatingReceiverGrowth { family } => {
+            ResolvedMethodCall::MutatingReceiverGrowth { family }
+            | ResolvedMethodCall::AllocatingIntrinsic { family } => {
                 self.report_allocation(family, call_span);
             }
             ResolvedMethodCall::Other => {}

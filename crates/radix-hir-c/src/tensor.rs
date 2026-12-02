@@ -317,7 +317,7 @@ impl Emitter<'_> {
         let length = usize::from(rows) * usize::from(columns);
         let shape = format!("(int64_t[]){{INT64_C({rows}), INT64_C({columns})}}");
         let text = format!(
-            "faber_tensor_{}_from(INT64_C({length}), {}->cells, 2, {shape})",
+            "faber_tensor_{}_from(INT64_C({length}), ({}).cells, 2, {shape})",
             target_elem.marker(),
             matrix.text
         );

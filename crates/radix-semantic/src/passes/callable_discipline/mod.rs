@@ -23,18 +23,76 @@ pub(crate) mod fixed_point;
 mod signatures;
 mod walk;
 
-pub(crate) use fixed_point::CallableDisciplineReport;
+pub use fixed_point::{CallableDiscipline, CallableDisciplineReport, CallableKey, Discipline};
 #[cfg(test)]
 pub(super) use signatures::{AuthoredDiscipline, StaticSignatureConflicts, collect};
 
-use self::signatures::{AuthoredCallables, AuthoredDiscipline as Discipline, CallableContracts};
+use self::signatures::{
+    AuthoredCallables, AuthoredDiscipline as DisciplineMark, CallableContracts,
+};
 use super::kernel_legality::{self, ModuleFacts};
 use crate::{Resolver, SemanticError, SemanticErrorKind, TypeId, TypeTable};
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::HirVisitor;
-use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
+use radix_hir::{DefId, HirFunction, HirId, HirItemKind, HirModule};
 use radix_lexer::{Interner, Span};
+
+/// Collect `DefId`s of same-module functions and struct methods whose settled discipline is `static`.
+///
+/// Covers both explicitly authored `static` (`generis`) declarations and unlabeled same-module
+/// callables inferred `static` by fixed-point analysis. Does not read cross-module bodies.
+#[must_use]
+pub fn settled_static_defs(hir: &HirModule, report: &CallableDisciplineReport) -> FxHashSet<DefId> {
+    let mut defs = FxHashSet::default();
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(_) => {
+                if report
+                    .get(&CallableKey::Function(item.def_id))
+                    .is_some_and(|entry| entry.settled.is_static)
+                {
+                    defs.insert(item.def_id);
+                }
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    if report
+                        .get(&CallableKey::Method(item.def_id, method.func.name))
+                        .is_some_and(|entry| entry.settled.is_static)
+                    {
+                        defs.insert(method.def_id);
+                    }
+                }
+            }
+            HirItemKind::Interface(_)
+            | HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
+        }
+    }
+    defs
+}
+
+/// Collect `HirId`s of closures in the current module whose settled discipline is `static`.
+///
+/// Covers both explicitly authored `static` (`generis`) closures and unlabeled non-capturing
+/// closures inferred `static` by fixed-point analysis.
+#[must_use]
+pub fn settled_static_closures(report: &CallableDisciplineReport) -> FxHashSet<HirId> {
+    report
+        .iter()
+        .filter_map(|(key, entry)| match key {
+            CallableKey::Closure(id) if entry.settled.is_static => Some(*id),
+            CallableKey::Function(_)
+            | CallableKey::Method(_, _)
+            | CallableKey::InterfaceMethod(_, _)
+            | CallableKey::Closure(_) => None,
+        })
+        .collect()
+}
 
 /// Infer settled same-module callable discipline flags via fixed-point analysis.
 #[must_use]
@@ -159,7 +217,7 @@ impl StaticVerifier<'_> {
         );
     }
 
-    fn report_signature_conflicts(&mut self, discipline: Discipline, span: Span) {
+    fn report_signature_conflicts(&mut self, discipline: DisciplineMark, span: Span) {
         let conflicts = discipline.static_signature_conflicts();
         if conflicts.capture {
             self.report(DiagnosticId::StaticCaptureForbidden, span);

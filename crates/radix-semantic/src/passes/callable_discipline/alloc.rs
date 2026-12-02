@@ -143,6 +143,7 @@ pub(super) fn has_allocating_copy_arg(
 /// `HirExpressionKind` variant without wildcard fallbacks.
 pub(super) enum StaticExprAction<'a> {
     Allocating(TypeId),
+    AllocatingFamily(&'static str),
     Assign {
         target: &'a HirExpression,
         value: &'a HirExpression,
@@ -155,6 +156,7 @@ pub(super) enum StaticExprAction<'a> {
         receiver: &'a HirExpression,
         method: Symbol,
         args: &'a [HirCallArg],
+        result_ty: Option<TypeId>,
     },
     None,
 }
@@ -211,8 +213,14 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
                 receiver,
                 method: *method,
                 args,
+                result_ty: expr.ty,
             }
         }
+        HirExpressionKind::ReadLine(_) => expr.ty.map_or(
+            StaticExprAction::AllocatingFamily(Primitive::String.canonical_name()),
+            StaticExprAction::Allocating,
+        ),
+        HirExpressionKind::Route { .. } => StaticExprAction::AllocatingFamily("route"),
         // Closures are handled before `classify_static_expr`; remaining variants are
         // non-allocating reads, non-copy markers, control flow, or checked via nested exprs.
         HirExpressionKind::Marked {
@@ -244,7 +252,6 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         | HirExpressionKind::ForRange { .. }
         | HirExpressionKind::Range { .. }
         | HirExpressionKind::Output { .. }
-        | HirExpressionKind::ReadLine(_)
         | HirExpressionKind::Comptime(_)
         | HirExpressionKind::Embed { .. }
         | HirExpressionKind::Assert { .. }
@@ -258,7 +265,6 @@ pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_>
         | HirExpressionKind::ReturnAwait(..)
         | HirExpressionKind::Await(..)
         | HirExpressionKind::Yield(..)
-        | HirExpressionKind::Route { .. }
         | HirExpressionKind::Ref(..)
         | HirExpressionKind::Deref(_)
         | HirExpressionKind::TypeCheck { .. }

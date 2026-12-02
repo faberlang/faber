@@ -425,6 +425,9 @@ pub struct SemanticResult {
     /// original-body proof, including later synthesized callables, are covered
     /// with unproven rows; absence or an unproven row is never positive evidence.
     pub kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport,
+    /// Settled same-module callable discipline facts (`pure` and `static`) computed
+    /// by fixed-point analysis without mutating authored HIR flags.
+    pub callable_discipline: passes::callable_discipline::CallableDisciplineReport,
     /// Scoped `@ faber allow/warn/deny(...)` directives collected from the AST.
     pub scoped_policies: Vec<ScopedPolicyDirective>,
     /// Per-module structured `@ faber deprecated` metadata table.
@@ -1362,6 +1365,7 @@ pub fn analyze_with_cli(
     kernel_eligibility.cover_synthesized(&hir);
     SemanticResult {
         kernel_eligibility,
+        callable_discipline: callable_discipline_report,
         hir: Some(hir),
         access_facts: Some(access_facts),
         region_facts,
@@ -1447,6 +1451,7 @@ pub(crate) fn early_semantic_result(
         tensor_edge_policies: TensorEdgePolicyTable::default(),
         kernel_requirements: passes::kernel_requirements::KernelRequirementsReport::default(),
         kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport::default(),
+        callable_discipline: passes::callable_discipline::CallableDisciplineReport::default(),
         gpu_builtins: crate::builtins::gpu::builtin_calls(&resolver),
         resolver,
         scoped_policies,

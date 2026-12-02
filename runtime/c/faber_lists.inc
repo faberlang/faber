@@ -201,6 +201,63 @@ static inline int64_t faber_list_index(faber_i128 index, int64_t length) {
     FABER_LIST_INLINE void faber_list_##NAME##_set(faber_list_##NAME *list, faber_i128 index, \
                                                TYPE item) {                             \
         list->items[faber_list_index(index, list->len)] = item;                         \
+    }                                                                                   \
+                                                                                        \
+    FABER_LIST_INLINE void faber_list_##NAME##_push_fixed(faber_list_##NAME *list,      \
+                                                          TYPE item) {                  \
+        if (list->len == list->cap) {                                                   \
+            faber_trap("bounded collection push at capacity");                          \
+        }                                                                               \
+        list->items[list->len++] = item;                                                \
+    }                                                                                   \
+                                                                                        \
+    FABER_LIST_INLINE void faber_list_##NAME##_push_all_fixed(                          \
+        faber_list_##NAME *list, const faber_list_##NAME *other) {                      \
+        int64_t at;                                                                     \
+        for (at = 0; at < other->len; at++) {                                           \
+            faber_list_##NAME##_push_fixed(list, other->items[at]);                     \
+        }                                                                               \
+    }                                                                                   \
+                                                                                        \
+    FABER_LIST_INLINE faber_list_##NAME *faber_list_##NAME##_init_fixed(                \
+        faber_list_##NAME *list, TYPE *storage, int64_t capacity,                       \
+        int64_t count, const TYPE *items) {                                             \
+        int64_t at;                                                                     \
+        if (count < 0 || capacity < 0 || count > capacity) {                            \
+            faber_trap("bounded collection push at capacity");                          \
+        }                                                                               \
+        list->items = capacity > 0 ? storage : NULL;                                    \
+        list->len = count;                                                              \
+        list->cap = capacity;                                                           \
+        list->fixed = true;                                                             \
+        list->set_slots = NULL;                                                         \
+        list->set_mask = 0;                                                             \
+        if (count > 0) {                                                                \
+            memcpy(list->items, items,                                                  \
+                   faber_collection_allocation_size(count, sizeof *items));             \
+        }                                                                               \
+        for (at = count; at < capacity; at++) {                                         \
+            list->items[at] = (ZERO);                                                   \
+        }                                                                               \
+        return list;                                                                    \
+    }                                                                                   \
+                                                                                        \
+    FABER_LIST_INLINE faber_list_##NAME *faber_list_##NAME##_copy_into_fixed(           \
+        faber_list_##NAME *dst, TYPE *storage, int64_t capacity,                        \
+        const faber_list_##NAME *src) {                                                 \
+        return faber_list_##NAME##_init_fixed(dst, storage, capacity, src->len,         \
+                                              src->items);                              \
+    }                                                                                   \
+                                                                                        \
+    FABER_LIST_INLINE bool faber_list_##NAME##_bounded_into(                            \
+        faber_list_##NAME *dst, TYPE *storage, int64_t capacity,                        \
+        const faber_list_##NAME *src, faber_list_##NAME **out) {                        \
+        if (src->len > capacity) {                                                      \
+            return false;                                                               \
+        }                                                                               \
+        *out = faber_list_##NAME##_init_fixed(dst, storage, capacity, src->len,         \
+                                              src->items);                              \
+        return true;                                                                    \
     }
 
 /* Pointer-valued lists use NULL for an absent optional payload. */
@@ -599,3 +656,153 @@ FABER_LIST_BITS_SHOW(b8, uint8_t, "2" PRIx8)
 FABER_LIST_BITS_SHOW(b16, uint16_t, "4" PRIx16)
 FABER_LIST_BITS_SHOW(b32, uint32_t, "8" PRIx32)
 FABER_LIST_BITS_SHOW(b64, uint64_t, "16" PRIx64)
+
+/* Arena-free streaming list display directly to a FILE stream (`stdout`/`stderr`). */
+static inline void faber_list_i64_fprint(FILE *out, const faber_list_i64 *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fprintf(out, "%" PRId64, list->items[index]);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_opt_i64_fprint(FILE *out, const faber_list_opt_i64 *list,
+                                             faber_text none) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        if (list->items[index].has) {
+            fprintf(out, "%" PRId64, list->items[index].value);
+        } else {
+            fputs(none, out);
+        }
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_text_fprint(FILE *out, const faber_list_text *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        faber_fprint_quoted(out, list->items[index]);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_bool_fprint(FILE *out, const faber_list_bool *list,
+                                          faber_text yes, faber_text no) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fputs(list->items[index] ? yes : no, out);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_d64_fprint(FILE *out, const faber_list_d64 *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        char buffer[48];
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fputs(faber_dec_text_into(list->items[index], buffer), out);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_f64_fprint(FILE *out, const faber_list_f64 *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        char buffer[FABER_F64_TEXT];
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fputs(faber_f64_text(list->items[index], buffer), out);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_f32_fprint(FILE *out, const faber_list_f32 *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        char buffer[FABER_F32_TEXT];
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fputs(faber_f32_text(list->items[index], buffer), out);
+    }
+    fputc(']', out);
+}
+
+static inline void faber_list_f32_fprint_as_float(FILE *out, const faber_list_f32 *list) {
+    int64_t index;
+    fputc('[', out);
+    for (index = 0; index < list->len; index++) {
+        char buffer[FABER_F64_TEXT];
+        if (index > 0) {
+            fputs(", ", out);
+        }
+        fputs(faber_f64_text((double)list->items[index], buffer), out);
+    }
+    fputc(']', out);
+}
+
+#define FABER_LIST_WORD_FPRINT(NAME, CAST, FMT)                                         \
+    static inline void faber_list_##NAME##_fprint(FILE *out,                            \
+                                                  const faber_list_##NAME *list) {      \
+        int64_t index;                                                                  \
+        fputc('[', out);                                                                \
+        for (index = 0; index < list->len; index++) {                                   \
+            if (index > 0) {                                                            \
+                fputs(", ", out);                                                       \
+            }                                                                           \
+            fprintf(out, FMT, CAST list->items[index]);                                 \
+        }                                                                               \
+        fputc(']', out);                                                                \
+    }
+
+FABER_LIST_WORD_FPRINT(i8, (int64_t), "%" PRId64)
+FABER_LIST_WORD_FPRINT(i16, (int64_t), "%" PRId64)
+FABER_LIST_WORD_FPRINT(i32, (int64_t), "%" PRId64)
+FABER_LIST_WORD_FPRINT(u8, (uint64_t), "%" PRIu64)
+FABER_LIST_WORD_FPRINT(u16, (uint64_t), "%" PRIu64)
+FABER_LIST_WORD_FPRINT(u32, (uint64_t), "%" PRIu64)
+FABER_LIST_WORD_FPRINT(u64, (uint64_t), "%" PRIu64)
+#undef FABER_LIST_WORD_FPRINT
+
+#define FABER_LIST_BITS_FPRINT(NAME, TYPE, DIGITS)                                      \
+    static inline void faber_list_##NAME##_fprint(FILE *out,                            \
+                                                  const faber_list_##NAME *list) {      \
+        int64_t index;                                                                  \
+        fputc('[', out);                                                                \
+        for (index = 0; index < list->len; index++) {                                   \
+            if (index > 0) {                                                            \
+                fputs(", ", out);                                                       \
+            }                                                                           \
+            fprintf(out, "0x%0" DIGITS, (TYPE)list->items[index]);                      \
+        }                                                                               \
+        fputc(']', out);                                                                \
+    }
+
+FABER_LIST_BITS_FPRINT(b8, uint8_t, "2" PRIx8)
+FABER_LIST_BITS_FPRINT(b16, uint16_t, "4" PRIx16)
+FABER_LIST_BITS_FPRINT(b32, uint32_t, "8" PRIx32)
+FABER_LIST_BITS_FPRINT(b64, uint64_t, "16" PRIx64)
+#undef FABER_LIST_BITS_FPRINT

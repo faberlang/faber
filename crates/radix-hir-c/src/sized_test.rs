@@ -8,7 +8,7 @@ fn an_indexed_write_into_a_sized_list_checks_the_range() {
         "fn add(u8 a) → int {\n    return a + 100\n}\nmain {\n    mut list<u8> xs ← [1, 2]\n    xs[0] ← add(10)\n    print xs\n}",
     );
     assert!(
-        code.contains("faber_list_u8_set(l_xs, INT64_C(0), ((int64_t)faber_store_u8(f_add(faber_a, INT64_C(10)), \"assignment\"))"),
+        code.contains("faber_list_u8_set(l_xs, INT64_C(0), ((int64_t)faber_store_u8(f_add(INT64_C(10)), \"assignment\"))"),
         "{code}"
     );
 }

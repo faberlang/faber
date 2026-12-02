@@ -529,6 +529,94 @@ pub fn is_mutating_receiver(entry: &MethodIntrinsic) -> bool {
     }
 }
 
+/// Whether a row constructs a fresh heap/arena-backed value (such as a new string, list,
+/// set, match, or cursor) rather than reading an existing scalar or element.
+///
+/// Used by `callable_discipline` alongside `allocating_family` and `is_mutating_receiver`
+/// so allocating intrinsic methods (e.g. `trim`, `split`, `sorted`, `slice`, `keys`,
+/// `find`, `filter`, `map`) are not falsely classified as allocation-free (`static`).
+#[must_use]
+pub fn is_allocating_intrinsic(entry: &MethodIntrinsic) -> bool {
+    match entry.mir_kind {
+        IntrinsicMirKind::HigherOrderFilter
+        | IntrinsicMirKind::HigherOrderMap
+        | IntrinsicMirKind::HigherOrderSortBy
+        | IntrinsicMirKind::HigherOrderScan => true,
+        IntrinsicMirKind::Collection(op) => matches!(
+            op,
+            MirCollectionOp::ArrayAdd
+                | MirCollectionOp::ArraySub
+                | MirCollectionOp::ArrayMul
+                | MirCollectionOp::ArrayDiv
+                | MirCollectionOp::ArrayMod
+                | MirCollectionOp::ArrayTrueDiv
+                | MirCollectionOp::ArrayNeg
+                | MirCollectionOp::ArrayLt
+                | MirCollectionOp::ArrayGt
+                | MirCollectionOp::ArrayLtEq
+                | MirCollectionOp::ArrayGtEq
+                | MirCollectionOp::ArrayValueEq
+                | MirCollectionOp::ArrayValueNotEq
+                | MirCollectionOp::ArrayAnd
+                | MirCollectionOp::ArrayOr
+                | MirCollectionOp::ArrayNot
+                | MirCollectionOp::AppendImmutable
+                | MirCollectionOp::Reverse
+                | MirCollectionOp::Sort
+                | MirCollectionOp::SortByKeys
+                | MirCollectionOp::Union
+                | MirCollectionOp::Intersection
+                | MirCollectionOp::Difference
+                | MirCollectionOp::SymmetricDifference
+                | MirCollectionOp::Slice
+                | MirCollectionOp::Take
+                | MirCollectionOp::TakeLast
+                | MirCollectionOp::DropFirst
+                | MirCollectionOp::Uppercase
+                | MirCollectionOp::Lowercase
+                | MirCollectionOp::Trim
+                | MirCollectionOp::Split
+                | MirCollectionOp::Replace
+                | MirCollectionOp::TextEscape
+                | MirCollectionOp::Keys
+                | MirCollectionOp::Values
+                | MirCollectionOp::RegexFind
+                | MirCollectionOp::RegexFindAll
+                | MirCollectionOp::RegexSplit
+                | MirCollectionOp::RegexReplace
+                | MirCollectionOp::RegexReplaceEach
+                | MirCollectionOp::MatchText
+                | MirCollectionOp::MatchGroup
+                | MirCollectionOp::MatchNamed
+                | MirCollectionOp::CordCursor
+                | MirCollectionOp::TensorShape
+                | MirCollectionOp::TensorFlatten
+                | MirCollectionOp::IntervalMaterialize
+        ),
+        IntrinsicMirKind::CodegenOnly => matches!(
+            entry.return_kind,
+            IntrinsicReturnKind::String
+                | IntrinsicReturnKind::ArrayInner
+                | IntrinsicReturnKind::ArrayKey
+                | IntrinsicReturnKind::ArrayValue
+                | IntrinsicReturnKind::SetInner
+        ),
+        IntrinsicMirKind::Atomic(_)
+        | IntrinsicMirKind::HigherOrderAll
+        | IntrinsicMirKind::HigherOrderAny
+        | IntrinsicMirKind::HigherOrderFind
+        | IntrinsicMirKind::HigherOrderReduce
+        | IntrinsicMirKind::ListExtend
+        | IntrinsicMirKind::ByteSliceView
+        | IntrinsicMirKind::TensorSliceView
+        | IntrinsicMirKind::CharClassification(_)
+        | IntrinsicMirKind::FloatClassification(_)
+        | IntrinsicMirKind::RegisterMath(_)
+        | IntrinsicMirKind::TensorEdgePolicy
+        | IntrinsicMirKind::Complex(_) => false,
+    }
+}
+
 /// Whether a canonical name denotes an in-place numeric operator method.
 ///
 /// Recognizes imperative arithmetic, bitwise, and shift names. A `true` result identifies

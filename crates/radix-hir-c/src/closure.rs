@@ -65,6 +65,8 @@ pub(crate) struct PendingClosure {
     pub(crate) pointee: Vec<bool>,
     /// Classified result, or `None` for a C void result, including never-returning signatures.
     pub(crate) ret: Option<Ty>,
+    /// Analyzed semantic return type, retained for bounded-list `sret` capacity resolution.
+    pub(crate) ret_ty: Option<radix_types::TypeId>,
     /// Original block or expression body, emitted only when the work list is flushed.
     pub(crate) body: HirExpression,
     /// Enclosing bindings the body reads, copied into the environment when the closure is created.
@@ -72,6 +74,8 @@ pub(crate) struct PendingClosure {
     /// Whether this is a function value (hidden environment parameter) rather than a helper
     /// called directly by the emitter, such as a keyed-sort selector.
     pub(crate) value_abi: bool,
+    /// Whether this closure settled as `static` (`generis`) and must lower without touching `faber_a`.
+    pub(crate) is_static: bool,
 }
 
 /// One enclosing binding a closure copies into its environment.
@@ -189,12 +193,16 @@ impl Emitter<'_> {
         let (param_types, pointee) = self.closure_params(params)?;
         // The result is the closure's own `→ T`, or the function type's result
         // when the compact form left it out (`int x ∴ x * 2`).
-        let ret = match ret {
-            Some(ret_ty) => returns(self.type_view(), ret_ty)?,
+        let ret_ty = match ret {
+            Some(ret_ty) => Some(ret_ty),
             None => match self.types.get(radix_types::TypeId(id)) {
-                radix_types::Type::Func(sig) => returns(self.type_view(), sig.ret)?,
+                radix_types::Type::Func(sig) => Some(sig.ret),
                 _ => return Err(unsupported("closure without a signature")),
             },
+        };
+        let ret = match ret_ty {
+            Some(ret_ty) => returns(self.type_view(), ret_ty)?,
+            None => None,
         };
         let raw = format!("closure_{}", self.closure_seq);
         self.closure_seq += 1;
@@ -203,6 +211,9 @@ impl Emitter<'_> {
         let text = if captures.is_empty() {
             format!("((faber_fn){{{code}, NULL}})")
         } else {
+            if self.current_is_static_body() {
+                return Err(not_yet("capturing closure in static C body"));
+            }
             self.support.need(crate::helpers::Helper::Arena);
             let env = format!("faber_t{}", self.temps);
             self.temps += 1;
@@ -220,9 +231,11 @@ impl Emitter<'_> {
             param_types,
             pointee,
             ret,
+            ret_ty,
             body: body.clone(),
             captures,
             value_abi: true,
+            is_static: self.static_closures.contains(&expr.id),
         });
         Ok(Operand::new(text, Value::Func(id)))
     }
@@ -236,15 +249,36 @@ impl Emitter<'_> {
     /// # Errors
     /// Rejects an ID that is not a function type or whose parameters or result cannot be spelled.
     pub(crate) fn indirect_call(
-        &self,
+        &mut self,
         id: u32,
         callee: &str,
         args: &[String],
     ) -> Result<String, CodegenError> {
         let code_type = self.func_code_type(id)?;
+        let ret_sret = if self.current_is_static_body() {
+            if let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) {
+                let ret_ty = sig.ret;
+                let ret = returns(self.type_view(), ret_ty)?;
+                self.static_sret_for_type(Some(ret_ty), ret)?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if ret_sret.is_some() {
+            self.support.need(crate::helpers::Helper::Arena);
+        }
         let mut slots = Vec::with_capacity(args.len() + 2);
         if self.arena {
-            slots.push("faber_a".to_owned());
+            let arena_arg = if self.current_takes_arena() {
+                "faber_a".to_owned()
+            } else if let Some(sret) = &ret_sret {
+                self.alloc_static_stack_arena(sret)?
+            } else {
+                "NULL".to_owned()
+            };
+            slots.push(arena_arg);
         }
         slots.push(format!("{callee}.env"));
         slots.extend(args.iter().cloned());
@@ -277,16 +311,32 @@ impl Emitter<'_> {
                 "function value over a function with a cell, channel, receiver or CLI parameter",
             ));
         }
-        let target = function.name.clone();
+        let (target, takes_arena) = {
+            let (target, takes_arena) = function.direct_call_target();
+            (target.to_owned(), takes_arena)
+        };
         let params = function.params.clone();
         let ret = function.ret;
+        let sret = function.sret.clone();
+        if sret.is_some() {
+            self.support.need(crate::helpers::Helper::Arena);
+        }
         let thunk = self.items_scope.claim(&format!("f_thunk_{target}"));
         let mut slots = Vec::with_capacity(params.len() + 2);
         let mut names = Vec::with_capacity(params.len());
         let mut forward = Vec::with_capacity(params.len() + 1);
         if self.arena {
+            // The function-value ABI stays module-uniform: keep the arena parameter on the thunk
+            // signature, forwarding `faber_a` when the target takes an arena or allocating
+            // caller-owned `sret` storage in it when a static target returns a pointer aggregate.
             slots.push("faber_arena *faber_a".to_owned());
-            forward.push("faber_a".to_owned());
+            if takes_arena {
+                forward.push("faber_a".to_owned());
+            } else if sret.is_some() {
+                forward.push("faber_sret".to_owned());
+            }
+        } else if sret.is_some() {
+            forward.push("faber_sret".to_owned());
         }
         slots.push("void *faber_env".to_owned());
         for (index, class) in params.iter().enumerate() {
@@ -306,10 +356,16 @@ impl Emitter<'_> {
         let space = if ret_text.ends_with('*') { "" } else { " " };
         let signature = format!("static {ret_text}{space}{thunk}({})", slots.join(", "));
         let mut body = String::new();
-        if self.arena {
+        if self.arena && !takes_arena && sret.is_none() {
             body.push_str("    (void)faber_a;\n");
         }
         body.push_str("    (void)faber_env;\n");
+        if let Some(sret) = &sret {
+            body.push_str(&format!(
+                "    {} *faber_sret = faber_alloc(faber_a, sizeof *faber_sret);\n",
+                sret.c_type()
+            ));
+        }
         let call = format!("{target}({})", forward.join(", "));
         if ret.is_some() {
             body.push_str(&format!("    return {call};\n"));
@@ -590,11 +646,50 @@ impl Emitter<'_> {
         for def_id in &lifted {
             self.ref_params.remove(def_id);
         }
+        let closure_sret = if pending.is_static {
+            self.static_sret_for_type(pending.ret_ty, pending.ret)?
+        } else {
+            None
+        };
+        if closure_sret.is_some() {
+            self.support.need(crate::helpers::Helper::Arena);
+        }
+        let non_cell_params: Vec<DefId> = pending
+            .params
+            .iter()
+            .zip(&pending.pointee)
+            .filter_map(|(param, is_cell)| (!*is_cell).then_some(param.def_id))
+            .collect();
+        let prev_static_closure = self.in_static_closure;
+        let prev_allow_stack = self.allow_static_stack;
+        let prev_sret = std::mem::replace(&mut self.current_sret, closure_sret.clone());
+        let saved_fn_decls = std::mem::take(&mut self.fn_stack_decls);
+        self.in_static_closure = pending.is_static;
+        self.allow_static_stack = pending.is_static
+            && self.closure_allows_static_stack(
+                &pending.body,
+                pending.ret,
+                closure_sret.is_some(),
+                &non_cell_params,
+            );
         let result = self.closure_body(&mut body, &pending.body, pending.ret);
+        self.in_static_closure = prev_static_closure;
+        self.allow_static_stack = prev_allow_stack;
+        self.current_sret = prev_sret;
+        let fn_decls = std::mem::replace(&mut self.fn_stack_decls, saved_fn_decls);
         for def_id in &lifted {
             self.ref_params.insert(*def_id);
         }
         result?;
+        if !fn_decls.is_empty() {
+            let mut decl_prelude = String::new();
+            for decl in fn_decls {
+                decl_prelude.push_str("    ");
+                decl_prelude.push_str(&decl);
+                decl_prelude.push('\n');
+            }
+            body.insert_str(0, &decl_prelude);
+        }
         let capture_names = names.split_off(pending.params.len());
         for name in capture_names {
             if !crate::mentions_name(&body, &name) {
@@ -668,15 +763,28 @@ impl Emitter<'_> {
             }
             return Ok(());
         }
-        let operand = self.expr(body)?;
+        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
+        let operand_result = self.expr(body);
+        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
+        let operand = operand_result?;
+        for decl in decls {
+            out.push_str("    ");
+            out.push_str(&decl);
+            out.push('\n');
+        }
         match ret {
             Some(class) => {
                 let operand = self.settle(operand, class)?;
                 if operand.value != Value::from(class) {
                     return Err(unsupported("value stored without a store check"));
                 }
+                let result_expr = if let Some(sret) = self.current_sret.clone() {
+                    self.sret_closure_return_expr(&sret, &operand.text)?
+                } else {
+                    operand.text
+                };
                 out.push_str("    return ");
-                out.push_str(&operand.text);
+                out.push_str(&result_expr);
                 out.push_str(";\n");
             }
             None if operand.value == Value::Void => {

@@ -158,6 +158,17 @@ static inline void *faber_alloc(faber_arena *arena, size_t size) {
     return faber_alloc(arena, size);
 }
 
+/* Initialize a single-chunk stack-backed arena over caller-owned storage.
+ * Used by arena-elided static callers for indirect calls whose uniform value
+ * ABI returns a fixed-size aggregate, avoiding heap allocation completely. */
+static inline faber_arena faber_stack_arena_init(void *storage, size_t total_bytes) {
+    faber_chunk *chunk = (faber_chunk *)storage;
+    chunk->next = NULL;
+    chunk->size = total_bytes - sizeof(faber_chunk);
+    chunk->used = 0;
+    return (faber_arena){ .head = chunk };
+}
+
 /* `read line` / `read`: one stdin line without its terminator, or all of
    stdin to EOF. EOF is the runner's Nil, so the result is NULL (none). An
    embedded NUL is rejected before the bytes are sealed into a text. */
@@ -330,34 +341,42 @@ static inline uint32_t faber_text_next(const char **cursor) {
     return value;
 }
 
-static inline faber_text faber_char_text(faber_arena *arena, uint32_t value) {
-    char bytes[4];
+/* Encode one Unicode scalar into caller-owned storage (`char[5]`) without
+ * arena allocation, returning `out` as a NUL-terminated UTF-8 C string. */
+static inline const char *faber_char_text_into(uint32_t value, char *out) {
     size_t count;
     if (value == 0) {
         faber_trap("text character contains NUL");
     }
     if (value <= 0x7F) {
-        bytes[0] = (char)value;
+        out[0] = (char)value;
         count = 1;
     } else if (value <= 0x7FF) {
-        bytes[0] = (char)(0xC0 | (value >> 6));
-        bytes[1] = (char)(0x80 | (value & 0x3F));
+        out[0] = (char)(0xC0 | (value >> 6));
+        out[1] = (char)(0x80 | (value & 0x3F));
         count = 2;
     } else if (value <= 0xFFFF && (value < 0xD800 || value > 0xDFFF)) {
-        bytes[0] = (char)(0xE0 | (value >> 12));
-        bytes[1] = (char)(0x80 | ((value >> 6) & 0x3F));
-        bytes[2] = (char)(0x80 | (value & 0x3F));
+        out[0] = (char)(0xE0 | (value >> 12));
+        out[1] = (char)(0x80 | ((value >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (value & 0x3F));
         count = 3;
     } else if (value >= 0x10000 && value <= 0x10FFFF) {
-        bytes[0] = (char)(0xF0 | (value >> 18));
-        bytes[1] = (char)(0x80 | ((value >> 12) & 0x3F));
-        bytes[2] = (char)(0x80 | ((value >> 6) & 0x3F));
-        bytes[3] = (char)(0x80 | (value & 0x3F));
+        out[0] = (char)(0xF0 | (value >> 18));
+        out[1] = (char)(0x80 | ((value >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((value >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (value & 0x3F));
         count = 4;
     } else {
         faber_trap("invalid Unicode scalar");
     }
-    return faber_text_make(arena, bytes, count, 1);
+    out[count] = '\0';
+    return out;
+}
+
+static inline faber_text faber_char_text(faber_arena *arena, uint32_t value) {
+    char bytes[5];
+    const char *text = faber_char_text_into(value, bytes);
+    return faber_text_make(arena, text, strlen(text), 1);
 }
 
 static inline faber_text faber_concat(faber_arena *arena, faber_text a, faber_text b) {
@@ -492,4 +511,37 @@ static inline faber_text faber_quoted(faber_arena *arena, faber_text text) {
     out[length + 1] = '"';
     out[length + 2] = '\0';
     return faber_text_seal(buffer, length + 2, (int64_t)(length + 2));
+}
+
+/* Stream `text` in quoted display form directly to `out` without arena allocation. */
+static inline void faber_fprint_quoted(FILE *out, faber_text text) {
+    const unsigned char *cursor;
+    fputc('"', out);
+    for (cursor = (const unsigned char *)text; *cursor != 0; cursor++) {
+        switch (*cursor) {
+        case '"':
+            fputs("\\\"", out);
+            break;
+        case '\\':
+            fputs("\\\\", out);
+            break;
+        case '\n':
+            fputs("\\n", out);
+            break;
+        case '\t':
+            fputs("\\t", out);
+            break;
+        case '\r':
+            fputs("\\r", out);
+            break;
+        default:
+            if (*cursor < 0x20 || *cursor == 0x7f) {
+                fprintf(out, "\\u{%x}", (unsigned)*cursor);
+            } else {
+                fputc((int)*cursor, out);
+            }
+            break;
+        }
+    }
+    fputc('"', out);
 }

@@ -99,9 +99,10 @@ impl Emitter<'_> {
     /// Read a literal capacity from a bounded list type, recursively peeling aliases.
     /// `None` means either no bounded-list type or an index expression other than a literal;
     /// this does not evaluate symbolic capacities. The ID must belong to `self.types`.
-    fn list_capacity(&self, ty: radix_types::TypeId) -> Option<u64> {
+    pub(crate) fn fixed_list_capacity(&self, ty: radix_types::TypeId) -> Option<u64> {
+        let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            radix_types::Type::Alias(_, inner) => self.list_capacity(*inner),
+            radix_types::Type::Alias(_, inner) => self.fixed_list_capacity(*inner),
             radix_types::Type::BoundedArray { capacity, .. } => {
                 match self.types.get_index(*capacity) {
                     radix_types::IndexExpr::Literal(value) => Some(*value),
@@ -110,6 +111,10 @@ impl Emitter<'_> {
             }
             _ => None,
         }
+    }
+
+    fn list_capacity(&self, ty: radix_types::TypeId) -> Option<u64> {
+        self.fixed_list_capacity(ty)
     }
 
     /// Return the semantic capacity of a bounded byte list, or `None` for another type.
@@ -139,6 +144,7 @@ impl Emitter<'_> {
     /// These array values use fixed runtime storage; bounded byte list uses the ordinary growable
     /// byte-list carrier and is deliberately not classified as fixed here.
     pub(crate) fn is_fixed_list_type(&self, ty: radix_types::TypeId) -> bool {
+        let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
             radix_types::Type::Alias(_, inner) => self.is_fixed_list_type(*inner),
             radix_types::Type::BoundedArray { .. } => true,
@@ -170,18 +176,39 @@ impl Emitter<'_> {
     /// capacities that are not known here.
     pub(crate) fn empty_list(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let elem = self.list_elem(expr)?;
-        self.support.need(Helper::List(elem, ListOp::New));
+        let static_body = self.current_is_static_body();
+        self.support.need(Helper::List(
+            elem,
+            if static_body {
+                ListOp::Struct
+            } else {
+                ListOp::New
+            },
+        ));
+        let suffix = self.elem_suffix(elem)?;
         let text = if self.is_fixed(expr) {
             let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
             let Some(capacity) = capacity else {
                 return Err(not_yet("bounded list with a capacity not known here"));
             };
-            format!(
-                "faber_list_{}_new_fixed(faber_a, {capacity})",
-                self.elem_suffix(elem)?
-            )
+            if static_body {
+                let (slot, storage) = self.alloc_static_stack_list(
+                    elem,
+                    capacity,
+                    "escaping bounded list construction in an arena-elided static function",
+                )?;
+                format!(
+                    "faber_list_{suffix}_init_fixed(&{slot}, {storage}, INT64_C({capacity}), 0, NULL)"
+                )
+            } else {
+                format!("faber_list_{suffix}_new_fixed(faber_a, {capacity})")
+            }
+        } else if static_body {
+            return Err(not_yet(
+                "unbounded empty list construction in an arena-elided static function",
+            ));
         } else {
-            format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?)
+            format!("faber_list_{suffix}_new(faber_a, 0)")
         };
         Ok(self.list_operand(text, elem))
     }
@@ -201,7 +228,20 @@ impl Emitter<'_> {
             message: format!("byte-buffer literal failed codegen validation: {err:?}"),
             args: Vec::new(),
         })?;
+        let static_body = self.current_is_static_body();
         if bytes.is_empty() {
+            if static_body {
+                let (slot, storage) = self.alloc_static_stack_list(
+                    elem,
+                    0,
+                    "escaping byte-buffer literal in an arena-elided static function",
+                )?;
+                self.support.need(Helper::List(elem, ListOp::Struct));
+                return Ok(self.list_operand(
+                    format!("faber_list_b8_init_fixed(&{slot}, {storage}, 0, 0, NULL)"),
+                    elem,
+                ));
+            }
             self.support.need(Helper::List(elem, ListOp::New));
             return Ok(self.list_operand("faber_list_b8_new(faber_a, 0)".to_owned(), elem));
         }
@@ -211,6 +251,22 @@ impl Emitter<'_> {
                 items.push_str(", ");
             }
             write!(items, "0x{byte:02x}").ok();
+        }
+        if static_body {
+            let count = u64::try_from(bytes.len())
+                .map_err(|_| impossible("byte literal length exceeds u64"))?;
+            let (slot, storage) = self.alloc_static_stack_list(
+                elem,
+                count,
+                "escaping byte-buffer literal in an arena-elided static function",
+            )?;
+            self.support.need(Helper::List(elem, ListOp::Struct));
+            return Ok(self.list_operand(
+                format!(
+                    "faber_list_b8_init_fixed(&{slot}, {storage}, INT64_C({count}), INT64_C({count}), (uint8_t[]){{{items}}})"
+                ),
+                elem,
+            ));
         }
         self.support.need(Helper::List(elem, ListOp::Of));
         let call = format!(
@@ -251,19 +307,40 @@ impl Emitter<'_> {
         elem: Elem,
         force_growable: bool,
     ) -> Result<Operand, CodegenError> {
+        let static_body = self.current_is_static_body();
         if elements.is_empty() {
-            self.support.need(Helper::List(elem, ListOp::New));
+            self.support.need(Helper::List(
+                elem,
+                if static_body {
+                    ListOp::Struct
+                } else {
+                    ListOp::New
+                },
+            ));
+            let suffix = self.elem_suffix(elem)?;
             let text = if !force_growable && self.is_fixed(expr) {
                 let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
                 let Some(capacity) = capacity else {
                     return Err(not_yet("bounded list with a capacity not known here"));
                 };
-                format!(
-                    "faber_list_{}_new_fixed(faber_a, {capacity})",
-                    self.elem_suffix(elem)?
-                )
+                if static_body {
+                    let (slot, storage) = self.alloc_static_stack_list(
+                        elem,
+                        capacity,
+                        "escaping bounded list construction in an arena-elided static function",
+                    )?;
+                    format!(
+                        "faber_list_{suffix}_init_fixed(&{slot}, {storage}, INT64_C({capacity}), 0, NULL)"
+                    )
+                } else {
+                    format!("faber_list_{suffix}_new_fixed(faber_a, {capacity})")
+                }
+            } else if static_body {
+                return Err(not_yet(
+                    "unbounded empty list construction in an arena-elided static function",
+                ));
             } else {
-                format!("faber_list_{}_new(faber_a, 0)", self.elem_suffix(elem)?)
+                format!("faber_list_{suffix}_new(faber_a, 0)")
             };
             return Ok(self.list_operand(text, elem));
         }
@@ -288,7 +365,14 @@ impl Emitter<'_> {
             .map(|operand| operand.text.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        self.support.need(Helper::List(elem, ListOp::Of));
+        self.support.need(Helper::List(
+            elem,
+            if static_body {
+                ListOp::Struct
+            } else {
+                ListOp::Of
+            },
+        ));
         // A bounded literal reserves its declared capacity, not its
         // length: the spare cells hold typed zero and a later push may grow to
         // `N`. An inferred literal's capacity is its own length, and a list
@@ -298,25 +382,40 @@ impl Emitter<'_> {
         } else {
             None
         };
-        let call = match capacity {
-            Some(capacity) => format!(
-                "faber_list_{n}_of_fixed_capacity(faber_a, {count}, ({t}[]){{{items}}}, {capacity})",
-                n = self.elem_suffix(elem)?,
-                count = operands.len(),
-                t = self.elem_c_type(elem)?,
-            ),
-            None if !force_growable && self.is_fixed(expr) => format!(
-                "faber_list_{n}_of_fixed(faber_a, {count}, ({t}[]){{{items}}})",
-                n = self.elem_suffix(elem)?,
-                count = operands.len(),
-                t = self.elem_c_type(elem)?,
-            ),
-            None => format!(
-                "faber_list_{n}_of(faber_a, {count}, ({t}[]){{{items}}})",
-                n = self.elem_suffix(elem)?,
-                count = operands.len(),
-                t = self.elem_c_type(elem)?,
-            ),
+        let suffix = self.elem_suffix(elem)?;
+        let count = operands.len();
+        let elem_ty = self.elem_c_type(elem)?;
+        let call = if static_body {
+            let stack_cap = match capacity {
+                Some(cap) => cap,
+                None if !force_growable && self.is_fixed(expr) => u64::try_from(count)
+                    .map_err(|_| impossible("list literal length exceeds u64"))?,
+                None => {
+                    return Err(not_yet(
+                        "unbounded list literal in an arena-elided static function",
+                    ));
+                }
+            };
+            let (slot, storage) = self.alloc_static_stack_list(
+                elem,
+                stack_cap,
+                "escaping bounded list construction in an arena-elided static function",
+            )?;
+            format!(
+                "faber_list_{suffix}_init_fixed(&{slot}, {storage}, INT64_C({stack_cap}), INT64_C({count}), ({elem_ty}[]){{{items}}})"
+            )
+        } else {
+            match capacity {
+                Some(capacity) => format!(
+                    "faber_list_{suffix}_of_fixed_capacity(faber_a, {count}, ({elem_ty}[]){{{items}}}, {capacity})"
+                ),
+                None if !force_growable && self.is_fixed(expr) => format!(
+                    "faber_list_{suffix}_of_fixed(faber_a, {count}, ({elem_ty}[]){{{items}}})"
+                ),
+                None => {
+                    format!("faber_list_{suffix}_of(faber_a, {count}, ({elem_ty}[]){{{items}}})")
+                }
+            }
         };
         let operand = self.list_operand(wrap(&prelude, &call), elem);
         Ok(operand.with_effect(effect))
@@ -1004,13 +1103,21 @@ impl Emitter<'_> {
                 let mut operands = [list, source];
                 let prelude = self.sequence(&mut operands)?;
                 let [list, source] = operands;
-                self.support.need(Helper::List(elem, ListOp::Push));
-                let call = format!(
-                    "faber_list_{}_push_all(faber_a, {}, {})",
-                    self.elem_suffix(elem)?,
-                    list.text,
-                    source.text
-                );
+                let suffix = self.elem_suffix(elem)?;
+                let fixed_receiver = self.is_fixed(receiver);
+                let call = if fixed_receiver {
+                    self.support.need(Helper::List(elem, ListOp::Set));
+                    format!(
+                        "faber_list_{suffix}_push_all_fixed({}, {})",
+                        list.text, source.text
+                    )
+                } else {
+                    self.support.need(Helper::List(elem, ListOp::Push));
+                    format!(
+                        "faber_list_{suffix}_push_all(faber_a, {}, {})",
+                        list.text, source.text
+                    )
+                };
                 Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(true))
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Append) => {
@@ -1022,28 +1129,40 @@ impl Emitter<'_> {
                 let mut operands = [list, item];
                 let mut prelude = self.sequence(&mut operands)?;
                 let [mut list, item] = operands;
-                self.support.need(Helper::List(elem, ListOp::Push));
-                let call = format!(
-                    "faber_list_{}_push(faber_a, {}, {})",
-                    self.elem_suffix(elem)?,
-                    list.text,
-                    item.text
-                );
+                let suffix = self.elem_suffix(elem)?;
+                let fixed_receiver = self.is_fixed(receiver);
                 let call = if let Some(capacity) = self.bounded_byte_capacity(receiver_ty)? {
                     prelude.push_str(&self.bind(&mut list)?);
-                    let call = format!(
-                        "faber_list_{}_push(faber_a, {}, {})",
-                        self.elem_suffix(elem)?,
-                        list.text,
-                        item.text
-                    );
+                    let push = if self.current_takes_arena() {
+                        self.support.need(Helper::List(elem, ListOp::Push));
+                        format!(
+                            "faber_list_{suffix}_push(faber_a, {}, {})",
+                            list.text, item.text
+                        )
+                    } else {
+                        self.support.need(Helper::List(elem, ListOp::Set));
+                        format!(
+                            "faber_list_{suffix}_push_fixed({}, {})",
+                            list.text, item.text
+                        )
+                    };
                     format!(
                         "(__extension__ ({{ if (({})->len >= {capacity}) \
-                         faber_trap(\"bounded collection push at capacity\"); {call}; }}))",
+                         faber_trap(\"bounded collection push at capacity\"); {push}; }}))",
                         list.text
                     )
+                } else if fixed_receiver {
+                    self.support.need(Helper::List(elem, ListOp::Set));
+                    format!(
+                        "faber_list_{suffix}_push_fixed({}, {})",
+                        list.text, item.text
+                    )
                 } else {
-                    call
+                    self.support.need(Helper::List(elem, ListOp::Push));
+                    format!(
+                        "faber_list_{suffix}_push(faber_a, {}, {})",
+                        list.text, item.text
+                    )
                 };
                 Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(effect))
             }
@@ -1445,9 +1564,11 @@ impl Emitter<'_> {
             param_types: vec![param_type],
             pointee: vec![false],
             ret: Some(ret),
+            ret_ty: Some(key_type),
             body: callback_body,
             captures: Vec::new(),
             value_abi: false,
+            is_static: false,
         });
 
         let list = self.expr(source)?;

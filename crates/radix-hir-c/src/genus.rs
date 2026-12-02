@@ -239,7 +239,7 @@ impl Emitter<'_> {
     }
 
     /// Build deterministic field metadata for a table-local structural record type.
-    fn structural_fields(&self, id: u32) -> Result<Vec<Field>, CodegenError> {
+    pub(crate) fn structural_fields(&self, id: u32) -> Result<Vec<Field>, CodegenError> {
         let Type::Record(fields) = self.types.get(TypeId(id)) else {
             return Err(unsupported("record type without a structural layout"));
         };
@@ -262,6 +262,56 @@ impl Emitter<'_> {
                 })
             })
             .collect()
+    }
+
+    /// Convert a structural record value to a distinct but field-compatible record `TypeId`.
+    pub(crate) fn settle_record(
+        &mut self,
+        value: Operand,
+        target_id: u32,
+    ) -> Result<Operand, CodegenError> {
+        let Value::Record(source_id) = value.value else {
+            return Ok(value);
+        };
+        if source_id == target_id {
+            return Ok(value);
+        }
+        let source_fields = self.structural_fields(source_id)?;
+        let target_fields = self.structural_fields(target_id)?;
+        if source_fields.len() != target_fields.len()
+            || !source_fields
+                .iter()
+                .zip(&target_fields)
+                .all(|(s, t)| s.name == t.name && s.c_name == t.c_name)
+        {
+            return Ok(value);
+        }
+        let src_ty = self.c_type(Ty::Record(source_id))?;
+        let dst_ty = self.c_type(Ty::Record(target_id))?;
+        let tmp = format!("faber_t{}", self.temps);
+        self.temps += 1;
+        let mut inits = Vec::with_capacity(target_fields.len());
+        for (source_field, target_field) in source_fields.iter().zip(&target_fields) {
+            let field_op = Operand::new(
+                format!("{tmp}.{}", source_field.c_name),
+                Value::from(source_field.ty),
+            );
+            let settled = self.settle(field_op, target_field.ty)?;
+            if settled.value != Value::from(target_field.ty) {
+                return Ok(value);
+            }
+            inits.push(format!(".{} = {}", target_field.c_name, settled.text));
+        }
+        let init_list = if inits.is_empty() {
+            "0".to_owned()
+        } else {
+            inits.join(", ")
+        };
+        let text = format!(
+            "(__extension__ ({{ {src_ty} {tmp} = ({}); (({dst_ty}){{ {init_list} }}); }}))",
+            value.text
+        );
+        Ok(Operand::new(text, Value::Record(target_id)).with_effect(value.effect))
     }
 
     /// Construct an ad-hoc record by value. A spread evaluates its source once and copies fields
@@ -500,17 +550,14 @@ impl Emitter<'_> {
             return Ok(crate::vector::carrier_name(elem.family(), width));
         }
         if let Ty::Matrix(elem, rows, columns) = ty {
-            return Ok(format!(
-                "{} *",
-                crate::matrix::carrier_name(elem, rows, columns)
-            ));
+            return Ok(crate::matrix::carrier_name(elem, rows, columns));
         }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
         }
         if let Ty::Opt(inner) = ty {
-            if let Some(scalar) = inner.scalar_struct() {
-                return Ok(scalar.to_owned());
+            if let Some(opt_struct) = inner.value_opt_struct() {
+                return Ok(opt_struct);
             }
             return self.c_type(inner.ty());
         }
@@ -774,7 +821,7 @@ impl Emitter<'_> {
     }
 
     /// Borrow a collected layout, returning a named error instead of inventing an external type.
-    fn genus(&self, def_id: DefId) -> Result<&Genus, CodegenError> {
+    pub(crate) fn genus(&self, def_id: DefId) -> Result<&Genus, CodegenError> {
         self.genera
             .get(&def_id)
             .ok_or_else(|| unsupported("genus outside the program"))
@@ -808,10 +855,18 @@ impl Emitter<'_> {
             let genus = self.genus(def_id)?;
             (genus.c_name.clone(), genus.fields.clone())
         };
-        self.support.need(Helper::Arena);
         let target = format!("faber_t{}", self.temps);
         self.temps += 1;
-        let mut body = format!("{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); ");
+        let mut body = if self.current_is_static_body() {
+            let slot = self.alloc_static_stack_slot(
+                &c_name,
+                "escaping class construction in an arena-elided static function",
+            )?;
+            format!("{c_name} *{target} = &{slot}; ")
+        } else {
+            self.support.need(Helper::Arena);
+            format!("{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); ")
+        };
         let mut effect = false;
         let mut assigned = FxHashSet::default();
         for (symbol, value) in given {
@@ -881,8 +936,9 @@ impl Emitter<'_> {
                     "construction with a creo hook before its signature is known",
                 ));
             };
-            let arena = if self.arena { "faber_a, " } else { "" };
-            write!(body, "{}({arena}{target}); ", function.name).ok();
+            let (hook_name, takes_arena) = function.direct_call_target();
+            let arena = if takes_arena { "faber_a, " } else { "" };
+            write!(body, "{hook_name}({arena}{target}); ").ok();
             self.called.insert(hook);
             effect = true;
         }
@@ -1323,123 +1379,6 @@ impl Emitter<'_> {
             .ok();
         }
         Ok((prototypes, definitions))
-    }
-
-    /// Emit `(prototypes, definitions)` for requested genus copy helpers.
-    ///
-    /// Each helper allocates an object and copies the recorded fields through `copy_field`.
-    /// Nested genus requests extend the worklist and duplicate definition IDs are emitted once;
-    /// no requests yield empty strings. This worklist deduplication is not run-time object-graph
-    /// memoization: pointer cycles are not tracked by the generated functions. Requests are
-    /// retained, so call this once per pass and place prototypes ahead of all consumers. The
-    /// generator iterates `Genus::fields` without inspecting `shape`; it does not copy enum tags
-    /// or select only the active payload. Defaults and constructor hooks are not invoked.
-    ///
-    /// # Errors
-    /// Rejects missing metadata or unsupported field copies; runtime requirements and nested
-    /// requests accumulate even if a later copy fails.
-    pub(crate) fn copy_functions(&mut self) -> Result<(String, String), CodegenError> {
-        let mut prototypes = String::new();
-        let mut definitions = String::new();
-        let mut done = 0;
-        let mut emitted: Vec<DefId> = Vec::new();
-        while done < self.copies.len() {
-            let def_id = self.copies[done];
-            done += 1;
-            if emitted.contains(&def_id) {
-                continue;
-            }
-            emitted.push(def_id);
-            let (c_name, fields) = {
-                let genus = self.genus(def_id)?;
-                (genus.c_name.clone(), genus.fields.clone())
-            };
-            let signature = format!(
-                "static {c_name} *{c_name}_copy(faber_arena *faber_a, const {c_name} *faber_self)"
-            );
-            prototypes.push_str(&signature);
-            prototypes.push_str(";\n");
-            self.support.need(Helper::Arena);
-            let mut body = String::new();
-            if fields.is_empty() {
-                body.push_str("    (void)faber_self;\n");
-            }
-            for field in &fields {
-                let read = format!("faber_self->{}", field.c_name);
-                let written = self.copy_field(&read, field.ty)?;
-                writeln!(body, "    faber_copy->{} = {written};", field.c_name).ok();
-            }
-            write!(
-                definitions,
-                "{signature} {{\n    {c_name} *faber_copy = faber_alloc(faber_a, sizeof *faber_copy);\n{body}    return faber_copy;\n}}\n\n"
-            )
-            .ok();
-        }
-        Ok((prototypes, definitions))
-    }
-
-    /// Build a field-copy expression for already addressable source text.
-    ///
-    /// Scalar lists get fresh storage; genera request recursive helpers; supported pointer
-    /// optionals guard `NULL`. Scalar and immutable text representations copy by assignment.
-    /// Lists of genera and optional maps are rejected. Other classes currently reuse `read`
-    /// unchanged, so this helper is not a general guarantee of independent aggregate storage.
-    fn copy_field(&mut self, read: &str, ty: Ty) -> Result<String, CodegenError> {
-        Ok(match ty {
-            Ty::List(elem) => {
-                if matches!(elem, Elem::Genus(_)) {
-                    return Err(not_yet("copy of a list of genus field"));
-                }
-                self.support.need(Helper::List(elem, ListOp::Of));
-                format!(
-                    "faber_list_{}_copy(faber_a, {read})",
-                    self.elem_suffix(elem)?
-                )
-            }
-            Ty::Genus(inner) => self.genus_copy_call(inner, read)?,
-            Ty::Opt(inner) => match inner {
-                // Text is immutable, so sharing the pointer is a copy; a
-                // scalar optional is a value struct.
-                Inner::Text
-                | Inner::Regex
-                | Inner::Match
-                | Inner::Int
-                | Inner::Char
-                | Inner::Bool
-                | Inner::Float
-                | Inner::Float32
-                | Inner::Range
-                | Inner::Matrix(..)
-                | Inner::Modular(_)
-                | Inner::Bits(_) => read.to_owned(),
-                Inner::List(elem) => {
-                    if matches!(elem, Elem::Genus(_)) {
-                        return Err(not_yet("copy of an optional list of genus field"));
-                    }
-                    self.support.need(Helper::List(elem, ListOp::Of));
-                    format!(
-                        "({read} == NULL ? NULL : faber_list_{}_copy(faber_a, {read}))",
-                        self.elem_suffix(elem)?
-                    )
-                }
-                Inner::Genus(id) => {
-                    let clone = self.genus_copy_call(id, read)?;
-                    format!("({read} == NULL ? NULL : {clone})")
-                }
-                // A deep copy of a map field needs a map copy family this
-                // subset does not emit; reject by name rather than alias.
-                Inner::Map(..) => return Err(not_yet("copy of an optional map field")),
-            },
-            _ => read.to_owned(),
-        })
-    }
-
-    /// Name a genus clone call and append its definition ID to the copy worklist.
-    /// Requires collected metadata; duplicate requests are filtered when definitions are emitted.
-    fn genus_copy_call(&mut self, def_id: DefId, read: &str) -> Result<String, CodegenError> {
-        let c_name = self.genus(def_id)?.c_name.clone();
-        self.copies.push(def_id);
-        Ok(format!("{c_name}_copy(faber_a, {read})"))
     }
 
     /// Format one field for aggregate display, quoting text rather than printing it bare.

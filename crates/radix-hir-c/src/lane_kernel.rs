@@ -1104,7 +1104,11 @@ impl Emitter<'_> {
         } else {
             format!("{context_name}.{source_field}->len")
         };
-        let root_arena = if self.arena { "faber_a" } else { "NULL" };
+        let root_arena = if self.current_takes_arena() {
+            "faber_a"
+        } else {
+            "NULL"
+        };
         self.line(out, &format!(
             "faber_host_lane_launch({lanes}, faber_generated_worker_count(), {}, &{context_name}, {root_arena}, {helper_name});",
             usize::try_from(min_parallel_lanes).unwrap_or(usize::MAX)
@@ -1367,7 +1371,11 @@ impl Emitter<'_> {
         // buffer table, and dispatches the lane range over the worker policy.
         let fault_lane = format!("faber_lane_fault_{id}");
         let fault_error = format!("faber_lane_fault_error_{id}");
-        let root_arena = if self.arena { "faber_a" } else { "NULL" };
+        let root_arena = if self.current_takes_arena() {
+            "faber_a"
+        } else {
+            "NULL"
+        };
         self.line(
             out,
             &format!(

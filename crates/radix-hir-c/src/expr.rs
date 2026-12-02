@@ -101,7 +101,7 @@ pub(crate) enum Value {
     Tensor(TensorElem),
     /// An inline, lane-count-specific vector value copied by C struct assignment.
     Vector(TensorElem, u8),
-    /// A fixed-shape matrix pointer; matrix values use immutable-by-convention storage.
+    /// An inline, fixed-shape matrix value copied by C struct assignment.
     Matrix(TensorElem, u8, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
@@ -754,7 +754,7 @@ impl Emitter<'_> {
             HirExpressionKind::Marked { marker, expr } => match marker {
                 radix_hir::HirArgMarker::Copy => {
                     let value = self.expr(expr)?;
-                    self.copy_value(value)
+                    self.copy_value(value, expr.ty)
                 }
                 radix_hir::HirArgMarker::Own => self.expr(expr),
                 _ => Err(not_yet("value-side copy or own marker")),
@@ -1702,6 +1702,8 @@ impl Emitter<'_> {
         if returns(self.type_view(), type_args[0])? != Some(class) {
             return Err(not_yet("generic identity with a void-like type"));
         }
+        let takes_arena =
+            self.arena && !(function.is_static || self.static_functions.contains(&def_id));
         let key = (def_id, type_args[0]);
         let name = if let Some(name) = self.generic_instance_names.get(&key) {
             name.clone()
@@ -1724,7 +1726,7 @@ impl Emitter<'_> {
             let return_space = if c_type.ends_with('*') { "" } else { " " };
             let mut prototype_params = Vec::new();
             let mut definition_params = Vec::new();
-            if self.arena {
+            if takes_arena {
                 prototype_params.push("faber_arena *".to_owned());
                 definition_params.push("faber_arena *faber_a".to_owned());
             }
@@ -1737,7 +1739,7 @@ impl Emitter<'_> {
             };
             let named_params = definition_params.join(", ");
             let prototype = format!("static {c_type}{return_space}{name}({params});\n");
-            let arena_mark = if self.arena {
+            let arena_mark = if takes_arena {
                 "    (void)faber_a;\n"
             } else {
                 ""
@@ -1762,6 +1764,8 @@ impl Emitter<'_> {
             None,
             None,
             args,
+            None,
+            takes_arena,
             None,
         )
     }
@@ -1820,8 +1824,15 @@ impl Emitter<'_> {
                 // The copy's signature is classified under its substitution; the body is
                 // written after the current one, in `flush_function_instances`.
                 let saved = self.subst.take();
-                let signature =
-                    self.signature(synthetic, function, None, Some(synthetic), false, true);
+                let signature = self.signature(
+                    synthetic,
+                    def_id,
+                    function,
+                    None,
+                    Some(synthetic),
+                    false,
+                    true,
+                );
                 self.subst = saved;
                 signature?;
                 self.pending_function_instances.push((synthetic, def_id));
@@ -1899,7 +1910,7 @@ impl Emitter<'_> {
             }
             let mut operand = self.store_source(&arg.expr, class)?;
             if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
-                operand = self.copy_value(operand)?;
+                operand = self.copy_value(operand, arg.expr.ty)?;
             }
             operand = self.settle(operand, class)?;
             if operand.value != Value::from(class) {
@@ -2082,8 +2093,11 @@ impl Emitter<'_> {
             }
             return Err(unsupported("call to a function outside the program"));
         };
-        let (name, params, pointees, omissions, ret, err, is_async, generator) = (
-            function.name.clone(),
+        let (name, takes_arena) = {
+            let (name, takes_arena) = function.direct_call_target();
+            (name.to_owned(), takes_arena)
+        };
+        let (params, pointees, omissions, ret, err, is_async, generator, sret) = (
             function.params.clone(),
             function.pointee.clone(),
             function.omissions.clone(),
@@ -2091,6 +2105,7 @@ impl Emitter<'_> {
             function.err,
             function.is_async,
             function.generator,
+            function.sret.clone(),
         );
         if generator {
             return Err(not_yet("generator call outside for from"));
@@ -2117,6 +2132,8 @@ impl Emitter<'_> {
             receiver,
             args,
             size_axes.as_deref(),
+            takes_arena,
+            sret.as_ref(),
         )
     }
 
@@ -2193,6 +2210,12 @@ impl Emitter<'_> {
             self.need_class(class);
         }
         let omissions = vec![Omission::Required; params.len()];
+        let takes_arena = self.arena && !import.is_static;
+        let sret = if import.is_static {
+            self.static_sret_for_type(import.ret, ret)?
+        } else {
+            None
+        };
         let used = crate::UsedImport {
             c_name: import.c_name.clone(),
             params: params
@@ -2201,6 +2224,8 @@ impl Emitter<'_> {
                 .zip(pointees.iter().copied())
                 .collect(),
             ret,
+            takes_arena,
+            sret: sret.clone(),
         };
         // The prototype travels with the first use; a second call reuses it.
         let c_name = import.c_name.clone();
@@ -2208,7 +2233,17 @@ impl Emitter<'_> {
             self.used_imports.push(used);
         }
         self.emit_call(
-            &c_name, &params, &pointees, &omissions, ret, None, None, args, None,
+            &c_name,
+            &params,
+            &pointees,
+            &omissions,
+            ret,
+            None,
+            None,
+            args,
+            None,
+            takes_arena,
+            sret.as_ref(),
         )
     }
 
@@ -2230,6 +2265,7 @@ impl Emitter<'_> {
         let params = function.params.clone();
         let pointees = function.pointee.clone();
         let omissions = function.omissions.clone();
+        let takes_arena = function.takes_arena;
         self.emit_call(
             &name,
             &params,
@@ -2240,13 +2276,15 @@ impl Emitter<'_> {
             Some(Operand::new(format!("&{frame}"), Value::Void)),
             args,
             None,
+            takes_arena,
+            None,
         )
     }
 
     /// Emit the shared direct-call ABI for local functions, methods, and imports.
     ///
     /// Arguments are checked against parameter carriers, with the arena first when
-    /// enabled and an error channel last when declared. `params` excludes the receiver.
+    /// `takes_arena` is true and an error channel last when declared. `params` excludes the receiver.
     /// `ret = None` means no normal value; `err = None` means no error channel. The error
     /// payload class is not inspected here: the generated ABI uses `faber_chan`.
     /// `omissions` must have one entry per parameter (indexed directly); a missing
@@ -2266,6 +2304,8 @@ impl Emitter<'_> {
         receiver: Option<Operand>,
         args: &[radix_hir::HirCallArg],
         size_axes: Option<&[Vec<(usize, usize)>]>,
+        takes_arena: bool,
+        sret: Option<&crate::static_stack::StaticSret>,
     ) -> Result<Operand, CodegenError> {
         if args.len() > params.len() {
             return Err(unsupported("call with omitted or extra arguments"));
@@ -2306,8 +2346,10 @@ impl Emitter<'_> {
             name
         });
         let mut slots = Vec::with_capacity(operands.len() + 2);
-        if self.arena {
+        if takes_arena {
             slots.push("faber_a".to_owned());
+        } else if let Some(sret) = sret {
+            slots.push(self.alloc_static_sret_arg(sret)?);
         }
         slots.extend(operands.iter().map(|operand| operand.text.clone()));
         if let Some(channel) = &channel {
@@ -2434,18 +2476,36 @@ impl Emitter<'_> {
             self.temps += 1;
             guard.push_str(&format!("int64_t {cell} = {}; ", extents[0]));
             for other in &extents[1..] {
-                let reason = format!(
-                    "char faber_reason[128]; (void)snprintf(faber_reason, \
-                     sizeof faber_reason, \"tensor runtime shape mismatch: %\" \
-                     PRId64 \" != %\" PRId64, {cell}, {other}); "
-                );
-                let route = if catchable {
-                    self.fault_route("faber_text_copy(faber_a, faber_reason, strlen(faber_reason))")
+                if catchable && self.current_is_static_body() {
+                    self.support.need(Helper::Text);
+                    let route = self.fault_route("faber_reason.s");
+                    guard.push_str(&format!(
+                        "if ({cell} != {other}) {{ \
+                         static _Thread_local struct {{ int64_t bytes; int64_t cps; char s[128]; }} faber_reason; \
+                         int faber_rn = snprintf(faber_reason.s, sizeof faber_reason.s, \
+                         \"tensor runtime shape mismatch: %\" PRId64 \" != %\" PRId64, {cell}, {other}); \
+                         size_t faber_rl = faber_rn > 0 ? ((size_t)faber_rn < sizeof faber_reason.s ? (size_t)faber_rn : sizeof faber_reason.s - 1) : 0; \
+                         faber_reason.bytes = (int64_t)faber_rl; \
+                         faber_reason.cps = (int64_t)faber_rl; \
+                         {route} }} "
+                    ));
                 } else {
-                    self.support.need(Helper::Trap);
-                    "faber_trap(faber_reason);".to_owned()
-                };
-                guard.push_str(&format!("if ({cell} != {other}) {{ {reason}{route} }} "));
+                    let reason = format!(
+                        "char faber_reason[128]; (void)snprintf(faber_reason, \
+                         sizeof faber_reason, \"tensor runtime shape mismatch: %\" \
+                         PRId64 \" != %\" PRId64, {cell}, {other}); "
+                    );
+                    let route = if catchable {
+                        self.support.need(Helper::Arena);
+                        self.fault_route(
+                            "faber_text_copy(faber_a, faber_reason, strlen(faber_reason))",
+                        )
+                    } else {
+                        self.support.need(Helper::Trap);
+                        "faber_trap(faber_reason);".to_owned()
+                    };
+                    guard.push_str(&format!("if ({cell} != {other}) {{ {reason}{route} }} "));
+                }
             }
         }
         Ok((bindings, guard))
@@ -2526,7 +2586,7 @@ impl Emitter<'_> {
         let mut operand = self.store_source(expr, param)?;
         // Supported mutable aggregates must be duplicated before the callee can alias them.
         if marker == Some(radix_hir::HirArgMarker::Copy) {
-            operand = self.copy_value(operand)?;
+            operand = self.copy_value(operand, expr.ty)?;
         }
         // An argument carries no store node in HIR, but the runner checks
         // it as a store and names it `argument`; the C target does the same.
@@ -2550,8 +2610,9 @@ impl Emitter<'_> {
             operand.value = Value::Int;
             operand.narrow = None;
         }
-        // A present value passed to an optional parameter is wrapped.
-        if matches!(param, Ty::Opt(_)) {
+        // A present value passed to an optional parameter is wrapped, and a static
+        // function value widens cleanly into a non-static parameter with the same C ABI.
+        if matches!(param, Ty::Opt(_) | Ty::Func(_) | Ty::Record(_)) {
             operand = self.settle(operand, param)?;
         }
         if operand.value != Value::from(param) {
@@ -2735,7 +2796,7 @@ impl Emitter<'_> {
             }
             Value::Matrix(elem, rows, columns) => {
                 self.need_class(Ty::Matrix(elem, rows, columns));
-                self.c_type(Ty::Matrix(elem, rows, columns))?
+                format!("{} ", self.c_type(Ty::Matrix(elem, rows, columns))?)
             }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
@@ -4230,86 +4291,6 @@ impl Emitter<'_> {
         )
     }
 
-    /// Emit the supported aggregate duplication for a value-side `copy` marker.
-    ///
-    /// Lists of non-genus elements and enums use the list family's shallow copy helper; class lists
-    /// generate a per-element deep copy through each class's helper. Standalone classes request a
-    /// generated field-copy helper. Tensors allocate fresh storage through their family's copy
-    /// helper: the source keeps its cells and reference. Other carriers pass through unchanged,
-    /// including optionals, sets, and maps: this is not a recursive clone of every pointer
-    /// representation. The source occurs once in generated calls, and its effect flag is
-    /// preserved; allocation alone does not add a sequencing flag.
-    ///
-    /// # Errors
-    /// Rejects unregistered genera and unsupported list family suffixes.
-    pub(crate) fn copy_value(&mut self, value: Operand) -> Result<Operand, CodegenError> {
-        let effect = value.effect;
-        match value.value {
-            Value::List(elem) => {
-                self.support.need(Helper::Arena);
-                if matches!(elem, Elem::Tensor(_)) {
-                    // The runner's copy boundary duplicates every tensor in
-                    // the list; the shallow list copy would alias instead.
-                    return Err(not_yet("copy of a list of tensors"));
-                }
-                if let Elem::Genus(def_id) = elem {
-                    let Some(genus) = self.genera.get(&def_id) else {
-                        return Err(unsupported("copy of a genus outside the program"));
-                    };
-                    if matches!(&genus.shape, Shape::Class) {
-                        let c_name = genus.c_name.clone();
-                        self.copies.push(def_id);
-                        self.support
-                            .need(Helper::List(elem, crate::helpers::ListOp::New));
-                        let list_ptr = self.elem_list_c_pointer(elem)?;
-                        let suffix = self.elem_suffix(elem)?;
-                        let source = format!("faber_t{}", self.temps);
-                        self.temps += 1;
-                        let duplicate = format!("faber_t{}", self.temps);
-                        self.temps += 1;
-                        let index = format!("faber_t{}", self.temps);
-                        self.temps += 1;
-                        let text = format!(
-                            "(__extension__ ({{ {list_ptr} {source} = ({}); \\
-                         {list_ptr} {duplicate} = faber_list_{suffix}_new(faber_a, {source}->len); \\
-                         for (int64_t {index} = 0; {index} < {source}->len; {index}++) {{ \\
-                         {duplicate}->items[{index}] = {c_name}_copy(faber_a, {source}->items[{index}]); }} \\
-                         {duplicate}->len = {source}->len; {duplicate}; }}))",
-                            value.text
-                        );
-                        return Ok(Operand::new(text, Value::List(elem)).with_effect(effect));
-                    }
-                }
-                self.support
-                    .need(Helper::List(elem, crate::helpers::ListOp::Of));
-                let text = format!(
-                    "faber_list_{}_copy(faber_a, {})",
-                    self.elem_suffix(elem)?,
-                    value.text
-                );
-                Ok(Operand::new(text, Value::List(elem)).with_effect(effect))
-            }
-            Value::Genus(def_id) => {
-                self.support.need(Helper::Arena);
-                let Some(genus) = self.genera.get(&def_id) else {
-                    return Err(unsupported("copy of a genus outside the program"));
-                };
-                let c_name = genus.c_name.clone();
-                self.copies.push(def_id);
-                let text = format!("{c_name}_copy(faber_a, {})", value.text);
-                Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
-            }
-            // A tensor handle is a reference-counted storage view, so a copy duplicates
-            // the cells and shape into fresh storage through the family's helper.
-            Value::Tensor(elem) => {
-                self.support.need(Helper::Tensor(elem.family()));
-                let text = format!("faber_tensor_{}_copy({})", elem.marker(), value.text);
-                Ok(Operand::new(text, Value::Tensor(elem)).with_effect(effect))
-            }
-            _ => Ok(value),
-        }
-    }
-
     /// Compare integer carriers, text, booleans, or a supported enumeration pair.
     /// C widens integer operands to `faber_i128` when needed; text uses `strcmp` and
     /// booleans admit only equality. Enumeration equality delegates to its own module.
@@ -5421,6 +5402,18 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Record(target_id) => self.settle_record(value, target_id),
+            Ty::Func(target_id) => {
+                if let Value::Func(source_id) = value.value
+                    && source_id != target_id
+                    && self.func_code_type(source_id)? == self.func_code_type(target_id)?
+                {
+                    return Ok(
+                        Operand::new(value.text, Value::Func(target_id)).with_effect(value.effect)
+                    );
+                }
+                Ok(value)
+            }
             _ => Ok(value),
         }
     }

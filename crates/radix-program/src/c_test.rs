@@ -589,3 +589,140 @@ fn a_unit_set_without_an_entry_unit_refuses_by_name() {
         "{diagnostics:#?}"
     );
 }
+
+/// Cross-module arena elision follows only the explicit `InterfaceCallable.is_static`
+/// contract: an exported `static` function drops `faber_arena *` in both units, while
+/// an unlabeled export keeps `faber_arena *` even when its own body does not allocate.
+#[test]
+fn exported_and_imported_static_functions_agree_on_elided_arena_abi() {
+    let dir = temp_dir("static-arena-elision");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "class Pair {\n    let int a\n    let int b\n}\n\n@ public\nfn fast(int n) static → int {\n    let Pair p ← Pair { a ← n, b ← n }\n    return p.a + p.b\n}\n\n@ public\nfn unlabeled(int n) → int {\n    return n + 5\n}\n\n@ public\nfn tag(int n) → string {\n    return \"n=§\"(n)\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nmain {\n    print u.fast(10)\n    print u.unlabeled(10)\n    print u.tag(10)\n}\n",
+            ),
+        ],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    let util_unit = build
+        .units
+        .iter()
+        .find(|unit| !unit.is_entry)
+        .expect("library unit");
+    let util_c = fs::read_to_string(&util_unit.path).expect("read util unit");
+    let entry_c = fs::read_to_string(&build.entry_path).expect("read entry unit");
+
+    assert!(
+        util_c.contains("int64_t f_fast(int64_t p_n) {"),
+        "authored static export elides arena parameter even when constructing a class: {util_c}"
+    );
+    assert!(
+        util_c.contains("static int64_t f_unlabeled_static(int64_t p_n) {"),
+        "unlabeled static export emits an internal arena-elided body: {util_c}"
+    );
+    assert!(
+        util_c.contains(
+            "int64_t f_unlabeled(faber_arena *faber_a, int64_t p_n) {\n    (void)faber_a;\n    return f_unlabeled_static(p_n);\n}"
+        ),
+        "unlabeled export keeps arena parameter wrapper to match FileInterface: {util_c}"
+    );
+    assert!(
+        entry_c.contains("int64_t f_fast(int64_t);"),
+        "importer prototype for static export omits arena: {entry_c}"
+    );
+    assert!(
+        entry_c.contains("f_fast(INT64_C(10))"),
+        "importer call to static export omits faber_a: {entry_c}"
+    );
+    assert!(
+        entry_c.contains("int64_t f_unlabeled(faber_arena *, int64_t);"),
+        "importer prototype for unlabeled export keeps arena: {entry_c}"
+    );
+    assert!(
+        entry_c.contains("f_unlabeled(faber_a, INT64_C(10))"),
+        "importer call to unlabeled export passes faber_a: {entry_c}"
+    );
+}
+
+#[test]
+fn exported_and_imported_static_bounded_list_agrees_on_sret_abi_and_runs_sanitized() {
+    let dir = temp_dir("static-sret-bounded-list");
+    write_units(
+        &dir,
+        &[
+            (
+                "util.fab",
+                "@ public\nfn make_quad(i32 x) static → list<i32, size 4> {\n    mut list<i32, size 4> xs ← [x, x + 1]\n    do { xs.append(x + 2) } catch err { print err }\n    let list<i32, size 4> dup ← copy xs\n    return dup\n}\n\n@ public\nfn tag(i32 n) → string {\n    return \"len=§\"(n)\n}\n",
+            ),
+            (
+                "main.fab",
+                "import from \"./util\" util as u\n\nfn count_static(i32 x) static → i32 {\n    let list<i32, size 4> xs ← u.make_quad(x)\n    print xs\n    return xs.length() ↦ i32 ⊥ 0\n}\n\nmain {\n    let list<i32, size 4> direct ← u.make_quad(10)\n    print direct\n    print u.tag(count_static(3))\n}\n",
+            ),
+        ],
+    );
+    let build =
+        build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
+    let util_unit = build
+        .units
+        .iter()
+        .find(|unit| !unit.is_entry)
+        .expect("library unit");
+    let util_c = fs::read_to_string(&util_unit.path).expect("read util unit");
+    let entry_c = fs::read_to_string(&build.entry_path).expect("read entry unit");
+
+    assert!(
+        util_c.contains(
+            "faber_list_i32 *f_make_quad(faber_sret_list_i32_4 *faber_sret, int32_t p_x) {"
+        ),
+        "exported static bounded-list fn uses caller-owned sret without arena: {util_c}"
+    );
+    assert!(!util_c.contains("faber_static_alloc"), "{util_c}");
+    assert!(
+        entry_c.contains("faber_list_i32 *f_make_quad(faber_sret_list_i32_4 *, int32_t);"),
+        "importer prototype matches exporter sret ABI: {entry_c}"
+    );
+
+    let bin = dir.join("out_bin");
+    let runtime_c = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compile = std::process::Command::new("cc")
+        .arg("-std=c11")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg("-Wno-unused-const-variable")
+        .arg("-Wno-unused-variable")
+        .arg("-Werror")
+        .arg("-fsanitize=undefined,address")
+        .arg("-I")
+        .arg(&runtime_c)
+        .arg(&util_unit.path)
+        .arg(&build.entry_path)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("invoke cc");
+    assert!(
+        compile.status.success(),
+        "sanitized C link failed:\nstderr:\n{}\nutil.c:\n{util_c}\nentry.c:\n{entry_c}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = std::process::Command::new(&bin)
+        .output()
+        .expect("run linked C binary");
+    assert!(
+        run.status.success(),
+        "sanitized C binary failed:\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(run.stdout).expect("utf-8 stdout"),
+        "[10, 11, 12]\n[3, 4, 5]\nlen=3\n"
+    );
+}

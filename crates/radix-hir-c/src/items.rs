@@ -79,6 +79,28 @@ pub(crate) struct Function {
     pub(crate) is_kernel: bool,
     /// Generators, sync or async, expose separate init/resume entry points rather than a C return value.
     pub(crate) generator: bool,
+    /// Whether this function's body settled `static` (including an unmarked `@ public` export
+    /// inferred `static`) and therefore lowers without `faber_a`.
+    pub(crate) is_static_body: bool,
+    /// Whether this function's C signature includes the hidden `faber_arena *` parameter.
+    /// `false` when the module has no arena or when a settled-static function elides it.
+    pub(crate) takes_arena: bool,
+    /// Internal arena-elided C symbol for an unmarked `@ public` export that inferred `static`.
+    /// When `Some`, the exported symbol `name` keeps `faber_arena *` to match `InterfaceCallable.is_static == false`
+    /// and delegates to this internal `static` body; same-module direct calls and thunks target it directly.
+    pub(crate) static_target: Option<String>,
+    /// Caller-owned out-storage layout when a settled-static body returns a pointer-backed aggregate.
+    pub(crate) sret: Option<crate::static_stack::StaticSret>,
+}
+
+impl Function {
+    /// Target C symbol and arena flag for same-module direct calls and function-value thunks.
+    pub(crate) fn direct_call_target(&self) -> (&str, bool) {
+        match &self.static_target {
+            Some(target) => (target.as_str(), false),
+            None => (self.name.as_str(), self.takes_arena),
+        }
+    }
 }
 
 /// What fills an argument a call leaves out, per parameter.
@@ -116,6 +138,10 @@ pub(crate) struct FunctionText {
     prototype: String,
     /// `<ret> f_name(<named params>) {…}\n`.
     definition: String,
+    /// Optional internal arena-elided `static` prototype emitted before an unmarked exported wrapper.
+    static_prototype: Option<String>,
+    /// Optional internal arena-elided `static` body emitted before an unmarked exported wrapper.
+    static_definition: Option<String>,
     /// Another unit imports this function: it defines with external linkage
     /// so the importer's translation unit can call it.
     exported: bool,
@@ -474,6 +500,9 @@ impl Items {
     pub(crate) fn prototypes(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
+            if let Some(static_prototype) = &function.static_prototype {
+                writeln!(out, "static {static_prototype};").ok();
+            }
             let linkage = storage(called, function);
             if function.generator {
                 if let Some((init, resume)) = function.prototype.split_once("\nint ") {
@@ -492,6 +521,9 @@ impl Items {
     pub(crate) fn definitions(&self, called: &FxHashSet<DefId>) -> String {
         let mut out = String::new();
         for function in &self.functions {
+            if let Some(static_definition) = &function.static_definition {
+                writeln!(out, "static {static_definition}").ok();
+            }
             let linkage = storage(called, function);
             if function.generator {
                 if let Some((init, resume)) = function.definition.split_once("\nint ") {
@@ -758,7 +790,15 @@ impl Emitter<'_> {
                 // tensor arguments, so the declaration is emitted like any other.
                 HirItemKind::Function(function) if !function.type_params.is_empty() => {
                     if all_size_params(function) {
-                        self.signature(item.def_id, function, None, None, true, false)?;
+                        self.signature(
+                            item.def_id,
+                            item.def_id,
+                            function,
+                            None,
+                            None,
+                            true,
+                            false,
+                        )?;
                         self.size_param_axes.insert(
                             item.def_id,
                             size_param_axes(function, self.types),
@@ -791,7 +831,15 @@ impl Emitter<'_> {
                     {
                         continue;
                     }
-                    self.signature(item.def_id, function, None, None, false, false)?;
+                    self.signature(
+                        item.def_id,
+                        item.def_id,
+                        function,
+                        None,
+                        None,
+                        false,
+                        false,
+                    )?;
                     functions.push((item.def_id, &**function));
                 }
                 // Constants wait for every signature: a value built with a
@@ -810,6 +858,7 @@ impl Emitter<'_> {
                     if genus.type_params.is_empty() {
                         for method in &genus.methods {
                             self.signature(
+                                method.def_id,
                                 method.def_id,
                                 &method.func,
                                 Some(item.def_id),
@@ -840,6 +889,7 @@ impl Emitter<'_> {
                                     })?;
                                 self.signature(
                                     symbol,
+                                    method.def_id,
                                     &method.func,
                                     Some(item.def_id),
                                     Some(synthetic),
@@ -890,11 +940,14 @@ impl Emitter<'_> {
         for (def_id, function) in functions {
             let raw = self.names.resolve_symbol(function.name);
             let exported = self.exported_functions.contains(raw);
-            let definition = self.definition(def_id, function)?;
+            let (static_definition, definition) = self.definition(def_id, function)?;
+            let (static_prototype, prototype) = self.prototype(def_id)?;
             items.functions.push(FunctionText {
                 def_id,
-                prototype: self.prototype(def_id)?,
+                prototype,
                 definition,
+                static_prototype,
+                static_definition,
                 exported,
                 generator: function.is_generator,
             });
@@ -928,11 +981,14 @@ impl Emitter<'_> {
                 .ok_or_else(|| unsupported("generic function instance without its declaration"))?;
             let raw = self.names.resolve_symbol(function.name);
             let exported = self.exported_functions.contains(raw);
-            let definition = self.definition(synthetic, &function)?;
+            let (static_definition, definition) = self.definition(synthetic, &function)?;
+            let (static_prototype, prototype) = self.prototype(synthetic)?;
             items.functions.push(FunctionText {
                 def_id: synthetic,
-                prototype: self.prototype(synthetic)?,
+                prototype,
                 definition,
+                static_prototype,
+                static_definition,
                 exported,
                 generator: function.is_generator,
             });
@@ -1016,8 +1072,10 @@ impl Emitter<'_> {
                 None => "void".to_owned(),
             };
             let mut slots = Vec::with_capacity(import.params.len() + 1);
-            if self.arena {
+            if import.takes_arena {
                 slots.push("faber_arena *".to_owned());
+            } else if let Some(sret) = &import.sret {
+                slots.push(format!("{} *", sret.c_type()));
             }
             for (class, pointer) in &import.params {
                 let c = self.c_type(*class)?;
@@ -1121,9 +1179,11 @@ impl Emitter<'_> {
     /// # Panics
     /// Panics if a parameter, return, or error type references an invalid type-arena ID, or a
     /// function name lies outside the catalog's interner.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn signature(
         &mut self,
         def_id: DefId,
+        origin_def_id: DefId,
         function: &HirFunction,
         receiver: Option<DefId>,
         instance: Option<DefId>,
@@ -1273,6 +1333,40 @@ impl Emitter<'_> {
             };
             self.items_scope.claim(&format!("{prefix}_{raw}"))
         };
+        let cli_referenced = self
+            .cli
+            .as_ref()
+            .is_some_and(|plan| plan.commands.iter().any(|command| command.def_id == def_id));
+        let inferred_static = function.is_static || self.static_functions.contains(&origin_def_id);
+        let settled_static = if exported {
+            // Cross-module ABI follows the explicit `InterfaceCallable.is_static`
+            // contract (authored `static`), never same-module body inference.
+            function.is_static
+        } else {
+            inferred_static
+        };
+        let is_static_body = inferred_static;
+        let sret = if is_static_body && !function.is_generator {
+            self.static_sret_for_type(function.ret_ty, ret)?
+        } else {
+            None
+        };
+        let needs_arena_wrapper = (exported && !function.is_static) || cli_referenced;
+        if needs_arena_wrapper && inferred_static && sret.is_some() {
+            // An unmarked `@ public` export or CLI entry returning a pointer-backed aggregate
+            // keeps an arena-taking wrapper so external/CLI callers never need `sret`.
+            self.support.need(crate::helpers::Helper::Arena);
+        }
+        let takes_arena = self.arena && (!settled_static || cli_referenced);
+        // An unmarked `@ public` export or CLI command that settled `static` keeps `faber_arena *`
+        // on its external/CLI symbol, but emits its body in an internal arena-elided `static`
+        // function so same-module direct calls and thunks never forward `faber_a`.
+        let static_target =
+            if self.arena && needs_arena_wrapper && inferred_static && !function.is_generator {
+                Some(self.items_scope.claim(&format!("{name}_static")))
+            } else {
+                None
+            };
         self.functions.insert(
             def_id,
             Function {
@@ -1288,6 +1382,10 @@ impl Emitter<'_> {
                 is_kernel: function.is_kernel,
                 generator: function.is_generator,
                 cli_param,
+                is_static_body,
+                takes_arena,
+                static_target,
+                sret,
             },
         );
         self.subst = None;
@@ -1368,7 +1466,7 @@ impl Emitter<'_> {
     ///
     /// # Panics
     /// Panics if a nested function-value signature references an invalid type-arena ID.
-    fn prototype(&self, def_id: DefId) -> Result<String, CodegenError> {
+    fn prototype(&self, def_id: DefId) -> Result<(Option<String>, String), CodegenError> {
         let Some(function) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
@@ -1381,7 +1479,7 @@ impl Emitter<'_> {
             )?;
             let mut init_slots = Vec::new();
             let mut resume_slots = Vec::new();
-            if self.arena {
+            if function.takes_arena {
                 init_slots.push("faber_arena *".to_owned());
                 resume_slots.push("faber_arena *".to_owned());
             }
@@ -1398,44 +1496,66 @@ impl Emitter<'_> {
                 init_slots.join(", ")
             };
             let resume_params = resume_slots.join(", ");
-            return Ok(format!(
-                "void {}_init({init_params})\nint {}_resume({resume_params})",
-                function.name, function.name
+            return Ok((
+                None,
+                format!(
+                    "void {}_init({init_params})\nint {}_resume({resume_params})",
+                    function.name, function.name
+                ),
             ));
         }
         let ret = match function.ret {
             Some(ty) => self.c_type(ty)?,
             None => "void".to_owned(),
         };
-        let mut slots = Vec::with_capacity(function.params.len() + 2);
-        if self.arena {
-            slots.push("faber_arena *".to_owned());
-        }
+        let mut base_slots = Vec::with_capacity(function.params.len() + 2);
         if let Some(genus) = function.receiver {
-            slots.push(self.c_type(Ty::Genus(function.instance.unwrap_or(genus)))?);
+            base_slots.push(self.c_type(Ty::Genus(function.instance.unwrap_or(genus)))?);
         }
         for (ty, pointer) in function.params.iter().zip(&function.pointee) {
             let c = self.c_type(*ty)?;
-            slots.push(if *pointer { format!("{c} *") } else { c });
+            base_slots.push(if *pointer { format!("{c} *") } else { c });
         }
         if function.err.is_some() {
-            slots.push("faber_chan *".to_owned());
+            base_slots.push("faber_chan *".to_owned());
         }
         if let Some(cli_param) = &function.cli_param {
-            slots.push(
+            base_slots.push(
                 cli_param
                     .split_once(' ')
                     .map(|(record, _)| record.to_owned())
                     .unwrap_or_else(|| cli_param.clone()),
             );
         }
-        let params = if slots.is_empty() {
-            "void".to_owned()
-        } else {
-            slots.join(", ")
+        let format_params = |slots: &[String]| {
+            if slots.is_empty() {
+                "void".to_owned()
+            } else {
+                slots.join(", ")
+            }
         };
         let space = if ret.ends_with('*') { "" } else { " " };
-        Ok(format!("{ret}{space}{}({params})", function.name))
+        let static_prototype = function.static_target.as_ref().map(|target| {
+            let mut static_slots = Vec::with_capacity(base_slots.len() + 1);
+            if let Some(sret) = &function.sret {
+                static_slots.push(format!("{} *", sret.c_type()));
+            }
+            static_slots.extend(base_slots.iter().cloned());
+            format!("{ret}{space}{target}({})", format_params(&static_slots))
+        });
+        let mut slots = Vec::with_capacity(base_slots.len() + 1);
+        if function.takes_arena {
+            slots.push("faber_arena *".to_owned());
+        } else if function.static_target.is_none()
+            && let Some(sret) = &function.sret
+        {
+            slots.push(format!("{} *", sret.c_type()));
+        }
+        slots.extend(base_slots);
+        Ok((
+            static_prototype,
+            format!("{ret}{space}{}({})", function.name, format_params(&slots)),
+        ))
     }
 
     /// Write a function body and named signature after all call surfaces are collected.
@@ -1455,11 +1575,24 @@ impl Emitter<'_> {
         &mut self,
         def_id: DefId,
         function: &HirFunction,
-    ) -> Result<String, CodegenError> {
+    ) -> Result<(Option<String>, String), CodegenError> {
         let Some(signature) = self.functions.get(&def_id) else {
             return Err(unsupported("function without a recorded signature"));
         };
-        let (name, param_types, pointees, ret, err, receiver, instance, cli_param, generator) = (
+        let (
+            name,
+            param_types,
+            pointees,
+            ret,
+            err,
+            receiver,
+            instance,
+            cli_param,
+            generator,
+            takes_arena,
+            static_target,
+            sret,
+        ) = (
             signature.name.clone(),
             signature.params.clone(),
             signature.pointee.clone(),
@@ -1469,26 +1602,45 @@ impl Emitter<'_> {
             signature.instance,
             signature.cli_param.clone(),
             signature.generator,
+            signature.takes_arena,
+            signature.static_target.clone(),
+            signature.sret.clone(),
         );
         if generator {
-            return self.generator_definition(
-                def_id,
-                function,
-                &name,
-                &param_types,
-                &pointees,
-                ret,
-            );
+            return Ok((
+                None,
+                self.generator_definition(
+                    def_id,
+                    function,
+                    &name,
+                    &param_types,
+                    &pointees,
+                    ret,
+                    takes_arena,
+                )?,
+            ));
         }
+        let body_takes_arena = takes_arena && static_target.is_none();
+        let body_sret = if body_takes_arena { None } else { sret };
         self.enter_instance(instance);
         self.scope = Namer::program_scope();
         self.loops = 0;
         self.current = Some(def_id);
         self.returns = ret.map_or(Returns::Void, Returns::Value);
-        let (mut params, param_names) =
-            self.definition_parameters(function, &param_types, &pointees, receiver, instance)?;
+        let (mut params, param_names) = self.definition_parameters(
+            function,
+            &param_types,
+            &pointees,
+            receiver,
+            instance,
+            body_takes_arena,
+        )?;
+        if let Some(sret) = &body_sret {
+            params.insert(0, format!("{} *faber_sret", sret.c_type()));
+        }
         // A CLI command's record parameter: claim the binding name and register
         // it so body field reads reach the parser's struct.
+        let mut cli_param_name = None;
         if let Some(param) = &function.cli_args
             && let Some(cli_param) = &cli_param
         {
@@ -1507,6 +1659,7 @@ impl Emitter<'_> {
                 return Err(unsupported("command parameter without a name"));
             };
             params.push(cli_param.clone());
+            cli_param_name = Some(name.to_owned());
             self.cli_bindings
                 .insert(param.def_id, (surface.index, name.to_owned()));
         }
@@ -1517,28 +1670,59 @@ impl Emitter<'_> {
         let Some(block) = &function.body else {
             return Err(not_yet("function without a body"));
         };
-        if function.is_kernel
+        let non_cell_params: Vec<DefId> = function
+            .params
+            .iter()
+            .zip(&pointees)
+            .filter_map(|(param, is_cell)| (!*is_cell).then_some(param.def_id))
+            .collect();
+        let prev_allow_stack = self.allow_static_stack;
+        let prev_sret = std::mem::replace(&mut self.current_sret, body_sret.clone());
+        let saved_fn_decls = std::mem::take(&mut self.fn_stack_decls);
+        self.allow_static_stack = self.current_is_static_body()
+            && self.block_allows_static_stack(
+                block,
+                function.ret_ty,
+                body_sret.is_some(),
+                &non_cell_params,
+            );
+        let body_result = if function.is_kernel
             && matches!(
                 crate::grid::classify_kernel(self, function)?,
                 crate::grid::KernelPlan::LaneLaunch
-            )
-        {
+            ) {
             // A lane kernel lowers as one launch over the chunk pool; the sole lane
             // loop never reaches the ordinary serial statement emitter.
-            self.lane_launch_body(&mut body, function)?;
+            self.lane_launch_body(&mut body, function)
         } else {
-            self.block(&mut body, block)?;
+            self.block(&mut body, block)
+        };
+        self.allow_static_stack = prev_allow_stack;
+        self.current_sret = prev_sret;
+        let fn_decls = std::mem::replace(&mut self.fn_stack_decls, saved_fn_decls);
+        body_result?;
+        if !fn_decls.is_empty() {
+            let mut decl_prelude = String::new();
+            for decl in fn_decls {
+                decl_prelude.push_str("    ");
+                decl_prelude.push_str(&decl);
+                decl_prelude.push('\n');
+            }
+            body.insert_str(0, &decl_prelude);
         }
-        // Under the arena ABI even non-allocating functions take the parameter. Mark it used
-        // when necessary without letting a string literal containing its spelling fool the test.
-        if self.arena && !crate::mentions_arena(&body) {
+        // Under the arena ABI non-static functions keep the arena parameter; mark it used when
+        // necessary without letting a string literal containing its spelling fool the test.
+        if body_takes_arena && !crate::mentions_arena(&body) {
             body.insert_str(0, "    (void)faber_a;\n");
+        }
+        if body_sret.is_some() && !crate::mentions_name(&body, "faber_sret") {
+            body.insert_str(0, "    (void)faber_sret;\n");
         }
         // A parameter the body never reads is still declared (an `optional`
         // slot a callee ignores is one); mark it used so
         // `-Werror=unused-parameter` stays quiet.
-        for name in param_names {
-            if !crate::mentions_name(&body, &name) {
+        for name in &param_names {
+            if !crate::mentions_name(&body, name) {
                 body.insert_str(0, &format!("    (void){name};\n"));
             }
         }
@@ -1579,16 +1763,57 @@ impl Emitter<'_> {
             None => "void".to_owned(),
         };
         let space = if ret_text.ends_with('*') { "" } else { " " };
-        let params = if params.is_empty() {
+        let body_params = if params.is_empty() {
             "void".to_owned()
         } else {
             params.join(", ")
         };
         self.subst = None;
-        Ok(format!("{ret_text}{space}{name}({params}) {{\n{body}}}\n"))
+        if let Some(static_name) = static_target {
+            let static_def =
+                format!("{ret_text}{space}{static_name}({body_params}) {{\n{body}}}\n");
+            let mut wrapper_params = Vec::with_capacity(params.len() + 1);
+            wrapper_params.push("faber_arena *faber_a".to_owned());
+            wrapper_params.extend(params.into_iter().skip(usize::from(body_sret.is_some())));
+            let mut forward = Vec::with_capacity(param_names.len() + 2);
+            let arena_prelude = if let Some(sret) = &body_sret {
+                self.support.need(crate::helpers::Helper::Arena);
+                forward.push("faber_sret".to_owned());
+                format!(
+                    "    {} *faber_sret = faber_alloc(faber_a, sizeof *faber_sret);\n",
+                    sret.c_type()
+                )
+            } else {
+                "    (void)faber_a;\n".to_owned()
+            };
+            forward.extend(param_names);
+            if let Some(cli_name) = cli_param_name {
+                forward.push(cli_name);
+            }
+            if err.is_some() {
+                forward.push("faber_e".to_owned());
+            }
+            let call = format!("{static_name}({})", forward.join(", "));
+            let call_stmt = if ret.is_some() {
+                format!("return {call};")
+            } else {
+                format!("{call};")
+            };
+            let wrapper_def = format!(
+                "{ret_text}{space}{name}({}) {{\n{arena_prelude}    {call_stmt}\n}}\n",
+                wrapper_params.join(", ")
+            );
+            Ok((Some(static_def), wrapper_def))
+        } else {
+            Ok((
+                None,
+                format!("{ret_text}{space}{name}({body_params}) {{\n{body}}}\n"),
+            ))
+        }
     }
 
     /// Emit a generator's frame typedef, initializer, and resumable switch body.
+    #[allow(clippy::too_many_arguments)]
     fn generator_definition(
         &mut self,
         def_id: DefId,
@@ -1597,6 +1822,7 @@ impl Emitter<'_> {
         param_types: &[Ty],
         pointees: &[bool],
         ret: Option<Ty>,
+        takes_arena: bool,
     ) -> Result<String, CodegenError> {
         let element = ret.ok_or_else(|| unsupported("generator without an element class"))?;
         let frame_name = format!("{name}_frame");
@@ -1613,8 +1839,14 @@ impl Emitter<'_> {
             self.loops = 0;
             self.current = Some(def_id);
             self.returns = Returns::Generator(element);
-            let (params, _) =
-                self.definition_parameters(function, param_types, pointees, None, None)?;
+            let (params, _) = self.definition_parameters(
+                function,
+                param_types,
+                pointees,
+                None,
+                None,
+                takes_arena,
+            )?;
             let block = function
                 .body
                 .as_ref()
@@ -1638,14 +1870,14 @@ impl Emitter<'_> {
 
             let mut init_slots = Vec::new();
             let mut resume_slots = Vec::new();
-            if self.arena {
+            if takes_arena {
                 init_slots.push("faber_arena *faber_a".to_owned());
                 resume_slots.push("faber_arena *faber_a".to_owned());
             }
             init_slots.push(format!("{frame_name} *faber_g"));
             resume_slots.push(format!("{frame_name} *faber_g"));
             resume_slots.push(format!("{} *faber_out", self.c_type(element)?));
-            init_slots.extend(params.iter().skip(usize::from(self.arena)).cloned());
+            init_slots.extend(params.iter().skip(usize::from(takes_arena)).cloned());
             let params = if init_slots.is_empty() {
                 "void".to_owned()
             } else {
@@ -1658,7 +1890,7 @@ impl Emitter<'_> {
                 .map(|frame| frame.initializers.join(""))
                 .unwrap_or_default();
             let mut init_body = format!("    *faber_g = ({frame_name}){{0}};\n{initializers}");
-            if self.arena && !crate::mentions_arena(&init_body) {
+            if takes_arena && !crate::mentions_arena(&init_body) {
                 init_body.insert_str(0, "    (void)faber_a;\n");
             }
             let mut resume_body = String::from(
@@ -1666,7 +1898,7 @@ impl Emitter<'_> {
             );
             resume_body.push_str(&body);
             resume_body.push_str("    }\n    faber_g->state = -1;\n    return 0;\n");
-            if self.arena && !crate::mentions_arena(&resume_body) {
+            if takes_arena && !crate::mentions_arena(&resume_body) {
                 resume_body.insert_str(0, "    (void)faber_a;\n");
             }
             if !crate::mentions_name(&resume_body, "faber_out") {
@@ -1698,10 +1930,11 @@ impl Emitter<'_> {
         pointees: &[bool],
         receiver: Option<DefId>,
         instance: Option<DefId>,
+        takes_arena: bool,
     ) -> Result<(Vec<String>, Vec<String>), CodegenError> {
         let mut params = Vec::with_capacity(function.params.len() + 2);
         let mut param_names = Vec::with_capacity(function.params.len());
-        if self.arena {
+        if takes_arena {
             params.push("faber_arena *faber_a".to_owned());
         }
         // `self` lowers to a path to the genus's own definition, while its storage

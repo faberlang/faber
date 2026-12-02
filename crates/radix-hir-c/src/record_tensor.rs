@@ -110,6 +110,11 @@ impl Emitter<'_> {
             .get(&DefId(def_id))
             .ok_or_else(|| unsupported("genus outside the program"))?;
         let c_name = genus.c_name.clone();
+        if self.current_is_static_body() {
+            return Err(not_yet(
+                "record tensor byte decoding in an arena-elided static function",
+            ));
+        }
         let mut decode = String::new();
         writeln!(
             decode,
@@ -129,8 +134,7 @@ impl Emitter<'_> {
                 };
                 let suffix = self.elem_suffix(list_element)?;
                 let c_type = self.elem_list_c_pointer(list_element)?;
-                self.support
-                    .need(Helper::List(list_element, ListOp::Struct));
+                self.support.need(Helper::List(list_element, ListOp::New));
                 let list = format!("faber_record_list{n}_{field_index}");
                 writeln!(
                     decode,

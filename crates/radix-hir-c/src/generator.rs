@@ -166,7 +166,11 @@ impl Emitter<'_> {
         let output = format!("faber_o{serial}");
         let list = format!("faber_l{serial}");
         let init = self.generator_init_call(def_id, &args, &frame)?;
-        let arena = if self.arena { "faber_a, " } else { "" };
+        let callee_takes_arena = self
+            .functions
+            .get(&def_id)
+            .is_some_and(|function| function.takes_arena);
+        let arena = if callee_takes_arena { "faber_a, " } else { "" };
         let text = format!(
             "(__extension__ ({{ {frame_type} {frame} = {{0}}; {element_type} {output}; \
              {list_type} {list} = faber_list_{suffix}_new(faber_a, 0); \

@@ -196,12 +196,20 @@ impl Emitter<'_> {
         if given.len() != declared.len() {
             return Err(unsupported("variant construction with omitted fields"));
         }
-        self.support.need(Helper::Arena);
         let target = format!("faber_t{}", self.temps);
         self.temps += 1;
-        let mut body = format!(
-            "{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); {target}->tag = {tag}; "
-        );
+        let mut body = if self.current_is_static_body() {
+            let slot = self.alloc_static_stack_slot(
+                &c_name,
+                "escaping union payload construction in an arena-elided static function",
+            )?;
+            format!("{c_name} *{target} = &{slot}; {target}->tag = {tag}; ")
+        } else {
+            self.support.need(Helper::Arena);
+            format!(
+                "{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); {target}->tag = {tag}; "
+            )
+        };
         let mut effect = false;
         // Separate assignment statements fix field evaluation order. Do not replace them with a
         // compound initializer whose element evaluation order C leaves unspecified.

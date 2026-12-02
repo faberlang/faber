@@ -823,10 +823,11 @@ fn emit_option_scan(prefix: &str, options: &[&CliField], out: &mut String) {
 /// The whole C CLI support: helpers, help functions, per-surface parsers, and
 /// the subcommand dispatcher when one applies. Definitions only — the caller
 /// places prototypes beside them. `command_symbol` renders a command
-/// definition's claimed C symbol for the dispatcher's calls.
+/// definition's claimed C symbol and whether its direct target expects
+/// `faber_arena *faber_a`.
 pub(crate) fn generate_cli_support(
     plan: &CliPlan,
-    command_symbol: &dyn Fn(DefId) -> Option<String>,
+    command_symbol: &dyn Fn(DefId) -> Option<(String, bool)>,
 ) -> Result<String, crate::CodegenError> {
     let mut out = String::new();
     // The text constructor every parser shares.
@@ -934,7 +935,7 @@ pub(crate) fn cli_prototypes(plan: &CliPlan) -> String {
 /// 2; a dispatched command ends the process with 0.
 fn emit_dispatcher(
     plan: &CliPlan,
-    command_symbol: &dyn Fn(DefId) -> Option<String>,
+    command_symbol: &dyn Fn(DefId) -> Option<(String, bool)>,
 ) -> Result<String, crate::CodegenError> {
     // Longest paths win so nested commands are tested before their prefixes.
     let mut commands: Vec<&CliCommandPlan> = plan.commands.iter().collect();
@@ -978,7 +979,8 @@ fn emit_dispatcher(
          if (faber_words_len == 0) { faber_cli_help(); exit(2); }\n",
     );
     for command in &commands {
-        let symbol = command_symbol(command.def_id).ok_or_else(|| not_yet(ISSUE_MOUNTED))?;
+        let (symbol, takes_arena) =
+            command_symbol(command.def_id).ok_or_else(|| not_yet(ISSUE_MOUNTED))?;
         let mut paths = vec![command.path.clone()];
         for alias in &command.aliases {
             paths.push(
@@ -1012,14 +1014,24 @@ fn emit_dispatcher(
                         call_arguments.push_str(&format!(", __cli_{}", option.c_name));
                     }
                 }
+                let call = if takes_arena {
+                    format!("{symbol}(faber_a, faber_cli_args);")
+                } else {
+                    format!("{symbol}(faber_cli_args);")
+                };
                 out.push_str(&format!(
                     "        {} faber_cli_args = faber_cli_parse_{}(faber_a, {});\n        \
-                     {symbol}(faber_a, faber_cli_args);\n        \
+                     {call}\n        \
                      exit(0);\n",
                     surface.record, command.index, call_arguments
                 ));
             } else {
-                out.push_str(&format!("        {symbol}(faber_a);\n        exit(0);\n"));
+                let call = if takes_arena {
+                    format!("{symbol}(faber_a);")
+                } else {
+                    format!("{symbol}();")
+                };
+                out.push_str(&format!("        {call}\n        exit(0);\n"));
             }
             out.push_str("    }\n");
         }

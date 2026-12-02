@@ -498,15 +498,13 @@ impl Emitter<'_> {
             return Err(not_yet("octeti to vector conversion without endian hint"));
         };
         let (element, width) = target;
-        let list_elem = match element {
-            TensorElem::Sized(
-                crate::ty::IntWidth::U16 | crate::ty::IntWidth::U32 | crate::ty::IntWidth::U64,
-            )
-            | TensorElem::Bits(
-                radix_types::BitsWidth::B16
-                | radix_types::BitsWidth::B32
-                | radix_types::BitsWidth::B64,
-            ) => list_element(element),
+        let lane_bytes: usize = match element {
+            TensorElem::Sized(crate::ty::IntWidth::U16)
+            | TensorElem::Bits(radix_types::BitsWidth::B16) => 2,
+            TensorElem::Sized(crate::ty::IntWidth::U32)
+            | TensorElem::Bits(radix_types::BitsWidth::B32) => 4,
+            TensorElem::Sized(crate::ty::IntWidth::U64)
+            | TensorElem::Bits(radix_types::BitsWidth::B64) => 8,
             _ => {
                 return Err(not_yet("octeti to vector element outside the byte decoder"));
             }
@@ -516,19 +514,31 @@ impl Emitter<'_> {
             return Err(unsupported("octeti to vector source is not a byte list"));
         }
         let declaration = self.bind(&mut bytes)?;
-        let suffix = self.elem_suffix(list_elem)?;
-        let decoded = format!("faber_v{}", self.temps);
-        self.temps += 1;
         let result = format!("faber_v{}", self.temps);
-        self.temps += 1;
+        let lane = format!("faber_i{}", self.temps + 1);
+        let byte_idx = format!("faber_b{}", self.temps + 2);
+        let word = format!("faber_w{}", self.temps + 3);
+        self.temps += 4;
         let carrier = carrier_name(element, width);
-        self.support.need(Helper::List(list_elem, ListOp::New));
+        let lane_c_type = element.c_type();
+        self.support.need(Helper::List(
+            Elem::Bits(radix_types::BitsWidth::B8),
+            ListOp::Struct,
+        ));
         self.support.need(Helper::Trap);
-        let be = if be { "true" } else { "false" };
+        let shift = if be {
+            format!("(size_t)({lane_bytes} - 1 - {byte_idx})")
+        } else {
+            byte_idx.clone()
+        };
         let text = format!(
-            "(__extension__ ({{ {declaration} faber_list_{suffix} *{decoded} = faber_bytes_to_{suffix}(faber_a, {bytes}, {be}); if ({decoded}->len != {width}) {trap}; {carrier} {result}; memcpy({result}.lanes, {decoded}->items, sizeof {result}.lanes); {result}; }}))",
+            "(__extension__ ({{ {declaration} if (({bytes})->len % {lane_bytes} != 0) {len_trap}; if (({bytes})->len / {lane_bytes} != {width}) {width_trap}; {carrier} {result}; for (size_t {lane} = 0; {lane} < {width}; ++{lane}) {{ uint64_t {word} = 0; for (size_t {byte_idx} = 0; {byte_idx} < {lane_bytes}; ++{byte_idx}) {{ {word} |= (uint64_t)({bytes})->items[{lane} * {lane_bytes} + {byte_idx}] << ({shift} * 8); }} {result}.lanes[{lane}] = ({lane_c_type}){word}; }} {result}; }}))",
             bytes = bytes.text,
-            trap = crate::trap::c_trap_lit(
+            len_trap = crate::trap::c_trap_lit(
+                "bits list length mismatch",
+                radix_runtime_contract::trap::TrapKind::Conversion,
+            ),
+            width_trap = crate::trap::c_trap_lit(
                 "octeti to vector width mismatch",
                 radix_runtime_contract::trap::TrapKind::Conversion,
             ),

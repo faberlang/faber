@@ -97,6 +97,7 @@ fn plain_function_fact(numerus: TypeId) -> CImportedFunction {
         }],
         ret: Some(numerus),
         err: None,
+        is_static: false,
         unsupported_reason: None,
     }
 }

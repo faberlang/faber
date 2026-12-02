@@ -1,10 +1,11 @@
 //! Fixed-shape floating matrix carriers and host operations for the C backend.
 //!
-//! Matrix values are pointers to arena-owned fixed-layout structs. Their cells remain in
-//! row-major order, and optional inverses use null as the absence sentinel. The admission
-//! boundary is deliberately narrow: literal 2-D shapes with at most 256 cells and f32/f64
-//! elements; the implemented operations are the glyph corpus surface, matrix-vector apply,
-//! transpose, and analytic 2x2 inverse.
+//! Matrix values are inline by-value fixed-layout C structs (matching register-class matrix
+//! value semantics, with zero arena allocation). Their cells remain in row-major order, and
+//! optional inverses use a `{ bool has; <matrix> value; }` struct. The admission boundary is
+//! deliberately narrow: literal 2-D shapes with at most 256 cells and f32/f64 elements; the
+//! implemented operations are the glyph corpus surface, matrix-vector apply, transpose, and
+//! analytic 2x2 inverse.
 
 use crate::Emitter;
 use crate::error::{not_yet, unsupported};
@@ -17,6 +18,10 @@ use std::fmt::Write as _;
 
 pub(crate) fn carrier_name(element: TensorElem, rows: u8, columns: u8) -> String {
     format!("faber_matrix_{}x{rows}x{columns}", element.marker())
+}
+
+pub(crate) fn opt_carrier_name(element: TensorElem, rows: u8, columns: u8) -> String {
+    format!("faber_opt_matrix_{}x{rows}x{columns}", element.marker())
 }
 
 fn element_formatter(element: TensorElem) -> (&'static str, usize) {
@@ -33,11 +38,17 @@ impl Emitter<'_> {
         let mut out = String::new();
         for &(element, rows, columns) in &self.matrices {
             let name = carrier_name(element, rows, columns);
+            let opt_name = opt_carrier_name(element, rows, columns);
             let cells = usize::from(rows) * usize::from(columns);
             writeln!(
                 out,
                 "typedef struct {name} {{ {} cells[{cells}]; }} {name};",
                 element.c_type()
+            )
+            .ok();
+            writeln!(
+                out,
+                "typedef struct {opt_name} {{ bool has; {name} value; }} {opt_name};"
             )
             .ok();
         }
@@ -50,7 +61,7 @@ impl Emitter<'_> {
             writeln!(
                 out,
                 "static inline __attribute__((unused)) const char *{name}_text(\
-                 {name} *value, char *buffer) {{"
+                 {name} value, char *buffer) {{"
             )
             .ok();
             out.push_str("    size_t at = 0;\n    size_t row;\n    size_t column;\n    buffer[at++] = '[';\n");
@@ -63,7 +74,7 @@ impl Emitter<'_> {
             .ok();
             writeln!(
                 out,
-                "            char lane_buffer[{lane_buffer}];\n            const char *text = {formatter}(value->cells[row * {columns} + column], lane_buffer);\n            size_t length = strlen(text);"
+                "            char lane_buffer[{lane_buffer}];\n            const char *text = {formatter}(value.cells[row * {columns} + column], lane_buffer);\n            size_t length = strlen(text);"
             )
             .ok();
             out.push_str("            if (column > 0) { buffer[at++] = ','; buffer[at++] = ' '; }\n            memcpy(buffer + at, text, length);\n            at += length;\n        }\n        buffer[at++] = ']';\n    }\n    buffer[at++] = ']';\n    buffer[at] = '\\0';\n    return buffer;\n}\n");
@@ -213,7 +224,7 @@ impl Emitter<'_> {
         self.support.need(Helper::Trap);
         let route = "faber_trap(\"tensor get invalid index\");";
         let text = format!(
-            "(__extension__ ({{ if ({} < 0 || {} >= INT64_C({rows}) || {} < 0 || {} >= INT64_C({columns})) {{ {route} }} ({})->cells[(size_t){} * {columns} + (size_t){}]; }}))",
+            "(__extension__ ({{ if ({} < 0 || {} >= INT64_C({rows}) || {} < 0 || {} >= INT64_C({columns})) {{ {route} }} ({}).cells[(size_t){} * {columns} + (size_t){}]; }}))",
             row.text, row.text, column.text, column.text, matrix.text, row.text, column.text
         );
         Ok(Operand::new(wrap(&prelude, &text), Value::from(element.ty())).with_effect(effect))
@@ -268,16 +279,15 @@ impl Emitter<'_> {
         if cells.len() != usize::from(rows) * usize::from(columns) {
             return Err(unsupported("matrix construction cell count mismatch"));
         }
-        self.matrices.insert((element, rows, columns));
-        self.support.need(Helper::Arena);
+        self.need_class(Ty::Matrix(element, rows, columns));
         let effect = cells.iter().any(|cell| cell.effect);
         let prelude = self.sequence(&mut cells)?;
         let name = carrier_name(element, rows, columns);
         let result = format!("faber_m{}", self.temps);
         self.temps += 1;
-        let mut body = format!("{name} *{result} = faber_alloc(faber_a, sizeof *{result}); ");
+        let mut body = format!("{name} {result}; ");
         for (index, cell) in cells.iter().enumerate() {
-            write!(body, "{result}->cells[{index}] = {}; ", cell.text).ok();
+            write!(body, "{result}.cells[{index}] = {}; ", cell.text).ok();
         }
         body.push_str(&result);
         Ok(Operand::new(
@@ -310,15 +320,14 @@ impl Emitter<'_> {
                 if rows != left_width || columns != right_width || element != left_element {
                     return Err(unsupported("matrix outer product result shape mismatch"));
                 }
-                self.matrices.insert((element, rows, columns));
-                self.support.need(Helper::Arena);
+                self.need_class(Ty::Matrix(element, rows, columns));
                 let matrix = carrier_name(element, rows, columns);
                 let result = format!("faber_m{}", self.temps);
                 let row = format!("faber_i{}", self.temps + 1);
                 let column = format!("faber_j{}", self.temps + 2);
                 self.temps += 3;
                 let text = format!(
-                    "(__extension__ ({{ {matrix} *{result} = faber_alloc(faber_a, sizeof *{result}); size_t {row}; size_t {column}; for ({row} = 0; {row} < {rows}; {row}++) for ({column} = 0; {column} < {columns}; {column}++) {result}->cells[{row} * {columns} + {column}] = ({}).lanes[{row}] * ({}).lanes[{column}]; {result}; }}))",
+                    "(__extension__ ({{ {matrix} {result}; size_t {row}; size_t {column}; for ({row} = 0; {row} < {rows}; {row}++) for ({column} = 0; {column} < {columns}; {column}++) {result}.cells[{row} * {columns} + {column}] = ({}).lanes[{row}] * ({}).lanes[{column}]; {result}; }}))",
                     lhs.text, rhs.text
                 );
                 Ok(
@@ -350,14 +359,13 @@ impl Emitter<'_> {
                 {
                     return Err(unsupported("matrix operator result shape mismatch"));
                 }
-                self.matrices.insert((left_element, out_rows, out_columns));
-                self.support.need(Helper::Arena);
+                self.need_class(Ty::Matrix(left_element, out_rows, out_columns));
                 let matrix = carrier_name(left_element, out_rows, out_columns);
                 let result = format!("faber_m{}", self.temps);
                 self.temps += 1;
                 let text = if op == HirBinOp::Hadamard {
                     format!(
-                        "(__extension__ ({{ {matrix} *{result} = faber_alloc(faber_a, sizeof *{result}); size_t i; for (i = 0; i < {}; i++) {result}->cells[i] = {}->cells[i] * {}->cells[i]; {result}; }}))",
+                        "(__extension__ ({{ {matrix} {result}; size_t i; for (i = 0; i < {}; i++) {result}.cells[i] = ({}).cells[i] * ({}).cells[i]; {result}; }}))",
                         usize::from(out_rows) * usize::from(out_columns),
                         lhs.text,
                         rhs.text
@@ -368,7 +376,7 @@ impl Emitter<'_> {
                     let k = format!("faber_k{}", self.temps + 2);
                     self.temps += 3;
                     format!(
-                        "(__extension__ ({{ {matrix} *{result} = faber_alloc(faber_a, sizeof *{result}); size_t {row}; size_t {column}; size_t {k}; for ({row} = 0; {row} < {out_rows}; {row}++) for ({column} = 0; {column} < {out_columns}; {column}++) {{ double accum = 0.0; for ({k} = 0; {k} < {inner}; {k}++) accum += (double){}->cells[{row} * {inner} + {k}] * (double){}->cells[{k} * {out_columns} + {column}]; {result}->cells[{row} * {out_columns} + {column}] = ({})accum; }} {result}; }}))",
+                        "(__extension__ ({{ {matrix} {result}; size_t {row}; size_t {column}; size_t {k}; for ({row} = 0; {row} < {out_rows}; {row}++) for ({column} = 0; {column} < {out_columns}; {column}++) {{ double accum = 0.0; for ({k} = 0; {k} < {inner}; {k}++) accum += (double)({}).cells[{row} * {inner} + {k}] * (double)({}).cells[{k} * {out_columns} + {column}]; {result}.cells[{row} * {out_columns} + {column}] = ({})accum; }} {result}; }}))",
                         lhs.text,
                         rhs.text,
                         left_element.c_type()
@@ -399,7 +407,7 @@ impl Emitter<'_> {
                 let cells = usize::from(rows) * usize::from(columns);
                 let negate = matches!(op, HirBinOp::NotEq | HirBinOp::StrictNotEq);
                 let text = format!(
-                    "(__extension__ ({{ bool {equal} = true; size_t {index}; for ({index} = 0; {index} < {cells}; {index}++) {equal} = {equal} && ({}->cells[{index}] == {}->cells[{index}]); {}{equal}; }}))",
+                    "(__extension__ ({{ bool {equal} = true; size_t {index}; for ({index} = 0; {index} < {cells}; {index}++) {equal} = {equal} && (({}).cells[{index}] == ({}).cells[{index}]); {}{equal}; }}))",
                     lhs.text,
                     rhs.text,
                     if negate { "!" } else { "" }
@@ -446,7 +454,7 @@ impl Emitter<'_> {
         match (name, args) {
             ("longitudo" | "length", []) => Ok(Operand::new(
                 wrap(
-                    &receiver_prelude,
+                    &format!("{receiver_prelude}(void){}; ", matrix.text),
                     &format!("((int64_t){rows} * (int64_t){columns})"),
                 ),
                 Value::Int,
@@ -458,15 +466,14 @@ impl Emitter<'_> {
                 if element != out_element || out_rows != columns || out_columns != rows {
                     return Err(unsupported("matrix transpose result shape mismatch"));
                 }
-                self.matrices.insert((element, out_rows, out_columns));
-                self.support.need(Helper::Arena);
+                self.need_class(Ty::Matrix(element, out_rows, out_columns));
                 let output = carrier_name(element, out_rows, out_columns);
                 let result = format!("faber_m{}", self.temps);
                 let row = format!("faber_i{}", self.temps + 1);
                 let column = format!("faber_j{}", self.temps + 2);
                 self.temps += 3;
                 let text = format!(
-                    "(__extension__ ({{ {output} *{result} = faber_alloc(faber_a, sizeof *{result}); size_t {row}; size_t {column}; for ({row} = 0; {row} < {out_rows}; {row}++) for ({column} = 0; {column} < {out_columns}; {column}++) {result}->cells[{row} * {out_columns} + {column}] = {}->cells[{column} * {columns} + {row}]; {result}; }}))",
+                    "(__extension__ ({{ {output} {result}; size_t {row}; size_t {column}; for ({row} = 0; {row} < {out_rows}; {row}++) for ({column} = 0; {column} < {out_columns}; {column}++) {result}.cells[{row} * {out_columns} + {column}] = ({}).cells[{column} * {columns} + {row}]; {result}; }}))",
                     matrix.text
                 );
                 Ok(Operand::new(
@@ -504,7 +511,7 @@ impl Emitter<'_> {
                         let terms = (0..columns)
                             .map(|column| {
                                 format!(
-                                    "(double){}->cells[{}] * (double)({}).lanes[{column}]",
+                                    "(double)({}).cells[{}] * (double)({}).lanes[{column}]",
                                     matrix.text,
                                     usize::from(row) * usize::from(columns) + usize::from(column),
                                     vector.text
@@ -556,13 +563,12 @@ impl Emitter<'_> {
         if (element, rows, columns) != (out_element, out_rows, out_columns) {
             return Err(unsupported("matrix inverse result shape mismatch"));
         }
-        self.matrices.insert((element, rows, columns));
-        self.support.need(Helper::Arena);
-        let name = carrier_name(element, rows, columns);
+        self.need_class(Ty::Matrix(element, rows, columns));
+        let opt_name = opt_carrier_name(element, rows, columns);
         let result = format!("faber_m{}", self.temps);
         self.temps += 1;
         let text = format!(
-            "(__extension__ ({{ double a = (double){}->cells[0]; double b = (double){}->cells[1]; double c = (double){}->cells[2]; double d = (double){}->cells[3]; double det = a * d - b * c; {name} *{result} = NULL; if (det != 0.0) {{ {result} = faber_alloc(faber_a, sizeof *{result}); {result}->cells[0] = ({}) (d / det); {result}->cells[1] = ({}) (-b / det); {result}->cells[2] = ({}) (-c / det); {result}->cells[3] = ({}) (a / det); }} {result}; }}))",
+            "(__extension__ ({{ double a = (double)({}).cells[0]; double b = (double)({}).cells[1]; double c = (double)({}).cells[2]; double d = (double)({}).cells[3]; double det = a * d - b * c; {opt_name} {result} = {{0}}; if (det != 0.0) {{ {result}.has = true; {result}.value.cells[0] = ({}) (d / det); {result}.value.cells[1] = ({}) (-b / det); {result}.value.cells[2] = ({}) (-c / det); {result}.value.cells[3] = ({}) (a / det); }} {result}; }}))",
             matrix.text,
             matrix.text,
             matrix.text,

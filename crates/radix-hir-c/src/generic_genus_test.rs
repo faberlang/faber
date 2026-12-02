@@ -64,11 +64,11 @@ fn a_generic_genus_method_parameter_and_result_follow_the_instance() {
     );
     // The setter's parameter and the getter's result are the instance's own class.
     assert!(
-        code.contains("g_Box_0_set(faber_arena *faber_a, g_Box_0 *faber_self, int64_t p_next)"),
+        code.contains("g_Box_0_set(g_Box_0 *faber_self, int64_t p_next)"),
         "{code}"
     );
     assert!(
-        code.contains("g_Box_1_set(faber_arena *faber_a, g_Box_1 *faber_self, const char *p_next)"),
+        code.contains("g_Box_1_set(g_Box_1 *faber_self, const char *p_next)"),
         "{code}"
     );
 }
@@ -144,14 +144,8 @@ fn a_generic_function_over_an_instance_is_emitted_once_per_argument_list() {
     );
     // Each concrete argument list gets its own copy, with the instance's own
     // layout as the parameter's carrier.
-    assert!(
-        code.contains("f_valor(faber_arena *faber_a, g_Box_0 *p_b)"),
-        "{code}"
-    );
-    assert!(
-        code.contains("f_valor_1(faber_arena *faber_a, g_Box_1 *p_b)"),
-        "{code}"
-    );
+    assert!(code.contains("f_valor(g_Box_0 *p_b)"), "{code}");
+    assert!(code.contains("f_valor_1(g_Box_1 *p_b)"), "{code}");
     // The copies read the field of the layout their substitution named.
     assert!(code.contains("return (p_b)->m_value;"), "{code}");
 }
@@ -162,8 +156,8 @@ fn repeated_generic_function_calls_reuse_one_copy() {
         "class Box<T> {\n    mut T value\n}\nfn valor<T>(Box<T> b) → T { return b.value }\nmain {\n    let Box<int> first ← Box<int> { value = 1 }\n    let Box<int> second ← Box<int> { value = 2 }\n    print valor<int>(first)\n    print valor<int>(second)\n}",
     );
     // One prototype and one definition for the shared argument list.
-    assert_eq!(code.matches("f_valor(faber_arena").count(), 2, "{code}");
-    assert_eq!(code.matches("f_valor(faber_a").count(), 4, "{code}");
+    assert_eq!(code.matches("f_valor(g_Box_0 *").count(), 2, "{code}");
+    assert_eq!(code.matches("f_valor(l_").count(), 2, "{code}");
 }
 
 #[test]

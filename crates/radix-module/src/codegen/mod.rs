@@ -2407,6 +2407,10 @@ fn generate_c_from_analyzed(
             .iter()
             .map(|(site, route)| (*site, *route)),
     );
+    if let Some(report) = analysis.callable_discipline() {
+        r#gen.set_static_functions(crate::semantic::passes::callable_discipline::settled_static_defs(hir, report));
+        r#gen.set_static_closures(crate::semantic::passes::callable_discipline::settled_static_closures(report));
+    }
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     let code = match host_worker_count {
         Some(count) => c::with_host_worker_count(output.code, count),
@@ -2428,6 +2432,7 @@ fn generate_c_from_analyzed(
 /// Returns `CodegenError` if `hir-c` is disabled, shared type/leaf checks reject
 /// the input, or emission rejects a surface beyond the C narrow slice.
 #[cfg(feature = "hir-c")]
+#[allow(clippy::too_many_arguments)]
 pub fn generate_c_cli(
     hir: &HirModule,
     types: &TypeTable,
@@ -2435,6 +2440,7 @@ pub fn generate_c_cli(
     cli_program: &crate::cli::CliProgram,
     presentation: &radix_hir::HirPresentation,
     tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
+    callable_discipline: &crate::semantic::passes::callable_discipline::CallableDisciplineReport,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
     {
@@ -2464,6 +2470,13 @@ pub fn generate_c_cli(
                 .iter()
                 .map(|(site, route)| (*site, *route)),
         );
+        r#gen.set_static_functions(crate::semantic::passes::callable_discipline::settled_static_defs(
+            &hir,
+            callable_discipline,
+        ));
+        r#gen.set_static_closures(crate::semantic::passes::callable_discipline::settled_static_closures(
+            callable_discipline,
+        ));
         // Command definitions resolve against this module's own function
         // items; a command the module lacks fails the plan build.
         let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {

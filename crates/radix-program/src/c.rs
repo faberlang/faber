@@ -368,6 +368,7 @@ fn unit_plans(package: &AnalyzedProgram) -> Result<Plans, Vec<Diagnostic>> {
                         .collect(),
                     ret: Some(signature.ret),
                     err: signature.err,
+                    is_static: signature.is_static,
                     unsupported_reason,
                 },
             );
@@ -406,6 +407,17 @@ fn emit_unit(
             .discards
             .iter()
             .map(|binding| binding.expr_id),
+    );
+    emitter.set_static_functions(
+        radix_module::semantic::passes::callable_discipline::settled_static_defs(
+            &unit.analysis.hir,
+            &unit.analysis.callable_discipline,
+        ),
+    );
+    emitter.set_static_closures(
+        radix_module::semantic::passes::callable_discipline::settled_static_closures(
+            &unit.analysis.callable_discipline,
+        ),
     );
     // Every unit of the set is package emission, entry or not, so the
     // export-surface annotations are ignorable across the whole package —

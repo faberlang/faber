@@ -4,12 +4,15 @@
 //! module does not decide which operations are pure or static.
 
 use handroll::FxHashMap;
-use radix_hir::DefId;
+use radix_hir::{DefId, HirId};
 use radix_lexer::Symbol;
 
+/// Pure/static discipline flags for one callable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Discipline {
+pub struct Discipline {
+    /// Whether the callable is pure (`purus`).
     pub is_pure: bool,
+    /// Whether the callable is allocation-free (`generis` / `static`).
     pub is_static: bool,
 }
 
@@ -25,11 +28,17 @@ impl Discipline {
     }
 }
 
+/// Same-module callable identity in a [`CallableDisciplineReport`].
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum CallableKey {
+pub enum CallableKey {
+    /// Top-level function identified by its item `DefId`.
     Function(DefId),
+    /// Struct method identified by owning struct `DefId` and method name symbol.
     Method(DefId, Symbol),
+    /// Interface method identified by owning interface `DefId` and method name symbol.
     InterfaceMethod(DefId, Symbol),
+    /// Closure expression identified by its expression `HirId`.
+    Closure(HirId),
 }
 
 pub(crate) struct CallableFacts {
@@ -40,13 +49,17 @@ pub(crate) struct CallableFacts {
     pub callees: Vec<CallableKey>,
 }
 
+/// Authored and settled fixed-point discipline flags for one callable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CallableDiscipline {
+pub struct CallableDiscipline {
+    /// Flags written directly in source.
     pub authored: Discipline,
+    /// Flags settled by same-module fixed-point inference.
     pub settled: Discipline,
 }
 
-pub(crate) type CallableDisciplineReport = FxHashMap<CallableKey, CallableDiscipline>;
+/// Per-callable authored and settled discipline facts for one analyzed module.
+pub type CallableDisciplineReport = FxHashMap<CallableKey, CallableDiscipline>;
 
 /// Compute the greatest fixed point. Missing local targets are conservative.
 pub(super) fn settle(facts: &FxHashMap<CallableKey, CallableFacts>) -> CallableDisciplineReport {

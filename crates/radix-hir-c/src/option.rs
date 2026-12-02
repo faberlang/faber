@@ -250,7 +250,7 @@ impl Emitter<'_> {
             return Err(unsupported("null where no optional is expected"));
         };
         self.need_class(Ty::Opt(inner));
-        let text = match inner.scalar_struct() {
+        let text = match inner.value_opt_struct() {
             Some(name) => format!("(({name}){{0}})"),
             None => "NULL".to_owned(),
         };
@@ -264,7 +264,7 @@ impl Emitter<'_> {
     /// subsequent stores know this operand already has that representation.
     pub(crate) fn some_value(&mut self, value: &Operand, inner: Inner) -> Operand {
         self.need_class(Ty::Opt(inner));
-        let text = match inner.scalar_struct() {
+        let text = match inner.value_opt_struct() {
             Some(name) => format!("(({name}){{1, {}}})", value.text),
             None => value.text.clone(),
         };
@@ -384,7 +384,7 @@ impl Emitter<'_> {
         let effect = l.effect || r.effect;
         let (prelude, present, result) = if r.value == Value::Opt(inner) {
             // `a coalesce b` with `b` optional too: still optional.
-            match inner.scalar_struct() {
+            match inner.value_opt_struct() {
                 Some(name) => (
                     format!("{name} {t} = {}; ", l.text),
                     format!("{t}.has"),
@@ -397,7 +397,7 @@ impl Emitter<'_> {
                 ),
             }
         } else if r.value == Value::from(class) {
-            match inner.scalar_struct() {
+            match inner.value_opt_struct() {
                 Some(name) => (
                     format!("{name} {t} = {}; ", l.text),
                     format!("{t}.has"),
@@ -448,7 +448,7 @@ impl Emitter<'_> {
                 radix_runtime_contract::trap::TrapKind::ProgramLogic,
             )
         );
-        let (text, form) = match inner.scalar_struct() {
+        let (text, form) = match inner.value_opt_struct() {
             Some(name) => (
                 format!(
                     "{name} {t} = {}; if (!{t}.has) {{ {abort} }} {t}.value;",
@@ -519,7 +519,7 @@ impl Emitter<'_> {
         self.temps += 1;
         let t = format!("faber_c{n}");
         let class = inner.ty();
-        let (declaration, present, payload) = match inner.scalar_struct() {
+        let (declaration, present, payload) = match inner.value_opt_struct() {
             Some(name) => {
                 let read = format!("{t}.value");
                 let payload = if class == Ty::Bool {
@@ -540,8 +540,11 @@ impl Emitter<'_> {
         // A character payload is a code point in the integer slot, but displays as
         // the Unicode scalar itself rather than its number.
         let shown = if class == Ty::Char {
-            self.support.need(Helper::TextAlloc);
-            format!("faber_char_text(faber_a, (uint32_t)({}))", payload.text)
+            self.support.need(Helper::Text);
+            format!(
+                "faber_char_text_into((uint32_t)({}), (char[5]){{0}})",
+                payload.text
+            )
         } else {
             self.show(&payload)?
         };

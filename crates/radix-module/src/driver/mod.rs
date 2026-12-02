@@ -680,6 +680,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 cli_program,
                 &analysis.presentation,
                 &analysis.tensor_edge_policies,
+                &analysis.callable_discipline,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {
@@ -2088,6 +2089,10 @@ pub struct AnalyzedModule {
     /// compilation policy.
     pub kernel_eligibility: semantic::passes::kernel_eligibility::KernelEligibilityReport,
 
+    /// Settled same-module callable discipline facts (`pure` / `static`) from
+    /// fixed-point inference, kept outside authored HIR flags.
+    pub callable_discipline: semantic::passes::callable_discipline::CallableDisciplineReport,
+
     /// Shifted-view dispatch and generic provider facts from the same typed-HIR run.
     pub tensor_edge_policies: radix_hir::TensorEdgePolicyTable,
 
@@ -2278,6 +2283,7 @@ impl AnalyzedModule {
             dead_call_defaults: Vec::new(),
             kernel_requirements: semantic::passes::kernel_requirements::KernelRequirementsReport::default(),
             kernel_eligibility,
+            callable_discipline: semantic::passes::callable_discipline::CallableDisciplineReport::default(),
             tensor_edge_policies,
             resolver,
             hir,
@@ -2393,6 +2399,10 @@ impl CodegenAnalysis for AnalyzedModule {
 
     fn deprecations(&self) -> Option<&radix_hir::HirDeprecationTable> {
         Some(&self.deprecations)
+    }
+
+    fn callable_discipline(&self) -> Option<&semantic::passes::callable_discipline::CallableDisciplineReport> {
+        Some(&self.callable_discipline)
     }
 
     fn module_identity(&self) -> Option<&semantic::file_interface::InterfaceLibraryIdentity> {
@@ -3950,6 +3960,7 @@ fn analyzed_unit_from_semantic(
     let libraries = LibraryRegistry::default();
     let shape_obligations = semantic_result.shape_obligations.clone();
     let dead_call_defaults = semantic_result.dead_call_defaults.clone();
+    let callable_discipline = semantic_result.callable_discipline;
     let parts = semantic::AnalyzedApplicationParts {
         hir,
         types: semantic_result.types,
@@ -3993,6 +4004,7 @@ fn analyzed_unit_from_semantic(
         dead_call_defaults,
         kernel_requirements: fields.kernel_requirements,
         kernel_eligibility: fields.kernel_eligibility,
+        callable_discipline,
         tensor_edge_policies: fields.tensor_edge_policies,
         resolver: fields.resolver,
         cli_program,

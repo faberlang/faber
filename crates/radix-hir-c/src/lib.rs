@@ -19,6 +19,22 @@
 //! emission with a hidden arena parameter. Package callers must coordinate that decision across all
 //! translation units; `generate_package_unit` exposes the discovery result without automatically
 //! repeating the pass.
+//!
+//! When the module or package uses an arena, per-function arena elision omits the hidden
+//! `faber_arena *faber_a` parameter from every settled-static same-module function and method
+//! (both explicitly authored `static` and same-module inferred `static`) and from their direct
+//! call sites. Cross-module exports and imports decide strictly from the explicit
+//! `InterfaceCallable.is_static` signature flag (never cross-module body inference): an unmarked
+//! `@ public` export inferred `static` emits an internal arena-elided `static` implementation and
+//! a thin external-linkage wrapper that discards `faber_a`, while same-module direct calls and
+//! thunks target the internal arena-elided body. The first-class function-value ABI
+//! (`func_code_type`, closure signatures, and `function_thunk` signatures) stays module-uniform
+//! and retains the `faber_arena *` parameter whenever the module enables the arena; settled-static
+//! closures and thunks targeting static functions discard `faber_a` and never dereference it, so
+//! indirect calls from a static body safely pass `NULL` in that uniform slot. Per-value static
+//! function-pointer ABI specialization is a deliberate limitation kept out of this module-uniform
+//! value carrier.
+//!
 //! A library module omits `main` and rejects constants needing run-time initialization. Otherwise
 //! `main` owns the root arena when one is required; absent entry HIR emits a program that traps.
 //!
@@ -34,6 +50,8 @@
 mod cli;
 mod closure;
 mod conversio;
+mod copy;
+mod display;
 mod enumeration;
 mod error;
 mod expr;
@@ -58,6 +76,7 @@ mod range;
 mod record_tensor;
 mod regex;
 mod set;
+mod static_stack;
 mod stmt;
 mod switch;
 mod tensor;
@@ -145,6 +164,8 @@ mod reject_test;
 mod set_membership_test;
 #[cfg(test)]
 mod sized_test;
+#[cfg(test)]
+mod static_arena_elision_test;
 #[cfg(test)]
 mod tensor_axis_test;
 #[cfg(test)]
@@ -242,6 +263,9 @@ pub struct CImportedFunction {
     /// Declared alternate-exit payload in the importer's arena; `None` means no error channel.
     /// Any `Some` currently rejects a reached imported call.
     pub err: Option<radix_types::TypeId>,
+    /// Explicit cross-module `static` (`generis`) flag from `InterfaceCallable.is_static`.
+    /// When `true`, the exporting definition omits `faber_arena *` and direct calls omit `faber_a`.
+    pub is_static: bool,
     /// Named rejection to return before signature classification, for example an async,
     /// generator, or generic export. `None` permits the remaining subset checks, not all calls.
     pub unsupported_reason: Option<&'static str>,
@@ -292,6 +316,12 @@ pub struct CCodegen<'a> {
     discard_binding_exprs: FxHashSet<HirId>,
     /// Semantic word-division route rows keyed by binary-expression identity.
     word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
+    /// Same-module function and struct-method `DefId`s settled as `static` (`generis`)
+    /// by `radix_semantic::passes::callable_discipline`.
+    static_functions: FxHashSet<DefId>,
+    /// Closure expression `HirId`s settled as `static` (`generis`) by
+    /// `radix_semantic::passes::callable_discipline`.
+    static_closures: FxHashSet<HirId>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -312,6 +342,8 @@ impl<'a> CCodegen<'a> {
             cli: None,
             discard_binding_exprs: FxHashSet::default(),
             word_routes: FxHashMap::default(),
+            static_functions: FxHashSet::default(),
+            static_closures: FxHashSet::default(),
         }
     }
 
@@ -343,6 +375,26 @@ impl<'a> CCodegen<'a> {
         routes: impl IntoIterator<Item = (HirId, radix_hir::WordRouteFact)>,
     ) {
         self.word_routes = routes.into_iter().collect();
+    }
+
+    /// Install settled same-module `static` (`generis`) function and method `DefId`s.
+    ///
+    /// IDs must belong to this module's HIR. Under the arena ABI, matching callables emit
+    /// arena-free bodies with no `faber_arena *faber_a` parameter. Exported callables follow
+    /// their authored `is_static` flag on the external C symbol so they agree with
+    /// `InterfaceCallable.is_static`; unmarked exports inferred `static` emit an internal
+    /// arena-elided body plus a thin external wrapper that discards `faber_a`.
+    pub fn set_static_functions(&mut self, defs: impl IntoIterator<Item = DefId>) {
+        self.static_functions = defs.into_iter().collect();
+    }
+
+    /// Install settled `static` (`generis`) closure expression `HirId`s.
+    ///
+    /// Matching closures retain the module-uniform function-value signature (`faber_arena *faber_a`)
+    /// but emit arena-free bodies that discard `faber_a` so indirect calls from static callers
+    /// safely pass `NULL`.
+    pub fn set_static_closures(&mut self, closures: impl IntoIterator<Item = HirId>) {
+        self.static_closures = closures.into_iter().collect();
     }
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
@@ -805,7 +857,7 @@ pub fn namespace_function_uses(hir: &HirModule) -> Vec<(DefId, radix_lexer::Symb
 }
 
 impl CCodegen<'_> {
-    /// Run a single pass with fresh names, support requirements, and synthesized-function queues.
+    /// Run emission with fresh names, support requirements, and synthesized-function queues.
     /// Configuration is copied into pass-local state; errors discard that state's partial text.
     fn emit(
         &self,
@@ -881,6 +933,14 @@ impl CCodegen<'_> {
             lane_fault_class: None,
             lane_kernel_helpers: Vec::new(),
             arena,
+            static_functions: self.static_functions.clone(),
+            static_closures: self.static_closures.clone(),
+            in_static_closure: false,
+            allow_static_stack: false,
+            current_sret: None,
+            fn_stack_decls: Vec::new(),
+            stmt_stack_decls: Vec::new(),
+            sret_decls: Vec::new(),
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
             vectors: std::collections::BTreeSet::new(),
@@ -888,6 +948,7 @@ impl CCodegen<'_> {
             matrices: std::collections::BTreeSet::new(),
             matrix_shows: std::collections::BTreeSet::new(),
             shows: Vec::new(),
+            fprints: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
             generic_functions: FxHashMap::default(),
@@ -945,6 +1006,10 @@ pub(crate) struct UsedImport {
     pub(crate) params: Vec<(Ty, bool)>,
     /// Classified C result, or `None` for `void`.
     pub(crate) ret: Option<Ty>,
+    /// Whether this import's C ABI takes a leading `faber_arena *` parameter.
+    pub(crate) takes_arena: bool,
+    /// Caller-owned out-storage layout when an imported `static` function returns a pointer-backed aggregate.
+    pub(crate) sret: Option<crate::static_stack::StaticSret>,
 }
 
 /// Mutable state owned by one emission pass, shared by the focused emitter modules.
@@ -1001,9 +1066,16 @@ pub(crate) struct Emitter<'a> {
     temps: u32,
     /// Translation-unit-unique names for synthesized grid-term callbacks.
     grid_reduction_seq: u32,
-    /// The chosen ABI includes hidden first parameter `faber_a` on generated program functions.
-    /// When `main` is emitted it owns the root arena; actual allocation discovery is in `support`.
+    /// The chosen ABI includes hidden first parameter `faber_a` on generated program functions
+    /// unless a callable is settled `static` and elides it. When `main` is emitted it owns the
+    /// root arena; actual allocation discovery is in `support`.
     arena: bool,
+    /// Same-module function and struct-method `DefId`s settled as `static` (`generis`).
+    static_functions: FxHashSet<DefId>,
+    /// Closure expression `HirId`s settled as `static` (`generis`).
+    static_closures: FxHashSet<HirId>,
+    /// `true` while emitting the body of a settled-static closure so `faber_a` is never used.
+    in_static_closure: bool,
     /// The genera the program declares.
     genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
@@ -1034,8 +1106,20 @@ pub(crate) struct Emitter<'a> {
     pub(crate) matrix_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8, u8)>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
+    /// Genera whose arena-free `FILE *` streaming print helper was requested.
+    fprints: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
     copies: Vec<DefId>,
+    /// Whether the current arena-elided body permits non-escaping stack-backed aggregates.
+    allow_static_stack: bool,
+    /// Caller-owned out-storage layout for the active settled-static function or closure return.
+    current_sret: Option<crate::static_stack::StaticSret>,
+    /// Function-frame automatic storage declarations hoisted above non-loop branches.
+    fn_stack_decls: Vec<String>,
+    /// Block-scoped automatic storage declarations collected while lowering the current statement.
+    stmt_stack_decls: Vec<String>,
+    /// Topological post-order list of `faber_sret_*` storage typedefs/helpers needed by this unit.
+    sret_decls: Vec<crate::static_stack::SretDecl>,
     /// Generic functions, skipped until a supported concrete instance is reached. Calls to
     /// declarations outside that subset are refused by name.
     generics: FxHashSet<DefId>,
@@ -1153,6 +1237,22 @@ pub(crate) struct Local {
 }
 
 impl Emitter<'_> {
+    /// Whether the body currently being emitted is a settled-static body (function, method,
+    /// unmarked static export's internal body, or settled-static closure) that must never
+    /// allocate from or dereference `faber_a`.
+    pub(crate) fn current_is_static_body(&self) -> bool {
+        self.in_static_closure
+            || self
+                .current
+                .and_then(|def_id| self.functions.get(&def_id))
+                .is_some_and(|function| function.is_static_body)
+    }
+
+    /// Whether `faber_a` is in scope and non-null in the body currently being emitted.
+    pub(crate) fn current_takes_arena(&self) -> bool {
+        self.arena && !self.current_is_static_body()
+    }
+
     /// Consume pass state and assemble source plus allocation discovery.
     ///
     /// Collect items before entry execution, then flush synthesized functions before selecting
@@ -1224,7 +1324,7 @@ impl Emitter<'_> {
                         cli::generate_cli_support(plan, &|def_id| {
                             self.functions
                                 .get(&def_id)
-                                .map(|function| function.name.clone())
+                                .map(|function| (function.name.clone(), function.takes_arena))
                         })?,
                         "    faber_cli_dispatch(faber_a, argc, argv);\n".to_owned(),
                     )
@@ -1248,7 +1348,7 @@ impl Emitter<'_> {
                         cli::generate_cli_support(plan, &|def_id| {
                             self.functions
                                 .get(&def_id)
-                                .map(|function| function.name.clone())
+                                .map(|function| (function.name.clone(), function.takes_arena))
                         })?,
                         parse,
                     )
@@ -1325,6 +1425,7 @@ impl Emitter<'_> {
         // generated last; the support text follows them, since they need
         // helpers too.
         let (show_prototypes, show_definitions) = self.show_functions()?;
+        let (fprint_prototypes, fprint_definitions) = self.fprint_functions()?;
         let (equal_prototypes, equal_definitions) = self.equal_functions()?;
         let (copy_prototypes, copy_definitions) = self.copy_functions()?;
         let genus_order = items.genus_order.clone();
@@ -1341,6 +1442,7 @@ impl Emitter<'_> {
         // A structural record's by-value body needs its list field family first.
         // Without structural records, retain the families beside genus declarations.
         items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
+        let sret_declarations = self.sret_declarations()?;
         let mut out = self.support.text(self.arena);
         if !self.grid_reduction_helpers.is_empty() || !self.lane_kernel_helpers.is_empty() {
             out =
@@ -1362,6 +1464,7 @@ impl Emitter<'_> {
             .ok();
         }
         out.push_str(&items.genera);
+        out.push_str(&sret_declarations);
         if !items.constants.is_empty() {
             out.push_str(&items.constants);
             out.push('\n');
@@ -1373,7 +1476,7 @@ impl Emitter<'_> {
             .map(|instance| instance.prototype.as_str())
             .collect::<String>();
         let prototypes = format!(
-            "{}{generic_prototypes}{closure_prototypes}{show_prototypes}{equal_prototypes}{copy_prototypes}{cli_prototypes}",
+            "{}{generic_prototypes}{closure_prototypes}{show_prototypes}{fprint_prototypes}{equal_prototypes}{copy_prototypes}{cli_prototypes}",
             items.prototypes(&self.called)
         );
         if !prototypes.is_empty() {
@@ -1398,6 +1501,7 @@ impl Emitter<'_> {
         }
         out.push_str(&closure_definitions);
         out.push_str(&show_definitions);
+        out.push_str(&fprint_definitions);
         out.push_str(&equal_definitions);
         out.push_str(&copy_definitions);
         out.push_str(&cli_definitions);
@@ -1518,6 +1622,7 @@ impl Emitter<'_> {
             Ty::Matrix(elem, rows, columns) => {
                 self.matrices.insert((elem, rows, columns));
                 self.support.need(crate::helpers::Helper::Float);
+                self.support.need_bool();
             }
             Ty::Tensor(elem) => {
                 self.support

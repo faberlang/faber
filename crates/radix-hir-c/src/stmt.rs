@@ -107,8 +107,16 @@ impl Emitter<'_> {
         out: &mut String,
         statement: &HirStatement,
     ) -> Result<(), CodegenError> {
-        self.statement_kind(out, statement)
-            .map_err(|error| located(error, statement.span.start))
+        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
+        let mut stmt_out = String::new();
+        let result = self.statement_kind(&mut stmt_out, statement);
+        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
+        result.map_err(|error| located(error, statement.span.start))?;
+        for decl in decls {
+            self.line(out, &decl);
+        }
+        out.push_str(&stmt_out);
+        Ok(())
     }
 
     /// Select the effect emitter for a normalized HIR statement kind.
@@ -187,7 +195,16 @@ impl Emitter<'_> {
                 if operand.value != crate::expr::Value::from(class) {
                     return Err(unsupported("value stored without a store check"));
                 }
-                self.line(out, &format!("return {};", operand.text));
+                let result_expr = if let Some(sret) = self.current_sret.clone() {
+                    if self.in_static_closure {
+                        self.sret_closure_return_expr(&sret, &operand.text)?
+                    } else {
+                        self.sret_store_expr(&sret, "faber_sret", &operand.text)?
+                    }
+                } else {
+                    operand.text
+                };
+                self.line(out, &format!("return {result_expr};"));
             }
             (Returns::Main | Returns::Void | Returns::Generator(_), Some(_)) => {
                 return Err(unsupported(
@@ -387,7 +404,11 @@ impl Emitter<'_> {
             } else {
                 self.store_source(init, class)?
             };
-        let value = if copy { self.copy_value(value)? } else { value };
+        let value = if copy {
+            self.copy_value(value, Some(ty))?
+        } else {
+            value
+        };
         let value = self.store_value(value, class)?;
         self.need_class(class);
         let Some(kind) = self.names.binding_kind(local.def_id) else {
@@ -505,6 +526,23 @@ impl Emitter<'_> {
     /// propagates failures from delegated expression, store, and control emitters.
     /// Unlike `statement`, this entry does not itself attach a source offset.
     pub(crate) fn expr_statement(
+        &mut self,
+        out: &mut String,
+        expr: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        let saved_decls = std::mem::take(&mut self.stmt_stack_decls);
+        let mut stmt_out = String::new();
+        let result = self.expr_statement_inner(&mut stmt_out, expr);
+        let decls = std::mem::replace(&mut self.stmt_stack_decls, saved_decls);
+        result?;
+        for decl in decls {
+            self.line(out, &decl);
+        }
+        out.push_str(&stmt_out);
+        Ok(())
+    }
+
+    fn expr_statement_inner(
         &mut self,
         out: &mut String,
         expr: &HirExpression,
@@ -1558,7 +1596,11 @@ impl Emitter<'_> {
             self.line(out, &format!("{};", init.text));
             self.line(out, "for (;;) {");
             self.depth += 1;
-            let arena = if self.arena { "faber_a, " } else { "" };
+            let callee_takes_arena = self
+                .functions
+                .get(&def_id)
+                .is_some_and(|function| function.takes_arena);
+            let arena = if callee_takes_arena { "faber_a, " } else { "" };
             self.line(
                 out,
                 &format!("if (!{resume}({arena}&{inner}, &{output})) break;"),
@@ -1593,7 +1635,11 @@ impl Emitter<'_> {
         self.line(out, &format!("{};", init.text));
         self.line(out, "for (;;) {");
         self.depth += 1;
-        let arena = if self.arena { "faber_a, " } else { "" };
+        let callee_takes_arena = self
+            .functions
+            .get(&def_id)
+            .is_some_and(|function| function.takes_arena);
+        let arena = if callee_takes_arena { "faber_a, " } else { "" };
         self.line(
             out,
             &format!("if (!{resume}({arena}&{frame}, &{output})) break;"),
@@ -2538,11 +2584,177 @@ impl Emitter<'_> {
             }
         }
         let prelude = self.sequence(&mut operands)?;
-        let tokens = self.names.display_tokens();
+        let use_stream = self.current_is_static_body()
+            && operands.iter().any(|operand| {
+                matches!(
+                    operand.value,
+                    Value::List(_) | Value::Set(_) | Value::Genus(_) | Value::Opt(_)
+                )
+            });
+        let tokens = self.names.display_tokens().clone();
         let (yes, no) = (
             self.text_literal(&tokens.true_)?,
             self.text_literal(&tokens.false_)?,
         );
+        if use_stream {
+            self.support.need_stdio();
+            let stream = match kind {
+                HirOutputKind::Debug | HirOutputKind::Warn => "stderr",
+                HirOutputKind::Print | HirOutputKind::Write => "stdout",
+            };
+            let mut stmts = Vec::new();
+            for (index, (arg, value)) in args.iter().zip(operands).enumerate() {
+                if index > 0 {
+                    stmts.push(format!("fputc(' ', {stream});"));
+                }
+                let bits_width = arg
+                    .ty
+                    .and_then(|ty| classify(self.type_view(), ty).ok())
+                    .and_then(|class| {
+                        if let Ty::Bits(width) = class {
+                            Some(width)
+                        } else {
+                            None
+                        }
+                    });
+                let char_value = arg
+                    .ty
+                    .and_then(|ty| classify(self.type_view(), ty).ok())
+                    .is_some_and(|class| class == Ty::Char);
+                if let Some(width) = bits_width {
+                    self.support.need_ints();
+                    let spec = bits_display_spec(width);
+                    stmts.push(format!(
+                        "fprintf({stream}, \"{spec}\", ({}){});",
+                        int_width_of_bits(width).c_type(),
+                        value.text
+                    ));
+                } else if char_value {
+                    self.support.need(Helper::Text);
+                    stmts.push(format!(
+                        "fputs(faber_char_text_into((uint32_t)({}), (char[5]){{0}}), {stream});",
+                        value.text
+                    ));
+                } else {
+                    match value.value {
+                        Value::List(elem) | Value::Set(elem) => {
+                            let as_float = elem == Elem::Float32
+                                && matches!(&arg.kind, HirExpressionKind::Binary(..));
+                            let call = self.fprint_list(stream, &value.text, elem, as_float)?;
+                            stmts.push(format!("{call};"));
+                        }
+                        Value::Genus(def_id) => {
+                            let call = self.fprint_genus(stream, &value.text, def_id)?;
+                            stmts.push(format!("{call};"));
+                        }
+                        Value::Opt(crate::ty::Inner::Bits(_)) => {
+                            return Err(not_yet("display of an optional raw-bits value"));
+                        }
+                        Value::Opt(crate::ty::Inner::Text) => {
+                            let temp = format!("faber_p{}", self.temps);
+                            self.temps += 1;
+                            let none = self.text_literal(&tokens.none)?;
+                            stmts.push(format!(
+                                "{{ faber_text {temp} = {}; fputs({temp} == NULL ? {none} : {temp}, {stream}); }}",
+                                value.text
+                            ));
+                        }
+                        Value::Opt(inner) => {
+                            let temp = format!("faber_p{}", self.temps);
+                            self.temps += 1;
+                            let c_type = self.c_type(Ty::Opt(inner))?;
+                            let body = self.fprint_field(stream, &temp, Ty::Opt(inner))?;
+                            stmts.push(format!("{{ {c_type} {temp} = {}; {body} }}", value.text));
+                        }
+                        Value::Int => {
+                            self.support.need_ints();
+                            stmts.push(format!("fprintf({stream}, \"%\" PRId64, {});", value.text));
+                        }
+                        Value::Exact => {
+                            self.support.need(Helper::Text);
+                            stmts.push(format!(
+                                "fputs(faber_i128_text({}, (char[41]){{0}}), {stream});",
+                                value.text
+                            ));
+                        }
+                        Value::Text => {
+                            stmts.push(format!("fputs({}, {stream});", value.text));
+                        }
+                        Value::Truth => {
+                            stmts
+                                .push(format!("fputs(({} ? {yes} : {no}), {stream});", value.text));
+                        }
+                        Value::Float => {
+                            self.support.need(Helper::Float);
+                            stmts.push(format!(
+                                "fputs(faber_f64_text({}, (char[FABER_F64_TEXT]){{0}}), {stream});",
+                                value.text
+                            ));
+                        }
+                        Value::Float32 => {
+                            self.support.need(Helper::Float);
+                            stmts.push(format!(
+                                "fputs(faber_f32_text({}, (char[FABER_F32_TEXT]){{0}}), {stream});",
+                                value.text
+                            ));
+                        }
+                        Value::Decimal => {
+                            self.support.need(Helper::Decimal);
+                            stmts.push(format!(
+                                "fputs(faber_dec_text_into({}, (char[48]){{0}}), {stream});",
+                                value.text
+                            ));
+                        }
+                        Value::Vector(element, width) => {
+                            let shown = self.vector_show(&value, element, width)?;
+                            stmts.push(format!("fputs({shown}, {stream});"));
+                        }
+                        Value::Matrix(element, rows, columns) => {
+                            let shown = self.matrix_show(&value, element, rows, columns);
+                            stmts.push(format!("fputs({shown}, {stream});"));
+                        }
+                        Value::Tensor(_) => {
+                            let shown = self.tensor_show(
+                                &value,
+                                arg.ty,
+                                u8::from(crate::tensor::is_fresh_tensor(
+                                    arg, self.names, self.types,
+                                )),
+                            )?;
+                            stmts.push(format!("fputs({shown}, {stream});"));
+                        }
+                        Value::None => {
+                            let none = self.text_literal(&tokens.none)?;
+                            stmts.push(format!("fputs({none}, {stream});"));
+                        }
+                        Value::Regex => {
+                            let shown = self.show(&value)?;
+                            stmts.push(format!("fputs({shown}, {stream});"));
+                        }
+                        Value::Inf => return Err(not_yet("arena-free printing of inf")),
+                        Value::Valor => return Err(not_yet("arena-free printing of valor")),
+                        Value::Map(..) => return Err(not_yet("printing a map")),
+                        Value::Match => return Err(not_yet("printing a regex match value")),
+                        Value::Record(_) => return Err(not_yet("printing a structural record")),
+                        Value::Range => return Err(not_yet("printing a range value")),
+                        Value::Func(_) => return Err(not_yet("printing a function value")),
+                        Value::Void => return Err(unsupported("printing a call with no result")),
+                    }
+                }
+            }
+            stmts.push(format!("fputc('\\n', {stream});"));
+            self.line(out, "{");
+            self.depth += 1;
+            if !prelude.is_empty() {
+                self.line(out, prelude.trim_end());
+            }
+            for stmt in stmts {
+                self.line(out, &stmt);
+            }
+            self.depth -= 1;
+            self.line(out, "}");
+            return Ok(());
+        }
         let mut specs = Vec::with_capacity(operands.len());
         let mut values = Vec::with_capacity(operands.len());
         for (arg, value) in args.iter().zip(operands) {
@@ -2566,10 +2778,13 @@ impl Emitter<'_> {
                     format!("({}){}", int_width_of_bits(width).c_type(), value.text),
                 )
             } else if char_value {
-                self.support.need(Helper::TextAlloc);
+                self.support.need(Helper::Text);
                 (
                     "%s",
-                    format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
+                    format!(
+                        "faber_char_text_into((uint32_t)({}), (char[5]){{0}})",
+                        value.text
+                    ),
                 )
             } else {
                 match value.value {
@@ -2654,8 +2869,11 @@ impl Emitter<'_> {
                         ),
                     ),
                     Value::Decimal => {
-                        self.support.need(Helper::DecimalText);
-                        ("%s", format!("faber_dec_fmt(faber_a, {})", value.text))
+                        self.support.need(Helper::Decimal);
+                        (
+                            "%s",
+                            format!("faber_dec_text_into({}, (char[48]){{0}})", value.text),
+                        )
                     }
                     // A bare `none` prints the locale's none word.
                     Value::None => ("%s", self.text_literal(&tokens.none)?),

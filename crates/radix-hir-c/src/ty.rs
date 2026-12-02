@@ -273,10 +273,36 @@ impl Inner {
                 | Inner::Regex
                 | Inner::Match
                 | Inner::List(_)
-                | Inner::Matrix(..)
                 | Inner::Genus(_)
                 | Inner::Map(..)
         )
+    }
+
+    /// Return the value-struct C type name for a non-pointer optional (`has` + `value`),
+    /// or `None` for nullable pointers.
+    pub(crate) fn value_opt_struct(self) -> Option<String> {
+        if let Some(name) = self.scalar_struct() {
+            return Some(name.to_owned());
+        }
+        match self {
+            Inner::Matrix(elem, rows, columns) => {
+                Some(crate::matrix::opt_carrier_name(elem, rows, columns))
+            }
+            Inner::Int
+            | Inner::Char
+            | Inner::Bool
+            | Inner::Float
+            | Inner::Float32
+            | Inner::Range
+            | Inner::Modular(_)
+            | Inner::Bits(_)
+            | Inner::Text
+            | Inner::Regex
+            | Inner::Match
+            | Inner::List(_)
+            | Inner::Genus(_)
+            | Inner::Map(..) => None,
+        }
     }
 
     /// Return the scalar option struct name, or `None` for nullable pointers.

@@ -29,7 +29,7 @@ fn bounded_list_recovery_effects_sequence_sibling_conversions() {
         .find("f_recover_right(faber_a)")
         .unwrap_or_else(|| panic!("right recovery missing:\n{code}"));
     let combine = code
-        .find("f_combine(faber_a, faber_t2, faber_t3);")
+        .find("f_combine(faber_t2, faber_t3);")
         .unwrap_or_else(|| panic!("ordered call missing:\n{code}"));
     assert!(left < right && right < combine, "{code}");
     assert!(

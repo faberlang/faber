@@ -1,4 +1,6 @@
-use super::callable_discipline::{AuthoredDiscipline, StaticSignatureConflicts, collect};
+use super::callable_discipline::{
+    AuthoredDiscipline, StaticSignatureConflicts, collect, settled_static_closures,
+};
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
     InterfaceNominalExport, InterfaceNominalKind, InterfaceNominalType, InterfaceParam,
@@ -1091,4 +1093,74 @@ functio voca() purus → numerus { redde media() }
             assert!(has_id(errors[0], DiagnosticId::PureImpureCallForbidden));
         }
     }
+}
+
+#[test]
+fn allocating_intrinsic_methods_and_read_line_are_rejected_in_static() {
+    let errors = assert_has_only_id_la(
+        r#"
+functio f1(textus s) generis → textus { redde s.recide() }
+functio f2(lista<numerus, magnitudo 4> xs) generis → lista<numerus> { redde xs.ordinata() }
+functio f3(tabula<textus, numerus> m) generis → lista<textus> { redde m.claves() }
+functio f4() generis → textus ∪ nihil { redde lege }
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(errors.len(), 4, "got: {errors:?}");
+
+    // Non-allocating intrinsic methods remain accepted in `generis`.
+    assert_accepts_la(
+        r#"
+functio ok_reads(textus s, lista<numerus, magnitudo 4> xs, matrix<f64, [2, 2]> m) generis → numerus {
+    sit matrix<f64, [2, 2]> m2 ← m.transpose()
+    redde s.longitudo() + xs.longitudo() + (m2.longitudo() ↦ numerus)
+}
+functio ok_append(varia lista<numerus, magnitudo 4> xs) generis {
+    fac { xs.appende(1) } cape err {}
+}
+"#,
+    );
+
+    // An unlabeled wrapper calling an allocating intrinsic settles non-static so a `generis`
+    // caller calling it gets `StaticCallForbidden`.
+    let wrapper_errors = assert_has_only_id_la(
+        r#"
+functio wrapper(textus s) → textus { redde s.recide() }
+functio caller(textus s) generis → textus { redde wrapper(s) }
+"#,
+        DiagnosticId::StaticCallForbidden,
+    );
+    assert_eq!(wrapper_errors.len(), 1, "got: {wrapper_errors:?}");
+}
+
+#[test]
+fn settled_static_closures_tracks_authored_and_inferred_static_closures() {
+    let fixture = analyze_source_la(
+        r#"
+functio usa() → numerus {
+    sit numerus k ← 3
+    sit (numerus) generis → numerus f_authored ← numerus x generis → numerus ∴ x * 2
+    sit (numerus) → numerus f_inferred ← numerus x → numerus ∴ x + 1
+    sit (numerus) captura → numerus f_capturing ← numerus x captura → numerus ∴ x + k
+    sit (textus) → textus f_allocating ← textus s → textus ∴ s.recide()
+    sit textus ignored ← f_allocating("a")
+    redde f_authored(1) + f_inferred(2) + f_capturing(3) + ignored.longitudo()
+}
+"#,
+    );
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "expected clean analysis, got: {errors:?}"
+    );
+    let static_closures = settled_static_closures(&fixture.callable_discipline);
+    assert_eq!(
+        static_closures.len(),
+        2,
+        "expected exactly authored + inferred static closures, got: {static_closures:?}"
+    );
 }

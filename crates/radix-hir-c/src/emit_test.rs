@@ -153,7 +153,9 @@ fn template_arguments_are_evaluated_once_in_order() {
         "fn f(int x) → int {\n    print x\n    return x\n}\nmain {\n    print \"§0 §0 §1\"(f(1), f(2))\n}",
     );
     assert!(
-        code.contains("int64_t faber_t0 = f_f(faber_a, INT64_C(1)); int64_t faber_t1 = f_f(faber_a, INT64_C(2)); faber_join("),
+        code.contains(
+            "int64_t faber_t0 = f_f(INT64_C(1)); int64_t faber_t1 = f_f(INT64_C(2)); faber_join("
+        ),
         "{code}"
     );
 }

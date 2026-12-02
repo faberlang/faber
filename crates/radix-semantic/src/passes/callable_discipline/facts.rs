@@ -11,8 +11,8 @@
 //!
 
 use super::alloc::{
-    StaticExprAction, classify_static_expr, has_allocating_copy_arg, is_interface_boxing,
-    unmarked_copy_local_type,
+    StaticExprAction, classify_static_expr, func_sig_from_type, has_allocating_copy_arg,
+    is_interface_boxing, unmarked_copy_local_type,
 };
 use super::calls::{
     CallResolutionCtx, ResolvedCall, ResolvedMethodCall, resolve_call_target,
@@ -80,6 +80,7 @@ pub(super) fn scan(
         static_ok: true,
         pure_ok: true,
         callees: Vec::new(),
+        closure_facts: FxHashMap::default(),
     };
 
     let mut result = FxHashMap::default();
@@ -113,13 +114,29 @@ pub(super) fn scan(
                     );
                 }
             }
+            HirItemKind::Constant(constant) => {
+                scanner.bindings.clear();
+                scanner.return_ty = None;
+                scanner.static_ok = true;
+                scanner.pure_ok = true;
+                scanner.callees.clear();
+                scanner.visit_expr(&constant.value);
+            }
             HirItemKind::Enum(_)
             | HirItemKind::TypeAlias(_)
             | HirItemKind::Schema(_)
-            | HirItemKind::Constant(_)
             | HirItemKind::Import(_) => {}
         }
     }
+    if let Some(entry) = &hir.entry {
+        scanner.bindings.clear();
+        scanner.return_ty = None;
+        scanner.static_ok = true;
+        scanner.pure_ok = true;
+        scanner.callees.clear();
+        scanner.visit_block(entry);
+    }
+    result.extend(scanner.closure_facts);
 
     result
 }
@@ -133,6 +150,7 @@ struct FactScanner<'a> {
     static_ok: bool,
     pure_ok: bool,
     callees: Vec<CallableKey>,
+    closure_facts: FxHashMap<CallableKey, CallableFacts>,
 }
 
 impl FactScanner<'_> {
@@ -243,11 +261,17 @@ impl FactScanner<'_> {
         }
     }
 
-    fn scan_method_call(&mut self, receiver: &HirExpression, method: Symbol, args: &[HirCallArg]) {
+    fn scan_method_call(
+        &mut self,
+        receiver: &HirExpression,
+        method: Symbol,
+        args: &[HirCallArg],
+        result_ty: Option<TypeId>,
+    ) {
         if has_allocating_copy_arg(args, self.ctx.types, self.ctx.facts) {
             self.static_ok = false;
         }
-        match resolve_method_call_target(receiver, method, args, &self.ctx) {
+        match resolve_method_call_target(receiver, method, args, result_ty, &self.ctx) {
             ResolvedMethodCall::Namespace {
                 is_static,
                 is_pure,
@@ -291,7 +315,8 @@ impl FactScanner<'_> {
                 self.static_ok &= is_static;
                 self.pure_ok &= is_pure;
             }
-            ResolvedMethodCall::MutatingReceiverGrowth { .. } => {
+            ResolvedMethodCall::MutatingReceiverGrowth { .. }
+            | ResolvedMethodCall::AllocatingIntrinsic { .. } => {
                 self.static_ok = false;
             }
             ResolvedMethodCall::Other => {}
@@ -323,16 +348,60 @@ impl HirVisitor for FactScanner<'_> {
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if matches!(expr.kind, HirExpressionKind::Closure(..)) {
-            if self
+        if let HirExpressionKind::Closure(params, ret_ty, _, body) = &expr.kind {
+            let mark = self
                 .authored
                 .closures
                 .get(&expr.id)
-                .is_some_and(|mark| mark.is_capturing)
-            {
+                .copied()
+                .unwrap_or_default();
+            if mark.is_capturing {
                 self.static_ok = false;
             }
-            // Creating a closure does not execute its body.
+            // Scan the closure's own body independently so `CallableDisciplineReport`
+            // settles `{is_pure, is_static}` for closures as well as named callables.
+            // Creating a closure still does not execute its body inside the enclosing caller.
+            let prev_return_ty = self.return_ty;
+            let prev_static_ok = self.static_ok;
+            let prev_pure_ok = self.pure_ok;
+            let prev_callees = std::mem::take(&mut self.callees);
+            for param in params {
+                self.bindings.insert(param.def_id, param.ty);
+            }
+            let closure_ret_ty = (*ret_ty).or_else(|| {
+                expr.ty
+                    .and_then(|ty| func_sig_from_type(ty, self.ctx.types).map(|sig| sig.ret))
+            });
+            self.return_ty = closure_ret_ty;
+            self.static_ok = !mark.is_capturing && !mark.is_async;
+            self.pure_ok = !mark.is_async;
+            if let Some(expected_ret) = closure_ret_ty {
+                if let HirExpressionKind::Block(block) = &body.kind {
+                    if let Some(tail) = &block.expr {
+                        self.check_boxing(expected_ret, tail);
+                    }
+                } else {
+                    self.check_boxing(expected_ret, body);
+                }
+            }
+            self.visit_expr(body);
+            let closure_fact = CallableFacts {
+                authored: Discipline {
+                    is_pure: mark.is_pure,
+                    is_static: mark.is_static,
+                },
+                intrinsic: Discipline {
+                    is_pure: self.pure_ok,
+                    is_static: self.static_ok,
+                },
+                callees: std::mem::take(&mut self.callees),
+            };
+            self.closure_facts
+                .insert(CallableKey::Closure(expr.id), closure_fact);
+            self.return_ty = prev_return_ty;
+            self.static_ok = prev_static_ok;
+            self.pure_ok = prev_pure_ok;
+            self.callees = prev_callees;
             return;
         }
 
@@ -351,6 +420,7 @@ impl HirVisitor for FactScanner<'_> {
 
         match classify_static_expr(expr) {
             StaticExprAction::Allocating(ty) => self.check_allocating(ty),
+            StaticExprAction::AllocatingFamily(_) => self.static_ok = false,
             StaticExprAction::Assign { target, value } => {
                 if let Some(target_ty) = target.ty {
                     self.check_boxing(target_ty, value);
@@ -361,7 +431,8 @@ impl HirVisitor for FactScanner<'_> {
                 receiver,
                 method,
                 args,
-            } => self.scan_method_call(receiver, method, args),
+                result_ty,
+            } => self.scan_method_call(receiver, method, args, result_ty),
             StaticExprAction::None => {}
         }
 
