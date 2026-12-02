@@ -1309,6 +1309,29 @@ pub fn analyze_with_cli(
         diagnostics.extend(e);
     }
 
+    // Dropped failable promises are admission errors, even with lint disabled.
+    let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
+        .presentation
+        .loops
+        .range_coordinates
+        .iter()
+        .map(|witness| witness.local)
+        .collect();
+    let lint_findings = passes::lint::lint_with_context(
+        &hir,
+        &resolver,
+        &types,
+        interner,
+        config.locale_pack.as_ref(),
+        &synthesized_range_coord_locals,
+        &config.annotation_bindings,
+    );
+    diagnostics.extend(lint_findings.into_iter().filter(|finding| {
+        config.lint
+            || finding.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
+    }));
+
     if config.lint {
         if let Err(e) = passes::visibility_annotation::check(program, interner) {
             diagnostics.extend(e);
@@ -1316,25 +1339,6 @@ pub fn analyze_with_cli(
         // Identifier spelling is an AST property: normalized HIR names are not
         // a reliable witness for a leading underscore authored by the user.
         diagnostics.extend(passes::leading_underscore::check(program, interner));
-
-        let synthesized_range_coord_locals: handroll::FxHashSet<radix_hir::DefId> = lowered
-            .presentation
-            .loops
-            .range_coordinates
-            .iter()
-            .map(|witness| witness.local)
-            .collect();
-        // lint findings include non-fatal warnings (Warning-kind entries);
-        // fatality is decided downstream via SemanticError::is_error.
-        diagnostics.extend(passes::lint::lint_with_context(
-            &hir,
-            &resolver,
-            &types,
-            interner,
-            config.locale_pack.as_ref(),
-            &synthesized_range_coord_locals,
-            &config.annotation_bindings,
-        ));
 
         // Complexity is a structural per-function budget analysis with its own
         // options; warn-only, same gate as lint. Kernel entries measure

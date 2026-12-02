@@ -7,10 +7,11 @@
 //! warnings live in `leading_underscore`, complexity measurement in `complexity`,
 //! and initialization/write legality in `definite_assignment`.
 //!
-//! The semantic coordinator calls this suite under `PassConfig::lint` after
-//! flow, coverage, return-path, and cursor checks, even if earlier diagnostics
-//! remain. Missing optional expression types skip type-dependent checks. This
-//! pass does not select a target or apply warning promotion itself. Ordinary
+//! The semantic coordinator calls this suite after flow, coverage, return-path,
+//! and cursor checks, even if earlier diagnostics remain. With lint disabled,
+//! only dropped-failable-promise admission errors are retained. Missing optional
+//! expression types skip type-dependent checks. This pass does not select a
+//! target or apply warning promotion itself. Ordinary
 //! binding shadowing is a hard `ShadowedVariable` error; unused declarations,
 //! keyword-shadowing findings, redundant casts, and style advice use warning
 //! kinds. Callers must inspect diagnostic severity rather than vector emptiness.
@@ -233,6 +234,8 @@ struct LintContext<'a> {
     mutated: FxHashSet<radix_hir::DefId>,
     /// Declaration-order candidates for unused-binding findings.
     defs: Vec<(radix_hir::DefId, Span, WarningKind)>,
+    /// Initialized failable promise bindings that must not be left unused.
+    failable_promise_defs: Vec<(radix_hir::DefId, Span)>,
     /// Mutable declarations eligible for unnecessary-mutability advice.
     mutable_locals: Vec<(radix_hir::DefId, Span)>,
     /// All mutable locals, including ref slots excluded from that advice.
@@ -308,6 +311,7 @@ impl<'a> LintContext<'a> {
             used: FxHashSet::default(),
             mutated: FxHashSet::default(),
             defs: Vec::new(),
+            failable_promise_defs: Vec::new(),
             mutable_locals: Vec::new(),
             mutable_local_defs: FxHashSet::default(),
             mutating_methods: MutatingMethods::default(),
@@ -477,6 +481,16 @@ impl<'a> LintContext<'a> {
 
         if let Some(entry) = &hir.entry {
             self.check_block(entry, false);
+        }
+
+        for (def_id, span) in &self.failable_promise_defs {
+            if !self.used.contains(def_id) {
+                self.errors.push(SemanticError::from_id(
+                    DiagnosticId::FailablePromiseDropped,
+                    SemanticErrorKind::TypeMismatch,
+                    *span,
+                ));
+            }
         }
 
         for (def_id, span, kind) in &self.defs {
@@ -676,6 +690,15 @@ impl<'a> LintContext<'a> {
     fn check_local(&mut self, local: &HirLocal, span: Span) {
         if !self.is_name_hole(local.name) && !self.synthesized_locals.contains(&local.def_id) {
             self.declare_binding(local.name, local.def_id, span, true);
+            let ty = local
+                .ty
+                .or_else(|| local.init.as_ref().and_then(|init| init.ty));
+            if local.init.is_some()
+                && !local.is_await
+                && ty.is_some_and(|ty| matches!(self.types.get(ty), Type::PromiseFailable(..)))
+            {
+                self.failable_promise_defs.push((local.def_id, span));
+            }
         }
         if let Some(ty) = local.ty {
             self.warn_on_explicit_ignotum(ty, span);
