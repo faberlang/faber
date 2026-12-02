@@ -3,6 +3,7 @@ locale = "la"
 
 +++ faber
 importa ex "./orbita"
+importa ex "norma:console"
 
 # Semina diversa per gregem; producta modularia parva manent.
 @ publica
@@ -120,11 +121,11 @@ incipit argumenta args {
             gradus ← gradus + (g ↦ i64 via floor ⊥ 0)
         }
 
-        nota "summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus)
+        console.print("summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus))
 
         itera ante 8 sit q {
             sit numerus i ← q * (args.particulae - 1) / 7
-            nota "sample,§,§,§,§,§,§,§,§,§,§"(initium_gregis + i, muri[[i]], gradus_ultimi[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores_energiae[[i]])
+            console.print("sample,§,§,§,§,§,§,§,§,§,§"(initium_gregis + i, muri[[i]], gradus_ultimi[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores_energiae[[i]]))
         }
     }
 }
