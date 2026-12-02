@@ -1,4 +1,4 @@
-//! Unit tests for the D19.6 test-only shuffle (companion to `shuffle.rs`).
+//! Unit tests for the test-only shuffle (companion to `shuffle.rs`).
 //!
 //! `shuffle_unordered` reads a process-cached seed, so exercising two
 //! different seeds within one test binary goes through the pure `permute`
@@ -19,7 +19,7 @@ fn permute_is_a_no_op_below_two_elements() {
 
 #[test]
 fn two_seeds_permute_a_map_snapshot_differently_without_sorting() {
-    // Mirrors ex-map.fab before its D19.6 fix: three map values
+    // Mirrors ex-map.fab before its fix: three map values
     // materialized in their natural (unsorted) FxHashMap order.
     let natural = vec![1, 2, 3];
 
@@ -29,7 +29,7 @@ fn two_seeds_permute_a_map_snapshot_differently_without_sorting() {
     let mut under_seed_2 = natural.clone();
     permute(&mut under_seed_2, 2);
 
-    // The whole point of D19.6: a golden that pins the natural order (or
+    // A golden that pins the natural order (or
     // any single order) cannot survive two different seeds unless the
     // corpus sorted first. At least one seed must move the sequence off
     // its natural order, and the two seeds must disagree with each other.

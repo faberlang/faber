@@ -1,4 +1,4 @@
-//! D11.7 pins for the exact decimal helpers: canonical form, display, compare.
+//! Tests for the exact decimal helpers: canonical form, display, compare.
 
 use super::*;
 use crate::Value;
