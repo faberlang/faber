@@ -212,7 +212,7 @@ fn real_complex_arithmetic_corpus_lowers_to_complex_calls() {
                 }
             }
         }
-        assert_eq!(calls, 27);
-        assert_eq!(constructs, 30);
+        assert_eq!(calls, 38);
+        assert_eq!(constructs, 41);
     });
 }

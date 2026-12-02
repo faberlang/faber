@@ -653,7 +653,30 @@ impl FunctionBuilder<'_> {
             HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => Some(MirComplexOp::Ne),
             HirBinOp::FuzzyEq => Some(MirComplexOp::ApproxEq),
             HirBinOp::FuzzyNotEq => Some(MirComplexOp::ApproxNe),
-            _ => None,
+            HirBinOp::Mod
+            | HirBinOp::Dot
+            | HirBinOp::Cross
+            | HirBinOp::TensorProduct
+            | HirBinOp::Hadamard
+            | HirBinOp::HadamardDiv
+            | HirBinOp::Lt
+            | HirBinOp::Gt
+            | HirBinOp::LtEq
+            | HirBinOp::GtEq
+            | HirBinOp::And
+            | HirBinOp::Or
+            | HirBinOp::Coalesce
+            | HirBinOp::BitAnd
+            | HirBinOp::BitOr
+            | HirBinOp::BitXor
+            | HirBinOp::Shl
+            | HirBinOp::Shr
+            | HirBinOp::Is
+            | HirBinOp::IsNot
+            | HirBinOp::InRange
+            | HirBinOp::Between
+            | HirBinOp::NotInRange
+            | HirBinOp::NotBetween => None,
         }
     }
 
@@ -665,19 +688,20 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let operand_ty = operand.ty?;
-        if self
-            .types
-            .complex_component(self.types.peel_access_marker(operand_ty).1)
-            .is_some()
-        {
+        let (_, peeled_operand_ty) = self.types.peel_access_marker(operand_ty);
+        if self.types.complex_component(peeled_operand_ty).is_some() {
             return Some(value);
         }
+        let complex_ty = self.expr_ty(expr)?;
+        let component_ty = self
+            .types
+            .complex_component(self.types.peel_access_marker(complex_ty.semantic_id()).1)
+            .unwrap_or(peeled_operand_ty);
         let zero = self.assign_temp(
             MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
-            MirType::semantic(operand_ty),
+            MirType::semantic(component_ty),
             operand.span,
         );
-        let complex_ty = self.expr_ty(expr)?;
         Some(self.construct_temp(
             MirAggregateKind::Complex,
             MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(value), MirAggregateItem::Operand(zero)]),

@@ -380,3 +380,113 @@ main {
         assert!(dump.contains("_0 + const int 0"), "{dump}");
     });
 }
+
+/// Real–complex arithmetic corpus case executes through the shared MIR interpreter and
+/// matches its declared stdout oracle byte for byte, while also clearing CLIF capability.
+/// Any divergence from the oracle is a lowering or interpreter defect to fix in that
+/// phase — never edit `+++ text stdout` to silence a mismatch.
+#[test]
+fn real_complex_arithmetic_prints_its_declared_stdout() {
+    let source = include_str!("../../../../corpus/behavior/complex/real-complex-arithmetic/main.fab");
+    let (body, oracle) = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, rest)| rest.split_once("\n+++ text stdout\n"))
+        .expect("real-complex arithmetic case declares its Faber source and stdout");
+    let printed = with_lowered_case_allow_empty(body, "en", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("real-complex arithmetic case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(format!("{}\n", printed.join("\n")), oracle);
+}
+
+/// Mixed-width real–complex arithmetic corpus case is refused semantically with E1119
+/// (`ComplexOperandMismatch`) on every reported error.
+#[test]
+fn real_complex_mixed_width_is_refused_with_e1119() {
+    let source = include_str!("../../../../corpus/behavior/complex/mixed-width-real-complex/main.fab");
+    let (_, after_header) = source
+        .split_once("+++ faber\n")
+        .expect("mixed-width real-complex case declares a Faber source section");
+    let body = after_header
+        .split_once("\n+++ ")
+        .map_or(after_header, |(body, _)| body);
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(body, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .collect();
+    assert!(
+        !errors.is_empty(),
+        "expected E1119 diagnostics for mixed-width real-complex case"
+    );
+    assert!(
+        errors
+            .iter()
+            .all(|diagnostic| diagnostic.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ComplexOperandMismatch)),
+        "expected only E1119 ComplexOperandMismatch diagnostics, got: {errors:?}"
+    );
+}
+
+/// Same-width real–complex arithmetic with `mut` parameters, inferred bindings, `const`
+/// floats, and shaped integer literals lowers CLIF-capable and executes on the interpreter.
+#[test]
+fn real_complex_mut_params_and_const_literals_print_expected_stdout() {
+    let source = r"
+fn add_mut(mut f32 x, mut cf32 z) → cf32 {
+    x ← x + 1.0
+    z ← z - 1.0
+    return x + z
+}
+
+const f32 K = 2.0
+
+main {
+    let cf32 a ← cf32 { re ← 4.0, im ← 4.0 }
+    let cf64 b ← cf64 { re ← 4.0, im ← 4.0 }
+    let _ inferred32 ← 2.0 * a
+    let _ inferred64 ← 2.0 * b
+    print inferred32
+    print inferred64
+    print 2 + a
+    print a * 2
+    print 2 + b
+    print b * 2
+    print -2.0 + a
+    print -2 + a
+    print K + a
+    mut f32 m ← 3.0
+    mut cf32 w ← cf32 { re ← 4.0, im ← 4.0 }
+    print add_mut(mut m, mut w)
+}
+";
+    let printed = with_lowered_case_allow_empty(source, "en", |validated| {
+        let mut host = radix_mir_interpreter::BufferHost::default();
+        radix_mir_interpreter::run_entry(validated, &mut host)
+            .unwrap_or_else(|errors| panic!("real-complex mut/literal case failed: {errors:?}"));
+        host.stdout_lines
+    });
+    assert_eq!(
+        printed,
+        [
+            "8.0 + 8.0i",
+            "8.0 + 8.0i",
+            "6.0 + 4.0i",
+            "8.0 + 8.0i",
+            "6.0 + 4.0i",
+            "8.0 + 8.0i",
+            "2.0 + 4.0i",
+            "2.0 + 4.0i",
+            "6.0 + 4.0i",
+            "7.0 + 4.0i",
+        ]
+    );
+}
