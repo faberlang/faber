@@ -450,3 +450,97 @@ functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuu
     }
     fs::remove_dir_all(&layout.generated_crate_root).expect("remove generated crate");
 }
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_host_worker_build_dispatch_linked_library_matches_entry_policy() {
+    let root = test_temp_dir("rust-worker-linked-build");
+    let lib = root.join("libmath");
+    let app = root.join("app");
+    for path in ["src", "bindings", "rust"] {
+        fs::create_dir_all(lib.join(path)).expect("library directory");
+    }
+    fs::create_dir_all(app.join("src")).expect("application directory");
+    fs::write(
+        lib.join("faber.toml"),
+        "[package]\nname = \"libmath\"\nversion = \"0.1.0\"\n[library]\nprovider = \"libmath\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n[target.rust]\nbindings = \"bindings/rust.toml\"\n",
+    ).expect("library manifest");
+    fs::write(
+        lib.join("src/math.fab"),
+        "@ public\nfn double(int n) → int\n",
+    )
+    .expect("binding declaration");
+    let kernel = r#"+++
+locale = "la"
++++
+@ nucleum
+@ publica
+functio lane_host(varia tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
+    itera ex src apud [i] filum lane sit value {
+        out[i] ← value
+    }
+}
+"#;
+    fs::write(
+        lib.join("src/lanes.fab"),
+        kernel.replace("lane_host", "provider_lane"),
+    )
+    .expect("provider kernel");
+    fs::write(
+        lib.join("rust/shim.rs"),
+        "pub fn double(n: i64) -> i64 { n * 2 }\n",
+    )
+    .expect("shim");
+    fs::write(lib.join("bindings/rust.toml"), "[functions.\"libmath:math.double\"]\nsymbol = \"crate::shim::double\"\n[shim]\npath = \"rust/shim.rs\"\n").expect("bindings");
+    fs::write(app.join("src/lib.fab"), kernel).expect("entry kernel");
+    fs::write(app.join("faber.lock"), format!(
+        "[[package]]\nname = \"libmath\"\nversion = \"0.1.0\"\nsource = \"path\"\npackage_root = \"{}\"\nkind = \"lib\"\ntarget_language = \"rust\"\ntarget_triple = \"host\"\ntarget_manifest = \"\"\ninterface_root = \"{}\"\nartifact = \"\"\ncrate = \"libmath\"\nrustc = \"\"\n",
+        lib.display(), lib.join("src").display(),
+    )).expect("lockfile");
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[library]\nprovider = \"app\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n[dependencies]\nlibmath = \"0.1.0\"\n";
+    for (device, flag, expected, forbidden) in [
+        (
+            "[device]\nthreads = 3\n",
+            Some(1),
+            "= 1usize",
+            "available_parallelism()",
+        ),
+        ("", None, "available_parallelism()", "= 1usize"),
+    ] {
+        fs::write(app.join("faber.toml"), format!("{manifest}{device}")).expect("manifest");
+        let layout = super::discover_build_layout(&app, &app).expect("layout");
+        let mut command = build_command_for(&app, Some(Target::HirRust));
+        command.threads = flag;
+        super::cmd_build(command, false, false, false, false, false);
+        let cargo_manifest = fs::read_to_string(&layout.generated_cargo_manifest)
+            .expect("generated application manifest");
+        assert!(
+            cargo_manifest.contains("libmath"),
+            "missing linked dependency: {cargo_manifest}"
+        );
+        for (path, lane) in [
+            (layout.generated_crate_root.join("src/lib.rs"), "lane_host"),
+            (
+                layout.generated_crate_root.join("deps/libmath/src/lib.rs"),
+                "provider_lane",
+            ),
+        ] {
+            let code = fs::read_to_string(&path).expect("generated Rust");
+            assert!(
+                code.contains(lane),
+                "missing {lane} in {}: {code}",
+                path.display()
+            );
+            assert!(
+                code.contains(expected),
+                "missing {expected} in {}: {code}",
+                path.display()
+            );
+            assert!(
+                !code.contains(forbidden),
+                "unexpected {forbidden} in {}: {code}",
+                path.display()
+            );
+        }
+    }
+}
