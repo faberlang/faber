@@ -136,6 +136,53 @@ fn range_head_sugar_latin_reference_case_prints_its_declared_stdout() {
 }
 
 #[test]
+fn latin_lockstep_implied_boundaries_lower_through_the_pipeline() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/range-head-sugar-la/lockstep-implied-boundaries.fab");
+    let body = source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("Faber source section");
+    lower_case(body, "la");
+}
+
+#[test]
+fn implied_lockstep_length_mismatch_refused_in_both_locales() {
+    for (source, locale) in [
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/range-head-sugar-en/invalid-lockstep-implied-descending-mismatch.fab"
+            ),
+            "en",
+        ),
+        (
+            include_str!(
+                "../../../../corpus/reference/concept/range-head-sugar-la/invalid-lockstep-implied-descending-mismatch.fab"
+            ),
+            "la",
+        ),
+    ] {
+        let body = source.split_once("+++ faber\n").unwrap().1;
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(body, &pack));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)),
+            "{:?}",
+            analysis.diagnostics
+        );
+    }
+}
+
+#[test]
 fn range_head_sugar_lockstep_control_flow_reaches_clif_capability() {
     let source = include_str!("../../../../corpus/reference/concept/range-head-sugar-en/mir-implied-lockstep.fab");
     let body = source

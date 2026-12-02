@@ -1,0 +1,57 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Intervalla implicita vacua et non vacua in capitibus coniunctis."
+syntax = "itera ante <finis> cum usque <finis> sit <i> cum <j> { ... }"
+related = ["itera", "ante", "usque"]
+
++++ faber
+functio finis(numerus n) → numerus { redde n }
+
+incipit {
+    nota "empty first"
+
+    itera ante 0 cum usque 2 sit i cum j {
+        nota i, j
+    }
+
+    nota "empty later"
+
+    itera ante 2 cum usque -1 sit i cum j {
+        nota i, j
+    }
+
+    nota "dynamic empty"
+
+    itera ante finis(-3) per 2 cum usque finis(0) per 1 sit i cum j {
+        nota i, j
+    }
+
+    nota "inclusive zero"
+
+    itera usque finis(0) cum 7 … finis(5) sit i cum j {
+        nota i, j
+    }
+
+    nota "aligned strides"
+
+    itera usque 4 per 2 cum 9 … 7 sit i cum j {
+        nota i, j
+    }
+}
+
++++ text stdout
+empty first
+empty later
+dynamic empty
+inclusive zero
+0 7
+aligned strides
+0 9
+2 8
+4 7
