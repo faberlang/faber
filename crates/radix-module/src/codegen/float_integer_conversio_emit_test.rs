@@ -93,11 +93,32 @@ fn swift_checks_float_truncation_and_honors_recovery() {
 fn python_checks_float_truncation_and_honors_recovery() {
     let code = emit(Target::HirPython);
     assert!(
-        code.contains("def _faber_float_int(value, lo, hi, recover, mode=None):"),
+        code.contains(
+            "def _faber_float_int(value, lo, hi, recover, mode=None, _inf=float(\"inf\"), _ninf=float(\"-inf\")):"
+        ),
+        "{code}"
+    );
+    assert!(
+        code.contains(
+            "def _faber_float_int_trap(value, lo, hi, mode=None, _inf=float(\"inf\"), _ninf=float(\"-inf\")):"
+        ),
         "{code}"
     );
     assert!(code.contains("_faber_float_int(l_d, 0, 255, lambda: 7, \"trunc\")"), "{code}");
-    assert!(code.contains("_faber_float_int(l_d, 0, 255, None, \"trunc\")"), "{code}");
+    assert!(code.contains("_faber_float_int_trap(l_d, 0, 255, \"trunc\")"), "{code}");
     assert!(code.contains(&format!("raise FaberError(\"{MESSAGE}\")")), "{code}");
     assert!(code.contains("class FaberError(Exception):"), "{code}");
+}
+
+#[test]
+#[ignore = "toolchain test: spawns python3"]
+fn python_float_truncation_recovery_and_trap_run() {
+    let output = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(emit(Target::HirPython))
+        .output()
+        .expect("python3");
+    assert_eq!(output.status.code(), Some(65));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(MESSAGE));
 }

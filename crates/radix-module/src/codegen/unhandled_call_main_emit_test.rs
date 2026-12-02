@@ -132,8 +132,11 @@ fn swift_aborts_on_an_unhandled_failable_call_in_main() {
 
 #[test]
 fn python_raises_the_error_from_an_unhandled_failable_call_in_main() {
-    let code = emit(Target::HirPython, &format!("{DECLS}{MAIN}"));
-    let main = main_body(&code, "if __name__ == \"__main__\":");
+    let source = format!("{DECLS}{MAIN}").replace("numerus", "i32");
+    let code = emit(Target::HirPython, &source);
+    let main = main_body(&code, "def _faber_main():");
+    let guard = main_body(&code, "if __name__ == \"__main__\":");
+    assert!(guard.contains("    try:\n        _faber_main()"), "{guard}");
     assert!(main.contains("check(1)"), "{main}");
     assert!(main.contains("x = risky(2)"), "{main}");
     assert!(code.contains("raise FaberError(\"negative input\")"), "{code}");
