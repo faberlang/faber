@@ -331,8 +331,11 @@ fn monomorphization_runaway_local() {
 }
 
 /// The internal axis-permutation carrier survives the real local specialization
-/// path and the local finalization pass unchanged: the substituted instance
-/// keeps map `[1,0]` while its types resolve to the concrete `N=M` binding.
+/// path and the local finalization pass unchanged: a template transposing a
+/// tensor operand of shape `[N, M]` to a `[M, N]` result with map `[1,0]`,
+/// specialized at `N = M = 4` through a tensor argument witness, keeps the map
+/// and its operands while the tensor shapes substitute to the concrete `[4, 4]`
+/// witness.
 #[test]
 fn tensor_permute_axis_correspondence_survives_local_specialization() {
     use radix_hir::LibraryRegistry;
@@ -383,20 +386,43 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
     let mut interner = parsed.interner.clone();
     let n_name = interner.intern("N");
     let m_name = interner.intern("M");
-    let n_ty = types.intern(Type::Param(n_name));
     let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    // Tensor shapes `[N, M]`, its transpose `[M, N]`, and the concrete
+    // `N = M = 4` witness the caller specializes at.
+    let axis_n = types.intern_index(IndexExpr::Param(n_name));
+    let axis_m = types.intern_index(IndexExpr::Param(m_name));
+    let shape_nm = types.intern_index(IndexExpr::Tuple(vec![axis_n, axis_m]));
+    let shape_mn = types.intern_index(IndexExpr::Tuple(vec![axis_m, axis_n]));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let shape_44 = types.intern_index(IndexExpr::Tuple(vec![four, four]));
+    let tensor_nm = types.tensor_with_shape(i32_ty, shape_nm);
+    let tensor_mn = types.tensor_with_shape(i32_ty, shape_mn);
+    let tensor_44 = types.tensor_with_shape(i32_ty, shape_44);
     let span = Span::default();
     let source = DefId(42);
     let permute_map = [1usize, 0];
+    let permute_operand = MirOperand::Place(MirPlace::local(MirLocalId(0)));
 
-    // Template with a runtime call carrying the permutation map,
-    // whose result type still names generic parameter `N`.
+    // Template whose tensor-typed parameter stages the permutation of its
+    // `[N, M]` operand to a `[M, N]` result.
     let template = MirFunction {
         id: MirFunctionId(1),
         source: Some(source),
         name: None,
-        params: vec![],
-        locals: vec![],
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(tensor_nm),
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![MirLocalDecl {
+            id: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(tensor_nm),
+            mutable: false,
+            span,
+        }],
         temps: vec![],
         blocks: vec![MirBlock {
             id: MirBlockId(0),
@@ -408,8 +434,8 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
                         intrinsic: MirIntrinsic::TensorPermute(
                             radix_mir::MirTensorPermute::from_usizes(&permute_map).unwrap(),
                         ),
-                        args: vec![MirOperand::Constant(MirConstant::Int(1))],
-                        return_ty: MirType::semantic(n_ty),
+                        args: vec![permute_operand.clone()],
+                        return_ty: MirType::semantic(tensor_mn),
                     },
                 },
                 span,
@@ -423,13 +449,21 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         shader_stage: None,
         span,
     };
-    // A concrete caller requests the instance at `N = M = i32`.
+    // A concrete caller holds a `[4, 4]` tensor (the `N = M` witness) and
+    // requests the instance through an argument witness, with no explicit
+    // generic arguments.
     let root = MirFunction {
         id: MirFunctionId(0),
         source: None,
         name: None,
         params: vec![],
-        locals: vec![],
+        locals: vec![MirLocalDecl {
+            id: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(tensor_44),
+            mutable: false,
+            span,
+        }],
         temps: vec![],
         blocks: vec![MirBlock {
             id: MirBlockId(0),
@@ -437,11 +471,8 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
             statements: vec![MirStatement {
                 kind: MirStatementKind::Call {
                     destination: None,
-                    callee: MirCallee::definition_with_type_args(
-                        source,
-                        vec![MirType::semantic(i32_ty), MirType::semantic(i32_ty)],
-                    ),
-                    args: vec![],
+                    callee: MirCallee::definition_with_type_args(source, vec![]),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 },
                 span,
             }],
@@ -512,8 +543,8 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
             generic_param_order: FxHashMap::from_iter([(
                 source,
                 vec![
-                    OrderedParam { name: n_name, kind: ParamKind::Typus, runtime_witness: None },
-                    OrderedParam { name: m_name, kind: ParamKind::Typus, runtime_witness: None },
+                    OrderedParam { name: n_name, kind: ParamKind::Magnitudo, runtime_witness: None },
+                    OrderedParam { name: m_name, kind: ParamKind::Magnitudo, runtime_witness: None },
                 ],
             )]),
         },
@@ -528,7 +559,7 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
     state.run();
     assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
     assert_eq!(state.worklist.published().len(), 1);
-    let instance_id = state.worklist.published()[0].1;
+    let (key, instance_id) = state.worklist.published()[0].clone();
     let instance = state
         .lowerer
         .functions
@@ -537,6 +568,8 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         .unwrap()
         .clone();
 
+    // Substitution keeps the carrier, its operand, and the `[M, N]` result
+    // shape untouched: shape parameters are finalization's substitution.
     let MirStatementKind::RuntimeCall { call, .. } = &instance.blocks[0].statements[0].kind else {
         panic!("instance lost its runtime call");
     };
@@ -544,24 +577,34 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         panic!("instance intrinsic is not TensorPermute");
     };
     assert_eq!(payload.as_slice(), &[1u8, 0], "specialization keeps the map");
+    assert_eq!(
+        call.args,
+        vec![permute_operand.clone()],
+        "substitution keeps the tensor operand"
+    );
     assert!(
-        !radix_mir::type_contains_param(&types, call.return_ty.semantic_id()),
-        "substitution must replace the generic parameter"
+        radix_mir::type_contains_param(&types, call.return_ty.semantic_id()),
+        "unsubstituted shape parameters survive until finalization"
     );
 
-    // The separate local finalization pass must leave the carrier alone too.
-    let mut bindings = MirGenericBindings::default();
-    bindings.insert(n_name, MirType::semantic(i32_ty));
-    bindings.insert(m_name, MirType::semantic(i32_ty));
+    // The separate local finalization pass runs with the published key's
+    // bindings, exactly as `finalize_monomorphized_shapes` drives it.
+    let shape_params = vec![
+        OrderedParam { name: n_name, kind: ParamKind::Magnitudo, runtime_witness: None },
+        OrderedParam { name: m_name, kind: ParamKind::Magnitudo, runtime_witness: None },
+    ];
+    let type_bindings = type_bindings_for_key(&shape_params, &key.type_args);
+    let shape_bindings = shape_bindings_for_key(&shape_params, &key.shape_args);
+    let policy_bindings = policy_bindings_for_key(&shape_params, &key.policy_args);
     let mut finalized = instance.clone();
     let mut errors = Vec::new();
     let index_for_finalize = ExistingTypeIndex::build(&types);
     finalize_instance_function(
         &mut types,
         &mut finalized,
-        &bindings,
-        &MirShapeBindings::default(),
-        &MirPolicyBindings::default(),
+        &type_bindings,
+        &shape_bindings,
+        &policy_bindings,
         &index_for_finalize,
         &mut errors,
     );
@@ -573,8 +616,30 @@ fn tensor_permute_axis_correspondence_survives_local_specialization() {
         panic!("finalized intrinsic is not TensorPermute");
     };
     assert_eq!(payload.as_slice(), &[1u8, 0], "finalization keeps the map");
-    assert!(
-        same_type_identity(&types, call.return_ty.semantic_id(), i32_ty),
-        "finalized result type is the concrete N=M witness"
+    assert_eq!(call.args, vec![permute_operand], "finalization keeps the tensor operand");
+    let Type::Tensor(element, shape) = types.get(call.return_ty.semantic_id()) else {
+        panic!("finalized result type is not a tensor");
+    };
+    assert_eq!(*element, i32_ty, "finalized element type is the concrete witness");
+    assert_eq!(
+        types.get_index(*shape),
+        &IndexExpr::Tuple(vec![four, four]),
+        "finalized `[M, N]` result resolves to the `[4, 4]` witness"
+    );
+    let Type::Tensor(_, parameter_shape) = types.get(finalized.params[0].ty.semantic_id()) else {
+        panic!("finalized parameter type is not a tensor");
+    };
+    assert_eq!(
+        types.get_index(*parameter_shape),
+        &IndexExpr::Tuple(vec![four, four]),
+        "finalized `[N, M]` parameter resolves to the `[4, 4]` witness"
+    );
+    let Type::Tensor(_, local_shape) = types.get(finalized.locals[0].ty.semantic_id()) else {
+        panic!("finalized local type is not a tensor");
+    };
+    assert_eq!(
+        types.get_index(*local_shape),
+        &IndexExpr::Tuple(vec![four, four]),
+        "finalized `[N, M]` local storage resolves to the `[4, 4]` witness"
     );
 }
