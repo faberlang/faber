@@ -663,7 +663,7 @@ fn walk_assign_expr<V: Visitor>(visitor: &mut V, assign: &AssignExpr) {
 fn walk_array_expr<V: Visitor>(visitor: &mut V, arr: &ArrayExpr) {
     for elem in &arr.elements {
         match elem {
-            ArrayElement::Expr(e) | ArrayElement::Spread(e) => {
+            ArrayElement::Expr { expr: e, .. } | ArrayElement::Spread { expr: e, .. } => {
                 visitor.visit_expr(e);
             }
             ArrayElement::Infer(_) => {}

@@ -303,7 +303,7 @@ fn scan_rust_expr(expr: &Expr, file: &str, diagnostics: &mut Vec<Diagnostic>) {
         ExprKind::Array(items) => {
             for item in &items.elements {
                 match item {
-                    ArrayElement::Expr(expr) | ArrayElement::Spread(expr) => {
+                    ArrayElement::Expr { expr, .. } | ArrayElement::Spread { expr, .. } => {
                         scan_rust_expr(expr, file, diagnostics);
                     }
                     ArrayElement::Infer(_) => {}

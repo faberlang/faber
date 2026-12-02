@@ -2497,7 +2497,7 @@ pub enum HirExpressionKind {
     /// Value-side `copy` marker on an assignment right side (`b ← copy c`):
     /// the value is a deep duplicate of `expr`. Declaration initializers carry
     /// the marker as the declared type's access mode instead, so this node
-    /// only ever appears as the source of an [`HirExpressionKind::Assign`].
+    /// also appears as an array element or spread operand.
     Marked {
         /// The access marker written.
         marker: HirArgMarker,

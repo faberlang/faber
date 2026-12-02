@@ -601,7 +601,8 @@ fn resolve_array_expr(
 ) {
     for element in &array.elements {
         match element {
-            radix_syntax::ArrayElement::Expr(expr) | radix_syntax::ArrayElement::Spread(expr) => {
+            radix_syntax::ArrayElement::Expr { expr, .. }
+            | radix_syntax::ArrayElement::Spread { expr, .. } => {
                 resolve_expr(resolver, interner, expr, errors);
             }
             radix_syntax::ArrayElement::Infer(_) => {}

@@ -4800,6 +4800,7 @@ impl Parser {
                 | TokenKind::String(_)
                 | TokenKind::LParen
                 | TokenKind::LBracket
+                | TokenKind::Sparge
         ) && !matches!(
             self.peek_at(2).kind,
             TokenKind::Therefore | TokenKind::Arrow
@@ -4828,14 +4829,21 @@ impl Parser {
         let mut elements = Vec::new();
 
         while !self.check(&TokenKind::RBracket) && !self.is_at_end() {
+            let marker = self.parse_value_marker(Some(TypeMode::Copy));
             if self.eat_keyword_ident(TokenKind::Sparge) {
-                elements.push(ArrayElement::Spread(Box::new(self.parse_expression()?)));
-            } else if let TokenKind::Underscore(_) = self.peek().kind {
+                elements.push(ArrayElement::Spread {
+                    marker,
+                    expr: Box::new(self.parse_expression()?),
+                });
+            } else if marker.is_none() && matches!(self.peek().kind, TokenKind::Underscore(_)) {
                 let span = self.current_span();
                 self.advance();
                 elements.push(ArrayElement::Infer(span));
             } else {
-                elements.push(ArrayElement::Expr(Box::new(self.parse_expression()?)));
+                elements.push(ArrayElement::Expr {
+                    marker,
+                    expr: Box::new(self.parse_expression()?),
+                });
             }
 
             if !self.consume_item_separator(&TokenKind::RBracket, "array_elements")? {

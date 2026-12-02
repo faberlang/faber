@@ -101,9 +101,19 @@ impl crate::FaberCodegen<'_> {
             match elem {
                 HirArrayElement::Expr(expr) => self.write_expr_env(expr, env, writer),
                 HirArrayElement::Spread(expr) => {
+                    let operand = if let HirExpressionKind::Marked {
+                        marker,
+                        expr: inner,
+                    } = &expr.kind
+                    {
+                        self.write_arg_marker(*marker, env.surface, writer);
+                        inner.as_ref()
+                    } else {
+                        expr
+                    };
                     writer.write(env.surface.keyword(TokenKind::Sparge));
                     writer.write(" ");
-                    self.write_expr_env(expr, env, writer);
+                    self.write_expr_env(operand, env, writer);
                 }
                 HirArrayElement::Infer(_) => writer.write("_"),
             }

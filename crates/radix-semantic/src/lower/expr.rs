@@ -2349,17 +2349,32 @@ impl Lowerer<'_> {
     fn lower_serie(&mut self, array: &radix_syntax::ArrayExpr) -> HirExpressionKind {
         let mut elements = Vec::new();
         for el in &array.elements {
-            match el {
-                radix_syntax::ArrayElement::Expr(e) => {
-                    elements.push(HirArrayElement::Expr(lower_expr(self, e)));
-                }
-                radix_syntax::ArrayElement::Spread(e) => {
-                    elements.push(HirArrayElement::Spread(lower_expr(self, e)));
-                }
+            let (marker, expr, is_spread) = match el {
+                radix_syntax::ArrayElement::Expr { marker, expr } => (marker, expr, false),
+                radix_syntax::ArrayElement::Spread { marker, expr } => (marker, expr, true),
                 radix_syntax::ArrayElement::Infer(span) => {
                     elements.push(HirArrayElement::Infer(*span));
+                    continue;
                 }
+            };
+            let mut value = lower_expr(self, expr);
+            if *marker == Some(radix_syntax::TypeMode::Copy) {
+                let span = value.span;
+                value = radix_hir::HirExpression {
+                    id: self.next_hir_id(),
+                    kind: HirExpressionKind::Marked {
+                        marker: radix_hir::HirArgMarker::Copy,
+                        expr: Box::new(value),
+                    },
+                    ty: None,
+                    span,
+                };
             }
+            elements.push(if is_spread {
+                HirArrayElement::Spread(value)
+            } else {
+                HirArrayElement::Expr(value)
+            });
         }
 
         HirExpressionKind::Array(elements)

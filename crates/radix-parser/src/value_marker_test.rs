@@ -179,3 +179,46 @@ fn binding_marker_retirement_leaves_the_value_side_form_clean() {
     let result = parse_surface("incipit {\n    mut Punctum b ← copy a\n}");
     assert!(result.success(), "{:?}", result.errors);
 }
+
+#[test]
+fn array_copy_markers_are_contextual() {
+    let result = parse_ok_la("sit _ x ← [copy sparge xs, copy xs, copy]");
+    let program = result.program.unwrap();
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("var")
+    };
+    let ExprKind::Array(array) = &decl.init.as_ref().unwrap().kind else {
+        panic!("array")
+    };
+    assert!(matches!(
+        &array.elements[0],
+        radix_syntax::ArrayElement::Spread {
+            marker: Some(TypeMode::Copy),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &array.elements[1],
+        radix_syntax::ArrayElement::Expr {
+            marker: Some(TypeMode::Copy),
+            ..
+        }
+    ));
+    assert!(
+        matches!(&array.elements[2], radix_syntax::ArrayElement::Expr { marker: None, expr } if matches!(expr.kind, ExprKind::Ident(_)))
+    );
+}
+
+#[test]
+fn copy_before_spread_call_argument_parses() {
+    let result = parse_ok_la("sit _ x ← f(copy sparge xs)");
+    let program = result.program.unwrap();
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("var")
+    };
+    let ExprKind::Call(call) = &decl.init.as_ref().unwrap().kind else {
+        panic!("call")
+    };
+    assert!(call.args[0].is_spread);
+    assert_eq!(call.args[0].marker, Some(TypeMode::Copy));
+}

@@ -2052,3 +2052,83 @@ fn bounded_acquisition_element_cases_have_expected_semantics() {
         }
     }
 }
+
+#[test]
+fn bounded_copy_array_operands_accept_and_keep_source_live() {
+    for case in [
+        include_str!(
+            "../../../../corpus/behavior/bounded-acquisition/marked-named-spread-accept/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/bounded-acquisition/marked-named-element-accept/main.fab"
+        ),
+    ] {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ ")
+            .next()
+            .unwrap();
+        for borrow_analysis in [false, true] {
+            let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+            config.borrow_analysis = borrow_analysis;
+            config.locale_pack = Some(
+                crate::locale::LocalePack::from_toml_path(
+                    crate::locale::workspace_locale_pack_path("en"),
+                )
+                .unwrap(),
+            );
+            let result = analyze_source_with_config(source, config);
+            let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+            assert!(errors.is_empty(), "borrow={borrow_analysis}: {errors:?}");
+        }
+    }
+}
+
+#[test]
+fn bounded_projection_spread_fixture_refused() {
+    let case = include_str!(
+        "../../../../corpus/behavior/bounded-acquisition/named-projection-spread-reject/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = analyze(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(DiagnosticId::ExplicitValueNeedsMarker)
+    );
+    assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+}
+
+#[test]
+fn bounded_latin_copy_spread_fixture_is_well_typed() {
+    let case = include_str!(
+        "../../../../corpus/behavior/bounded-acquisition/marked-named-spread-la-accept/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
+            .unwrap(),
+    );
+    let result = analyze_source_with_config(source, config);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn bounded_copy_scalar_element_is_refused() {
+    let case = include_str!(
+        "../../../../corpus/behavior/bounded-acquisition/copy-scalar-element-reject/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = analyze(source);
+    let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(DiagnosticId::ScalarAccessMarker)
+    );
+}

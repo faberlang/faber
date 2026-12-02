@@ -185,7 +185,7 @@ fn expression_array_keeps_shape_inference_holes_structural() {
     ));
     assert!(matches!(
         array.elements[1],
-        radix_syntax::ArrayElement::Expr(ref expr)
+        radix_syntax::ArrayElement::Expr { ref expr, .. }
             if matches!(expr.kind, ExprKind::Literal(Literal::Int(4)))
     ));
 }

@@ -1498,8 +1498,10 @@ Returning a local at its last use is a move and needs no marker.
 A closure cannot capture a bounded buffer from a named place at all: pass it
 as a closure parameter instead. Acquisition markers do not repair a capture;
 closures otherwise share enclosing scope by reference.
-The explicit-value acquisition rule does not change `paginae`, loop or match
-binders, or array and tuple literal element stores.
+Array elements and spread operands accept `拷貝` before the element or `展開`
+(en `spread`); a marker on the whole literal does not mark its operands. Other
+argument markers (`從`, `變值`, `擁有`) at elements remain unparsed. The
+explicit-value acquisition rule does not change `paginae`, loop or match binders.
 
 ### Variables
 

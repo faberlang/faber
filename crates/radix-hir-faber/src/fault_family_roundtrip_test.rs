@@ -285,3 +285,46 @@ fn elige_comma_behavior_fixtures_analyze() {
         assert!(analysis.success(), "{locale}: {:?}", analysis.diagnostics);
     }
 }
+
+#[test]
+fn array_marker_roundtrip() {
+    let fixture = include_str!(
+        "../../../corpus/behavior/bounded-acquisition/marked-named-spread-accept/main.fab"
+    );
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split("\n+++ ")
+        .next()
+        .unwrap();
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let program = parsed.program.take().unwrap();
+    let mut interner = parsed.interner;
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(&program, &config, &mut interner);
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(emitted.contains("[copy spread source]"), "{emitted}");
+    let reparsed = parse(lex_with_locale_pack(
+        &emitted,
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+}

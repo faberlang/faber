@@ -2502,9 +2502,15 @@ pub struct ArrayExpr {
 #[derive(Debug)]
 pub enum ArrayElement {
     /// One ordinary element expression.
-    Expr(Box<Expr>),
+    Expr {
+        marker: Option<TypeMode>,
+        expr: Box<Expr>,
+    },
     /// A spread source whose elements are expanded later.
-    Spread(Box<Expr>),
+    Spread {
+        marker: Option<TypeMode>,
+        expr: Box<Expr>,
+    },
     /// Inference hole written as `_` in an expression shape list. Ordinary
     /// expression `_` keeps its existing name/placeholder rules.
     Infer(Span),

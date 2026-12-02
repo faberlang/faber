@@ -24,6 +24,24 @@ fn diagnostic_ids(source: &str) -> Vec<DiagnosticId> {
 }
 
 #[test]
+fn array_hole_next_to_value_keeps_its_shape_refusal() {
+    let case = include_str!(
+        "../../../../corpus/behavior/tensor-index/expression-shape-hole-is-rejected-outside-shape-argument-slots-1/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    let result = crate::test_support::analyze_source_la(source);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(DiagnosticId::TensorShapeHoleRequiresShapeArgument)),
+        "expected E1286, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn construct_named_form_checks_and_synthesizes_create() {
     let result = analyze_source_with_config(
         "fn main() {\n    let size N ← 2\n    let tf32[2, N] a ← tf32[2, N] {}\n}\n",
