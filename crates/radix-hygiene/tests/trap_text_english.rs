@@ -1021,11 +1021,20 @@ const PAREN_TRAP_CALLEES: &[&str] = &[
     "trap_form::conversion_fail(",
     "trap_form::abort(",
     "trap_form::abort_raw(",
+    "generate_bounded_bridge_conversion(",
+    "write_closed_result_conversion_outcome(",
+    "write_option_conversion_outcome(",
+    "write_result_conversion_outcome_at(",
 ];
 
 // The s-expression trap prefix. It appears inside decoded string literals,
 // where its range runs to the end of the line.
 const MARKER_TRAP_CALLEES: &[&str] = &["faber-trap "];
+
+// The bounded bridge helper of the Rust emitter: its `failure_message`
+// argument becomes the generated trap call's text, so its arguments are trap
+// context like the other emitter helpers. A planted regression test covers
+// it (see `planted_bounded_bridge_failure_message_is_enforced`).
 
 // Byte ranges of trap-callee arguments in `source`, plus (recursively, one
 // level per nested literal) the ranges inside decoded literal and template
@@ -2694,9 +2703,56 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
         r#"crate::trap_form::fail(codegen, "textus to numerus conversion failed")"#,
         r#"crate::trap::c_trap_lit("no ordo member has this value", kind)"#,
         r#"writer.write("throw __faberRaise(\"vector conversio width mismatch\",70,false);")"#,
+        r#"write_closed_result_conversion_outcome(emitter, mark, recovery, "bounded lista literal exceeds capacity", abort)"#,
+        r#"write_option_conversion_outcome(emitter, mark, recovery, "lista literal exceeds capacity")"#,
+        r#"write_result_conversion_outcome_at(emitter, mark, recovery, "valor to genus conversion failed", abort)"#,
     ] {
         assert!(!trap_literal_hits(source, Language::Rust, &core, &functions).is_empty());
     }
+}
+
+#[test]
+fn planted_bounded_bridge_failure_message_is_enforced() {
+    let (core, functions) = planted_words_and_tables();
+    // The bounded bridge helper's `failure_message` argument is trap text:
+    // the la type spelling in it fires (the regression that let
+    // "bounded lista to bounded list<b8> conversion failed" through).
+    let latin = r#"generate_bounded_bridge_conversion(
+    emitter,
+    source,
+    &format!("faber::OctetiN::<{capacity}>::try_from_octeti(&("),
+    ").to_lista()",
+    "bounded lista to bounded list<b8> conversion failed",
+    recovery,
+)"#;
+    assert_eq!(
+        hit_words(trap_literal_hits(latin, Language::Rust, &core, &functions)),
+        ["lista"]
+    );
+    // The English wording is clean: only the message carries words, and
+    // the generated-code fragments carry no la type spelling.
+    let english = r#"generate_bounded_bridge_conversion(
+    emitter,
+    source,
+    &format!("faber::OctetiN::<{capacity}>::try_from_octeti(&("),
+    ").to_lista()",
+    "bounded list to bounded list<b8> conversion failed",
+    recovery,
+)"#;
+    assert!(trap_literal_hits(english, Language::Rust, &core, &functions).is_empty());
+    // The generated-code method-path arguments are clean without an
+    // exception: `lista_range`, `try_from_octeti` and `to_lista` are single
+    // underscore-joined tokens, not la type spellings, and the English
+    // message carries no core word.
+    let method_path = r#"generate_bounded_bridge_conversion(
+    emitter,
+    source,
+    "faber::lista_range::checked(&(",
+    &format!("), {min}, {max}"),
+    "list to ranged list conversion failed",
+    recovery,
+)"#;
+    assert!(trap_literal_hits(method_path, Language::Rust, &core, &functions).is_empty());
 }
 
 #[test]

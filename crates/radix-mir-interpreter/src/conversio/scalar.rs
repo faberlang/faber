@@ -1423,7 +1423,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     .ok_or_else(|| {
                         RunnerError::internal(
                             span,
-                            "lista to list<b8> conversion requires byte-valued numerus elements",
+                            "list to list<b8> conversion requires byte-valued integer elements",
                         )
                     })?;
                 Value::Octeti(bytes)
