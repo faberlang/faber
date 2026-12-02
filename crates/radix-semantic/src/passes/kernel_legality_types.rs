@@ -81,6 +81,27 @@ pub(super) fn host_only_family(
         facts,
         seen_types: FxHashSet::default(),
         seen_defs: FxHashSet::default(),
+        allocating_only: false,
+    }
+    .family(ty)
+}
+
+/// Return the first allocating family, ignoring device-only numeric restrictions.
+///
+/// Filtering during traversal matters: a non-allocating member must not hide a
+/// later allocating member of the same composite type.
+#[allow(dead_code)] // Used by authored static verification once that pass is wired in.
+pub(super) fn allocating_family(
+    ty: TypeId,
+    types: &TypeTable,
+    facts: &ModuleFacts,
+) -> Option<&'static str> {
+    Walk {
+        types,
+        facts,
+        seen_types: FxHashSet::default(),
+        seen_defs: FxHashSet::default(),
+        allocating_only: true,
     }
     .family(ty)
 }
@@ -93,6 +114,7 @@ struct Walk<'a> {
     facts: &'a ModuleFacts,
     seen_types: FxHashSet<TypeId>,
     seen_defs: FxHashSet<DefId>,
+    allocating_only: bool,
 }
 
 impl Walk<'_> {
@@ -103,7 +125,7 @@ impl Walk<'_> {
         if !self.seen_types.insert(ty) {
             return None;
         }
-        match self.types.get(ty) {
+        let family = match self.types.get(ty) {
             Type::Primitive(primitive) => primitive_family(*primitive),
             // Unbounded containers grow through the host allocator, so the
             // whole value is host-only whatever its element type is.
@@ -191,7 +213,21 @@ impl Walk<'_> {
             | Type::InferUnion(_)
             | Type::MarkerHole { .. }
             | Type::Error => None,
-        }
+        };
+        family.filter(|family| {
+            !self.allocating_only
+                || (!matches!(
+                    *family,
+                    FAMILY_INT
+                        | FAMILY_SIGNED
+                        | FAMILY_UNSIGNED
+                        | FAMILY_ATOMIC
+                        | FAMILY_SATURATING_FLOAT
+                        | FAMILY_RANGED_FLOAT
+                        | FAMILY_DECIMAL
+                ) && *family != Primitive::Instant.canonical_name()
+                    && *family != Primitive::Char.canonical_name())
+        })
     }
 
     /// Return the first refused family in the available member list for a nominal definition.

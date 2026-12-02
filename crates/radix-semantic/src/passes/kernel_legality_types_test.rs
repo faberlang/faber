@@ -42,3 +42,60 @@ fn bare_and_symbolic_decimal_families_are_host_only_but_concrete_decimals_are_no
     assert_eq!(host_only_family(d64, &types, &facts), None);
     assert_eq!(host_only_family(d32_2, &types, &facts), None);
 }
+
+#[test]
+fn allocating_family_skips_device_only_restrictions_and_finds_later_members() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let signed = types.primitive(Primitive::Signed);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let float = types.primitive(Primitive::Float);
+    let text = types.primitive(Primitive::String);
+    let atomic = types.atomic(int);
+    let list = types.array(int);
+    let inf = types.sized_numeric(Primitive::Int, NumericWidth::Inf);
+    let saturated = types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F32,
+    ));
+    let ranged = types.ranged_float(FloatPolicy::Trapping, NumericWidth::F32, 0.0, 1.0, false);
+    let unbounded_list = types.ranged_array(int, 1, None);
+    let bounded_list = types.ranged_array(int, 1, Some(8));
+    let nested = types.tuple(vec![int, atomic, text]);
+    let cap = types.intern_index(IndexExpr::Literal(8));
+    let bounded_text = types.bounded_textus(cap);
+    let bounded_bytes = types.bounded_octeti(cap);
+    let facts = ModuleFacts::default();
+    for ty in [
+        int,
+        signed,
+        unsigned,
+        float,
+        atomic,
+        saturated,
+        ranged,
+        bounded_text,
+        bounded_bytes,
+        bounded_list,
+    ] {
+        assert_eq!(allocating_family(ty, &types, &facts), None);
+    }
+    assert_eq!(
+        allocating_family(text, &types, &facts),
+        Some(Primitive::String.canonical_name())
+    );
+    assert_eq!(
+        allocating_family(list, &types, &facts),
+        Some(CollectionKind::List.canonical_name())
+    );
+    assert_eq!(allocating_family(inf, &types, &facts), Some(FAMILY_INF));
+    assert_eq!(
+        allocating_family(unbounded_list, &types, &facts),
+        Some(FAMILY_UNBOUNDED_LIST_SIZE)
+    );
+    assert_eq!(
+        allocating_family(nested, &types, &facts),
+        Some(Primitive::String.canonical_name())
+    );
+    assert_eq!(host_only_family(nested, &types, &facts), Some(FAMILY_INT));
+}
