@@ -12,8 +12,8 @@ locale = "en"
 
 +++ faber
 main {
-    let cf64 a ← cf64(3.0, 4.0)
-    let cf64 b ← cf64 { re = 1.0, im = -2.0 }
+    let cf64 a ← cf64 { re ← 3.0, im ← 4.0 }
+    let cf64 b ← cf64 { re ← 1.0, im ← -2.0 }
     print a + b
     print a * b
     print a.conj()
