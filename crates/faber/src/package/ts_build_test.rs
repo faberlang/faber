@@ -305,6 +305,45 @@ fn a_kernel_writing_a_mut_tensor_parameter_builds_and_runs_on_ts() {
 
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
+fn a_local_package_alias_import_emits_the_sibling_module_on_ts() {
+    // A la entry that aliases a sibling with `importa ex "./lib"` must emit
+    // that sibling in the Node project: the entry keeps its `./lib.js`
+    // specifier, so a missing `src/lib.ts` is an unresolved-module build break.
+    assert!(
+        tool_available("tsc") && tool_available("node"),
+        "tsc and node are required to verify the la importa alias TypeScript case"
+    );
+    let case_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/keyword/importa");
+    let case = case_dir.join("braced-wildcard-la.fab");
+    let entry = fs::read_to_string(&case).expect("read importa alias corpus case");
+    let sibling = fs::read_to_string(case_dir.join("lib.fab")).expect("read importa sibling");
+    let root = temp_package("importa-alias");
+    write_package(
+        &root,
+        "braced-wildcard-la",
+        &entry,
+        &[("lib.fab", sibling.as_str())],
+    );
+    let program = build(&root).expect("the la importa alias package builds for ts");
+    assert!(
+        program.root.join("src/lib.ts").is_file(),
+        "the imported sibling module must be emitted beside the entry"
+    );
+    let output = Command::new("node")
+        .arg(&program.launcher)
+        .output()
+        .expect("node runs the built importa alias program");
+    assert!(output.status.success(), "node run failed: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        stdout_section(&case)
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+#[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn the_four_contract_forms_build_and_run_on_ts() {
     // The four import contract shapes (`import from "./shapes"` plain,
     // contract alias, privata alias, wildcard) each build through the

@@ -340,6 +340,27 @@ fn an_import_declaring_entry_file_is_package_shaped_for_a_ts_build() {
     ));
 }
 
+#[test]
+fn a_local_package_alias_entry_is_package_shaped_for_a_ts_build() {
+    // The la frontmatter selects the la reader pack, so the routing probe must
+    // match `importa ex "./lib"` there too: this is the corpus case whose
+    // emitted sibling module the ts build has to carry.
+    let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/keyword/importa/braced-wildcard-la.fab");
+    assert!(case.is_file(), "missing corpus case {}", case.display());
+
+    assert!(super::use_package_compiler_for_build(
+        Target::HirTypeScript,
+        &case,
+        false,
+    ));
+    assert!(super::use_package_compiler_for_build(
+        Target::HirC,
+        &case,
+        false,
+    ));
+}
+
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_host_worker_build_dispatch_uses_manifest_and_flag_policy() {
