@@ -1,0 +1,25 @@
++++ toml
+embed = true
+term = "modulus<u64>"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "width_type_sugar", "bitwise_xor_expr", "shift_expr", "multiplicative_expr", "additive_expr", "assignment", "place", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+summary = "A wrapping<u64> store reduces a cap-safe compound xor-and-multiply and an in-cap negative at the store."
+syntax = "(z ⊻ (z ⇒ 30)) * m"
+related = ["wrapping<u64>", "⊻", "⇒"]
+locale = "en"
+
++++ faber
+main {
+    let wrapping<u64> z ← 1000000007
+    let wrapping<u64> m ← 998244353
+    mut wrapping<u64> b ← 0
+    b ← (z ⊻ z ⇒ 30) * m
+    print b
+    b ← b - 5000000000000000000
+    print b
+}
+
++++ text stdout
+998244359987710471
+14444988433697262087
