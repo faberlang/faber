@@ -128,6 +128,41 @@ fn latin_roundtrip_reference_lowers() {
         .unwrap_or_else(|errors| panic!("reference lowering failed: {errors:?}"));
 }
 
+/// Satisfies JIT import-name resolution only; the generated program is never called.
+#[cfg(feature = "mir-clif")]
+extern "C" fn unused_roundtrip_runtime_symbol() {}
+
+/// The whole la carried-reduce reference case must compile through the real clif-jit host
+/// path, not only the object engine: parses, analyzes, lowers to MIR, and emits a JIT image.
+#[cfg(feature = "mir-clif")]
+#[test]
+fn latin_roundtrip_reference_emits_clif_jit() {
+    let source =
+        include_str!("../../../../corpus/reference/concept/reducta-carry-roundtrip-la/reducta-carry-roundtrip-la.fab");
+    let source = source.split_once("+++ faber\n").expect("faber section").1;
+    let runtime_symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|symbol| (symbol.name, unused_roundtrip_runtime_symbol as *const u8))
+        .collect();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(runtime_symbols))),
+    );
+    let result = compile(
+        &session,
+        "reducta-carry-roundtrip-la.fab",
+        source,
+        ModuleCompileRequest::default(),
+    );
+    assert!(result.success(), "la reference refuses on clif-jit: {:?}", result.diagnostics);
+    assert!(
+        matches!(result.output, Some(crate::Output::ClifJit(_))),
+        "la reference emitted no clif-jit output"
+    );
+}
+
 #[test]
 fn neutral_fhir_analysis_accepts_carried_reduce() {
     let session = Session::new(
