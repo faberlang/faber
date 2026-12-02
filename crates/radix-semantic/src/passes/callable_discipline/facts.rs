@@ -121,3 +121,90 @@ impl HirVisitor for EdgeScanner<'_> {
 #[cfg(test)]
 #[path = "facts_test.rs"]
 mod tests;
+
+/// Collect allocation-family expression sites independently of callee edges.
+/// This is only one part of the static falsifier scan: callers must also account
+/// for boxing, argument copies, receiver growth, closures, and call contracts.
+/// Keep the expression cases in sync with `StaticVerifier::check_static_expr`.
+#[allow(dead_code)]
+pub(super) fn allocating_bodies(
+    hir: &HirModule,
+    types: &TypeTable,
+    facts: &super::ModuleFacts,
+) -> handroll::FxHashSet<CallableKey> {
+    let mut result = handroll::FxHashSet::default();
+    let mut scanner = AllocationScanner {
+        types,
+        facts,
+        found: false,
+    };
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) => {
+                if let Some(body) = &func.body {
+                    scanner.found = func.is_async;
+                    scanner.visit_block(body);
+                    if scanner.found {
+                        result.insert(CallableKey::Function(item.def_id));
+                    }
+                }
+            }
+            HirItemKind::Struct(s) => {
+                for method in &s.methods {
+                    if let Some(body) = &method.func.body {
+                        scanner.found = method.func.is_async;
+                        scanner.visit_block(body);
+                        if scanner.found {
+                            result.insert(CallableKey::Method(item.def_id, method.func.name));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
+struct AllocationScanner<'a> {
+    types: &'a TypeTable,
+    facts: &'a super::ModuleFacts,
+    found: bool,
+}
+
+impl HirVisitor for AllocationScanner<'_> {
+    fn visit_expr(&mut self, expr: &HirExpression) {
+        use radix_hir::{HirArgMarker, HirBinOp};
+        let ty = match &expr.kind {
+            // Closure bodies execute under their own discipline, not the enclosing one.
+            HirExpressionKind::Closure(..) => return,
+            HirExpressionKind::FormatCall(..)
+            | HirExpressionKind::Format { .. }
+            | HirExpressionKind::Literal(_)
+            | HirExpressionKind::Empty
+            | HirExpressionKind::Array(_)
+            | HirExpressionKind::Struct(..)
+            | HirExpressionKind::Tuple(..)
+            | HirExpressionKind::Sort { .. }
+            | HirExpressionKind::Conversion { .. }
+            | HirExpressionKind::Widen { .. }
+            | HirExpressionKind::Unary(_, _) => expr.ty,
+            HirExpressionKind::Ascribe { target, .. } => Some(expr.ty.unwrap_or(*target)),
+            HirExpressionKind::ConversionAssign { target, .. } => expr.ty.or(target.ty),
+            HirExpressionKind::Binary(op, _, _) if !matches!(op, HirBinOp::Coalesce) => expr.ty,
+            HirExpressionKind::Marked {
+                marker: HirArgMarker::Copy,
+                expr: inner,
+            } => expr.ty.or(inner.ty),
+            HirExpressionKind::CopyInto { target, value } => target.ty.or(value.ty),
+            _ => None,
+        };
+        if ty.is_some_and(|ty| {
+            crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
+                .is_some()
+        }) {
+            self.found = true;
+        }
+        walk_expr(self, expr);
+    }
+}

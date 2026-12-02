@@ -49,3 +49,48 @@ genus Maker {
     assert!(edges[&names["dispatch"]].is_empty());
     assert_eq!(edges[&names["method_middle"]], vec![names["method_leaf"]]);
 }
+
+#[test]
+fn allocation_sites_exclude_nested_closure_bodies() {
+    let fixture = analyze_source_la(
+        r#"
+functio allocating() → textus { redde "hello" }
+functio clean() → numerus { redde 1 }
+functio asynchronous() fiet → numerus { redde 1 }
+genus Example {
+    functio allocating() → textus { redde "hello" }
+    functio clean() → numerus { redde 1 }
+}
+functio outer() → numerus {
+    sit () → textus f ← () → textus ∴ "hello"
+    redde 1
+}
+"#,
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
+    let allocating = allocating_bodies(hir, &fixture.types, &facts);
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            if ["allocating", "clean", "outer", "asynchronous"].contains(&name) {
+                assert_eq!(
+                    allocating.contains(&CallableKey::Function(item.def_id)),
+                    name == "allocating" || name == "asynchronous",
+                    "{name}"
+                );
+            }
+        }
+        if let HirItemKind::Struct(s) = &item.kind {
+            for method in &s.methods {
+                let name = fixture.interner.resolve(method.func.name);
+                assert_eq!(
+                    allocating.contains(&CallableKey::Method(item.def_id, method.func.name)),
+                    name == "allocating",
+                    "{name}"
+                );
+            }
+        }
+    }
+}
