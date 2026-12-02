@@ -716,6 +716,47 @@ functio extrema() → numerus {
 }
 
 #[test]
+fn imported_sized_alias_returns_preserve_named_place_refusal() {
+    let diagnostics = analyze_sized_consumer(
+        r#"importa ex "sized:types" sized
+
+functio quad(sized.Quad q) → lista<numerus, magnitudo 4> { redde q }
+functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> { redde w }
+"#,
+    )
+    .expect_err("returning imported bounded parameters by name is refused");
+    let names: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| {
+            d.diagnostic_id
+                == Some(radix_module::diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        })
+        .flat_map(|d| {
+            d.args
+                .iter()
+                .filter(|arg| arg.name == "name")
+                .map(|arg| arg.value.as_str())
+        })
+        .collect();
+    assert_eq!(names, ["q", "w"], "{diagnostics:?}");
+
+    analyze_sized_consumer(
+        r#"importa ex "sized:types" sized
+
+functio quad(sized.Quad q) → lista<numerus, magnitudo 4> {
+    sit sized.Quad owned ← exemplum q
+    redde owned
+}
+functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
+    sit sized.Window owned ← exemplum w
+    redde owned
+}
+"#,
+    )
+    .expect("copied imported bounded parameters can be returned as local values");
+}
+
+#[test]
 fn imported_sized_list_field_and_aliases_keep_their_size_rules() {
     analyze_sized_consumer(
         r#"importa ex "sized:types" sized
