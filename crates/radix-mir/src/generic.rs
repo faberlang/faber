@@ -332,6 +332,14 @@ fn try_bind_generic_type_witness(
                 && try_bind_generic_type_witness(types, *expected_inner, *actual_inner, env, seen)
         }
         (
+            Type::BoundedBytes {
+                capacity: expected_capacity,
+            },
+            Type::BoundedBytes {
+                capacity: actual_capacity,
+            },
+        ) => try_bind_index_witness(types, *expected_capacity, *actual_capacity, env.shape),
+        (
             Type::BoundedArray {
                 element: expected_element,
                 capacity: expected_capacity,

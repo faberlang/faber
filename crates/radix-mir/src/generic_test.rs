@@ -159,6 +159,40 @@ fn bounded_byte_list_witness_binds_generic_container() {
 }
 
 #[test]
+fn bounded_bytes_witness_binds_forwarded_size() {
+    let mut types = TypeTable::new();
+    let size_param = Symbol(203);
+    let formal_capacity = types.intern_index(IndexExpr::Param(size_param));
+    let actual_capacity = types.intern_index(IndexExpr::Literal(2));
+    let expected = types.bounded_octeti(formal_capacity);
+    let actual = types.bounded_octeti(actual_capacity);
+    let mut type_bindings = MirGenericBindings::default();
+    let mut shape_bindings = MirShapeBindings::default();
+
+    assert!(bind_generic_type_witness_with_shapes(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(actual),
+        &mut type_bindings,
+        &mut shape_bindings,
+    ));
+    assert_eq!(
+        shape_bindings.get(&size_param).copied(),
+        Some(actual_capacity)
+    );
+
+    let other_capacity = types.intern_index(IndexExpr::Literal(3));
+    let other = types.bounded_octeti(other_capacity);
+    assert!(!bind_generic_type_witness_with_shapes(
+        &types,
+        MirType::semantic(expected),
+        MirType::semantic(other),
+        &mut type_bindings,
+        &mut shape_bindings,
+    ));
+}
+
+#[test]
 fn generic_bounded_byte_list_instantiation_uses_byte_buffer_carrier() {
     let mut types = TypeTable::new();
     let type_param = Symbol(301);

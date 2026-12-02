@@ -22,9 +22,9 @@ fn case_body(source: &str) -> &str {
 
 /// Conversion source types of a lowered program that are byte views, as the
 /// `(reference type, static window)` pairs the CLIF planner reads.
-fn lowered_view_sources(validated: &ValidatedMir<'_>, types: &TypeTable) -> Vec<(TypeId, Option<u64>)> {
+fn lowered_view_sources(program: &MirProgram, types: &TypeTable) -> Vec<(TypeId, Option<u64>)> {
     let mut found = Vec::new();
-    for function in &validated.program().functions {
+    for function in &program.functions {
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -52,10 +52,37 @@ fn lowered_view_sources(validated: &ValidatedMir<'_>, types: &TypeTable) -> Vec<
     found
 }
 
+/// Static windows of every read-only byte view a lowered function carries as a
+/// local or temporary type.
+fn lowered_view_windows(program: &MirProgram, types: &TypeTable) -> Vec<Option<u64>> {
+    let mut found = Vec::new();
+    for function in &program.functions {
+        let ty_ids = function
+            .locals
+            .iter()
+            .map(|local| local.ty.semantic_id())
+            .chain(function.temps.iter().map(|temp| temp.ty.semantic_id()));
+        for ty in ty_ids {
+            let Type::Ref(radix_types::SemanticMutability::Immutable, inner) = types.get(ty) else {
+                continue;
+            };
+            let capacity = match types.get(*inner) {
+                Type::BoundedArray { capacity, .. } | Type::BoundedBytes { capacity } => *capacity,
+                _ => continue,
+            };
+            found.push(match types.get_index(capacity) {
+                radix_types::IndexExpr::Literal(size) => u64::try_from(*size).ok(),
+                _ => None,
+            });
+        }
+    }
+    found
+}
+
 /// Parse, analyze, lower and validate one case body, then hand the validated MIR
 /// and the type table to `inspect`. Requires an analysis success and no lowering
 /// errors, and requires the CLIF capability walk to find no gap.
-fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>, &TypeTable) -> R) -> R {
+fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&MirProgram, &TypeTable) -> R) -> R {
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
@@ -95,7 +122,8 @@ fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&Valida
     };
     let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("byte-view conversion MIR failed: {errors:?}"));
-    inspect(&lowered.validated, &analysis.types)
+    let (program, context) = lowered.validated.into_parts();
+    inspect(&program, context.types.as_table())
 }
 
 /// The endian scalar accept lowers to validated MIR whose conversion source is
@@ -104,13 +132,10 @@ fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&Valida
 #[test]
 fn byte_slice_view_scalar_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-scalar-clif/main.fab");
-    let (sources, capability) = with_lowered_case(case_body(case), "en", |validated, types| {
-        let sources = lowered_view_sources(validated, types);
-        let capability = radix_mir_clif::capability::classify_with_interner(
-            validated.program(),
-            types,
-            &radix_lexer::Interner::new(),
-        );
+    let (sources, capability) = with_lowered_case(case_body(case), "en", |program, types| {
+        let sources = lowered_view_sources(program, types);
+        let capability =
+            radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
         (sources, capability)
     });
     assert!(
@@ -129,7 +154,7 @@ fn byte_slice_view_scalar_conversion_lowers_through_the_pipeline() {
 #[test]
 fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
     let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-tensor-clif/main.fab");
-    let sources = with_lowered_case(case_body(case), "en", |validated, types| lowered_view_sources(validated, types));
+    let sources = with_lowered_case(case_body(case), "en", lowered_view_sources);
     assert!(
         sources
             .iter()
@@ -137,5 +162,27 @@ fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
             .count()
             >= 2,
         "the tensor case must lower both endian byte-view conversions with a static window: {sources:?}"
+    );
+}
+
+/// The forwarded-size accept binds its size call argument, lowers the generic
+/// view to a monomorphized instance whose window is the literal size, and the
+/// CLIF capability walk finds no gap for it.
+#[test]
+fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-forwarded-size-clif/main.fab");
+    let (windows, capability) = with_lowered_case(case_body(case), "en", |program, types| {
+        let windows = lowered_view_windows(program, types);
+        let capability =
+            radix_mir_clif::capability::classify_with_interner(program, types, &radix_lexer::Interner::new());
+        (windows, capability)
+    });
+    assert!(
+        windows.contains(&Some(2)),
+        "the forwarded size must instantiate to a literal window: {windows:?}"
+    );
+    assert!(
+        matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+        "CLIF capability: {capability:?}"
     );
 }
