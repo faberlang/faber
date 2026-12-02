@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "identifier"
 canonical = true
 summary = "Statement-initial print(...) is a user function call, not the output intrinsic."
-syntax = "fn print(string value) { write value }; print(\"print\")"
+syntax = "fn print(string value) { console.print(value) }; print(\"print\")"
 related = ["nota", "functio"]
 locale = "en"
 
@@ -32,7 +32,7 @@ locale = "en"
 # =============================================================================
 #
 # Operator example:
-#   fn print(string value) { write value }
+#   fn print(string value) { console.print(value) }
 #   print(print)            -- user call; argument must be a string
 #
 # GRAMMAR:
@@ -41,8 +41,10 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   print-call.expected — print
 
+import from "norma:console" let console
+
 fn print(string value) → void {
-    write value
+    console.print(value)
 }
 
 main {

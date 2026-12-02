@@ -1,0 +1,15 @@
++++ toml
+embed = true
+term = "output-word-fn-prefix"
+kind = "reject"
+category = "identifier"
+grammar = ["nota_stmt"]
+locale = "en"
+diagnostics = ["E0507"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn print(string value) → void { return }
+main { print "a" }

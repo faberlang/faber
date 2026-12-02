@@ -818,7 +818,10 @@ impl<'a> LintContext<'a> {
         if let Some(builtin) = self.resolver.builtin_word(name) {
             let (form, target) = match builtin {
                 BuiltinWord::Math(_) => ("method", spelling.as_str()),
-                BuiltinWord::Output(_) => ("console", "print"),
+                BuiltinWord::Output(key) if key == radix_lexer::KeywordId::Nota.canonical_key() => {
+                    ("console", "print")
+                }
+                BuiltinWord::Output(_) => ("rename", ""),
             };
             self.errors.push(
                 SemanticError::from_id(

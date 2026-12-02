@@ -7054,7 +7054,7 @@ help = "当需要使用空集合标记时，请选用其他绑定名称"
 
 [diagnostics.W0036]
 message = "`{word}` 遮蔽了内置词"
-help = "{?console|请导入 console 命名空间并通过 `console.|()` 访问该内置项}{?method|请通过 `x.|()` 访问}"
+help = "{?console|请导入 console 命名空间并通过 `console.|()` 访问该内置项}{?rename|重命名绑定以使用输出语句|}{?method|请通过 `x.|()` 访问}"
 
 [diagnostics.W0037]
 message = "绑定遮蔽了空集合标记"

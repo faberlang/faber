@@ -22,8 +22,8 @@ locale = "en"
 #     a newline, the same route as `write_line`
 #   • Formatting stays in the caller's file: the argument is a string, so build
 #     it with a format string, `print("§"(x))`
-#   • The two forms share a file: `print(` at statement start is the imported
-#     call, `print` followed by anything else is the output statement
+#   • `print(` at statement start is the imported call; the prefix output
+#     form is refused while the imported binding is in scope
 #
 # Common mistakes:
 #   • calling `print(x)` with no import: `SEM001 scribe_callee`
@@ -39,13 +39,9 @@ main {
     print("§"(8.0.cbrt()))
     let int n ← 3
     print("§"(n * 2))
-    print "keyword form"
-    print n
 }
 
 +++ text stdout
 hello
 2.0
 6
-keyword form
-3

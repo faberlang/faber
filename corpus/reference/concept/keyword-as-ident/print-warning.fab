@@ -1,0 +1,16 @@
++++ toml
+embed = true
+term = "keyword-as-ident"
+kind = "concept"
+category = "identifier"
+grammar = ["call_expr", "functio_decl"]
+locale = "en"
+summary = "A user print function remains callable with parentheses."
+
++++ faber
+import from "norma:console" let console
+fn print(string value) → void { console.print(value) }
+main { print("b") }
+
++++ text stdout
+b

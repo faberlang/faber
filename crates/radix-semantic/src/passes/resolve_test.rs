@@ -3637,6 +3637,40 @@ fn output_word_shadowed_refuses_statement_forms() {
     );
 }
 
+#[test]
+fn output_word_reject_fixtures_report_shadowing() {
+    for (fixture, latin) in [
+        (
+            include_str!("../../../../corpus/reference/reject/output-word/fn-prefix.fab"),
+            false,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/output-word/variable-prefix.fab"),
+            false,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/output-word/import-prefix.fab"),
+            false,
+        ),
+        (
+            include_str!("../../../../corpus/reference/reject/output-word/variable-prefix-la.fab"),
+            true,
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let result = if latin {
+            crate::test_support::analyze_source_la(source)
+        } else {
+            analyze_english(source)
+        };
+        expect_diagnostic(
+            &result.diagnostics,
+            "SEM001",
+            DiagnosticId::OutputWordShadowed,
+        );
+    }
+}
+
 /// Analyze an English-surface fixture through the real semantic pipeline.
 fn analyze_english(source: &str) -> crate::test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);

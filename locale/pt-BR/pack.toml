@@ -7225,7 +7225,7 @@ help = "escolha um nome de vinculação diferente quando o marcador de coleção
 
 [diagnostics.W0036]
 message = "`{word}` sombreia a palavra embutida"
-help = "{?console|importe o namespace console e acesse o recurso embutido como `console.|()`}{?method|acesse-o como `x.|()`}"
+help = "{?console|importe o namespace console e acesse o recurso embutido como `console.|()`}{?rename|renomeie a vinculação para usar a instrução de saída|}{?method|acesse-o como `x.|()`}"
 
 [diagnostics.W0037]
 message = "a vinculação sombreia o marcador de coleção vazia"

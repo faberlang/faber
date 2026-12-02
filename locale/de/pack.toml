@@ -7225,7 +7225,7 @@ help = "wähle einen anderen Bindungsnamen, wenn der Marker für leere Sammlunge
 
 [diagnostics.W0036]
 message = "`{word}` verdeckt das eingebaute Wort"
-help = "{?console|importiere den Namensraum console und greife über `console.|()` auf die eingebaute Funktion zu}{?method|greife über `x.|()` darauf zu}"
+help = "{?console|importiere den Namensraum console und greife über `console.|()` auf die eingebaute Funktion zu}{?rename|benenne die Bindung für die Ausgabeanweisung um|}{?method|greife über `x.|()` darauf zu}"
 
 [diagnostics.W0037]
 message = "Bindung verdeckt den Marker für leere Sammlungen"

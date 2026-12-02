@@ -2032,7 +2032,8 @@ array_pattern   := '[' array_pattern_element (',' array_pattern_element)* ']'
 array_pattern_element := '?' | 'ceteri'? name_slot
 
 # A same-named value binding warns at its declaration and refuses this statement
-# form; ordinary calls resolve to the binding. Use the console namespace instead.
+# form; ordinary calls resolve to the binding. For print, use the console
+# namespace instead; for other output words, rename the binding.
 nota_stmt := ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
 
 entry_header  := ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?

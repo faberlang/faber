@@ -7225,7 +7225,7 @@ help = "choisissez un autre nom de liaison lorsque le marqueur de collection vid
 
 [diagnostics.W0036]
 message = "`{word}` masque le mot intégré"
-help = "{?console|importez l'espace de noms console et accédez à la fonction intégrée via `console.|()`}{?method|accédez-y via `x.|()`}"
+help = "{?console|importez l'espace de noms console et accédez à la fonction intégrée via `console.|()`}{?rename|renommez la liaison pour utiliser l’instruction de sortie|}{?method|accédez-y via `x.|()`}"
 
 [diagnostics.W0037]
 message = "la liaison masque le marqueur de collection vide"

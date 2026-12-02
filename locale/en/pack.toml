@@ -2623,11 +2623,11 @@ help = "declare the variable before use{?suggestion|; did you mean |?}"
 
 [diagnostics.E0507]
 message = "`{word}` is shadowed by the {binding_kind} `{binding}`"
-help = "rename the binding, or import the console namespace (`{importa} {ex} \"norma:console\"`, then `console.print(...)`)"
+help = "rename the binding; for print, alternatively import the console namespace (`{importa} {ex} \"norma:console\"`, then `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "unknown identifier"
-help = "`{spelling}` is the output statement, not a function: import the console namespace (`{importa} {ex} \"norma:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
+help = "`{spelling}` is the output statement, not a function: for print, import the console namespace (`{importa} {ex} \"norma:console\"`, then write `console.print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` is module-private in the program section this test section belongs to"
@@ -8026,7 +8026,7 @@ help = "choose a different binding name when the empty-collection marker is need
 
 [diagnostics.W0036]
 message = "`{word}` shadows the built-in word"
-help = "{?console|import the console namespace and reach the built-in as `console.|()`}{?method|reach it as `x.|()`}"
+help = "{?console|import the console namespace and reach the built-in as `console.|()`}{?rename|rename the binding to use the output statement|}{?method|reach it as `x.|()`}"
 
 [diagnostics.W0037]
 message = "binding shadows the empty-collection marker"

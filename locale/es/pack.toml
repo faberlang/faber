@@ -7225,7 +7225,7 @@ help = "elige un nombre de enlace distinto cuando se necesite el marcador de col
 
 [diagnostics.W0036]
 message = "`{word}` oculta la palabra integrada"
-help = "{?console|importa el espacio de nombres console y accede a la integrada como `console.|()`}{?method|accede a ella como `x.|()`}"
+help = "{?console|importa el espacio de nombres console y accede a la integrada como `console.|()`}{?rename|renombra la vinculación para usar la sentencia de salida|}{?method|accede a ella como `x.|()`}"
 
 [diagnostics.W0037]
 message = "el enlace oculta el marcador de colección vacía"

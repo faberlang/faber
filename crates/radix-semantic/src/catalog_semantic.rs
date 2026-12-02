@@ -1657,7 +1657,7 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
         "scribe_callee" => {
             let spelling = arg_value(args, "spelling")?;
             Some(format!(
-                "`{spelling}` is the output statement, not a function: import the console namespace (`import from \"norma:console\"`, then write `console.print(...)`), or bind the value first (`let _ x ← …`, then `{spelling} x`)"
+                "`{spelling}` is the output statement, not a function: for print, import the console namespace (`import from \"norma:console\"`, then write `console.print(...)`), or bind the value first (`let _ x ← …`, then `{spelling} x`)"
             ))
         }
         "unknown_identifier" => {
@@ -1669,7 +1669,7 @@ fn semantic_undefined_variable_help(args: &[DiagnosticArg]) -> Option<String> {
         "variant_ambiguous" => {
             Some("qualify the variant with its union name (e.g. A.X)".to_owned())
         }
-        "output_word_shadowed" => Some("rename the binding, or import the console namespace (`import from \"norma:console\"`, then `console.print(...)`)".to_owned()),
+        "output_word_shadowed" => Some("rename the binding; for print, alternatively import the console namespace and use `console.print(...)`".to_owned()),
         "math_word_shadowed" => {
             let word = arg_value(args, "word")?;
             Some(format!(
@@ -2128,6 +2128,8 @@ fn semantic_keyword_shadowing_help(args: &[DiagnosticArg]) -> Option<String> {
                     "import from \"norma:console\" and reach the built-in as `console.print()`"
                         .to_owned(),
                 )
+            } else if arg_value(args, "rename").is_some() {
+                Some("rename the binding to use the output statement".to_owned())
             } else {
                 Some(format!("reach it as `x.{}()`", arg_value(args, "word")?))
             }

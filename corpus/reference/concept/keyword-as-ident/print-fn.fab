@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "identifier"
 canonical = true
 summary = "A user function named print called with ordinary call syntax."
-syntax = "fn print(string value) { write value }"
+syntax = "fn print(string value) { console.print(value) }"
 related = ["nota", "functio"]
 locale = "en"
 
@@ -17,7 +17,7 @@ locale = "en"
 #
 # What this teaches:
 #   • `fn print` is an ordinary identifier. The bare `print value`
-#     form is refused while that binding is in scope; use `write value`.
+#     form is refused while that binding is in scope; use `console.print(value)`.
 #   • Statement-initial `print(...)` is a user call to that function.
 #
 # Common mistakes:
@@ -30,7 +30,7 @@ locale = "en"
 # =============================================================================
 #
 # Operator example:
-#   fn print(string value) { write value }
+#   fn print(string value) { console.print(value) }
 #
 # GRAMMAR:
 #   outputStmt :← 'print' expr            -- bare: intrinsic
@@ -39,8 +39,10 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   print-fn.expected — hello
 
+import from "norma:console" let console
+
 fn print(string value) → void {
-    write value
+    console.print(value)
 }
 
 main {

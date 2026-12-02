@@ -2319,11 +2319,11 @@ help = "declara variabilem ante usum{?suggestion|; an voluisti |?}"
 
 [diagnostics.E0507]
 message = "`{word}` a `{binding}` ({binding_kind}) obumbratur"
-help = "muta nomen ligaminis, aut spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde `console.print(...)`)"
+help = "muta nomen ligaminis; pro nota, aut spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde `console.print(...)`)"
 
 [diagnostics.E0508]
 message = "identificator ignotus"
-help = "`{spelling}` sententia exitus est, non functio: spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde scribe `console.print(...)`), aut valorem prius liga (`{sit} _ x ← …`, deinde `{spelling} x`)"
+help = "`{spelling}` sententia exitus est, non functio: pro nota spatium nominum console importa (`{importa} {ex} \"norma:console\"`, deinde scribe `console.print(...)`), aut valorem prius liga (`{sit} _ x ← …`, deinde `{spelling} x`)"
 
 [diagnostics.E0509]
 message = "`{name}` est privatum moduli in sectione programmatis ad quam haec sectio probationis pertinet"
@@ -7715,7 +7715,7 @@ help = "aliud nomen ligaminis elige cum signum collectionis vacuae necessarium e
 
 [diagnostics.W0036]
 message = "`{word}` verbum insitum obumbrat"
-help = "{?console|spatium nominum `console` importa et verbum insitum ut `console.|()` attinge}{?method|ut `x.|()` id attinge}"
+help = "{?console|spatium nominum `console` importa et verbum insitum ut `console.|()` attinge}{?rename|muta nomen ligaminis ut sententiam exitus adhibeas|}{?method|ut `x.|()` id attinge}"
 
 [diagnostics.W0037]
 message = "ligamen signum collectionis vacuae obumbrat"

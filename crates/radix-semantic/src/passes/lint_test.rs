@@ -1701,6 +1701,38 @@ fn output_builtin_word_shadowing_warns() {
     assert_builtin_word_warning(&la, "nota");
 }
 
+#[test]
+fn output_word_call_fixture_warns() {
+    let fixture =
+        include_str!("../../../../corpus/reference/concept/keyword-as-ident/print-warning.fab");
+    let source = fixture
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("+++ text stdout")
+        .unwrap()
+        .0;
+    let result = crate::test_support::analyze_source_with_config(source, en_config());
+    assert!(result.success(), "diagnostics: {:?}", result.diagnostics);
+    assert_builtin_word_warning(&result, "print");
+}
+
+#[test]
+fn stderr_output_shadow_warning_recommends_rename() {
+    let result = crate::test_support::analyze_source_with_config(
+        "fn warn(string value) → void { return } main {}",
+        en_config(),
+    );
+    assert_builtin_word_warning(&result, "warn");
+    let warning = result
+        .diagnostics
+        .iter()
+        .find(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed))
+        .unwrap();
+    assert!(warning.args.iter().any(|a| a.name == "rename"));
+    assert!(!warning.args.iter().any(|a| a.name == "console"));
+}
+
 // =============================================================================
 // EOT-2M — per-binding lint and resolved-use receipts
 // =============================================================================

@@ -7054,7 +7054,7 @@ help = "當需要使用空集合標記時，請另選其他繫結名稱"
 
 [diagnostics.W0036]
 message = "`{word}` 遮蔽了內建詞彙"
-help = "{?console|請匯入 console 命名空間並以 `console.|()` 存取該內建詞}{?method|請以 `x.|()` 存取它}"
+help = "{?console|請匯入 console 命名空間並以 `console.|()` 存取該內建詞}{?rename|重新命名繫結以使用輸出陳述式|}{?method|請以 `x.|()` 存取它}"
 
 [diagnostics.W0037]
 message = "繫結遮蔽了空集合標記"

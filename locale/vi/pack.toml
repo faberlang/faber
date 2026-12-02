@@ -7054,7 +7054,7 @@ help = "chọn tên ràng buộc khác khi cần dùng ký hiệu tập rỗng"
 
 [diagnostics.W0036]
 message = "`{word}` che khuất từ dựng sẵn"
-help = "{?console|nhập không gian tên console và gọi hàm dựng sẵn qua `console.|()`}{?method|gọi nó qua `x.|()`}"
+help = "{?console|nhập không gian tên console và gọi hàm dựng sẵn qua `console.|()`}{?rename|đổi tên liên kết để dùng câu lệnh xuất|}{?method|gọi nó qua `x.|()`}"
 
 [diagnostics.W0037]
 message = "ràng buộc che khuất ký hiệu tập rỗng"
