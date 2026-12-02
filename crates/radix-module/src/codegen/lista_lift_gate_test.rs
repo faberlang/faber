@@ -50,8 +50,7 @@ const RUNNER_ONLY: &[&str] = &[
     "sit lista<u16> r ← bytes + 300",
     "sit lista<bivalens> r ← a ≺ b",
     "sit lista<bivalens> r ← a ≽ 8",
-    "sit lista<bivalens> r ← 8 ≅ a",
-    "sit lista<bivalens> r ← a ≇ b",
+    "sit lista<bivalens> r ← 3 ≼ a",
 ];
 
 const KEPT: &[&str] = &[
@@ -64,8 +63,8 @@ const KEPT: &[&str] = &[
 
 /// The TypeScript emitter lifts these forms per element on the Array carrier
 /// (the gate exempts it alongside Faber and Python), so no form reaches the
-/// lift issue. Every form emits except the `÷` glyph, which the TypeScript
-/// emitter still refuses by its own operator diagnostic.
+/// lift issue. `÷` over integer elements goes through the exact true-division
+/// entry rather than the raw `/` operator.
 #[cfg(feature = "hir-ts")]
 #[test]
 fn typescript_lowers_the_runner_only_list_forms() {
@@ -79,10 +78,13 @@ fn typescript_lowers_the_runner_only_list_forms() {
         );
         let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
         let result = crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default());
-        if body.contains('÷') {
-            assert!(result.output.is_none(), "`{body}` unexpectedly emitted");
-        } else {
-            assert!(result.output.is_some(), "`{body}` refused: {:?}", result.diagnostics);
+        match result.output {
+            Some(crate::Output::TypeScript(output)) => {
+                if body.contains('÷') {
+                    assert!(output.code.contains("exact.trueDiv"), "`{body}`: {}", output.code);
+                }
+            }
+            _ => panic!("`{body}` refused: {:?}", result.diagnostics),
         }
     }
 }

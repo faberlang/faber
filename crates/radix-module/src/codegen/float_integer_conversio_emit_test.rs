@@ -70,7 +70,8 @@ fn ts_checks_float_truncation_and_honors_recovery() {
         code.contains("!Number.isFinite(__v) || __v < 0 || __v >= 256) ? 7 : __v)(Math.trunc(l_d))"),
         "{code}"
     );
-    assert!(code.contains(&format!("throw new Error(\"{MESSAGE}\")")), "{code}");
+    // Every Faber-raised throw spells the `__faberRaise` helper and its class.
+    assert!(code.contains(&format!("throw __faberRaise(\"{MESSAGE}\",70,false);")), "{code}");
 }
 
 #[test]
