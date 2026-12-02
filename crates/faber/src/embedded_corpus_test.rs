@@ -153,6 +153,39 @@ fn embedded_corpus_full_text_search_and_resolve_work() {
 }
 
 #[test]
+fn embedded_corpus_textus_escapes_stdout_keeps_the_printed_carriage_return() {
+    use radix::module::driver::{SectionFormat, SectionStream, split_frontmatter};
+
+    let entry = resolve_entry("reference/literal/textus/escapes.fab")
+        .expect("resolve the textus escapes entry from the embedded index");
+    let source = read_source(entry).expect("read the embedded textus escapes source");
+    let split = split_frontmatter(source).expect("split the embedded textus escapes source");
+    let stdout = split
+        .sections
+        .iter()
+        .find(|section| section.stream == SectionStream::Stdout)
+        .expect("the textus escapes case carries an expected stdout section");
+    assert_eq!(stdout.format, SectionFormat::Text);
+    assert!(
+        stdout
+            .content
+            .as_bytes()
+            .windows(b"cr[\r]x".len())
+            .any(|window| window == b"cr[\r]x"),
+        "the embedded expected stdout lost the printed carriage return: {:?}",
+        stdout.content
+    );
+    assert!(
+        !stdout
+            .content
+            .as_bytes()
+            .windows(b"cr[\n]".len())
+            .any(|window| window == b"cr[\n]"),
+        "the embedded expected stdout carries a bare LF where the program prints CR"
+    );
+}
+
+#[test]
 fn embedded_corpus_materializes_to_cache_dir() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = materialize_corpus_root_in(temp.path()).expect("materialize corpus");

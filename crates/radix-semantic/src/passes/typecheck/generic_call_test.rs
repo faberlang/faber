@@ -669,7 +669,7 @@ incipit {
         DiagnosticId::CannotInferSizeParam,
         &[DiagnosticArg::new("param", "N")],
     );
-    crate::test_support::analyze_ok_la(
+    let _ = crate::test_support::analyze_ok_la(
         r"functio make<magnitudo N>() → tensor<f32, N> {
     redde vacua
 }

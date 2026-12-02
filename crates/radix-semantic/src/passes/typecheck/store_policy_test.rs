@@ -260,7 +260,7 @@ fn wide_wrapping_source_stores_into_saturating() {
 
 #[test]
 fn cross_policy_bare_and_arithmetic_stores_typecheck() {
-    test_support::analyze_ok_la(
+    let _ = test_support::analyze_ok_la(
         "incipit {\nvaria saturatus<u16> high ← 300\nsit modulus<u8> wrapped ← high\nsit modulus<u8> wrapped_sum ← high + 0\nvaria modulus<u16> wide ← 300\nsit saturatus<u8> clamped ← wide\nsit saturatus<u8> clamped_sum ← wide + 0\nvaria saturatus<i16> negative ← -5\nsit modulus<u8> wrapped_negative ← negative\nsit saturatus<u8> clamped_negative ← negative\n}\n",
     );
 }

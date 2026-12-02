@@ -247,7 +247,7 @@ fn lower_bare_param_int_heads_and_refuse_arguments() {
                 &interner,
                 &mut types
             ),
-            Err(TypeLowerError::Issue(ISSUE_PRIMITIVE_PARAMS))
+            Err(TypeLowerError::Issue("primitive_params"))
         ));
     }
 }
