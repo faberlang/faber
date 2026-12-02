@@ -29,10 +29,36 @@ test "scan converts each binder before the prefix sum" {
     assert result[[3]] ≅ 10.0
 }
 
+@ public
+kernel integer_prefixes(tensor<i32, [4]> xs) → tensor<f32, [4]> {
+    return scan via sum from xs at [i] thread lane let value ↦ f32 {
+        return value
+    }
+}
+
+test "scan converts integer binders before the prefix sum" {
+    let tensor<i32, [4]> xs ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
+    let tensor<f32, [4]> result ← integer_prefixes(xs)
+    assert result[[0]] ≡ 1.0
+    assert result[[1]] ≡ 3.0
+    assert result[[2]] ≡ 6.0
+    assert result[[3]] ≡ 10.0
+
+    let tensor<i32, [4]> tie_even ← [16777217, 0, 0, 0] ↦ tensor<i32, [4]>
+    let tensor<i32, [4]> tie_odd ← [16777219, 0, 0, 0] ↦ tensor<i32, [4]>
+    let tensor<f32, [4]> even_result ← integer_prefixes(tie_even)
+    let tensor<f32, [4]> odd_result ← integer_prefixes(tie_odd)
+    assert even_result[[0]] ≡ 16777216.0
+    assert odd_result[[0]] ≡ 16777220.0
+}
+
 main {
     let tensor<f32, [4]> xs ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<i32, [4]> ints ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
     print float_prefixes(xs)
+    print integer_prefixes(ints)
 }
 
 +++ text stdout
+[1.0, 3.0, 6.0, 10.0]
 [1.0, 3.0, 6.0, 10.0]
