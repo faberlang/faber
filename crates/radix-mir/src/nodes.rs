@@ -1734,6 +1734,120 @@ pub enum MirIntrinsic {
     ShapedCompare(MirShapedCompare),
     /// Synchronous host lane launch; operands are the extent followed by captures.
     HostLaneLaunch(MirHostLaneLaunch),
+    /// Internal axis-permutation carrier for a resolved tensor rearrangement.
+    ///
+    /// The payload maps each target axis to the source axis it reads, as a
+    /// checked bijection over `0..rank`. Appended to keep existing FMIR
+    /// discriminants stable. No producer or executor exists yet: a template may
+    /// stage the carrier, both specialization paths carry it through unchanged,
+    /// and intrinsic validation rejects any survivor by name.
+    TensorPermute(MirTensorPermute),
+}
+
+/// Checked target-to-source axis permutation carried by
+/// [`MirIntrinsic::TensorPermute`].
+///
+/// Element `i` names the source axis the call's `i`-th target axis reads, so
+/// the map is always a nonempty bijection over `0..rank` and every rank is
+/// representable because indices are `u8` (rank `<= 255`). Construction and
+/// deserialization enforce the bijection, so an arbitrary `Vec<u8>` cannot
+/// produce one. The payload owns no [`MirType`] or local id, which is why both
+/// specialization paths carry it through unchanged; it has no executor.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "Vec<u8>", into = "Vec<u8>")]
+pub struct MirTensorPermute(Vec<u8>);
+
+/// Why an axis-permutation map was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MirTensorPermuteError {
+    /// The map was empty; a permutation needs at least one axis.
+    Empty,
+    /// The rank (or an axis index) exceeds the `u8` index space.
+    TooLarge(usize),
+    /// The map is not a bijection: this axis is out of range for the rank or
+    /// named more than once.
+    NotBijective(usize),
+}
+
+impl std::fmt::Display for MirTensorPermuteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "axis permutation map is empty"),
+            Self::TooLarge(axis) => {
+                write!(
+                    f,
+                    "axis permutation index {axis} exceeds the u8 index space"
+                )
+            }
+            Self::NotBijective(axis) => write!(
+                f,
+                "axis permutation index {axis} is out of range or repeated"
+            ),
+        }
+    }
+}
+
+impl MirTensorPermute {
+    /// Check and build a permutation from target-to-source axis indices.
+    ///
+    /// The identity map of rank `r` is `from_usizes(&(0..r).collect::<Vec<_>>())`.
+    pub fn from_usizes(map: &[usize]) -> Result<Self, MirTensorPermuteError> {
+        if map.is_empty() {
+            return Err(MirTensorPermuteError::Empty);
+        }
+        if map.len() > u8::MAX as usize {
+            return Err(MirTensorPermuteError::TooLarge(map.len()));
+        }
+        let mut bytes = Vec::with_capacity(map.len());
+        for &axis in map {
+            let Ok(byte) = u8::try_from(axis) else {
+                return Err(MirTensorPermuteError::TooLarge(axis));
+            };
+            bytes.push(byte);
+        }
+        Self::try_from(bytes)
+    }
+
+    /// The checked target-to-source map, one entry per target axis.
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The permutation rank: the number of mapped axes.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl TryFrom<Vec<u8>> for MirTensorPermute {
+    type Error = MirTensorPermuteError;
+
+    fn try_from(map: Vec<u8>) -> Result<Self, Self::Error> {
+        if map.is_empty() {
+            return Err(MirTensorPermuteError::Empty);
+        }
+        if map.len() > u8::MAX as usize {
+            return Err(MirTensorPermuteError::TooLarge(map.len()));
+        }
+        let rank = map.len();
+        let mut seen = [false; u8::MAX as usize];
+        for &axis in &map {
+            let axis = axis as usize;
+            if axis >= rank || seen[axis] {
+                return Err(MirTensorPermuteError::NotBijective(axis));
+            }
+            seen[axis] = true;
+        }
+        Ok(Self(map))
+    }
+}
+
+impl From<MirTensorPermute> for Vec<u8> {
+    fn from(permute: MirTensorPermute) -> Self {
+        permute.0
+    }
 }
 
 /// Typed metadata carried by [`MirIntrinsic::ShapedCompare`].

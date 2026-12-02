@@ -621,6 +621,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::Pow => "pow".to_owned(),
         MirIntrinsic::TensorLift(op) => format!("tensor_lift {}", op.name()),
         MirIntrinsic::VectorOp(op) => format!("vector_op {}", op.name()),
+        MirIntrinsic::TensorPermute(payload) => format!("tensor_permute {payload:?}"),
     }
 }
 

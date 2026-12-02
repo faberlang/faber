@@ -171,6 +171,8 @@ pub enum MirRuntimeAbiFamily {
     RuntimeShapedCompare,
     /// Synchronous host lane launch.
     RuntimeHostLaneLaunch,
+    /// Internal staged axis-permutation carrier with no executor yet.
+    RuntimeTensorPermute,
 }
 
 /// Coarse ABI classification of an intrinsic, without inspecting its operands.
@@ -356,6 +358,13 @@ impl MirRuntimeAbi {
             ),
             MirIntrinsic::ShapedCompare(_) => (
                 MirRuntimeAbiFamily::RuntimeShapedCompare,
+                MirRuntimeAbiKind::CoreSemantics,
+                false,
+            ),
+            // Classification is total, not an admission gate: a staged permutation
+            // still has an ABI family, but validation rejects a survivor.
+            MirIntrinsic::TensorPermute(_) => (
+                MirRuntimeAbiFamily::RuntimeTensorPermute,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
             ),

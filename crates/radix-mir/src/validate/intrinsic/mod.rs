@@ -56,11 +56,12 @@ mod text;
 pub(crate) use tensor_contracts::exact_i64_from_float;
 
 use super::{
-    DEFERRED_VECTOR_OP_SURVIVED, FunctionScope, GenericTypeBindings, MirValidationError, Validator,
+    DEFERRED_VECTOR_OP_SURVIVED, FunctionScope, GenericTypeBindings, MirValidationError,
+    UNCONSUMED_PERMUTE_STAGING, Validator,
 };
 use crate::{
     MirCollectionOp, MirDeviceBlockOp, MirIntrinsic, MirKernelBuiltin, MirPlace, MirRuntimeCall,
-    MirType, MirTypeCheckOp, MirVectorOp,
+    MirTensorPermute, MirType, MirTypeCheckOp, MirVectorOp,
 };
 use radix_lexer::Span;
 use radix_types::{NumericWidth, Primitive, Type};
@@ -239,6 +240,9 @@ impl Validator<'_, '_> {
             MirIntrinsic::Pow => self.validate_pow_call(scope, call, span),
             MirIntrinsic::TensorLift(op) => self.validate_tensor_lift_call(scope, *op, call, span),
             MirIntrinsic::VectorOp(op) => self.validate_vector_op_call(scope, op, call, span),
+            MirIntrinsic::TensorPermute(payload) => {
+                self.validate_tensor_permute_survivor(scope, payload, call, span);
+            }
             MirIntrinsic::ShapedCompare(compare) => {
                 self.validate_shaped_compare_call(scope, *compare, call, span);
             }
@@ -494,6 +498,28 @@ impl Validator<'_, '_> {
             span,
             DEFERRED_VECTOR_OP_SURVIVED,
             "deferred vector op survives instantiation",
+        ));
+    }
+
+    fn validate_tensor_permute_survivor(
+        &mut self,
+        scope: &FunctionScope<'_, '_>,
+        _payload: &MirTensorPermute,
+        call: &MirRuntimeCall,
+        span: Span,
+    ) {
+        // A staged axis permutation must not reach executable MIR: the carrier
+        // has no executor. Check the arity and operands before reporting the
+        // survivor, so malformed calls retain useful diagnostics too. Validation
+        // rejects the survivor rather than consuming or executing it.
+        self.require_arg_count(call.args.len(), 1, span, "tensor permute runtime call");
+        for arg in &call.args {
+            self.validate_operand(scope, arg, span);
+        }
+        self.errors.push(MirValidationError::with_issue(
+            span,
+            UNCONSUMED_PERMUTE_STAGING,
+            "unconsumed tensor permute staging survives instantiation",
         ));
     }
 }

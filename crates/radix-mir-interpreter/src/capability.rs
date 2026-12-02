@@ -92,11 +92,13 @@ pub fn runner_dispatch_status(family: MirRuntimeAbiFamily) -> RunnerDispatchStat
         | MirRuntimeAbiFamily::RuntimePow
         | MirRuntimeAbiFamily::RuntimeScan => RunnerDispatchStatus::Implement,
         MirRuntimeAbiFamily::RuntimeProvider => RunnerDispatchStatus::HostDelegate,
-        // Device-only operations and unexpanded vector operations are not host-script work.
+        // Device-only operations, unexpanded vector operations, and staged
+        // internal carriers are not host-script work.
         MirRuntimeAbiFamily::RuntimeThreadReduce
         | MirRuntimeAbiFamily::RuntimeVectorOp
         | MirRuntimeAbiFamily::RuntimeHostLaneLaunch
         | MirRuntimeAbiFamily::RuntimeShapedCompare
+        | MirRuntimeAbiFamily::RuntimeTensorPermute
         | MirRuntimeAbiFamily::RuntimeAtomic
         | MirRuntimeAbiFamily::RuntimeGpuBuiltin => RunnerDispatchStatus::IntentionalReject,
     }

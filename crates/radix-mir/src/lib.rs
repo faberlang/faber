@@ -295,8 +295,8 @@ pub use validate::{
     DEFERRED_VECTOR_OP_SURVIVED, DetachedMir, INTEGER_PAYLOAD_I64_SENTINEL,
     INTEGER_PAYLOAD_U8_SENTINEL, INTEGER_PAYLOAD_U64_SENTINEL, MirEnumRepresentation,
     MirFunctionSignature, MirInterner, MirParamSignature, MirScalarValueDomain, MirTypeTable,
-    MirValidationContext, MirValidationError, ValidatedMir, validate_program,
-    validate_program_with_device_roles,
+    MirValidationContext, MirValidationError, UNCONSUMED_PERMUTE_STAGING, ValidatedMir,
+    validate_program, validate_program_with_device_roles,
 };
 // Read-only visitors and CFG successor enumeration.
 pub use visit::{

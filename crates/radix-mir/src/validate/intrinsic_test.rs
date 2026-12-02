@@ -1002,3 +1002,59 @@ fn byte_view_accepts_only_a_byte_list_receiver_with_a_numerus_offset() {
         ["mir_validation_byte_view_offset_is_not_numerus"]
     );
 }
+
+/// A staged `TensorPermute` carrier must never validate: the survivor is
+/// rejected by its stable issue identity even when arity and operands are valid.
+#[test]
+fn unconsumed_tensor_permute_staging_is_rejected_by_name() {
+    use crate::{MirTensorPermute, UNCONSUMED_PERMUTE_STAGING};
+
+    let mut types = TypeTable::new();
+    let i32_type =
+        MirType::semantic(types.sized_numeric(Primitive::Int, radix_types::NumericWidth::I32));
+    let axis = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![axis, axis]));
+    let tensor_type = MirType::semantic(types.tensor_with_shape(i32_type.semantic_id(), shape));
+    let permute = MirIntrinsic::TensorPermute(MirTensorPermute::from_usizes(&[1, 0]).unwrap());
+    let mir = program(
+        &types,
+        vec![local(0, tensor_type), local(1, tensor_type)],
+        vec![runtime(
+            permute.clone(),
+            vec![place(0)],
+            tensor_type,
+            Some(1),
+        )],
+    );
+    assert_eq!(
+        issues(&mir, &types),
+        [UNCONSUMED_PERMUTE_STAGING.to_owned()],
+        "a well-formed staging carrier is still rejected"
+    );
+
+    // Malformed calls retain their arity diagnostic alongside the survivor.
+    let bad_arity = program(
+        &types,
+        vec![local(0, tensor_type), local(1, tensor_type)],
+        vec![runtime(
+            permute.clone(),
+            vec![place(0), place(0)],
+            tensor_type,
+            Some(1),
+        )],
+    );
+    let found = issues(&bad_arity, &types);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.contains(&UNCONSUMED_PERMUTE_STAGING.to_owned()));
+
+    // The survivor blocks `ValidatedMir` construction, not just validation.
+    let context = crate::MirValidationContext::new(&types);
+    let Err(errors) = crate::ValidatedMir::new(mir, context) else {
+        panic!("a surviving TensorPermute must not validate");
+    };
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.issue == UNCONSUMED_PERMUTE_STAGING)
+    );
+}

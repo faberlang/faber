@@ -310,6 +310,7 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         | MirIntrinsic::Abort
         | MirIntrinsic::Complex(_)
         | MirIntrinsic::HostLaneLaunch(_)
+        | MirIntrinsic::TensorPermute(_)
         | MirIntrinsic::ShapedCompare(_) => String::new(),
     }
 }

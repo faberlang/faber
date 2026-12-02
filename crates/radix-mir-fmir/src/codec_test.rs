@@ -876,3 +876,80 @@ fn host_lane_previous_version_rejected_before_binary_payload() {
         Err(FmirImageError::VersionMismatch { actual, expected: PACKAGE_MIR_ARTIFACT_VERSION }) if actual == PACKAGE_MIR_ARTIFACT_VERSION - 1)
     );
 }
+
+/// The internal axis-permutation carrier survives both image encodings with
+/// its checked map intact; decoding re-checks the bijection, so a corrupted
+/// map fails closed.
+#[test]
+fn tensor_permute_round_trips_binary_and_text() {
+    use radix_mir::{
+        MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirOperand,
+        MirRuntimeCall, MirStatement, MirStatementKind, MirTensorPermute, MirTerminator,
+        MirTerminatorKind, MirType,
+    };
+    let table = TypeTable::new();
+    let vacuum = MirType::semantic(table.primitive(radix_types::Primitive::Void));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::TensorPermute(MirTensorPermute::from_usizes(&[1, 0]).unwrap()),
+        args: vec![MirOperand::Constant(MirConstant::Int(9))],
+        return_ty: vacuum,
+    };
+    let span = radix_lexer::Span::default();
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: call.clone(),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let mut text = text_image();
+    text.program.json = serde_json::to_string(&program).unwrap();
+    let decoded_text = decode_text_image(&encode_text_image(&text).unwrap(), "0.79.0").unwrap();
+    let text_program: MirProgram = serde_json::from_str(&decoded_text.program.json).unwrap();
+    let mut binary = binary_image();
+    binary.program = program;
+    let binary_program = decode_binary_image(&encode_binary_image(&binary).unwrap(), "0.79.0")
+        .unwrap()
+        .program;
+    for program in [text_program, binary_program] {
+        let MirStatementKind::RuntimeCall { call: decoded, .. } =
+            &program.functions[0].blocks[0].statements[0].kind
+        else {
+            panic!("missing permute")
+        };
+        assert_eq!(decoded, &call);
+    }
+
+    // Deserialization is checked: a bijection-violating map cannot decode.
+    let mut corrupt = text_image();
+    let mut value: serde_json::Value = serde_json::from_str(&text.program.json).unwrap();
+    value["functions"][0]["blocks"][0]["statements"][0]["kind"]["RuntimeCall"]["call"]["intrinsic"]
+        ["TensorPermute"] = serde_json::json!([1, 1]);
+    corrupt.program.json = serde_json::to_string(&value).unwrap();
+    let decoded_text = decode_text_image(&encode_text_image(&corrupt).unwrap(), "0.79.0").unwrap();
+    assert!(serde_json::from_str::<MirProgram>(&decoded_text.program.json).is_err());
+}

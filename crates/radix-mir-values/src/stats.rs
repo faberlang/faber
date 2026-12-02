@@ -510,6 +510,7 @@ pub fn intrinsic_name(intrinsic: &MirIntrinsic) -> String {
         MirIntrinsic::VectorOp(op) => format!("vector_op.{}", op.name()),
         MirIntrinsic::HostLaneLaunch(_) => "host_lane_launch".to_owned(),
         MirIntrinsic::ShapedCompare(compare) => format!("shaped_compare.{}", compare.op.name()),
+        MirIntrinsic::TensorPermute(_) => "tensor_permute".to_owned(),
     }
 }
 

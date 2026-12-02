@@ -25,6 +25,16 @@ use radix_lexer::Span;
 /// does not expand it or substitute an executable operation.
 pub const DEFERRED_VECTOR_OP_SURVIVED: &str = "deferred_vector_op_survived";
 
+/// Explicit issue identifying an unconsumed [`crate::MirIntrinsic::TensorPermute`] staging
+/// carrier.
+///
+/// The carrier has no producer or executor yet: templates may stage it, and
+/// specialization preserves it, but executable MIR must never retain one.
+/// Intrinsic validation uses this identity rather than deriving an issue from
+/// diagnostic wording; the survivor is rejected even if its arity and operand
+/// types are otherwise valid.
+pub const UNCONSUMED_PERMUTE_STAGING: &str = "unconsumed_permute_staging";
+
 /// One accumulated structural or type-contract failure in MIR validation.
 ///
 /// This is diagnostic data, not a rendered user diagnostic or an implementation of

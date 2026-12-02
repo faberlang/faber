@@ -329,3 +329,252 @@ fn monomorphization_runaway_local() {
         }
     }
 }
+
+/// The internal axis-permutation carrier survives the real local specialization
+/// path and the local finalization pass unchanged: the substituted instance
+/// keeps map `[1,0]` while its types resolve to the concrete `N=M` binding.
+#[test]
+fn tensor_permute_axis_correspondence_survives_local_specialization() {
+    use radix_hir::LibraryRegistry;
+    use radix_runtime_contract::display_tokens::DisplayTokens;
+    use radix_semantic::analyzed_application::AnalysisStamp;
+    use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+    use radix_semantic::{
+        FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+    };
+    use radix_target::Target;
+
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack("main {}", &pack));
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+    assert!(analysis.success());
+    let libraries = LibraryRegistry::default();
+    let facts = FunctionFactTable::default();
+    let uses = ResolvedUseIndex::default();
+    let identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display = DisplayTokens::latin();
+    let unit = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: analysis.hir.as_ref().unwrap(),
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &facts,
+        resolved_uses: &uses,
+        qualified_identities: &identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display,
+        interner: &parsed.interner,
+    };
+
+    let mut types = analysis.types.clone();
+    let mut interner = parsed.interner.clone();
+    let n_name = interner.intern("N");
+    let m_name = interner.intern("M");
+    let n_ty = types.intern(Type::Param(n_name));
+    let i32_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let span = Span::default();
+    let source = DefId(42);
+    let permute_map = [1usize, 0];
+
+    // Template with a runtime call carrying the permutation map,
+    // whose result type still names generic parameter `N`.
+    let template = MirFunction {
+        id: MirFunctionId(1),
+        source: Some(source),
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span,
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::TensorPermute(
+                            radix_mir::MirTensorPermute::from_usizes(&permute_map).unwrap(),
+                        ),
+                        args: vec![MirOperand::Constant(MirConstant::Int(1))],
+                        return_ty: MirType::semantic(n_ty),
+                    },
+                },
+                span,
+            }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+    // A concrete caller requests the instance at `N = M = i32`.
+    let root = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            span,
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::definition_with_type_args(
+                        source,
+                        vec![MirType::semantic(i32_ty), MirType::semantic(i32_ty)],
+                    ),
+                    args: vec![],
+                },
+                span,
+            }],
+            terminator: MirTerminator { kind: MirTerminatorKind::Return(None), span },
+        }],
+        return_ty: MirType::semantic(types.primitive(Primitive::Void)),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let s = Symbol(0);
+    let diagnostics = DiagnosticSymbols {
+        format_templates: [s; 3],
+        separator: s,
+        nihil: s,
+        lockstep_length_mismatch: s,
+        ordo_no_member: s,
+        potentia_negative_exponent: s,
+        numerus_division_failed: s,
+        modulus_division_failed: s,
+        numerus_overflow: s,
+        negative_shift_count: s,
+        range_step_not_positive: s,
+        map_changed_size: s,
+        ponde_invalid_index: s,
+        accipe_invalid_index: s,
+        at_out_of_range: s,
+        slice_out_of_range: s,
+        take_out_of_range: s,
+        take_last_out_of_range: s,
+        drop_out_of_range: s,
+        ranged_push_past_maximum: s,
+        ranged_remove_below_minimum: s,
+        bounded_push_past_capacity: s,
+        rounding_hints: [s; 4],
+    };
+    let mut lowerer = MirLowerer {
+        unit,
+        types: &types,
+        interner: &interner,
+        options: MirLoweringOptions::default(),
+        empty_textus: s,
+        diagnostics,
+        errors: vec![],
+        functions: vec![root, template.clone()],
+        closure_environments: vec![],
+        device_function_metadata: Default::default(),
+        kernel_eligibility_rejections: vec![],
+        grid_reduction_launch_bodies: vec![],
+        pending_tensor_limes: Arc::new(Mutex::new(vec![])),
+        deferred_tensor_limes: vec![],
+        pending_sort_directions: Arc::new(Mutex::new(vec![])),
+        deferred_sort_directions: vec![],
+        pending_tensor_policies: Arc::new(Mutex::new(vec![])),
+        deferred_tensor_policies: vec![],
+        struct_field_types: None,
+        struct_type_params: Default::default(),
+    };
+    let index = MirFunctionIndex::for_functions(&lowerer.functions);
+    let mut state = MonomorphizationState {
+        lowerer: &mut lowerer,
+        templates: TemplateTables {
+            templates: FxHashMap::from_iter([(source, template)]),
+            prelaunch_templates: Default::default(),
+            generic_param_order: FxHashMap::from_iter([(
+                source,
+                vec![
+                    OrderedParam { name: n_name, kind: ParamKind::Typus, runtime_witness: None },
+                    OrderedParam { name: m_name, kind: ParamKind::Typus, runtime_witness: None },
+                ],
+            )]),
+        },
+        field_types: FieldTypeIndex {
+            struct_fields: Arc::new(FxHashMap::default()),
+            type_index: ExistingTypeIndex::build(&types),
+        },
+        contracts: ContractDispatchTables { contract_methods: Default::default(), genus_methods: Default::default() },
+        worklist: SpecializationWorklist::new(MAX_MONOMORPHIZATIONS, Some(MirFunctionId(2))),
+        function_index: index,
+    };
+    state.run();
+    assert!(state.lowerer.errors.is_empty(), "{:?}", state.lowerer.errors);
+    assert_eq!(state.worklist.published().len(), 1);
+    let instance_id = state.worklist.published()[0].1;
+    let instance = state
+        .lowerer
+        .functions
+        .iter()
+        .find(|function| function.id == instance_id)
+        .unwrap()
+        .clone();
+
+    let MirStatementKind::RuntimeCall { call, .. } = &instance.blocks[0].statements[0].kind else {
+        panic!("instance lost its runtime call");
+    };
+    let MirIntrinsic::TensorPermute(payload) = &call.intrinsic else {
+        panic!("instance intrinsic is not TensorPermute");
+    };
+    assert_eq!(payload.as_slice(), &[1u8, 0], "specialization keeps the map");
+    assert!(
+        !radix_mir::type_contains_param(&types, call.return_ty.semantic_id()),
+        "substitution must replace the generic parameter"
+    );
+
+    // The separate local finalization pass must leave the carrier alone too.
+    let mut bindings = MirGenericBindings::default();
+    bindings.insert(n_name, MirType::semantic(i32_ty));
+    bindings.insert(m_name, MirType::semantic(i32_ty));
+    let mut finalized = instance.clone();
+    let mut errors = Vec::new();
+    let index_for_finalize = ExistingTypeIndex::build(&types);
+    finalize_instance_function(
+        &mut types,
+        &mut finalized,
+        &bindings,
+        &MirShapeBindings::default(),
+        &MirPolicyBindings::default(),
+        &index_for_finalize,
+        &mut errors,
+    );
+    assert!(errors.is_empty(), "{errors:?}");
+    let MirStatementKind::RuntimeCall { call, .. } = &finalized.blocks[0].statements[0].kind else {
+        panic!("finalized instance lost its runtime call");
+    };
+    let MirIntrinsic::TensorPermute(payload) = &call.intrinsic else {
+        panic!("finalized intrinsic is not TensorPermute");
+    };
+    assert_eq!(payload.as_slice(), &[1u8, 0], "finalization keeps the map");
+    assert!(
+        same_type_identity(&types, call.return_ty.semantic_id(), i32_ty),
+        "finalized result type is the concrete N=M witness"
+    );
+}

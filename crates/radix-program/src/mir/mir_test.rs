@@ -896,8 +896,10 @@ fn record_field_string(
 // 26. No dual-format reader exists; non-current images fail admission closed.
 #[test]
 fn package_mir_artifact_version_is_26_for_lane_math() {
+    // The pin was already stale on main (it asserted 26 while the constant
+    // moved to 28); version 29 adds the internal TensorPermute carrier.
     assert_eq!(
-        PACKAGE_MIR_ARTIFACT_VERSION, 26,
+        PACKAGE_MIR_ARTIFACT_VERSION, 29,
         "the carried semantics schema requires the current FMIR artifact version clean break"
     );
 }

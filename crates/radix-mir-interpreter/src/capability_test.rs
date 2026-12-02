@@ -146,7 +146,7 @@ fn every_runtime_family_has_a_runner_ledger_status() {
     // family) is a deliberate change visible in this test and in
     // docs/factory/stepper-alignment/stepper-runtime-ledger.md.
     use RunnerDispatchStatus::*;
-    let expected: [(MirRuntimeAbiFamily, RunnerDispatchStatus); 27] = [
+    let expected: [(MirRuntimeAbiFamily, RunnerDispatchStatus); 29] = [
         (MirRuntimeAbiFamily::RuntimeDiagnostic, Implement),
         (MirRuntimeAbiFamily::RuntimeAssert, Implement),
         (MirRuntimeAbiFamily::RuntimeFormat, Implement),
@@ -185,11 +185,18 @@ fn every_runtime_family_has_a_runner_ledger_status() {
         (MirRuntimeAbiFamily::RuntimeVectorOp, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeShapedCompare, IntentionalReject),
         (MirRuntimeAbiFamily::RuntimeGpuBuiltin, IntentionalReject),
+        (
+            MirRuntimeAbiFamily::RuntimeHostLaneLaunch,
+            IntentionalReject,
+        ),
+        // The internal axis-permutation carrier has no executor yet; every
+        // lane rejects it by target policy.
+        (MirRuntimeAbiFamily::RuntimeTensorPermute, IntentionalReject),
     ];
     assert_eq!(
         expected.len(),
-        27,
-        "ledger must cover all twenty-seven runtime families"
+        29,
+        "ledger must cover all twenty-nine runtime families"
     );
     for (family, want) in expected {
         assert_eq!(

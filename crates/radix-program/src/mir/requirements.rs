@@ -182,6 +182,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::ThreadReduce(_)
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::TensorLift(_)
+        | MirIntrinsic::TensorPermute(_)
         | MirIntrinsic::Pow
         | MirIntrinsic::VectorOp(_)
         | MirIntrinsic::Duplicate

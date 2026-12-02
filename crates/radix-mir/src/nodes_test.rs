@@ -42,6 +42,10 @@ fn renamed_mir_variants_keep_existing_serialized_tags() {
     );
     check(MirIntrinsic::Suspend, serde_json::json!("Cede"));
     check(crate::MirVectorOp::Create, serde_json::json!("Crea"));
+    check(
+        MirIntrinsic::TensorPermute(crate::MirTensorPermute::from_usizes(&[1, 0]).unwrap()),
+        serde_json::json!({"TensorPermute": [1, 0]}),
+    );
     assert_eq!(crate::MirVectorOp::Create.name(), "crea");
     check(
         MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Builtin(MirBuiltinEdgePolicy::Clamp)),
@@ -75,6 +79,66 @@ fn renamed_mir_variants_keep_existing_serialized_tags() {
     ] {
         check(kind, serde_json::json!(tag));
     }
+}
+
+/// The permutation carrier admits only bijections, on construction and on
+/// every deserialization path; a malformed wire map cannot produce one.
+#[test]
+fn tensor_permute_rejects_malformed_maps() {
+    use crate::{MirIntrinsic, MirTensorPermute, MirTensorPermuteError};
+
+    // Construction checks both directions.
+    let swap = MirTensorPermute::from_usizes(&[1, 0]).expect("swap is a bijection");
+    assert_eq!(swap.as_slice(), &[1, 0]);
+    assert_eq!(swap.rank(), 2);
+    assert_eq!(
+        MirTensorPermute::from_usizes(&[]),
+        Err(MirTensorPermuteError::Empty)
+    );
+    assert_eq!(
+        MirTensorPermute::from_usizes(&[0, 1, 256]),
+        Err(MirTensorPermuteError::TooLarge(256))
+    );
+    // A rank above the u8 index space is refused even when every axis fits.
+    let oversize: Vec<usize> = (0..=u8::MAX as usize).collect();
+    assert_eq!(
+        MirTensorPermute::from_usizes(&oversize),
+        Err(MirTensorPermuteError::TooLarge(256))
+    );
+    assert_eq!(
+        MirTensorPermute::try_from(vec![1, 1]),
+        Err(MirTensorPermuteError::NotBijective(1))
+    );
+    assert_eq!(
+        MirTensorPermute::try_from(vec![0, 2]),
+        Err(MirTensorPermuteError::NotBijective(2))
+    );
+    assert_eq!(
+        MirTensorPermute::try_from(vec![255, 0]),
+        Err(MirTensorPermuteError::NotBijective(255))
+    );
+
+    // Deserialization re-runs the same checks: each malformed map fails closed.
+    for bad in [
+        vec![1u8, 1],
+        vec![0, 2],
+        vec![],
+        vec![255, 0],
+        vec![0, 1, 1],
+    ] {
+        let encoded = serde_json::json!({"TensorPermute": bad});
+        assert!(
+            serde_json::from_value::<MirIntrinsic>(encoded).is_err(),
+            "{bad:?} must not deserialize"
+        );
+    }
+    // And a well-formed map round-trips through the checked path.
+    let intrinsic = MirIntrinsic::TensorPermute(swap);
+    let encoded = serde_json::to_value(&intrinsic).expect("encode");
+    assert_eq!(
+        serde_json::from_value::<MirIntrinsic>(encoded).expect("decode"),
+        intrinsic
+    );
 }
 
 fn hash_of(constant: &MirConstant) -> u64 {
