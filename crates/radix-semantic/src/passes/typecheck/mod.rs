@@ -534,6 +534,14 @@ pub(crate) struct TypeChecker<'a> {
     /// Single-step expression handoff slots consumed by the next expression or closure check.
     pub(crate) expr_handoff: ExprHandoffState,
 
+    /// While a reduction binder-conversion prelude is being checked, its bare
+    /// failable conversions route their failure to the run's trap (the same
+    /// channel an unhandled failure in the entry frame takes) instead of
+    /// requiring a handler. Set only around the prelude statement loop in
+    /// [`check_reduction_prelude`](crate::passes::typecheck::reduction), restored on exit; any nested
+    /// body boundary swaps the whole frame and never inherits it.
+    pub(crate) trapping_reduction_prelude: bool,
+
     /// Monotonic allocators for synthetic HIR node and local definition identities.
     pub(crate) ids: SyntheticIds,
 
@@ -1123,6 +1131,7 @@ impl<'a> TypeChecker<'a> {
             store_state: StoreCheckState::default(),
             access_state: AccessCheckState::default(),
             expr_handoff: ExprHandoffState::default(),
+            trapping_reduction_prelude: false,
             ids: SyntheticIds::default(),
             binding_names: FxHashMap::default(),
             namespace_aliases: FxHashSet::default(),
@@ -1494,7 +1503,11 @@ impl TypeChecker<'_> {
         body: impl FnOnce(&mut Self) -> T,
     ) -> (T, Option<TypeId>) {
         self.body.swap_with(&mut frame);
+        // A nested body never inherits the reduction prelude's trapping admission:
+        // its own failures need their own handler.
+        let enclosing_prelude = std::mem::replace(&mut self.trapping_reduction_prelude, false);
         let result = body(self);
+        self.trapping_reduction_prelude = enclosing_prelude;
         let inferred = self.body.return_channel.take_inferred();
         self.body.swap_with(&mut frame);
         (result, inferred)

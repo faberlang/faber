@@ -1481,6 +1481,11 @@ fn check_reduction_prelude(
         })
         .collect();
     let mut well_formed = true;
+    // The prelude's conversions are binder stops: a bare failable `↦` here
+    // routes its failure to the run's trap instead of requiring a handler,
+    // matching the `itera` head conversion's stop-at-runtime behavior.
+    let enclosing_trapping_prelude =
+        std::mem::replace(&mut checker.trapping_reduction_prelude, true);
     for (index, stmt) in prelude.iter_mut().enumerate() {
         match &mut stmt.kind {
             HirStatementKind::Local(local) if local.init.is_some() => {
@@ -1512,6 +1517,7 @@ fn check_reduction_prelude(
             }
         }
     }
+    checker.trapping_reduction_prelude = enclosing_trapping_prelude;
     // Every authored binder the prelude converts takes the type of its own local. The
     // primary binder's local is the one that defines it; a prelude for lockstep members
     // alone leaves the primary binder to the caller, which binds it at the raw element.

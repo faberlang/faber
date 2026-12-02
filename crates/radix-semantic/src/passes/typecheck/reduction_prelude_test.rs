@@ -900,3 +900,59 @@ fn carried_dispatch_checks_next_and_siste() {
         checker.errors
     );
 }
+
+/// The reduction stop case's own source (`corpus/reference/keyword/itera/
+/// binder-conversio-reduce-stop.fab`), without the corpus frontmatter these
+/// semantic helpers do not peel.
+const TRAPPING_REDUCTION_CASE: &str = "functio total() → numerus {
+    redde reducta via summa ex 300 … 300 sit j ↦ u8 ∴ j ↦ numerus
+}
+
+incipit {
+    nota total()
+}
+";
+
+/// The same bare failable binder conversion on an `itera` head in a function.
+const ITERA_BINDER_STOP_IN_FUNCTION: &str = "functio total() → numerus {
+    itera ab 300 … 300 sit n ↦ u8 {
+        tacet
+    }
+    redde 0
+}
+";
+
+fn has_handler_refusal(unit: &crate::test_support::AnalyzedFixture) -> bool {
+    unit.diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.issue() == Some("failable_conversio_requires_handler"))
+}
+
+#[test]
+fn reduction_binder_conversion_traps_instead_of_requiring_a_handler() {
+    // The reduction prelude's `↦` is a binder stop: its failure ends the run
+    // through the walk's own conversion trap, exactly as the `itera` head
+    // conversion does in the entry frame, so no handler is required even
+    // though this case's reduction sits in an ordinary function.
+    for target in [Target::HirRust, Target::HirGo] {
+        let unit =
+            crate::test_support::analyze_source_for_target_la(TRAPPING_REDUCTION_CASE, target);
+        assert!(
+            !has_handler_refusal(&unit),
+            "{target:?} must admit the trapping reduction binder conversion: {:?}",
+            unit.diagnostics
+        );
+    }
+}
+
+#[test]
+fn itera_binder_conversion_outside_the_entry_frame_still_requires_a_handler() {
+    // The trapping admission is the reduction prelude's alone: an `itera` head
+    // conversion in a function keeps the ordinary failable-conversion rule.
+    let unit = crate::test_support::analyze_source_la(ITERA_BINDER_STOP_IN_FUNCTION);
+    assert!(
+        has_handler_refusal(&unit),
+        "an itera binder conversion in a function must keep its handler requirement: {:?}",
+        unit.diagnostics
+    );
+}

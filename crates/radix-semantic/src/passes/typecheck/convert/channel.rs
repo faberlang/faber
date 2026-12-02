@@ -48,15 +48,18 @@ impl TypeChecker<'_> {
     /// A failable `↦` with no `⊥` default and no enclosing handler
     /// (`fac`/`cape`, `capta`, or a function declaring `⇥ E`) is a compile
     /// error, the same rule failable calls meet. The `main {}` body is
-    /// exempt: an unhandled failure there panics. Returns `true` when the
-    /// conversion was rejected.
+    /// exempt: an unhandled failure there panics. A reduction binder
+    /// conversion (`reducta … sit j ↦ u8`) is exempt the same way wherever it
+    /// appears: its failure stops the run as the loop's own binder stop, so
+    /// the reduction prelude marks itself while its locals are checked.
+    /// Returns `true` when the conversion was rejected.
     pub(super) fn reject_unhandled_conversion(
         &mut self,
         source_ty: TypeId,
         target_resolved: TypeId,
         span: radix_lexer::Span,
     ) -> bool {
-        if self.body.posture.in_main_frame() {
+        if self.body.posture.in_main_frame() || self.trapping_reduction_prelude {
             return false;
         }
         let source = self.format_union_constituent_type(self.resolve_inferred_type(source_ty));
