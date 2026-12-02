@@ -1,4 +1,4 @@
-//! The corpus/reference bounded-value exemplars and the semantic layer agree.
+//! The corpus bounded-value exemplars and the semantic layer agree.
 //!
 //! Walking every `corpus/reference/**/*.fab` case through the production
 //! analysis entry point proves two invariants of the bounded explicit-value
@@ -8,6 +8,11 @@
 //! Unlike the corpus runner this harness resolves no imports and selects no
 //! device. Unrelated cases that do not analyze standalone are not judged;
 //! bounded exemplars must parse and lower successfully.
+//!
+//! A sibling sweep checks selected executable corpus cases and Norma sources
+//! for bounded refusals missing from their headers, and pinned refusals absent
+//! from standalone analysis. Selection is textual and imports are unresolved;
+//! it cannot prove agreement for every case or its runtime oracle.
 
 use crate::locale::{LocalePack, workspace_locale_pack_path};
 use crate::test_support::analyze_source_with_config;
@@ -30,16 +35,20 @@ fn bounded_config(locale_id: &str) -> crate::PassConfig {
     config
 }
 
-/// Split a corpus case into its TOML header and its Faber source.
+/// Split a corpus case into its TOML header and its Faber source. Co-located
+/// `+++ faber test` sections join the source, and a file with no sections is
+/// all source (the Norma library layout).
 fn case_sections(text: &str) -> (String, String) {
     let mut toml = String::new();
     let mut faber = String::new();
     let mut section = "";
+    let mut saw_section = false;
     for line in text.lines() {
         if let Some(tag) = line.strip_prefix("+++ ") {
+            saw_section = true;
             section = match tag.trim() {
                 "toml" => "toml",
-                "faber" => "faber",
+                "faber" | "faber test" => "faber",
                 _ => "",
             };
             continue;
@@ -55,6 +64,9 @@ fn case_sections(text: &str) -> (String, String) {
             }
             _ => {}
         }
+    }
+    if !saw_section {
+        faber = text.to_string();
     }
     (toml, faber)
 }
@@ -235,5 +247,131 @@ fn corpus_reference_bounded_exemplars_agree_with_semantic_analysis() {
     assert!(
         violations.is_empty(),
         "corpus/reference disagrees with bounded-value analysis: {violations:#?}"
+    );
+}
+
+/// Textual heuristic for selecting cases that may name a bounded buffer.
+fn mentions_bounded_buffer(source: &str) -> bool {
+    let bounded_word = source.contains("size") || source.contains("magnitudo");
+    [
+        "list<",
+        "lista<",
+        "string<size",
+        "textus<",
+        "ascii<",
+        "queue<",
+        "stack<",
+    ]
+    .iter()
+    .any(|needle| source.contains(needle) && bounded_word)
+}
+
+/// Compare bounded diagnostic identities in selected standalone corpus and
+/// Norma sources with their headers. `corpus/reference` is the sibling test
+/// above, which walks every reference case unfiltered.
+#[test]
+fn executable_corpus_and_norma_agree_with_bounded_analysis() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut cases = Vec::new();
+    for root in ["corpus", "lib/norma"] {
+        collect_cases(&base.join(root), &mut cases);
+    }
+    cases.sort();
+
+    let mut swept = 0usize;
+    let mut violations = Vec::new();
+    for path in &cases {
+        let rel = path
+            .strip_prefix(&base)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        if rel.starts_with("corpus/reference/") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let (toml, source) = case_sections(&text);
+        if source.trim().is_empty() {
+            continue;
+        }
+        let bounded_suite = path.components().any(|component| {
+            component
+                .as_os_str()
+                .to_string_lossy()
+                .starts_with("bounded")
+        });
+        if !rel.starts_with("lib/norma") && !bounded_suite && !mentions_bounded_buffer(&source) {
+            continue;
+        }
+        swept += 1;
+        let locale = header_scalar(&toml, "locale").unwrap_or_else(|| "en".into());
+        let fixture = analyze_source_with_config(&source, bounded_config(&locale));
+        let produced = produced_bounded_identities(&fixture);
+        let pinned = expected_identities(&toml)
+            .into_iter()
+            .filter(|id| BOUNDED_IDS.contains(id))
+            .collect::<Vec<_>>();
+        for id in &pinned {
+            if !produced.contains(id) {
+                violations.push(format!(
+                    "{rel}: pinned bounded refusal {} missing",
+                    id.code()
+                ));
+            }
+        }
+        for id in &produced {
+            if !pinned.contains(id) {
+                violations.push(format!(
+                    "{rel}: unpinned bounded refusal {} (migrate the case with \
+                     `copy`/`own`/`ref` or pin the refusal)",
+                    id.code()
+                ));
+            }
+        }
+    }
+    assert!(
+        swept > 300,
+        "the bounded sweep engaged only {swept} cases; discovery is broken"
+    );
+    assert!(
+        violations.is_empty(),
+        "executable corpus and Norma disagree with bounded-value analysis: {violations:#?}"
+    );
+}
+
+/// The migrated `extend` bounded-receiver case refuses for its own reason
+/// only: the ruled return acquisition must not fire once the case returns an
+/// explicit copy.
+#[test]
+fn extende_bounded_receiver_case_pins_only_its_own_refusal() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+        "../../corpus/behavior/list-extend/extende-refuses-a-bounded-receiver-by-name/main.fab",
+    );
+    let text = fs::read_to_string(&path).expect("read the corpus case");
+    let (toml, source) = case_sections(&text);
+    let fixture = analyze_source_with_config(&source, bounded_config("la"));
+    let codes: Vec<String> = fixture
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .map(|diagnostic| {
+            diagnostic
+                .diagnostic_id
+                .map(|id| id.code().to_string())
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        codes,
+        vec!["E1135".to_string()],
+        "the case must refuse exactly as its header pins"
+    );
+    assert!(
+        expected_identities(&toml)
+            .iter()
+            .all(|id| id.code() == "E1135"),
+        "the case header must pin only the extend receiver refusal"
     );
 }
