@@ -466,6 +466,9 @@ Primitives:
 
 Sized numerics are **bare markers**: `i2`…`i64`, `u1`…`u64` (the native widths `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64`, plus the non-native `u1`..`u63` and `i2`..`i63`, which pack bit-wise into tensors and sit in the next native register as scalars; `i1` and every width past 64 are refused), `f16`, `bf16`, `f32`, `f64`, `d64` (the decimal), `inf` (unbounded integer). Bare `int` / `float` are `i64` / `f64`. The policy words keep their argument: `trapping<W>` / `wrapping<W>` / `saturating<W>`, e.g. `wrapping<u32>`, `saturating<i16>`. Check EBNF for the live marker sets.
 
+**Ruled, implementation pending:** Width constants use `Type.MEMBER`: signed `i2`…`i64` and `int` have `MIN`/`MAX`; unsigned `u1`…`u64` have `MIN`/`MAX`; `f16`, `bf16`, `f32`, `f64`, and `float` have `MIN`/`MAX` (finite endpoints) and `NAN` (canonical quiet NaN). `signed I`, `unsigned U`, and `float F` parameters expose the corresponding members, resolved at monomorphization. These are legal in constant expressions, host code, and kernel bodies, subject to target support.
+
+
 Collections and buffers:
 
 - `list<T>`, `map<K,V>`, `set<T>`, `queue<T>`, `stack<T>` (la `lista`, `tabula`, `copia`)

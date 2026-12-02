@@ -2150,6 +2150,19 @@ A sized numeric type is written as its **bare width marker** (not a user type pa
 | `exactus<W>` | the eight integer widths, `d64`, the float widths `f16`, `bf16`, `f32` and `f64`, and `inf` | none: every width marker is valid; a float cell checks only where a non-finite value is stored or converted into it |
 
 Bare `numerus` / `flotante` remain shorthand for `i64` / `f64`.
+
+**Ruled, implementation pending:** Numeric width types expose compile-time members using
+`Type.MEMBER`. For signed `i2`..`i64` and `numerus` (en `int`), `MIN` is
+`-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned `u1`..`u64`, `MIN` is
+zero and `MAX` is `2^N-1`. For `f16`, `bf16`, `f32`, `f64` and `flotante`
+(en `float`), `MAX` is the largest finite value, `MIN` the most negative finite
+value, and `NAN` a canonical quiet NaN. These members are constants, not float
+classification tests. On numeric generic parameters (`signado I`, `sin_signo U`,
+`flotante F`; en `signed I`, `unsigned U`, `float F`) the corresponding members
+resolve for the concrete type at monomorphization. They are legal in constant
+expressions, host code and kernel bodies. Target support may still refuse a
+particular representation.
+
 The bare marker (`i32`, `f32`, `d64`, `inf`) is the canonical spelling of a sized
 numeric type. The wrapped spelling `numerus<W>` / `flotante<W>` (en `int<W>` /
 `float<W>`, and the same words of every locale pack) is **rejected** at parse
