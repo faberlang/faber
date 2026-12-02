@@ -8297,3 +8297,7 @@ help = "write `NaN`; the NaN value is spelled `NaN` in every locale pack"
 [diagnostics.E1820]
 message = "a failable promise cannot be silently discarded"
 help = "await, return, or pass on the promise"
+
+[diagnostics.E1821]
+message = "reduction binder conversion is not supported on the {target} target"
+help = "execute the conversion in the reduction body, or select a target with reduction binder-conversion lowering"

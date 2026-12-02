@@ -1052,6 +1052,7 @@ fn generate_output(
     // explicit lowering or emission path.
     radix_codegen_shared::reject_list_window(&analysis.hir, &analysis.types, target)?;
     radix_codegen_shared::reject_carried_reduce(&analysis.hir, target)?;
+    radix_codegen_shared::reject_reduction_binder_conversion(&analysis.hir, target)?;
     radix_codegen_shared::reject_unbounded_range_loop(&analysis.hir, target)?;
     match target {
         #[cfg(feature = "mir-evm")]

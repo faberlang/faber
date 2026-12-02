@@ -197,6 +197,10 @@ mod swift_name_hole_test;
 #[path = "swift_package_member_test.rs"]
 mod swift_package_member_test;
 
+#[cfg(test)]
+#[path = "reduction_binder_conversion_wiring_test.rs"]
+mod reduction_binder_conversion_wiring_test;
+
 #[cfg(all(
     test,
     feature = "hir-rust",
@@ -504,6 +508,7 @@ pub fn generate_from_analyzed_with_host(
     radix_codegen_shared::reject_ranged_float_type(analysis.types(), target)?;
     radix_codegen_shared::reject_ranged_list_type(analysis.types(), target)?;
     radix_codegen_shared::reject_carried_reduce(analysis.hir(), target)?;
+    radix_codegen_shared::reject_reduction_binder_conversion(analysis.hir(), target)?;
     radix_codegen_shared::reject_unbounded_range_loop(analysis.hir(), target)?;
     reject_unsupported_leaves(analysis, target)?;
     if !target.is_available() {
@@ -2000,6 +2005,7 @@ pub fn generate_swift_package_member_from_analyzed(
     alias_namespaces: &std::collections::HashMap<String, String>,
     helper_seed: &SwiftPackageMemberNeeds,
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     generator.set_discard_bindings(&analysis.presentation().bindings.discards);
     generator.set_display_tokens(display_tokens_for_module(analysis));
@@ -2064,6 +2070,7 @@ pub fn generate_swift_package_entry_from_analyzed(
     alias_namespaces: &std::collections::HashMap<String, String>,
     helper_seed: &SwiftPackageMemberNeeds,
 ) -> Result<SwiftPackageMemberOutput, CodegenError> {
+    radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
     let mut generator = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     generator.set_discard_bindings(&analysis.presentation().bindings.discards);
     generator.set_display_tokens(display_tokens_for_module(analysis));
@@ -2782,6 +2789,7 @@ pub fn generate_ts_cli(
 ) -> Result<crate::TypeScriptOutput, CodegenError> {
     #[cfg(feature = "hir-ts")]
     {
+        radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirTypeScript)?;
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_unlowered_value_types(types, Target::HirTypeScript)?;
         reject_leaf_routes_in_hir(hir, interner, Target::HirTypeScript)?;
@@ -2826,6 +2834,7 @@ pub fn generate_python_cli(
 ) -> Result<crate::PythonOutput, CodegenError> {
     #[cfg(feature = "hir-python")]
     {
+        radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirPython)?;
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_unlowered_value_types(types, Target::HirPython)?;
         reject_leaf_routes_in_hir(hir, interner, Target::HirPython)?;
@@ -2868,6 +2877,7 @@ pub fn generate_swift_cli(
 ) -> Result<crate::SwiftOutput, CodegenError> {
     #[cfg(feature = "hir-swift")]
     {
+        radix_codegen_shared::reject_reduction_binder_conversion(hir, Target::HirSwift)?;
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_unlowered_value_types(types, Target::HirSwift)?;
         reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;

@@ -7982,3 +7982,7 @@ help = "scribe `NaN`; valor NaN in omni fasciculo linguae `NaN` scribitur"
 [diagnostics.E1820]
 message = "promissum fallibile tacite abici non potest"
 help = "promissum exspecta, redde, aut trade"
+
+[diagnostics.E1821]
+message = "conversio ligaminis reductionis in scopo {target} non sustinetur"
+help = "conversionem in corpore reductionis exsequere, vel scopum elige qui conversionem ligaminis reductionis demittit"

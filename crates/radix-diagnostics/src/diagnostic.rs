@@ -1139,6 +1139,9 @@ fn refine_codegen_envelope_reason(reason: &str) -> Option<DiagnosticId> {
         "reducta_carry_target_unsupported_not_yet" => {
             Some(DiagnosticId::ReductionCarryTargetUnsupportedNotYet)
         }
+        "reduction_binder_conversion_target_unsupported_not_yet" => {
+            Some(DiagnosticId::ReductionBinderConversionTargetUnsupportedNotYet)
+        }
         "rust_contract_alias_conflict_unsupported_not_yet" => {
             Some(DiagnosticId::RustContractAliasConflictUnsupportedNotYet)
         }

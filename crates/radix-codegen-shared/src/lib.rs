@@ -82,6 +82,8 @@ pub mod param_decimal_gate;
 pub mod param_float_gate;
 /// Type admission and unlowered ranged-value rejection; see the module contracts.
 pub mod ranged_int_gate;
+/// Reduction binder-conversion admission for HIR source emitters.
+pub mod reduction_binder_conversion_gate;
 /// Shared runtime call-label vocabulary; see the owning module.
 pub mod runtime_api;
 /// Symbolic integer detection in rooted type graphs.
@@ -505,6 +507,12 @@ pub use param_float_gate::reject_param_float_type;
 pub use ranged_int_gate::{
     reject_ranged_float_type, reject_ranged_int_type, reject_ranged_list_type,
     reject_unlowered_value_types,
+};
+/// Reduction binder-conversion admission, owned by [`reduction_binder_conversion_gate`].
+pub use reduction_binder_conversion_gate::{
+    reduction_binder_conversion_target_unsupported,
+    reduction_binder_conversion_target_unsupported_named, reject_reduction_binder_conversion,
+    reject_reduction_binder_conversion_named,
 };
 /// Module-rooted symbolic integer admission, owned by [`symbolic_int_gate`].
 pub use symbolic_int_gate::{reject_symbolic_int_type, symbolic_int_in_hir};

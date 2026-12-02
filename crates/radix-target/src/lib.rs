@@ -271,6 +271,20 @@ impl Target {
         )
     }
 
+    /// Whether this target executes a reduction binder-conversion prelude, or owns
+    /// its refusal in its own emitter.
+    ///
+    /// A source target outside this set must not emit a reduction that carries a
+    /// conversion prelude: it has no prelude emitter and would silently drop the
+    /// conversion. Non-source targets serialize or lower the representation.
+    #[must_use]
+    pub fn handles_reduction_binder_conversion(self) -> bool {
+        matches!(
+            self,
+            Self::HirRust | Self::HirGo | Self::HirC | Self::HirFortran | Self::HirPascal
+        )
+    }
+
     /// Whether this target belongs to the source-language set allowed in native imports.
     ///
     /// This is an import-policy classification, not a general test for textual source output.

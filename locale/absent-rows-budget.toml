@@ -181,6 +181,9 @@
 # 2026-12-02: -2 each after retiring E0990 (ReductionBinderConversionUnsupported,
 # SEM010.issues.reducta_binder_conversio_unsupported, message + help); lockstep
 # reducta binder conversions are ruled language (#2780).
+# 2026-12-02: +3 each: +2 for the new E1821 row
+# (ReductionBinderConversionTargetUnsupportedNotYet message + help), and +1 to
+# reconcile a pre-existing E1818.help absent from translated packs.
 # 2026-12-01: +10 each for E1802..E1806 (parameterized decimal arity/bounds and <decimal D>
 # generic parameter diagnostics, message + help each); en/la carry them, translated packs
 # budget the absent translations.
@@ -206,14 +209,14 @@
 # message + help each) carried by en/la while translated packs budget absent rows.
 # E1820: failable promise discard message and help.
 [budget]
-ar = 336
-hi = 336
-"th-TH" = 336
-vi = 336
-"zh-Hans" = 336
-"zh-Hant" = 336
-es = 336
-"pt-BR" = 336
-de = 336
-fr = 336
-ru = 336
+ar = 339
+hi = 339
+"th-TH" = 339
+vi = 339
+"zh-Hans" = 339
+"zh-Hant" = 339
+es = 339
+"pt-BR" = 339
+de = 339
+fr = 339
+ru = 339

@@ -1995,6 +1995,7 @@ define_diagnostic_registry! {
     (IndexedAxisNotConstant, "E1818", Error),
     (RetiredNanValueSpelling, "E1819", Error),
     (FailablePromiseDropped, "E1820", Error),
+    (ReductionBinderConversionTargetUnsupportedNotYet, "E1821", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
