@@ -1,0 +1,39 @@
++++ toml
+embed = true
+term = "tensor"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "Gate and up projections feed SiLU and a product before the down projection."
+syntax = "(x ⋅ gate_weight).silu() ⊙ (x ⋅ up_weight)"
+related = ["tensor", "fractus", "lista"]
+locale = "en"
+
++++ faber
+# Reference: 2/(1 + exp(-1)) + 6/(1 + exp(-2)) = 6.74689967.
+# Without the product, or with gate and up exchanged, the result differs.
+fn close(f32 actual, f32 expected) → string {
+    if (actual - expected).abs() ≼ 0.0001 then return "ok"
+
+    return "off"
+}
+
+main {
+    let list<f32> x_data ← [1.0, 2.0]
+    let list<f32> gate_data ← [1.0, 0.0, 0.0, 1.0]
+    let list<f32> up_data ← [2.0, 1.0, 0.0, 1.0]
+    let list<f32> down_data ← [1.0, 1.0]
+    let tf32[1, 2] x ← x_data ↦ tensor<f32, [1, 2]>
+    let tf32[2, 2] wg ← gate_data ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] wu ← up_data ↦ tensor<f32, [2, 2]>
+    let tf32[2, 1] wd ← down_data ↦ tensor<f32, [2, 1]>
+    let tf32[1, 2] gate ← x ⋅ wg
+    let tf32[1, 2] up ← x ⋅ wu
+    let tf32[1, 2] product ← gate.silu() ⊙ up
+    let tf32[1, 1] down ← product ⋅ wd
+    print close(down[[0, 0]], 6.74689967)
+}
+
++++ text stdout
+ok
