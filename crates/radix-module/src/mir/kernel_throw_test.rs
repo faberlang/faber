@@ -189,6 +189,11 @@ main args args {
 }
 "#;
 
+// Regression provenance, verified by running this module's kernel_throw_test at
+// each revision: both original cases below started failing (empty callee sites;
+// only the caller's own throw remained) at 2453f752df, which taught MIR lowering
+// to strip prelaunch-checked expressions out of the device kernel body, and they
+// pass again once lowering keeps those checks in the device body.
 #[test]
 fn an_inlined_throwing_kernel_adds_its_throws_as_caller_sites() {
     let (function, signature, reflection) = lowered_kernel(INLINED);
