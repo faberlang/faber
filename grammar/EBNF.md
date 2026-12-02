@@ -3043,6 +3043,12 @@ left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
 is true division and yields a float (`f32` for 8- and 16-bit integer operands,
 `f64` otherwise). See [Numeric model](#numeric-model).
 
+**Real–complex arithmetic:** `+`, `-`, `*`, `/`, and `÷` accept a complex
+value and a signed binary float of the same component type, in either order.
+The real operand is lifted to a complex value with a zero imaginary component;
+unequal widths are `E1119 complex_operand_mismatch`. Numeric literals in these
+operations are shaped to the complex operand’s component type.
+
 **Extrema (`⊔` / `⊓`):** `a ⊔ b` is the maximum and `a ⊓ b` the minimum of
 two values. They are pure arithmetic operators at the additive tier with `+`
 and `-`, left-associative: `a ⊔ b ⊓ c` is `(a ⊔ b) ⊓ c`.

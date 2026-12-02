@@ -3,9 +3,10 @@
 
 use super::{
     DefId, FunctionBuilder, HirBinOp, HirExpression, HirExpressionKind, HirExpressionLoweringVisitor, HirLiteral,
-    HirRangeKind, HirUnOp, MirAggregateFields, MirAggregateKind, MirBinOp, MirCollectionOp, MirConstant, MirConversion,
-    MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirTerminatorKind, MirType,
-    MirTypeCheckOp, MirUnOp, MirValueKind, NumericWidth, Primitive, Type, TypeId, mir_bin_op, mir_un_op,
+    HirRangeKind, HirUnOp, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirCollectionOp,
+    MirConstant, MirConversion, MirConversionFlavor, MirError, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase,
+    MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValueKind, NumericWidth, Primitive, Type, TypeId,
+    mir_bin_op, mir_un_op,
 };
 
 impl FunctionBuilder<'_> {
@@ -224,7 +225,9 @@ impl FunctionBuilder<'_> {
         }
         if let Some(complex_op) = self.complex_binary_op(op, lhs, rhs) {
             let lhs_val = self.lower_expr_value(lhs)?;
+            let lhs_val = self.lift_real_complex_operand(lhs, lhs_val, expr)?;
             let rhs_val = self.lower_expr_value(rhs)?;
+            let rhs_val = self.lift_real_complex_operand(rhs, rhs_val, expr)?;
             let ty = self.expr_ty(expr)?;
             return Some(self.runtime_call_value(
                 MirIntrinsic::Complex(complex_op),
@@ -627,7 +630,17 @@ impl FunctionBuilder<'_> {
                     .is_some()
             })
         };
-        if !is_complex(lhs) || !is_complex(rhs) {
+        let lhs_complex = is_complex(lhs);
+        let rhs_complex = is_complex(rhs);
+        if !lhs_complex && !rhs_complex {
+            return None;
+        }
+        if !(lhs_complex && rhs_complex)
+            && !matches!(
+                op,
+                HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::TrueDiv
+            )
+        {
             return None;
         }
         use radix_types::MirComplexOp;
@@ -642,6 +655,35 @@ impl FunctionBuilder<'_> {
             HirBinOp::FuzzyNotEq => Some(MirComplexOp::ApproxNe),
             _ => None,
         }
+    }
+
+    /// Lift a real operand once, preserving left-to-right evaluation.
+    fn lift_real_complex_operand(
+        &mut self,
+        operand: &HirExpression,
+        value: MirOperand,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let operand_ty = operand.ty?;
+        if self
+            .types
+            .complex_component(self.types.peel_access_marker(operand_ty).1)
+            .is_some()
+        {
+            return Some(value);
+        }
+        let zero = self.assign_temp(
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
+            MirType::semantic(operand_ty),
+            operand.span,
+        );
+        let complex_ty = self.expr_ty(expr)?;
+        Some(self.construct_temp(
+            MirAggregateKind::Complex,
+            MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(value), MirAggregateItem::Operand(zero)]),
+            complex_ty,
+            operand.span,
+        ))
     }
 
     /// Use joined decimal carriers and fixed relative/absolute tolerances for approximate

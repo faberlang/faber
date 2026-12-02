@@ -186,3 +186,33 @@ fn byte_slice_view_forwarded_size_conversion_lowers_through_the_pipeline() {
         "CLIF capability: {capability:?}"
     );
 }
+
+#[test]
+fn real_complex_arithmetic_corpus_lowers_to_complex_calls() {
+    let case = include_str!("../../../../corpus/behavior/complex/real-complex-arithmetic/main.fab");
+    with_lowered_case(case_body(case), "en", |program, _| {
+        let mut constructs = 0;
+        let mut calls = 0;
+        for function in &program.functions {
+            for block in &function.blocks {
+                for statement in &block.statements {
+                    match &statement.kind {
+                        MirStatementKind::Construct { aggregate, .. }
+                            if aggregate.kind == MirAggregateKind::Complex =>
+                        {
+                            constructs += 1
+                        }
+                        MirStatementKind::RuntimeCall { call, .. }
+                            if matches!(call.intrinsic, MirIntrinsic::Complex(_)) =>
+                        {
+                            calls += 1
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(calls, 27);
+        assert_eq!(constructs, 30);
+    });
+}

@@ -224,3 +224,49 @@ fn take(Money<size 8, size 3> x) → Money<size 8, size 3> {
         DiagnosticId::ParamDecimalInvalidFormat,
     );
 }
+
+#[test]
+fn real_complex_arithmetic_and_refusals() {
+    expect_ok(
+        r"main {
+    let cf32 a ← cf32 { re ← 4.0, im ← 4.0 }
+    let f32 x ← 4.0
+    let cf32 p ← 2.0 * a
+    let cf32 q ← a - 1.0
+    print x + a
+    print a + x
+    print x - a
+    print a - x
+    print x * a
+    print a * x
+    print x / a
+    print a / x
+    print x ÷ a
+    print a ÷ x
+    print p
+    print q
+}",
+    );
+    let result = compile_en(
+        r"main {
+    let cf32 a ← cf32 { re ← 4.0, im ← 4.0 }
+    let f64 x ← 4.0
+    let f32 y ← 4.0
+    let cf64 b ← cf64 { re ← 4.0, im ← 4.0 }
+    print x + a
+    print a * x
+    print y + b
+    print a ≡ y
+}",
+    );
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::ComplexOperandMismatch))
+            .count(),
+        4,
+        "{:?}",
+        result.diagnostics
+    );
+}

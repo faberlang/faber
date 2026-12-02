@@ -84,14 +84,23 @@ impl TypeChecker<'_> {
                 if either_error {
                     return Some(self.error_type);
                 }
-                if !same_component {
+                let matching_real = match (lhs_comp, rhs_comp) {
+                    (Some(component), None) => self.types.equals(component, self.peel_type(rhs_ty)),
+                    (None, Some(component)) => self.types.equals(component, self.peel_type(lhs_ty)),
+                    _ => false,
+                };
+                if !same_component && !matching_real {
                     self.invalid_operand_types(
                         radix_diagnostics::DiagnosticId::ComplexOperandMismatch,
                         span,
                     );
                     return Some(self.error_type);
                 }
-                Some(self.complex_peeled_of(lhs_ty).unwrap_or(self.error_type))
+                Some(
+                    self.complex_peeled_of(lhs_ty)
+                        .or_else(|| self.complex_peeled_of(rhs_ty))
+                        .unwrap_or(self.error_type),
+                )
             }
             HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
                 if !either_error && !same_component {
