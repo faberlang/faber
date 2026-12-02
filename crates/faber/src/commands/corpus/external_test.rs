@@ -2191,3 +2191,70 @@ fn c_run_case_forwards_library_home_to_the_emit_session() {
         "an absent library home must still refuse customlib:answer with {unknown_module}: {absent}"
     );
 }
+
+#[test]
+fn select_emit_route_detects_package_directory_input() {
+    let dir = tempfile::tempdir().expect("temporary package");
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = dir.path().to_path_buf();
+    let route = super::select_emit_route(&test_case, "go", "external", &external_recipe());
+    assert!(route.package_build);
+    assert_eq!(route.api_target, None);
+    assert!(!route.thread_sweep);
+}
+
+#[test]
+fn select_emit_route_detects_product_recipe() {
+    let dir = tempfile::tempdir().expect("temporary case");
+    let input = dir.path().join("main.fab");
+    std::fs::write(&input, "main {}\n").expect("write input");
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = input;
+    let mut recipe = external_recipe();
+    recipe.product = true;
+    let route = super::select_emit_route(&test_case, "go", "build", &recipe);
+    assert!(route.package_build);
+    assert!(!route.thread_sweep);
+}
+
+#[test]
+fn select_emit_route_maps_file_input_to_api_target() {
+    let dir = tempfile::tempdir().expect("temporary case");
+    let input = dir.path().join("main.fab");
+    std::fs::write(&input, "main {}\n").expect("write input");
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = input;
+    let route = super::select_emit_route(&test_case, "go", "external", &external_recipe());
+    assert_eq!(route.api_target, Some(radix::module::Target::HirGo));
+    assert!(!route.package_build);
+}
+
+#[test]
+fn select_emit_route_keeps_mir_off_the_api_route() {
+    let dir = tempfile::tempdir().expect("temporary case");
+    let input = dir.path().join("main.fab");
+    std::fs::write(&input, "main {}\n").expect("write input");
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = input;
+    let route = super::select_emit_route(&test_case, "go", "mir", &external_recipe());
+    assert_eq!(route.api_target, None);
+}
+
+#[test]
+fn select_emit_route_sweeps_threads_only_when_the_recipe_bakes_them() {
+    let dir = tempfile::tempdir().expect("temporary case");
+    let input = dir.path().join("main.fab");
+    std::fs::write(&input, "main {}\n").expect("write input");
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.input = input;
+    test_case.target.threads = Some(vec![1, 2]);
+    let mut recipe = external_recipe();
+    recipe.emit_threads = true;
+    let route = super::select_emit_route(&test_case, "go", "external", &recipe);
+    assert!(route.thread_sweep);
+    let route = super::select_emit_route(&test_case, "go", "build", &recipe);
+    assert!(!route.thread_sweep);
+    recipe.emit_threads = false;
+    let route = super::select_emit_route(&test_case, "go", "external", &recipe);
+    assert!(!route.thread_sweep);
+}

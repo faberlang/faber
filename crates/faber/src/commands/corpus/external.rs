@@ -100,6 +100,27 @@ struct Paths<'a> {
     artifact: &'a Path,
 }
 
+impl<'a> Paths<'a> {
+    /// The path bindings for one case's staged source and build artifact.
+    fn for_case(
+        suite: &'a Path,
+        workspace: &'a Path,
+        recipe: &'a SuiteTarget,
+        case_dir: &'a Path,
+        source: &'a Path,
+        artifact: &'a Path,
+    ) -> Self {
+        Self {
+            suite,
+            workspace,
+            runtime: recipe.runtime.as_deref(),
+            case_dir,
+            source,
+            artifact,
+        }
+    }
+}
+
 /// Validate a target recipe, prepare once, and execute resolved cases in input order for reporting.
 ///
 /// `suite` is the resolved suite root and `faber` is this binary's executable path, usable from any
@@ -582,6 +603,39 @@ fn run_case_row(
 /// The caller must supply an applicable, loader-validated case and validated mode/recipe. Normal
 /// failures return a schema-1 row, never a successful partial artifact. Clearing/creating the case
 /// workspace or writing staged files can instead terminate the process through `fail_cant_create`.
+/// Shared borrow of one case's immutable inputs for the `run_case` stages.
+struct CaseCtx<'a> {
+    case: &'a Case,
+    target: &'a str,
+    mode: &'a str,
+    recipe: &'a SuiteTarget,
+    faber: &'a Path,
+    suite: &'a Path,
+    workspace: &'a Path,
+    case_dir: &'a Path,
+    source: &'a Path,
+    library_home: Option<&'a Path>,
+    started: Instant,
+}
+
+/// The emission route decisions made once before any command runs.
+struct EmitRoute {
+    api_target: Option<radix::module::Target>,
+    package_build: bool,
+    thread_sweep: bool,
+}
+
+/// Everything a successful emission leaves for staging, building, and running.
+struct Emitted {
+    code: String,
+    object_bytes: Option<Vec<u8>>,
+    emit_ms: f64,
+    emit_command: Value,
+    artifact: PathBuf,
+    package_linked: bool,
+    package_modules: Vec<PathBuf>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_case(
     case: &Case,
@@ -632,62 +686,133 @@ fn run_case(
         );
     }
     let source = case_dir.join(format!("main.{extension}"));
-    let mut artifact = case_dir.join("program");
     let emitting = Instant::now();
-    if case.input.is_file() && !case.target.reject_tokens.is_empty() {
-        // The service API and some target-specific emitters accept a test-only
-        // source as an empty program, while the CLI check path owns its PKG001
-        // refusal. Judge header oracles through that shared front-end path before
-        // entering any external target route; a clean check still proceeds to the
-        // selected backend, whose target-specific diagnostics remain observable.
-        let mut check_args = vec![
-            faber.display().to_string(),
-            "check".to_owned(),
-            case.input.display().to_string(),
-        ];
-        super::append_library_home_args(&mut check_args, library_home);
-        let checked = run_bounded(
-            Command::new(faber)
-                .args(&check_args[1..])
-                .current_dir(&case.dir),
-            Stdio::null(),
-            case.setup_timeout(),
+    let ctx = CaseCtx {
+        case,
+        target,
+        mode,
+        recipe,
+        faber,
+        suite,
+        workspace,
+        case_dir: &case_dir,
+        source: &source,
+        library_home,
+        started,
+    };
+    if let Some(row) = header_diagnostics_check(&ctx, emitting) {
+        return row;
+    }
+    let route = select_emit_route(case, target, mode, recipe);
+    let emitted = match emit_case(&ctx, &route, emitting) {
+        Ok(emitted) => emitted,
+        Err(row) => return row,
+    };
+    if !emitted.package_modules.is_empty() {
+        return build_package_modules(
+            case,
+            target,
+            mode,
+            recipe,
+            &PackageModules {
+                suite,
+                workspace,
+                case_dir: &case_dir,
+                modules: &emitted.package_modules,
+            },
+            emitted.emit_command,
+            emitted.emit_ms,
+            started,
+            build_total_ms,
         );
-        match checked {
-            Ok(output) if !output.status.success() => {
-                let check_diagnostics = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&output.stderr),
-                    String::from_utf8_lossy(&output.stdout)
-                );
-                let verdict = judge_api_emit_failure(case, &check_diagnostics);
-                let mut row =
-                    judged_result(case, target, verdict, "emit", Some(&check_args), started);
-                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
-                row["timing_ms"]["emit"] = json!(ms(emitting));
-                return row;
-            }
-            Ok(_) => {}
-            Err(error) => {
-                let mut row = result(
-                    case,
-                    target,
-                    "fail",
-                    "emit",
-                    Some(error.describe("header diagnostics check")),
-                    Some(&check_args),
-                    started,
-                );
-                row["emit"] = json!({"input":case.input,"diagnostics_check":true});
-                row["timing_ms"]["emit"] = json!(ms(emitting));
-                return row;
-            }
+    }
+    if !matches!(mode, "external" | "build") {
+        let (status, reason) = ("pass", None);
+        let mut row = result(case, target, status, "emit", reason, None, started);
+        row["timing_ms"]["emit"] = json!(emitted.emit_ms);
+        return row;
+    }
+    let mut row = result(case, target, "fail", "build", None, None, started);
+    row["emit_command"] = emitted.emit_command.clone();
+    row["timing_ms"]["emit"] = json!(emitted.emit_ms);
+    let mut artifact = emitted.artifact.clone();
+    let mut package_linked = emitted.package_linked;
+    if !route.thread_sweep && stage_and_build(&ctx, &emitted, &mut row, build_total_ms) {
+        return row;
+    }
+    run_and_judge(
+        &ctx,
+        &route,
+        &mut row,
+        &mut artifact,
+        &mut package_linked,
+        build_total_ms,
+    );
+    row
+}
+
+/// Judge header oracles through the shared front-end check before any external
+/// target route. `Some` is a terminal row; a clean check returns `None`.
+fn header_diagnostics_check(ctx: &CaseCtx<'_>, emitting: Instant) -> Option<Value> {
+    let case = ctx.case;
+    let target = ctx.target;
+    let faber = ctx.faber;
+    let library_home = ctx.library_home;
+    let started = ctx.started;
+    if !(case.input.is_file() && !case.target.reject_tokens.is_empty()) {
+        return None;
+    }
+    // The service API and some target-specific emitters accept a test-only
+    // source as an empty program, while the CLI check path owns its PKG001
+    // refusal. Judge header oracles through that shared front-end path before
+    // entering any external target route; a clean check still proceeds to the
+    // selected backend, whose target-specific diagnostics remain observable.
+    let mut check_args = vec![
+        faber.display().to_string(),
+        "check".to_owned(),
+        case.input.display().to_string(),
+    ];
+    super::append_library_home_args(&mut check_args, library_home);
+    let checked = run_bounded(
+        Command::new(faber)
+            .args(&check_args[1..])
+            .current_dir(&case.dir),
+        Stdio::null(),
+        case.setup_timeout(),
+    );
+    match checked {
+        Ok(output) if !output.status.success() => {
+            let check_diagnostics = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            );
+            let verdict = judge_api_emit_failure(case, &check_diagnostics);
+            let mut row = judged_result(case, target, verdict, "emit", Some(&check_args), started);
+            row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+            row["timing_ms"]["emit"] = json!(ms(emitting));
+            Some(row)
+        }
+        Ok(_) => None,
+        Err(error) => {
+            let mut row = result(
+                case,
+                target,
+                "fail",
+                "emit",
+                Some(error.describe("header diagnostics check")),
+                Some(&check_args),
+                started,
+            );
+            row["emit"] = json!({"input":case.input,"diagnostics_check":true});
+            row["timing_ms"]["emit"] = json!(ms(emitting));
+            Some(row)
         }
     }
-    // Binary emit (the `clif` object): the API output carries bytes the text
-    // channel cannot, so they travel here and replace the text on write.
-    #[allow(unused_mut)]
-    let mut object_bytes: Option<Vec<u8>> = None;
+}
+
+/// Decide the emission route once: API compile, package build, thread sweep.
+fn select_emit_route(case: &Case, target: &str, mode: &str, recipe: &SuiteTarget) -> EmitRoute {
     let api_target = (!matches!(mode, "mir") && case.input.is_file())
         .then(|| external_target(target))
         .flatten();
@@ -703,22 +828,46 @@ fn run_case(
             ) && faber_cli::package::use_package_compiler_for_build(api_target, &case.input, false)
         }))
         && matches!(mode, "external" | "build");
-    // What the package build produced decides which recipe steps still apply: a
-    // linked artifact replaces them, an emitted source file or a module set goes
-    // through the same recipe build (and run) as a single-file emit.
-    let mut package_linked = false;
-    let mut package_modules: Vec<PathBuf> = Vec::new();
     // A recipe whose emitted program bakes the worker count into the artifact
     // sweeps by emitting and rebuilding once per count instead of appending
     // `--threads` to the run command. A package build takes `--threads N` on the
     // build command itself and repeats for each count.
     let thread_sweep =
         matches!(mode, "external") && case.target.threads.is_some() && recipe.emit_threads;
-    let (emitted_code, emit_ms, emit_command) = if thread_sweep {
+    EmitRoute {
+        api_target,
+        package_build,
+        thread_sweep,
+    }
+}
+
+/// Emit one case by its selected route. `Ok` carries the emitted code and
+/// timings; `Err` is a finished failure or emit-pin row.
+fn emit_case(ctx: &CaseCtx<'_>, route: &EmitRoute, emitting: Instant) -> Result<Emitted, Value> {
+    let case = ctx.case;
+    let target = ctx.target;
+    let mode = ctx.mode;
+    let recipe = ctx.recipe;
+    let faber = ctx.faber;
+    let case_dir = ctx.case_dir;
+    let library_home = ctx.library_home;
+    let started = ctx.started;
+    let extension = recipe.extension.as_deref().unwrap_or("txt");
+    // Binary emit (the `clif` object): the API output carries bytes the text
+    // channel cannot, so they travel here and replace the text on write.
+    #[allow(unused_mut)]
+    let mut object_bytes: Option<Vec<u8>> = None;
+    let mut artifact = case_dir.join("program");
+    // What the package build produced decides which recipe steps still apply: a
+    // linked artifact replaces them, an emitted source file or a module set goes
+    // through the same recipe build (and run) as a single-file emit.
+    let mut package_linked = false;
+    let mut package_modules: Vec<PathBuf> = Vec::new();
+    let (emitted_code, emit_ms, emit_command) = if route.thread_sweep {
         // The run loop below emits per count with the count fixed; nothing has
         // been emitted yet.
         (String::new(), 0.0, Value::Null)
-    } else if package_build {
+    } else if route.package_build {
         let mut build_args = vec![
             faber.display().to_string(),
             "build".to_owned(),
@@ -735,7 +884,7 @@ fn run_case(
         let built = run_bounded(
             Command::new(faber)
                 .args(&build_args[1..])
-                .current_dir(&case_dir),
+                .current_dir(case_dir),
             Stdio::null(),
             // A package build stands in for the recipe build step, so it gets the
             // suite step budget rather than the per-case run budget.
@@ -756,7 +905,7 @@ fn run_case(
                 );
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-                return row;
+                return Err(row);
             }
         };
         let judged_phase = "build";
@@ -775,7 +924,7 @@ fn run_case(
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
             lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-            return row;
+            return Err(row);
         }
         let mut package_code = String::new();
         let product = printed.and_then(|product| match product {
@@ -806,7 +955,7 @@ fn run_case(
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-                return row;
+                return Err(row);
             }
         }
         (
@@ -814,7 +963,7 @@ fn run_case(
             emit_ms,
             json!({"argv":build_args,"cwd":case_dir}),
         )
-    } else if let Some(api_target) = api_target {
+    } else if let Some(api_target) = route.api_target {
         let compilation = compile_api_emit(
             case,
             api_target,
@@ -836,7 +985,7 @@ fn run_case(
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
                 lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-                return row;
+                return Err(row);
             }
         };
         if mode == "emit" || !case.target.reject_tokens.is_empty() {
@@ -844,7 +993,7 @@ fn run_case(
             let mut row = judged_result(case, target, verdict, "emit", None, started);
             row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
             row["timing_ms"]["emit"] = json!(emit_ms);
-            return row;
+            return Err(row);
         }
         (
             emitted_code,
@@ -889,7 +1038,7 @@ fn run_case(
                     started,
                 );
                 lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-                return row;
+                return Err(row);
             }
         };
         if mode == "emit" || !case.target.reject_tokens.is_empty() || !output.status.success() {
@@ -898,103 +1047,124 @@ fn run_case(
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
             lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-            return row;
+            return Err(row);
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
         (code, emit_ms, json!({"argv":emit_args,"cwd":case.dir}))
     };
-    if !package_modules.is_empty() {
-        return build_package_modules(
-            case,
-            target,
-            mode,
-            recipe,
-            &PackageModules {
-                suite,
-                workspace,
-                case_dir: &case_dir,
-                modules: &package_modules,
-            },
-            emit_command,
-            emit_ms,
-            started,
-            build_total_ms,
-        );
+    Ok(Emitted {
+        code: emitted_code,
+        object_bytes,
+        emit_ms,
+        emit_command,
+        artifact,
+        package_linked,
+        package_modules,
+    })
+}
+
+/// Stage the emitted source and run the recipe build. `true` is a terminal row.
+fn stage_and_build(
+    ctx: &CaseCtx<'_>,
+    emitted: &Emitted,
+    row: &mut Value,
+    build_total_ms: &mut f64,
+) -> bool {
+    let case = ctx.case;
+    let target = ctx.target;
+    let mode = ctx.mode;
+    let recipe = ctx.recipe;
+    let faber = ctx.faber;
+    let case_dir = ctx.case_dir;
+    let library_home = ctx.library_home;
+    let started = ctx.started;
+    let paths = Paths::for_case(
+        ctx.suite,
+        ctx.workspace,
+        recipe,
+        case_dir,
+        ctx.source,
+        &emitted.artifact,
+    );
+    let emitted_code = if target == "go" && !emitted.code.contains("func main()") {
+        // Go links no runnable artifact from a package without `main`, and
+        // corpus sources are frequently library-shaped; give Go an empty one
+        // so the recipe build still produces something to run.
+        format!("{}\nfunc main() {{}}\n", emitted.code)
+    } else if target == "c" {
+        c_check_only_library_entry(case, faber, &emitted.code, library_home)
+    } else {
+        emitted.code.clone()
+    };
+    let emitted_bytes = match &emitted.object_bytes {
+        Some(bytes) => bytes.clone(),
+        None => emitted_code.into_bytes(),
+    };
+    if !emitted.package_linked
+        && let Err(error) = prepare_files(recipe, &paths, &emitted_bytes)
+    {
+        *row = result(case, target, "fail", "setup", Some(error), None, started);
+        return true;
     }
-    if !matches!(mode, "external" | "build") {
-        let (status, reason) = ("pass", None);
-        let mut row = result(case, target, status, "emit", reason, None, started);
-        row["timing_ms"]["emit"] = json!(emit_ms);
-        return row;
-    }
-    let mut row = result(case, target, "fail", "build", None, None, started);
-    row["emit_command"] = emit_command;
-    row["timing_ms"]["emit"] = json!(emit_ms);
-    if !thread_sweep {
-        let paths = Paths {
-            suite,
-            workspace,
-            runtime: recipe.runtime.as_deref(),
-            case_dir: &case_dir,
-            source: &source,
-            artifact: &artifact,
-        };
-        let emitted_code = if target == "go" && !emitted_code.contains("func main()") {
-            // Go links no runnable artifact from a package without `main`, and
-            // corpus sources are frequently library-shaped; give Go an empty one
-            // so the recipe build still produces something to run.
-            format!("{emitted_code}\nfunc main() {{}}\n")
-        } else if target == "c" {
-            c_check_only_library_entry(case, faber, &emitted_code, library_home)
-        } else {
-            emitted_code
-        };
-        let emitted_bytes = object_bytes.unwrap_or_else(|| emitted_code.clone().into_bytes());
-        if !package_linked && let Err(error) = prepare_files(recipe, &paths, &emitted_bytes) {
-            return result(case, target, "fail", "setup", Some(error), None, started);
-        }
-        if package_linked {
-            // The package build above already emitted and linked the artifact.
-        } else if !recipe.build.is_empty() {
-            let building = Instant::now();
-            let build = run_command(&recipe.build, &paths, &case_dir, None, case.setup_timeout());
-            let build_ms = ms(building);
-            *build_total_ms += build_ms;
-            row["timing_ms"]["build"] = json!(build_ms);
-            let (argv, output) = match build {
-                Ok(item) => item,
-                Err(reason) => {
-                    row["reason"] = json!(reason);
-                    lower_library_detour_with_probe(
-                        case,
-                        faber,
-                        &mut row,
-                        true,
-                        None,
-                        library_home,
-                    );
-                    return row;
-                }
-            };
-            row["build_command"] = json!({"argv":argv,"cwd":case_dir});
-            if !output.status.success() {
-                let (status, reason, refusal) = judge_phase(case, "build", &output);
-                row["status"] = json!(status);
+    if emitted.package_linked {
+        // The package build above already emitted and linked the artifact.
+    } else if !recipe.build.is_empty() {
+        let building = Instant::now();
+        let build = run_command(&recipe.build, &paths, case_dir, None, case.setup_timeout());
+        let build_ms = ms(building);
+        *build_total_ms += build_ms;
+        row["timing_ms"]["build"] = json!(build_ms);
+        let (argv, output) = match build {
+            Ok(item) => item,
+            Err(reason) => {
                 row["reason"] = json!(reason);
-                super::stamp_refusal(&mut row, refusal);
-                row["exit"] = json!(output.status.code());
-                lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
-                return row;
+                lower_library_detour_with_probe(case, faber, row, true, None, library_home);
+                return true;
             }
-        }
-        if mode == "build" {
-            let (status, reason) = ("pass", Value::Null);
+        };
+        row["build_command"] = json!({"argv":argv,"cwd":case_dir});
+        if !output.status.success() {
+            let (status, reason, refusal) = judge_phase(case, "build", &output);
             row["status"] = json!(status);
-            row["phase"] = json!("build");
-            row["reason"] = reason;
-            return row;
+            row["reason"] = json!(reason);
+            super::stamp_refusal(row, refusal);
+            row["exit"] = json!(output.status.code());
+            lower_library_detour_with_probe(case, faber, row, true, None, library_home);
+            return true;
         }
     }
+    if mode == "build" {
+        let (status, reason) = ("pass", Value::Null);
+        row["status"] = json!(status);
+        row["phase"] = json!("build");
+        row["reason"] = reason;
+        return true;
+    }
+    false
+}
+
+/// Run the target command per thread count and judge the run against the
+/// goldens. Mutates the row in place; sweep artifacts land in `artifact`.
+fn run_and_judge(
+    ctx: &CaseCtx<'_>,
+    route: &EmitRoute,
+    row: &mut Value,
+    artifact: &mut PathBuf,
+    package_linked: &mut bool,
+    build_total_ms: &mut f64,
+) {
+    let case = ctx.case;
+    let target = ctx.target;
+    let recipe = ctx.recipe;
+    let faber = ctx.faber;
+    let suite = ctx.suite;
+    let workspace = ctx.workspace;
+    let case_dir = ctx.case_dir;
+    let source = ctx.source;
+    let library_home = ctx.library_home;
+    let started = ctx.started;
+    let package_build = route.package_build;
+    let thread_sweep = route.thread_sweep;
     row["phase"] = json!("run");
     let thread_counts = case.target.threads.clone().map_or_else(
         || vec![None],
@@ -1012,14 +1182,7 @@ fn run_case(
             // The artifact bakes this count, so emit and rebuild in place
             // before the run; the run command itself carries no `--threads`.
             let swept = {
-                let paths = Paths {
-                    suite,
-                    workspace,
-                    runtime: recipe.runtime.as_deref(),
-                    case_dir: &case_dir,
-                    source: &source,
-                    artifact: &artifact,
-                };
+                let paths = Paths::for_case(suite, workspace, recipe, case_dir, source, artifact);
                 if package_build {
                     package_build_for_thread_count(
                         case,
@@ -1059,8 +1222,8 @@ fn run_case(
                         *build_total_ms += sweep.build_ms;
                     }
                     if let Some(path) = sweep.linked_artifact {
-                        artifact = path;
-                        package_linked = true;
+                        *artifact = path;
+                        *package_linked = true;
                     }
                 }
                 Err(mut failed) => {
@@ -1070,22 +1233,16 @@ fn run_case(
                         failed["thread_count"] = json!(threads);
                         failed["thread_counts"] = json!(case.target.threads);
                     }
-                    return failed;
+                    *row = failed;
+                    return;
                 }
             }
         }
-        let paths = Paths {
-            suite,
-            workspace,
-            runtime: recipe.runtime.as_deref(),
-            case_dir: &case_dir,
-            source: &source,
-            artifact: &artifact,
-        };
+        let paths = Paths::for_case(suite, workspace, recipe, case_dir, source, artifact);
         // A linked package artifact is a binary, not a source file the recipe's
         // `run` command understands, so it runs through `package_run` when the
         // recipe provides one. A sweep determines this per count.
-        let run_recipe = if package_linked && !recipe.package_run.is_empty() {
+        let run_recipe = if *package_linked && !recipe.package_run.is_empty() {
             recipe.package_run.clone()
         } else {
             recipe.run.clone()
@@ -1094,7 +1251,7 @@ fn run_case(
             Ok(outputs) => outputs,
             Err(reason) => {
                 row["reason"] = json!(reason);
-                return row;
+                return;
             }
         };
         let mut command_recipe = run_recipe.clone();
@@ -1108,14 +1265,14 @@ fn run_case(
         let run = run_command_with_error(
             &command_recipe,
             &paths,
-            &case_dir,
+            case_dir,
             case.stdin.as_ref(),
             case.timeout,
         );
         let (argv, mut output) = match run {
             Ok(item) => item,
             Err(error) => {
-                record_run_error(case, error, &mut row);
+                record_run_error(case, error, row);
                 if let Some(threads) = threads {
                     row["reason"] = json!(format!(
                         "thread count {threads}: {}",
@@ -1125,7 +1282,7 @@ fn run_case(
                     ));
                     row["thread_count"] = json!(threads);
                 }
-                return row;
+                return;
             }
         };
         normalize_stdout_lines(&mut output, &recipe.stdout_lines);
@@ -1135,7 +1292,7 @@ fn run_case(
                 Err(reason) => {
                     row["reason"] = json!(format!("thread count {threads}: {reason}"));
                     row["thread_count"] = json!(threads);
-                    return row;
+                    return;
                 }
             };
             let mut runner_args =
@@ -1151,7 +1308,7 @@ fn run_case(
                         "thread count {threads}: cannot read runner stdin fixture: {error}"
                     ));
                     row["thread_count"] = json!(threads);
-                    return row;
+                    return;
                 }
             };
             let runner_output = match run_bounded(&mut runner, runner_stdin, case.timeout) {
@@ -1163,7 +1320,7 @@ fn run_case(
                         error.describe("CPU device")
                     ));
                     row["thread_count"] = json!(threads);
-                    return row;
+                    return;
                 }
             };
             let mut runner_output = runner_output;
@@ -1180,7 +1337,7 @@ fn run_case(
                 row["thread_count"] = json!(threads);
                 row["command"] = json!({"argv":argv,"cwd":case_dir});
                 row["exit"] = json!(output.status.code());
-                return row;
+                return;
             }
         }
         runs.push((threads, argv, output, file_output));
@@ -1231,14 +1388,13 @@ fn run_case(
     }
     row["status"] = json!(status);
     row["reason"] = json!(reason);
-    super::stamp_refusal(&mut row, refusal);
+    super::stamp_refusal(row, refusal);
     if case.target.threads.is_some() {
         row["thread_count"] = json!(failure_threads);
         row["thread_counts"] = json!(case.target.threads);
     }
-    lower_library_detour_with_probe(case, faber, &mut row, true, None, library_home);
+    lower_library_detour_with_probe(case, faber, row, true, None, library_home);
     row["timing_ms"]["compare"] = json!(ms(comparing));
-    row
 }
 
 /// Locale lookup base for corpus in-process compilation.
