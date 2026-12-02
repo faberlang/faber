@@ -65,7 +65,7 @@ pub use tensor_edge_policy::{
     ResolvedTensorEdgePolicy, TensorEdgePolicyProviderImpl, TensorEdgePolicyRequirement,
     TensorEdgePolicyTable, TensorShiftContext,
 };
-pub use word_policy::{WordPolicySlot, word_policy_params};
+pub use word_policy::{WordPolicySlot, module_word_policy_params, word_policy_params};
 pub use word_route::{WordDivisionPolicy, WordRouteFact, word_route_for_binary};
 
 /// Resolved `ordo` order rows for enum ordering comparisons.

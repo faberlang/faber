@@ -1121,3 +1121,61 @@ functio hidden<via Mask ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f3
         Some(&[(1, layout, WordPolicySlot::RopeLayout)][..])
     );
 }
+
+#[test]
+fn transitive_and_imported_word_policy_params_through_file_interface() {
+    use radix_module::hir::WordPolicySlot;
+    let config = || {
+        Config::default()
+            .with_latin_locale()
+            .with_target(radix_module::codegen::Target::HirRust)
+            .with_cross_module_numeric_specialize_policy(
+                radix_module::driver::CrossModuleNumericSpecializePolicy::DeferToPackage,
+            )
+    };
+    let producer = analyze_with(
+        config(),
+        r"
+functio mask<via Mask ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde x.softmax<via Mask>()
+}
+functio wrapped<via Choice ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde mask<via Choice>(x)
+}",
+    );
+    let producer_exports = ["mask", "wrapped"].map(str::to_owned);
+    let producer_interface =
+        extract_file_interface_with_identity(&producer, &producer_exports, "ops.fab", None)
+            .unwrap();
+    assert_eq!(
+        producer_interface.word_policy_params["wrapped"],
+        vec![(0, "Choice".to_owned(), WordPolicySlot::SoftmaxMask)]
+    );
+
+    let middleware = analyze_source(
+        &Session::new(config()),
+        "mid.fab",
+        r#"
+importa ex "ops:types" ops
+functio relay<via Pick ∈ [full, causal]>(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> {
+    redde ops.wrapped<via Pick>(x)
+}
+"#,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("ops".to_owned(), producer_interface)]),
+                ..ModuleImportContract::default()
+            },
+        },
+    )
+    .expect("middleware analyzes");
+    let middleware_exports = ["relay".to_owned()];
+    let middleware_interface =
+        extract_file_interface_with_identity(&middleware, &middleware_exports, "mid.fab", None)
+            .unwrap();
+    assert_eq!(
+        middleware_interface.word_policy_params["relay"],
+        vec![(0, "Pick".to_owned(), WordPolicySlot::SoftmaxMask)]
+    );
+}

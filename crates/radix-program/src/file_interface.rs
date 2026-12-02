@@ -266,6 +266,33 @@ pub fn extract_file_interface_with_identity(
         &analysis.interner,
         &public_exports,
     );
+    let mut import_namespaces: handroll::FxHashMap<
+        radix_module::hir::DefId,
+        radix_module::lexer::Symbol,
+    > = handroll::FxHashMap::default();
+    for item in &analysis.hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective {
+            continue;
+        }
+        for import_item in &import.items {
+            let binding = import_item.alias.unwrap_or(import_item.name);
+            import_namespaces.insert(import_item.def_id, binding);
+        }
+    }
+    let module_word_policies = radix_module::hir::module_word_policy_params(
+        &analysis.hir,
+        &analysis.types,
+        &analysis.interner,
+        |namespace_def, member| {
+            let binding = *import_namespaces.get(&namespace_def)?;
+            analysis
+                .resolver
+                .namespace_file_function_word_policy_params(binding, member)
+        },
+    );
     for item in &analysis.hir.items {
         let HirItemKind::Function(func) = &item.kind else {
             continue;
@@ -274,15 +301,13 @@ pub fn extract_file_interface_with_identity(
         if !public_exports.contains(&name.to_owned()) {
             continue;
         }
-        let params =
-            radix_module::hir::word_policy_params(&analysis.types, &analysis.interner, func);
-        if !params.is_empty() {
+        if let Some(params) = module_word_policies.get(&item.def_id) {
             interface.word_policy_params.insert(
                 name.to_owned(),
                 params
-                    .into_iter()
-                    .map(|(index, name, slot)| {
-                        (index, analysis.interner.resolve(name).to_owned(), slot)
+                    .iter()
+                    .map(|&(index, sym, slot)| {
+                        (index, analysis.interner.resolve(sym).to_owned(), slot)
                     })
                     .collect(),
             );
