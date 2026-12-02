@@ -71,3 +71,23 @@ fn axis_correspondence_pre_substitution_swap_is_not_recomputed() {
     assert_eq!(recomputed.as_slice(), &[0, 1]);
     assert_eq!(map.as_slice(), &[1, 0]);
 }
+
+#[test]
+fn axis_correspondence_error_preserves_category_and_span() {
+    let span = Span::new(10, 20);
+    for (error, issue) in [
+        (
+            AxisPermutationError::InvalidPermutation,
+            "mir_axis_correspondence_invalid_permutation",
+        ),
+        (AxisPermutationError::InvalidAxis, "mir_axis_correspondence_invalid_axis"),
+        (AxisPermutationError::InvalidType, "mir_axis_correspondence_invalid_type"),
+        (AxisPermutationError::Unmatched, "mir_axis_correspondence_unmatched"),
+        (AxisPermutationError::Ambiguous, "mir_axis_correspondence_ambiguous"),
+    ] {
+        let result = axis_correspondence_error(error, span);
+        assert_eq!(result.issue, issue);
+        assert_eq!(result.span, span);
+        assert_eq!(result.definition_span, None);
+    }
+}

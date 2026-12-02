@@ -5,7 +5,7 @@
 
 use handroll::FxHashMap;
 use radix_hir::DefId;
-use radix_lexer::Symbol;
+use radix_lexer::{Span, Symbol};
 use radix_semantic::axis_correspondence::{AxisPermutation, AxisPermutationError, resolve_tensor_axis_correspondence};
 use radix_semantic::{IndexExpr, IndexId, TypeId, TypeTable};
 
@@ -38,6 +38,29 @@ pub(super) fn resolve_scoped_tensor_axis_correspondence(
         |index| scoped_size(index, types, source_sizes),
         |index| scoped_size(index, types, target_sizes),
     )
+}
+
+/// Translate resolver failures without losing their category or source location.
+/// A future producer can use this before publishing any correspondence metadata.
+#[allow(dead_code)]
+pub(super) fn axis_correspondence_error(error: AxisPermutationError, span: Span) -> super::MirError {
+    let (issue, message) = match error {
+        AxisPermutationError::InvalidPermutation => {
+            ("mir_axis_correspondence_invalid_permutation", "invalid tensor axis permutation")
+        }
+        AxisPermutationError::InvalidAxis => {
+            ("mir_axis_correspondence_invalid_axis", "tensor axis index is out of range")
+        }
+        AxisPermutationError::InvalidType => (
+            "mir_axis_correspondence_invalid_type",
+            "invalid tensor types for axis correspondence",
+        ),
+        AxisPermutationError::Unmatched => ("mir_axis_correspondence_unmatched", "tensor axes cannot be matched"),
+        AxisPermutationError::Ambiguous => {
+            ("mir_axis_correspondence_ambiguous", "tensor axis correspondence is ambiguous")
+        }
+    };
+    super::MirError { message: message.to_owned(), issue: issue.to_owned(), span, definition_span: None }
 }
 
 #[cfg(test)]
