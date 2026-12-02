@@ -519,46 +519,65 @@ fn external_target_maps_recipe_names_and_rejects_unknown() {
 
 #[test]
 fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
+    use radix::module::diagnostics::DiagnosticId;
     let message = "unknown library module `norma:nonexistent`";
-    let diagnostic = radix::Diagnostic::error(message)
-        .with_code("PKG001")
-        .with_arg("issue", "unknown_library_module");
-    assert_eq!(diagnostic.code, Some("PKG001"));
-    assert_eq!(diagnostic.issue(), Some("unknown_library_module"));
-    let summary = super::emit_diagnostic_summary(&diagnostic);
+    let id = DiagnosticId::UnknownLibraryModule;
+    let diagnostic = radix::Diagnostic::from_id(id, message);
     let lookup_key = diagnostic.lookup_key().expect("diagnostic lookup key");
-    assert_eq!(lookup_key, "PKG001:unknown_library_module");
-    let expected_summary = format!("{lookup_key}: {message}");
-    assert_eq!(summary, expected_summary);
-
-    // `load_case` rewrites Rejects to KnownFail and sets the flag.
+    assert_eq!(lookup_key, id.code());
+    let summary = super::emit_diagnostic_summary(&diagnostic);
+    assert_eq!(summary, format!("{lookup_key}: {message}"));
     let mut rejects = case(Outcome::Rejects, Some("emit"));
     rejects.target.rejects = true;
     rejects.target.reject_tokens = vec![lookup_key.clone()];
     let (status, reason, refusal) = super::judge_api_emit_failure(&rejects, &summary);
-    assert_eq!(status, "refused");
-    assert_eq!(reason.as_deref(), Some(lookup_key.as_str()));
-    assert_eq!(refusal, Some(super::super::RefusalClass::Designed));
-
+    assert_eq!(
+        (status, reason.as_deref(), refusal),
+        (
+            "refused",
+            Some(lookup_key.as_str()),
+            Some(super::super::RefusalClass::Designed)
+        )
+    );
     let mut unpinned = case(Outcome::Rejects, Some("emit"));
     unpinned.target.rejects = true;
     assert_eq!(super::judge_api_emit_failure(&unpinned, &summary).0, "fail");
-
-    let uncoded = radix::Diagnostic::error("plain message");
-    assert_eq!(super::emit_diagnostic_summary(&uncoded), "plain message");
-    let capability = radix::Diagnostic::error("missing construct implementation")
-        .with_code("CODEGEN001")
-        .with_arg("issue", "leaf_unsupported_on_target");
-    let summary = super::emit_diagnostic_summary(&capability);
     assert_eq!(
-        super::super::named_capability_refusal(&summary).map(|(name, _)| name),
-        capability.lookup_key()
+        super::emit_diagnostic_summary(&radix::Diagnostic::error("plain message")),
+        "plain message"
     );
+    for (id, class) in [
+        (
+            DiagnosticId::GoSizeValueUnbound,
+            super::super::RefusalClass::Never,
+        ),
+        (
+            DiagnosticId::DeviceUnsupportedNotYet,
+            super::super::RefusalClass::NotYet,
+        ),
+    ] {
+        let summary = super::emit_diagnostic_summary(&radix::Diagnostic::from_id(id, "declined"));
+        assert_eq!(
+            super::super::named_capability_refusal(&summary),
+            Some((id.code().to_owned(), class))
+        );
+        let (status, _, refusal) =
+            super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary);
+        assert_eq!((status, refusal), ("refused", Some(class)));
+    }
+    let wrong = radix::Diagnostic::from_id(DiagnosticId::TestOnlySource, "other");
     assert_eq!(
-        super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary).0,
-        "refused"
+        super::judge_api_emit_failure(
+            &case(Outcome::Pass, None),
+            &super::emit_diagnostic_summary(&wrong)
+        )
+        .0,
+        "fail"
     );
     for (code, issue) in [
+        ("CODEGEN001", "leaf_unsupported_on_target"),
+        ("CODEGEN001", "go_bare_conversio_in_failable_context"),
+        ("CODEGEN001", "go_size_value_unbound"),
         ("SEM017", "import_target_bound"),
         ("SEM017", "nondum_function_for_target"),
         ("PKG001", "E_DEVICE_UNSUPPORTED"),
@@ -574,113 +593,87 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         ("CODEGEN001", "swift_expr_not_implemented_not_yet"),
         ("CODEGEN001", "emitted_kernel_parallel_lowering_unavailable"),
     ] {
-        let named = radix::Diagnostic::error("declined by name")
-            .with_code(code)
-            .with_arg("issue", issue);
-        let summary = super::emit_diagnostic_summary(&named);
+        let key = format!("{code}:{issue}");
         assert_eq!(
-            super::super::named_capability_refusal(&summary).map(|(name, _)| name),
-            named.lookup_key(),
-            "{code}:{issue}"
+            super::super::named_capability_refusal(&key).map(|(name, _)| name),
+            Some(key.clone()),
+            "{key}"
         );
         assert_eq!(
-            super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary).0,
+            super::judge_api_emit_failure(&case(Outcome::Pass, None), &key).0,
             "refused",
-            "{code}:{issue}"
+            "{key}"
         );
     }
-    for issue in [
-        "go_bare_conversio_in_failable_context",
-        "go_size_value_unbound",
-    ] {
-        let diagnostic = radix::Diagnostic::error("declined by Go")
-            .with_code("CODEGEN001")
-            .with_arg("issue", issue);
-        let summary = super::emit_diagnostic_summary(&diagnostic);
-        assert_eq!(
-            super::super::named_capability_refusal(&summary),
-            Some((
-                diagnostic.lookup_key().expect("lookup key"),
-                super::super::RefusalClass::Never
-            ))
-        );
-        let (status, _, refusal) =
-            super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary);
-        assert_eq!(status, "refused");
-        assert_eq!(refusal, Some(super::super::RefusalClass::Never));
-        let wrong_code = summary.replace("CODEGEN001", "CODEGEN002");
-        assert_eq!(
-            super::judge_api_emit_failure(&case(Outcome::Pass, None), &wrong_code).0,
-            "fail"
-        );
-    }
-    // The not-yet suffix makes the same device refusal a not-yet capability, not a failure.
-    let not_yet = radix::Diagnostic::error("device lacks float64")
-        .with_code("PKG001")
-        .with_arg("issue", "E_DEVICE_UNSUPPORTED_not_yet");
-    let summary = super::emit_diagnostic_summary(&not_yet);
     assert_eq!(
-        super::super::named_capability_refusal(&summary),
+        super::super::named_capability_refusal("CODEGEN002:go_size_value_unbound"),
+        None
+    );
+    assert_eq!(
+        super::super::named_capability_refusal("CODEGEN001:unsupported_mir_shape"),
+        None
+    );
+    for key in [
+        "CODEGEN001:go_bare_conversio_in_failable_context",
+        "CODEGEN001:go_size_value_unbound",
+    ] {
+        let class = super::super::RefusalClass::Never;
+        assert_eq!(
+            super::super::named_capability_refusal(key),
+            Some((key.to_owned(), class))
+        );
+        let (status, _, refusal) = super::judge_api_emit_failure(&case(Outcome::Pass, None), key);
+        assert_eq!((status, refusal), ("refused", Some(class)), "{key}");
+    }
+    let legacy_not_yet = "PKG001:E_DEVICE_UNSUPPORTED_not_yet";
+    assert_eq!(
+        super::super::named_capability_refusal(legacy_not_yet),
         Some((
-            not_yet.lookup_key().expect("lookup key"),
+            legacy_not_yet.to_owned(),
             super::super::RefusalClass::NotYet
         ))
     );
-    let (status, _, refusal) = super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary);
-    assert_eq!(status, "refused");
-    assert_eq!(refusal, Some(super::super::RefusalClass::NotYet));
-
-    let unnamed = radix::Diagnostic::error("backend bug")
-        .with_code("CODEGEN001")
-        .with_arg("issue", "unsupported_mir_shape");
+    let (status, _, refusal) =
+        super::judge_api_emit_failure(&case(Outcome::Pass, None), legacy_not_yet);
     assert_eq!(
-        super::judge_api_emit_failure(
-            &case(Outcome::Pass, None),
-            &super::emit_diagnostic_summary(&unnamed)
-        )
-        .0,
-        "fail"
+        (status, refusal),
+        ("refused", Some(super::super::RefusalClass::NotYet))
     );
 }
 
 #[test]
 fn emitted_reason_starts_with_later_codegen_error_after_warning() {
-    let warning = radix::Diagnostic::error("advisory")
-        .with_code("WARN013")
-        .with_arg("issue", "unnecessary_varia")
+    use radix::module::diagnostics::DiagnosticId;
+    let warning_id = DiagnosticId::WarnUnusedVariable;
+    let refusal_id = DiagnosticId::DeviceUnsupportedNotYet;
+    let warning = radix::Diagnostic::from_id(warning_id, "advisory")
         .with_severity(radix::module::diagnostics::Severity::Warning);
-    let refusal = radix::Diagnostic::error("target refusal")
-        .with_code("CODEGEN001")
-        .with_arg("issue", "mir_wasm_unsupported");
-
+    let refusal = radix::Diagnostic::from_id(refusal_id, "target refusal");
     let reason = super::emit_diagnostic_summaries(&[warning, refusal]);
-
     assert_eq!(
         reason,
-        "CODEGEN001:mir_wasm_unsupported: target refusal | WARN013:unnecessary_varia: advisory"
+        format!(
+            "{}: target refusal | {}: advisory",
+            refusal_id.code(),
+            warning_id.code()
+        )
     );
 }
 
 #[test]
-fn emit_diagnostic_summary_reports_code_and_issue() {
-    let message = "unknown library module `norma:nonexistent`";
-    let coded = radix::Diagnostic::error(message)
-        .with_code("PKG001")
-        .with_arg("issue", "unknown_library_module");
-    assert_eq!(coded.code, Some("PKG001"));
-    assert_eq!(coded.issue(), Some("unknown_library_module"));
-    let summary = super::emit_diagnostic_summary(&coded);
-    let lookup_key = coded.lookup_key().expect("diagnostic lookup key");
-    assert_eq!(lookup_key, "PKG001:unknown_library_module");
-    let expected_summary = format!("{lookup_key}: {message}");
-    assert_eq!(summary, expected_summary);
-
-    let code_only = radix::Diagnostic::error("message").with_code("TYP001");
+fn emit_diagnostic_summary_reports_flat_code() {
+    use radix::module::diagnostics::DiagnosticId;
+    let id = DiagnosticId::UnknownLibraryModule;
+    let coded = radix::Diagnostic::from_id(id, "unknown module");
+    assert_eq!(coded.lookup_key().as_deref(), Some(id.code()));
     assert_eq!(
-        super::emit_diagnostic_summary(&code_only),
-        "TYP001: message"
+        super::emit_diagnostic_summary(&coded),
+        format!("{}: unknown module", id.code())
     );
-
+    let explicit = radix::Diagnostic::error("message")
+        .with_code("E0470")
+        .with_arg("issue", "legacy");
+    assert_eq!(super::emit_diagnostic_summary(&explicit), "E0470: message");
     let bare = radix::Diagnostic::error("plain message");
     assert_eq!(super::emit_diagnostic_summary(&bare), "plain message");
 }

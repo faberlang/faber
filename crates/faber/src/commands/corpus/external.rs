@@ -57,7 +57,7 @@ const CASE_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Format a diagnostic for substring matching, preserving its available lookup identity.
 ///
-/// A lookup key contributes `code:issue` (or just `code`) before the rendered message. Without a
+/// A lookup key contributes the diagnostic code before the rendered message. Without a
 /// lookup key, only the message is returned. Callers may pin the stable identity rather than
 /// localized prose; this function neither renders diagnostics nor prints or changes them.
 pub(super) fn emit_diagnostic_summary(diagnostic: &radix::Diagnostic) -> String {
