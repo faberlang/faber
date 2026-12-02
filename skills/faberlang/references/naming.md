@@ -73,7 +73,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
 2. Internal `DiagnosticId` enum variants in `registry.rs` use English `PascalCase` names.
 3. Message and help text is per locale and lives only in the reader packs. The `en` pack is English prose and the `la` pack is Latin prose.
 4. A message never hard-codes a keyword or type spelling. It uses a placeholder resolved through the reader's pack (`{filum}`, `{textus}`). This applies to compiler messages built in Rust (`catalog_syntax.rs`) and to runtime messages emitted into generated code (rendered in the program's locale, or neutral English type names if the runtime cannot know the locale).
-5. The naming-hygiene test enforces `0` hard-coded `la` spellings outside placeholders across `locale/en/pack.toml` (`en_message_strings`), Rust-built syntax messages (`rust_catalog_syntax_strings`), and projected `en` explain text (`en_explain_strings`). In explain prose, an identity word is spelled for the reader by backticking it (`` `itera` `` renders `for`); plain English is used where no identity applies.
+5. The naming-hygiene test ratchets hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`en_message_strings`, 7) and Rust-built syntax messages (`rust_catalog_syntax_strings`, 6), and enforces zero in projected `en` explain text (`en_explain_strings`). The message scans match whole-word construct spellings of at least five characters plus the reviewed short spelling `ad`; other short spellings remain excluded to avoid ordinary English collisions. The pack count includes the English acronym AD (E1582), a counted false positive. Remediation is tracked by epic #6223. In explain prose, an identity word is spelled for the reader by backticking it (`` `itera` `` renders `for`); plain English is used where no identity applies.
 
 ## R4. Comments and docs
 
@@ -126,8 +126,8 @@ Check each symbol and literal against its zone:
 | `rowless_latin_identifiers` | Rust declarations containing rowless Latin stems (`octeti`, `forma`, `figura`, etc.) |
 | `zone_latin_string_literals` | Raw canonical Latin keyword/type/intrinsic string literals (ordinary and raw strings) in English Zone crates outside allowlisted boundary files |
 | `mixed_language_enums` | Production `pub enum` definitions in English Zone crates mixing Latin and English variants |
-| `en_message_strings` | Hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`0`) |
-| `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`0`) |
+| `en_message_strings` | Hard-coded `la` spellings outside placeholders in `locale/en/pack.toml` (`7`) |
+| `rust_catalog_syntax_strings` | Hard-coded `la` spellings outside placeholders in `catalog_syntax.rs` (`6`) |
 | `en_explain_strings` | Bare `la` spellings rendered in `en` explain text (`0`) |
 
 The two Seam 2 production scans cover Rust under `crates/*/src`, excluding

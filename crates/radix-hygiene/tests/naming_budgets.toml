@@ -6,10 +6,14 @@ mixed_pair_identifiers_public_floor = 84
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
 rowless_latin_identifiers = 220
 rowless_latin_identifiers_public_floor = 143
-en_message_strings = 0
+# Reviewed short-stem `ad` debt: locale/en/pack.toml lines 2012, 2172, 2173,
+# 3883, 3891, 6892, 6940. Line 6892 is the English acronym AD, a counted
+# false positive. Remediation tracked by Seam 2 epic #6223.
+en_message_strings = 7
 # Rust-built lexer/parser message text (catalog_syntax.rs, NAMING R3.4) is held
-# to the same rule: no hard-coded la spelling in user-visible strings.
-rust_catalog_syntax_strings = 0
+# to the same rule. Reviewed `ad` debt: lines 597, 872, 982, 1041, 1357,
+# 1428; remediation tracked by Seam 2 epic #6223.
+rust_catalog_syntax_strings = 6
 # The en explain text (corpus/reference exempla summary/syntax/prose and legacy
 # redirect messages) is scanned after the reader projection, so bare Latin that
 # `faber explain` would render is what counts.

@@ -201,6 +201,24 @@ fn workspace_identifiers_follow_naming_ratchets() {
     assert_ratchet("rowless_latin_identifiers", rowless, &root);
 }
 
+// Short spellings are ambiguous in English; only explicitly reviewed ones are scanned.
+fn message_spelling_is_scanned(spelling: &str) -> bool {
+    spelling.chars().count() >= 5 || spelling == "ad"
+}
+
+#[test]
+fn short_latin_message_spelling_is_matched_outside_placeholders() {
+    let matches = |text: &str, spelling: &str| {
+        message_spelling_is_scanned(spelling)
+            && contains_words(&without_placeholders(text), spelling)
+    };
+    assert!(matches("ad is only valid in expression position", "ad"));
+    assert!(!matches("{ad} is valid", "ad"));
+    assert!(!matches("per step", "per"));
+    assert!(!matches("non-negative", "non"));
+    assert!(!matches("adding a value", "ad"));
+}
+
 #[test]
 fn en_pack_messages_follow_latin_placeholder_ratchet() {
     let root = workspace_root();
@@ -217,8 +235,8 @@ fn en_pack_messages_follow_latin_placeholder_ratchet() {
             // ordinary English words too; matching them mechanically counts
             // unrelated English prose such as "non-negative". This conservative
             // inventory counts unambiguous Latin spellings of five or more
-            // letters, using whole-word boundaries.
-            .filter(|spelling| spelling.chars().count() >= 5)
+            // letters, plus reviewed short spellings, using whole-word boundaries.
+            .filter(|spelling| message_spelling_is_scanned(spelling))
             .filter(|spelling| contains_words(&outside_placeholders, spelling))
             .cloned()
             .collect::<BTreeSet<_>>();
@@ -248,8 +266,8 @@ fn rust_built_catalog_syntax_strings_follow_latin_placeholder_ratchet() {
         .iter()
         .map(|(la, _)| la.clone())
         // The same conservative inventory as the pack scan: unambiguous Latin
-        // spellings of five or more letters, whole-word boundaries.
-        .filter(|spelling| spelling.chars().count() >= 5)
+        // spellings of five or more letters and reviewed short spellings, whole-word boundaries.
+        .filter(|spelling| message_spelling_is_scanned(spelling))
         .collect();
     let source = fs::read_to_string(root.join("crates/radix-semantic/src/catalog_syntax.rs"))
         .expect("catalog_syntax.rs is readable");
