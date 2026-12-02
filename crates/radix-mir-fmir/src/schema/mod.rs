@@ -215,11 +215,13 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// (count-free repeating lifetime): `RepeatingStep` is a unit variant and
 /// repetition count remains consumer execution policy, not wire identity.
 /// Version `18 → 19` accompanies the thread-region mode metadata carrier.
+/// Version `19 → 20` narrows KIR parameter bindings and changes record scalar
+/// encoding; stale class records are rejected before decoding.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 19;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 20;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

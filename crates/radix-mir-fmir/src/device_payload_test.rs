@@ -2005,6 +2005,28 @@ fn decode_rejects_old_wire_version_in_binary_image() {
     ));
 }
 
+#[test]
+fn v19_kir_binding_wire_is_rejected_in_both_codecs() {
+    let mut section = sample_device_section();
+    section.device_program.v = 19;
+    let text = encode_text_image(&text_image_with_device(Some(section.clone()))).unwrap();
+    assert!(matches!(
+        decode_text_image(&text, TOOLCHAIN),
+        Err(FmirImageError::DeviceProgramVersionMismatch {
+            actual: 19,
+            expected: 20
+        })
+    ));
+    let bytes = encode_binary_image(&binary_image_with_device(Some(section))).unwrap();
+    assert!(matches!(
+        decode_binary_image(&bytes, TOOLCHAIN),
+        Err(FmirImageError::DeviceProgramVersionMismatch {
+            actual: 19,
+            expected: 20
+        })
+    ));
+}
+
 // The v17 program layout, including the payload of the old enum variant.
 #[derive(serde::Serialize)]
 struct V17Program<'a> {
@@ -3801,8 +3823,9 @@ fn kir_class(
     selection: radix_kir::ClassPredicate,
 ) -> radix_kir::DispatchRecord {
     use radix_kir::{
-        Access, Binding, BindingSource, ExtentMap, Launch, OwnedWrite, Param, ScalarType, Scratch,
-        ScratchInit, Size, StageRecord, StageSpan, TargetId, Type, WriteTarget,
+        Access, Binding, BindingSource, BoundParam, ConstantEntry, ConstantValue, ConstantsBlock,
+        ExtentMap, Launch, OwnedWrite, ScalarType, Scratch, ScratchInit, Size, StageRecord,
+        StageSpan, TargetId, Type, WriteTarget,
     };
     let rows = Size::extent("b0", 0);
     let width = Size::extent("b0", 1);
@@ -3816,7 +3839,7 @@ fn kir_class(
             bindings: vec![
                 Binding {
                     slot: 0,
-                    source: BindingSource::Param(Param::buffer(
+                    source: BindingSource::Param(BoundParam::buffer(
                         "b0",
                         ScalarType::F32,
                         Access::Read,
@@ -3824,16 +3847,23 @@ fn kir_class(
                 },
                 Binding {
                     slot: 1,
-                    source: BindingSource::Param(Param::buffer(
+                    source: BindingSource::Param(BoundParam::buffer(
                         "b1",
                         ScalarType::F32,
                         Access::Write,
                     )),
                 },
+                // The split's `rows` window rides the stage's constants
+                // block, not a per-parameter binding.
                 Binding {
                     slot: 2,
-                    source: BindingSource::Param(Param::Range {
-                        name: "rows".to_owned(),
+                    source: BindingSource::Constants(ConstantsBlock {
+                        name: format!("{name}_constants"),
+                        entries: vec![ConstantEntry {
+                            offset: 0,
+                            value: ConstantValue::Window("rows".to_owned()),
+                        }],
+                        size: 8,
                     }),
                 },
                 Binding {

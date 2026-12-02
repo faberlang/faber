@@ -599,7 +599,7 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
     .expect("lane KIR lowers");
     let stage = radix_kir_clif::kir::compile_lane_stage(&program, &radix_kir::Target::cranelift(), 0)
         .expect("compile lane stage");
-    use radix_kir::param::Param;
+    use radix_kir::param::BoundParam;
     use radix_kir::printer::BindingSource;
     use radix_kir_clif::abi::{PackedArgRepr, STATUS_KIND, STATUS_OK};
     let input = [10.0_f32, 11.0, 12.0, 20.0, 21.0, 22.0];
@@ -612,10 +612,10 @@ fn check_shifted_rank_two_kir(case: &str, expected: &[[f32; 6]]) {
             .bindings
             .iter()
             .map(|binding| match &binding.source {
-                BindingSource::Param(Param::Buffer { name, .. }) if name == "b0" => {
+                BindingSource::Param(BoundParam::Buffer { name, .. }) if name == "b0" => {
                     PackedArgRepr { read: input.as_ptr().cast(), scratch: std::ptr::null_mut(), len: 24, element: 0 }
                 }
-                BindingSource::Param(Param::Buffer { name, .. }) => {
+                BindingSource::Param(BoundParam::Buffer { name, .. }) => {
                     let index: usize = name
                         .strip_prefix('b')
                         .expect("buffer name")
