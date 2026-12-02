@@ -3933,6 +3933,15 @@ pub(super) fn capture_ir(function: &cranelift_codegen::ir::Function) {
     });
 }
 
+pub(crate) fn with_captured_ir<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+    let value = run();
+    let captured = CAPTURED_IR
+        .with_borrow_mut(Option::take)
+        .unwrap_or_default();
+    (value, captured)
+}
+
 /// A tuple parameter is published once on entry and a copied tuple once on assignment,
 /// regardless of the number of collecting calls between assignments.
 #[test]

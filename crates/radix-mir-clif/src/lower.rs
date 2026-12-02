@@ -58,6 +58,7 @@ mod decimal_methods;
 mod device;
 mod display;
 mod entry_shims;
+mod fast_store;
 mod frame;
 mod jit;
 pub(crate) use jit::jit_libcall_symbols;
@@ -1124,6 +1125,7 @@ impl FunctionLower<'_, '_> {
         self.begin_tensor_roots(function, entry);
 
         let reachable = self.reachable_blocks(function);
+        let temp_uses = fast_store::TempUses::collect(function);
         for (position, block) in function.blocks.iter().enumerate() {
             let created = self.block(block.id)?;
             // With a root frame the entry block only declares and binds, then jumps to the
@@ -1136,7 +1138,15 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
                 continue;
             }
-            for (index, statement) in block.statements.iter().enumerate() {
+            let mut index = 0;
+            while index < block.statements.len() {
+                if let Some(next_index) =
+                    self.try_lower_fast_i64_store_chain(&block.statements, index, &temp_uses)?
+                {
+                    index = next_index;
+                    continue;
+                }
+                let statement = &block.statements[index];
                 // MIR inserts result temps even for fill statements. Use the same exhaustive
                 // result-use query as the interpreter before choosing mutation versus copy.
                 if radix_mir::result_use::tensor_fill_result_is_dropped(
@@ -1150,6 +1160,7 @@ impl FunctionLower<'_, '_> {
                 } else {
                     self.statement(statement)?;
                 }
+                index += 1;
             }
             self.terminator(&block.terminator)?;
         }

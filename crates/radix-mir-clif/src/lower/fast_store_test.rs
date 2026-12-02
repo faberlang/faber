@@ -1,0 +1,451 @@
+//! Tests for the fused `i64` checked-arithmetic store fast path (`fast_store.rs`).
+
+use std::ffi::c_void;
+
+use radix_hir::{HirStoreKind, HirStoreSite};
+use radix_lexer::{Interner, Span};
+use radix_mir::{
+    MirBinOp, MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueId, MirValueKind,
+};
+use radix_types::{Primitive, TypeTable};
+
+use crate::StructMeta;
+use crate::abi;
+use crate::lower::{ProgramInput, lower_program_jit_value};
+
+unsafe extern "C" fn display_tokens_stub(
+    _arena: *const c_void,
+    _true_ptr: *const c_void,
+    _true_len: i64,
+    _false_ptr: *const c_void,
+    _false_len: i64,
+    _none_ptr: *const c_void,
+    _none_len: i64,
+    _tuple_ptr: *const c_void,
+    _tuple_len: i64,
+) {
+}
+
+unsafe extern "C" fn call_boundary_stub(_arena: *const c_void) {}
+
+unsafe extern "C" fn trap_stub(_arena: *const c_void, _ptr: *const u8, _len: i64) {}
+
+unsafe extern "C" fn trap_store_wide_stub(
+    _arena: *const c_void,
+    _lo: i64,
+    _hi: i64,
+    _ptr: *const u8,
+    _len: i64,
+    _unsigned: i8,
+) {
+}
+
+fn runtime_stubs() -> [(&'static str, *const u8); 5] {
+    [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            display_tokens_stub as *const u8,
+        ),
+        (abi::CALL_ENTER.name, call_boundary_stub as *const u8),
+        (abi::CALL_LEAVE.name, call_boundary_stub as *const u8),
+        (abi::TRAP.name, trap_stub as *const u8),
+        (abi::TRAP_STORE_WIDE.name, trap_store_wide_stub as *const u8),
+    ]
+}
+
+fn store_convert_stmt(
+    dest: MirPlace,
+    arg: MirOperand,
+    int: MirType,
+    slot_name: Option<radix_lexer::Symbol>,
+) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(dest),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: Some(HirStoreSite {
+                        kind: HirStoreKind::Assignment,
+                        slot: slot_name,
+                        inferred_from: None,
+                        inferred_text: None,
+                    }),
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: int,
+                    target_ty: int,
+                    params: Vec::new(),
+                    recovery: None,
+                    recovery_block: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![arg],
+                return_ty: int,
+            },
+        },
+        span: Span::default(),
+    }
+}
+
+fn assign_stmt(place: MirPlace, id: u32, kind: MirValueKind, ty: MirType) -> MirStatement {
+    MirStatement {
+        kind: MirStatementKind::Assign {
+            place,
+            value: MirValue {
+                id: MirValueId(id),
+                kind,
+                ty,
+                span: Span::default(),
+            },
+        },
+        span: Span::default(),
+    }
+}
+
+fn run_single_i64(
+    types: &TypeTable,
+    interner: &Interner,
+    locals: Vec<MirLocal>,
+    temps: Vec<MirTemp>,
+    statements: Vec<MirStatement>,
+    returned: MirOperand,
+) -> (i64, Vec<String>) {
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals,
+            temps,
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(returned)),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: int,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        program: &program,
+        types,
+        interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        structs: &structs,
+        cli_help: None,
+        device: None,
+    };
+    let (jit, captured) = crate::lower::lower_test::with_captured_ir(|| {
+        lower_program_jit_value(&input, &runtime_stubs()).expect("jit lower succeeds")
+    });
+    let mut out = [0_i64; 2];
+    let entry = jit.value_entry();
+    // SAFETY: `out` points to two writable `i64` words and the runtime stubs ignore `arena`.
+    let status = unsafe { entry(std::ptr::null(), out.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    (out[1], captured)
+}
+
+fn local(id: u32, ty: MirType) -> MirLocal {
+    MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: true,
+        span: Span::default(),
+    }
+}
+
+fn temp(id: u32, ty: MirType) -> MirTemp {
+    MirTemp {
+        id: MirTempId(id),
+        ty,
+        span: Span::default(),
+    }
+}
+
+/// Fuses `3 * n + 1` into native `smul_overflow` + `sadd_overflow` on the hot path
+/// while keeping exact `i128` recovery on the cold path (`(i64::MAX + 1) - 1 == i64::MAX`).
+#[test]
+fn mul_add_chain_fuses_with_exact_cold_path_recovery() {
+    let types = TypeTable::new();
+    let mut interner = Interner::new();
+    let slot_n = interner.intern("n");
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+
+    // Normal in-range `3 * 27 + 1 == 82`
+    let (value, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, int), temp(1, int), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(27))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Mul,
+                    lhs: MirOperand::Constant(MirConstant::Int(3)),
+                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                },
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                int,
+            ),
+            store_convert_stmt(
+                MirPlace::temp(MirTempId(2)),
+                MirOperand::Temp(MirTempId(1)),
+                int,
+                Some(slot_n),
+            ),
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(value, 82);
+    let user_ir = &ir[0];
+    assert!(
+        user_ir.contains("smul_overflow"),
+        "expected smul_overflow in fast path:\n{user_ir}"
+    );
+    assert!(
+        user_ir.contains("sadd_overflow"),
+        "expected sadd_overflow in fast path:\n{user_ir}"
+    );
+    assert!(
+        user_ir.contains("cold"),
+        "expected cold fallback block for exact overflow handling:\n{user_ir}"
+    );
+
+    // Cold-path recovery: `(i64::MAX + 1) - 1` overflows `i64` in step 1 but lands in `i64::MAX`.
+    let (recovered, _) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, int), temp(1, int), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MAX))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Sub,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                int,
+            ),
+            store_convert_stmt(
+                MirPlace::temp(MirTempId(2)),
+                MirOperand::Temp(MirTempId(1)),
+                int,
+                Some(slot_n),
+            ),
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(recovered, i64::MAX);
+
+    // Cold-path recovery with unary negation: `-(i64::MIN) - 1 == i64::MAX`.
+    let (neg_recovered, _) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, int), temp(1, int), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MIN))),
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Unary {
+                    op: MirUnOp::Neg,
+                    operand: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                },
+                int,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(1)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Sub,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                int,
+            ),
+            store_convert_stmt(
+                MirPlace::temp(MirTempId(2)),
+                MirOperand::Temp(MirTempId(1)),
+                int,
+                Some(slot_n),
+            ),
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(neg_recovered, i64::MAX);
+}
+
+/// Positive power-of-two floor division and remainder into a trapping `i64` store
+/// never overflow `i64`, so they emit zero `i128` widening and zero trap blocks.
+#[test]
+fn power_of_two_div_and_mod_store_elides_wide_checks() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+
+    for (input, divisor, op, expected) in [
+        (42, 2, MirBinOp::Div, 21),
+        (-1, 2, MirBinOp::Div, -1),
+        (-3, 2, MirBinOp::Div, -2),
+        (i64::MIN, 2, MirBinOp::Div, i64::MIN / 2),
+        (-1, 4, MirBinOp::Mod, 3),
+        (7, 4, MirBinOp::Mod, 3),
+    ] {
+        let (value, ir) = run_single_i64(
+            &types,
+            &interner,
+            vec![local(0, int)],
+            vec![temp(0, int), temp(1, int)],
+            vec![
+                assign_stmt(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(input))),
+                    int,
+                ),
+                assign_stmt(
+                    MirPlace::temp(MirTempId(0)),
+                    1,
+                    MirValueKind::Binary {
+                        op,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(divisor)),
+                    },
+                    int,
+                ),
+                store_convert_stmt(
+                    MirPlace::temp(MirTempId(1)),
+                    MirOperand::Temp(MirTempId(0)),
+                    int,
+                    None,
+                ),
+            ],
+            MirOperand::Temp(MirTempId(1)),
+        );
+        assert_eq!(value, expected);
+        let user_ir = &ir[0];
+        assert!(
+            !user_ir.contains("i128"),
+            "power-of-two div/mod store should not widen to i128:\n{user_ir}"
+        );
+        assert!(
+            !user_ir.contains("trap "),
+            "power-of-two div/mod store should not emit any trap:\n{user_ir}"
+        );
+    }
+}
+
+/// An intermediate read outside the store chain is NOT fused so external
+/// wide observers keep seeing the exact wide temporary.
+#[test]
+fn escaping_intermediate_is_not_fused() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+
+    let (value, ir) = run_single_i64(
+        &types,
+        &interner,
+        vec![local(0, int)],
+        vec![temp(0, int), temp(1, int), temp(2, int)],
+        vec![
+            assign_stmt(
+                MirPlace::local(MirLocalId(0)),
+                0,
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(10))),
+                int,
+            ),
+            // `%0 = local0 + 1` is read both by the store `%1` AND by `%2 = %0 + %1`.
+            assign_stmt(
+                MirPlace::temp(MirTempId(0)),
+                1,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                },
+                int,
+            ),
+            store_convert_stmt(
+                MirPlace::temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(0)),
+                int,
+                None,
+            ),
+            assign_stmt(
+                MirPlace::temp(MirTempId(2)),
+                2,
+                MirValueKind::Binary {
+                    op: MirBinOp::Add,
+                    lhs: MirOperand::Temp(MirTempId(0)),
+                    rhs: MirOperand::Temp(MirTempId(1)),
+                },
+                int,
+            ),
+        ],
+        MirOperand::Temp(MirTempId(2)),
+    );
+    assert_eq!(value, 22);
+    let user_ir = &ir[0];
+    assert!(
+        !user_ir.contains("sadd_overflow"),
+        "escaping intermediate must not fuse into fast store:\n{user_ir}"
+    );
+}

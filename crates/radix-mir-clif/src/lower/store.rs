@@ -1601,6 +1601,14 @@ impl FunctionLower<'_, '_> {
                     } else {
                         Ok(self.builder.ins().ireduce(types::I64, value))
                     }
+                } else if wide
+                    && !self.int_carriers.is_huge_value(value)
+                    && low >= i128::from(i64::MIN)
+                    && high <= i128::from(i64::MAX)
+                {
+                    // The trapping range check above already proved `low <= value <= high`,
+                    // which lies within `i64`, so a second sign-extension check is redundant.
+                    Ok(self.builder.ins().ireduce(types::I64, value))
                 } else {
                     self.narrow(value)
                 }

@@ -8,7 +8,7 @@ use super::{
     Reduction, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
 };
 
-fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
+pub(super) fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
     let MirOperand::Constant(MirConstant::Int(divisor)) = operand else {
         return None;
     };
