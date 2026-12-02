@@ -2361,6 +2361,26 @@ fn text_find_returns_character_indices_and_observes_boundaries() {
 }
 
 #[test]
+fn text_find_is_callable_through_jit_symbol_table() {
+    let arena = crate::test_arena_ptr();
+    let address = crate::runtime_symbols()
+        .into_iter()
+        .find(|(name, _)| *name == "__faber_clif_v1_text_find")
+        .expect("JIT text find symbol")
+        .1;
+    let find: unsafe extern "C" fn(*const Arena, *const u8, *const u8, i64) -> *const Present =
+        unsafe { std::mem::transmute(address) };
+    let text = text_new(arena, "éaé".as_bytes());
+    let needle = text_new(arena, "é".as_bytes());
+    let result = unsafe { find(arena, text, needle, 1).as_ref() };
+    assert_eq!(
+        result.map(|value| (value.tag, value.bits)),
+        Some((TAG_INT, 2))
+    );
+    assert!(unsafe { find(arena, text, needle, 3) }.is_null());
+}
+
+#[test]
 fn unsigned_tensor_cells_keep_decimal_display_order_and_sum() {
     let arena = crate::test_arena_ptr();
     let high = (1_u64 << 63).cast_signed();

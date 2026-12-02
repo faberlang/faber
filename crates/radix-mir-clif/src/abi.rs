@@ -315,6 +315,14 @@ pub const TEXT_TEST: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr, I32],
     ret: Some(I8),
 };
+/// Search from a Unicode-scalar offset: (text, needle, offset). Negative offsets trap;
+/// out-of-range offsets and unmatched needles return null, otherwise a boxed integer index.
+/// An empty needle matches at every valid boundary, including the end of the text.
+pub const TEXT_FIND: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_find",
+    params: &[Ptr, Ptr, I64],
+    ret: Some(Ptr),
+};
 /// A list of the pieces of a text between delimiters.
 pub const TEXT_SPLIT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_split",
@@ -3885,6 +3893,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_EXTREMUM,
     TEXT_MAP,
     TEXT_TEST,
+    TEXT_FIND,
     TEXT_SPLIT,
     TEXT_REPLACE,
     LIST_APPENDED,

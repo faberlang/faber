@@ -61,6 +61,21 @@ fn every_runtime_export_is_in_the_table() {
 }
 
 #[test]
+fn text_find_signature_has_character_offset_and_nullable_pointer_result() {
+    use AbiTy::{I64, Ptr};
+    let symbol = RUNTIME_SYMBOLS
+        .iter()
+        .find(|symbol| symbol.name == "__faber_clif_v1_text_find")
+        .expect("text find import");
+    assert_eq!(symbol.params, &[Ptr, Ptr, I64]);
+    assert_eq!(symbol.ret, Some(Ptr));
+    // The neighbouring text test returns a boolean and takes a mode, not an offset.
+    let test = &radix_mir_clif::abi::TEXT_TEST;
+    assert_eq!(test.params, &[Ptr, Ptr, AbiTy::I32]);
+    assert_eq!(test.ret, Some(AbiTy::I8));
+}
+
+#[test]
 fn byte_view_signatures_match_runtime() {
     use AbiTy::{I64, Ptr};
     for (name, params, ret) in [

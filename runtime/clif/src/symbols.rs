@@ -222,6 +222,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(text, __faber_clif_v1_text_encode),
         sym!(text, __faber_clif_v1_text_eq),
         sym!(root, __faber_clif_v1_text_from_bits),
+        sym!(text, __faber_clif_v1_text_find),
         sym!(root, __faber_clif_v1_text_from_bool),
         sym!(root, __faber_clif_v1_text_from_f64),
         sym!(text, __faber_clif_v1_text_from_i64),
