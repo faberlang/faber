@@ -1,0 +1,29 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "implied_range", "range_expr"]
+canonical = false
+summary = "Bodyless first selects the first member of a nonempty range."
+syntax = "reduce via first exclusive <end>"
+related = ["reduce", "first"]
+
++++ faber
+main {
+    print reduce via first exclusive -1
+    print reduce via first exclusive 0
+    print reduce via first inclusive 0
+    print reduce via first inclusive -1
+    print reduce via first exclusive 4 step 2
+    print reduce via first from 3 … 0 step 2
+}
+
++++ text stdout
+none
+none
+0
+none
+0
+3
