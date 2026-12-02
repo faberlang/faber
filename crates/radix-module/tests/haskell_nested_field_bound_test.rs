@@ -55,7 +55,7 @@ functio tempta(Mensura m, numerus gradus) {
             "GHC: {}\n{code}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let result = std::process::Command::new(exe)
+        let result = std::process::Command::new(&exe)
             .output()
             .expect("run program");
         assert_eq!(result.status.success(), !traps, "{}", String::from_utf8_lossy(&result.stderr));
@@ -67,15 +67,170 @@ functio tempta(Mensura m, numerus gradus) {
 }
 
 #[test]
-fn haskell_pipeline_nested_method_bound_remains_refused() {
+fn haskell_pipeline_nested_method_bound_sequences() {
     let source = r#"
 genus Mensura {
     varia numerus finis
-    functio limitem(numerus n) → numerus { redde n }
+    functio limitem(numerus n) → numerus { nota 30 redde n }
+    functio purum(numerus n) → numerus { redde n }
 }
 functio accipe(Mensura m) → Mensura { nota 10 redde m }
-functio tempta(Mensura m) {
-    nota reducta via summa ante accipe(m).limitem(2)
+functio argumentum(numerus n) → numerus { nota 20 redde n }
+functio tempta(Mensura m, numerus n, numerus gradus) {
+    nota reducta via summa ante accipe(m).limitem(argumentum(n)) per gradus
+}
+functio purum_bound(Mensura m, numerus n) {
+    nota reducta via summa ante accipe(m).purum(argumentum(n))
+}
+functio iterum(Mensura m, numerus n) {
+    itera ante accipe(m).limitem(argumentum(n)) sit i { nota i }
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let analysis = analyze_source(&session, "method.fab", source, AnalyzeRequest::default()).expect("analyze");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let radix_module::Output::Haskell(output) =
+        generate_from_analyzed(Target::HirHaskell, &analysis, &surface).expect("Haskell emit")
+    else {
+        panic!("expected Haskell output")
+    };
+    let module = output
+        .code
+        .replacen("module Faber.Romanus.Module (", "module Main (main, ", 1);
+    for (end, step, expected, traps) in [
+        (2, 1, "10\n20\n30\n1\n", false),
+        (-3, 1, "10\n20\n30\n0\n", false),
+        (-3, -2, "10\n20\n30\n", true),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hs = dir.path().join("Main.hs");
+        let exe = dir.path().join("main");
+        let code = format!("{module}\nmain = tempta (Mensura 0) ({end}) ({step})\n");
+        std::fs::write(&hs, &code).expect("write Haskell");
+        let built = std::process::Command::new("ghc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&hs)
+            .output()
+            .expect("run GHC");
+        assert!(
+            built.status.success(),
+            "GHC: {}\n{code}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let result = std::process::Command::new(&exe)
+            .output()
+            .expect("run program");
+        assert_eq!(result.status.success(), !traps, "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(result.stdout, expected.as_bytes());
+        if traps {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("range step must be positive"));
+        }
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hs = dir.path().join("Main.hs");
+    let exe = dir.path().join("main");
+    let code = format!("{module}\nmain = iterum (Mensura 0) 2\n");
+    std::fs::write(&hs, &code).expect("write Haskell");
+    let built = std::process::Command::new("ghc")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&hs)
+        .output()
+        .expect("run GHC");
+    assert!(
+        built.status.success(),
+        "GHC: {}\n{code}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = std::process::Command::new(&exe)
+        .output()
+        .expect("run program");
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"10\n20\n30\n0\n1\n");
+    let code = format!("{module}\nmain = purum_bound (Mensura 0) 2\n");
+    std::fs::write(&hs, &code).expect("write Haskell");
+    let built = std::process::Command::new("ghc")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&hs)
+        .output()
+        .expect("run GHC");
+    assert!(
+        built.status.success(),
+        "GHC: {}\n{code}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = std::process::Command::new(&exe)
+        .output()
+        .expect("run program");
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"10\n20\n1\n");
+}
+
+#[test]
+fn haskell_pipeline_method_receiver_and_duplicate_names() {
+    let source = r#"
+genus Prima {
+    varia numerus finis
+    functio limitem(numerus n) → numerus { redde ego.finis }
+}
+genus Secunda {
+    varia numerus finis
+    functio limitem(numerus n) → numerus { redde n }
+}
+functio tempta(Prima a, Secunda b) {
+    nota a.limitem(2)
+    nota b.limitem(2)
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let analysis = analyze_source(&session, "method.fab", source, AnalyzeRequest::default()).expect("analyze");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let radix_module::Output::Haskell(output) =
+        generate_from_analyzed(Target::HirHaskell, &analysis, &surface).expect("Haskell emit")
+    else {
+        panic!("expected Haskell output")
+    };
+    let module = output.code.replacen(
+        "module Faber.Romanus.Module (tempta, limitem, limitem_2)",
+        "module Main (main)",
+        1,
+    );
+    let code = format!("{module}\nmain = tempta (Prima 7) (Secunda 7)\n");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hs = dir.path().join("Main.hs");
+    let exe = dir.path().join("main");
+    std::fs::write(&hs, &code).expect("write Haskell");
+    let built = std::process::Command::new("ghc")
+        .arg("-o")
+        .arg(&exe)
+        .arg(&hs)
+        .output()
+        .expect("run GHC");
+    assert!(
+        built.status.success(),
+        "GHC: {}\n{code}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let result = std::process::Command::new(&exe)
+        .output()
+        .expect("run program");
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"7\n2\n");
+}
+
+#[test]
+fn haskell_pipeline_failable_method_bound_is_refused() {
+    let source = r#"
+genus Mensura {
+    varia numerus finis
+    functio limitem() → numerus ⇥ textus { iace "bad" }
+}
+functio tempta(Mensura m) ⇥ textus {
+    nota reducta via summa ante m.limitem()
 }
 "#;
     let session = Session::new(Config::default().with_latin_locale());
@@ -84,7 +239,7 @@ functio tempta(Mensura m) {
     let surface = KeywordSurface::new(&latin);
     let error = generate_from_analyzed(Target::HirHaskell, &analysis, &surface)
         .err()
-        .expect("method bound must be refused");
+        .expect("failable method bounds remain unsupported");
     assert!(
         error
             .args
