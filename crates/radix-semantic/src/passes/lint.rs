@@ -601,6 +601,34 @@ impl<'a> LintContext<'a> {
         }
         if let Some(body) = &func.body {
             self.check_block(body, false);
+            // A final one-armed conditional cannot consume a newly initialized
+            // promise on its false path. Limit this to a plain condition so
+            // evaluating it cannot itself pass the promise on.
+            if body.expr.is_none()
+                && let [.., local_stmt, conditional] = body.statements.as_slice()
+                && let HirStatementKind::Local(local) = &local_stmt.kind
+                && local.init.is_some()
+                && !local.is_await
+                && let HirStatementKind::Expr(expr) = &conditional.kind
+                && let HirExpressionKind::If {
+                    cond,
+                    else_block: None,
+                    then_catch: None,
+                    ..
+                } = &expr.kind
+                && matches!(cond.kind, HirExpressionKind::Path(_))
+                && self
+                    .failable_promise_defs
+                    .iter()
+                    .any(|(id, _, _)| *id == local.def_id)
+                && self.promise_reads.contains(&local.def_id)
+            {
+                self.errors.push(SemanticError::from_id(
+                    DiagnosticId::FailablePromiseDropped,
+                    SemanticErrorKind::TypeMismatch,
+                    local_stmt.span,
+                ));
+            }
         }
         self.pop_scope();
         self.page_params = saved_page_params;

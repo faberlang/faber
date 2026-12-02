@@ -2036,3 +2036,41 @@ functio store() {
         result.diagnostics
     );
 }
+
+#[test]
+fn conditionally_consumed_failable_promise_is_error_without_lint() {
+    let case = include_str!(
+        "../../../../corpus/behavior/typecheck/rejects-conditionally-consumed-failable-promise/main.fab"
+    );
+    let source = case.split_once("+++ faber\n").unwrap().1;
+    for lint in [false, true] {
+        let mut config = crate::PassConfig::for_target(Target::HirRust);
+        config.lint = lint;
+        let result = test_support::analyze_source_with_config_la(source, config);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
+        );
+    }
+}
+
+#[test]
+fn failable_promise_consumed_in_both_branches_is_not_dropped() {
+    let source = r#"
+functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio consume(bivalens flag) fiet → vacuum ⇥ textus {
+    sit promissum<numerus ⇥ textus> pending ← fetch()
+    si flag { sit _ a ↢ pending } secus { sit _ b ↢ pending }
+}
+"#;
+    let mut config = crate::PassConfig::for_target(Target::HirRust);
+    config.lint = false;
+    let result = test_support::analyze_source_with_config_la(source, config);
+    assert!(
+        !result.diagnostics.iter().any(|d| d.is_error()),
+        "{:?}",
+        result.diagnostics
+    );
+}
