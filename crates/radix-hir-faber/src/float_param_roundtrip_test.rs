@@ -39,6 +39,9 @@ impl KeywordPack for FloatParamLocale {
         match text {
             "fn" => Some("functio"),
             "return" => Some("redde"),
+            "from" => Some("ex"),
+            "let" => Some("sit"),
+            "if" => Some("si"),
             _ => None,
         }
     }
@@ -61,6 +64,12 @@ impl KeywordSurface for FloatParamLocale {
         match (self.english, kind) {
             (true, TokenKind::Functio) => "fn",
             (true, TokenKind::Redde) => "return",
+            (true, TokenKind::Ex) => "from",
+            (true, TokenKind::Sit) => "let",
+            (true, TokenKind::Si) => "if",
+            (false, TokenKind::Ex) => "ex",
+            (false, TokenKind::Sit) => "sit",
+            (false, TokenKind::Si) => "si",
             (false, TokenKind::Functio) => "functio",
             (false, TokenKind::Redde) => "redde",
             _ => "keyword",
@@ -73,6 +82,7 @@ impl KeywordSurface for FloatParamLocale {
             match latin_key {
                 "functio" => "fn",
                 "redde" => "return",
+                "sit" => "let",
                 _ => latin_key,
             }
         } else {
@@ -172,8 +182,11 @@ fn extrema_emit(source: &str, from: &FloatParamLocale, to: &FloatParamLocale) ->
     }
     let analysis = radix_semantic::analyze(&program, &config, &mut interner);
     assert!(analysis.success(), "analysis: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().unwrap();
+    let mut presentation = analysis.presentation.clone();
+    radix_hir::record_reduction_prelude_witnesses(hir, &mut presentation);
     FaberCodegen::new(&analysis.types, &interner)
-        .generate(analysis.hir.as_ref().unwrap(), &analysis.presentation, to)
+        .generate(hir, &presentation, to)
         .unwrap()
         .code
 }
@@ -212,4 +225,26 @@ fn extrema_glyph_roundtrip_and_conversion() {
     let formatted = extrema_emit(grouped, &la, &la);
     assert!(formatted.contains("a ⊓ (b ⊔ c) * 2.0"), "{formatted}");
     assert_eq!(formatted, extrema_emit(&formatted, &la, &la));
+}
+
+#[test]
+fn reducta_f32_binder_roundtrip_both_locales() {
+    for english in [false, true] {
+        let locale = FloatParamLocale { english };
+        let (fun, ret, from, bind, filter) = if english {
+            ("fn", "return", "from", "let", "if")
+        } else {
+            ("functio", "redde", "ex", "sit", "si")
+        };
+        for tail in ["∴ j".to_owned(), format!("{filter} j ≻ 2.0 ∴ j")] {
+            let source =
+                format!("{fun} f() → f32 {{ {ret} ∑ {from} 1 … 4 {bind} j ↦ f32 {tail} }}");
+            let first = extrema_emit(&source, &locale, &locale);
+            let expected = format!(
+                "{fun} f() → f32 {{\n    {ret} ∑ {from} 1 … 4 {bind} j ↦ f32 {tail}\n}}\n\n"
+            );
+            assert_eq!(first, expected);
+            assert_eq!(first, extrema_emit(&first, &locale, &locale));
+        }
+    }
 }
