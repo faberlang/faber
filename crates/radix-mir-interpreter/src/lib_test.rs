@@ -3165,7 +3165,141 @@ fn saturating_float_integer_conversions_clamp_both_carriers_and_round_in_domain(
 }
 
 #[test]
-fn indexed_tensor_dispatch_remains_closed() {
+fn gather_axis_and_scatter_axis_dispatch() {
+    let call = |op, args| MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(op),
+        args,
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let v = |n| MirOperand::Value(MirValueId(n));
+    let c = |n| MirOperand::Constant(MirConstant::Int(n));
+    let data = || tensor_value((0..6).map(Value::Int).collect(), vec![2, 3]);
+    let ids = || {
+        tensor_value(
+            vec![Value::UInt(2), Value::UInt(0), Value::UInt(2)],
+            vec![3],
+        )
+    };
+    let gather = call(MirCollectionOp::TensorIndexedGather, vec![v(0), v(1), c(1)]);
+    let Value::Tensor(out) = evaluate_collection_call(
+        &gather,
+        vec![(MirValueId(0), data()), (MirValueId(1), ids())],
+    )
+    .unwrap() else {
+        panic!("tensor")
+    };
+    assert_eq!(out.borrow().shape, vec![2, 3]);
+    assert_eq!(
+        out.borrow().logical_values(),
+        Some(vec![2, 0, 2, 5, 3, 5].into_iter().map(Value::Int).collect())
+    );
+    let short_ids = tensor_value(vec![Value::Int(1)], vec![1]);
+    let Value::Tensor(short) = evaluate_collection_call(
+        &gather,
+        vec![(MirValueId(0), data()), (MirValueId(1), short_ids)],
+    )
+    .unwrap() else {
+        panic!("tensor")
+    };
+    assert_eq!(short.borrow().shape, vec![2, 1]);
+    assert_eq!(
+        short.borrow().logical_values(),
+        Some(vec![Value::Int(1), Value::Int(4)])
+    );
+    let scatter = call(
+        MirCollectionOp::TensorIndexedScatter,
+        vec![v(0), v(1), v(2), c(1), c(0)],
+    );
+    let updates = tensor_value(
+        vec![10, 11, 12, 13, 14, 15]
+            .into_iter()
+            .map(Value::Int)
+            .collect(),
+        vec![2, 3],
+    );
+    let Value::Tensor(out) = evaluate_collection_call(
+        &scatter,
+        vec![
+            (MirValueId(0), data()),
+            (MirValueId(1), ids()),
+            (MirValueId(2), updates),
+        ],
+    )
+    .unwrap() else {
+        panic!("tensor")
+    };
+    assert_eq!(
+        out.borrow().logical_values(),
+        Some(
+            vec![11, 1, 12, 14, 4, 15]
+                .into_iter()
+                .map(Value::Int)
+                .collect()
+        )
+    );
+    let bad = tensor_value(vec![Value::Int(-1)], vec![1]);
+    let error =
+        evaluate_collection_call(&gather, vec![(MirValueId(0), data()), (MirValueId(1), bad)])
+            .unwrap_err();
+    assert_eq!(
+        error.arg("detail").as_deref(),
+        Some("tensor gather id -1 is out of range for table rows 3")
+    );
+}
+
+#[test]
+fn scatter_axis_dispatch_policies_and_invalid_shapes() {
+    let v = |n| MirOperand::Value(MirValueId(n));
+    let c = |n| MirOperand::Constant(MirConstant::Int(n));
+    let call = |policy| MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorIndexedScatter),
+        args: vec![v(0), v(1), v(2), c(0), c(policy)],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let inputs = || {
+        vec![
+            (
+                MirValueId(0),
+                tensor_value(vec![Value::Int(10), Value::Int(5), Value::Int(20)], vec![3]),
+            ),
+            (
+                MirValueId(1),
+                tensor_value(vec![Value::Int(1), Value::Int(1), Value::Int(1)], vec![3]),
+            ),
+            (
+                MirValueId(2),
+                tensor_value(vec![Value::Int(2), Value::Int(3), Value::Int(4)], vec![3]),
+            ),
+        ]
+    };
+    for (policy, expected) in [(0, 4), (1, 14), (2, 120), (3, 5), (4, 2)] {
+        let Value::Tensor(out) = evaluate_collection_call(&call(policy), inputs()).unwrap() else {
+            panic!("tensor")
+        };
+        assert_eq!(out.borrow().shape, vec![3]);
+        assert_eq!(
+            out.borrow().logical_values(),
+            Some(vec![Value::Int(10), Value::Int(expected), Value::Int(20)])
+        );
+    }
+    assert!(evaluate_collection_call(&call(5), inputs()).is_err());
+    let mut wrong_shape = inputs();
+    wrong_shape[2].1 = tensor_value(
+        vec![Value::Int(2), Value::Int(3), Value::Int(4)],
+        vec![1, 3],
+    );
+    assert!(evaluate_collection_call(&call(0), wrong_shape).is_err());
+    let mut bad_ids = inputs();
+    bad_ids[1].1 = tensor_value(vec![Value::UInt(3)], vec![1]);
+    let error = evaluate_collection_call(&call(0), bad_ids).unwrap_err();
+    assert_eq!(
+        error.arg("detail").as_deref(),
+        Some("tensor gather id 3 is out of range for table rows 3")
+    );
+}
+
+#[test]
+fn indexed_tensor_dispatch_rejects_wrong_arity() {
     for op in [
         MirCollectionOp::TensorIndexedGather,
         MirCollectionOp::TensorIndexedScatter,
@@ -3175,11 +3309,6 @@ fn indexed_tensor_dispatch_remains_closed() {
             args: vec![],
             return_ty: MirType::semantic(TypeId(0)),
         };
-        let error = evaluate_collection_call(&call, vec![])
-            .expect_err("indexed dispatch is not implemented");
-        assert_eq!(
-            error.issue,
-            "runner_faberscript_unsupported_indexed_tensor_dispatch_not_yet"
-        );
+        assert!(evaluate_collection_call(&call, vec![]).is_err());
     }
 }

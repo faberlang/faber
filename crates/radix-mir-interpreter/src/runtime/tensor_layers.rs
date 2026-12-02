@@ -44,8 +44,6 @@ fn gather_axis_values(
     Some(output)
 }
 
-// The non-sum policies are building blocks until MIR represents indexed scatter.
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 enum ScatterPolicy {
     Overwrite,
@@ -745,6 +743,147 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             output.extend(row_data);
         }
         tensor_value_kind(output, tensor_kind(&input), shape, span)
+    }
+
+    fn indexed_inputs(
+        &mut self,
+        tensor_arg: &MirOperand,
+        ids_arg: &MirOperand,
+        axis_arg: &MirOperand,
+        span: Span,
+    ) -> Result<(Vec<usize>, usize, Vec<usize>), RunnerError> {
+        let tensor = self.tensor_arg(tensor_arg, span)?;
+        let shape: Vec<usize> = tensor
+            .borrow()
+            .shape
+            .iter()
+            .map(|&d| usize::try_from(d))
+            .collect::<Result<_, _>>()
+            .map_err(|_| RunnerError::internal(span, "tensor gather invalid table shape"))?;
+        let axis = match axis_arg {
+            MirOperand::Constant(MirConstant::Int(axis)) => usize::try_from(*axis).ok(),
+            _ => None,
+        }
+        .filter(|&axis| axis < shape.len())
+        .ok_or_else(|| RunnerError::internal(span, "tensor indexed axis out of range"))?;
+        let ids = self.tensor_arg(ids_arg, span)?;
+        if ids.borrow().shape.len() != 1 {
+            return Err(RunnerError::internal(
+                span,
+                "tensor gather ids must be a rank-1 tensor",
+            ));
+        }
+        let mut indices = Vec::new();
+        for value in self.tensor_logical_values(&ids, span)? {
+            let (index, id) = match value {
+                Value::Int(id) => (usize::try_from(id).ok(), id.to_string()),
+                Value::UInt(id) => (usize::try_from(id).ok(), id.to_string()),
+                _ => {
+                    return Err(RunnerError::internal(
+                        span,
+                        format!("tensor gather id is not numerus: {value:?}"),
+                    ));
+                }
+            };
+            let Some(index) = index.filter(|&id| id < shape[axis]) else {
+                return Err(RunnerError::internal(
+                    span,
+                    format!(
+                        "tensor gather id {id} is out of range for table rows {}",
+                        shape[axis]
+                    ),
+                ));
+            };
+            indices.push(index);
+        }
+        Ok((shape, axis, indices))
+    }
+
+    pub(super) fn tensor_indexed_gather(
+        &mut self,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [input, ids, axis] = args else {
+            return Err(RunnerError::internal(span, "tensor indexed gather arity"));
+        };
+        let (mut shape, axis, indices) = self.indexed_inputs(input, ids, axis, span)?;
+        let tensor = self.tensor_arg(input, span)?;
+        let values = self.tensor_logical_values(&tensor, span)?;
+        let output = gather_axis_values(&values, &shape, axis, &indices)
+            .ok_or_else(|| RunnerError::internal(span, "tensor gather invalid table shape"))?;
+        shape[axis] = indices.len();
+        let result_shape = shape
+            .into_iter()
+            .map(|d| i64::try_from(d))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| RunnerError::internal(span, "tensor gather invalid table shape"))?;
+        tensor_value_kind(output, tensor_kind(&tensor), result_shape, span)
+    }
+
+    pub(super) fn tensor_indexed_scatter(
+        &mut self,
+        args: &[MirOperand],
+        return_ty: MirType,
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let [destination, ids, source, axis, policy] = args else {
+            return Err(RunnerError::internal(span, "tensor indexed scatter arity"));
+        };
+        let (shape, axis, indices) = self.indexed_inputs(destination, ids, axis, span)?;
+        let policy = match policy {
+            MirOperand::Constant(MirConstant::Int(0)) => ScatterPolicy::Overwrite,
+            MirOperand::Constant(MirConstant::Int(1)) => ScatterPolicy::Sum,
+            MirOperand::Constant(MirConstant::Int(2)) => ScatterPolicy::Product,
+            MirOperand::Constant(MirConstant::Int(3)) => ScatterPolicy::Max,
+            MirOperand::Constant(MirConstant::Int(4)) => ScatterPolicy::Min,
+            _ => {
+                return Err(RunnerError::internal(
+                    span,
+                    "tensor indexed scatter invalid policy",
+                ));
+            }
+        };
+        let dst = self.tensor_arg(destination, span)?;
+        let src = self.tensor_arg(source, span)?;
+        let mut expected = shape.clone();
+        expected[axis] = indices.len();
+        let src_shape = src.borrow().shape.clone();
+        if src_shape
+            .iter()
+            .map(|&d| usize::try_from(d))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+            .as_ref()
+            != Some(&expected)
+        {
+            return Err(RunnerError::internal(
+                span,
+                "tensor scatter-add invalid shape",
+            ));
+        }
+        let mut values = self.tensor_logical_values(&dst, span)?;
+        let updates = self.tensor_logical_values(&src, span)?;
+        let element = self
+            .tensor_element_type(return_ty)
+            .unwrap_or_else(|| return_ty.semantic_id());
+        let width = self
+            .prepared
+            .width_facts
+            .effective(self.types, element)
+            .unwrap_or(NumericWidth::I64);
+        scatter_axis_values(
+            &mut values,
+            &shape,
+            axis,
+            &indices,
+            &updates,
+            policy,
+            width,
+            span,
+        )?;
+        let result_shape = dst.borrow().shape.clone();
+        tensor_value_kind(values, tensor_kind(&dst), result_shape, span)
     }
 
     /// Copy rows of a rank-two table using a rank-one Int ID tensor; preserve ID order/repetition

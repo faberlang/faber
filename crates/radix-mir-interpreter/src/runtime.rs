@@ -1120,8 +1120,9 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirCollectionOp::TensorRopeHalf => self.tensor_rope(args, span, true),
             MirCollectionOp::TensorGather => self.tensor_gather(args, span),
             MirCollectionOp::TensorScatterAdd => self.tensor_scatter_add(args, return_ty, span),
-            MirCollectionOp::TensorIndexedGather | MirCollectionOp::TensorIndexedScatter => {
-                Err(RunnerError::not_yet(span, "indexed tensor dispatch"))
+            MirCollectionOp::TensorIndexedGather => self.tensor_indexed_gather(args, span),
+            MirCollectionOp::TensorIndexedScatter => {
+                self.tensor_indexed_scatter(args, return_ty, span)
             }
             MirCollectionOp::TensorCausalMaskedSoftmax => {
                 self.tensor_causal_masked_softmax(args, span)
