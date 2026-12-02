@@ -93,6 +93,56 @@ pub fn const_int_exact(expr: &HirExpression) -> Option<Magnus> {
     }
 }
 
+/// Guard names in the path/unary/binary forms supported by integer folding.
+/// Other forms pass this guard but must still be accepted by the evaluator;
+/// this is not a general-purpose traversal of every name an expression can read.
+pub(super) fn names_only_compile_time_values(
+    checker: &TypeChecker<'_>,
+    expr: &HirExpression,
+) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Path(def_id) => {
+            checker.module_const_ints.contains(def_id)
+                || checker.compile_time_locals.contains(def_id)
+        }
+        HirExpressionKind::Unary(_, inner) => names_only_compile_time_values(checker, inner),
+        HirExpressionKind::Binary(_, lhs, rhs) => {
+            names_only_compile_time_values(checker, lhs)
+                && names_only_compile_time_values(checker, rhs)
+        }
+        _ => true,
+    }
+}
+
+/// Fold named compile-time facts using their recorded post-store values.
+/// Named leaves are limited to values recorded as i128; intermediate arithmetic
+/// uses the same exact, budgeted Magnus fold as literal expressions.
+pub(super) fn const_int_exact_named(
+    checker: &TypeChecker<'_>,
+    expr: &HirExpression,
+) -> Option<Magnus> {
+    match &expr.kind {
+        HirExpressionKind::Path(id) => {
+            if !names_only_compile_time_values(checker, expr) {
+                return None;
+            }
+            Some(Magnus::from_i128(*checker.const_int_values.get(id)?))
+        }
+        HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+            Some(-const_int_exact_named(checker, inner)?)
+        }
+        HirExpressionKind::Unary(radix_hir::HirUnOp::BitNot, inner) => {
+            Some(const_int_exact_named(checker, inner)?.bit_not())
+        }
+        HirExpressionKind::Binary(op, lhs, rhs) => fold_const_binary(
+            *op,
+            &const_int_exact_named(checker, lhs)?,
+            &const_int_exact_named(checker, rhs)?,
+        ),
+        _ => const_int_exact(expr),
+    }
+}
+
 /// Return a supported syntactic integer constant only when its exact value fits `i128`.
 ///
 /// Uses the same grammar, fold budget, and no-diagnostic policy as [`const_int_exact`].

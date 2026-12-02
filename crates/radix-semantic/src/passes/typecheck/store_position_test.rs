@@ -567,21 +567,14 @@ fn row_17_generis_constant_must_fit() {
 }
 
 #[test]
-fn row_17_generis_constant_applies_destination_policy() {
-    // Unified store-policy law (#5632): compile-time `=` applies `saturating`
-    // clamping and `wrapping` modular reduction identically to runtime `←`.
-    let (stores, result) = stores_of("fixum saturatus<u8> W = 300\nincipit {\nnota W\n}\n");
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-    assert!(
-        stores.is_empty(),
-        "module const folds away its implicit store"
-    );
-    let (stores, result) = stores_of("fixum modulus<u8> W = 300\nincipit {\nnota W\n}\n");
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-    assert!(
-        stores.is_empty(),
-        "module const folds away its implicit store"
-    );
+fn row_17_generis_constant_policy_slots_must_fit() {
+    for policy in ["saturatus", "modulus"] {
+        let source = format!("fixum {policy}<u8> W = 300\nincipit {{ nota W }}\n");
+        assert_id(
+            &source,
+            radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+        );
+    }
 }
 
 #[test]
@@ -990,13 +983,13 @@ fn a_local_size_witness_shadowing_a_size_parameter_is_a_different_witness() {
 }
 
 #[test]
-fn class_field_defaults_and_const_members_apply_destination_store_policy() {
+fn class_field_defaults_and_const_members_must_fit() {
     let source = "\
 class Box {
-    mut saturating<u8> sat = 100 + 200
-    let wrapping<u8> wrap = 100 + 200
-    const saturating<u8> K_SAT = 100 + 200
-    const wrapping<u8> K_WRAP = 100 + 200
+    mut saturating<u8> sat = 100 + 100
+    let wrapping<u8> wrap = 100 + 100
+    const saturating<u8> K_SAT = 100 + 100
+    const wrapping<u8> K_WRAP = 100 + 100
     mut saturating<f32, 0.0 … 1.0> clamped = 2.5
 }
 
@@ -1064,4 +1057,59 @@ main {
         "genus Box {\n    sit numerus v\n}\nfunctio f(textus s) → Box {\n    redde Box { v ↤ s }\n}\n",
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
+}
+
+#[test]
+fn named_fact_store_checks_and_runtime_local_remains_dynamic() {
+    use radix_diagnostics::DiagnosticId;
+    for value in ["k", "k + 1", "-k", "¬k"] {
+        let source = format!("incipit {{ fixum numerus k = 300\nsit u8 x ← {value}\nnota x\n}}");
+        assert_id(&source, DiagnosticId::StoreConstantOutOfRange);
+    }
+    let _ = test_support::analyze_ok_la("incipit { sit numerus n ← 300\nsit u8 x ← n\nnota x\n}");
+    let _ = test_support::analyze_ok_la(
+        "incipit { fixum numerus k = 300\nfixum numerus a = 10000000000000\nsit modulus<u8> x ← k\nsit saturatus<u8> y ← k + 1\nsit modulus<u8> z ← a * a * a\nsit saturatus<u8> t ← a * a * a\nnota x\nnota y\nnota z\nnota t\n}",
+    );
+}
+
+#[test]
+fn named_fact_store_folds_intermediate_beyond_i128() {
+    assert_id(
+        "incipit { fixum numerus a = 10000000000000\nsit u8 x ← a * a * a\nnota x\n}",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+}
+
+#[test]
+fn named_fact_store_does_not_bypass_operand_type_checks() {
+    for (a, expression) in [("1", "a + b"), ("10000000000000", "a * a * b")] {
+        let source = format!(
+            "incipit {{ fixum u64 a = {a}\nfixum i32 b = 2\nsit modulus<u8> x ← {expression}\nnota x\n}}"
+        );
+        assert_id(
+            &source,
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+        );
+    }
+}
+
+#[test]
+fn named_fact_store_follows_module_and_transitive_local_facts() {
+    assert_id(
+        "fixum numerus base = 200\nincipit { fixum numerus k = base + 100\nsit u8 x ← k + base\nnota x\n}",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+}
+
+#[test]
+fn named_fact_field_defaults_must_fit_policy_slots() {
+    for policy in ["saturatus", "modulus"] {
+        let bad = format!("fixum numerus k = 300\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
+        assert_id(
+            &bad,
+            radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+        );
+        let good = format!("fixum numerus k = 200\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
+        assert!(kinds(&good).is_empty(), "fitting {policy} default");
+    }
 }

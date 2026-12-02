@@ -2588,28 +2588,10 @@ fn static_index_values(checker: &TypeChecker<'_>, expr: &HirExpression) -> Optio
 /// integer-value map can also contain facts about runtime locals. `None` means
 /// either that provenance check or the integer evaluator could not prove a value.
 fn static_index_value(checker: &TypeChecker<'_>, expr: &HirExpression) -> Option<i128> {
-    if !names_only_compile_time_values(checker, expr) {
+    if !super::integer_range::names_only_compile_time_values(checker, expr) {
         return None;
     }
     super::integer_range::const_int_value_resolved(expr, &checker.const_int_values)
-}
-
-/// Guard names in the path/unary/binary forms supported by integer folding.
-/// Other forms pass this guard but must still be accepted by the evaluator;
-/// this is not a general-purpose traversal of every name an expression can read.
-fn names_only_compile_time_values(checker: &TypeChecker<'_>, expr: &HirExpression) -> bool {
-    match &expr.kind {
-        HirExpressionKind::Path(def_id) => {
-            checker.module_const_ints.contains(def_id)
-                || checker.compile_time_locals.contains(def_id)
-        }
-        HirExpressionKind::Unary(_, inner) => names_only_compile_time_values(checker, inner),
-        HirExpressionKind::Binary(_, lhs, rhs) => {
-            names_only_compile_time_values(checker, lhs)
-                && names_only_compile_time_values(checker, rhs)
-        }
-        _ => true,
-    }
 }
 
 /// Read unsigned integer literals with any chain of unary negations into `i128`.

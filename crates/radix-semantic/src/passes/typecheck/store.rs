@@ -29,7 +29,6 @@
 // Named issues raised here. Diagnostics are identified by `code` + `issue`;
 // their message text lives in the locale packs.
 
-use super::integer_range::const_int_exact;
 use super::ops::IntFamily;
 #[allow(clippy::wildcard_imports)]
 // parent module provides shared imports for typechecking
@@ -1775,6 +1774,8 @@ impl TypeChecker<'_> {
 
     /// Compile-time half of the store rule for a constant in an integer slot.
     ///
+    /// Exact folding follows explicit compile-time integer facts, but not ordinary immutable
+    /// locals. Named leaves come from the i128 fact cache; intermediate arithmetic is exact.
     /// `None` declines to the ordinary path: no exact value/unique integer target, a fitting
     /// constant not needing a fold, or a big literal whose literal checker owns the refusal.
     /// `Some` means this store was handled, not necessarily accepted: it may carry a diagnostic,
@@ -1786,7 +1787,7 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> Option<TypeId> {
-        let exact = const_int_exact(expr)?;
+        let exact = super::integer_range::const_int_exact_named(self, expr)?;
         let (slot_int_ty, slot) = self.store_int_target(slot_ty)?;
         // A witness range's ends are run-time values, so no constant proves it
         // fits here: keep the store as a checked runtime node.
@@ -1809,9 +1810,15 @@ impl TypeChecker<'_> {
         if let Some(value) = exact.to_i128()
             && slot.holds(value)
         {
+            // Typed named operands must be checked before replacing their expression.
+            if slot.family != IntFamily::Plain
+                && super::integer_range::const_int_exact(expr).is_none()
+            {
+                self.check_const_operand(expr);
+            }
             return self.fold_word_slot_constant(expr, value, slot_int_ty, slot);
         }
-        if slot.family == IntFamily::Plain {
+        if site.compile_time || slot.family == IntFamily::Plain {
             self.check_const_operand(expr);
             self.errors.push(
                 SemanticError::from_id(
@@ -1825,22 +1832,18 @@ impl TypeChecker<'_> {
             expr.ty = Some(slot_int_ty);
             return Some(slot_int_ty);
         }
-        // `saturating` or `wrapping` slot (compile-time `=` and runtime `←`
-        // share the same destination store-policy law):
-        // - Outside the 64-bit carrier, or for compile-time field defaults /
-        //   class `const` members on non-source-preserving targets, fold the
-        //   policy directly to the target literal.
+        // `saturating` or `wrapping` runtime slot:
+        // - Outside the 64-bit carrier, fold the policy directly to the target literal.
         // - Otherwise wrap in an implicit store so `statics` folds module/local
         //   `const` declarations while preserving `statica.authored`, and runtime
         //   stores / `faber format` keep the authored tree.
-        let fold_field_default = site.compile_time
-            && site.kind == HirStoreKind::Field
-            && !self.config.preserves_authored_hir();
-        if fold_field_default
-            || !exact
-                .to_i128()
-                .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
+        if !exact
+            .to_i128()
+            .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
         {
+            if super::integer_range::const_int_exact(expr).is_none() {
+                self.check_const_operand(expr);
+            }
             let applied = Self::apply_slot_policy(&exact, slot);
             return self.rewrite_as_slot_literal(expr, applied, slot_int_ty);
         }
