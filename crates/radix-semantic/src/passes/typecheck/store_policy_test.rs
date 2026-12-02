@@ -77,6 +77,14 @@ fn is_modular_u8(ty: &Type) -> bool {
     matches!(ty, Type::ModularWord(radix_types::NumericWidth::U8))
 }
 
+fn is_modular_u16(ty: &Type) -> bool {
+    matches!(ty, Type::ModularWord(radix_types::NumericWidth::U16))
+}
+
+fn is_saturating_u16(ty: &Type) -> bool {
+    matches!(ty, Type::SaturatingWord(radix_types::NumericWidth::U16))
+}
+
 fn is_plain_uint(ty: &Type, width: radix_types::NumericWidth) -> bool {
     matches!(ty, Type::SizedNumeric(Primitive::Int, w) if *w == width)
 }
@@ -410,15 +418,14 @@ fn mixed_policy_bitwise_yields_the_plain_width() {
 #[test]
 fn wrapping_ring_admits_plain_integer_operands() {
     // The destination-keyed ring no longer demands operands equal to the
-    // word: a wrapping cell plus a plain u8 enters the ring, the operator is
-    // typed by value at the word's width, and the store reduces into the
-    // destination.
+    // word: a wrapping cell plus a plain u8 reduces the non-matching operand
+    // into the destination ring and computes the add in `wrapping<u8>`.
     let source = "incipit {\nvaria modulus<u8> x ← 200\nvaria u8 y ← 100\nsit modulus<u8> w ← x + y\nnota w\n}\n";
     let (ops, _) = bin_ops_of(source);
     assert_eq!(ops.len(), 1, "one ring add");
     assert!(
-        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U8),
-        "ring add over mixed origins is the plain word width, got {:?}",
+        is_modular_u8(&ops[0].1),
+        "ring add over mixed origins uses the destination wrapping<u8> ring, got {:?}",
         ops[0].1
     );
     assert_one_declaration_store(source, is_modular_u8);
@@ -441,14 +448,47 @@ fn wrapping_ring_keeps_word_arithmetic_for_word_operands() {
 
 #[test]
 fn equal_word_operands_do_not_choose_a_different_destination_ring() {
-    let source = "incipit {\nvaria modulus<u8> x ← 200\nvaria modulus<u8> y ← 100\nsit modulus<u16> w ← x + y\nnota w\n}\n";
-    let (ops, _) = bin_ops_of(source);
+    // A wider wrapping destination runs the ring at its own `wrapping<u16>`
+    // width (converting both narrower operands), never the source `u8` word.
+    let wrapping_dest = "incipit {\nvaria modulus<u8> x ← 200\nvaria modulus<u8> y ← 100\nsit modulus<u16> w ← x + y\nnota w\n}\n";
+    let (ops, _) = bin_ops_of(wrapping_dest);
     assert_eq!(ops.len(), 1, "one ring add");
     assert!(
-        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U8),
-        "a wider destination must not use the source word, got {:?}",
+        is_modular_u16(&ops[0].1),
+        "a wider wrapping destination must use its own ring, got {:?}",
         ops[0].1
     );
-    let (stores, _) = stores_of(source);
-    assert!(!stores.is_empty(), "the destination must apply its policy");
+    let (stores, result) = stores_of(wrapping_dest);
+    assert_eq!(
+        stores.len(),
+        2,
+        "each narrower operand reduces into the destination wrapping<u16> ring"
+    );
+    assert!(stores.iter().all(|store| {
+        store.kind == HirStoreKind::Declaration && is_modular_u16(result.types.get(store.target))
+    }));
+
+    // A non-wrapping destination keeps exact range-rule arithmetic (plain u16)
+    // and clamps once at the destination store, never reducing in `u8`.
+    let saturating_dest = "incipit {\nvaria modulus<u8> x ← 200\nvaria modulus<u8> y ← 100\nsit saturatus<u16> w ← x + y\nnota w\n}\n";
+    let (ops, _) = bin_ops_of(saturating_dest);
+    assert_eq!(ops.len(), 1, "one exact add");
+    assert!(
+        is_plain_uint(&ops[0].1, radix_types::NumericWidth::U16),
+        "a saturating destination keeps exact plain range arithmetic, got {:?}",
+        ops[0].1
+    );
+    assert_one_declaration_store(saturating_dest, is_saturating_u16);
+}
+
+#[test]
+fn wrapping_ring_rejects_decimal_operand_crossing() {
+    // Ruling 16 stands under a wrapping destination: decimals are not integers
+    // and must not enter the wrapping ring silently.
+    let source =
+        "incipit {\nvaria d64 d ← 1.5\nvaria u32 x ← 1\nsit modulus<u8> w ← d + x\nnota w\n}\n";
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion,
+    );
 }

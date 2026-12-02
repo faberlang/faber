@@ -1166,6 +1166,9 @@ impl TypeChecker<'_> {
         }
         for ty in [lhs_ty, rhs_ty] {
             let shape = self.integer_shape(self.resolve_inferred_type(ty))?;
+            if shape.is_decimal() {
+                return None;
+            }
             shape.width?;
         }
         self.store_state.word_ring.get(&lhs.id).copied()
