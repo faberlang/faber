@@ -1318,13 +1318,13 @@ impl FunctionLower<'_, '_> {
                     self.coerce(computed, rep, slot_rep)?
                 }
             } else if slot_rep == Rep::Opt && rep != Rep::Opt && rep != Rep::Unit {
-                let source_ty = match &value.kind {
+                let target_ty = self.place_type(place).ok();
+                match &value.kind {
                     MirValueKind::Operand(operand) => {
-                        self.operand_type(operand).unwrap_or(value.ty)
+                        self.wrap_some_operand(operand, computed, rep, Some(value.ty), target_ty)?
                     }
-                    _ => value.ty,
-                };
-                self.wrap_some_typed(computed, rep, source_ty)?
+                    _ => self.wrap_some_typed(computed, rep, value.ty)?,
+                }
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };

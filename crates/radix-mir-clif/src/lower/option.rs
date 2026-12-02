@@ -2,8 +2,8 @@
 
 use super::{
     BitsWidth, BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee,
-    MirOperand, MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of,
-    resolve, trap_text, types,
+    MirConstant, MirOperand, MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value,
+    abi, rep_of, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -47,11 +47,10 @@ impl FunctionLower<'_, '_> {
             MirOptionOp::None => Ok((self.builder.ins().iconst(types::I64, 0), Rep::Opt)),
             MirOptionOp::Some(operand) => {
                 let (value, rep) = self.scalar(operand)?;
-                let boxed = match self.operand_type(operand) {
-                    Ok(operand_ty) => self.wrap_some_typed(value, rep, operand_ty)?,
-                    Err(_) => self.wrap_some(value, rep)?,
-                };
-                Ok((boxed, Rep::Opt))
+                Ok((
+                    self.wrap_some_operand(operand, value, rep, None, Some(ty))?,
+                    Rep::Opt,
+                ))
             }
             MirOptionOp::IsNil(operand) | MirOptionOp::IsNotNil(operand) => {
                 let (value, rep) = self.optional_scalar(operand)?;
@@ -250,6 +249,89 @@ impl FunctionLower<'_, '_> {
         let bits = self.element_bits(value, rep);
         self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
             .ok_or_else(|| Decline::new("optional box result"))
+    }
+
+    /// Derive the cell tag for a boxed constant operand, keeping `TAG_U64` on unsigned literals,
+    /// narrowing optional-inner tags, and preserving explicit source or unambiguous union member tags.
+    fn constant_box_tag(
+        &self,
+        constant: &MirConstant,
+        rep: Rep,
+        source_ty: Option<MirType>,
+        expected_opt_ty: Option<MirType>,
+    ) -> Lowered<i64> {
+        if matches!(constant, MirConstant::UInt(_)) {
+            return Ok(abi::TAG_U64);
+        }
+        let table = self.state.input.types;
+        if let Some(opt_ty) = expected_opt_ty
+            && let Some(inner) = table.nullable_inner(opt_ty.semantic_id())
+        {
+            return Self::cell_tag(table, rep, MirType::semantic(inner));
+        }
+        if let Some(source_ty) = source_ty
+            && !matches!(
+                resolve(table, source_ty.semantic_id()),
+                Type::Union(_) | Type::Option(_)
+            )
+        {
+            return Self::cell_tag(table, rep, source_ty);
+        }
+        if let Some(opt_ty) = expected_opt_ty
+            && let Type::Union(members) = resolve(table, opt_ty.semantic_id())
+        {
+            let mut unique_tag = None;
+            let mut ambiguous = false;
+            for &member in members {
+                let member_ty = MirType::semantic(member);
+                if rep_of(table, member_ty).ok() == Some(rep) {
+                    let tag = Self::cell_tag(table, rep, member_ty)?;
+                    if let Some(prev) = unique_tag {
+                        if prev != tag {
+                            ambiguous = true;
+                            break;
+                        }
+                    } else {
+                        unique_tag = Some(tag);
+                    }
+                }
+            }
+            if !ambiguous && let Some(tag) = unique_tag {
+                return Ok(tag);
+            }
+        }
+        Self::element_tag(rep)
+    }
+
+    /// Box an operand into an optional or union cell using its exact semantic or constant tag.
+    pub(super) fn wrap_some_operand(
+        &mut self,
+        operand: &MirOperand,
+        value: Value,
+        rep: Rep,
+        source_ty: Option<MirType>,
+        expected_opt_ty: Option<MirType>,
+    ) -> Lowered<Value> {
+        match operand {
+            MirOperand::Place(_) | MirOperand::Temp(_) => {
+                let ty = self.operand_type(operand)?;
+                self.wrap_some_typed(value, rep, ty)
+            }
+            MirOperand::Value(id) => {
+                let ty = self
+                    .cfg
+                    .value_ty(*id)
+                    .ok_or_else(|| Decline::new("optional box value type unknown"))?;
+                self.wrap_some_typed(value, rep, ty)
+            }
+            MirOperand::Constant(constant) => {
+                let tag = self.constant_box_tag(constant, rep, source_ty, expected_opt_ty)?;
+                let tag = self.builder.ins().iconst(types::I32, tag);
+                let bits = self.element_bits(value, rep);
+                self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
+                    .ok_or_else(|| Decline::new("optional box result"))
+            }
+        }
     }
 
     /// Allocate a tagged present box; unit payloads decline.

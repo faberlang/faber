@@ -2421,29 +2421,28 @@ impl FunctionLower<'_, '_> {
                 self.scalar_pattern(arg)?;
                 continue;
             }
-            let u64_parameter = callee
-                .and_then(|id| {
-                    self.state
-                        .input
-                        .program
-                        .functions
-                        .iter()
-                        .find(|function| function.id == id)
-                        .and_then(|function| {
-                            function
-                                .params
-                                .get(position)
-                                .map(|param| self.state.param_type(id, position, param.ty))
-                        })
-                })
-                .is_some_and(|ty| {
-                    super::wide::is_u64_sized(self.state.input.types, ty)
-                        || matches!(
-                            resolve(self.state.input.types, ty.semantic_id()),
-                            Type::ModularWord(NumericWidth::U64)
-                                | Type::SaturatingWord(NumericWidth::U64)
-                        )
-                });
+            let param_ty = callee.and_then(|id| {
+                self.state
+                    .input
+                    .program
+                    .functions
+                    .iter()
+                    .find(|function| function.id == id)
+                    .and_then(|function| {
+                        function
+                            .params
+                            .get(position)
+                            .map(|param| self.state.param_type(id, position, param.ty))
+                    })
+            });
+            let u64_parameter = param_ty.is_some_and(|ty| {
+                super::wide::is_u64_sized(self.state.input.types, ty)
+                    || matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::ModularWord(NumericWidth::U64)
+                            | Type::SaturatingWord(NumericWidth::U64)
+                    )
+            });
             // A 64-bit word parameter always crosses as its bit pattern: its exact value may be
             // above `i64::MAX`, whether the argument is a literal, a temp or a local.
             let u64_argument = u64_parameter;
@@ -2463,10 +2462,7 @@ impl FunctionLower<'_, '_> {
             };
             let value = match param_reps.get(position) {
                 Some(&Rep::Opt) if have != Rep::Opt && have != Rep::Unit => {
-                    match self.operand_type(arg) {
-                        Ok(arg_ty) => self.wrap_some_typed(value, have, arg_ty)?,
-                        Err(_) => self.wrap_some(value, have)?,
-                    }
+                    self.wrap_some_operand(arg, value, have, None, param_ty)?
                 }
                 Some(want) => self.coerce(value, have, *want)?,
                 None => value,

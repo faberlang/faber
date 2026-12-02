@@ -5007,3 +5007,373 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
         vec!["u0000000500000005countcount".to_owned()]
     );
 }
+
+#[test]
+fn bare_int_call_boxes_constant_unsigned_argument_with_u64_tag() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let unsigned_id = types.primitive(Primitive::Unsigned);
+    let signed_id = types.primitive(Primitive::Signed);
+    let text_id = types.primitive(Primitive::String);
+    let union_id = types.intern(radix_types::Type::Union(vec![unsigned_id, text_id]));
+    let opt_unsigned_id = types.intern(radix_types::Type::Option(unsigned_id));
+    let unsigned = MirType::semantic(unsigned_id);
+    let signed = MirType::semantic(signed_id);
+    let union_ty = MirType::semantic(union_id);
+    let opt_unsigned = MirType::semantic(opt_unsigned_id);
+    let bool_ty = MirType::semantic(types.primitive(Primitive::Bool));
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let span = Span::default();
+
+    // Helper checking that a boxed parameter matches `is unsigned` (TAG_U64) and not `is signed`.
+    let make_checker = |id: u32, param_ty: MirType| MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: param_ty,
+            mode: MirParamMode::Owned,
+            span,
+        }],
+        locals: vec![
+            integer_local(0, param_ty),
+            integer_local(1, bool_ty),
+            integer_local(2, bool_ty),
+        ],
+        temps: Vec::new(),
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::TypeCheck(radix_mir::MirTypeCheckOp {
+                                    positive: true,
+                                    ty: unsigned,
+                                }),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: bool_ty,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(2))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::TypeCheck(radix_mir::MirTypeCheckOp {
+                                    positive: true,
+                                    ty: signed,
+                                }),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: bool_ty,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        then_block: MirBlockId(1),
+                        else_block: MirBlockId(3),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Branch {
+                        condition: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                        then_block: MirBlockId(3),
+                        else_block: MirBlockId(2),
+                    },
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            },
+            MirBlock {
+                id: MirBlockId(3),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span,
+                },
+                span,
+            },
+        ],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    // Call union helper with constant `UInt(u64::MAX)` and option helper with constant `Int(42)`.
+    let entry = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![
+            integer_local(0, int_ty),
+            integer_local(1, int_ty),
+            integer_local(2, int_ty),
+        ],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        callee: MirCallee::Function(MirFunctionId(1)),
+                        args: vec![MirOperand::Constant(MirConstant::UInt(u64::MAX))],
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Call {
+                        destination: Some(MirPlace::local(MirLocalId(1))),
+                        callee: MirCallee::Function(MirFunctionId(2)),
+                        args: vec![MirOperand::Constant(MirConstant::Int(42))],
+                    },
+                    span,
+                },
+                MirStatement {
+                    kind: MirStatementKind::Assign {
+                        place: MirPlace::local(MirLocalId(2)),
+                        value: MirValue {
+                            id: MirValueId(0),
+                            ty: int_ty,
+                            kind: MirValueKind::Binary {
+                                op: MirBinOp::Add,
+                                lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                rhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                            },
+                            span,
+                        },
+                    },
+                    span,
+                },
+            ],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(2),
+                )))),
+                span,
+            },
+            span,
+        }],
+        return_ty: int_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span,
+    };
+
+    let program = MirProgram {
+        functions: vec![
+            entry,
+            make_checker(1, union_ty),
+            make_checker(2, opt_unsigned),
+        ],
+    };
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::OPT_SOME.name, bare_int_opt_some as *const u8),
+        (
+            crate::abi::UNION_HAS_TAG.name,
+            bare_int_union_has_tag as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols)
+        .expect("constant unsigned call-argument boxing lowers");
+    let mut probe = BareIntProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: callbacks allocate boxed cells on the heap and ignore the arena pointer.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell, [crate::abi::TAG_INT, 2]);
+}
+
+#[derive(Default)]
+struct BareIntBoxTagProbe {
+    tags: Vec<i32>,
+}
+
+unsafe extern "C" fn bare_int_recording_opt_some(
+    arena: *mut std::ffi::c_void,
+    tag: i32,
+    bits: i64,
+) -> *mut BareIntPresent {
+    // SAFETY: test passes `&mut BareIntBoxTagProbe` as the hidden arena pointer.
+    unsafe { &mut *arena.cast::<BareIntBoxTagProbe>() }
+        .tags
+        .push(tag);
+    Box::into_raw(Box::new(BareIntPresent { tag, bits }))
+}
+
+#[test]
+fn bare_int_union_assignment_preserves_constant_f32_and_u64_tags() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let f32_id = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let text_id = types.primitive(Primitive::String);
+    let signed_id = types.primitive(Primitive::Signed);
+    let unsigned_id = types.primitive(Primitive::Unsigned);
+    let f32_union_id = types.intern(radix_types::Type::Union(vec![f32_id, text_id]));
+    let int_union_id = types.intern(radix_types::Type::Union(vec![signed_id, unsigned_id]));
+    let f32_ty = MirType::semantic(f32_id);
+    let unsigned_ty = MirType::semantic(unsigned_id);
+    let f32_union = MirType::semantic(f32_union_id);
+    let int_union = MirType::semantic(int_union_id);
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let span = Span::default();
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![integer_local(0, f32_union), integer_local(1, int_union)],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                ty: f32_ty,
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Float(1.5),
+                                )),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                ty: unsigned_ty,
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(42),
+                                )),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: int_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::OPT_SOME.name,
+            bare_int_recording_opt_some as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit =
+        lower_program_jit_value(&input, &symbols).expect("constant union assignment boxing lowers");
+    let mut probe = BareIntBoxTagProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(
+        probe.tags,
+        vec![
+            i32::try_from(crate::abi::TAG_FLOAT32).expect("f32 tag"),
+            i32::try_from(crate::abi::TAG_U64).expect("u64 tag"),
+        ]
+    );
+}

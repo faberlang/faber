@@ -670,8 +670,11 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Whether the operand is statically a bare unsigned or sized `u64`, including through aliases.
+    /// Whether the operand is statically a bare unsigned, sized `u64`, or `UInt` constant.
     pub(super) fn u64_sized_operand(&self, operand: &MirOperand) -> bool {
+        if matches!(operand, MirOperand::Constant(super::MirConstant::UInt(_))) {
+            return true;
+        }
         self.operand_type(operand)
             .is_ok_and(|ty| super::wide::is_u64_sized(self.state.input.types, ty))
     }
