@@ -1,5 +1,72 @@
 use super::callable_discipline::{AuthoredDiscipline, StaticSignatureConflicts, collect};
-use crate::test_support::analyze_source_la;
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+    InterfaceNominalExport, InterfaceNominalKind, InterfaceNominalType, InterfaceParam,
+    InterfaceStructExport, InterfaceTypeSnapshot,
+};
+use crate::passes::visibility_annotation::VisibilityTier;
+use crate::test_support::{
+    analyze_source_la, analyze_source_with_import_contract_la, assert_accepts_la,
+};
+use crate::{Primitive, SemanticError, SemanticParamMode};
+use radix_diagnostics::DiagnosticId;
+use std::collections::BTreeMap;
+
+fn has_id(error: &SemanticError, expected: DiagnosticId) -> bool {
+    error.diagnostic_id == Some(expected)
+}
+
+fn allocation_families(diagnostics: &[SemanticError]) -> Vec<&str> {
+    diagnostics
+        .iter()
+        .filter(|d| has_id(d, DiagnosticId::StaticAllocationForbidden))
+        .filter_map(|d| {
+            d.args
+                .iter()
+                .find(|arg| arg.name == "family")
+                .map(|arg| arg.value.as_str())
+        })
+        .collect()
+}
+
+fn assert_has_only_id_la(source: &str, expected: DiagnosticId) -> Vec<SemanticError> {
+    let fixture = analyze_source_la(source);
+    let errors: Vec<_> = fixture
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .cloned()
+        .collect();
+    assert!(
+        !errors.is_empty() && errors.iter().all(|d| has_id(d, expected)),
+        "expected only {expected:?}, got: {errors:?}"
+    );
+    errors
+}
+
+#[test]
+fn static_diagnostic_codes_round_trip_flat_ids() {
+    assert_eq!(
+        DiagnosticId::from_code("E1809"),
+        Some(DiagnosticId::StaticAllocationForbidden)
+    );
+    assert_eq!(
+        DiagnosticId::from_code("E1810"),
+        Some(DiagnosticId::StaticCallForbidden)
+    );
+    assert_eq!(
+        DiagnosticId::from_code("E1811"),
+        Some(DiagnosticId::StaticCaptureForbidden)
+    );
+    assert_eq!(
+        DiagnosticId::from_code("E1812"),
+        Some(DiagnosticId::StaticAsyncForbidden)
+    );
+    assert_eq!(DiagnosticId::StaticAllocationForbidden.code(), "E1809");
+    assert_eq!(DiagnosticId::StaticCallForbidden.code(), "E1810");
+    assert_eq!(DiagnosticId::StaticCaptureForbidden.code(), "E1811");
+    assert_eq!(DiagnosticId::StaticAsyncForbidden.code(), "E1812");
+}
 
 #[test]
 fn static_signature_pair_checks_require_an_authored_static_mark() {
@@ -101,4 +168,652 @@ incipit {
         1
     );
     assert_eq!(marks.closures.values().filter(|m| m.is_static).count(), 1);
+}
+
+#[test]
+fn static_rejects_capture_and_async_pairs_and_inner_capture_closures() {
+    assert_has_only_id_la(
+        r"
+incipit {
+    sit numerus x ← 1
+    sit () captura generis → numerus f ← () captura generis → numerus ∴ x
+}
+",
+        DiagnosticId::StaticCaptureForbidden,
+    );
+
+    assert_has_only_id_la(
+        r"
+functio f(numerus x) generis → () captura → numerus {
+    redde () captura → numerus ∴ x
+}
+",
+        DiagnosticId::StaticCaptureForbidden,
+    );
+
+    assert_has_only_id_la(
+        r"
+functio pete() generis fiet → numerus { redde 1 }
+",
+        DiagnosticId::StaticAsyncForbidden,
+    );
+
+    assert_has_only_id_la(
+        r"
+implendum Servus {
+    functio pete() generis fiet → numerus
+}
+",
+        DiagnosticId::StaticAsyncForbidden,
+    );
+
+    assert_has_only_id_la(
+        r"
+genus Servus {
+    functio pete() generis fiet → numerus { redde 1 }
+}
+",
+        DiagnosticId::StaticAsyncForbidden,
+    );
+
+    // Non-static async and capturing closures remain accepted.
+    assert_accepts_la(
+        r"
+functio lente() fiet → numerus { redde 1 }
+incipit {
+    sit numerus x ← 2
+    sit () captura → numerus f ← () captura → numerus ∴ x
+}
+",
+    );
+}
+
+#[test]
+fn static_allows_scalars_bounded_buffers_and_non_allocating_unbounded_reads() {
+    assert_accepts_la(
+        r#"
+implendum Mensura {
+    functio gradus() generis → numerus
+}
+genus Punctum {
+    sit numerus x
+    sit f32 y
+
+    functio summa(numerus a) generis → numerus {
+        redde ego.x + a
+    }
+}
+functio longitudo_textus(textus s) generis → numerus {
+    redde s.longitudo()
+}
+functio redde_param(textus s) generis → textus {
+    redde s
+}
+functio comparat_textus(textus a, textus b) generis → bivalens {
+    redde a ≡ b
+}
+functio mensura_directa(Mensura m) generis → numerus {
+    sit Mensura alias ← m
+    redde alias.gradus()
+}
+functio terminata(varia lista<numerus, magnitudo 8> xs) generis → numerus {
+    sit textus<magnitudo 16> s ← "salve"
+    sit Punctum p ← Punctum { x ← 3, y ← 1.5 }
+    fac { xs.appende(p.summa(1)) } cape err {}
+    sit lista<numerus, magnitudo 8> dup ← exemplum xs
+    redde s.longitudo() + dup.longitudo()
+}
+"#,
+    );
+}
+
+#[test]
+fn static_rejects_unbounded_formation_format_concat_copy_conversion_and_growth() {
+    // Text literal
+    let errors = assert_has_only_id_la(
+        r#"
+functio f() generis → textus {
+    redde "salve"
+}
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // Text concat
+    let errors = assert_has_only_id_la(
+        r"
+functio f(textus a, textus b) generis → textus {
+    redde a + b
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // FormatCall ("§")
+    let errors = assert_has_only_id_la(
+        r#"
+functio f(numerus n) generis → textus {
+    redde "n=§"(n)
+}
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // Format operator (¶)
+    let errors = assert_has_only_id_la(
+        r#"
+functio f(numerus n) generis → textus {
+    redde n ¶ "d"
+}
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // Unbounded array literal
+    let errors = assert_has_only_id_la(
+        r"
+functio f() generis → lista<numerus> {
+    redde [1, 2, 3]
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["lista"]);
+
+    // Struct literal containing unbounded field
+    let errors = assert_has_only_id_la(
+        r"
+genus Arca {
+    sit lista<numerus> res
+}
+functio f(lista<numerus> xs) generis → Arca {
+    redde Arca { res ← xs }
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["lista"]);
+
+    // Tuple containing unbounded element
+    let errors = assert_has_only_id_la(
+        r"
+functio f(textus s) generis → iuncta<numerus, textus> {
+    redde [1, s]
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+
+    // Copy of unbounded value (binding + assignment)
+    let errors = assert_has_only_id_la(
+        r"
+functio f(lista<numerus> xs) generis → lista<numerus> {
+    varia lista<numerus> dup ← exemplum xs
+    dup ← exemplum xs
+    redde dup
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["lista", "lista"]);
+
+    // Conversion to unbounded integer `inf`
+    let errors = assert_has_only_id_la(
+        r"
+functio f(numerus n) generis → inf {
+    redde n ↦ inf
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["inf"]);
+
+    // Unbounded receiver growth (`.appende`)
+    let errors = assert_has_only_id_la(
+        r"
+functio f(varia lista<numerus> xs) generis → vacuum {
+    xs.appende(1)
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["lista"]);
+
+    // Authored static closure allocating
+    let errors = assert_has_only_id_la(
+        r#"
+incipit {
+    sit (numerus) generis → textus f ← numerus n generis → textus ∴ "x=§"(n)
+}
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
+}
+
+#[test]
+fn static_rejects_interface_boxing() {
+    let errors = assert_has_only_id_la(
+        r"
+implendum Lectum {
+    functio lege() generis → numerus
+}
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() generis → numerus { redde ego.paginae }
+}
+functio in_capsu(Liber l) generis → numerus {
+    sit Lectum p ← l
+    redde p.lege()
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["pactum"]);
+
+    let errors = assert_has_only_id_la(
+        r"
+implendum Lectum {
+    functio lege() generis → numerus
+}
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() generis → numerus { redde ego.paginae }
+}
+functio redde_pactum(Liber l) generis → Lectum {
+    redde l
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["pactum"]);
+}
+
+#[test]
+fn static_rejects_interface_boxing_in_same_module_method_arguments() {
+    let errors = assert_has_only_id_la(
+        r"
+implendum Lectum {
+    functio lege() generis → numerus
+}
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() generis → numerus { redde ego.paginae }
+}
+genus Capsa {
+    functio accipit(Lectum x) generis → numerus { redde x.lege() }
+}
+implendum Portus {
+    functio accipit(Lectum x) generis → numerus
+}
+functio per_genus(Capsa c, Liber l) generis → numerus {
+    redde c.accipit(l)
+}
+functio per_implendum(Portus p, Liber l) generis → numerus {
+    redde p.accipit(l)
+}
+",
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["pactum", "pactum"]);
+
+    // Passing an existing interface value to the same static methods stays accepted.
+    assert_accepts_la(
+        r"
+implendum Lectum {
+    functio lege() generis → numerus
+}
+genus Capsa {
+    functio accipit(Lectum x) generis → numerus { redde x.lege() }
+}
+implendum Portus {
+    functio accipit(Lectum x) generis → numerus
+}
+functio per_genus(Capsa c, Lectum x) generis → numerus {
+    redde c.accipit(x)
+}
+functio per_implendum(Portus p, Lectum x) generis → numerus {
+    redde p.accipit(x)
+}
+",
+    );
+}
+
+#[test]
+fn static_rejects_interface_boxing_in_imported_method_and_namespace_arguments() {
+    let iface_ty = InterfaceTypeSnapshot::Nominal(InterfaceNominalType {
+        kind: InterfaceNominalKind::Interface,
+        name: "Lectum".to_owned(),
+        identity: None,
+        kind_guessed: false,
+    });
+    let iface_param = InterfaceParam {
+        ty: iface_ty.clone(),
+        mode: SemanticParamMode::Owned,
+        optional: false,
+        sponte: false,
+        axis: false,
+    };
+    let static_taking_iface = InterfaceCallable {
+        mutates_receiver: Some(false),
+        type_params: vec![],
+        tensor_edge_policy_requirements: vec![],
+        params: vec![iface_param],
+        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+        err: None,
+        is_async: false,
+        is_generator: false,
+        eligibility: None,
+        device: None,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: true,
+    };
+    let read_method = InterfaceMethodExport {
+        name: "lege".into(),
+        callable: InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: vec![],
+            tensor_edge_policy_requirements: vec![],
+            params: vec![],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: true,
+        },
+        visibility: radix_syntax::MemberVisibility::Public,
+        unavailable: vec![],
+    };
+    let accept_method = InterfaceMethodExport {
+        name: "accipit".into(),
+        callable: static_taking_iface.clone(),
+        visibility: radix_syntax::MemberVisibility::Public,
+        unavailable: vec![],
+    };
+    let mut interface = FileInterface::new();
+    interface.insert(FileExport {
+        name: "Lectum".into(),
+        kind: FileExportKind::Interface(InterfaceNominalExport {
+            name: "Lectum".into(),
+            params: vec![],
+            methods: vec![read_method.clone()],
+            variants: vec![],
+            shared_fields: vec![],
+            radix_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "Liber".into(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            name: "Liber".into(),
+            is_json: false,
+            implements: vec![iface_ty],
+            params: vec![],
+            fields: vec![],
+            methods: vec![read_method],
+            annotation_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "Capsa".into(),
+        kind: FileExportKind::Struct(InterfaceStructExport {
+            name: "Capsa".into(),
+            is_json: false,
+            implements: vec![],
+            params: vec![],
+            fields: vec![],
+            methods: vec![accept_method.clone()],
+            annotation_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "Portus".into(),
+        kind: FileExportKind::Interface(InterfaceNominalExport {
+            name: "Portus".into(),
+            params: vec![],
+            methods: vec![accept_method],
+            variants: vec![],
+            shared_fields: vec![],
+            radix_contract: None,
+        }),
+    });
+    interface.insert(FileExport {
+        name: "accipit_fn".into(),
+        kind: FileExportKind::Function(static_taking_iface),
+    });
+
+    let namespace_exports = BTreeMap::from([(
+        "lib".into(),
+        BTreeMap::from([
+            ("Lectum".into(), VisibilityTier::Publica),
+            ("Liber".into(), VisibilityTier::Publica),
+            ("Capsa".into(), VisibilityTier::Publica),
+            ("Portus".into(), VisibilityTier::Publica),
+            ("accipit_fn".into(), VisibilityTier::Publica),
+        ]),
+    )]);
+    let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
+
+    let boxing = analyze_source_with_import_contract_la(
+        r#"
+importa ex "./lib" sit lib
+functio a(lib.Capsa c, lib.Liber l) generis → numerus { redde c.accipit(l) }
+functio b(lib.Portus p, lib.Liber l) generis → numerus { redde p.accipit(l) }
+functio c(lib.Liber l) generis → numerus { redde lib.accipit_fn(l) }
+"#,
+        namespace_exports.clone(),
+        file_interfaces.clone(),
+    );
+    let boxing_errors: Vec<_> = boxing
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .cloned()
+        .collect();
+    assert_eq!(
+        allocation_families(&boxing_errors),
+        vec!["pactum", "pactum", "pactum"],
+        "expected 3 interface boxing E1809 errors, got: {boxing_errors:?}"
+    );
+    assert_eq!(boxing_errors.len(), 3);
+
+    let passthrough = analyze_source_with_import_contract_la(
+        r#"
+importa ex "./lib" sit lib
+functio a(lib.Capsa c, lib.Lectum x) generis → numerus { redde c.accipit(x) }
+functio b(lib.Portus p, lib.Lectum x) generis → numerus { redde p.accipit(x) }
+functio c(lib.Lectum x) generis → numerus { redde lib.accipit_fn(x) }
+"#,
+        namespace_exports,
+        file_interfaces,
+    );
+    let passthrough_errors: Vec<_> = passthrough
+        .diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .collect();
+    assert!(
+        passthrough_errors.is_empty(),
+        "expected interface passthrough ok, got: {passthrough_errors:?}"
+    );
+}
+
+#[test]
+fn static_checks_same_module_callees_methods_and_closure_bindings() {
+    // Same-module non-static function refused
+    assert_has_only_id_la(
+        r"
+functio ordinaria(numerus x) → numerus { redde x + 1 }
+functio voca(numerus x) generis → numerus { redde ordinaria(x) }
+",
+        DiagnosticId::StaticCallForbidden,
+    );
+
+    // Same-module authored static function allowed
+    assert_accepts_la(
+        r"
+functio parva(numerus x) generis → numerus { redde x + 1 }
+functio voca(numerus x) generis → numerus { redde parva(x) }
+",
+    );
+
+    // Same-module struct & interface methods: non-static refused, authored static allowed
+    assert_has_only_id_la(
+        r"
+genus Faber {
+    functio fac(numerus x) → numerus { redde x + 1 }
+}
+functio voca(Faber f) generis → numerus { redde f.fac(1) }
+",
+        DiagnosticId::StaticCallForbidden,
+    );
+
+    assert_has_only_id_la(
+        r"
+implendum Opus {
+    functio fac(numerus x) → numerus
+}
+functio voca(Opus o) generis → numerus { redde o.fac(1) }
+",
+        DiagnosticId::StaticCallForbidden,
+    );
+
+    // Closure-valued binding: static function-type param allowed; non-static refused
+    assert_accepts_la(
+        r"
+functio applica((numerus) generis → numerus f, numerus x) generis → numerus {
+    redde f(x)
+}
+",
+    );
+
+    assert_has_only_id_la(
+        r"
+functio applica((numerus) → numerus f, numerus x) generis → numerus {
+    redde f(x)
+}
+",
+        DiagnosticId::StaticCallForbidden,
+    );
+
+    // Non-static caller calling a binding stays allowed (mirrors static-modifier-run-and-reemit)
+    assert_accepts_la(
+        r"
+functio applica((numerus) → numerus f, numerus x) → numerus {
+    redde f(x)
+}
+",
+    );
+}
+
+#[test]
+fn static_checks_imported_namespace_struct_and_interface_contracts() {
+    for is_static in [false, true] {
+        let callable = InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: vec![],
+            tensor_edge_policy_requirements: vec![],
+            params: vec![],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static,
+        };
+        let method = InterfaceMethodExport {
+            name: "lege".into(),
+            callable: callable.clone(),
+            visibility: radix_syntax::MemberVisibility::Public,
+            unavailable: vec![],
+        };
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "auxilium".into(),
+            kind: FileExportKind::Function(callable),
+        });
+        interface.insert(FileExport {
+            name: "Machina".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                name: "Machina".into(),
+                is_json: false,
+                implements: vec![],
+                params: vec![],
+                fields: vec![],
+                methods: vec![method.clone()],
+                annotation_contract: None,
+            }),
+        });
+        interface.insert(FileExport {
+            name: "Pactum".into(),
+            kind: FileExportKind::Interface(InterfaceNominalExport {
+                name: "Pactum".into(),
+                params: vec![],
+                methods: vec![method],
+                variants: vec![],
+                shared_fields: vec![],
+                radix_contract: None,
+            }),
+        });
+
+        let namespace_exports = BTreeMap::from([(
+            "lib".into(),
+            BTreeMap::from([
+                ("auxilium".into(), VisibilityTier::Publica),
+                ("Machina".into(), VisibilityTier::Publica),
+                ("Pactum".into(), VisibilityTier::Publica),
+            ]),
+        )]);
+        let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
+
+        let fixture = analyze_source_with_import_contract_la(
+            r#"
+importa ex "./lib" sit lib
+functio a() generis → numerus { redde lib.auxilium() }
+functio b(lib.Machina m) generis → numerus { redde m.lege() }
+functio c(lib.Pactum p) generis → numerus { redde p.lege() }
+"#,
+            namespace_exports,
+            file_interfaces,
+        );
+        let errors: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        if is_static {
+            assert!(
+                errors.is_empty(),
+                "expected static imports ok, got: {errors:?}"
+            );
+        } else {
+            assert_eq!(
+                errors.len(),
+                3,
+                "expected 3 StaticCallForbidden errors, got: {errors:?}"
+            );
+            assert!(
+                errors
+                    .iter()
+                    .all(|d| has_id(d, DiagnosticId::StaticCallForbidden)),
+                "unexpected diagnostics: {errors:?}"
+            );
+        }
+    }
 }

@@ -90,7 +90,6 @@ pub(super) fn host_only_family(
 ///
 /// Filtering during traversal matters: a non-allocating member must not hide a
 /// later allocating member of the same composite type.
-#[allow(dead_code)] // Used by authored static verification once that pass is wired in.
 pub(super) fn allocating_family(
     ty: TypeId,
     types: &TypeTable,

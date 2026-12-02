@@ -7517,6 +7517,22 @@ help = "scribe annotationem typi explicitam aut `{sit} _` utere"
 message = "membra unionis sola regula aut intervallo integri differre non possunt"
 help = "utere latitudinibus distinctis aut uno membro integro cum regula in destinatione"
 
+[diagnostics.E1809]
+message = "vocabile `{generis}` valores familiae `{family}` allocare non potest"
+help = "utere scalaribus, typis valoris, aut collectionibus terminatis capacitate statica, aut `{generis}` remove"
+
+[diagnostics.E1810]
+message = "vocabile `{generis}` functionem, methodum, aut clausuram non `{generis}` vocare non potest"
+help = "vocatum `{generis}` nota aut `{generis}` a vocante remove"
+
+[diagnostics.E1811]
+message = "vocabile `{generis}` `{captura}` adhibere aut clausuram capientem formare non potest"
+help = "`{captura}` remove et valores captos ut parametra transmitte, aut `{generis}` remove"
+
+[diagnostics.E1812]
+message = "vocabile `{generis}` `{fiet}` esse non potest"
+help = "`{fiet}` remove aut `{generis}` ab hoc vocabili remove"
+
 [diagnostics.I0001]
 message = "nucleus `{kernel}` seriatim in machina {device} currit"
 help = "nulla actio requiritur; machinam parallelam elige aut dependentias seriales remove ut lineae simul currant"

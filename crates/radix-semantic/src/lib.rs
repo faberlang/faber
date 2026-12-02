@@ -1042,6 +1042,9 @@ pub fn analyze_with_cli(
     diagnostics.extend(passes::callable_purity::check(
         &hir, &resolver, &types, interner,
     ));
+    diagnostics.extend(passes::callable_discipline::verify(
+        &hir, &resolver, &types, interner,
+    ));
     // Eligibility records proofs for original typed bodies even when helper
     // admission is disabled. A separate proof view lets contextual checkers see
     // admitted helpers as kernels without changing authored roles in output HIR.

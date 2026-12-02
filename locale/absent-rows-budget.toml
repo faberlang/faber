@@ -194,15 +194,18 @@
 # 2026-12-02: +298 each for the 149 remaining registered diagnostic codes added
 # to en and la for exact 1-to-1 DIAGNOSTIC_CODES parity (#7577); translated
 # packs budget the absent translations.
+# 2026-12-02: +8 each for E1809..E1812 (StaticAllocationForbidden, StaticCallForbidden,
+# StaticCaptureForbidden, StaticAsyncForbidden; message + help each); en/la carry them,
+# translated packs budget the absent translations.
 [budget]
-ar = 316
-hi = 316
-"th-TH" = 316
-vi = 316
-"zh-Hans" = 316
-"zh-Hant" = 316
-es = 316
-"pt-BR" = 316
-de = 316
-fr = 316
-ru = 316
+ar = 324
+hi = 324
+"th-TH" = 324
+vi = 324
+"zh-Hans" = 324
+"zh-Hant" = 324
+es = 324
+"pt-BR" = 324
+de = 324
+fr = 324
+ru = 324

@@ -1,0 +1,169 @@
+//! Collection and verification of authored callable discipline marks (`generis` / `static`).
+//!
+//! This pass reads typed HIR without mutating it. Only callables carrying an authored
+//! `static` (`generis`) mark emit diagnostics here:
+//! - Mutually exclusive signature pairs (`capture static` -> `StaticCaptureForbidden`,
+//!   `static async` -> `StaticAsyncForbidden`) are refused on authored definitions.
+//! - Inside an authored `static` body, forming a `capture` closure emits
+//!   `StaticCaptureForbidden`, heap/unbounded allocation and growth sites emit
+//!   `StaticAllocationForbidden` with a `family` argument, and calling a non-static
+//!   same-module or imported callable emits `StaticCallForbidden`.
+
+mod alloc;
+mod calls;
+mod signatures;
+mod walk;
+
+#[cfg(test)]
+pub(super) use signatures::{AuthoredDiscipline, StaticSignatureConflicts, collect};
+
+use self::signatures::{AuthoredCallables, AuthoredDiscipline as Discipline, CallableContracts};
+use super::kernel_legality::{self, ModuleFacts};
+use crate::{Resolver, SemanticError, SemanticErrorKind, TypeId, TypeTable};
+use handroll::FxHashMap;
+use radix_diagnostics::DiagnosticId;
+use radix_hir::visit::HirVisitor;
+use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
+use radix_lexer::{Interner, Span};
+
+/// Verify authored `static` (`generis`) marks across functions, methods, interfaces, and closures.
+#[must_use]
+pub(crate) fn verify(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+) -> Vec<SemanticError> {
+    let authored = signatures::collect(hir, resolver);
+    let facts = kernel_legality::collect_facts(hir, interner);
+    let contracts = signatures::collect_contracts(hir, resolver);
+
+    let mut verifier = StaticVerifier {
+        resolver,
+        types,
+        interner,
+        facts: &facts,
+        authored: &authored,
+        contracts,
+        binding_types: FxHashMap::default(),
+        diagnostics: Vec::new(),
+        in_static: false,
+        current_return_ty: None,
+    };
+
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) => {
+                verifier.check_function(func, item.def_id, item.span, None);
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    verifier.check_function(
+                        &method.func,
+                        method.def_id,
+                        method.span,
+                        Some(item.def_id),
+                    );
+                }
+            }
+            HirItemKind::Interface(iface) => {
+                for method in &iface.methods {
+                    if let Some(&discipline) = authored.declarations.get(&method.def_id) {
+                        verifier.report_signature_conflicts(discipline, method.span);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(entry) = &hir.entry {
+        verifier.binding_types.clear();
+        verifier.in_static = false;
+        verifier.current_return_ty = None;
+        verifier.visit_block(entry);
+    }
+
+    verifier.diagnostics
+}
+
+struct StaticVerifier<'a> {
+    resolver: &'a Resolver,
+    types: &'a TypeTable,
+    interner: &'a Interner,
+    facts: &'a ModuleFacts,
+    authored: &'a AuthoredCallables,
+    contracts: CallableContracts,
+    binding_types: FxHashMap<DefId, TypeId>,
+    diagnostics: Vec<SemanticError>,
+    in_static: bool,
+    current_return_ty: Option<TypeId>,
+}
+
+impl StaticVerifier<'_> {
+    fn report(&mut self, id: DiagnosticId, span: Span) {
+        self.diagnostics.push(SemanticError::from_id(
+            id,
+            SemanticErrorKind::TypeMismatch,
+            span,
+        ));
+    }
+
+    fn report_allocation(&mut self, family: &'static str, span: Span) {
+        self.diagnostics.push(
+            SemanticError::from_id(
+                DiagnosticId::StaticAllocationForbidden,
+                SemanticErrorKind::TypeMismatch,
+                span,
+            )
+            .with_arg("family", family),
+        );
+    }
+
+    fn report_signature_conflicts(&mut self, discipline: Discipline, span: Span) {
+        let conflicts = discipline.static_signature_conflicts();
+        if conflicts.capture {
+            self.report(DiagnosticId::StaticCaptureForbidden, span);
+        }
+        if conflicts.asynchronous {
+            self.report(DiagnosticId::StaticAsyncForbidden, span);
+        }
+    }
+
+    fn check_function(
+        &mut self,
+        func: &HirFunction,
+        def_id: DefId,
+        span: Span,
+        receiver_struct: Option<DefId>,
+    ) {
+        let discipline = self
+            .authored
+            .declarations
+            .get(&def_id)
+            .copied()
+            .unwrap_or_else(|| func.into());
+        self.report_signature_conflicts(discipline, span);
+
+        let Some(body) = &func.body else {
+            return;
+        };
+        let prev_static = self.in_static;
+        let prev_return_ty = self.current_return_ty;
+        self.binding_types.clear();
+        if let Some(struct_def) = receiver_struct
+            && let Some(symbol) = self.resolver.get_symbol(struct_def)
+            && let Some(ty) = symbol.ty
+        {
+            self.binding_types.insert(struct_def, ty);
+        }
+        for param in &func.params {
+            self.binding_types.insert(param.def_id, param.ty);
+        }
+        self.in_static = discipline.is_static;
+        self.current_return_ty = func.ret_ty;
+        self.visit_block(body);
+        self.in_static = prev_static;
+        self.current_return_ty = prev_return_ty;
+    }
+}

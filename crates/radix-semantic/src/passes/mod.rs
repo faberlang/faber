@@ -69,7 +69,8 @@ pub mod borrow;
 pub mod borrow_region;
 /// Construct HIR control-flow locations and edges for region inference, not MIR.
 pub mod borrow_region_cfg;
-mod callable_discipline;
+/// Verify authored callable discipline marks (`generis` / `static`).
+pub(crate) mod callable_discipline;
 #[cfg(test)]
 mod callable_discipline_test;
 /// Enforce default capture-freedom (`captura` opt-in), `purus` (`pure`), and `immutata` (`readonly`).
