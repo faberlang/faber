@@ -2551,6 +2551,27 @@ fn one_trailing_newline(text: &str) -> String {
     }
 }
 
+#[test]
+fn format_pins_inferred_pure_accept_fixture() {
+    use crate::driver::faber_format::test_gate::assert_canonical_idempotent;
+
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/modifier/generis");
+    for fixture in ["inferred-pure-accept.fab", "inferred-static-accept.fab"] {
+        let path = dir.join(fixture);
+        let source = fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+        let authored = crate::driver::split_frontmatter(&source)
+            .expect("split fixture")
+            .body;
+        let canonical = assert_canonical_idempotent(&path.display().to_string(), &source)
+            .unwrap_or_else(|err| panic!("{fixture}: {err}"));
+        assert_eq!(
+            one_trailing_newline(&canonical),
+            one_trailing_newline(authored),
+            "{fixture} format drift"
+        );
+    }
+}
+
 /// Every `corpus/format` fixture re-emits to the body pinned in its
 /// `.format.expected` sibling, and that body is a fixed point of the checked
 /// re-emission under the fixture's own locale.
