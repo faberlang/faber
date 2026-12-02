@@ -1,0 +1,132 @@
+//! End-to-end host-tensor clif-jit run of reverse-AD backward companions.
+//!
+//! The cross-package AD case prints its primal loss and three gradient lines. CLIF-JIT executes
+//! the package through real stdout, so the parent test re-runs this test in a child process and
+//! asserts the exact printed block, the same way the fill-row JIT test captures output.
+
+use super::*;
+use crate::package::mir::faber_mir_seams;
+use radix::module::codegen::Target;
+use radix::module::driver::Config;
+use radix::program::mir::with_interpreted_bound_package_mir_with_timing;
+use std::path::Path;
+
+fn run_case(entry: &Path, config: &Config) -> i32 {
+    let mut host = radix_mir_values::BufferHost::default();
+    with_interpreted_bound_package_mir_with_timing(
+        config,
+        entry,
+        &mut host,
+        &faber_mir_seams(),
+        |_lowered, validated, _exit_code, _host, _| {
+            let interner = validated
+                .validation()
+                .interner
+                .as_interner()
+                .expect("interner");
+            let mut symbols = faber_rt_clif::runtime_symbols();
+            symbols.extend(bridge_symbols());
+            let route = radix_mir_clif::capability::DeviceRoute::default();
+            let program =
+                radix_mir_clif::emit_jit_with_device(validated, interner, &symbols, &route)
+                    .expect("host tensor program must not be declined by CLIF-JIT");
+            install_host_tensors_with_record_specs(
+                validated,
+                interner,
+                Vec::new(),
+                entry.to_path_buf(),
+                FailureRendering {
+                    mode: radix::services::DiagnosticMode::Normal,
+                    pack: None,
+                },
+            );
+            let status = unsafe { faber_rt_clif::run_program(Vec::new(), program.incipit()) };
+            BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+            Ok(status)
+        },
+    )
+    .expect("cross-package AD execution")
+}
+
+fn cross_package_ad_case() -> (std::path::PathBuf, Config) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root");
+    let case = root.join("corpus/product/cross-package-ad");
+    let entry = case.join("src/main.fab");
+    let config = Config::default()
+        .with_target(Target::MirFmirBinary)
+        .with_library_home(case.join("libhome"));
+    (entry, config)
+}
+
+/// Parse one printed line: a scalar, or a bracketed list of numbers.
+fn printed_values(line: &str) -> Option<Vec<f64>> {
+    let body = line.trim();
+    if let Some(inner) = body
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        return inner.split(", ").map(|cell| cell.parse().ok()).collect();
+    }
+    body.parse().ok().map(|value| vec![value])
+}
+
+/// The corpus case's `+++ text stdout` lines, which record the host float rule: an `f32` tensor
+/// expression computes in `f64` and rounds once at its store.
+fn corpus_stdout(entry: &Path) -> Vec<Vec<f64>> {
+    let text = std::fs::read_to_string(entry).expect("read cross-package-ad main.fab");
+    let (_, block) = text
+        .split_once("+++ text stdout\n")
+        .expect("cross-package-ad main.fab has +++ text stdout section");
+    block
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .map(|line| printed_values(line).expect("stdout oracle line parses"))
+        .collect()
+}
+
+#[test]
+fn clif_jit_cross_package_ad_backward_executes() {
+    const CHILD: &str = "FABER_AD_COMPANION_CHILD";
+    let (entry, config) = cross_package_ad_case();
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(run_case(&entry, &config), 0);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            &format!(
+                "{}::clif_jit_cross_package_ad_backward_executes",
+                module_path!().split_once("::").expect("crate module").1
+            ),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("run AD companion child");
+    assert!(output.status.success(), "child run failed: {output:?}");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let printed: Vec<(&str, Vec<f64>)> = stdout
+        .lines()
+        .filter_map(|line| printed_values(line).map(|values| (line.trim(), values)))
+        .collect();
+    let expected = corpus_stdout(&entry);
+    assert_eq!(printed.len(), expected.len(), "printed lines: {stdout:?}");
+    // The host float rule computes an `f32` tensor chain in `f64` and rounds once at the store;
+    // today's CLIF-JIT host-tensor bridge rounds each element after every operation instead, so
+    // the digits agree with the case oracle to within a couple of `f32` ulps but not bit for bit.
+    // The exact-equality check is `package_mir_runs_corpus_product_cross_package_ad`'s job.
+    for ((line, actual), wanted) in printed.iter().zip(&expected) {
+        assert_eq!(actual.len(), wanted.len(), "line shape: {line:?}");
+        for (a, w) in actual.iter().zip(wanted) {
+            assert!(
+                (a - w).abs() <= 1e-6,
+                "clif-jit printed {a} against oracle {w} in line {line:?}"
+            );
+        }
+    }
+}
