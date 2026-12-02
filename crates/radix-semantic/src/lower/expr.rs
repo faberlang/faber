@@ -3678,8 +3678,9 @@ fn generic_type_exprs(args: &[GenericArgExpr]) -> Option<Vec<TypeExpr>> {
 /// A conservative target-family filter for radix/endian conversion hints.
 ///
 /// Unwraps `Option` and `Ref`, accepts the listed primitive/storage families
-/// and numeric array elements, and defers aliases, type parameters, and error
-/// types to typecheck. Range targets return `false`. A `true` result does not
+/// and numeric array elements (including bounded or ranged complex arrays),
+/// and defers aliases, type parameters, and error types to typecheck. Range
+/// targets return `false`. A `true` result does not
 /// establish that the particular source, target, and hint have a valid route.
 fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) -> bool {
     let HirConversionTarget::Type(ty) = target;
@@ -3720,7 +3721,13 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
             crate::Type::BoundedArray { element, .. } => {
                 return matches!(
                     lowerer.types.get(lowerer.types.peel_access_marker(*element).1),
-                    crate::Type::Bits(radix_types::BitsWidth::B8)
+                    crate::Type::Bits(radix_types::BitsWidth::B8) | crate::Type::Complex(_)
+                );
+            }
+            crate::Type::RangedArray { element, .. } => {
+                return matches!(
+                    lowerer.types.get(lowerer.types.peel_access_marker(*element).1),
+                    crate::Type::Complex(_)
                 );
             }
             crate::Type::Array(elem) => {

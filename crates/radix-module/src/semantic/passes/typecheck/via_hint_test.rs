@@ -374,6 +374,7 @@ fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
         "functio f(numerus n) → textus { redde n ↦ textus via hex }",
         "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
         "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
+        "functio f(w4 n) → lista<b32, magnitudo 4> { redde n ↦ lista<b32, magnitudo 4> via le }",
     ] {
         assert_id(
             &diagnostics_with(latin_config(), source),
@@ -388,6 +389,20 @@ fn a_register_target_takes_a_via_hint() {
     for source in [
         "functio w(lista<b8> c) → vector<u32, magnitudo 4> { redde c[0‥16] ↦ vector<u32, magnitudo 4> via be }",
         "functio o(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> { redde v ↦ lista<b8, magnitudo 16> via le }",
+    ] {
+        let diagnostics = diagnostics_with(latin_config(), source);
+        assert!(
+            !diagnostics.iter().any(crate::Diagnostic::is_error),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn bounded_complex_list_targets_take_endian_hints() {
+    for source in [
+        "functio f(lista<b8> c) → lista<complexus<f32>, magnitudo 2> { redde c ↦ lista<complexus<f32>, magnitudo 2> via be }",
+        "functio f(lista<b8> c) → lista<complexus<f32>, magnitudo 2‥4> { redde c ↦ lista<complexus<f32>, magnitudo 2‥4> via le }",
     ] {
         let diagnostics = diagnostics_with(latin_config(), source);
         assert!(
