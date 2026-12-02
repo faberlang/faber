@@ -293,3 +293,77 @@ fn monolithic_decoder_backward_validation_issues() {
     let issues = errors.iter().map(|e| e.issue.as_str()).collect::<Vec<_>>();
     assert_eq!(issues, vec!["mir_validation_tensor_intrinsic_receiver_is_not_tensor"; 2]);
 }
+
+/// Regression gate for the mixed-output backward companion package
+/// (`corpus/product/kernel-mixed-output-backward`): its entry-unit MIR
+/// lowering must not refuse the host replay's computed list indexes.
+///
+/// The decline currently surfaces as a bare `error[PKG001] mir` package
+/// diagnostic (the issue argument `invalid_mir_array_index_is_not_numerus`
+/// has no registry row, so the renderer suppresses the message), which hides
+/// the identity from the corpus lanes. This gate pins the identity on the
+/// production driver route: while the defect exists it asserts the exact
+/// refusal identity and span text; once the lowering is fixed the `Ok` arm
+/// keeps the gate green so the fix cannot silently regress the shape.
+#[test]
+fn mixed_output_backward_lowers_or_names_its_refusal_identity() {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let path = format!("{manifest}/../../corpus/product/kernel-mixed-output-backward/src/main.fab");
+    let raw = std::fs::read_to_string(&path).expect("corpus case source");
+    let body = raw
+        .split("+++ faber\n")
+        .nth(1)
+        .expect("faber section")
+        .lines()
+        .filter(|line| !line.contains("norma:kernel"))
+        .map(|line| {
+            line.replace("kernel.ATOL", "1.0e-5")
+                .replace("kernel.RTOL", "1.0e-5")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let session = crate::test_support::test_session(Target::MirClif);
+    let mut analysis = analyze_source(&session, "mixed.fab", &body, AnalyzeRequest::default())
+        .expect("mixed-output backward source should analyze");
+    match lower_mir_with_context_for_target(&mut analysis, false, DeviceMode::Explicit) {
+        Ok(lowered) => {
+            let names: Vec<String> = lowered
+                .validated
+                .program()
+                .functions
+                .iter()
+                .filter_map(|f| f.name.map(|s| lowered.interner.resolve(s).to_owned()))
+                .collect();
+            assert!(
+                names.contains(&"mlp_backward".to_owned()),
+                "the generated companion must survive lowering: {names:?}"
+            );
+        }
+        Err(error) => {
+            assert!(
+                !error.args.is_empty(),
+                "the mixed-output backward decline must carry issue arguments"
+            );
+            assert!(
+                error
+                    .args
+                    .iter()
+                    .all(|arg| arg.name == "issue" && arg.value == "invalid_mir_array_index_is_not_numerus"),
+                "every issue argument must carry the pinned identity: {:?}",
+                error.args
+            );
+            let at = error
+                .span
+                .map(|span| {
+                    body.get(span.start as usize..span.end as usize)
+                        .unwrap_or("")
+                        .to_owned()
+                })
+                .unwrap_or_default();
+            assert_eq!(
+                at, "a[i * k + q] * b[q * n + j]",
+                "the pinned refusal points at the first computed list index"
+            );
+        }
+    }
+}
