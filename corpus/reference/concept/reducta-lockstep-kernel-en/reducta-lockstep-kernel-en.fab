@@ -1,0 +1,31 @@
++++ toml
+embed = true
+locale = "en"
+term = "reducta-lockstep-kernel-en"
+kind = "concept"
+category = "reduction"
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause", "kernel_decl", "assignment", "place", "adfirma_stmt"]
+canonical = false
+summary = "A host kernel sums products from equal-shaped tensors in lockstep."
+syntax = "reduce via sum from a with b at [i] let x with y { return x * y }"
+related = ["reduce", "with", "kernel"]
+
++++ faber
+@ public
+kernel dot(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [1]> result) → void {
+    result[[0]] ← reduce via sum from a with b at [i] let x with y {
+        return x * y
+    }
+}
+
+main {
+    let tensor<f32, [4]> a ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> b ← [0.5, 1.5, 2.5, 3.5] ↦ tensor<f32, [4]>
+    mut tensor<f32, [1]> result ← tensor<f32, [1]> {}
+    dot(a, b, mut result)
+    assert result[[0]] ≅ 25.0
+    print "lockstep kernel ok"
+}
+
++++ text stdout
+lockstep kernel ok
