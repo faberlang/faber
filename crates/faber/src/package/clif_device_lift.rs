@@ -646,6 +646,27 @@ pub(super) unsafe extern "C" fn tensor_fma(
     })
 }
 
+fn integer_tensor_width(
+    arena: &Arena,
+    code: i64,
+    error: &str,
+) -> (radix_types::NumericWidth, i128, i128) {
+    use radix_types::NumericWidth;
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, error),
+    };
+    let (low, high) = width.integer_range().unwrap_or_else(|| trap(arena, error));
+    (width, low, high)
+}
+
 /// One integer-tensor conversion cell, or the message op 104 would trap with. Checked
 /// narrowing records that message instead of trapping; the trapping conversion calls the same
 /// rules so both routes word an out-of-range cell identically.
@@ -706,7 +727,7 @@ fn convert_integer_cell(
 /// Explicit or rounding-derived elementwise numeric conversion to a fixed-width integer tensor
 /// under trapping, saturating, or wrapping destination policy. Non-finite floats always trap.
 fn tensor_convert_integer_op(arena: &Arena, handle: i64, op: i64, code: i64) -> i64 {
-    use radix_types::{IntPolicy, NumericWidth};
+    use radix_types::IntPolicy;
     #[derive(Copy, Clone)]
     enum RoundMode {
         Trunc,
@@ -729,20 +750,7 @@ fn tensor_convert_integer_op(arena: &Arena, handle: i64, op: i64, code: i64) -> 
         120 => (IntPolicy::Wrapping, RoundMode::HalfEven),
         _ => trap(arena, "integer tensor conversion op"),
     };
-    let width = match code {
-        device::TENSOR_KIND_I8 => NumericWidth::I8,
-        device::TENSOR_KIND_I16 => NumericWidth::I16,
-        device::TENSOR_KIND_U16 => NumericWidth::U16,
-        device::DENSE_KIND_I32 => NumericWidth::I32,
-        device::DENSE_KIND_I64 => NumericWidth::I64,
-        device::DENSE_KIND_U8 => NumericWidth::U8,
-        device::DENSE_KIND_U32 => NumericWidth::U32,
-        device::DENSE_KIND_U64 => NumericWidth::U64,
-        _ => trap(arena, "integer tensor conversion kind"),
-    };
-    let (low, high) = width
-        .integer_range()
-        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let (width, low, high) = integer_tensor_width(arena, code, "integer tensor conversion kind");
     let output_kind = kind_from_code(arena, code);
     let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
@@ -833,23 +841,9 @@ pub(super) unsafe extern "C" fn tensor_narrow_checked(
     handle: i64,
     code: i64,
 ) -> i64 {
-    use radix_types::NumericWidth;
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let width = match code {
-        device::TENSOR_KIND_I8 => NumericWidth::I8,
-        device::TENSOR_KIND_I16 => NumericWidth::I16,
-        device::TENSOR_KIND_U16 => NumericWidth::U16,
-        device::DENSE_KIND_I32 => NumericWidth::I32,
-        device::DENSE_KIND_I64 => NumericWidth::I64,
-        device::DENSE_KIND_U8 => NumericWidth::U8,
-        device::DENSE_KIND_U32 => NumericWidth::U32,
-        device::DENSE_KIND_U64 => NumericWidth::U64,
-        _ => trap(arena, "integer tensor conversion kind"),
-    };
-    let (low, high) = width
-        .integer_range()
-        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let (width, low, high) = integer_tensor_width(arena, code, "integer tensor conversion kind");
     let output_kind = kind_from_code(arena, code);
     let source = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[handle]);
@@ -937,20 +931,7 @@ pub(super) unsafe extern "C" fn tensor_store(
     let suffix = unsafe { std::slice::from_raw_parts(suffix, length as usize) };
     let suffix = String::from_utf8_lossy(suffix);
     use radix_types::NumericWidth;
-    let width = match code {
-        device::TENSOR_KIND_I8 => NumericWidth::I8,
-        device::TENSOR_KIND_I16 => NumericWidth::I16,
-        device::TENSOR_KIND_U16 => NumericWidth::U16,
-        device::DENSE_KIND_I32 => NumericWidth::I32,
-        device::DENSE_KIND_I64 => NumericWidth::I64,
-        device::DENSE_KIND_U8 => NumericWidth::U8,
-        device::DENSE_KIND_U32 => NumericWidth::U32,
-        device::DENSE_KIND_U64 => NumericWidth::U64,
-        _ => trap(arena, "integer tensor store kind"),
-    };
-    let (low, high) = width
-        .integer_range()
-        .unwrap_or_else(|| trap(arena, "integer tensor store kind"));
+    let (width, low, high) = integer_tensor_width(arena, code, "integer tensor store kind");
     let kind = kind_from_code(arena, code);
     let source = with_bridge(arena, |state| lookup_tensor(arena, state, handle));
     let source = source.borrow().clone();
@@ -1557,7 +1538,6 @@ pub(super) unsafe extern "C" fn tensor_lift(
     if !matches!(op, 0..=3) || (op == 3 && !matches!(kind, DenseKind::F32 | DenseKind::F64)) {
         trap(arena, "device bridge tensor lift operator");
     }
-    let op = op;
     let _roots = operand_roots(
         arena,
         &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
@@ -2118,7 +2098,7 @@ fn matmul_signed_values(
     })
 }
 
-/// Multiply a rank-two tensor by a rank-two tensor or a vector in the
+/// Multiply a rank-two-to-four tensor by a compatible tensor or vector in the
 /// interpreter's i/k/j accumulation order: (left, right, result kind) -> handle.
 ///
 /// # Safety
