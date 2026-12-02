@@ -130,6 +130,7 @@ intrinsic_ids! {
     Filter => "filtrata",
     Finish => "fini",
     EndsWith => "finis",
+    Finite => "finite",
     Flatten => "flatten",
     Floor => "floor",
     Fma => "fma",
@@ -139,6 +140,7 @@ intrinsic_ids! {
     Has => "habet",
     Hypot => "hypot",
     Sink => "immerge",
+    Infinite => "infinite",
     StartsWith => "initium",
     Intersect => "inter",
     Intersection => "intersectio",
@@ -178,6 +180,7 @@ intrinsic_ids! {
     Multiplied => "multiplicata",
     Escape => "munita",
     Replace => "muta",
+    Nan => "nan",
     Negate => "nega",
     Negated => "negativa",
     Named => "nominatus",
@@ -476,6 +479,8 @@ pub enum IntrinsicMirKind {
     TensorSliceView,
     /// A character classification predicate, returning a Boolean for one Unicode scalar.
     CharClassification(radix_types::CharClassification),
+    /// A floating-point classification predicate, returning a Boolean for one float scalar.
+    FloatClassification(radix_types::FloatClassification),
     /// Callback-based filtering of a list or set, preserving the collection family.
     HigherOrderFilter,
     /// Callback-based mapping with an inferred output element type for lists or sets.
@@ -832,6 +837,16 @@ macro_rules! intrinsic {
             $params,
             $ret,
             IntrinsicMirKind::CharClassification(radix_types::CharClassification::$predicate)
+        )
+    };
+    ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, float_classification $predicate:ident) => {
+        intrinsic_row!(
+            $receiver,
+            $name,
+            $args,
+            $params,
+            $ret,
+            IntrinsicMirKind::FloatClassification(radix_types::FloatClassification::$predicate)
         )
     };
     ($receiver:ident, $name:expr, $args:expr, $params:expr, $ret:ident, $mir:ident) => {
@@ -1509,6 +1524,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         Bool,
         collection Approximate
     ),
+    // IEEE-754 scalar float classifications — zero-argument bool predicates.
+    intrinsic!(Float, "finite", 0, &[], Bool, float_classification Finite),
+    intrinsic!(Float, "infinite", 0, &[], Bool, float_classification Infinite),
+    intrinsic!(Float, "nan", 0, &[], Bool, float_classification Nan),
     // Rounding methods are the infallible twins of the glyphs (`⌊x⌋`, `⌈x⌉`, `⌊x⌉`);
     // fault behavior belongs to the destination box (#5695).
     intrinsic!(Float, "floor", 0, &[], IntFromFloat, collection Floor),

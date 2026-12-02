@@ -1218,15 +1218,6 @@ impl TypeChecker<'_> {
         if let Some(settled) = self.desugar_regex_hole(expr, expected) {
             return ExprPreflight::Settled(settled);
         }
-        if matches!(
-            expr.kind,
-            HirExpressionKind::TypeCheck {
-                finite_abs: Some(_),
-                ..
-            }
-        ) {
-            return ExprPreflight::Settled(self.check_finite_test(expr, expected));
-        }
         ExprPreflight::Checked {
             expected,
             in_place_twin,
@@ -2199,79 +2190,6 @@ impl TypeChecker<'_> {
             self.constrain_index_equal(shape, rank0, span);
         }
         resolved
-    }
-
-    /// Check and rewrite the float value-class test `x is finite` / `x not is finite`.
-    ///
-    /// The target is not a type. The operand must be a float scalar, checked
-    /// once here and cached for the synthesized receiver so the rewrite does
-    /// not check it a second time. A non-float operand is refused by name
-    /// through `est_finite_requires_float`; the node becomes the error
-    /// placeholder and the result is `bivalens`. Otherwise the test becomes
-    /// `x.abs() ≺ ∞` (and `not` around it for `not is`), kept as ordinary HIR
-    /// so every tier and target lowers it like a written comparison. In
-    /// particular nothing folds it: NaN fails `<`, so `not is finite` is true,
-    /// and `x ≢ x` keeps IEEE semantics.
-    fn check_finite_test(&mut self, expr: &mut HirExpression, expected: Option<TypeId>) -> TypeId {
-        let HirExpressionKind::TypeCheck {
-            positive,
-            expr: operand,
-            finite_abs: Some(abs_name),
-            ..
-        } = &mut expr.kind
-        else {
-            return self.error_type;
-        };
-        let positive = *positive;
-        let abs_name = *abs_name;
-        let operand_ty = self.check_expr(operand);
-        if !self.is_float(operand_ty) {
-            let type_name = self.display_union_constituent(operand_ty);
-            self.invalid_operand_types_with_args(
-                radix_diagnostics::DiagnosticId::IsFiniteRequiresFloat,
-                expr.span,
-                &[("type", type_name)],
-            );
-            expr.kind = HirExpressionKind::Error;
-            return self.bool_type();
-        }
-        let operand = match std::mem::replace(&mut expr.kind, HirExpressionKind::Error) {
-            HirExpressionKind::TypeCheck { expr: operand, .. } => *operand,
-            _ => return self.error_type,
-        };
-        let operand_id = operand.id;
-        let span = expr.span;
-        let abs = HirExpression {
-            id: self.fresh_hir_id(),
-            kind: HirExpressionKind::MethodCall(
-                Box::new(operand),
-                abs_name,
-                Vec::new(),
-                Vec::new(),
-                None,
-            ),
-            ty: None,
-            span,
-        };
-        let infinity = HirExpression {
-            id: self.fresh_hir_id(),
-            kind: HirExpressionKind::Literal(HirLiteral::Infinity),
-            ty: None,
-            span,
-        };
-        let comparison = HirExpression {
-            id: self.fresh_hir_id(),
-            kind: HirExpressionKind::Binary(HirBinOp::Lt, Box::new(abs), Box::new(infinity)),
-            ty: None,
-            span,
-        };
-        expr.kind = if positive {
-            comparison.kind
-        } else {
-            HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(comparison))
-        };
-        self.expr_handoff.twin_probed_receiver = Some((operand_id, operand_ty));
-        self.check_expr_with_expected(expr, expected)
     }
 
     /// Check an expression with no expected type, retaining all pass effects.

@@ -49,26 +49,3 @@ exemplars = ["example"]
         other => panic!("expected TOML parse error rejecting nested `issues`, got: {other:?}"),
     }
 }
-
-#[test]
-fn float_class_diagnostic_templates_cover_reader_packs() {
-    use radix_diagnostics::DiagnosticId;
-    for id in super::installed_locale_registry().all_ids() {
-        let pack = LocalePack::from_toml_path(format!(
-            "{}/../../locale/{id}/pack.toml",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap_or_else(|err| panic!("load reader pack `{id}`: {err:?}"));
-        for diag_id in [
-            DiagnosticId::IsFiniteRequiresFloat,
-            DiagnosticId::IsInfiniteRequiresFloat,
-            DiagnosticId::IsNanRequiresFloat,
-        ] {
-            let flat_code = diag_id.code();
-            assert!(
-                pack.diagnostics.contains_key(flat_code),
-                "{id}: {flat_code} ({diag_id:?})"
-            );
-        }
-    }
-}

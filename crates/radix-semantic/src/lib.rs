@@ -1621,11 +1621,6 @@ fn register_locale_pack_type_spellings(
         else {
             continue;
         };
-        if let TypeBindingKind::ValueClass(class) = kind {
-            let name = interner.intern(&entry.alias);
-            resolver.record_value_class_surface(name, class);
-            continue;
-        }
         if matches!(
             kind,
             TypeBindingKind::ParamSigned
@@ -1661,19 +1656,6 @@ fn register_locale_pack_type_spellings(
         }
     }
     for binding in pack.types.values() {
-        if let TypeBindingKind::ValueClass(class) = binding.kind {
-            // The lexer interns a reader type spelling under its Latin
-            // identity, so record the registry key as well as the surface.
-            let name = interner.intern(&binding.key);
-            resolver.record_value_class_surface(name, class);
-            for spelling in std::iter::once(binding.canonical.as_str())
-                .chain(binding.aliases.iter().map(String::as_str))
-            {
-                let name = interner.intern(spelling);
-                resolver.record_value_class_surface(name, class);
-            }
-            continue;
-        }
         // Integer syntax identities do not register bare types until lowering exists.
         // Frame and edge-policy names resolve in type position through the
         // parser/lowerer. They stay ordinary value identifiers: a user
@@ -1723,8 +1705,7 @@ fn register_locale_pack_type_spellings(
                 | TypeBindingKind::Trapped
                 | TypeBindingKind::FaultFamily(_)
                 | TypeBindingKind::Frame(_)
-                | TypeBindingKind::TensorEdgePolicy(_)
-                | TypeBindingKind::ValueClass(_) => None,
+                | TypeBindingKind::TensorEdgePolicy(_) => None,
             };
             let symbol = scope::Symbol {
                 def_id: resolver.fresh_builtin_def_id(),

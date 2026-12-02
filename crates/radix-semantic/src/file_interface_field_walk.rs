@@ -585,11 +585,8 @@ fn rewrite_template(
                 HirExpressionKind::Route { route, .. } => {
                     self.try_text(route);
                 }
-                HirExpressionKind::TypeCheck { ty, finite_abs, .. } => {
+                HirExpressionKind::TypeCheck { ty, .. } => {
                     self.try_ty(ty);
-                    if let Some(abs) = finite_abs {
-                        self.try_text(abs);
-                    }
                 }
                 HirExpressionKind::Format { spec, .. } => {
                     self.try_text(spec);

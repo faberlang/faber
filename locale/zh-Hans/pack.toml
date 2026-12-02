@@ -228,7 +228,6 @@ modulus = "模数类型"
 saturatus = "饱和"
 exactus = "精确"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "有限"
 fractus = "小数"
 bivalens = "布尔"
 nihil = "无"
@@ -4592,18 +4591,6 @@ help = "逐元素 `/` 请使用 `⊘`，逐元素真除法请使用 `÷`；`/` �
 message = "不支持 {kind} `%` {kind}；`%` 要求其中一侧为标量"
 help = "请对标量应用 %；两个 {kind} 值之间不支持逐元素取余"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` 需要浮点操作数，但找到了 `{type}`"
-help = "请用 `x {est} {finitus}` 或 `x {non} {est} {finitus}` 检测浮点标量"
-
-[diagnostics.E1131]
-message = "`{est} infinite` 需要浮点操作数，但找到了 `{type}`"
-help = "请用 `x {est} infinite` 或 `x {non} {est} infinite` 检测浮点标量"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` 需要浮点操作数，但找到了 `{type}`"
-help = "请用 `x {est} {nonnumerus}` 或 `x {non} {est} {nonnumerus}` 检测浮点标量"
-
 [diagnostics.E1133]
 message = "`{est}` 用于测试类型；此处右侧指代的是一个值"
 help = "比较值请使用 `≡` 或 `≢`；请仅将 `{est}` 用于测试类型"
@@ -5300,13 +5287,9 @@ help = "请使用字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）作为
 message = "类型实参 {rejected} 不是字参数 {param} 的有效字宽度"
 help = "请为此字泛型参数传入字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）"
 
-
 [diagnostics.E1310]
 message = "字数量 {count} 超出允许范围 1..=32"
 help = "请使用 1 到 32 之间的静态字数量（w1 到 w32，或 `{verba}<{magnitudo} N>`）"
-
-
-
 
 [diagnostics.E1314]
 message = "被调用对象不可调用"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "有限"
+infinite = "无穷"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "数字"
 letter = "字母"
@@ -7506,7 +7492,6 @@ terminus = "结束"
 coetus = "分组"
 nominatus = "命名分组"
 munita = "转义"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

@@ -2916,38 +2916,12 @@ impl Lowerer<'_> {
         owner: HirId,
     ) -> HirExpressionKind {
         let expr = lower_expr(self, &tc.expr);
-        if self.type_expr_names_finite_class(&tc.ty) {
-            let surface = self
-                .locale_pack
-                .map_or("abs", |pack| pack.intrinsic_surface("abs"));
-            let abs = self.interner.intern(surface);
-            return HirExpressionKind::TypeCheck {
-                positive: tc.positive,
-                expr: Box::new(expr),
-                ty: self.types.intern(crate::Type::Error),
-                finite_abs: Some(abs),
-            };
-        }
         let ty = self.lower_est_target_type(tc, owner);
         HirExpressionKind::TypeCheck {
             positive: tc.positive,
             expr: Box::new(expr),
             ty,
-            finite_abs: None,
         }
-    }
-
-    /// Whether an `est` target names the float value class `finite` / `finitus`.
-    ///
-    /// The reader pack owns the spelling; a parameterized or qualified target
-    /// is never the value class. This only recognizes the spelling, not a
-    /// user type of the same name (`resolve_est_type_target` prefers a declared
-    /// type only when the pack has no such row).
-    fn type_expr_names_finite_class(&self, ty: &radix_syntax::TypeExpr) -> bool {
-        let radix_syntax::TypeExprKind::Named(name, params) = &ty.kind else {
-            return false;
-        };
-        params.is_empty() && self.resolver.is_value_class_surface(name.name)
     }
 
     /// Lower the right-hand side of an `est` test.

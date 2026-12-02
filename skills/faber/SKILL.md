@@ -85,6 +85,14 @@ superscript digits and Roman numerals do not. The other definitions are Unicode
 and the exact ASCII range U+0000–U+007F, respectively. Latin uses the same
 canonical spellings when no translated row is present.
 
+## Float classification
+
+A float scalar (`f16`, `bf16`, `f32`, `f64`, `float`, and policy/ranged floats)
+has zero-argument Boolean methods `finite()`, `infinite()`, and `nan()`,
+mirroring `char` classification. Each evaluates its receiver once and works on
+host and inside `@kernel` device paths (`x is <T>` is strictly exact type
+identity; `is finite` is retired).
+
 ## Set and range inclusion methods and glyphs
 
 Both `set<T>` (la `copia<T>`) and unit-step `range<T>` (la `intervallum<T>`)

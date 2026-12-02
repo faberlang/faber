@@ -3076,13 +3076,13 @@ destructuring have no concrete destination and are rejected.
 The rounding hint on `↤` takes the same `thông_qua` word as `↦` (`thông_qua floor|ceil|half_even|trunc`): `a ↤ x thông_qua trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
 `là` and `không là` test a type — including a declared or imported one —
-or the float value class `hữu_hạn` (en `finite`). The class is not a type:
-`x là hữu_hạn` accepts a float scalar and is true for finite values, but false
-for NaN and both infinities; `x không là hữu_hạn` negates that result. A
-non-float operand is `SEM011:est_finite_requires_float`. These operators never
-convert; a value spelling on the right is rejected in the reader's own words
-(`SEM011:est_value_rhs`), pointing at the equality family. In particular `∞`
-is a value, not a class spelling. The null type is the one type spelling that also
+and never inspect float bit patterns or convert values. A value spelling on the
+right is rejected in the reader's own words (`E1133`), pointing at the equality
+family; in particular `∞` and `NaN` are values, not types. Float scalar
+classification uses the zero-argument Boolean methods `x.finite()`,
+`x.infinite()`, and `x.nan()` (mirroring `char` classification methods such as
+`c.digit()` and `c.ascii()`), each evaluating `x` once across host and kernel
+targets. The null type is the one type spelling that also
 names a literal slot: `x là nihil` tests the null *type*, while the null *value*
 is `vắng` (`null` in the English reader).
 Use `≡` / `≢` for structural value equality, `≅` / `≇` for promoted exact equality (same value after numeric widths join), `≈` / `≉` for fuzzy equality (tolerance match with Python-isclose defaults: rel_tol 1e-09, abs_tol 0.0), and `↦` for runtime conversion.

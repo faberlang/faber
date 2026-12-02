@@ -216,7 +216,6 @@ cursor = "itérateur"
 erratum = "erreur"
 exactus = "strict"
 filtrum = "filtre"
-finitus = "fini"
 fractus = "flottant"
 ignotum = "inconnu"
 insignatus = "non_signé"
@@ -336,6 +335,9 @@ fini = "terminer"
 finis = "finit"
 flatten = "flatten"
 floor = "floor"
+finite = "fini"
+infinite = "infini"
+nan = "nan"
 formata = "vue"
 gather = "gather"
 gelu = "gelu"
@@ -4762,18 +4764,6 @@ help = "utilisez `⊘` pour `/` élément par élément ou `÷` pour la division
 message = "{kind} `%` {kind} n'est pas pris en charge ; `%` attend un scalaire d'un côté"
 help = "appliquez % avec un scalaire ; il n'existe pas de reste élément par élément entre deux valeurs {kind}"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` nécessite un opérande flottant, `{type}` trouvé"
-help = "testez un scalaire flottant avec `x {est} {finitus}` ou `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "`{est} infinite` nécessite un opérande flottant, `{type}` trouvé"
-help = "testez un scalaire flottant avec `x {est} infinite` ou `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` nécessite un opérande flottant, `{type}` trouvé"
-help = "testez un scalaire flottant avec `x {est} {nonnumerus}` ou `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` teste des types ; ce membre droit désigne une valeur"
 help = "comparez des valeurs avec `≡` ou `≢` ; utilisez `{est}` uniquement pour tester un type"
@@ -5470,13 +5460,9 @@ help = "utilisez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitu
 message = "l'argument de type {rejected} n'est pas une largeur de mot pour le paramètre de mot {param}"
 help = "passez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitudo} N>`) pour ce paramètre générique de mot"
 
-
 [diagnostics.E1310]
 message = "le nombre de mots {count} est en dehors de l'intervalle admis 1..=32"
 help = "utilisez un nombre statique de mots de 1 à 32 (w1 à w32, ou `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "la cible de l'appel n'est pas appelable"

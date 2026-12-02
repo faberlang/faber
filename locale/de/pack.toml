@@ -216,7 +216,6 @@ cursor = "iterator"
 erratum = "fehler"
 exactus = "abfangend"
 filtrum = "filter"
-finitus = "endlich"
 fractus = "gleitkomma"
 ignotum = "unbekannt"
 insignatus = "vorzeichenlos"
@@ -336,6 +335,9 @@ fini = "beende"
 finis = "endetmit"
 flatten = "flatten"
 floor = "floor"
+finite = "endlich"
+infinite = "unendlich"
+nan = "nan"
 formata = "ansicht"
 gather = "gather"
 gelu = "gelu"
@@ -4762,18 +4764,6 @@ help = "`⊘` für elementweises `/` oder `÷` für elementweise echte Division 
 message = "{kind} `%` {kind} wird nicht unterstützt; `%` erfordert auf einer Seite einen Skalar"
 help = "% mit einem Skalar anwenden; zwischen zwei {kind}-Werten gibt es keinen elementweisen Rest"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` erfordert einen Gleitkomma-Operanden, gefunden wurde `{type}`"
-help = "einen Gleitkomma-Skalar mit `x {est} {finitus}` oder `x {non} {est} {finitus}` prüfen"
-
-[diagnostics.E1131]
-message = "`{est} infinite` erfordert einen Gleitkomma-Operanden, gefunden wurde `{type}`"
-help = "einen Gleitkomma-Skalar mit `x {est} infinite` oder `x {non} {est} infinite` prüfen"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` erfordert einen Gleitkomma-Operanden, gefunden wurde `{type}`"
-help = "einen Gleitkomma-Skalar mit `x {est} {nonnumerus}` oder `x {non} {est} {nonnumerus}` prüfen"
-
 [diagnostics.E1133]
 message = "`{est}` prüft Typen; diese rechte Seite benennt einen Wert"
 help = "Werte mit `≡` oder `≢` vergleichen; `{est}` nur zum Prüfen eines Typs verwenden"
@@ -5470,13 +5460,9 @@ help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) a
 message = "Typargument {rejected} ist keine Word-Breite für den Word-Parameter {param}"
 help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) für diesen generischen Word-Parameter übergeben"
 
-
 [diagnostics.E1310]
 message = "Word-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=32"
 help = "eine statische Word-Anzahl von 1 bis 32 verwenden (w1 bis w32 oder `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "Aufrufziel ist nicht aufrufbar"

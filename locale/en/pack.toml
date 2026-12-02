@@ -244,7 +244,6 @@ modulus = "wrapping_ty"
 saturatus = "saturating"
 exactus = "trapping"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "finite"
 fractus = "float"
 bivalens = "bool"
 # Null type (D23.2); the null value literal is `null` in [keywords] above.
@@ -454,6 +453,9 @@ subtracta = "subtracted"
 # fractus-only (5)
 approximata = "approx"
 floor = "floor"
+finite = "finite"
+infinite = "infinite"
+nan = "nan"
 round = "round"
 ceiling = "ceiling"
 truncate = "truncate"
@@ -5113,18 +5115,6 @@ help = "use `⊘` for elementwise `/` or `÷` for elementwise true division; `/`
 [diagnostics.E1129]
 message = "{kind} `%` {kind} is unsupported; `%` takes a scalar on one side"
 help = "apply % against a scalar; there is no elementwise remainder between two {kind} values"
-
-[diagnostics.E1130]
-message = "`is finite` requires a float operand, found `{type}`"
-help = "test a float scalar with `x is finite` or `x not is finite`"
-
-[diagnostics.E1131]
-message = "`is infinite` requires a float operand, found `{type}`"
-help = "test a float scalar with `x is infinite` or `x not is infinite`"
-
-[diagnostics.E1132]
-message = "`is nan` requires a float operand, found `{type}`"
-help = "test a float scalar with `x is nan` or `x not is nan`"
 
 [diagnostics.E1133]
 message = "`{est}` tests types; this right-hand side names a value"

@@ -228,7 +228,6 @@ modulus = "मॉड्यूल_टाइप"
 saturatus = "संतृप्त"
 exactus = "सटीक"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "परिमित"
 fractus = "भिन्न"
 bivalens = "तार्किक"
 nihil = "कुछनहीं"
@@ -4592,18 +4591,6 @@ help = "तत्ववार `/` के लिए `⊘` या तत्वव�
 message = "{kind} `%` {kind} समर्थित नहीं है; `%` के एक ओर अदिश चाहिए"
 help = "`%` को अदिश के साथ लागू करें; दो {kind} मानों के बीच तत्ववार शेषफल नहीं होता"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` के लिए float ऑपरेंड चाहिए, मिला `{type}`"
-help = "`x {est} {finitus}` या `x {non} {est} {finitus}` से float अदिश की जाँच करें"
-
-[diagnostics.E1131]
-message = "`{est} infinite` के लिए float ऑपरेंड चाहिए, मिला `{type}`"
-help = "`x {est} infinite` या `x {non} {est} infinite` से float अदिश की जाँच करें"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` के लिए float ऑपरेंड चाहिए, मिला `{type}`"
-help = "`x {est} {nonnumerus}` या `x {non} {est} {nonnumerus}` से float अदिश की जाँच करें"
-
 [diagnostics.E1133]
 message = "`{est}` प्रकारों की जाँच करता है; यह दायाँ पक्ष एक मान को नामित करता है"
 help = "मानों की तुलना `≡` या `≢` से करें; `{est}` केवल प्रकार की जाँच के लिए उपयोग करें"
@@ -5300,13 +5287,9 @@ help = "शब्द जेनेरिक पैरामीटर के ड�
 message = "प्रकार तर्क `{rejected}` शब्द पैरामीटर `{param}` के लिए शब्द चौड़ाई नहीं है"
 help = "इस शब्द जेनेरिक पैरामीटर के लिए शब्द-संरेखित चौड़ाई (`w1..w32` या `{verba}<{magnitudo} N>`) दें"
 
-
 [diagnostics.E1310]
 message = "शब्द गणना {count} स्वीकृत सीमा `1..=32` से बाहर है"
 help = "1 से 32 तक की स्थिर शब्द गणना (`w1` से `w32`, या `{verba}<{magnitudo} N>`) का उपयोग करें"
-
-
-
 
 [diagnostics.E1314]
 message = "कॉल किया गया मान कॉल करने योग्य नहीं है"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.hi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "परिमित"
+infinite = "अनंत"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "अंक"
 letter = "अक्षर"
@@ -7506,7 +7492,6 @@ terminus = "अंत"
 coetus = "समूह"
 nominatus = "नामित"
 munita = "एस्केप"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

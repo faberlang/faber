@@ -228,7 +228,6 @@ modulus = "模數类型"
 saturatus = "飽和"
 exactus = "精確"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "有限"
 fractus = "小數"
 bivalens = "布林"
 nihil = "無"
@@ -4592,18 +4591,6 @@ help = "逐元素 `/` 請使用 `⊘`，逐元素真除法請使用 `÷`；`/` �
 message = "不支援 {kind} `%` {kind}；`%` 的其中一側必須為純量"
 help = "請對純量套用 %；兩個 {kind} 值之間不支援逐元素取餘"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` 需要浮點數運算元，但找到 `{type}`"
-help = "請使用 `x {est} {finitus}` 或 `x {non} {est} {finitus}` 測試浮點數純量"
-
-[diagnostics.E1131]
-message = "`{est} infinite` 需要浮點數運算元，但找到 `{type}`"
-help = "請使用 `x {est} infinite` 或 `x {non} {est} infinite` 測試浮點數純量"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` 需要浮點數運算元，但找到 `{type}`"
-help = "請使用 `x {est} {nonnumerus}` 或 `x {non} {est} {nonnumerus}` 測試浮點數純量"
-
 [diagnostics.E1133]
 message = "`{est}` 用於測試型別；右側指定的是一個值"
 help = "比較值請使用 `≡` 或 `≢`；`{est}` 僅用於測試型別"
@@ -5300,13 +5287,9 @@ help = "請使用字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）
 message = "型別引數 {rejected} 不是字組參數 {param} 的字組寬度"
 help = "請為此字組泛型參數傳入字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）"
 
-
 [diagnostics.E1310]
 message = "字組數 {count} 超出允許範圍 1..=32"
 help = "請使用 1 到 32 之間的靜態字組數（w1 至 w32，或 `{verba}<{magnitudo} N>`）"
-
-
-
 
 [diagnostics.E1314]
 message = "被呼叫端不可呼叫"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "有限"
+infinite = "無窮"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "數字"
 letter = "字母"
@@ -7506,7 +7492,6 @@ terminus = "結束"
 coetus = "分組"
 nominatus = "命名分組"
 munita = "跳脫"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

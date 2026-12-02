@@ -307,6 +307,18 @@ impl Emitter<'_> {
             IntrinsicMirKind::Collection(MirCollectionOp::ScalarMath(function)) => {
                 return self.float_math(function, &receiver, is32, float_value);
             }
+            IntrinsicMirKind::FloatClassification(predicate) => {
+                self.support.need(Helper::Float);
+                let func = match predicate {
+                    radix_types::FloatClassification::Finite => "isfinite",
+                    radix_types::FloatClassification::Infinite => "isinf",
+                    radix_types::FloatClassification::Nan => "isnan",
+                };
+                return Ok(
+                    Operand::new(format!("({func}({}) != 0)", receiver.text), Value::Truth)
+                        .with_effect(receiver.effect),
+                );
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::Approximate) => {
                 return self.float_approx(receiver, args);
             }

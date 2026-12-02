@@ -235,7 +235,6 @@ modulus = "modulus_t"
 saturatus = "saturatus"
 exactus = "exactus"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "finitus"
 fractus = "fractus"
 bivalens = "bivalens"
 # Null type (D23.2). The value literal is `nulla`, so `nihil` names only the
@@ -4804,18 +4803,6 @@ help = "utere `⊘` pro `/` per elementa aut `÷` pro divisione vera per element
 message = "{kind} `%` {kind} non sustinetur; `%` scalare ex altera parte accipit"
 help = "applica `%` contra scalare; nulla reliqua per elementa inter duos valores {kind} sunt"
 
-[diagnostics.E1130]
-message = "`est finitus` operandum fractum requirit, inventum `{type}`"
-help = "proba scalare fractum per `x est finitus` aut `x non est finitus`"
-
-[diagnostics.E1131]
-message = "`est infinitus` operandum fractum requirit, inventum `{type}`"
-help = "proba scalare fractum per `x est infinitus` aut `x non est infinitus`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` operandum fractum requirit, inventum `{type}`"
-help = "proba scalare fractum per `x {est} {nonnumerus}` aut `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` typos probat; haec pars dextera valorem nominat"
 help = "compara valores per `≡` aut `≢`; utere `{est}` solum ad typum probandum"
@@ -7983,7 +7970,6 @@ help = "Utere exponentia non negativa in potentiis integris."
 [llm]
 system_prompt_snippet = "Emit canonical Latin Faber source using the registered Latin keywords, canonical type spellings, and invariant glyph syntax. Cum textus signum citationis (\" aut ') continet, eum «…» scribe: guillemetae nullis effugiis egent."
 exemplars = ["./exemplars/salve-munde.la.fab"]
-
 
 [diagnostics.E1818]
 message = "axis indicis litteralis esse debet"

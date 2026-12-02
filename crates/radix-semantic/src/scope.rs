@@ -2697,27 +2697,6 @@ impl Resolver {
         self.declarations.schemas.get(&def_id)
     }
 
-    /// Record one locale-pack value-class surface (`finite`, `finitus`).
-    pub fn record_value_class_surface(
-        &mut self,
-        name: LexSymbol,
-        class: crate::locale::FloatClass,
-    ) {
-        self.locale_words.value_class_surfaces.insert(name, class);
-    }
-
-    /// Return the value class registered for a source spelling.
-    #[must_use]
-    pub fn value_class_surface(&self, name: LexSymbol) -> Option<crate::locale::FloatClass> {
-        self.locale_words.value_class_surfaces.get(&name).copied()
-    }
-
-    /// Whether a source spelling names a locale-pack value class.
-    #[must_use]
-    pub fn is_value_class_surface(&self, name: LexSymbol) -> bool {
-        self.value_class_surface(name).is_some()
-    }
-
     /// Record one locale-pack `[types]` surface as a builtin `TypeAlias` def.
     ///
     /// Replaces the recorded surface for the identity. The caller must also register the type-alias

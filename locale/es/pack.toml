@@ -216,7 +216,6 @@ cursor = "iterador"
 erratum = "error"
 exactus = "exacto"
 filtrum = "filtro"
-finitus = "finito"
 fractus = "flotante"
 ignotum = "desconocido"
 insignatus = "sin_signo"
@@ -336,6 +335,9 @@ fini = "finalizar"
 finis = "termina"
 flatten = "flatten"
 floor = "floor"
+finite = "finito"
+infinite = "infinito"
+nan = "nan"
 formata = "vista"
 gather = "gather"
 gelu = "gelu"
@@ -4762,18 +4764,6 @@ help = "usa `⊘` para `/` elemento a elemento o `÷` para división verdadera e
 message = "{kind} `%` {kind} no está soportado; `%` toma un escalar en un lado"
 help = "aplica % contra un escalar; no hay residuo elemento a elemento entre dos valores {kind}"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` requiere un operando flotante, se encontró `{type}`"
-help = "evalúa un escalar flotante con `x {est} {finitus}` o `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "`{est} infinite` requiere un operando flotante, se encontró `{type}`"
-help = "evalúa un escalar flotante con `x {est} infinite` o `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` requiere un operando flotante, se encontró `{type}`"
-help = "evalúa un escalar flotante con `x {est} {nonnumerus}` o `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` evalúa tipos; este lado derecho nombra un valor"
 help = "compara valores con `≡` o `≢`; usa `{est}` solo para comprobar un tipo"
@@ -5470,13 +5460,9 @@ help = "usa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) com
 message = "el argumento de tipo {rejected} no es un ancho de palabra para el parámetro de palabra {param}"
 help = "pasa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) para este parámetro genérico de palabra"
 
-
 [diagnostics.E1310]
 message = "el recuento de palabras {count} está fuera del rango admitido 1..=32"
 help = "usa un recuento de palabras estático de 1 a 32 (de w1 a w32, o `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "el destino de la llamada no es invocable"

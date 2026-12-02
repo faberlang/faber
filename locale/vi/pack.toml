@@ -228,7 +228,6 @@ modulus = "môđun_kiểu"
 saturatus = "bão_hòa"
 exactus = "chính_xác"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "hữu_hạn"
 fractus = "thập_phân"
 bivalens = "logic"
 nihil = "hư_không"
@@ -4592,18 +4591,6 @@ help = "hãy dùng `⊘` cho phép `/` theo từng phần tử hoặc `÷` cho p
 message = "không hỗ trợ phép toán {kind} `%` {kind}; `%` yêu cầu một vế là vô hướng"
 help = "hãy áp dụng % với một giá trị vô hướng; không có phép chia lấy dư theo từng phần tử giữa hai giá trị {kind}"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` yêu cầu toán hạng kiểu số thực, nhưng gặp `{type}`"
-help = "hãy kiểm tra một số thực vô hướng bằng `x {est} {finitus}` hoặc `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "`{est} infinite` yêu cầu toán hạng kiểu số thực, nhưng gặp `{type}`"
-help = "hãy kiểm tra một số thực vô hướng bằng `x {est} infinite` hoặc `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` yêu cầu toán hạng kiểu số thực, nhưng gặp `{type}`"
-help = "hãy kiểm tra một số thực vô hướng bằng `x {est} {nonnumerus}` hoặc `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` dùng để kiểm tra kiểu; vế phải này đang gọi tên một giá trị"
 help = "hãy so sánh giá trị bằng `≡` hoặc `≢`; chỉ dùng `{est}` để kiểm tra kiểu"
@@ -5300,13 +5287,9 @@ help = "dùng độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<
 message = "đối số kiểu {rejected} không phải là độ rộng từ máy cho tham số từ máy {param}"
 help = "truyền độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<{magnitudo} N>`) cho tham số tổng quát kiểu từ máy này"
 
-
 [diagnostics.E1310]
 message = "số lượng từ máy {count} nằm ngoài phạm vi cho phép 1..=32"
 help = "dùng số lượng từ máy tĩnh từ 1 đến 32 (w1 đến w32, hoặc `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "đích gọi không thể gọi được"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.vi.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "huuhan"
+infinite = "vohan"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "chữsố"
 letter = "chữcái"
@@ -7506,7 +7492,6 @@ terminus = "kết_thúc"
 coetus = "nhóm"
 nominatus = "đặt_tên"
 munita = "thoát_ký_tự"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

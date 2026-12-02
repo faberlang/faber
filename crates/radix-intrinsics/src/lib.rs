@@ -266,7 +266,9 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         // A trapping/saturating float cell reads as an ordinary float of its
         // width: method math computes as on the bare carrier and the cell
         // policy applies at the store, so the float method surface is shared.
-        Type::PolicyFloat(_, _) => &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric],
+        Type::PolicyFloat(_, _) | Type::RangedFloat { .. } => {
+            &[IntrinsicReceiver::Float, IntrinsicReceiver::Numeric]
+        }
         Type::Tensor(_, _) => &[IntrinsicReceiver::Tensor],
         Type::Matrix(_, _) => &[IntrinsicReceiver::Matrix],
         Type::Vector(_, _) => &[IntrinsicReceiver::Vector],
@@ -428,6 +430,7 @@ pub fn mir_collection_op(entry: &MethodIntrinsic) -> Option<MirCollectionOp> {
         IntrinsicMirKind::Collection(op) => Some(op),
         IntrinsicMirKind::Atomic(_)
         | IntrinsicMirKind::CharClassification(_)
+        | IntrinsicMirKind::FloatClassification(_)
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind
@@ -456,6 +459,7 @@ pub fn mir_atomic_op(entry: &MethodIntrinsic) -> Option<MirAtomicOp> {
         IntrinsicMirKind::Atomic(op) => Some(op),
         IntrinsicMirKind::Collection(_)
         | IntrinsicMirKind::CharClassification(_)
+        | IntrinsicMirKind::FloatClassification(_)
         | IntrinsicMirKind::HigherOrderAll
         | IntrinsicMirKind::HigherOrderAny
         | IntrinsicMirKind::HigherOrderFind

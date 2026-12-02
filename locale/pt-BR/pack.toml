@@ -216,7 +216,6 @@ cursor = "iterador"
 erratum = "erro"
 exactus = "exato"
 filtrum = "filtro"
-finitus = "finito"
 fractus = "flutuante"
 ignotum = "desconhecido"
 insignatus = "sem_sinal"
@@ -336,6 +335,9 @@ fini = "finalize"
 finis = "termina"
 flatten = "flatten"
 floor = "floor"
+finite = "finito"
+infinite = "infinito"
+nan = "nan"
 formata = "vista"
 gather = "gather"
 gelu = "gelu"
@@ -4762,18 +4764,6 @@ help = "use `⊘` para `/` elemento a elemento ou `÷` para divisão exata eleme
 message = "{kind} `%` {kind} não é suportado; `%` exige um escalar em um dos lados"
 help = "aplique % com um escalar; não há resto elemento a elemento entre dois valores {kind}"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` requer um operando de ponto flutuante, encontrado `{type}`"
-help = "teste um escalar de ponto flutuante com `x {est} {finitus}` ou `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "`{est} infinite` requer um operando de ponto flutuante, encontrado `{type}`"
-help = "teste um escalar de ponto flutuante com `x {est} infinite` ou `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` requer um operando de ponto flutuante, encontrado `{type}`"
-help = "teste um escalar de ponto flutuante com `x {est} {nonnumerus}` ou `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` testa tipos; este lado direito nomeia um valor"
 help = "compare valores com `≡` ou `≢`; use `{est}` apenas para testar um tipo"
@@ -5470,13 +5460,9 @@ help = "use uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`)
 message = "o argumento de tipo {rejected} não é uma largura de palavra para o parâmetro de palavra {param}"
 help = "passe uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`) para este parâmetro genérico de palavra"
 
-
 [diagnostics.E1310]
 message = "a contagem de palavras {count} está fora do intervalo permitido 1..=32"
 help = "use uma contagem estática de palavras de 1 a 32 (w1 até w32, ou `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "o alvo da chamada não é chamável"

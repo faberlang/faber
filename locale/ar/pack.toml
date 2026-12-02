@@ -228,7 +228,6 @@ modulus = "نوع_حلقة"
 saturatus = "مشبع"
 exactus = "دقيق"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "منته"
 fractus = "كسر"
 bivalens = "منطقي"
 nihil = "لاشيء"
@@ -4592,18 +4591,6 @@ help = "استخدم `⊘` لـ `/` عنصرًا بعنصر أو `÷` للقسم
 message = "{kind} `%` {kind} غير مدعوم؛ يأخذ `%` عددًا قياسيًا في أحد الجانبين"
 help = "طبّق `%` مع عدد قياسي؛ لا يوجد باقٍ عنصرًا بعنصر بين قيمتي {kind}"
 
-[diagnostics.E1130]
-message = "يتطلب `{est} {finitus}` معاملًا عائمًا، وُجد `{type}`"
-help = "اختبر عددًا عائمًا قياسيًا بـ `x {est} {finitus}` أو `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "يتطلب `{est} infinite` معاملًا عائمًا، وُجد `{type}`"
-help = "اختبر عددًا عائمًا قياسيًا بـ `x {est} infinite` أو `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "يتطلب `{est} {nonnumerus}` معاملًا عائمًا، وُجد `{type}`"
-help = "اختبر عددًا عائمًا قياسيًا بـ `x {est} {nonnumerus}` أو `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "يختبر `{est}` الأنواع؛ هذا الطرف الأيمن يسمي قيمة"
 help = "قارن القيم بـ `≡` أو `≢`؛ استخدم `{est}` لاختبار نوع فقط"
@@ -5300,13 +5287,9 @@ help = "استخدم عرضًا بمحاذاة الكلمة (`w1..w32` أو `{ve
 message = "وسيط النوع `{rejected}` ليس عرض كلمة لمعامل الكلمة `{param}`"
 help = "مرّر عرضًا بمحاذاة الكلمة (`w1..w32` أو `{verba}<{magnitudo} N>`) لمعامل الكلمة العام هذا"
 
-
 [diagnostics.E1310]
 message = "عدد الكلمات {count} خارج النطاق المسموح `1..=32`"
 help = "استخدم عدد كلمات ثابتًا من `1` إلى `32` (`w1` إلى `w32`، أو `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "الطرف المستدعى غير قابل للاستدعاء"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.ar.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "محدود"
+infinite = "لانهائي"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "رقم"
 letter = "حرف"
@@ -7506,7 +7492,6 @@ terminus = "النهاية"
 coetus = "مجموعة"
 nominatus = "مسماة"
 munita = "تهريب"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

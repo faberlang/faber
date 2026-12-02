@@ -1,169 +1,99 @@
-//! The float value class `finite` (la `finitus`) on `est` / `non est`.
-//!
-//! The target is not a type: it accepts a float scalar only and rewrites to
-//! `x.abs() ≺ ∞` (negated for `non est`), so every tier and target lowers an
-//! ordinary comparison instead of a type test.
+//! Float classification methods (`.finite()`, `.infinite()`, `.nan()`) and retirement
+//! of the former `is finite` value-class exception.
 
 use crate::test_support;
+use radix_diagnostics::DiagnosticId;
+use radix_types::{Primitive, Type};
 
-/// Analyze English source with the real workspace `en` reader pack.
-fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
+fn analyze_source_en(source: &str) -> test_support::AnalyzedFixture {
     let pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
-            .expect("load English locale pack");
-    assert_eq!(
-        pack.type_binding_kind("finite"),
-        Some(crate::locale::TypeBindingKind::ValueClass(
-            crate::locale::FloatClass::Finite
-        )),
-        "the en pack must spell the finite value class"
-    );
+            .expect("installed en pack should load");
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(pack);
     test_support::analyze_source_with_config(source, config)
 }
 
-#[test]
-fn en_finite_and_not_finite_accept_f32_and_f64() {
-    let result = analyze_en(
-        r#"
-fn classify(f64 value) → bool { return value is finite }
-fn classify32(f32 value) → bool { return value is finite }
-fn reject(f64 value) → bool { return value not is finite }
-fn reject32(f32 value) → bool { return value not is finite }
-main { }
-"#,
-    );
-    let name = result.interner.lookup("finite").expect("finite interned");
+fn analyze_ok_en(source: &str) -> test_support::AnalyzedFixture {
+    let unit = analyze_source_en(source);
     assert!(
-        result.resolver.is_value_class_surface(name),
-        "finite must be recorded as a value class"
+        unit.success(),
+        "expected en analysis to succeed: {:?}",
+        unit.diagnostics
     );
-    assert_eq!(
-        result.resolver.value_class_surface(name),
-        Some(crate::locale::FloatClass::Finite)
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    unit
 }
 
 #[test]
-fn non_float_operand_is_refused_by_name() {
-    let result = test_support::analyze_source_la(
-        r#"
-functio malus(numerus valor) → bivalens { redde valor est finitus }
-incipit { tacet }
-"#,
+fn float_classification_methods_typecheck_across_float_widths_and_policies() {
+    let unit = analyze_ok_en(
+        r"fn classify(
+    f16 a,
+    bf16 b,
+    f32 c,
+    f64 d,
+    float e,
+    trapping<f32> f,
+    saturating<f32> g
+) → bool {
+    let bool r1 ← a.finite() and a.infinite() and a.nan()
+    let bool r2 ← b.finite() and b.infinite() and b.nan()
+    let bool r3 ← c.finite() and c.infinite() and c.nan()
+    let bool r4 ← d.finite() and d.infinite() and d.nan()
+    let bool r5 ← e.finite() and e.infinite() and e.nan()
+    let bool r6 ← f.finite() and f.infinite() and f.nan()
+    let bool r7 ← g.finite() and g.infinite() and g.nan()
+    return r1 and r2 and r3 and r4 and r5 and r6 and r7
+}
+main {
+    let bool ok ← classify(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+    print ok
+}
+",
     );
-    assert!(
-        !result.is_ok(),
-        "expected refusal, got: {:?}",
-        result.diagnostics
-    );
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|error| {
-            (error).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IsFiniteRequiresFloat)
-        })
-        .expect("est_finite_requires_float");
-    assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "type" && !arg.value.is_empty()),
-        "the refusal must name the operand type: {:?}",
-        diagnostic.args
-    );
+    let tys = test_support::entry_local_tys(&unit);
+    assert_eq!(tys.len(), 1);
+    assert_eq!(unit.types.get(tys[0]), &Type::Primitive(Primitive::Bool));
 }
 
 #[test]
-fn the_finite_test_rewrites_to_an_ordinary_comparison() {
-    let result = test_support::analyze_source_la(
-        r#"
-functio classifica(f64 valor) → bivalens { redde valor est finitus }
-incipit { tacet }
-"#,
-    );
-    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
-    let hir = result.hir.as_ref().expect("hir");
-    let function = hir
-        .items
-        .iter()
-        .find_map(|item| match &item.kind {
-            radix_hir::HirItemKind::Function(function) => Some(function.as_ref()),
-            _ => None,
-        })
-        .expect("classify");
-    let returned = function
-        .body
-        .as_ref()
-        .expect("body")
-        .statements
-        .iter()
-        .filter_map(|statement| match &statement.kind {
-            radix_hir::HirStatementKind::Return(Some(expression)) => Some(expression),
-            _ => None,
-        });
-    let mut saw_comparison = false;
-    for expression in returned {
-        match &expression.kind {
-            radix_hir::HirExpressionKind::Binary(radix_hir::HirBinOp::Lt, ..) => {
-                saw_comparison = true;
-            }
-            radix_hir::HirExpressionKind::Literal(_) => {
-                panic!("the finite test must not fold to a literal");
-            }
-            _ => {}
-        }
+fn float_classification_methods_reject_integer_and_string_receivers() {
+    for source in [
+        "fn bad(int x) → bool { return x.finite() }",
+        "fn bad(int x) → bool { return x.infinite() }",
+        "fn bad(int x) → bool { return x.nan() }",
+        "fn bad(string x) → bool { return x.finite() }",
+    ] {
+        let result = analyze_source_en(source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownMethod)),
+            "non-float receiver must report UnknownMethod for {source}: {:?}",
+            result.diagnostics
+        );
     }
-    assert!(saw_comparison, "finite must lower to a `<` comparison");
 }
 
 #[test]
-fn value_class_registry_keeps_class_identities_distinct() {
-    use crate::locale::{FloatClass, TypeBindingKind, latin_type_surface};
+fn is_finite_is_no_longer_a_float_value_class() {
+    let en = analyze_source_en("fn old(f64 x) → bool { return x is finite }");
+    assert!(
+        en.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownType)),
+        "retired `is finite` must report UnknownType: {:?}",
+        en.diagnostics
+    );
 
-    let mut result = analyze_en("main { }");
-    let finite = result.interner.lookup("finite").expect("finite interned");
-    let infinite = result.interner.intern("test-infinite-class");
-    let nan = result.interner.intern("test-nan-class");
-    let other = result.interner.intern("test-ordinary-name");
-    result
-        .resolver
-        .record_value_class_surface(infinite, FloatClass::Infinite);
-    result
-        .resolver
-        .record_value_class_surface(nan, FloatClass::Nan);
-    assert_eq!(
-        result.resolver.value_class_surface(finite),
-        Some(FloatClass::Finite)
-    );
-    assert_eq!(
-        result.resolver.value_class_surface(infinite),
-        Some(FloatClass::Infinite)
-    );
-    assert_eq!(
-        result.resolver.value_class_surface(nan),
-        Some(FloatClass::Nan)
-    );
-    assert_eq!(result.resolver.value_class_surface(other), None);
-    let surfaces: std::collections::HashMap<_, _> = [
-        (TypeBindingKind::ValueClass(FloatClass::Finite), "finite"),
-        (
-            TypeBindingKind::ValueClass(FloatClass::Infinite),
-            "infinite",
-        ),
-        (TypeBindingKind::ValueClass(FloatClass::Nan), "nan"),
-    ]
-    .into_iter()
-    .collect();
-    assert_eq!(surfaces.len(), 3);
-    assert_eq!(
-        latin_type_surface(TypeBindingKind::ValueClass(FloatClass::Infinite)),
-        "infinitus"
-    );
-    assert_eq!(
-        latin_type_surface(TypeBindingKind::ValueClass(FloatClass::Nan)),
-        "nan"
+    let la =
+        test_support::analyze_source_la("functio old(f64 x) → bivalens { redde x est finitus }");
+    assert!(
+        la.diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownType)),
+        "retired `est finitus` must report UnknownType: {:?}",
+        la.diagnostics
     );
 }

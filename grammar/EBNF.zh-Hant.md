@@ -3076,13 +3076,13 @@ destructuring have no concrete destination and are rejected.
 The rounding hint on `↤` takes the same `經由` word as `↦` (`經由 floor|ceil|half_even|trunc`): `a ↤ x 經由 trunc ⊥ 0` converts `x` to the type of `a` with the hint, and the clause binds tighter than the `⊥` default.
 
 `是` and `非 是` test a type — including a declared or imported one —
-or the float value class `有限` (en `finite`). The class is not a type:
-`x 是 有限` accepts a float scalar and is true for finite values, but false
-for NaN and both infinities; `x 非 是 有限` negates that result. A
-non-float operand is `SEM011:est_finite_requires_float`. These operators never
-convert; a value spelling on the right is rejected in the reader's own words
-(`SEM011:est_value_rhs`), pointing at the equality family. In particular `∞`
-is a value, not a class spelling. The null type is the one type spelling that also
+and never inspect float bit patterns or convert values. A value spelling on the
+right is rejected in the reader's own words (`E1133`), pointing at the equality
+family; in particular `∞` and `NaN` are values, not types. Float scalar
+classification uses the zero-argument Boolean methods `x.finite()`,
+`x.infinite()`, and `x.nan()` (mirroring `char` classification methods such as
+`c.digit()` and `c.ascii()`), each evaluating `x` once across host and kernel
+targets. The null type is the one type spelling that also
 names a literal slot: `x 是 nihil` tests the null *type*, while the null *value*
 is `缺失` (`null` in the English reader).
 Use `≡` / `≢` for structural value equality, `≅` / `≇` for promoted exact equality (same value after numeric widths join), `≈` / `≉` for fuzzy equality (tolerance match with Python-isclose defaults: rel_tol 1e-09, abs_tol 0.0), and `↦` for runtime conversion.

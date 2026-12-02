@@ -81,27 +81,6 @@ fn in_place_numeric_twin_is_typed_vacuum() {
     );
 }
 
-/// The finite value test is settled by the preflight stage, which returns
-/// before the common annotation tail: the rewritten comparison carries the
-/// boolean type directly.
-#[test]
-fn a_settled_preflight_finite_test_is_typed_boolean() {
-    let (seams, result) = seams_of(
-        "functio est_par(f64 valor) → bivalens { redde valor est finitus }\nincipit { tacet }\n",
-    );
-    let comparison = seams
-        .binaries
-        .iter()
-        .find(|(op, _)| matches!(op, HirBinOp::Lt | HirBinOp::GtEq))
-        .expect("the finite test rewrites to an ordinary comparison");
-    let ty = comparison.1.expect("the comparison is annotated");
-    assert_eq!(
-        result.types.get(ty),
-        &Type::Primitive(Primitive::Bool),
-        "a settled finite test is a boolean"
-    );
-}
-
 /// A preflight refusal settles its own node; the statement after it still
 /// types normally instead of inheriting the refusal or a pending route.
 #[test]

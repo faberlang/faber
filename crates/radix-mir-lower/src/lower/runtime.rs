@@ -414,6 +414,45 @@ impl FunctionBuilder<'_> {
     /// definition, bound, union, provider, callable-field, or intrinsic routes. `conversion` is the
     /// optional error row for definition/value calls. Other assertions are discarded; `None` means
     /// no value, and unsupported methods diagnose.
+    /// Lower `x.finite()`, `x.infinite()`, or `x.nan()` on a float scalar with
+    /// single evaluation of the receiver across host and device/kernel paths.
+    fn lower_float_classification(
+        &mut self,
+        predicate: radix_types::FloatClassification,
+        receiver: &HirExpression,
+        receiver_ty: TypeId,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let value = self.lower_expr_value(receiver)?;
+        let bool_ty = MirType::semantic(self.types.primitive(Primitive::Bool));
+        match predicate {
+            radix_types::FloatClassification::Nan => {
+                Some(self.binary_temp(MirBinOp::NotEq, value.clone(), value, bool_ty, span))
+            }
+            radix_types::FloatClassification::Finite | radix_types::FloatClassification::Infinite => {
+                let payload_ty = self.method_receiver_payload_id(receiver_ty);
+                let receiver_mir_ty = MirType::semantic(payload_ty);
+                let abs_val = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::Absolute),
+                    vec![value],
+                    receiver_mir_ty,
+                    span,
+                );
+                let raw_inf = MirOperand::Constant(MirConstant::Float(f64::INFINITY));
+                let inf = match self.sized_fractus_literal_ty(Some(payload_ty)) {
+                    Some(ty) => self.assign_temp(MirValueKind::Operand(raw_inf), ty, span),
+                    None => raw_inf,
+                };
+                let op = if matches!(predicate, radix_types::FloatClassification::Finite) {
+                    MirBinOp::Lt
+                } else {
+                    MirBinOp::GtEq
+                };
+                Some(self.binary_temp(op, abs_val, inf, bool_ty, span))
+            }
+        }
+    }
+
     pub(super) fn lower_method_call(
         &mut self,
         receiver: &HirExpression,
@@ -638,6 +677,11 @@ impl FunctionBuilder<'_> {
                     bool_ty,
                     expr.span,
                 ));
+            }
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
+                && let radix_intrinsics::IntrinsicMirKind::FloatClassification(predicate) = entry.mir_kind
+            {
+                return self.lower_float_classification(predicate, receiver, receiver_ty, expr.span);
             }
         }
         if let Some(receiver_ty) = receiver.ty {

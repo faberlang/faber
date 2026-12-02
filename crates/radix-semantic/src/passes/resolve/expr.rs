@@ -765,12 +765,6 @@ fn resolve_est_type_target(
     ty: &TypeExpr,
     errors: &mut Vec<SemanticError>,
 ) {
-    if let TypeExprKind::Named(name, params) = &ty.kind
-        && params.is_empty()
-        && resolver.is_value_class_surface(name.name)
-    {
-        return;
-    }
     if est_target_variant(resolver, ty).is_some() {
         return;
     }

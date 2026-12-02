@@ -1160,18 +1160,8 @@ def render_with_glossary(
     path: str = "",
     locale: str | None = None,
 ) -> str:
-    class_names = {}
-    if locale:
-        pack_path = RADIX / "locale" / locale / "pack.toml"
-        with pack_path.open("rb") as handle:
-            pack = tomllib.load(handle)
-        types = pack.get("types")
-        spelling = types.get("finitus") if isinstance(types, dict) else None
-        if not isinstance(spelling, str) or not spelling:
-            raise SubstitutionError(f"{display_path(pack_path)}: missing types.finitus")
-        class_names["finitus"] = spelling
-    template = mark_template(identity_markdown, keys, frozenset(class_names))
-    rendered = apply_glossary(template, {**glossary, **class_names}, path=path)
+    template = mark_template(identity_markdown, keys)
+    rendered = apply_glossary(template, glossary, path=path)
     if locale:
         rendered = stamp_locale_banner(rendered, locale)
     return rendered

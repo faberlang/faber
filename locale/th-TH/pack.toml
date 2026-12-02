@@ -228,7 +228,6 @@ modulus = "ค่ามอดุลัส"
 saturatus = "อิ่มตัว"
 exactus = "แม่นยำ"
 # Float value class for `is` (`x is finite` / `x not is finite`); not a type.
-finitus = "จำกัด"
 fractus = "เศษ"
 bivalens = "ตรรกะ"
 nihil = "ไม่มี"
@@ -4592,18 +4591,6 @@ help = "ใช้ `⊘` สำหรับการหาร `/` รายสม
 message = "ไม่รองรับ {kind} `%` {kind}; `%` ต้องมีสเกลาร์ด้านใดด้านหนึ่ง"
 help = "ใช้ `%` กับสเกลาร์; ไม่มีการหารเอาเศษรายสมาชิกระหว่าง {kind} สองค่า"
 
-[diagnostics.E1130]
-message = "`{est} {finitus}` ต้องใช้อ็อปแรนด์ทศนิยม แต่พบ `{type}`"
-help = "ทดสอบสเกลาร์ทศนิยมด้วย `x {est} {finitus}` หรือ `x {non} {est} {finitus}`"
-
-[diagnostics.E1131]
-message = "`{est} infinite` ต้องใช้อ็อปแรนด์ทศนิยม แต่พบ `{type}`"
-help = "ทดสอบสเกลาร์ทศนิยมด้วย `x {est} infinite` หรือ `x {non} {est} infinite`"
-
-[diagnostics.E1132]
-message = "`{est} {nonnumerus}` ต้องใช้อ็อปแรนด์ทศนิยม แต่พบ `{type}`"
-help = "ทดสอบสเกลาร์ทศนิยมด้วย `x {est} {nonnumerus}` หรือ `x {non} {est} {nonnumerus}`"
-
 [diagnostics.E1133]
 message = "`{est}` ใช้ทดสอบชนิดข้อมูล แต่ฝั่งขวานี้ระบุชื่อค่า"
 help = "เปรียบเทียบค่าด้วย `≡` หรือ `≢`; ใช้ `{est}` เพื่อทดสอบชนิดข้อมูลเท่านั้น"
@@ -5300,13 +5287,9 @@ help = "ใช้ความกว้างที่จัดแนวตาม
 message = "อาร์กิวเมนต์ชนิด `{rejected}` ไม่ใช่ความกว้างคำสำหรับพารามิเตอร์คำ `{param}`"
 help = "ส่งความกว้างที่จัดแนวตามคำ (`w1`..`w32` หรือ `{verba}<{magnitudo} N>`) สำหรับพารามิเตอร์คำแบบ generic นี้"
 
-
 [diagnostics.E1310]
 message = "จำนวนคำ {count} อยู่นอกช่วงที่อนุญาต `1..=32`"
 help = "ใช้จำนวนคำคงที่ตั้งแต่ 1 ถึง 32 (`w1` ถึง `w32` หรือ `{verba}<{magnitudo} N>`)"
-
-
-
 
 [diagnostics.E1314]
 message = "callee เรียกใช้ไม่ได้"
@@ -7317,6 +7300,9 @@ exemplars = ["./exemplars/salve-munde.th-TH.fab"]
 # only for the technical names en also keeps (rms_norm, rope, gelu, silu,
 # swizzle).
 [intrinsics]
+finite = "จำกัด"
+infinite = "อนันต์"
+nan = "nan"
 # Single-word character predicates retain canonical spellings in this reader.
 digit = "เลข"
 letter = "อักษร"
@@ -7506,7 +7492,6 @@ terminus = "สิ้นสุด"
 coetus = "กลุ่ม"
 nominatus = "กลุ่มชื่อ"
 munita = "เอสเคป"
-
 
 [diagnostics.E1818]
 message = "the indexed tensor axis must be a literal"

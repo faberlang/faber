@@ -1175,7 +1175,6 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     let sym_assign_hint = producer_interner.intern("trim");
     let sym_named_opt = producer_interner.intern("opt_arg");
     let sym_named_nn = producer_interner.intern("nn_arg");
-    let sym_abs = producer_interner.intern("abs");
     let sym_route = producer_interner.intern("/route");
     let sym_neg_float = producer_interner.intern("1.25");
     let sym_raw = producer_interner.intern("raw_element");
@@ -1271,7 +1270,6 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
                     positive: true,
                     expr: Box::new(expr(HirExpressionKind::Path(DefId(1)))),
                     ty: num_ty,
-                    finite_abs: Some(sym_abs),
                 })),
                 span,
             },
@@ -1461,8 +1459,8 @@ fn itera_campi_template_snapshot_rewrites_all_symbol_fields() {
     }
     match &stmts[5].kind {
         HirStatementKind::Expr(e) => match &e.kind {
-            HirExpressionKind::TypeCheck { finite_abs, .. } => {
-                assert_eq!(resolve(finite_abs.expect("finite_abs")), "abs");
+            HirExpressionKind::TypeCheck { positive, .. } => {
+                assert!(*positive);
             }
             other => panic!("unexpected {other:?}"),
         },

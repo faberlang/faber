@@ -31,3 +31,30 @@ fn non_finite_literals_lower_to_float_constants_and_neg_instruction() {
     assert!(dump.contains("const float NaN"), "NaN constant missing: {dump}");
     assert!(dump.contains("neg %"), "negative infinity must use MIR negation: {dump}");
 }
+
+#[test]
+fn float_classification_methods_lower_and_validate_in_mir_with_single_eval() {
+    let source = r"functio next(f64 v) → f64 {
+    redde v
+}
+incipit {
+    sit f16 a ← 1.0
+    sit bf16 b ← 1.0
+    sit f32 c ← ∞
+    sit f64 d ← NaN
+    nota a.finite(), a.infinite(), a.nan()
+    nota b.finite(), b.infinite(), b.nan()
+    nota c.finite(), c.infinite(), c.nan()
+    nota d.finite(), d.infinite(), d.nan()
+    nota next(NaN).nan()
+    nota next(∞).infinite()
+    nota next(1.0).finite()
+}";
+    let unit = analyze(source);
+    let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering and validation succeed");
+    assert!(dump.contains("!= "), "nan() must lower to IEEE self-inequality: {dump}");
+    assert!(
+        dump.contains("absolute("),
+        "finite()/infinite() must lower through absolute(): {dump}"
+    );
+}

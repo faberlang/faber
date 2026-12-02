@@ -274,6 +274,19 @@ pub enum CharClassification {
     Ascii,
 }
 
+/// Identity of an IEEE-754 scalar floating-point classification predicate.
+///
+/// This vocabulary does not by itself admit a method call or provide a MIR operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FloatClassification {
+    /// Neither infinite nor NaN.
+    Finite,
+    /// Positive or negative infinity.
+    Infinite,
+    /// Quiet or signaling NaN.
+    Nan,
+}
+
 /// Untyped identity of a compiler-owned collection, text, interval, or numeric operation.
 ///
 /// Method-call lowering maps the `radix-intrinsics` catalog to these categories; operator and

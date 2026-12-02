@@ -83,7 +83,7 @@ macro_rules! define_diagnostic_registry {
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
 pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[
-    "E0990", "E1158", "E1296", "E1309", "E1311", "E1312", "E1313",
+    "E0990", "E1130", "E1131", "E1132", "E1158", "E1296", "E1309", "E1311", "E1312", "E1313",
 ];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
@@ -1313,9 +1313,6 @@ define_diagnostic_registry! {
     (DynamicReceiverMethodTypeArgs, "E1127", Error),
     (ElementwiseDivisionRequiresGlyph, "E1128", Error),
     (ElementwiseRemainderRequiresScalar, "E1129", Error),
-    (IsFiniteRequiresFloat, "E1130", Error),
-    (IsInfiniteRequiresFloat, "E1131", Error),
-    (IsNanRequiresFloat, "E1132", Error),
     (IsValueRhs, "E1133", Error),
     (ExplicitUnionTypeArgUnsupported, "E1134", Error),
     (ExtendRequiresPlainList, "E1135", Error),
