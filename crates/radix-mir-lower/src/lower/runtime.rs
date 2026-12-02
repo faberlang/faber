@@ -52,24 +52,42 @@ pub(super) enum ListSortDirection {
     /// Unspecialized enclosing `via Dir` parameter inside a generic template.
     Forwarded(Symbol),
 }
+
+/// Resolved layout policy for a tensor `.rope<size D[, via Layout]>` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TensorRopeLayout {
+    Interleaved,
+    Half,
+    /// Unspecialized enclosing `via Layout` parameter inside a generic template.
+    Forwarded(Symbol),
+}
+
+/// Resolved mask policy for a tensor `.softmax[<via Mask>]` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TensorSoftmaxMask {
+    Full,
+    Causal,
+    /// Unspecialized enclosing `via Mask` parameter inside a generic template.
+    Forwarded(Symbol),
+}
 mod tensor_conversion;
 mod text_methods;
 
-/// Semantic validation restricts layout words to interleaved and half.
-pub(super) fn rope_layout_op(layout: &str) -> MirCollectionOp {
-    if layout == "half" {
-        MirCollectionOp::TensorRopeHalf
-    } else {
-        MirCollectionOp::TensorRope
+/// Resolve a canonical rope layout policy word (`interleaved` or `half`).
+pub(super) fn rope_layout_op(layout: &str) -> Option<MirCollectionOp> {
+    match radix_lexer::KeywordId::from_canonical_key(layout) {
+        Some(radix_lexer::KeywordId::Interleaved) => Some(MirCollectionOp::TensorRope),
+        Some(radix_lexer::KeywordId::Half) => Some(MirCollectionOp::TensorRopeHalf),
+        _ => None,
     }
 }
 
-/// Semantic validation restricts mask words to full and causal.
-pub(super) fn softmax_mask_op(mask: &str, base: MirCollectionOp) -> MirCollectionOp {
-    if mask == "causal" {
-        MirCollectionOp::TensorCausalMaskedSoftmax
-    } else {
-        base
+/// Resolve a canonical softmax mask policy word (`full` or `causal`).
+pub(super) fn softmax_mask_op(mask: &str, base: MirCollectionOp) -> Option<MirCollectionOp> {
+    match radix_lexer::KeywordId::from_canonical_key(mask) {
+        Some(radix_lexer::KeywordId::Full) => Some(base),
+        Some(radix_lexer::KeywordId::Causal) => Some(MirCollectionOp::TensorCausalMaskedSoftmax),
+        _ => None,
     }
 }
 
@@ -729,11 +747,22 @@ impl FunctionBuilder<'_> {
             }
         }
 
-        let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
+        let Some(mut op) = self.collection_method_op(receiver, method, args, expr.span) else {
             self.errors
                 .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
             return None;
         };
+
+        let mut deferred_tensor_policy = None;
+        if op == MirCollectionOp::TensorSoftmax {
+            match self.resolve_softmax_mask_policy(generic_args, expr.span)? {
+                TensorSoftmaxMask::Full => {}
+                TensorSoftmaxMask::Causal => op = MirCollectionOp::TensorCausalMaskedSoftmax,
+                TensorSoftmaxMask::Forwarded(policy_param) => {
+                    deferred_tensor_policy = Some((super::MirTensorPolicyOp::SoftmaxMask, policy_param));
+                }
+            }
+        }
 
         // The zero-argument generic reshape gets its shape from the result type, not value args.
         if op == MirCollectionOp::TensorReshape && args.is_empty() {
@@ -1106,6 +1135,9 @@ impl FunctionBuilder<'_> {
             lowered_args.swap(0, 1);
         }
         let value = self.runtime_call_value(MirIntrinsic::Collection(op), lowered_args, call_ty, expr.span);
+        if let Some((policy_op, policy_param)) = deferred_tensor_policy {
+            self.record_deferred_tensor_policy(&value, policy_op, policy_param, expr.span)?;
+        }
         if call_ty != expr_ty && self.types.nullable_inner(expr_ty.semantic_id()) == Some(call_ty.semantic_id()) {
             return Some(self.assign_temp(MirValueKind::Option(MirOptionOp::Some(value)), expr_ty, expr.span));
         }
@@ -1498,21 +1530,127 @@ impl FunctionBuilder<'_> {
             self.errors.push(error);
             return None;
         }
-        if method_name == "softmax" {
-            let mask = match self.resolved_catalog_policy_word(span, "mask", "full") {
-                Ok(mask) => mask,
-                Err(parameter) => {
-                    let parameter = self.unresolved_catalog_policy_operand(parameter);
-                    self.errors.push(MirError::not_yet(
-                        span,
-                        format!("forwarded softmax mask policy `{parameter}` is not specialized yet"),
-                    ));
-                    return None;
-                }
-            };
-            return Some(softmax_mask_op(&mask, op));
-        }
         Some(op)
+    }
+
+    /// Resolve the layout policy for `.rope<size D[, via Layout]>`, allowing a
+    /// forwarded enclosing `via Layout` parameter inside a generic template to
+    /// defer collection-op dispatch until monomorphization or package instantiation.
+    pub(super) fn resolve_rope_layout_policy(
+        &mut self,
+        generic_args: &[TypeId],
+        span: Span,
+    ) -> Option<TensorRopeLayout> {
+        if let Some(interner) = self.context.interner {
+            for &ty in generic_args {
+                if let Type::Param(symbol) = self.types.get(ty)
+                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                {
+                    match rope_layout_op(word) {
+                        Some(MirCollectionOp::TensorRope) => return Some(TensorRopeLayout::Interleaved),
+                        Some(MirCollectionOp::TensorRopeHalf) => return Some(TensorRopeLayout::Half),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        match self.resolved_catalog_policy_word(span, "layout", "interleaved") {
+            Ok(word) => match rope_layout_op(&word) {
+                Some(MirCollectionOp::TensorRope) => Some(TensorRopeLayout::Interleaved),
+                Some(MirCollectionOp::TensorRopeHalf) => Some(TensorRopeLayout::Half),
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, format!("unknown rope layout policy `{word}`")));
+                    None
+                }
+            },
+            Err(Some(param_symbol)) => Some(TensorRopeLayout::Forwarded(param_symbol)),
+            Err(None) => {
+                let parameter = self.unresolved_catalog_policy_operand(None);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded rope layout policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+        }
+    }
+
+    /// Resolve the mask policy for `.softmax[<via Mask>]`, allowing a forwarded
+    /// enclosing `via Mask` parameter inside a generic template to defer
+    /// collection-op dispatch until monomorphization or package instantiation.
+    pub(super) fn resolve_softmax_mask_policy(
+        &mut self,
+        generic_args: &[TypeId],
+        span: Span,
+    ) -> Option<TensorSoftmaxMask> {
+        if let Some(interner) = self.context.interner {
+            for &ty in generic_args {
+                if let Type::Param(symbol) = self.types.get(ty)
+                    && let Some(word) = radix_types::parse_explicit_policy(interner.resolve(*symbol))
+                {
+                    match softmax_mask_op(word, MirCollectionOp::TensorSoftmax) {
+                        Some(MirCollectionOp::TensorSoftmax) => return Some(TensorSoftmaxMask::Full),
+                        Some(MirCollectionOp::TensorCausalMaskedSoftmax) => return Some(TensorSoftmaxMask::Causal),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        match self.resolved_catalog_policy_word(span, "mask", "full") {
+            Ok(word) => match softmax_mask_op(&word, MirCollectionOp::TensorSoftmax) {
+                Some(MirCollectionOp::TensorSoftmax) => Some(TensorSoftmaxMask::Full),
+                Some(MirCollectionOp::TensorCausalMaskedSoftmax) => Some(TensorSoftmaxMask::Causal),
+                _ => {
+                    self.errors
+                        .push(MirError::not_yet(span, format!("unknown softmax mask policy `{word}`")));
+                    None
+                }
+            },
+            Err(Some(param_symbol)) => Some(TensorSoftmaxMask::Forwarded(param_symbol)),
+            Err(None) => {
+                let parameter = self.unresolved_catalog_policy_operand(None);
+                self.errors.push(MirError::not_yet(
+                    span,
+                    format!("forwarded softmax mask policy `{parameter}` is not specialized yet"),
+                ));
+                None
+            }
+        }
+    }
+
+    /// Record a placeholder `.rope` or `.softmax` call whose collection op depends on
+    /// an enclosing `<via>` policy parameter.
+    pub(super) fn record_deferred_tensor_policy(
+        &mut self,
+        value: &MirOperand,
+        op: super::MirTensorPolicyOp,
+        policy_param: Symbol,
+        span: Span,
+    ) -> Option<()> {
+        let MirOperand::Temp(destination) = *value else {
+            self.errors.push(MirError::validation(
+                span,
+                "deferred tensor policy call did not lower to a value temporary",
+            ));
+            return None;
+        };
+        if let Ok(mut queue) = self.context.tensor_edges.pending_tensor_policies.lock() {
+            queue.push(super::PendingTensorPolicy {
+                function: self.signature.parent_function_id,
+                destination,
+                policy_param,
+                op,
+                span,
+            });
+            Some(())
+        } else {
+            self.errors.push(MirError::validation(
+                span,
+                "deferred tensor policy queue was poisoned during lowering",
+            ));
+            None
+        }
     }
 
     /// Read the concrete policy word bound to one catalog generic at this call.

@@ -245,3 +245,76 @@ start {
         "expected sort_unknown_direction, got {errors:?}"
     );
 }
+
+#[test]
+fn package_imported_rope_and_softmax_policy_forwarding_specializes_both_modes() {
+    let util = r#"@ public
+fn apply_rope<size D, via Layout ∈ [interleaved, half]>(
+    tensor<f32, [4]> x,
+    int pos,
+    tensor<f32, [1, 2, 3]> table
+) → tensor<f32, [4]> {
+    return x.rope<size D, via Layout>(pos, table)
+}
+
+@ public
+fn apply_softmax<via Mask ∈ [full, causal]>(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    return x.softmax<via Mask>()
+}
+"#;
+    let main_source = r#"import from "./util" * as utilModule
+
+main {
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
+    print utilModule.apply_rope<size 4, via interleaved>(x, 0, rope_table)
+    print utilModule.apply_rope<size 4, via half>(x, 0, rope_table)
+    let list<f32> mflat ← [0.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, 2]> m ← mflat ↦ tensor<f32, [2, 2]>
+    print utilModule.apply_softmax<via full>(m)
+    print utilModule.apply_softmax<via causal>(m)
+}
+"#;
+    let dir = crate::test_support::test_temp_dir("tensor-policy-forward-link");
+    let entry = write_package(dir.as_ref(), util, main_source, Some("en"));
+    let mut observed_ops = Vec::new();
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |lowered| {
+            for function in &lowered.validated.program().functions {
+                for block in &function.blocks {
+                    for statement in &block.statements {
+                        if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
+                            && let MirIntrinsic::Collection(op) = call.intrinsic
+                        {
+                            observed_ops.push(op);
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .unwrap_or_else(|errors| {
+        panic!("package tensor policy forwarding must lower cleanly, got {errors:?}")
+    });
+    assert!(
+        observed_ops.contains(&radix_mir::MirCollectionOp::TensorRope),
+        "expected TensorRope in linked package MIR: {observed_ops:?}"
+    );
+    assert!(
+        observed_ops.contains(&radix_mir::MirCollectionOp::TensorRopeHalf),
+        "expected TensorRopeHalf in linked package MIR: {observed_ops:?}"
+    );
+    assert!(
+        observed_ops.contains(&radix_mir::MirCollectionOp::TensorSoftmax),
+        "expected TensorSoftmax in linked package MIR: {observed_ops:?}"
+    );
+    assert!(
+        observed_ops.contains(&radix_mir::MirCollectionOp::TensorCausalMaskedSoftmax),
+        "expected TensorCausalMaskedSoftmax in linked package MIR: {observed_ops:?}"
+    );
+}

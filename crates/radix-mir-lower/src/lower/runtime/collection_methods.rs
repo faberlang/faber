@@ -165,18 +165,11 @@ impl FunctionBuilder<'_> {
             ));
             return None;
         }
-        let layout = match self.resolved_catalog_policy_word(expr.span, "layout", "interleaved") {
-            Ok(layout) => layout,
-            Err(parameter) => {
-                let parameter = self.unresolved_catalog_policy_operand(parameter);
-                self.errors.push(MirError::not_yet(
-                    expr.span,
-                    format!("forwarded rope layout policy `{parameter}` is not specialized yet"),
-                ));
-                return None;
-            }
+        let (op, deferred_policy) = match self.resolve_rope_layout_policy(generic_args, expr.span)? {
+            super::TensorRopeLayout::Interleaved => (MirCollectionOp::TensorRope, None),
+            super::TensorRopeLayout::Half => (MirCollectionOp::TensorRopeHalf, None),
+            super::TensorRopeLayout::Forwarded(policy_param) => (MirCollectionOp::TensorRope, Some(policy_param)),
         };
-        let op = super::rope_layout_op(&layout);
         let [pos, rope_table] = args else {
             self.errors.push(MirError::validation(
                 expr.span,
@@ -189,12 +182,16 @@ impl FunctionBuilder<'_> {
         let rope_table = self.lower_expr_value(&rope_table.expr)?;
         let dim = self.lower_rope_dim(method_name, generic_args, expr.span)?;
         let ty = self.expr_ty(expr)?;
-        Some(self.runtime_call_value(
+        let value = self.runtime_call_value(
             MirIntrinsic::Collection(op),
             vec![receiver, pos, dim, rope_table],
             ty,
             expr.span,
-        ))
+        );
+        if let Some(policy_param) = deferred_policy {
+            self.record_deferred_tensor_policy(&value, super::MirTensorPolicyOp::RopeLayout, policy_param, expr.span)?;
+        }
+        Some(value)
     }
 
     /// Read the first explicit size argument as a natural dimension or an interned symbolic

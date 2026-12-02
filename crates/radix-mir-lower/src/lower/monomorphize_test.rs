@@ -279,6 +279,8 @@ fn monomorphization_runaway_local() {
             deferred_tensor_limes: vec![],
             pending_sort_directions: Arc::new(Mutex::new(vec![])),
             deferred_sort_directions: vec![],
+            pending_tensor_policies: Arc::new(Mutex::new(vec![])),
+            deferred_tensor_policies: vec![],
             struct_field_types: None,
             struct_type_params: Default::default(),
         };

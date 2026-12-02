@@ -66,6 +66,7 @@ fn monomorphization_runaway_package() {
             generic_params: FxHashMap::from_iter([(source, params)]),
             tensor_limes_templates: Default::default(),
             sort_direction_templates: vec![],
+            tensor_policy_templates: vec![],
             tensor_edge_policy_providers: vec![],
             function_ids_by_source: Default::default(),
             require_tensor_edge_resolution: false,

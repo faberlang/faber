@@ -557,6 +557,8 @@ fn ensure_instance_failed_specialization_leaves_zero_torn_state() {
         }],
         pending_sort_directions: Arc::new(Mutex::new(vec![])),
         deferred_sort_directions: vec![],
+        pending_tensor_policies: Arc::new(Mutex::new(vec![])),
+        deferred_tensor_policies: vec![],
         struct_field_types: None,
         struct_type_params: Default::default(),
     };

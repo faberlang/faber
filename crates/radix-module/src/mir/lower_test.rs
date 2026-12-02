@@ -7516,3 +7516,123 @@ fn rejects_specialized_conversion_policy_corpus_cases() {
         );
     }
 }
+
+#[test]
+fn lowers_forwarded_rope_layout_policy_parameter_for_both_layouts() {
+    let source = r#"
+fn apply_rope<size D, via Layout ∈ [interleaved, half]>(
+    tensor<f32, [4]> x,
+    int pos,
+    tensor<f32, [1, 2, 3]> table
+) → tensor<f32, [4]> {
+    return x.rope<size D, via Layout>(pos, table)
+}
+
+fn outer_rope<size D, via L ∈ [interleaved, half]>(
+    tensor<f32, [4]> x,
+    int pos,
+    tensor<f32, [1, 2, 3]> table
+) → tensor<f32, [4]> {
+    return apply_rope<size D, via L>(x, pos, table)
+}
+
+main {
+    let list<f32> flat ← [1.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [4]> x ← flat ↦ tensor<f32, [4]>
+    let list<f32> table_flat ← [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let tensor<f32, [1, 2, 3]> rope_table ← table_flat ↦ tensor<f32, [1, 2, 3]>
+    print outer_rope<size 4, via interleaved>(x, 0, rope_table)
+    print outer_rope<size 4, via half>(x, 0, rope_table)
+}
+"#;
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_resolved_locale_pack(pack);
+    let session = Session::new(config.clone());
+    let mut unit =
+        crate::driver::analyze_source(&session, "rope_policy_forward.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+    crate::driver::qualify_for_target(&mut unit, &config, "rope_policy_forward.fab", source)
+        .expect("qualification succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("MIR lowering succeeds for forwarded rope layout policy");
+    let ops: Vec<radix_mir::MirCollectionOp> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            radix_mir::MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
+                radix_mir::MirIntrinsic::Collection(op) => Some(op),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(
+        ops.contains(&radix_mir::MirCollectionOp::TensorRope),
+        "expected TensorRope in specialized MIR: {ops:?}"
+    );
+    assert!(
+        ops.contains(&radix_mir::MirCollectionOp::TensorRopeHalf),
+        "expected TensorRopeHalf in specialized MIR: {ops:?}"
+    );
+}
+
+#[test]
+fn lowers_forwarded_softmax_mask_policy_parameter_for_both_masks() {
+    let source = r#"
+fn apply_softmax<via Mask ∈ [full, causal]>(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    return x.softmax<via Mask>()
+}
+
+fn outer_softmax<via M ∈ [full, causal]>(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
+    return apply_softmax<via M>(x)
+}
+
+main {
+    let list<f32> flat ← [0.0, 0.0, 0.0, 0.0]
+    let tensor<f32, [2, 2]> x ← flat ↦ tensor<f32, [2, 2]>
+    print outer_softmax<via full>(x)
+    print outer_softmax<via causal>(x)
+}
+"#;
+    let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
+    let config = Config::default()
+        .with_target(Target::MirClif)
+        .with_resolved_locale_pack(pack);
+    let session = Session::new(config.clone());
+    let mut unit =
+        crate::driver::analyze_source(&session, "softmax_policy_forward.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+    crate::driver::qualify_for_target(&mut unit, &config, "softmax_policy_forward.fab", source)
+        .expect("qualification succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("MIR lowering succeeds for forwarded softmax mask policy");
+    let ops: Vec<radix_mir::MirCollectionOp> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            radix_mir::MirStatementKind::RuntimeCall { call, .. } => match call.intrinsic {
+                radix_mir::MirIntrinsic::Collection(op) => Some(op),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert!(
+        ops.contains(&radix_mir::MirCollectionOp::TensorSoftmax),
+        "expected TensorSoftmax in specialized MIR: {ops:?}"
+    );
+    assert!(
+        ops.contains(&radix_mir::MirCollectionOp::TensorCausalMaskedSoftmax),
+        "expected TensorCausalMaskedSoftmax in specialized MIR: {ops:?}"
+    );
+}

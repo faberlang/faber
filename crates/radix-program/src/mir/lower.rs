@@ -1686,6 +1686,9 @@ fn rewrite_generic_identity<'a>(
     for site in &mut lowered.tensor_edge_policy_metadata.generic_sorts {
         site.source = rewrite_def(site.source);
     }
+    for site in &mut lowered.tensor_edge_policy_metadata.generic_tensor_policies {
+        site.source = rewrite_def(site.source);
+    }
     for mono in &mut lowered.monomorphizations {
         mono.key.source = rewrite_def(mono.key.source);
     }
@@ -1890,6 +1893,11 @@ fn merge_tensor_edge_policy_metadata(
     for site in &incoming.generic_sorts {
         if !target.generic_sorts.contains(site) {
             target.generic_sorts.push(*site);
+        }
+    }
+    for site in &incoming.generic_tensor_policies {
+        if !target.generic_tensor_policies.contains(site) {
+            target.generic_tensor_policies.push(*site);
         }
     }
 }

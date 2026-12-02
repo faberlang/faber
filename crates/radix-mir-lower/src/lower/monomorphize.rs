@@ -776,6 +776,8 @@ pub(super) struct MonomorphizeOutput {
     pub tensor_limes_templates: Vec<super::MirTensorLimesTemplate>,
     /// Deferred list sort direction sites described relative to original templates.
     pub sort_direction_templates: Vec<super::MirSortDirectionTemplate>,
+    /// Deferred tensor rope/softmax policy sites described relative to original templates.
+    pub tensor_policy_templates: Vec<super::MirTensorPolicyTemplate>,
 }
 
 impl MirLowerer<'_> {
@@ -804,6 +806,7 @@ impl MirLowerer<'_> {
         let generic_params = state.templates.export_generic_params();
         let tensor_limes_templates = state.tensor_limes_templates();
         let sort_direction_templates = state.sort_direction_templates();
+        let tensor_policy_templates = state.tensor_policy_templates();
         let monomorphizations = state
             .worklist
             .into_published()
@@ -816,6 +819,7 @@ impl MirLowerer<'_> {
             generic_params,
             tensor_limes_templates,
             sort_direction_templates,
+            tensor_policy_templates,
         }
     }
 }
@@ -1212,6 +1216,43 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 source,
                 destination: pending.destination,
                 policy_argument,
+            });
+        }
+        templates
+    }
+
+    /// Export deferred tensor rope/softmax policy sites using policy-only argument
+    /// ordinals and template-local destination temporary IDs for package instantiation.
+    fn tensor_policy_templates(&mut self) -> Vec<super::MirTensorPolicyTemplate> {
+        let pending = self.lowerer.deferred_tensor_policies.clone();
+        let mut templates = Vec::with_capacity(pending.len());
+        for pending in pending {
+            let Some(template) = self
+                .templates
+                .templates
+                .values()
+                .find(|template| template.id == pending.function)
+            else {
+                continue;
+            };
+            let Some(source) = template.source else {
+                continue;
+            };
+            let Some(parameters) = self.templates.generic_param_order.get(&source) else {
+                continue;
+            };
+            let Some(policy_argument) = via_param_ordinal(parameters, pending.policy_param) else {
+                self.lowerer.errors.push(MirError::validation(
+                    pending.span,
+                    "deferred tensor policy does not name a via parameter",
+                ));
+                continue;
+            };
+            templates.push(super::MirTensorPolicyTemplate {
+                source,
+                destination: pending.destination,
+                policy_argument,
+                op: pending.op,
             });
         }
         templates
@@ -2549,6 +2590,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         if !self.resolve_deferred_sort_directions(template.id, key, &mut instance, span) {
             return None;
         }
+        if !self.resolve_deferred_tensor_policies(template.id, key, &mut instance, span) {
+            return None;
+        }
         let (device_metadata, prelaunch) = self.stage_prelaunch_instance(
             template.id,
             id,
@@ -2614,6 +2658,113 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             };
             if let Err(error) =
                 super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
+            {
+                self.lowerer.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn resolve_deferred_tensor_policies(
+        &mut self,
+        template_id: MirFunctionId,
+        key: &MirMonomorphizationKey,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let pending: Vec<super::PendingTensorPolicy> = self
+            .lowerer
+            .deferred_tensor_policies
+            .iter()
+            .copied()
+            .filter(|pending| pending.function == template_id)
+            .collect();
+        if pending.is_empty() {
+            return true;
+        }
+        let Some(params) = self.templates.generic_param_order.get(&key.source) else {
+            return true;
+        };
+        for site in pending {
+            let Some(ordinal) = via_param_ordinal(params, site.policy_param) else {
+                self.lowerer.errors.push(MirError::validation(
+                    site.span,
+                    "deferred tensor policy does not name a via parameter",
+                ));
+                return false;
+            };
+            let Some(&policy_sym) = key.policy_args.get(ordinal) else {
+                let kind = match site.op {
+                    super::MirTensorPolicyOp::RopeLayout => "rope layout",
+                    super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
+                };
+                self.lowerer.errors.push(MirError::not_yet(
+                    site.span,
+                    format!(
+                        "forwarded {kind} policy `{}` is not specialized yet",
+                        self.lowerer.interner.resolve(site.policy_param)
+                    ),
+                ));
+                return false;
+            };
+            let word = self.lowerer.interner.resolve(policy_sym);
+            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, site.span) {
+                Ok(op) => op,
+                Err(error) => {
+                    self.lowerer.errors.push(error);
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
+            {
+                self.lowerer.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn resolve_deferred_tensor_policies_with_bindings(
+        &mut self,
+        original_id: MirFunctionId,
+        policy_bindings: &MirPolicyBindings,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let pending: Vec<super::PendingTensorPolicy> = self
+            .lowerer
+            .deferred_tensor_policies
+            .iter()
+            .copied()
+            .filter(|pending| pending.function == original_id)
+            .collect();
+        for site in pending {
+            let Some(&policy_sym) = policy_bindings.get(&site.policy_param) else {
+                let kind = match site.op {
+                    super::MirTensorPolicyOp::RopeLayout => "rope layout",
+                    super::MirTensorPolicyOp::SoftmaxMask => "softmax mask",
+                };
+                self.lowerer.errors.push(MirError::not_yet(
+                    site.span,
+                    format!(
+                        "forwarded {kind} policy `{}` is not specialized yet",
+                        self.lowerer.interner.resolve(site.policy_param)
+                    ),
+                ));
+                return false;
+            };
+            let word = self.lowerer.interner.resolve(policy_sym);
+            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, site.span) {
+                Ok(op) => op,
+                Err(error) => {
+                    self.lowerer.errors.push(error);
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
             {
                 self.lowerer.errors.push(error);
                 return false;
@@ -2959,7 +3110,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         else {
             return true;
         };
-        if candidate.source.is_some() || !function_contains_param(self.types(), candidate) {
+        let has_deferred_tensor_policies = self
+            .lowerer
+            .deferred_tensor_policies
+            .iter()
+            .any(|pending| pending.function == helper);
+        if candidate.source.is_some()
+            || (!function_contains_param(self.types(), candidate) && !has_deferred_tensor_policies)
+        {
             return true;
         }
         let mut clone = candidate.clone();
@@ -2974,6 +3132,11 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return false;
         }
         if !self.specialize_synthetic_callees(&mut clone, bindings, policy_bindings, span, allocation, staged_helpers) {
+            return false;
+        }
+        if has_deferred_tensor_policies
+            && !self.resolve_deferred_tensor_policies_with_bindings(helper, policy_bindings, &mut clone, span)
+        {
             return false;
         }
         staged_helpers.push(clone);

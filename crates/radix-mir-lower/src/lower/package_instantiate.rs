@@ -26,7 +26,7 @@
 
 use super::{
     MirError, MirGenericParam, MirSortDirectionTemplate, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
-    MirTensorEdgePolicySelector, MirTensorLimesTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
+    MirTensorEdgePolicySelector, MirTensorLimesTemplate, MirTensorPolicyTemplate, monomorphize::MAX_MONOMORPHIZATIONS,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::DefId;
@@ -540,6 +540,7 @@ pub fn instantiate_merged_generic_calls_with_existing_monomorphizations(
             .map(|site| ((site.source, site.destination), site))
             .collect(),
         sort_direction_templates: tensor_edge_policy_metadata.generic_sorts.clone(),
+        tensor_policy_templates: tensor_edge_policy_metadata.generic_tensor_policies.clone(),
         tensor_edge_policy_providers: tensor_edge_policy_metadata.providers.clone(),
         function_ids_by_source: program
             .functions
@@ -769,6 +770,8 @@ pub struct PackageInstantiate<'a> {
     pub tensor_limes_templates: FxHashMap<(DefId, radix_mir::MirTempId), MirTensorLimesTemplate>,
     /// Deferred list sort direction sites for generic templates.
     pub sort_direction_templates: Vec<MirSortDirectionTemplate>,
+    /// Deferred tensor rope/softmax policy sites for generic templates.
+    pub tensor_policy_templates: Vec<MirTensorPolicyTemplate>,
     /// Checked portable policy providers; an empty list supplies no candidates for limes
     /// resolution.
     pub tensor_edge_policy_providers: Vec<MirTensorEdgePolicyProvider>,
@@ -1837,6 +1840,9 @@ impl PackageInstantiate<'_> {
         if !self.resolve_sort_directions_for_instance(key, &mut instance, span) {
             return None;
         }
+        if !self.resolve_tensor_policies_for_instance(key, &mut instance, span) {
+            return None;
+        }
         let shape_bindings = self.shape_bindings_from_key(key);
         if !finalize_function(
             self.types,
@@ -2193,6 +2199,44 @@ impl PackageInstantiate<'_> {
             };
             if let Err(error) =
                 super::tensor_edge::apply_deferred_sort_direction(function, site.destination, descending, span)
+            {
+                self.errors.push(error);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn resolve_tensor_policies_for_instance(
+        &mut self,
+        key: &MirMonomorphizationKey,
+        function: &mut MirFunction,
+        span: Span,
+    ) -> bool {
+        let sites: Vec<MirTensorPolicyTemplate> = self
+            .tensor_policy_templates
+            .iter()
+            .copied()
+            .filter(|site| site.source == key.source)
+            .collect();
+        for site in sites {
+            let Some(&policy_sym) = key.policy_args.get(site.policy_argument) else {
+                self.errors.push(MirError::validation(
+                    span,
+                    "generic tensor policy argument is missing from its specialization key",
+                ));
+                return false;
+            };
+            let word = self.interner.resolve(policy_sym);
+            let target_op = match super::tensor_edge::resolve_deferred_tensor_policy_op(site.op, word, span) {
+                Ok(op) => op,
+                Err(error) => {
+                    self.errors.push(error);
+                    return false;
+                }
+            };
+            if let Err(error) =
+                super::tensor_edge::apply_deferred_tensor_policy(function, site.destination, site.op, target_op, span)
             {
                 self.errors.push(error);
                 return false;

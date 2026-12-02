@@ -202,7 +202,29 @@ pub struct MirSortDirectionTemplate {
     pub policy_argument: usize,
 }
 
-/// Provider catalog and template sites needed to resolve deferred generic `limes` and sort calls.
+/// Which tensor intrinsic collection operation awaits a concrete `<via>` policy witness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirTensorPolicyOp {
+    /// `.rope<size D, via Layout>`: `interleaved` → `TensorRope`, `half` → `TensorRopeHalf`.
+    RopeLayout,
+    /// `.softmax<via Mask>`: `full` → `TensorSoftmax`, `causal` → `TensorCausalMaskedSoftmax`.
+    SoftmaxMask,
+}
+
+/// One deferred `.rope<size D, via Layout>` or `.softmax<via Mask>` call located in a generic MIR template.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MirTensorPolicyTemplate {
+    /// Template source identity, rewritten to the package namespace at link.
+    pub source: DefId,
+    /// Function-local destination temporary locating the placeholder `MirCollectionOp` call.
+    pub destination: MirTempId,
+    /// Zero-based index among policy arguments in `MirMonomorphizationKey::policy_args`.
+    pub policy_argument: usize,
+    /// Which tensor policy operation (`RopeLayout` or `SoftmaxMask`) this site dispatches.
+    pub op: MirTensorPolicyOp,
+}
+
+/// Provider catalog and template sites needed to resolve deferred generic `limes`, sort, and tensor-policy calls.
 ///
 /// `LoweredMirUnit` carries these beside the MIR program and generic templates. Package linking
 /// remaps nominal/callback/template definitions and merges complete equal rows before specialization.
@@ -223,6 +245,8 @@ pub struct MirTensorEdgePolicyMetadata {
     pub generic_limes: Vec<MirTensorLimesTemplate>,
     /// Deferred list sort direction sites retained for generic templates with `via Dir` parameters.
     pub generic_sorts: Vec<MirSortDirectionTemplate>,
+    /// Deferred tensor rope/softmax policy sites retained for generic templates with `<via>` parameters.
+    pub generic_tensor_policies: Vec<MirTensorPolicyTemplate>,
 }
 
 /// Expand a placeholder `MirCollectionOp::Sort` writing to `destination` into a stable
@@ -334,6 +358,55 @@ pub(super) fn apply_deferred_sort_direction(
     Err(super::MirError::validation(
         span,
         "deferred list sort placeholder was not found in specialized function",
+    ))
+}
+
+/// Resolve a canonical policy word for a deferred tensor policy op, failing closed on any unknown word.
+pub(super) fn resolve_deferred_tensor_policy_op(
+    op: MirTensorPolicyOp,
+    word: &str,
+    span: radix_lexer::Span,
+) -> Result<radix_mir::MirCollectionOp, super::MirError> {
+    match op {
+        MirTensorPolicyOp::RopeLayout => super::runtime::rope_layout_op(word)
+            .ok_or_else(|| super::MirError::not_yet(span, format!("unknown rope layout policy `{word}`"))),
+        MirTensorPolicyOp::SoftmaxMask => {
+            super::runtime::softmax_mask_op(word, radix_mir::MirCollectionOp::TensorSoftmax)
+                .ok_or_else(|| super::MirError::not_yet(span, format!("unknown softmax mask policy `{word}`")))
+        }
+    }
+}
+
+/// Rewrite the placeholder `MirCollectionOp` writing to `destination` to `target_op`.
+///
+/// The placeholder must still match the expected family (`TensorRope` for `RopeLayout`,
+/// `TensorSoftmax` for `SoftmaxMask`); missing or mutated placeholders fail closed.
+pub(super) fn apply_deferred_tensor_policy(
+    function: &mut radix_mir::MirFunction,
+    destination: MirTempId,
+    op: MirTensorPolicyOp,
+    target_op: radix_mir::MirCollectionOp,
+    span: radix_lexer::Span,
+) -> Result<(), super::MirError> {
+    let expected_placeholder = match op {
+        MirTensorPolicyOp::RopeLayout => radix_mir::MirCollectionOp::TensorRope,
+        MirTensorPolicyOp::SoftmaxMask => radix_mir::MirCollectionOp::TensorSoftmax,
+    };
+    for block in &mut function.blocks {
+        for statement in &mut block.statements {
+            if let radix_mir::MirStatementKind::RuntimeCall { destination: Some(place), call } = &mut statement.kind
+                && place.base == radix_mir::MirPlaceBase::Temp(destination)
+                && place.projections.is_empty()
+                && call.intrinsic == radix_mir::MirIntrinsic::Collection(expected_placeholder)
+            {
+                call.intrinsic = radix_mir::MirIntrinsic::Collection(target_op);
+                return Ok(());
+            }
+        }
+    }
+    Err(super::MirError::validation(
+        span,
+        "deferred tensor policy placeholder was not found in specialized function",
     ))
 }
 

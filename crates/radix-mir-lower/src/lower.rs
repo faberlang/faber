@@ -144,6 +144,7 @@ use state::{
 pub use tensor_edge::{
     MirSortDirectionTemplate, MirTensorEdgeAppliedArg, MirTensorEdgePolicyMetadata, MirTensorEdgePolicyProvider,
     MirTensorEdgePolicySelector, MirTensorEdgeShapeIdentity, MirTensorEdgeTypeIdentity, MirTensorLimesTemplate,
+    MirTensorPolicyOp, MirTensorPolicyTemplate,
 };
 use tensor_edge::{portable_tensor_edge_policy_providers, portable_tensor_edge_type_identity};
 
@@ -710,6 +711,8 @@ pub fn lower_analyzed_unit(
         deferred_tensor_limes: Vec::new(),
         pending_sort_directions: Arc::new(Mutex::new(Vec::new())),
         deferred_sort_directions: Vec::new(),
+        pending_tensor_policies: Arc::new(Mutex::new(Vec::new())),
+        deferred_tensor_policies: Vec::new(),
         struct_field_types: None,
         struct_type_params: FxHashMap::default(),
     };
@@ -723,6 +726,7 @@ pub fn lower_analyzed_unit(
             generic_params,
             tensor_limes_templates,
             sort_direction_templates,
+            tensor_policy_templates,
         } = lowerer.monomorphize();
         let monomorphization_errors = std::mem::take(&mut lowerer.errors);
         if !monomorphization_errors.is_empty() {
@@ -797,6 +801,7 @@ pub fn lower_analyzed_unit(
                 providers: tensor_edge_policy_providers,
                 generic_limes: tensor_limes_templates,
                 generic_sorts: sort_direction_templates,
+                generic_tensor_policies: tensor_policy_templates,
             },
             validated,
             companions: radix_mir::device::MirCompanionMap::default(),
@@ -1856,6 +1861,10 @@ struct MirLowerer<'a> {
     pending_sort_directions: Arc<Mutex<Vec<PendingSortDirection>>>,
     /// Deferred list sort sites drained after body lowering for monomorphization and export.
     deferred_sort_directions: Vec<PendingSortDirection>,
+    /// Deferred tensor rope/softmax policy sites recorded while lowering generic bodies with `<via>`.
+    pending_tensor_policies: Arc<Mutex<Vec<PendingTensorPolicy>>>,
+    /// Deferred tensor policy sites drained after body lowering for monomorphization and export.
+    deferred_tensor_policies: Vec<PendingTensorPolicy>,
     /// Struct field types collected during the body-lowering walk and retained for generic
     /// monomorphization, avoiding a second HIR traversal.
     struct_field_types: Option<Arc<FxHashMap<DefId, FxHashMap<Symbol, MirType>>>>,
@@ -1879,6 +1888,17 @@ struct PendingSortDirection {
     function: MirFunctionId,
     destination: MirTempId,
     policy_param: Symbol,
+    span: Span,
+}
+
+/// A placeholder `.rope` or `.softmax` collection call in a generic template awaiting its
+/// concrete `<via>` layout or mask witness.
+#[derive(Debug, Clone, Copy)]
+struct PendingTensorPolicy {
+    function: MirFunctionId,
+    destination: MirTempId,
+    policy_param: Symbol,
+    op: MirTensorPolicyOp,
     span: Span,
 }
 
@@ -2049,6 +2069,10 @@ impl<'a> MirLowerer<'a> {
         if let Ok(mut pending_sorts) = self.pending_sort_directions.lock() {
             self.deferred_sort_directions
                 .extend(pending_sorts.drain(..));
+        }
+        if let Ok(mut pending_policies) = self.pending_tensor_policies.lock() {
+            self.deferred_tensor_policies
+                .extend(pending_policies.drain(..));
         }
         let pending = if let Ok(mut pending) = self.pending_tensor_limes.lock() {
             std::mem::take(&mut *pending)
@@ -2623,6 +2647,7 @@ impl<'a> MirLowerer<'a> {
             policies: Arc::clone(&body_ctx.tensor_edge_policies),
             pending_limes: Arc::clone(&self.pending_tensor_limes),
             pending_sort_directions: Arc::clone(&self.pending_sort_directions),
+            pending_tensor_policies: Arc::clone(&self.pending_tensor_policies),
         };
         body_ctx.context_maps.builder_context(
             self.interner,
@@ -3252,6 +3277,7 @@ pub(in crate::lower) struct TensorEdgeLoweringContext {
     pub(in crate::lower) policies: Arc<radix_hir::TensorEdgePolicyTable>,
     pub(in crate::lower) pending_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
     pub(in crate::lower) pending_sort_directions: Arc<Mutex<Vec<PendingSortDirection>>>,
+    pub(in crate::lower) pending_tensor_policies: Arc<Mutex<Vec<PendingTensorPolicy>>>,
 }
 
 impl Default for TensorEdgeLoweringContext {
@@ -3260,6 +3286,7 @@ impl Default for TensorEdgeLoweringContext {
             policies: Arc::new(radix_hir::TensorEdgePolicyTable::default()),
             pending_limes: Arc::new(Mutex::new(Vec::new())),
             pending_sort_directions: Arc::new(Mutex::new(Vec::new())),
+            pending_tensor_policies: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
