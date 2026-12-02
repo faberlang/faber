@@ -29,6 +29,7 @@ mod debug_cli_test;
 mod device_buffer_reuse;
 mod device_kernels_debug_test;
 mod distributed_sum_kir_test;
+mod dynamic_gather_device_test;
 mod emit_fhir_integration_test;
 mod emit_fhir_without_feature_test;
 mod emit_integration_test;
