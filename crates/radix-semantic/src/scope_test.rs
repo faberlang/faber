@@ -1284,7 +1284,13 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![
-                    (function, FileExportSnapshot::Function(sig.clone())),
+                    (
+                        function,
+                        FileExportSnapshot::Function(FuncSig {
+                            is_static: true,
+                            ..sig.clone()
+                        }),
+                    ),
                     (
                         genus,
                         FileExportSnapshot::Struct {
@@ -1329,6 +1335,16 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         Some("pending host dispatch")
     );
     let again = resolver.to_snapshot();
+    let function_sig = again.file_interfaces[0]
+        .1
+        .exports
+        .iter()
+        .find_map(|(member, export)| match export {
+            FileExportSnapshot::Function(sig) if *member == function => Some(sig),
+            _ => None,
+        })
+        .expect("function export restored");
+    assert!(function_sig.is_static);
     let genus_export = again.file_interfaces[0]
         .1
         .exports
@@ -1339,6 +1355,7 @@ fn resolver_snapshot_round_trips_unimplemented_gates_for_functions_and_methods()
         })
         .expect("struct export restored");
     assert_eq!(genus_export[0].unavailable, gate());
+    assert!(!genus_export[0].sig.is_static);
     assert_eq!(
         again.file_interfaces[0].1.unavailable,
         vec![(function, gate())]

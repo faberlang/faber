@@ -3063,6 +3063,32 @@ fn func_sig_readonly_subtyping_lattice() {
 }
 
 #[test]
+fn func_sig_static_defaults_when_missing_from_named_snapshot() {
+    let types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let sig = FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret: number,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: true,
+    };
+    let mut value = serde_json::to_value(&sig).unwrap();
+    assert!(
+        serde_json::from_value::<FuncSig>(value.clone())
+            .unwrap()
+            .is_static
+    );
+    value.as_object_mut().unwrap().remove("is_static");
+    assert!(!serde_json::from_value::<FuncSig>(value).unwrap().is_static);
+}
+
+#[test]
 fn func_sig_static_subtyping_lattice() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);

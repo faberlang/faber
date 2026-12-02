@@ -2073,8 +2073,22 @@ fn function_export_valid_generic_param_name_loads() {
         selective_shader_contract_roles: Vec::new(),
     };
 
-    let bytes = encode(&artifact).expect("encode artifact");
-    decode(&bytes).expect("a valid generic-param name must keep loading");
+    for is_static in [false, true] {
+        let FileExportSnapshot::Function(sig) =
+            &mut artifact.resolver.file_interfaces[0].1.exports[0].1
+        else {
+            panic!("expected function export");
+        };
+        sig.is_static = is_static;
+        let bytes = encode(&artifact).expect("encode artifact");
+        let decoded = decode(&bytes).expect("a valid generic-param name must keep loading");
+        let FileExportSnapshot::Function(decoded_sig) =
+            &decoded.resolver.file_interfaces[0].1.exports[0].1
+        else {
+            panic!("expected function export");
+        };
+        assert_eq!(decoded_sig.is_static, is_static);
+    }
 }
 
 /// An inferred set-cell literal (`_ [ … ]`) is rewritten to a `Conversio`

@@ -228,6 +228,29 @@ fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
     }
 }
 
+#[test]
+fn callable_static_qualifier_survives_snapshot_and_import() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let resolver = Resolver::new();
+    let mut sig = twin_sig(&mut types, &mut interner);
+    for is_static in [false, true] {
+        sig.is_static = is_static;
+        let callable =
+            snapshot_interface_callable_with_resolver(&sig, &types, &interner, &resolver)
+                .expect("signature snapshot");
+        assert_eq!(callable.is_static, is_static);
+        let imported = import_interface_callable_with_resolver(
+            &callable,
+            &mut types,
+            &mut interner,
+            &resolver,
+        )
+        .expect("signature import");
+        assert_eq!(imported.is_static, is_static);
+    }
+}
+
 /// The twin signature snapshots as an `InterfaceCallable` whose ordered size
 /// parameters and `InterfaceIndexSnapshot::Param` shape witnesses survive
 /// verbatim, with the device contract left unpopulated (KPC-WIRE owns that
