@@ -16,13 +16,13 @@ fn initializer(source: &str) -> ExprKind {
     init.kind
 }
 
-fn issue_span(source: &str, issue: &str) -> u32 {
+fn issue_span(source: &str, id: radix_diagnostics::DiagnosticId) -> u32 {
     let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
-        .find(|err| crate::test_support::has_arg(err, "issue", issue))
-        .unwrap_or_else(|| panic!("expected {issue}, got {:?}", result.errors));
+        .find(|err| err.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got {:?}", result.errors));
     err.span.start
 }
 
@@ -76,14 +76,20 @@ fn parenthesized_format_is_a_plain_operand() {
 #[test]
 fn chained_format_is_rejected_at_the_second_pilcrow() {
     let source = "sit _ v ← x ¶ \"a\" ¶ \"b\"";
-    assert_eq!(issue_span(source, "format_chained"), offset(source, "¶"));
+    assert_eq!(
+        issue_span(source, radix_diagnostics::DiagnosticId::FormatChained),
+        offset(source, "¶")
+    );
 }
 
 #[test]
 fn computed_spec_is_rejected() {
     let source = "sit _ v ← x ¶ spec";
     assert_eq!(
-        issue_span(source, "format_spec_not_literal"),
+        issue_span(
+            source,
+            radix_diagnostics::DiagnosticId::FormatSpecNotLiteral
+        ),
         offset(source, "spec")
     );
 }
@@ -92,7 +98,10 @@ fn computed_spec_is_rejected() {
 fn parenthesized_spec_is_rejected() {
     let source = "sit _ v ← x ¶ (\".2\")";
     assert_eq!(
-        issue_span(source, "format_spec_not_literal"),
+        issue_span(
+            source,
+            radix_diagnostics::DiagnosticId::FormatSpecNotLiteral
+        ),
         offset(source, "(")
     );
 }

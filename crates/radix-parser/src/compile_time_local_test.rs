@@ -6,7 +6,7 @@
 //! pattern with `=` are PARSE010 errors with named issues. The English
 //! spelling (`const T x = e`) parses to the same tree.
 
-use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
+use crate::test_support::{parse_ok_la, parse_program_la};
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AstMutability, BindingPattern, StmtKind, VarDecl};
@@ -67,16 +67,16 @@ fn first_local(result: &ParseResult) -> &VarDecl {
     decl
 }
 
-fn single_issue(result: &ParseResult, issue: &str) {
+fn single_issue(result: &ParseResult, id: radix_diagnostics::DiagnosticId) {
     let matching = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", issue))
+        .filter(|err| err.diagnostic_id == Some(id))
         .collect::<Vec<_>>();
     assert_eq!(
         matching.len(),
         1,
-        "expected one {issue} error, got {:?}",
+        "expected one {id:?} error, got {:?}",
         result.errors
     );
     assert_eq!(matching[0].kind, ParseErrorKind::DeclarationInvalid);
@@ -117,13 +117,22 @@ fn arrow_initializer_stays_a_runtime_store() {
 #[test]
 fn varia_with_equals_is_rejected() {
     let latin = parse_program_la("functio f() → vacuum { varia numerus n = 7 }");
-    single_issue(&latin, "varia_compile_time_initializer");
+    single_issue(
+        &latin,
+        radix_diagnostics::DiagnosticId::MutCompileTimeInitializer,
+    );
     let english = parse_en("fn f() → void { mut int n = 7 }");
-    single_issue(&english, "varia_compile_time_initializer");
+    single_issue(
+        &english,
+        radix_diagnostics::DiagnosticId::MutCompileTimeInitializer,
+    );
 }
 
 #[test]
 fn destructuring_with_equals_is_rejected() {
     let result = parse_program_la("functio f(lista<numerus> xs) → vacuum { fixum [a, b] = xs }");
-    single_issue(&result, "compile_time_requires_name");
+    single_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::CompileTimeRequiresName,
+    );
 }

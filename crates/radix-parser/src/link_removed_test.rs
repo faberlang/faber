@@ -13,7 +13,7 @@ use radix_syntax::{ClassMemberKind, StmtKind};
 fn link_field_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Animal {\n    nexum numerus aetas = 3\n}",
-        ParseExpectation::Args(&[("issue", "nexum_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NexumRemoved),
     );
     assert_parse_error_matches_la(
         "genus Animal {\n    nexum numerus aetas = 3\n}",
@@ -25,7 +25,7 @@ fn link_field_reports_the_removal_diagnostic() {
 fn link_after_fixum_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Animal {\n    fixum nexum textus nomen = \"leo\"\n}",
-        ParseExpectation::Args(&[("issue", "nexum_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NexumRemoved),
     );
 }
 
@@ -33,7 +33,7 @@ fn link_after_fixum_reports_the_removal_diagnostic() {
 fn link_generic_field_reports_the_removal_diagnostic() {
     assert_parse_error_matches_la(
         "genus Grex {\n    nexum lista<numerus> aetates\n}",
-        ParseExpectation::Args(&[("issue", "nexum_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NexumRemoved),
     );
 }
 

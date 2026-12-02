@@ -1,7 +1,7 @@
 //! Parser pins for the contextual `ordinata via Direction` sort expression.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue_la, assert_parse_error_matches_la, parse_ok_la,
+    ParseExpectation, assert_parse_error_id_la, assert_parse_error_matches_la, parse_ok_la,
     parse_program_la,
 };
 use radix_syntax::{ExprKind, SortDirection, SortExpr, SortSourceMode, StmtKind};
@@ -60,17 +60,17 @@ fn sort_body_binds_the_element_and_returns_the_key() {
 
 #[test]
 fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
-    for (source, issue) in [
+    for (source, id) in [
         (
             "functio t(lista<numerus> xs) → lista<numerus> { ordinata ex xs }",
-            "sort_requires_via",
+            radix_diagnostics::DiagnosticId::SortRequiresVia,
         ),
         (
             "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ascendens xs }",
-            "sort_requires_source",
+            radix_diagnostics::DiagnosticId::SortRequiresSource,
         ),
     ] {
-        assert_parse_error_issue_la(source, issue);
+        assert_parse_error_id_la(source, id);
     }
 
     let (program, interner) = first_sort(
@@ -86,7 +86,10 @@ fn sort_head_requires_via_source_and_parses_unknown_word_as_param() {
 #[test]
 fn sort_via_rejects_claimed_non_direction_keyword() {
     let source = "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ex ex xs }";
-    assert_parse_error_issue_la(source, "sort_unknown_direction");
+    crate::test_support::assert_parse_error_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::ParseSortUnknownDirection,
+    );
     assert_parse_error_matches_la(
         source,
         ParseExpectation::Arg {
@@ -105,10 +108,8 @@ fn itera_binder_is_not_claimed_as_a_sort_body() {
     );
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     assert!(
-        result.errors[0]
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "itera_source_sort_reduce_unbound")
+        result.errors[0].diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopSourceSortReduceUnbound)
     );
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -142,8 +143,8 @@ fn sort_words_and_list_method_remain_contextual_identifiers() {
 
 #[test]
 fn sort_via_rejects_operator_glyph() {
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "functio t(lista<numerus> xs) → lista<numerus> { ordinata via ∑ ex xs }",
-        "sort_unknown_direction",
+        radix_diagnostics::DiagnosticId::ParseSortUnknownDirection,
     );
 }

@@ -4,7 +4,6 @@
 
 use super::Parser;
 use crate::{ParseError, ParseErrorKind, ParseOptions};
-use radix_diagnostics::DiagnosticArg;
 use radix_lexer::TokenKind;
 
 fn parser(source: &str) -> Parser {
@@ -13,9 +12,9 @@ fn parser(source: &str) -> Parser {
     Parser::new(lexed.tokens, lexed.interner, ParseOptions::default())
 }
 
-fn assert_issue(error: &ParseError, issue: &str) {
+fn assert_issue(error: &ParseError, id: radix_diagnostics::DiagnosticId) {
     assert_eq!(error.kind, ParseErrorKind::Expected);
-    assert_eq!(error.args, vec![DiagnosticArg::new("issue", issue)]);
+    assert_eq!(error.diagnostic_id, Some(id));
 }
 
 #[test]
@@ -30,7 +29,7 @@ fn generic_type_closers_emit_the_type_contract_issue() {
     ] {
         let mut parser = parser(source);
         let error = parser.parse_type().expect_err(source);
-        assert_issue(&error, "type_arguments_end");
+        assert_issue(&error, radix_diagnostics::DiagnosticId::TypeArgumentsEnd);
         assert_eq!(error.span, parser.current_span());
     }
 }
@@ -39,29 +38,38 @@ fn generic_type_closers_emit_the_type_contract_issue() {
 fn construction_type_closer_uses_the_same_issue() {
     let mut parser = parser("numerus");
     let error = parser.finish_tuple_type_args_list().expect_err("missing >");
-    assert_issue(&error, "type_arguments_end");
+    assert_issue(&error, radix_diagnostics::DiagnosticId::TypeArgumentsEnd);
 }
 
 #[test]
 fn function_type_boundaries_emit_distinct_issues() {
-    for (source, issue) in [
-        ("numerus", "function_type_start"),
-        ("(numerus", "function_type_parameters_end"),
-        ("() numerus", "function_type_return_arrow"),
+    for (source, id) in [
+        (
+            "numerus",
+            radix_diagnostics::DiagnosticId::FunctionTypeStart,
+        ),
+        (
+            "(numerus",
+            radix_diagnostics::DiagnosticId::FunctionTypeParametersEnd,
+        ),
+        (
+            "() numerus",
+            radix_diagnostics::DiagnosticId::FunctionTypeReturnArrow,
+        ),
     ] {
         let error = parser(source).parse_func_type().expect_err(source);
-        assert_issue(&error, issue);
+        assert_issue(&error, id);
     }
 }
 
 #[test]
 fn shape_closers_preserve_their_grammar_context() {
-    for (source, issue) in [
-        ("[2", "shape_dimensions_end"),
-        ("(2", "shape_parenthesis_end"),
+    for (source, id) in [
+        ("[2", radix_diagnostics::DiagnosticId::ShapeDimensionsEnd),
+        ("(2", radix_diagnostics::DiagnosticId::ShapeParenthesisEnd),
     ] {
         let error = parser(source).parse_shape().expect_err(source);
-        assert_issue(&error, issue);
+        assert_issue(&error, id);
     }
 }
 
@@ -69,28 +77,25 @@ fn shape_closers_preserve_their_grammar_context() {
 fn issue_expectation_does_not_recover_facts_from_prose() {
     // Some contracts are protected by caller lookahead. Exercise their missing
     // token boundary directly without weakening that grammar guard.
-    for (kind, id, issue) in [
+    for (kind, id) in [
         (
             TokenKind::LtAscii,
             radix_diagnostics::DiagnosticId::NumericWrapperStart,
-            "numeric_wrapper_start",
         ),
         (
             TokenKind::Colon,
             radix_diagnostics::DiagnosticId::TupleTypeLabelSeparator,
-            "tuple_type_label_separator",
         ),
         (
             TokenKind::Colon,
             radix_diagnostics::DiagnosticId::RatioTypeLabelSeparator,
-            "ratio_type_label_separator",
         ),
     ] {
         let mut parser = parser("+");
         let span = parser.current_span();
         let error = parser.expect_issue(&kind, id).expect_err("missing token");
         assert_eq!(error.diagnostic_id, Some(id));
-        assert_issue(&error, issue);
+        assert_issue(&error, id);
         assert_eq!(error.span, span);
         assert_eq!(parser.current_span(), span, "failure must not consume");
     }

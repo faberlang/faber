@@ -16,10 +16,10 @@ use radix_syntax::{AnnotationKind, StmtKind};
 fn rejects_same_line_bare_annotation_before_functio() {
     assert_parse_error_matches_la(
         "@ memento functio f() → vacuum { }",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ memento"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ memento")],
+        ),
     );
 }
 
@@ -27,10 +27,10 @@ fn rejects_same_line_bare_annotation_before_functio() {
 fn rejects_same_line_marker_annotation_before_functio() {
     assert_parse_error_matches_la(
         "@ publica functio f() → vacuum { }",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ publica"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ publica")],
+        ),
     );
 }
 
@@ -38,10 +38,10 @@ fn rejects_same_line_marker_annotation_before_functio() {
 fn rejects_same_line_conversion_marker_before_functio() {
     assert_parse_error_matches_la(
         "@ conversio functio f(Source err) → Dest { redde finge From(err) }",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ conversio"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ conversio")],
+        ),
     );
 }
 

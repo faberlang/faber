@@ -21,7 +21,7 @@ enum Expect {
     Trailing(&'static str),
     Missing(&'static str),
     Inserted(&'static str),
-    FixedIssue(&'static str),
+    FixedIssue(radix_diagnostics::DiagnosticId),
     Rejected,
 }
 
@@ -63,11 +63,11 @@ const fn inserted(row: u8, position: &'static str, source: &'static str) -> Case
     }
 }
 
-const fn fixed_issue(row: u8, issue: &'static str, source: &'static str) -> Case {
+const fn fixed_issue(row: u8, id: radix_diagnostics::DiagnosticId, source: &'static str) -> Case {
     Case {
         row,
         source,
-        expect: Expect::FixedIssue(issue),
+        expect: Expect::FixedIssue(id),
     }
 }
 
@@ -179,7 +179,7 @@ functio f() → vacuum { }"#,
     accept(12, "@ nucleum { }\nfunctio k() → vacuum { }"),
     fixed_issue(
         12,
-        "nucleum_fragment_mode_retired",
+        radix_diagnostics::DiagnosticId::KernelFragmentModeRetired,
         "@ nucleum { fragment = verum }\nfunctio k() → vacuum { }",
     ),
     // 13. generic declaration parameters
@@ -300,7 +300,7 @@ functio f() → vacuum { }"#,
     accept(27, "functio f(atomic<i32> cell) → vacuum { }"),
     fixed_issue(
         27,
-        "atomic_single_element",
+        radix_diagnostics::DiagnosticId::AtomicSingleElement,
         "functio f(atomic<i32, u32> cell) → vacuum { }",
     ),
     // 28. promissum<T> alternate (comma forbidden; uses ⇥)
@@ -310,14 +310,14 @@ functio f() → vacuum { }"#,
     ),
     fixed_issue(
         28,
-        "promissum_alternate_uses_exit_arrow",
+        radix_diagnostics::DiagnosticId::PromiseAlternateUsesExitArrow,
         "functio f(promissum<numerus, textus> future) → vacuum { }",
     ),
     // 29. tensor-family element/figura pair
     accept(29, "functio f(tensor<f32, [2, 3]> value) → vacuum { }"),
     fixed_issue(
         29,
-        "tensor_figura_after_element",
+        radix_diagnostics::DiagnosticId::TensorShapeAfterElement,
         "functio f(tensor<f32> value) → vacuum { }",
     ),
     rejected(29, "functio f(tensor<f32, [2, 3],> value) → vacuum { }"),
@@ -427,15 +427,21 @@ fn comma_law_matrix_reject_cases_match_family() {
         let result = parse_program_la(case.source);
         let ok = match case.expect {
             Expect::Accept => continue,
-            Expect::Trailing(position) => {
-                has_issue_at(&result, "item_list_trailing_comma", position)
-            }
-            Expect::Missing(position) => {
-                has_issue_at(&result, "item_list_missing_separator", position)
-            }
-            Expect::Inserted(position) => {
-                has_issue_at(&result, "declaration_block_comma", position)
-            }
+            Expect::Trailing(position) => has_issue_at(
+                &result,
+                radix_diagnostics::DiagnosticId::ItemListTrailingComma,
+                position,
+            ),
+            Expect::Missing(position) => has_issue_at(
+                &result,
+                radix_diagnostics::DiagnosticId::ItemListMissingSeparator,
+                position,
+            ),
+            Expect::Inserted(position) => has_issue_at(
+                &result,
+                radix_diagnostics::DiagnosticId::DeclarationBlockComma,
+                position,
+            ),
             Expect::FixedIssue(issue) => has_issue(&result, issue),
             Expect::Rejected => !result.errors.is_empty(),
         };
@@ -453,18 +459,22 @@ fn comma_law_matrix_reject_cases_match_family() {
     );
 }
 
-fn has_issue_at(result: &crate::ParseResult, issue: &str, position: &str) -> bool {
+fn has_issue_at(
+    result: &crate::ParseResult,
+    id: radix_diagnostics::DiagnosticId,
+    position: &str,
+) -> bool {
     result
         .errors
         .iter()
-        .any(|error| has_arg(error, "issue", issue) && has_arg(error, "position", position))
+        .any(|error| error.diagnostic_id == Some(id) && has_arg(error, "position", position))
 }
 
-fn has_issue(result: &crate::ParseResult, issue: &str) -> bool {
+fn has_issue(result: &crate::ParseResult, id: radix_diagnostics::DiagnosticId) -> bool {
     result
         .errors
         .iter()
-        .any(|error| has_arg(error, "issue", issue))
+        .any(|error| error.diagnostic_id == Some(id))
 }
 
 fn has_arg(error: &crate::ParseError, name: &str, value: &str) -> bool {

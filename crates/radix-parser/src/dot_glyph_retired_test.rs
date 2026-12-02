@@ -4,18 +4,13 @@ use crate::ParseResult;
 use crate::test_support::parse_program_la;
 use radix_syntax::{BinOp, ExprKind, StmtKind};
 
-const ISSUE: &str = "dot_glyph_retired";
+const ID: radix_diagnostics::DiagnosticId = radix_diagnostics::DiagnosticId::DotGlyphRetired;
 
 fn retired_errors(result: &ParseResult) -> Vec<&crate::ParseError> {
     result
         .errors
         .iter()
-        .filter(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == ISSUE)
-        })
+        .filter(|error| error.diagnostic_id == Some(ID))
         .collect()
 }
 

@@ -10,7 +10,7 @@
 //! like the other parser tests (`fractus`, `int` are that pack's spellings);
 //! an en source behaves identically for its own type spellings.
 
-use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
+use crate::test_support::parse_ok_la;
 
 #[test]
 fn multiplicative_after_conversion_is_refused_by_name() {
@@ -21,7 +21,10 @@ fn multiplicative_after_conversion_is_refused_by_name() {
         "sit _ n ← s ↦ fractus + 2.0",
         "sit _ n ← s ↦ fractus - 2.0",
     ] {
-        assert_parse_error_issue_la(source, "conversio_before_binary_operator");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::ConversionBeforeBinaryOperator,
+        );
     }
 }
 

@@ -79,17 +79,12 @@ fn parse_la(source: &str) -> ParseResult {
 
 fn issue_args<'a>(
     result: &'a ParseResult,
-    issue: &str,
+    id: radix_diagnostics::DiagnosticId,
 ) -> Option<&'a [radix_diagnostics::DiagnosticArg]> {
     result
         .errors
         .iter()
-        .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|error| error.diagnostic_id == Some(id))
         .map(|error| error.args.as_slice())
 }
 
@@ -134,8 +129,11 @@ fn en_record_refuses_each_latin_field_word_by_name() {
         ("omnia", r#"import { from = "norma:text", omnia = t }"#),
     ] {
         let result = parse_en(source);
-        let args = issue_args(&result, "wrong_locale_import_field")
-            .unwrap_or_else(|| panic!("{latin}: expected wrong-locale error: {:?}", result.errors));
+        let args = issue_args(
+            &result,
+            radix_diagnostics::DiagnosticId::WrongLocaleImportField,
+        )
+        .unwrap_or_else(|| panic!("{latin}: expected wrong-locale error: {:?}", result.errors));
         assert_eq!(arg(args, "field"), Some(latin));
         let expected = EN_ROWS
             .iter()
@@ -149,24 +147,30 @@ fn en_record_refuses_each_latin_field_word_by_name() {
 fn en_record_still_reports_a_word_that_is_no_field_as_unknown() {
     let result = parse_en(r#"import { from = "norma:text", alienum = 5 }"#);
     assert!(
-        issue_args(&result, "unknown_import_field").is_some(),
+        issue_args(&result, radix_diagnostics::DiagnosticId::UnknownImportField).is_some(),
         "{:?}",
         result.errors
     );
-    assert!(issue_args(&result, "wrong_locale_import_field").is_none());
+    assert!(
+        issue_args(
+            &result,
+            radix_diagnostics::DiagnosticId::WrongLocaleImportField
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn la_record_refuses_the_en_field_words_as_unknown() {
     let result = parse_la(r#"importa { from = "norma:text" }"#);
     assert!(
-        issue_args(&result, "unknown_import_field").is_some(),
+        issue_args(&result, radix_diagnostics::DiagnosticId::UnknownImportField).is_some(),
         "{:?}",
         result.errors
     );
     let result = parse_la(r#"importa { ex = "norma:text", name = text }"#);
     assert!(
-        issue_args(&result, "unknown_import_field").is_some(),
+        issue_args(&result, radix_diagnostics::DiagnosticId::UnknownImportField).is_some(),
         "{:?}",
         result.errors
     );
@@ -176,7 +180,11 @@ fn la_record_refuses_the_en_field_words_as_unknown() {
 fn en_record_reports_a_missing_source_after_en_field_words() {
     let result = parse_en(r#"import { name = text }"#);
     assert!(
-        issue_args(&result, "missing_import_source").is_some(),
+        issue_args(
+            &result,
+            radix_diagnostics::DiagnosticId::MissingImportSource
+        )
+        .is_some(),
         "{:?}",
         result.errors
     );

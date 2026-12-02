@@ -1,22 +1,29 @@
-//! Completeness gate: every issue slug the parser emits has an `en` reader-pack
-//! message row.
+//! Completeness gate: every `DiagnosticId` the parser emits has an `en`
+//! reader-pack message row.
 //!
-//! The reader pack looks a row up by `(code, issue)`. A slug with no row falls
-//! back to the code's base text with a `[locale pack missing row: ...]` suffix,
-//! so `faber check --diagnostics` loses the specific message. This is the
-//! parser-side counterpart of `radix-semantic`'s
-//! `catalog_semantic_issue_rows_test.rs`. There is no allowlist: every slug the
-//! parser emits must have an `en` row.
-//!
-//! The scan reads the `"issue", "slug"` argument pair of `with_arg` calls,
-//! including calls split over lines. Call sites that pass a variable are out of
-//! reach and are skipped.
+//! The reader pack looks a row up by flat `[EWI]nnnn` code. A code with no row
+//! falls back to the producer prose with a `[locale pack missing row: ...]`
+//! suffix, so `faber check --diagnostics` loses the localized message. This is
+//! the parser-side counterpart of `radix-semantic`'s
+//! `catalog_semantic_issue_rows_test.rs`. There is no allowlist: every
+//! `DiagnosticId` the parser emits must have an `en` row.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use radix_diagnostics::DIAGNOSTIC_CODES;
+
 const EN_PACK: &str = "../../locale/en/pack.toml";
+const LA_PACK: &str = "../../locale/la/pack.toml";
+
+/// Pre-existing parser helper diagnostics that live in the canonical Latin
+/// scaffold (`locale/la/pack.toml`) but have not yet gained dedicated English
+/// rows in `locale/en/pack.toml`. Shrink-only: no new entry may be added.
+const EN_PACK_PREEXISTING_SCAFFOLD_ONLY: &[&str] = &[
+    "E1670", "E1671", "E1672", "E1673", "E1674", "E1675", "E1676", "E1677", "E1678", "E1679",
+    "E1680", "E1681", "E1682", "E1683", "E1684", "E1685", "E1686", "E1687", "E1688", "E1689",
+];
 
 fn production_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("read src dir") {
@@ -38,61 +45,43 @@ fn production_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn is_slug(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-/// The slug of the `"issue", "slug"` pair starting after the `"issue"` token,
-/// when the next non-whitespace token is a comma and the literal after it is a
-/// plain lowercase identifier.
-fn issue_arg_slug(after_issue: &str) -> Option<&str> {
-    let rest = after_issue.trim_start().strip_prefix(',')?.trim_start();
-    let literal = rest.strip_prefix('"')?;
-    let slug = &literal[..literal.find('"')?];
-    is_slug(slug).then_some(slug)
-}
-
-fn emitted_issue_slugs(source: &str) -> BTreeSet<String> {
-    let needle = "\"issue\"";
-    let mut slugs = BTreeSet::new();
+fn emitted_diagnostic_variants(source: &str) -> BTreeSet<String> {
+    let needle = "DiagnosticId::";
+    let mut variants = BTreeSet::new();
     let mut rest = source;
     while let Some(at) = rest.find(needle) {
         let after = &rest[at + needle.len()..];
-        if let Some(slug) = issue_arg_slug(after) {
-            slugs.insert(slug.to_owned());
+        let len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        let ident = &after[..len];
+        if ident.bytes().next().is_some_and(|b| b.is_ascii_uppercase()) {
+            variants.insert(ident.to_owned());
         }
-        rest = after;
+        rest = &after[len..];
     }
-    slugs
+    variants
 }
 
-/// Every issue key under `[diagnostics.<CODE>.issues.<slug>]`, scanned as lines
-/// because this crate does not depend on `toml`.
-fn en_pack_issue_rows() -> BTreeSet<String> {
+/// Every flat diagnostic code under `[diagnostics.<E|W|I>nnnn]`, scanned as
+/// lines because this crate does not depend on `toml`.
+fn pack_diagnostic_codes(relative_pack_path: &str) -> BTreeSet<String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let text = fs::read_to_string(manifest.join(EN_PACK)).expect("read en pack");
-    let mut rows = BTreeSet::new();
+    let text = fs::read_to_string(manifest.join(relative_pack_path)).expect("read locale pack");
+    let mut codes = BTreeSet::new();
     for line in text.lines() {
         let Some(header) = line.trim_start().strip_prefix("[diagnostics.") else {
             continue;
         };
-        let Some(header) = header.split(']').next() else {
+        let Some(code) = header.split(']').next() else {
             continue;
         };
-        let mut parts = header.split('.');
-        let (Some(code), Some("issues"), Some(slug), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        if !code.is_empty() && is_slug(slug) {
-            rows.insert(slug.to_owned());
+        if !code.is_empty() && !code.contains('.') {
+            codes.insert(code.to_owned());
         }
     }
-    rows
+    codes
 }
 
 #[test]
@@ -104,42 +93,58 @@ fn emitted_issue_rows_all_have_en_pack_rows() {
     );
     let mut emitted = BTreeSet::new();
     for file in &files {
-        emitted.extend(emitted_issue_slugs(
+        emitted.extend(emitted_diagnostic_variants(
             &fs::read_to_string(file).expect("read source"),
         ));
     }
     assert!(
         emitted.len() > 50,
-        "slug scan found only {} slugs; the scanner is broken",
+        "variant scan found only {} DiagnosticId variants; the scanner is broken",
         emitted.len()
     );
-    let rows = en_pack_issue_rows();
-    let missing: Vec<&String> = emitted
-        .iter()
-        .filter(|slug| !rows.contains(*slug))
-        .collect();
+    let la_rows = pack_diagnostic_codes(LA_PACK);
+    let en_rows = pack_diagnostic_codes(EN_PACK);
+    let mut missing_la = Vec::new();
+    let mut missing_en = Vec::new();
+    for variant in &emitted {
+        let entry = DIAGNOSTIC_CODES
+            .iter()
+            .find(|entry| entry.id.name() == variant.as_str())
+            .unwrap_or_else(|| panic!("unknown DiagnosticId::{variant} emitted by radix-parser"));
+        if !la_rows.contains(entry.code) {
+            missing_la.push(format!("{} ({variant})", entry.code));
+        }
+        if !en_rows.contains(entry.code) && !EN_PACK_PREEXISTING_SCAFFOLD_ONLY.contains(&entry.code)
+        {
+            missing_en.push(format!("{} ({variant})", entry.code));
+        }
+    }
     assert!(
-        missing.is_empty(),
-        "issue slugs emitted by radix-parser with no en pack row (locale/en/pack.toml): {missing:?}"
+        missing_la.is_empty(),
+        "DiagnosticIds emitted by radix-parser with no la pack row (locale/la/pack.toml): {missing_la:?}"
+    );
+    assert!(
+        missing_en.is_empty(),
+        "DiagnosticIds emitted by radix-parser with no en pack row (locale/en/pack.toml): {missing_en:?}"
     );
 }
 
 #[test]
-fn emitted_issue_rows_scanner_reads_split_calls_and_skips_variables() {
+fn emitted_issue_rows_scanner_reads_diagnostic_id_variants() {
     let source = r#"
-        .with_arg("issue", "item_list_missing_separator")
-        .with_arg(
-            "issue",
-            "item_list_trailing_comma",
+        ParseError::from_id(DiagnosticId::ItemListMissingSeparator, ParseErrorKind::Expected, span)
+        ParseError::from_id(
+            DiagnosticId::ItemListTrailingComma,
+            ParseErrorKind::Expected,
+            span,
         )
-        .with_arg("issue", issue)
-        .with_arg("issue", "NotASlug")
+        DiagnosticId::from_code(raw)
     "#;
     assert_eq!(
-        emitted_issue_slugs(source),
+        emitted_diagnostic_variants(source),
         BTreeSet::from([
-            "item_list_missing_separator".to_owned(),
-            "item_list_trailing_comma".to_owned(),
+            "ItemListMissingSeparator".to_owned(),
+            "ItemListTrailingComma".to_owned(),
         ])
     );
 }

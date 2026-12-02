@@ -474,7 +474,10 @@ fn rejects_type_or_size_param_after_via_param() {
         "functio bad<via V, magnitudo N>(numerus x) → numerus { redde x }",
         "functio bad<via V, fractus F>(F x) → F { redde x }",
     ] {
-        crate::test_support::assert_parse_error_issue_la(source, "generic_param_after_via");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::GenericParamAfterVia,
+        );
     }
 }
 
@@ -557,21 +560,21 @@ fn parses_via_param_domain_as_named_enum_or_member_list() {
 
 #[test]
 fn rejects_non_member_via_param_defaults() {
-    crate::test_support::assert_parse_error_issue_la(
+    crate::test_support::assert_parse_error_id_la(
         "functio bad<via V = 42>(numerus x) → numerus { redde x }",
-        "generic_default_wrong_class",
+        radix_diagnostics::DiagnosticId::GenericDefaultWrongClass,
     );
-    crate::test_support::assert_parse_error_issue_la(
+    crate::test_support::assert_parse_error_id_la(
         "functio bad<via V = >(numerus x) → numerus { redde x }",
-        "generic_default_missing_value",
+        radix_diagnostics::DiagnosticId::GenericDefaultMissingValue,
     );
 }
 
 #[test]
 fn rejects_non_trailing_default_after_via_default() {
-    crate::test_support::assert_parse_error_issue_la(
+    crate::test_support::assert_parse_error_id_la(
         "functio bad<T, via V = summa, via W>(T x) → T { redde x }",
-        "generic_default_not_trailing",
+        radix_diagnostics::DiagnosticId::GenericDefaultNotTrailing,
     );
 }
 
@@ -581,7 +584,10 @@ fn rejects_trailing_via_policy_after_call_while_preserving_conversion_and_next_l
         "incipit { sit numerus x ← f(1) via summa }",
         "incipit { sit numerus x ← receiver.method(1) via max }",
     ] {
-        crate::test_support::assert_parse_error_issue_la(source, "call_trailing_via_policy");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::CallTrailingViaPolicy,
+        );
     }
     // Conversion `via` clauses around policy-generic calls still parse cleanly.
     let conv = parse_ok_la("sit u32 x ↤ f<via summa>(v) via le");
@@ -660,7 +666,10 @@ fn indexed_calls_reject_trailing_policy_without_affecting_conversion() {
         "incipit { sit _ x ← dst.scatter(axis 1, ids, src) via summa }",
         "incipit { sit _ x ← src.gather(axis 1, ids) via summa }",
     ] {
-        crate::test_support::assert_parse_error_issue_la(source, "call_trailing_via_policy");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::CallTrailingViaPolicy,
+        );
     }
     let result = parse_ok_la("sit u32 x ↤ dst.scatter<via summa>(axis 1, ids, src) via le");
     assert!(result.success());

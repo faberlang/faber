@@ -22,7 +22,9 @@ fn nested_error_span(source: &str, inner: &str) {
     let err = result
         .errors
         .iter()
-        .find(|err| crate::test_support::has_arg(err, "issue", "conditional_nested"))
+        .find(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::ConditionalNested)
+        })
         .unwrap_or_else(|| panic!("expected conditional_nested, got {:?}", result.errors));
     let start = u32::try_from(source.find(inner).expect("inner in source")).expect("fits");
     assert_eq!(

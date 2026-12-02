@@ -61,16 +61,21 @@ fn body(statement: &str) -> String {
 }
 
 /// The single error with this issue, asserted for `keyword` and `name`.
-fn assert_issue(result: &ParseResult, issue: &str, keyword: &str, name: Option<&str>) {
+fn assert_issue(
+    result: &ParseResult,
+    id: radix_diagnostics::DiagnosticId,
+    keyword: &str,
+    name: Option<&str>,
+) {
     let matching = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", issue))
+        .filter(|err| err.diagnostic_id == Some(id))
         .collect::<Vec<_>>();
     assert_eq!(
         matching.len(),
         1,
-        "expected one {issue}: {:?}",
+        "expected one {id:?}: {:?}",
         result.errors
     );
     assert!(has_arg(matching[0], "keyword", keyword), "{matching:?}");
@@ -94,19 +99,34 @@ fn first_local(result: &ParseResult) -> &radix_syntax::VarDecl {
 #[test]
 fn runtime_const_is_retired_in_latin() {
     let result = parse_program_la(&body("fixum numerus x ← 5"));
-    assert_issue(&result, "runtime_const_retired", "fixum", Some("x"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RuntimeConstRetired,
+        "fixum",
+        Some("x"),
+    );
 }
 
 #[test]
 fn runtime_const_is_retired_in_english_and_names_the_pack_spelling() {
     let result = parse_en(&body("const int x ← 5"));
-    assert_issue(&result, "runtime_const_retired", "const", Some("x"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RuntimeConstRetired,
+        "const",
+        Some("x"),
+    );
 }
 
 #[test]
 fn deferred_runtime_const_is_retired_too() {
     let result = parse_en(&body("const int x"));
-    assert_issue(&result, "runtime_const_retired", "const", Some("x"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RuntimeConstRetired,
+        "const",
+        Some("x"),
+    );
 }
 
 #[test]
@@ -179,7 +199,12 @@ fn a_declaration_without_a_type_slot_is_named() {
         ("let x ↤ s", "let", "x"),
     ] {
         let result = parse_en(&body(statement));
-        assert_issue(&result, "binding_type_slot_required", keyword, Some(name));
+        assert_issue(
+            &result,
+            radix_diagnostics::DiagnosticId::BindingTypeSlotRequired,
+            keyword,
+            Some(name),
+        );
     }
     for (statement, keyword, name) in [
         ("sit x ← 5", "sit", "x"),
@@ -191,7 +216,12 @@ fn a_declaration_without_a_type_slot_is_named() {
         let result = parse_program_la(&format!(
             "functio f() → numerus {{\n    {statement}\n    redde 0\n}}"
         ));
-        assert_issue(&result, "binding_type_slot_required", keyword, Some(name));
+        assert_issue(
+            &result,
+            radix_diagnostics::DiagnosticId::BindingTypeSlotRequired,
+            keyword,
+            Some(name),
+        );
     }
 }
 
@@ -214,10 +244,10 @@ fn a_binder_takes_no_type_slot() {
     }
     let english = parse_en(&binder_body("for range 0‥3 let i { tacet }"));
     assert!(
-        !english
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "binding_type_slot_required")),
+        !english.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::BindingTypeSlotRequired
+        )),
         "{:?}",
         english.errors
     );
@@ -232,7 +262,12 @@ fn typed_let_may_defer_its_initializer() {
 #[test]
 fn a_lone_mode_word_after_let_is_the_missing_slot_name() {
     let result = parse_en(&body("let copy ← 1"));
-    assert_issue(&result, "binding_type_slot_required", "let", Some("copy"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::BindingTypeSlotRequired,
+        "let",
+        Some("copy"),
+    );
     let result = parse_en(&body("let _ copy ← 1"));
     assert!(result.success(), "{:?}", result.errors);
 }
@@ -240,7 +275,12 @@ fn a_lone_mode_word_after_let_is_the_missing_slot_name() {
 #[test]
 fn old_var_spelling_is_retired_and_parsed_as_mut() {
     let result = parse_en(&body("var int x ← 5"));
-    assert_issue(&result, "var_retired", "var", Some("x"));
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::VarRetired,
+        "var",
+        Some("x"),
+    );
     assert_eq!(first_local(&result).mutability, Mutability::Mutable);
 }
 
@@ -265,10 +305,10 @@ fn ref_local_reads_through_a_place() {
 fn a_lone_ref_stays_an_identifier() {
     let result = parse_en(&body("ref ← 1"));
     assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "ref_local_requires_initializer")),
+        !result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::RefLocalRequiresInitializer
+        )),
         "{:?}",
         result.errors
     );
@@ -277,19 +317,34 @@ fn a_lone_ref_stays_an_identifier() {
 #[test]
 fn ref_local_without_an_initializer_is_named() {
     let result = parse_en(&body("ref int cur"));
-    assert_issue(&result, "ref_local_requires_initializer", "ref", None);
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RefLocalRequiresInitializer,
+        "ref",
+        None,
+    );
 }
 
 #[test]
 fn ref_local_with_a_value_marker_is_named() {
     let result = parse_en(&body("ref int cur ← copy head"));
-    assert_issue(&result, "ref_local_value_marker", "ref", None);
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RefLocalValueMarker,
+        "ref",
+        None,
+    );
 }
 
 #[test]
 fn ref_local_cannot_destructure() {
     let result = parse_en(&body("ref int [a, b] ← head"));
-    assert_issue(&result, "ref_local_requires_name", "ref", None);
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::RefLocalRequiresName,
+        "ref",
+        None,
+    );
 }
 
 // BINDER POSITIONS
@@ -337,7 +392,12 @@ fn a_const_binder_is_retired_in_each_binder_position() {
         "sit numerus n ← reducta via summa ex xs apud [i] fixum s { redde s }",
     ] {
         let result = parse_program_la(&binder_body_la(source));
-        assert_issue(&result, "binder_fixum_retired", "fixum", None);
+        assert_issue(
+            &result,
+            radix_diagnostics::DiagnosticId::BinderConstRetired,
+            "fixum",
+            None,
+        );
     }
 }
 
@@ -345,20 +405,35 @@ fn a_const_binder_is_retired_in_each_binder_position() {
 fn a_const_binder_in_a_match_arm_is_retired() {
     let source = "discerne x {\n    casu Punctum fixum a, b { tacet }\n}";
     let result = parse_program_la(&binder_body_la(source));
-    assert_issue(&result, "binder_fixum_retired", "fixum", None);
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::BinderConstRetired,
+        "fixum",
+        None,
+    );
 }
 
 #[test]
 fn a_const_binder_is_retired_in_english() {
     let result = parse_en(&binder_body("const [a, b] ← pair"));
-    assert_issue(&result, "binder_fixum_retired", "const", None);
+    assert_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::BinderConstRetired,
+        "const",
+        None,
+    );
 }
 
 #[test]
 fn a_ref_binder_is_refused() {
     for source in ["itera ex xs de x { tacet }", "ex punctum de x, y"] {
         let result = parse_program_la(&binder_body_la(source));
-        assert_issue(&result, "ref_binder_refused", "de", None);
+        assert_issue(
+            &result,
+            radix_diagnostics::DiagnosticId::RefBinderRefused,
+            "de",
+            None,
+        );
     }
 }
 
@@ -370,10 +445,10 @@ fn a_let_binder_pattern_list_keeps_the_cum_separator_law() {
     let comma = "discerne x {\n    casu Circulus sit r, Quadratum sit a { tacet }\n}";
     let result = parse_program_la(&binder_body_la(comma));
     assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "discerne_pattern_comma_retired")),
+        result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::MatchPatternCommaRetired
+        )),
         "{:?}",
         result.errors
     );
@@ -426,9 +501,19 @@ fn a_const_field_modifier_is_the_type_level_constant() {
 #[test]
 fn a_ref_field_modifier_is_refused() {
     let english = parse_en("class P {\n    ref int x\n}\n");
-    assert_issue(&english, "ref_field_refused", "ref", None);
+    assert_issue(
+        &english,
+        radix_diagnostics::DiagnosticId::RefFieldRefused,
+        "ref",
+        None,
+    );
     let latin = parse_program_la("genus P {\n    de numerus x\n}\n");
-    assert_issue(&latin, "ref_field_refused", "de", None);
+    assert_issue(
+        &latin,
+        radix_diagnostics::DiagnosticId::RefFieldRefused,
+        "de",
+        None,
+    );
 }
 
 #[test]
@@ -440,10 +525,10 @@ fn a_retired_field_word_followed_by_a_modifier_is_a_repeat() {
     ] {
         let result = parse_program_la(source);
         assert!(
-            result
-                .errors
-                .iter()
-                .any(|err| has_arg(err, "issue", "field_modifier_repeated")),
+            result.errors.iter().any(|err| crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::FieldModifierRepeated
+            )),
             "{source}: {:?}",
             result.errors
         );

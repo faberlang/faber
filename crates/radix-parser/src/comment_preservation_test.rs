@@ -175,10 +175,8 @@ fn comment_between_annotation_lines() {
         result.errors
     );
     assert!(
-        result.errors[0]
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "invalid_comment_placement"),
+        result.errors[0].diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::CommentPlacementInvalid),
         "{:?}",
         result.errors[0].args
     );

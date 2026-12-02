@@ -27,19 +27,31 @@ fn filum_group_directive_parses() {
 fn filum_other_word_is_refused_by_name() {
     assert_parse_error_matches_la(
         "itera ex t apud [i] filum f sit v { tacet }",
-        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ThreadModeUnknown,
+            &[("word", "f")],
+        ),
     );
     assert_parse_error_matches_la(
         "itera ex t apud [i] filum outer sit v { tacet }",
-        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "outer")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ThreadModeUnknown,
+            &[("word", "outer")],
+        ),
     );
     assert_parse_error_matches_la(
         "redde reducta via summa ex t apud [i] filum f sit s { redde s }",
-        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ThreadModeUnknown,
+            &[("word", "f")],
+        ),
     );
     assert_parse_error_matches_la(
         "redde scan via summa ex t apud [i] filum f sit k { redde k }",
-        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "f")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ThreadModeUnknown,
+            &[("word", "f")],
+        ),
     );
 }
 
@@ -47,15 +59,18 @@ fn filum_other_word_is_refused_by_name() {
 fn filum_missing_word_is_refused_by_name() {
     assert_parse_error_matches_la(
         "itera ex t apud [i] filum { tacet }",
-        ParseExpectation::Args(&[("issue", "thread_mode_missing")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ThreadModeMissing),
     );
     assert_parse_error_matches_la(
         "redde reducta via summa ex t apud [i] filum { redde 1 }",
-        ParseExpectation::Args(&[("issue", "thread_mode_missing")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ThreadModeMissing),
     );
     assert_parse_error_matches_la(
         "redde scan via summa ex t apud [i] filum sit k { redde k }",
-        ParseExpectation::Args(&[("issue", "thread_mode_unknown"), ("word", "sit")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ThreadModeUnknown,
+            &[("word", "sit")],
+        ),
     );
 }
 

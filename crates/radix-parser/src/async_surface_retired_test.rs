@@ -1,7 +1,6 @@
 //! PARSE010 gates for the retired glued English async vocabulary.
 
-use crate::{ParseError, ParseErrorKind, ParseOptions, ParseResult, parse_with_options};
-use radix_diagnostics::DiagnosticArg;
+use crate::{ParseErrorKind, ParseOptions, ParseResult, parse_with_options};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 
 struct EnglishAsyncPack;
@@ -48,21 +47,14 @@ fn parse_en(source: &str) -> ParseResult {
     )
 }
 
-fn issue(error: &ParseError) -> Option<&str> {
-    error
-        .args
-        .iter()
-        .find(|arg: &&DiagnosticArg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-fn assert_retired(source: &str, expected: &str) {
+fn assert_retired(source: &str, expected: radix_diagnostics::DiagnosticId) {
     let parsed = parse_en(source);
     assert!(
         parsed.errors.iter().any(|error| {
-            error.kind == ParseErrorKind::DeclarationInvalid && issue(error) == Some(expected)
+            error.kind == ParseErrorKind::DeclarationInvalid
+                && error.diagnostic_id == Some(expected)
         }),
-        "expected {expected} for {source:?}, got {:?}",
+        "expected {expected:?} for {source:?}, got {:?}",
         parsed.errors
     );
 }
@@ -70,10 +62,22 @@ fn assert_retired(source: &str, expected: &str) {
 #[test]
 fn glued_async_statement_words_have_named_retirement_diagnostics() {
     for (source, expected) in [
-        ("await_const int value ← future", "await_const_retired"),
-        ("await_var int value ← future", "await_var_retired"),
-        ("return_await future", "return_await_retired"),
-        ("async_main { }", "async_main_retired"),
+        (
+            "await_const int value ← future",
+            radix_diagnostics::DiagnosticId::AwaitConstRetired,
+        ),
+        (
+            "await_var int value ← future",
+            radix_diagnostics::DiagnosticId::AwaitVarRetired,
+        ),
+        (
+            "return_await future",
+            radix_diagnostics::DiagnosticId::ReturnAwaitRetired,
+        ),
+        (
+            "async_main { }",
+            radix_diagnostics::DiagnosticId::AsyncMainRetired,
+        ),
     ] {
         assert_retired(source, expected);
     }
@@ -83,21 +87,24 @@ fn glued_async_statement_words_have_named_retirement_diagnostics() {
 fn glued_async_generator_posture_has_named_retirement_diagnostic() {
     assert_retired(
         "fn stream() async_generator → int { }",
-        "async_generator_retired",
+        radix_diagnostics::DiagnosticId::AsyncGeneratorRetired,
     );
 }
 
 #[test]
 fn posture_annotations_have_named_retirement_diagnostics() {
     for (source, expected) in [
-        ("@ future\nfn task() async { }", "future_annotation_retired"),
+        (
+            "@ future\nfn task() async { }",
+            radix_diagnostics::DiagnosticId::FutureAnnotationRetired,
+        ),
         (
             "@ future { }\nfn task() async { }",
-            "future_annotation_retired",
+            radix_diagnostics::DiagnosticId::FutureAnnotationRetired,
         ),
         (
             "@ cursor\nfn stream() generator { }",
-            "cursor_annotation_retired",
+            radix_diagnostics::DiagnosticId::CursorAnnotationRetired,
         ),
     ] {
         assert_retired(source, expected);

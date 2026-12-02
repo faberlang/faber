@@ -7,7 +7,7 @@
 //! stays legal.
 
 use crate::ParseErrorKind;
-use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
+use crate::test_support::{parse_ok_la, parse_program_la};
 
 /// Each declaration form the rule covers, spelled as a complete top-level item.
 const DECLARATIONS: &[&str] = &[
@@ -26,7 +26,12 @@ fn assert_rejected_as_nested(source: &str) {
     let nested = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", "declaration_not_top_level"))
+        .filter(|err| {
+            crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::DeclarationNotTopLevel,
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         nested.len(),

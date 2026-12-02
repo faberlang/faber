@@ -196,7 +196,8 @@ fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
     ] {
         let result = parse_en(source);
         assert!(
-            issue(&result, "issue", "range_start_required"),
+            result.errors.iter().any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangeStartRequired)),
             "{source}: {:?}",
             result.errors
         );
@@ -213,11 +214,21 @@ fn range_words_refuse_expression_primary_but_remain_identifiers_across_lines() {
     assert_eq!(program.statements.len(), 2);
 
     let result = parse_en("let _ r ← exclusive print");
-    assert!(!issue(&result, "issue", "range_start_required"));
+    assert!(
+        !result
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangeStartRequired))
+    );
 
     let result = parse_program_la("nota x ∈ usque 1024");
     assert!(
-        issue(&result, "issue", "range_start_required"),
+        result
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangeStartRequired)),
         "{:?}",
         result.errors
     );
@@ -276,7 +287,10 @@ fn unbounded_loop_heads_parse_and_implied_infinity_is_refused() {
     ] {
         let result = parse_en(source);
         assert!(
-            issue(&result, "issue", "implied_range_infinity_refused"),
+            result.errors.iter().any(|err| {
+                err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ImpliedRangeInfinityRefused)
+            }),
             "{source}: {:?}",
             result.errors
         );
@@ -293,8 +307,8 @@ fn unsupported_infix_range_identifiers_require_binder_introducer() {
                 .errors
                 .iter()
                 .any(|error| error.kind == crate::ParseErrorKind::Expected
-                    && error.args.iter().any(|arg| arg.name == "issue"
-                        && arg.value == "itera_binder_introducer_required")),
+                    && error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopBinderIntroducerRequired)),
             "{word}: {:?}",
             result.errors
         );

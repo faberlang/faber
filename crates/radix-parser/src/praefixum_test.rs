@@ -26,10 +26,8 @@ fn constant_initializer_parses_block_body() {
 fn retired_expression_form_gets_migration_diagnostic() {
     let result = parse_program_la("fixum numerus N = praefixum(4 * 1024)\n");
     assert!(
-        result.errors.iter().any(|err| err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "praefixum_expression_form_retired")),
+        result.errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ComptimeExpressionFormRetired)),
         "got {:?}",
         result.errors
     );

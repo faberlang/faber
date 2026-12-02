@@ -9,7 +9,7 @@
 //! use `cum`/`omnia`; the English cases map the same identities to
 //! `with`/`all`. Assertions pin `issue` and structure, never prose.
 
-use crate::test_support::{has_arg, parse_ok_la, parse_program_la, symbol_name};
+use crate::test_support::{parse_ok_la, parse_program_la, symbol_name};
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{Expr, ExprKind, Pattern, PatternBind, StmtKind};
@@ -53,27 +53,22 @@ fn parse_en(source: &str) -> ParseResult {
     parse(lex_with_locale_pack(source, &EnDiscernePack))
 }
 
-fn issues(result: &ParseResult) -> Vec<String> {
+fn issues(result: &ParseResult) -> Vec<radix_diagnostics::DiagnosticId> {
     result
         .errors
         .iter()
-        .filter_map(|err| {
-            err.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|err| err.diagnostic_id)
         .collect()
 }
 
-fn only_issue(result: &ParseResult, issue: &str) {
+fn only_issue(result: &ParseResult, id: radix_diagnostics::DiagnosticId) {
     assert_eq!(
         result.errors.len(),
         1,
-        "expected exactly one error ({issue}), got {:?}",
+        "expected exactly one error ({id:?}), got {:?}",
         result.errors
     );
-    assert!(has_arg(&result.errors[0], "issue", issue));
+    assert_eq!(result.errors[0].diagnostic_id, Some(id));
 }
 
 fn discerne_of(result: &ParseResult) -> &radix_syntax::MatchStmt {
@@ -107,7 +102,10 @@ fn cum_separates_header_subjects_and_arm_patterns() {
 #[test]
 fn header_comma_is_one_named_diagnostic_and_recovers_as_cum() {
     let result = parse_program_la("discerne a, b { casu x cum y { } }");
-    only_issue(&result, "discerne_subject_comma_retired");
+    only_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::MatchSubjectCommaRetired,
+    );
     let stmt = discerne_of(&result);
     assert_eq!(subject_names(&result, &stmt.subjects), ["a", "b"]);
     assert_eq!(stmt.arms[0].patterns.len(), 2);
@@ -116,7 +114,10 @@ fn header_comma_is_one_named_diagnostic_and_recovers_as_cum() {
 #[test]
 fn arm_comma_is_one_named_diagnostic_and_recovers_as_cum() {
     let result = parse_program_la("discerne a cum b { casu x, y { } }");
-    only_issue(&result, "discerne_pattern_comma_retired");
+    only_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::MatchPatternCommaRetired,
+    );
     assert_eq!(discerne_of(&result).arms[0].patterns.len(), 2);
 }
 
@@ -126,8 +127,8 @@ fn each_comma_diagnostic_is_reported_once_per_position() {
     assert_eq!(
         issues(&result),
         [
-            "discerne_subject_comma_retired",
-            "discerne_pattern_comma_retired"
+            radix_diagnostics::DiagnosticId::MatchSubjectCommaRetired,
+            radix_diagnostics::DiagnosticId::MatchPatternCommaRetired
         ]
     );
     let stmt = discerne_of(&result);
@@ -149,7 +150,10 @@ fn comma_after_a_binding_list_stays_a_binding_comma() {
 #[test]
 fn comma_before_a_name_and_binding_introducer_is_the_retired_pattern_comma() {
     let result = parse_program_la("discerne a { casu Circulus sit r, Quadratum sit latus { } }");
-    only_issue(&result, "discerne_pattern_comma_retired");
+    only_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::MatchPatternCommaRetired,
+    );
     let patterns = &discerne_of(&result).arms[0].patterns;
     assert_eq!(patterns.len(), 2);
     for pattern in patterns {
@@ -182,7 +186,10 @@ fn subjects_are_names_and_member_paths() {
 fn a_subject_that_is_not_a_path_is_one_named_diagnostic() {
     for header in ["f(x)", "5", "(a)", "a + b", "verum"] {
         let result = parse_program_la(&format!("discerne {header} {{ casu _ {{ }} }}"));
-        only_issue(&result, "discerne_subject_not_path");
+        only_issue(
+            &result,
+            radix_diagnostics::DiagnosticId::MatchSubjectNotPath,
+        );
         assert_eq!(discerne_of(&result).subjects.len(), 1, "{header}");
     }
 }
@@ -192,7 +199,10 @@ fn a_non_path_subject_before_et_still_reports_once_without_a_cascade() {
     // Recovery reads the whole header as one expression (`et` is the
     // logical operator there), so the report stays a single named error.
     let result = parse_program_la("discerne f(x) et b { casu _ cum _ { } }");
-    only_issue(&result, "discerne_subject_not_path");
+    only_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::MatchSubjectNotPath,
+    );
 }
 
 #[test]
@@ -254,8 +264,8 @@ fn english_comma_is_the_named_migration_diagnostic() {
     assert_eq!(
         issues(&result),
         [
-            "discerne_subject_comma_retired",
-            "discerne_pattern_comma_retired"
+            radix_diagnostics::DiagnosticId::MatchSubjectCommaRetired,
+            radix_diagnostics::DiagnosticId::MatchPatternCommaRetired
         ]
     );
 }
@@ -339,6 +349,9 @@ fn contextual_separator_works_as_exhaustive_match_subject() {
 #[test]
 fn non_path_before_contextual_separator_recovers_both_subjects() {
     let result = parse_program_la("discerne f(x) cum b { casu _ cum _ { } }");
-    only_issue(&result, "discerne_subject_not_path");
+    only_issue(
+        &result,
+        radix_diagnostics::DiagnosticId::MatchSubjectNotPath,
+    );
     assert_eq!(discerne_of(&result).subjects.len(), 2);
 }

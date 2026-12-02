@@ -29,11 +29,11 @@ fn await_directed_name_hole_is_accepted_and_keeps_its_surface_form() {
 fn writable_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "varia numerus ? ← 3",
-        ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
     assert_parse_error_matches_la(
         "functio f() fiet → vacuum { varia numerus ? ↢ fut }",
-        ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
 }
 
@@ -41,7 +41,7 @@ fn writable_local_name_hole_is_refused_by_name() {
 fn compile_time_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "fixum numerus ? = 3",
-        ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
 }
 
@@ -49,7 +49,7 @@ fn compile_time_local_name_hole_is_refused_by_name() {
 fn reference_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "de numerus ? ← x",
-        ParseExpectation::Args(&[("issue", "ref_local_requires_name")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::RefLocalRequiresName),
     );
 }
 
@@ -57,7 +57,7 @@ fn reference_local_name_hole_is_refused_by_name() {
 fn writable_loop_binder_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "itera ex [1, 2] varia ? { tacet }",
-        ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::NameHoleWritableRefused),
     );
 }
 
@@ -80,10 +80,10 @@ fn name_hole_may_repeat_in_one_scope() {
 fn nullable_suffix_is_refused_naming_the_replacement() {
     assert_parse_error_matches_la(
         "sit numerus? x ← 3",
-        ParseExpectation::Args(&[
-            ("issue", "nullable_type_suffix_retired"),
-            ("replacement", "T ∪ nihil"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::NullableTypeSuffixRetired,
+            &[("replacement", "T ∪ nihil")],
+        ),
     );
 }
 
@@ -114,7 +114,7 @@ fn underscore_is_refused_by_name_in_every_variant_payload_position() {
     for binders in ["_", "_, h", "w, _", "?, _"] {
         assert_parse_error_matches_la(
             &variant_arm(binders),
-            ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
         );
     }
 }

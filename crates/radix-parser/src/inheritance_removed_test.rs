@@ -13,7 +13,10 @@ use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse
 fn abstractus_genus_reports_inheritance_removed() {
     assert_parse_error_matches_la(
         "abstractus genus Animal {\n    functio sonus() → textus\n}",
-        ParseExpectation::Args(&[("issue", "inheritance_removed"), ("keyword", "abstractus")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InheritanceRemoved,
+            &[("keyword", "abstractus")],
+        ),
     );
     assert_parse_error_matches_la(
         "abstractus genus Animal {}",
@@ -25,11 +28,17 @@ fn abstractus_genus_reports_inheritance_removed() {
 fn sub_clause_reports_inheritance_removed() {
     assert_parse_error_matches_la(
         "genus Canis sub Animal {}",
-        ParseExpectation::Args(&[("issue", "inheritance_removed"), ("keyword", "sub")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InheritanceRemoved,
+            &[("keyword", "sub")],
+        ),
     );
     assert_parse_error_matches_la(
         "genus Arca<T> sub Capsa {}",
-        ParseExpectation::Args(&[("issue", "inheritance_removed"), ("keyword", "sub")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InheritanceRemoved,
+            &[("keyword", "sub")],
+        ),
     );
 }
 

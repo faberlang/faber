@@ -14,7 +14,7 @@ use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{StmtKind, TypeExprKind};
 
-const ISSUE: &str = "numeric_wrapper_retired";
+const ID: radix_diagnostics::DiagnosticId = radix_diagnostics::DiagnosticId::NumericWrapperRetired;
 
 /// Type words of every locale pack for the integer and float families.
 const INT_WORDS: [&str; 7] = ["numerus", "int", "整数", "عدد", "संख्या", "จํานวน", "số"];
@@ -91,7 +91,7 @@ fn retired(result: &ParseResult) -> Vec<&crate::ParseError> {
     result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", ISSUE))
+        .filter(|err| crate::test_support::has_id(err, ID))
         .collect()
 }
 
@@ -102,7 +102,7 @@ fn assert_one_wrapper(source: &str, form: &str, bare: &str) {
     assert_eq!(
         found.len(),
         1,
-        "{source}: expected one {ISSUE}, got {:?}",
+        "{source}: expected one {ID:?}, got {:?}",
         result.errors
     );
     assert_eq!(

@@ -138,17 +138,11 @@ fn union_arm_form_is_rejected() {
 fn wrong_locale_conversion_spellings_are_parse018() {
     let english = parse_en("@ conversio functio f(Source err) → Dest { redde finge From(err) }");
     assert!(english.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_annotation")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
     }));
     let latin = parse_la("@ conversion functio f(Source err) → Dest { redde finge From(err) }");
     assert!(latin.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_annotation")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
     }));
 }
 

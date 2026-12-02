@@ -90,10 +90,7 @@ fn wrong_locale_types(result: &ParseResult) -> Vec<String> {
         .errors
         .iter()
         .filter(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_type")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleType)
         })
         .map(|error| {
             error
@@ -111,10 +108,7 @@ fn wrong_locale_keywords(result: &ParseResult) -> Vec<(String, String)> {
         .errors
         .iter()
         .filter(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_keyword")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleKeyword)
         })
         .map(|error| {
             let value = |name| {

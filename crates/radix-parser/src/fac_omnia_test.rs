@@ -5,7 +5,7 @@
 //! the trailing `dum` condition (`fac omnia { … } cape err { … } dum cond`).
 
 use crate::parse;
-use crate::test_support::{assert_parse_error_issue_la, has_arg, parse_ok_la};
+use crate::test_support::parse_ok_la;
 use radix_lexer::KeywordPack;
 use radix_syntax::{DoModifier, StmtKind};
 
@@ -177,7 +177,10 @@ fn english_batch_modifier_pairs_and_repetitions_are_parse020() {
             result
                 .errors
                 .iter()
-                .any(|error| has_arg(error, "issue", "fac_modifier_redundant")),
+                .any(|error| crate::test_support::has_id(
+                    error,
+                    radix_diagnostics::DiagnosticId::DoModifierRedundant
+                )),
             "{source}: expected PARSE020 fac_modifier_redundant, got {:?}",
             result.errors
         );
@@ -228,7 +231,10 @@ fn two_fac_modifiers_are_refused_by_name_in_either_order() {
         "fac machina omnia { tacet }",
         "fac machina machina { tacet }",
     ] {
-        assert_parse_error_issue_la(source, "fac_modifier_redundant");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::DoModifierRedundant,
+        );
     }
 }
 
@@ -275,7 +281,10 @@ fn every_combined_or_repeated_fac_modifier_is_refused() {
     for first in ["omnia", "gregatim", "machina", "idonea"] {
         for second in ["omnia", "gregatim", "machina", "idonea"] {
             let source = format!("fac {first} {second} {{ tacet }}");
-            assert_parse_error_issue_la(&source, "fac_modifier_redundant");
+            crate::test_support::assert_parse_error_id_la(
+                &source,
+                radix_diagnostics::DiagnosticId::DoModifierRedundant,
+            );
         }
     }
 }

@@ -1,9 +1,7 @@
 //! inf track U3 parser pins: an integer literal beyond `u64` parses to
 //! `Literal::BigInt` (expression and pattern position) and stays out of JSON.
 
-use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue_la, assert_parse_error_matches_la, parse_ok_la,
-};
+use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
 use radix_syntax::{ExprKind, Literal, Pattern, StmtKind};
 
 fn first_initializer_literal(source: &str) -> (radix_lexer::Interner, Literal) {
@@ -74,7 +72,10 @@ fn a_big_literal_in_a_json_literal_is_rejected() {
         // A u64 above i64::MAX is an `Integer` token and fails the same checked boundary.
         "sit json l ← { \"a\": 9223372036854775808 }\n",
     ] {
-        assert_parse_error_issue_la(source, "json_integer_overflow");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::JsonIntegerOverflow,
+        );
     }
 }
 

@@ -12,5 +12,8 @@ fn non_literal_lane_value_reports_expected_lane_value() {
     // as e2e metadata prose; the assertion itself stays issue-only.
     const LANE_ANNOTATION: &str = "radix lane";
     let src = format!("@ {LANE_ANNOTATION} 5\nfunctio f() → vacuum {{}}");
-    assert_parse_error_matches_la(&src, ParseExpectation::Issue("expected_lane_value"));
+    assert_parse_error_matches_la(
+        &src,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpectedLaneValue),
+    );
 }

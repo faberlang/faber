@@ -30,9 +30,7 @@ fn assert_invalid_comment_placement(result: &crate::ParseResult, comment_text: &
         result.errors
     );
     assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "invalid_comment_placement"),
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CommentPlacementInvalid),
         "expected issue fact: {:?}",
         err.args
     );

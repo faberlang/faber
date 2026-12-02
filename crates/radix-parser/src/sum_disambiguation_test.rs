@@ -1,7 +1,7 @@
 //! K3 parser pins: a `sum` operator word stays an ordinary identifier,
 //! call, receiver, or intrinsic method outside the owned `reduce via` form.
 
-use crate::test_support::{assert_parse_error_issue_la, parse_ok_la};
+use crate::test_support::parse_ok_la;
 
 #[test]
 fn sum_head_call_stays_ordinary() {
@@ -23,6 +23,9 @@ fn legacy_reduction_heads_report_the_named_migration_issue() {
         "functio f(tensor<numerus, [4]> xs) → numerus { redde maxima ex xs }",
         "functio f(tensor<numerus, [4]> xs) → numerus { redde minima ex xs vel 0 }",
     ] {
-        assert_parse_error_issue_la(source, "reducta_legacy_head");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::ReductionLegacyHead,
+        );
     }
 }

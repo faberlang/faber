@@ -68,10 +68,7 @@ fn assert_wrong_locale_annotation(source: &str, expected: &str) {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_annotation")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleAnnotation)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -102,9 +99,8 @@ fn en_annotation_spelling_is_sealed_in_both_kernel_forms() {
             parse_en(source)
                 .errors
                 .iter()
-                .any(|error| error.args.iter().any(|arg| {
-                    arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
-                })),
+                .any(|error| error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)),
             "expected retired-fragment diagnostic for {source:?}"
         );
     }
@@ -126,9 +122,8 @@ fn en_retired_fragment_forms_have_structured_identity_and_span() {
             .iter()
             .find(|error| {
                 error.kind == crate::ParseErrorKind::AnnotationInvalid
-                    && error.args.iter().any(|arg| {
-                        arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
-                    })
+                    && error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
             })
             .unwrap_or_else(|| {
                 panic!(
@@ -195,10 +190,8 @@ fn localized_fragment_spellings_keep_diagnostic_identity_argument_and_span() {
             .errors
             .iter()
             .find(|error| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+                error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
             })
             .unwrap_or_else(|| panic!("expected retired diagnostic: {:?}", result.errors));
         assert_eq!(error.kind, crate::ParseErrorKind::AnnotationInvalid);
@@ -222,10 +215,8 @@ fn en_removed_lane_spelling_gets_the_migration_issue_and_stays_sealed() {
     ] {
         let result = parse_en(source);
         assert!(
-            result.errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "nucleum_lane_removed")),
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::KernelLaneRemoved)),
             "expected nucleum_lane_removed for {source:?}, got {:?}",
             result.errors
         );

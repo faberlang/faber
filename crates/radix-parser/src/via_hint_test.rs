@@ -5,10 +5,8 @@
 //! default, chains left to right, and `via` stays an ordinary identifier
 //! everywhere the clause cannot start (it is contextual, never reserved).
 
-use crate::test_support::{
-    assert_parse_error_issue_la, assert_parse_error_kind_and_issue_la, parse_ok_la,
-};
-use crate::{ParseErrorKind, ParseResult, parse};
+use crate::test_support::parse_ok_la;
+use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ConversionExpr, ConversionPolicy, Expr, ExprKind, Literal, StmtKind};
 
@@ -78,7 +76,10 @@ fn a_hint_as_a_further_type_argument_is_rejected() {
         "sit _ n ← s ↦ littera<code>",
         "sit _ n ← s ↦ ascii<8, hex> ⊥ 0",
     ] {
-        assert_parse_error_issue_la(source, "conversio_hint_type_argument");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::ConversionHintTypeArgument,
+        );
     }
 }
 
@@ -93,13 +94,15 @@ fn a_wrapped_numeric_target_with_a_hint_is_rejected_as_the_wrapper() {
         "sit _ n ← s ↦ numerus<u32, hex> ⊥ 0",
         "sit _ n ← s ↦ numerus<u32, _>",
     ] {
-        assert_parse_error_issue_la(source, "numeric_wrapper_retired");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::NumericWrapperRetired,
+        );
         let result = crate::test_support::parse_program_la(source);
         assert!(
-            !result.errors.iter().any(|err| crate::test_support::has_arg(
+            !result.errors.iter().any(|err| crate::test_support::has_id(
                 err,
-                "issue",
-                "conversio_hint_type_argument"
+                radix_diagnostics::DiagnosticId::ConversionHintTypeArgument
             )),
             "{source}: wrapper rejection must not cascade into a hint error"
         );
@@ -113,7 +116,10 @@ fn a_bracketed_hint_tail_after_the_target_is_rejected() {
         "sit _ n ← s ↦ vector<u32, magnitudo 4><be>",
         "sit _ n ← s ↦ ascii<8><le>",
     ] {
-        assert_parse_error_issue_la(source, "conversio_hint_tail_argument");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::ConversionHintTailArgument,
+        );
     }
 }
 
@@ -339,62 +345,55 @@ fn conversion_via_stays_attached_around_generic_calls() {
 #[test]
 fn scalar_conversion_via_rejects_operator_glyph() {
     for source in ["sit _ x ← value ↦ i32 via ∑", "x ↤ value via ∑"] {
-        assert_parse_error_kind_and_issue_la(
+        crate::test_support::assert_parse_error_id_la(
             source,
-            ParseErrorKind::ExpressionInvalid,
-            "conversio_via_missing_hint",
+            radix_diagnostics::DiagnosticId::ConversionViaMissingHint,
         );
     }
 }
 
 #[test]
 fn via_glyph_reference_rejections_keep_named_diagnostics() {
+    use radix_diagnostics::DiagnosticId;
+
     for fixture in [
         include_str!("../../../corpus/reference/reject/conversion-via-glyph-value-en/main.fab"),
         include_str!("../../../corpus/reference/reject/conversion-via-glyph-assign-en/main.fab"),
     ] {
         let (header, _) = fixture.split_once("+++ faber").expect("faber body");
-        let code = "PARSE030";
-        let issue = "conversio_via_missing_hint";
+        let code = DiagnosticId::ConversionViaMissingHint.code();
         assert!(
-            header.contains(&format!("diagnostics = [\"{code}:{issue}\"]")),
-            "fixture header must declare {code}:{issue}"
+            header.contains(&format!("diagnostics = [\"{code}\"]")),
+            "fixture header must declare {code}"
         );
     }
 
-    for (fixture, code, kind, issue) in [
+    for (fixture, id) in [
         (
             include_str!("../../../corpus/reference/reject/reduce-via-glyph-la/main.fab"),
-            "PARSE001",
-            ParseErrorKind::Expected,
-            "reducta_unknown_operator",
+            DiagnosticId::ParseReductionUnknownOperator,
         ),
         (
             include_str!("../../../corpus/reference/reject/sort-via-glyph-la/main.fab"),
-            "PARSE001",
-            ParseErrorKind::Expected,
-            "sort_unknown_direction",
+            DiagnosticId::ParseSortUnknownDirection,
         ),
         (
             include_str!("../../../corpus/reference/reject/conversion-via-glyph-value-la/main.fab"),
-            "PARSE030",
-            ParseErrorKind::ExpressionInvalid,
-            "conversio_via_missing_hint",
+            DiagnosticId::ConversionViaMissingHint,
         ),
         (
             include_str!(
                 "../../../corpus/reference/reject/conversion-via-glyph-assign-la/main.fab"
             ),
-            "PARSE030",
-            ParseErrorKind::ExpressionInvalid,
-            "conversio_via_missing_hint",
+            DiagnosticId::ConversionViaMissingHint,
         ),
     ] {
         let (header, source) = fixture.split_once("+++ faber").expect("faber body");
+        let code = id.code();
         assert!(
-            header.contains(&format!("diagnostics = [\"{code}:{issue}\"]")),
-            "fixture header must declare {code}:{issue}"
+            header.contains(&format!("diagnostics = [\"{code}\"]")),
+            "fixture header must declare {code}"
         );
-        assert_parse_error_kind_and_issue_la(source, kind, issue);
+        crate::test_support::assert_parse_error_id_la(source, id);
     }
 }

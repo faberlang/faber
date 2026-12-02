@@ -116,7 +116,7 @@ fn leading_comment_without_region_stays_on_first_statement() {
 fn latin_region_after_import_is_misplaced() {
     assert_parse_error_matches_la(
         "importa ex \"norma:chorda\" chorda\nregio geometria\n",
-        ParseExpectation::Args(&[("issue", "module_declaration_misplaced")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ModuleDeclarationMisplaced),
     );
 }
 
@@ -124,7 +124,7 @@ fn latin_region_after_import_is_misplaced() {
 fn latin_region_after_declaration_is_misplaced() {
     assert_parse_error_matches_la(
         "sit numerus x ← 1\nregio geometria\n",
-        ParseExpectation::Args(&[("issue", "module_declaration_misplaced")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ModuleDeclarationMisplaced),
     );
 }
 
@@ -132,7 +132,7 @@ fn latin_region_after_declaration_is_misplaced() {
 fn second_latin_region_is_duplicate() {
     assert_parse_error_matches_la(
         "regio geometria\nregio alia\n",
-        ParseExpectation::Args(&[("issue", "module_declaration_duplicate")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ModuleDeclarationDuplicate),
     );
 }
 

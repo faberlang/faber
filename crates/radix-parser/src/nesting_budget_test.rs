@@ -6,7 +6,7 @@
 //! [`DepthExceeded`].
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_matches_la, has_arg, parse_ok_la, parse_program_la,
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, parse_program_la,
 };
 use crate::{MAX_PARSE_DEPTH, MAX_PARSE_OPERATORS, ParseError, ParseErrorKind, ParseResult};
 use radix_syntax::{DepthExceeded, Visitor};
@@ -209,7 +209,7 @@ fn deepest_admitted_within(
 fn parenthesized_nesting_past_the_budget_reports_a_nesting_diagnostic() {
     assert_parse_error_matches_la(
         &nested_parens(OVER_BUDGET_DEPTH),
-        ParseExpectation::Issue("nesting_too_deep"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep040),
     );
 }
 
@@ -217,7 +217,7 @@ fn parenthesized_nesting_past_the_budget_reports_a_nesting_diagnostic() {
 fn assignment_chain_past_the_budget_reports_a_nesting_diagnostic() {
     assert_parse_error_matches_la(
         &assignment_chain(OVER_BUDGET_DEPTH),
-        ParseExpectation::Issue("nesting_too_deep"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep030),
     );
 }
 
@@ -226,7 +226,7 @@ fn block_nesting_past_the_budget_reports_a_nesting_diagnostic() {
     on_production_stack(|| {
         assert_parse_error_matches_la(
             &nested_blocks(OVER_BUDGET_DEPTH),
-            ParseExpectation::Issue("nesting_too_deep"),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep),
         );
     });
 }
@@ -235,7 +235,7 @@ fn block_nesting_past_the_budget_reports_a_nesting_diagnostic() {
 fn type_nesting_past_the_budget_reports_a_nesting_diagnostic() {
     assert_parse_error_matches_la(
         &nested_types(OVER_BUDGET_DEPTH),
-        ParseExpectation::Issue("nesting_too_deep"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep040),
     );
 }
 
@@ -255,7 +255,14 @@ fn assert_recursion_fails_closed(name: &str, build: fn(usize) -> String) {
         "{name}: a spent budget reports exactly once, got {errors:?}"
     );
     assert!(
-        has_arg(&errors[0], "issue", "nesting_too_deep"),
+        matches!(
+            errors[0].diagnostic_id,
+            Some(
+                radix_diagnostics::DiagnosticId::ParseNestingTooDeep
+                    | radix_diagnostics::DiagnosticId::ParseNestingTooDeep030
+                    | radix_diagnostics::DiagnosticId::ParseNestingTooDeep040
+            )
+        ),
         "{name}: the refusal must carry the nesting diagnostic, got {:?}",
         errors[0]
     );
@@ -264,7 +271,10 @@ fn assert_recursion_fails_closed(name: &str, build: fn(usize) -> String) {
 #[test]
 fn unary_prefix_chain_past_the_budget_reports_a_nesting_diagnostic() {
     let source = unary_prefix_chain(OVER_BUDGET_DEPTH);
-    assert_parse_error_matches_la(&source, ParseExpectation::Issue("nesting_too_deep"));
+    assert_parse_error_matches_la(
+        &source,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep030),
+    );
     assert_parse_error_matches_la(
         &source,
         ParseExpectation::Kind(ParseErrorKind::ExpressionInvalid),
@@ -275,7 +285,10 @@ fn unary_prefix_chain_past_the_budget_reports_a_nesting_diagnostic() {
 #[test]
 fn json_value_nesting_past_the_budget_reports_a_nesting_diagnostic() {
     let source = nested_json_arrays(OVER_BUDGET_DEPTH);
-    assert_parse_error_matches_la(&source, ParseExpectation::Issue("nesting_too_deep"));
+    assert_parse_error_matches_la(
+        &source,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep030),
+    );
     assert_parse_error_matches_la(
         &source,
         ParseExpectation::Kind(ParseErrorKind::ExpressionInvalid),
@@ -286,7 +299,10 @@ fn json_value_nesting_past_the_budget_reports_a_nesting_diagnostic() {
 #[test]
 fn array_binding_pattern_nesting_past_the_budget_reports_a_nesting_diagnostic() {
     let source = nested_array_pattern(OVER_BUDGET_DEPTH);
-    assert_parse_error_matches_la(&source, ParseExpectation::Issue("nesting_too_deep"));
+    assert_parse_error_matches_la(
+        &source,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep),
+    );
     assert_parse_error_matches_la(
         &source,
         ParseExpectation::Kind(ParseErrorKind::StatementInvalid),
@@ -301,7 +317,7 @@ fn array_binding_pattern_nesting_past_the_budget_reports_a_nesting_diagnostic() 
 fn postfix_member_chain_past_the_budget_reports_a_count_diagnostic() {
     assert_parse_error_matches_la(
         &postfix_member_chain(MAX_PARSE_OPERATORS + 64),
-        ParseExpectation::Issue("expression_too_long"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpressionTooLong),
     );
 }
 
@@ -309,7 +325,7 @@ fn postfix_member_chain_past_the_budget_reports_a_count_diagnostic() {
 fn repeated_type_tests_past_the_budget_report_a_count_diagnostic() {
     assert_parse_error_matches_la(
         &type_test_chain(MAX_PARSE_OPERATORS + 64),
-        ParseExpectation::Issue("expression_too_long"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpressionTooLong),
     );
 }
 
@@ -317,7 +333,7 @@ fn repeated_type_tests_past_the_budget_report_a_count_diagnostic() {
 fn nested_shape_past_the_budget_reports_a_nesting_diagnostic() {
     assert_parse_error_matches_la(
         &nested_shape(OVER_BUDGET_DEPTH),
-        ParseExpectation::Issue("nesting_too_deep"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseNestingTooDeep040),
     );
 }
 
@@ -330,17 +346,24 @@ fn nested_shape_parens_past_the_budget_fail_closed() {
 #[test]
 fn flat_fold_chain_past_the_operator_budget_reports_a_count_diagnostic() {
     let source = flat_fold_chain(OVER_BUDGET_OPERATORS);
-    assert_parse_error_matches_la(&source, ParseExpectation::Issue("expression_too_long"));
+    assert_parse_error_matches_la(
+        &source,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpressionTooLong),
+    );
     assert_parse_error_matches_la(
         &source,
         ParseExpectation::Kind(ParseErrorKind::ExpressionInvalid),
     );
     let result = parse_program_la(&source);
     assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| err.args.iter().any(|arg| arg.value == "nesting_too_deep")),
+        !result.errors.iter().any(|err| matches!(
+            err.diagnostic_id,
+            Some(
+                radix_diagnostics::DiagnosticId::ParseNestingTooDeep
+                    | radix_diagnostics::DiagnosticId::ParseNestingTooDeep030
+                    | radix_diagnostics::DiagnosticId::ParseNestingTooDeep040
+            )
+        )),
         "a flat chain must trip the count budget, not the depth budget: {:?}",
         result.errors
     );
@@ -357,7 +380,10 @@ fn fold_operators_accumulate_across_sub_expressions_of_one_root() {
         "each side must stay under the budget on its own"
     );
     let source = split_fold_chain(per_side);
-    assert_parse_error_matches_la(&source, ParseExpectation::Issue("expression_too_long"));
+    assert_parse_error_matches_la(
+        &source,
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpressionTooLong),
+    );
 }
 
 #[test]

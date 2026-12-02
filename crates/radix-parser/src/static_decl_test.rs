@@ -55,7 +55,9 @@ fn assert_retired(result: &ParseResult, keyword: &str, name: &str) {
     let matching = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", "static_decl_retired"))
+        .filter(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::StaticDeclRetired)
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         matching.len(),
@@ -101,14 +103,7 @@ fn retired_static_inside_a_block_is_the_same_diagnostic() {
     let result =
         parse_program_la("functio f() → numerus {\n    generis numerus L = 4\n    redde 1\n}");
     assert_retired(&result, "generis", "L");
-    assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "static_not_top_level")),
-        "{:?}",
-        result.errors
-    );
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
 
 #[test]
@@ -126,10 +121,10 @@ fn recovery_resumes_after_the_retired_declaration() {
 fn generis_before_a_non_type_stays_an_identifier() {
     let result = parse_program_la("generis ← 1");
     assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "static_decl_retired")),
+        !result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::StaticDeclRetired
+        )),
         "{:?}",
         result.errors
     );
@@ -147,18 +142,18 @@ fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
     let result =
         parse_program_la("genus Capsa {\n    generis numerus MAXIMUM = 8\n    varia numerus n\n}");
     assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "static_member_retired")),
+        result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::StaticMemberRetired
+        )),
         "{:?}",
         result.errors
     );
     assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "static_decl_retired")),
+        !result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::StaticDeclRetired
+        )),
         "{:?}",
         result.errors
     );

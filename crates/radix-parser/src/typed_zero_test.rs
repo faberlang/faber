@@ -7,13 +7,11 @@ fn parse_source(source: &str) -> ParseResult {
     crate::test_support::parse_program_la(source)
 }
 
-fn issues(result: &ParseResult) -> Vec<String> {
+fn issues(result: &ParseResult) -> Vec<radix_diagnostics::DiagnosticId> {
     result
         .errors
         .iter()
-        .flat_map(|error| error.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
+        .filter_map(|error| error.diagnostic_id)
         .collect()
 }
 
@@ -69,7 +67,8 @@ fn bare_form_is_retired_with_a_named_diagnostic() {
     ] {
         let result = parse_source(source);
         assert!(
-            issues(&result).contains(&"constructor_requires_empty_braces".to_owned()),
+            issues(&result)
+                .contains(&radix_diagnostics::DiagnosticId::ConstructorRequiresEmptyBraces),
             "{source}: {:?}",
             result.errors
         );
@@ -81,7 +80,7 @@ fn bracket_suffix_is_not_a_zero() {
     let result = parse_source("sit tf32[2] a ← tf32[2] []");
     assert!(!result.success(), "`Type []` must be refused");
     assert!(
-        issues(&result).contains(&"constructor_requires_empty_braces".to_owned()),
+        issues(&result).contains(&radix_diagnostics::DiagnosticId::ConstructorRequiresEmptyBraces),
         "{:?}",
         result.errors
     );
@@ -91,7 +90,7 @@ fn bracket_suffix_is_not_a_zero() {
 fn collection_type_zero_is_refused_by_name() {
     let result = parse_source("sit _ a ← lista<f32, magnitudo 4> {}");
     assert!(
-        issues(&result).contains(&"constructor_type_not_claimed".to_owned()),
+        issues(&result).contains(&radix_diagnostics::DiagnosticId::ConstructorTypeNotClaimed),
         "{:?}",
         result.errors
     );
@@ -105,5 +104,8 @@ fn comparison_with_a_type_word_name_still_parses() {
     assert!(result.success(), "{:?}", result.errors);
     // The retired ASCII form still recovers as a comparison, reporting only itself.
     let result = parse_source("sit int vector ← 5\nsit bivalens b ← vector < 7");
-    assert_eq!(issues(&result), vec!["comparison_ascii_retired".to_owned()]);
+    assert_eq!(
+        issues(&result),
+        vec![radix_diagnostics::DiagnosticId::ComparisonAsciiRetired]
+    );
 }

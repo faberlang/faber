@@ -12,7 +12,7 @@ use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse
 fn trailing_sparge_in_construction_reports_named_diagnostic() {
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 9, sparge p }",
-        ParseExpectation::Args(&[("issue", "construction_spread_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ConstructionSpreadRemoved),
     );
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 9, sparge p }",
@@ -24,11 +24,11 @@ fn trailing_sparge_in_construction_reports_named_diagnostic() {
 fn leading_sparge_in_construction_reports_named_diagnostic() {
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { sparge p, x = 9 }",
-        ParseExpectation::Args(&[("issue", "construction_spread_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ConstructionSpreadRemoved),
     );
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { sparge p }",
-        ParseExpectation::Args(&[("issue", "construction_spread_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ConstructionSpreadRemoved),
     );
 }
 
@@ -36,7 +36,7 @@ fn leading_sparge_in_construction_reports_named_diagnostic() {
 fn sparge_in_qualified_construction_reports_named_diagnostic() {
     assert_parse_error_matches_la(
         "sit _ q ← geo.Punctum { sparge p, x = 9 }",
-        ParseExpectation::Args(&[("issue", "construction_spread_removed")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ConstructionSpreadRemoved),
     );
 }
 

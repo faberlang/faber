@@ -114,10 +114,7 @@ fn english_kernel_fragment_is_retired_after_tiers_in_both_forms() {
         let error = result.errors.first().expect("retired fragment diagnostic");
         assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid, "{source}");
         assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"),
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired),
             "{source}"
         );
         assert!(
@@ -141,10 +138,7 @@ fn kernel_head_rejects_fragment_mode_at_its_keyword() {
         let result = parse_program_la(source);
         let error = result.errors.first().expect("retired fragment diagnostic");
         assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
         );
         assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
         assert_eq!(error.span, span_for(source, "fragment"));

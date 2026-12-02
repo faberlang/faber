@@ -68,7 +68,7 @@ fn fixum_with_another_modifier_is_rejected() {
     ] {
         assert_parse_error_matches_la(
             source,
-            ParseExpectation::Args(&[("issue", "field_modifier_repeated")]),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::FieldModifierRepeated),
         );
         assert_parse_error_matches_la(
             source,
@@ -86,7 +86,7 @@ fn unmarked_genus_field_is_rejected() {
     ] {
         assert_parse_error_matches_la(
             source,
-            ParseExpectation::Args(&[("issue", "field_modifier_missing")]),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::FieldModifierMissing),
         );
         assert_parse_error_matches_la(
             source,
@@ -104,11 +104,11 @@ fn discretio_shared_field_stays_unmarked() {
     assert!(result.program.is_some());
 }
 
-fn issue_count(source: &str, issue: &str) -> usize {
+fn issue_count(source: &str, id: radix_diagnostics::DiagnosticId) -> usize {
     parse_program_la(source)
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", issue))
+        .filter(|err| err.diagnostic_id == Some(id))
         .count()
 }
 
@@ -152,10 +152,9 @@ fn interface_assoc_size_initializer_recovery_preserves_following_declaration() {
     let source = "implendum Forma { fixum magnitudo N = 3 fixum magnitudo M functio lege() }";
     let parsed = parse_program_la(source);
     assert_eq!(parsed.errors.len(), 1);
-    assert!(has_arg(
+    assert!(crate::test_support::has_id(
         &parsed.errors[0],
-        "issue",
-        "interface_assoc_size_initializer"
+        radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer
     ));
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
     else {
@@ -170,7 +169,13 @@ fn interface_assoc_size_initializer_recovery_preserves_following_declaration() {
 #[test]
 fn interface_assoc_size_initializer_is_refused() {
     let source = "implendum Forma { fixum magnitudo N = 3 functio lege() → numerus }";
-    assert_eq!(issue_count(source, "interface_assoc_size_initializer"), 1);
+    assert_eq!(
+        issue_count(
+            source,
+            radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer
+        ),
+        1
+    );
     assert_eq!(parse_program_la(source).errors.len(), 1);
     let parsed = parse_program_la(source);
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
@@ -188,7 +193,7 @@ fn interface_assoc_size_initializer_is_refused() {
     assert_eq!(
         issue_count(
             "genus Forma { fixum numerus N = 3 }",
-            "interface_assoc_size_initializer"
+            radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer,
         ),
         0
     );
@@ -235,15 +240,33 @@ fn interface_assoc_size_row_keeps_source_order_and_span() {
 #[test]
 fn const_member_without_initializer_is_named() {
     let source = "genus Punctum {\n    fixum numerus Z\n    varia numerus y\n}\n";
-    assert_eq!(issue_count(source, "const_member_requires_initializer"), 1);
+    assert_eq!(
+        issue_count(
+            source,
+            radix_diagnostics::DiagnosticId::ConstMemberRequiresInitializer
+        ),
+        1
+    );
     assert_eq!(parse_program_la(source).errors.len(), 1);
 }
 
 #[test]
 fn const_member_with_the_run_time_arrow_is_named() {
     let source = "genus Punctum {\n    fixum numerus Z ← 3\n    varia numerus y\n}\n";
-    assert_eq!(issue_count(source, "const_member_assign_initializer"), 1);
-    assert_eq!(issue_count(source, "const_member_requires_initializer"), 0);
+    assert_eq!(
+        issue_count(
+            source,
+            radix_diagnostics::DiagnosticId::ConstMemberAssignInitializer
+        ),
+        1
+    );
+    assert_eq!(
+        issue_count(
+            source,
+            radix_diagnostics::DiagnosticId::ConstMemberRequiresInitializer
+        ),
+        0
+    );
     assert_eq!(parse_program_la(source).errors.len(), 1);
 }
 
@@ -251,13 +274,15 @@ fn const_member_with_the_run_time_arrow_is_named() {
 fn retired_static_member_is_named_and_read_as_the_constant() {
     let source = "genus Punctum {\n    generis numerus Z = 3\n    varia numerus y\n}\n";
     let result = parse_program_la(source);
-    assert_eq!(issue_count(source, "static_member_retired"), 1);
+    assert_eq!(
+        issue_count(source, radix_diagnostics::DiagnosticId::StaticMemberRetired),
+        1
+    );
     assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "static_member_retired")
-                && has_arg(err, "keyword", "generis")),
+        result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::StaticMemberRetired
+        ) && has_arg(err, "keyword", "generis")),
         "{:?}",
         result.errors
     );
@@ -302,7 +327,13 @@ fn sponte_on_generic_typed_fields_is_accepted() {
 fn interface_assoc_size_arrow_initializer_is_refused() {
     let source = "implendum Forma { fixum magnitudo N ← 3 functio lege() → numerus }";
     let parsed = parse_program_la(source);
-    assert_eq!(issue_count(source, "interface_assoc_size_initializer"), 1);
+    assert_eq!(
+        issue_count(
+            source,
+            radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer
+        ),
+        1
+    );
     assert_eq!(parsed.errors.len(), 1);
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
     else {

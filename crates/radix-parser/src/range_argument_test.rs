@@ -4,7 +4,7 @@
 //! slot, `saturatus<u32, 0‥8>`. Both ends are always written, `∞` / `-∞` mean
 //! "no bound on that side", and a one-sided range is refused by name.
 
-use crate::test_support::{has_arg, parse_ok_la};
+use crate::test_support::parse_ok_la;
 use crate::{ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind, StmtKind, TypeExprKind};
@@ -123,7 +123,10 @@ fn malformed_ranges_are_refused_in_en() {
         one_sided
             .errors
             .iter()
-            .any(|err| has_arg(err, "issue", "range_bound_required")),
+            .any(|err| crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::RangeBoundRequired
+            )),
         "expected range_bound_required, got {:?}",
         one_sided.errors
     );

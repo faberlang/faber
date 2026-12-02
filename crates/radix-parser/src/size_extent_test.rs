@@ -150,10 +150,7 @@ fn construct_type_expression_refuses_argument_position() {
     let result = parse_source("let _ x ← f(tf32[2, 3])");
     let error = result.errors.first().expect("expected parser refusal");
     assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "constructor_store_position_only"),
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstructorStorePositionOnly),
         "got {error:?}"
     );
 }

@@ -53,10 +53,7 @@ fn parse_en(source: &str) -> ParseResult {
 
 fn retired_issue_reported(result: &ParseResult) -> bool {
     result.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "retired_null_value_spelling")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RetiredNullValueSpelling)
     })
 }
 

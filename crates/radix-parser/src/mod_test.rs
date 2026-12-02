@@ -6,7 +6,7 @@
 //! not here. Shared parse plumbing lives in `parser::test_support`.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue_la,
+    ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_id_la,
     assert_parse_error_matches_la, has_arg, parse_ok_la, parse_program_la, span_for, symbol_name,
     test_span_between,
 };
@@ -86,7 +86,7 @@ fn underscore_is_refused_in_array_pattern_elements_by_name() {
     ] {
         assert_parse_error_matches_la(
             source,
-            ParseExpectation::Issue("underscore_name_slot_retired"),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameSlotRetired),
         );
     }
 }
@@ -191,10 +191,7 @@ incipit argumenta args {}
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::Expected
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "expected_string_literal")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedStringLiteral)
         })
         .expect("structured expected diagnostic");
 
@@ -213,10 +210,7 @@ fn bare_optio_annotation_expected_identifier() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::Expected
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "expected_identifier")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedIdentifier)
         })
         .expect("structured expected diagnostic");
 
@@ -231,10 +225,7 @@ fn incipit_tacet_expected_brace() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::Expected
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "block_start")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BlockStart)
         })
         .expect("structured parser-core expected diagnostic");
 
@@ -249,9 +240,8 @@ fn functio_missing_close_paren_expected() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::Expected
-                && err.args.iter().any(|arg| {
-                    arg.name == "issue" && arg.value == "function_declaration_parameters_end"
-                })
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::FunctionDeclarationParametersEnd)
         })
         .expect("structured parser-core expected diagnostic");
 
@@ -306,10 +296,10 @@ fn publica_annotation_rejects_same_line_type_alias() {
     // it annotates must start on the next physical line, not share it.
     assert_parse_error_matches_la(
         "@ publica typus Nomen = string\n",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ publica"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ publica")],
+        ),
     );
 }
 
@@ -738,7 +728,10 @@ fn optio_historical_type_first_rejected() {
 @ optio textus output longum "output"
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "optio")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InvalidModifier,
+            &[("annotation", "optio")],
+        ),
     );
 }
 
@@ -749,7 +742,10 @@ fn optio_bare_bivalens_form_rejected() {
 @ optio verbose longum "verbose" bivalens
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "optio")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InvalidModifier,
+            &[("annotation", "optio")],
+        ),
     );
 }
 
@@ -760,7 +756,10 @@ fn optio_ignotum_modifier_rejected() {
 @ optio output ignotum
 incipit argumenta args {}
 ",
-        ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "optio")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InvalidModifier,
+            &[("annotation", "optio")],
+        ),
     );
 }
 
@@ -771,7 +770,10 @@ fn operandus_longum_modifier_in_annotation_error() {
 @ operandus textus input longum "input"
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "operandus")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InvalidModifier,
+            &[("annotation", "operandus")],
+        ),
     );
 }
 
@@ -782,7 +784,7 @@ fn radix_typus_empty_domain_as_invalid_annotation() {
 @ radix typus T in
 functio load<T>() → T {}
 ",
-        ParseExpectation::Args(&[("issue", "empty_radix_typus_domain")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ParseEmptyRadixTypeDomain),
     );
 }
 
@@ -793,10 +795,10 @@ fn cli_extra_token_as_invalid_annotation() {
 @ cli "faber" extra
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ cli name"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ cli name")],
+        ),
     );
 }
 
@@ -804,10 +806,10 @@ incipit argumenta args {}
 fn ex_without_mutability_marker_rejected() {
     assert_parse_error_matches_la(
         r"ex data name",
-        ParseExpectation::Args(&[
-            ("issue", "mutability_marker"),
-            ("expected", "'sit' or 'varia'"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::MutabilityMarker,
+            &[("expected", "'sit' or 'varia'")],
+        ),
     );
 }
 
@@ -815,7 +817,10 @@ fn ex_without_mutability_marker_rejected() {
 fn itera_pro_mode_rejected() {
     assert_parse_error_matches_la(
         r"itera pro 0‥3 fixum i { nota i }",
-        ParseExpectation::Args(&[("issue", "itera_mode"), ("expected", "'ex', 'de', or 'ab'")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ForLoopMode,
+            &[("expected", "'ex', 'de', or 'ab'")],
+        ),
     );
 }
 
@@ -853,32 +858,28 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
 
 #[test]
 fn rejects_malformed_itera_apud_clauses_with_structured_errors() {
-    for (source, arg, value) in [
+    for (source, id) in [
         (
             r"itera ex m apud sit cell { }",
-            "issue",
-            "apud_coordinates_start",
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
         ),
         (
             r"itera ex m apud (i, j) sit cell { }",
-            "issue",
-            "apud_coordinates_start",
+            radix_diagnostics::DiagnosticId::ApudCoordinatesStart,
         ),
         (
             r"itera ex m apud [] sit cell { }",
-            "issue",
-            "expected_identifier",
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
         ),
         (
             r"itera ex m apud [i,] sit cell { }",
-            "issue",
-            "expected_identifier",
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
         ),
     ] {
         let result = parse_program_la(source);
         assert!(
             result.errors.iter().any(|error| {
-                error.kind == ParseErrorKind::Expected && has_arg(error, arg, value)
+                error.kind == ParseErrorKind::Expected && error.diagnostic_id == Some(id)
             }),
             "expected structured apud rejection for {source:?}, got {:?}",
             result.errors
@@ -910,7 +911,7 @@ fn sit_destructuring_parses_as_an_immutable_pattern_binding() {
 fn duplicate_rest_pattern_rejected() {
     assert_parse_error_matches_la(
         r"sit [a, ceteri rest, ceteri again] ← values",
-        ParseExpectation::Args(&[("issue", "duplicate_rest_pattern")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::DuplicateRestPattern),
     );
 }
 
@@ -940,7 +941,10 @@ fn enum_member_missing_value_rejected() {
 fn proba_temporis_modifier_requires_integer() {
     assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" temporis { adfirma verum } }"#,
-        ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "temporis")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::TestModifierInteger,
+            &[("modifier", "temporis")],
+        ),
     );
 }
 
@@ -948,7 +952,7 @@ fn proba_temporis_modifier_requires_integer() {
 fn bare_at_annotation_name_rejected() {
     assert_parse_error_matches_la(
         "@\n",
-        ParseExpectation::Args(&[("issue", "annotation_name")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::AnnotationName),
     );
 }
 
@@ -959,10 +963,10 @@ fn cli_annotation_extra_token_rejected() {
 @ cli "faber" extra
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ cli name"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ cli name")],
+        ),
     );
 }
 
@@ -973,10 +977,10 @@ fn imperium_annotation_extra_token_rejected() {
 @ imperium "run" extra
 functio run() {}
 "#,
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ imperium name"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ imperium name")],
+        ),
     );
 }
 
@@ -987,7 +991,10 @@ fn radix_typus_domain_missing_in_clause_rejected() {
 @ radix typus T
 functio load<T>() → T {}
 ",
-        ParseExpectation::Args(&[("issue", "expected_annotation_ident"), ("expected", "in")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ExpectedAnnotationIdent,
+            &[("expected", "in")],
+        ),
     );
 }
 
@@ -998,10 +1005,10 @@ fn radix_typus_domain_comma_separated_rejected() {
 @ radix typus T in textus, octeti
 functio load<T>() → T {}
 ",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ radix typus domain"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ radix typus domain")],
+        ),
     );
 }
 
@@ -1012,7 +1019,10 @@ fn operandus_longum_modifier_rejected() {
 @ operandus textus input longum "input"
 incipit argumenta args {}
 "#,
-        ParseExpectation::Args(&[("issue", "invalid_modifier"), ("annotation", "operandus")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::InvalidModifier,
+            &[("annotation", "operandus")],
+        ),
     );
 }
 
@@ -1254,7 +1264,7 @@ fn import_privata_marker_rejected() {
     );
     assert_parse_error_matches_la(
         r#"importa ex "norma:solum" privata solum"#,
-        ParseExpectation::Issue("import_privata_removed"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ImportPrivateRemoved),
     );
     // The marker and re-export words belong to the reader pack's keyword
     // rows; the parser passes no `keyword` argument, which would override
@@ -1263,7 +1273,12 @@ fn import_privata_marker_rejected() {
     let error = result
         .errors
         .iter()
-        .find(|error| has_arg(error, "issue", "import_privata_removed"))
+        .find(|error| {
+            crate::test_support::has_id(
+                error,
+                radix_diagnostics::DiagnosticId::ImportPrivateRemoved,
+            )
+        })
         .expect("import_privata_removed error");
     assert!(
         error.args.iter().all(|arg| arg.name != "keyword"),
@@ -1280,7 +1295,7 @@ fn import_record_privata_visibility_rejected() {
     );
     assert_parse_error_matches_la(
         r#"importa { ex = "norma:solum", visibilitas = privata, nomen = solum }"#,
-        ParseExpectation::Issue("invalid_import_visibility"),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::InvalidImportVisibility),
     );
 }
 
@@ -1589,11 +1604,7 @@ fn minimal_import_requires_inferrable_name() {
         .iter()
         .find(|err| err.kind == ParseErrorKind::ImportInvalid)
         .expect("invalid import diagnostic");
-    assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "import_name_inference_failed")
-    );
+    assert!(err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportNameInferenceFailed));
 }
 
 fn last_span_for(source: &str, needle: &str) -> radix_lexer::Span {
@@ -1612,7 +1623,9 @@ fn import_unknown_field_error_spans_field_name() {
     let err = result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", "unknown_import_field"))
+        .find(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::UnknownImportField)
+        })
         .expect("unknown_import_field diagnostic");
     assert_eq!(err.span, span_for(source, "alienum"));
 }
@@ -1624,7 +1637,9 @@ fn import_duplicate_ex_field_rejected_at_second_field() {
     let err = result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", "duplicate_import_field"))
+        .find(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::DuplicateImportField)
+        })
         .expect("duplicate_import_field diagnostic");
     assert!(has_arg(err, "field", "ex"));
     assert_eq!(err.span, last_span_for(source, "ex"));
@@ -1637,7 +1652,9 @@ fn import_duplicate_nomen_field_rejected_at_second_field() {
     let err = result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", "duplicate_import_field"))
+        .find(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::DuplicateImportField)
+        })
         .expect("duplicate_import_field diagnostic");
     assert!(has_arg(err, "field", "nomen"));
     assert_eq!(err.span, last_span_for(source, "nomen"));
@@ -1651,11 +1668,7 @@ fn import_name_inference_failed_rejected() {
         .iter()
         .find(|err| err.kind == ParseErrorKind::ImportInvalid)
         .expect("invalid import diagnostic");
-    assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "import_name_inference_failed")
-    );
+    assert!(err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportNameInferenceFailed));
     assert!(
         err.args
             .iter()
@@ -2079,9 +2092,9 @@ functio facere() → lista<numerus> {
     assert_eq!(params.len(), 1);
 
     // The empty-brace collection head stays unclaimed (no typed zero).
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "functio facere() → lista<numerus> { redde lista<numerus> {} }",
-        "constructor_type_not_claimed",
+        radix_diagnostics::DiagnosticId::ConstructorTypeNotClaimed,
     );
 }
 
@@ -2263,16 +2276,16 @@ fn malformed_json_negative_number_reports_structured_unexpected_error() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::Unexpected
-                && err.args.iter().any(|arg| {
-                    arg.name == "issue" && arg.value == "expected_json_number_after_minus"
-                })
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ExpectedJsonNumberAfterMinus)
         })
         .expect("malformed JSON negative number diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 1);
-    assert_eq!(err.args[0].name, "issue");
-    assert_eq!(err.args[0].value, "expected_json_number_after_minus");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedJsonNumberAfterMinus)
+    );
     assert_eq!(err.span, span_for(source, "}"));
 }
 
@@ -2302,7 +2315,10 @@ fn inline_union_types_parse_flat() {
 fn proba_temporis_modifier_requires_number() {
     assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" temporis { adfirma verum } }"#,
-        ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "temporis")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::TestModifierInteger,
+            &[("modifier", "temporis")],
+        ),
     );
 }
 
@@ -2310,7 +2326,10 @@ fn proba_temporis_modifier_requires_number() {
 fn proba_repete_modifier_requires_number() {
     assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" repete { adfirma verum } }"#,
-        ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "repete")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::TestModifierInteger,
+            &[("modifier", "repete")],
+        ),
     );
 }
 
@@ -2318,7 +2337,10 @@ fn proba_repete_modifier_requires_number() {
 fn proba_fragilis_modifier_requires_number() {
     assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" fragilis { adfirma verum } }"#,
-        ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "fragilis")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::TestModifierInteger,
+            &[("modifier", "fragilis")],
+        ),
     );
 }
 
@@ -2700,12 +2722,15 @@ fn parse_ok_en(source: &str) -> ParseResult {
     result
 }
 
-fn assert_en_parse_error_issue(source: &str, issue: &str) {
+fn assert_en_parse_error_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
     let result = parse_en(source);
     let errors = result.errors.iter().collect::<Vec<_>>();
     assert!(
-        result.errors.iter().any(|err| has_arg(err, "issue", issue)),
-        "expected en-surface parse error issue {issue:?}, got {errors:?}"
+        result
+            .errors
+            .iter()
+            .any(|err| err.diagnostic_id == Some(id)),
+        "expected en-surface parse error {id:?}, got {errors:?}"
     );
 }
 
@@ -2825,8 +2850,8 @@ fn parser_mutability_expectation_issue_carries_surface_args() {
         panic!("non-keyword cursor must not parse as a var declaration");
     };
     assert_eq!(
-        issue_arg(&error, "issue"),
-        Some("expected_mutability_keyword")
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedMutabilityKeyword)
     );
     assert_eq!(issue_arg(&error, "fixum"), Some("const"));
     assert_eq!(issue_arg(&error, "varia"), Some("var"));
@@ -2836,8 +2861,8 @@ fn parser_mutability_expectation_issue_carries_surface_args() {
         panic!("non-keyword cursor must not parse as a var declaration");
     };
     assert_eq!(
-        issue_arg(&plain_error, "issue"),
-        Some("expected_mutability_keyword")
+        plain_error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedMutabilityKeyword)
     );
     assert_eq!(issue_arg(&plain_error, "fixum"), Some("fixum"));
     assert_eq!(issue_arg(&plain_error, "varia"), Some("varia"));
@@ -2879,8 +2904,8 @@ fn parser_praepara_hook_expectation_issue_carries_surface_args() {
         &[radix_lexer::KeywordId::Functio],
     );
     assert_eq!(
-        issue_arg(&method_error, "issue"),
-        Some("expected_method_declaration")
+        method_error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedMethodDeclaration)
     );
     assert_eq!(issue_arg(&method_error, "functio"), Some("fn"));
 
@@ -2895,8 +2920,8 @@ fn parser_praepara_hook_expectation_issue_carries_surface_args() {
         ],
     );
     assert_eq!(
-        issue_arg(&hook_error, "issue"),
-        Some("expected_praepara_hook")
+        hook_error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedPraeparaHook)
     );
     assert_eq!(issue_arg(&hook_error, "praepara"), Some("setup"));
     assert_eq!(issue_arg(&hook_error, "praeparabit"), Some("async_setup"));
@@ -2938,8 +2963,8 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
         panic!("non-keyword cursor must not parse as a scribe statement");
     };
     assert_eq!(
-        issue_arg(&scribe_error, "issue"),
-        Some("expected_scribe_keyword")
+        scribe_error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedWriteKeyword)
     );
     assert_eq!(issue_arg(&scribe_error, "scribe"), Some("write"));
     assert_eq!(issue_arg(&scribe_error, "vide"), Some("debug"));
@@ -2951,8 +2976,8 @@ fn parser_scribe_incipit_expectation_issues_carry_surface_args() {
         panic!("non-keyword cursor must not parse as an incipit statement");
     };
     assert_eq!(
-        issue_arg(&incipit_error, "issue"),
-        Some("expected_incipit_keyword")
+        incipit_error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExpectedMainKeyword)
     );
     assert_eq!(issue_arg(&incipit_error, "incipit"), Some("main"));
 }
@@ -3019,7 +3044,7 @@ fn parses_adfirma_assert() {
 fn rejects_adfirma_comma_message() {
     assert_parse_error_matches_la(
         "adfirma verum, \"msg\"",
-        ParseExpectation::Args(&[("issue", "expected_expression")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ExpectedExpression),
     );
 }
 
@@ -3114,7 +3139,7 @@ fn parses_reice_statement() {
 fn rejects_reice_without_secus_payload() {
     assert_parse_error_matches_la(
         "reice verum",
-        ParseExpectation::Args(&[("issue", "reice_iace")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::RejectThrow),
     );
 }
 
@@ -3122,9 +3147,12 @@ fn rejects_reice_without_secus_payload() {
 fn rejects_reice_else() {
     assert_parse_error_matches_la(
         "reice verum secus \"bad\"",
-        ParseExpectation::Args(&[("issue", "reice_else_rejected")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::RejectElseRejected),
     );
-    assert_en_parse_error_issue("reject true else \"bad\"", "reice_else_rejected");
+    assert_en_parse_error_issue(
+        "reject true else \"bad\"",
+        radix_diagnostics::DiagnosticId::RejectElseRejected,
+    );
 }
 
 #[test]
@@ -3140,7 +3168,7 @@ fn parses_requirit_error_expression_forms() {
 fn rejects_requirit_without_secus_payload() {
     assert_parse_error_matches_la(
         "requirit verum",
-        ParseExpectation::Args(&[("issue", "requirit_iace")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::RequireThrow),
     );
 }
 
@@ -3148,27 +3176,36 @@ fn rejects_requirit_without_secus_payload() {
 fn rejects_requirit_else() {
     assert_parse_error_matches_la(
         "requirit verum secus \"bad\"",
-        ParseExpectation::Args(&[("issue", "requirit_else_rejected")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::RequireElseRejected),
     );
-    assert_en_parse_error_issue("require true else \"bad\"", "requirit_else_rejected");
+    assert_en_parse_error_issue(
+        "require true else \"bad\"",
+        radix_diagnostics::DiagnosticId::RequireElseRejected,
+    );
 }
 
 #[test]
 fn rejects_adfirma_else() {
     assert_parse_error_matches_la(
         "adfirma verum secus \"msg\"",
-        ParseExpectation::Args(&[("issue", "adfirma_else_rejected")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::AssertElseRejected),
     );
-    assert_en_parse_error_issue("assert true else \"msg\"", "adfirma_else_rejected");
+    assert_en_parse_error_issue(
+        "assert true else \"msg\"",
+        radix_diagnostics::DiagnosticId::AssertElseRejected,
+    );
 }
 
 #[test]
 fn rejects_adfirma_message_without_mori() {
     assert_parse_error_matches_la(
         "adfirma 1 > 2 \"msg\"",
-        ParseExpectation::Args(&[("issue", "adfirma_message_particle")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::AssertMessageParticle),
     );
-    assert_en_parse_error_issue("assert 1 > 2 \"boom\"", "adfirma_message_particle");
+    assert_en_parse_error_issue(
+        "assert 1 > 2 \"boom\"",
+        radix_diagnostics::DiagnosticId::AssertMessageParticle,
+    );
 }
 
 #[test]
@@ -3619,10 +3656,7 @@ fn closure_block_body_rejected_with_structured_error() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::ExpressionInvalid
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "closure_block_body")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ClosureBlockBody)
         })
         .expect("invalid expression diagnostic");
 
@@ -3648,10 +3682,7 @@ fn fac_cape_after_dum_rejected_at_cape() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::StatementInvalid
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "fac_cape_after_dum")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::DoCatchAfterWhile)
         })
         .unwrap_or_else(|| panic!("expected fac_cape_after_dum, got {:?}", result.errors));
     assert_parse_error_has_no_legacy_message(err);
@@ -3894,13 +3925,16 @@ fn statement_level_ad_rejected_with_structured_error() {
         .expect("invalid statement diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "issue");
-    assert_eq!(err.args[0].value, "ad_expression_only");
-    assert_eq!(err.args[1].name, "statement");
-    assert_eq!(err.args[1].value, "ad");
-    assert_eq!(err.args[2].name, "replacement");
-    assert_eq!(err.args[2].value, "ad 'route' (opener) ↦ T expression form");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::AdExpressionOnly)
+    );
+    assert!(has_arg(err, "statement", "ad"));
+    assert!(has_arg(
+        err,
+        "replacement",
+        "ad 'route' (opener) ↦ T expression form"
+    ));
     assert_eq!(
         err.span,
         span_for("incipit { ad 'noop:ping' { meus { } } }", "ad")
@@ -3918,13 +3952,16 @@ fn legacy_ad_route_expression_rejected_with_structured_error() {
         .expect("invalid statement diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "issue");
-    assert_eq!(err.args[0].value, "ad_expression_only");
-    assert_eq!(err.args[1].name, "statement");
-    assert_eq!(err.args[1].value, "ad");
-    assert_eq!(err.args[2].name, "replacement");
-    assert_eq!(err.args[2].value, "ad 'route' (opener) ↦ T expression form");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::AdExpressionOnly)
+    );
+    assert!(has_arg(err, "statement", "ad"));
+    assert!(has_arg(
+        err,
+        "replacement",
+        "ad 'route' (opener) ↦ T expression form"
+    ));
     assert_eq!(err.span, span_for(source, "ad"));
 }
 
@@ -3938,13 +3975,12 @@ fn si_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "block");
-    assert_eq!(err.args[0].value, "{ ... }");
-    assert_eq!(err.args[1].name, "ergo");
-    assert_eq!(err.args[1].value, "ergo");
-    assert_eq!(err.args[2].name, "issue");
-    assert_eq!(err.args[2].value, "block_absent");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BlockAbsent)
+    );
+    assert!(has_arg(err, "block", "{ ... }"));
+    assert!(has_arg(err, "ergo", "ergo"));
 }
 
 #[test]
@@ -3957,13 +3993,12 @@ fn si_secus_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "block");
-    assert_eq!(err.args[0].value, "{ ... }");
-    assert_eq!(err.args[1].name, "ergo");
-    assert_eq!(err.args[1].value, "ergo");
-    assert_eq!(err.args[2].name, "issue");
-    assert_eq!(err.args[2].value, "block_absent");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BlockAbsent)
+    );
+    assert!(has_arg(err, "block", "{ ... }"));
+    assert!(has_arg(err, "ergo", "ergo"));
 }
 
 #[test]
@@ -3976,13 +4011,12 @@ fn elige_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "block");
-    assert_eq!(err.args[0].value, "{ ... }");
-    assert_eq!(err.args[1].name, "ergo");
-    assert_eq!(err.args[1].value, "ergo");
-    assert_eq!(err.args[2].name, "issue");
-    assert_eq!(err.args[2].value, "block_absent");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BlockAbsent)
+    );
+    assert!(has_arg(err, "block", "{ ... }"));
+    assert!(has_arg(err, "ergo", "ergo"));
 }
 
 #[test]
@@ -3995,13 +4029,12 @@ fn dum_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 3);
-    assert_eq!(err.args[0].name, "block");
-    assert_eq!(err.args[0].value, "{ ... }");
-    assert_eq!(err.args[1].name, "ergo");
-    assert_eq!(err.args[1].value, "ergo");
-    assert_eq!(err.args[2].name, "issue");
-    assert_eq!(err.args[2].value, "block_absent");
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BlockAbsent)
+    );
+    assert!(has_arg(err, "block", "{ ... }"));
+    assert!(has_arg(err, "ergo", "ergo"));
 }
 
 #[test]
@@ -4244,10 +4277,10 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
 fn legacy_question_mark_in_function_return_rejected() {
     assert_parse_error_matches_la(
         r"functio find() → textus? { redde nulla }",
-        ParseExpectation::Args(&[
-            ("issue", "nullable_type_suffix_retired"),
-            ("replacement", "T ∪ nihil"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::NullableTypeSuffixRetired,
+            &[("replacement", "T ∪ nihil")],
+        ),
     );
 }
 
@@ -4481,7 +4514,10 @@ typus Vector<T, magnitudo N> = lista<T>
 #[test]
 fn rejects_type_params_after_magnitudo_params() {
     let source = "functio invalid<magnitudo N, T>(lista<T> values) → vacuum {}";
-    assert_parse_error_issue_la(source, "type_param_after_magnitudo");
+    crate::test_support::assert_parse_error_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::TypeParamAfterSize,
+    );
 
     let result = parse_program_la(source);
     let err = result
@@ -4489,15 +4525,11 @@ fn rejects_type_params_after_magnitudo_params() {
         .iter()
         .find(|err| {
             err.kind == ParseErrorKind::TypeParameterInvalid
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "type_param_after_magnitudo")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TypeParamAfterSize)
         })
         .expect("type parameter ordering diagnostic");
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args[1].name, "size_param");
-    assert_eq!(err.args[1].value, "magnitudo");
+    assert!(crate::test_support::has_arg(err, "size_param", "magnitudo"));
 }
 
 #[test]
@@ -4548,32 +4580,36 @@ fn parses_trailing_generic_defaults_across_sorts() {
 
 #[test]
 fn rejects_non_trailing_generic_default() {
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "functio f<T = textus, U>(numerus x) → vacuum {}",
-        "generic_default_not_trailing",
+        radix_diagnostics::DiagnosticId::GenericDefaultNotTrailing,
     );
 
     let result = parse_program_la("functio f<T = textus, U>(numerus x) → vacuum {}");
     let err = result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", "generic_default_not_trailing"))
+        .find(|err| {
+            crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::GenericDefaultNotTrailing,
+            )
+        })
         .expect("non-trailing default diagnostic");
     assert_eq!(err.kind, ParseErrorKind::TypeParameterInvalid);
-    assert_eq!(err.args[1].name, "parameter");
-    assert_eq!(err.args[1].value, "U");
+    assert!(crate::test_support::has_arg(err, "parameter", "U"));
 }
 
 #[test]
 fn rejects_vel_generic_default_spelling() {
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "functio f<T vel 64>(numerus x) → vacuum {}",
-        "removed_vel_generic_default",
+        radix_diagnostics::DiagnosticId::RemovedCoalesceGenericDefault,
     );
     // `coalesce` is the en-surface spelling of `vel` and hits the same rule.
     assert_en_parse_error_issue(
         "fn f<size D coalesce 64>() → void {}",
-        "removed_vel_generic_default",
+        radix_diagnostics::DiagnosticId::RemovedCoalesceGenericDefault,
     );
 }
 
@@ -4911,7 +4947,7 @@ fn parses_await_directed_name_hole_in_english() {
 fn english_mut_await_directed_name_hole_is_refused_by_name() {
     assert_en_parse_error_issue(
         "fn f() { mut int ? ↢ fetch() }",
-        "name_hole_writable_refused",
+        radix_diagnostics::DiagnosticId::NameHoleWritableRefused,
     );
 }
 
@@ -5486,11 +5522,16 @@ fn eot_transfer_inside_assignment_value() {
 #[test]
 fn sink_into_retired_glyph_reports_and_recovers_as_copy_into() {
     let result = parse_program_la("output \u{21dc} \"salve\\n\"");
-    assert_parse_error_issue_la("output \u{21dc} \"salve\\n\"", "sink_into_glyph_retired");
+    crate::test_support::assert_parse_error_id_la(
+        "output \u{21dc} \"salve\\n\"",
+        radix_diagnostics::DiagnosticId::SinkIntoGlyphRetired,
+    );
     let error = result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", "sink_into_glyph_retired"))
+        .find(|err| {
+            crate::test_support::has_id(err, radix_diagnostics::DiagnosticId::SinkIntoGlyphRetired)
+        })
         .expect("retired glyph diagnostic");
     assert!(has_arg(error, "glyph", "\u{21dc}"));
     assert!(has_arg(error, "replacement", "\u{21c7}"));
@@ -5549,10 +5590,7 @@ fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
             parse(lex_with_locale_pack(source, &EnSizePack))
         };
         let retired = result.errors.iter().find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "runtime_const_retired")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RuntimeConstRetired)
         });
         let retired = retired.unwrap_or_else(|| {
             panic!(
@@ -5592,22 +5630,34 @@ fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
         assert!(!decl.is_static);
     }
 
-    for (source, issue) in [
-        ("{ size H ← 3 }", "size_requires_const"),
-        ("{ mut size H ← 3 }", "size_is_write_once"),
-        ("{ let size N = 64 }", "size_static_requires_const"),
-        ("{ ref size N ← n }", "size_witness_requires_let"),
+    for (source, id) in [
+        (
+            "{ size H ← 3 }",
+            radix_diagnostics::DiagnosticId::SizeRequiresConst,
+        ),
+        (
+            "{ mut size H ← 3 }",
+            radix_diagnostics::DiagnosticId::SizeIsWriteOnce,
+        ),
+        (
+            "{ let size N = 64 }",
+            radix_diagnostics::DiagnosticId::SizeStaticRequiresConst,
+        ),
+        (
+            "{ ref size N ← n }",
+            radix_diagnostics::DiagnosticId::SizeWitnessRequiresLet,
+        ),
     ] {
         let result = parse(lex_with_locale_pack(source, &EnSizePack));
         assert!(
-            result.errors.iter().any(|error| error
-                .args
+            result
+                .errors
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)),
-            "expected {issue} for {source}, got {:?}",
+                .any(|error| error.diagnostic_id == Some(id)),
+            "expected {id:?} for {source}, got {:?}",
             result.errors
         );
-        if issue == "size_requires_const" {
+        if id == radix_diagnostics::DiagnosticId::SizeRequiresConst {
             assert!(
                 result.errors[0]
                     .args
@@ -5625,10 +5675,8 @@ fn let_size_declaration_parses_and_const_runtime_forms_are_rejected() {
     ));
     assert!(
         deferred.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "size_witness_requires_initializer")
+            error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SizeWitnessRequiresInitializer)
                 && error
                     .args
                     .iter()

@@ -70,7 +70,7 @@ fn construction_without_source_is_unchanged() {
 fn second_construction_source_is_rejected() {
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 1 } ex p ex r",
-        ParseExpectation::Args(&[("issue", "construction_source_repeated")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ConstructionSourceRepeated),
     );
     assert_parse_error_matches_la(
         "sit _ q ← Punctum { x = 1 } ex p ex r",

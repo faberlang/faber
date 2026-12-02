@@ -48,14 +48,14 @@ fn body(statement: &str) -> String {
     format!("fn f() → int {{\n    {statement}\n    return 0\n}}")
 }
 
-fn assert_en_issue(source: &str, issue: &str) {
+fn assert_en_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
     let result = parse_en(&body(source));
     assert!(
         result
             .errors
             .iter()
-            .any(|err| crate::test_support::has_arg(err, "issue", issue)),
-        "expected {issue} for {source:?}, got {:?}",
+            .any(|err| err.diagnostic_id == Some(id)),
+        "expected {id:?} for {source:?}, got {:?}",
         result.errors
     );
 }
@@ -77,16 +77,19 @@ fn range_loop_binder_is_optional() {
 fn underscore_is_refused_in_a_range_loop_binder() {
     assert_parse_error_matches_la(
         "itera ab 0 ‥ 3 sit _ { tacet }",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
-    assert_en_issue("for range 0 ‥ 3 let _ { }", "underscore_name_refused");
+    assert_en_issue(
+        "for range 0 ‥ 3 let _ { }",
+        radix_diagnostics::DiagnosticId::UnderscoreNameRefused,
+    );
 }
 
 #[test]
 fn underscore_is_refused_in_a_parameter_name() {
     assert_parse_error_matches_la(
         "functio f(numerus _) → numerus { redde 0 }",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }
 
@@ -94,7 +97,7 @@ fn underscore_is_refused_in_a_parameter_name() {
 fn underscore_is_refused_in_a_declaration_name() {
     assert_parse_error_matches_la(
         "functio _() { tacet }",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }
 
@@ -102,7 +105,7 @@ fn underscore_is_refused_in_a_declaration_name() {
 fn underscore_is_refused_in_a_catch_binding() {
     assert_parse_error_matches_la(
         "dum 0 < 1 { tacet } cape _ { tacet }",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }
 
@@ -110,7 +113,7 @@ fn underscore_is_refused_in_a_catch_binding() {
 fn underscore_is_refused_in_a_rest_binding() {
     assert_parse_error_matches_la(
         "sit [a, ceteri _] ← [1, 2, 3]",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }
 

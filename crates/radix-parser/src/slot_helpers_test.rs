@@ -162,10 +162,7 @@ fn latin_fallback_allows_queue_and_stack_but_nonfallback_seals_them() {
     ));
     assert!(
         sealed.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_type")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongLocaleType)
         }),
         "non-fallback pack must seal canonical queue spelling: {:?}",
         sealed.errors
@@ -227,9 +224,7 @@ fn slot_helper_expect_errors_when_absent() {
     let result = parser.expect_keyword_ident(TokenKind::Iuncta);
     let err = result.expect_err("missing slot keyword must produce an error");
     assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "expected_keyword"),
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedKeyword),
         "missing slot keyword must carry the expected_keyword issue"
     );
 }
@@ -315,10 +310,8 @@ fn statement_terminal_literal_is_not_a_retired_predicate() {
     assert!(
         result.errors.iter().any(|error| {
             matches!(error.kind, super::ParseErrorKind::Expected)
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "retired_prefix_predicate")
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::RetiredPrefixPredicate)
         }),
         "standalone `false <operand>` must still be rejected: {:?}",
         result.errors

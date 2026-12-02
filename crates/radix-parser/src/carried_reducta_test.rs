@@ -149,55 +149,58 @@ fn carried_reduction_head_shapes_and_stop_statement_parse() {
 #[test]
 fn carried_reduction_parser_refusals_have_named_issues() {
     for (source, expected) in [
-        ("reduce from xs", "reducta_requires_via"),
+        (
+            "reduce from xs",
+            radix_diagnostics::DiagnosticId::ReductionRequiresVia,
+        ),
         (
             "reduce range 0 ‥ 3 with range 0 … 2 carry 0 as total let i with j { stop }",
-            "reducta_requires_via",
+            radix_diagnostics::DiagnosticId::ReductionRequiresVia,
         ),
         (
             "reduce from xs per key carry 0 as total {}",
-            "reducta_carry_group_refused",
+            radix_diagnostics::DiagnosticId::ReductionCarryGroupRefused,
         ),
         (
             "reduce from xs thread lane carry 0 as total {}",
-            "reducta_carry_filum_refused",
+            radix_diagnostics::DiagnosticId::ReductionCarryLaneRefused,
         ),
         (
             "reduce from xs carry 0 let x {}",
-            "reducta_carry_requires_as",
+            radix_diagnostics::DiagnosticId::ReductionCarryRequiresAs,
         ),
-        ("reduce from xs carry 0 as {}", "reducta_carry_requires_as"),
+        (
+            "reduce from xs carry 0 as {}",
+            radix_diagnostics::DiagnosticId::ReductionCarryRequiresAs,
+        ),
         (
             "reduce from xs with ys carry 0 as total let x {}",
-            "reducta_carry_binder_arity",
+            radix_diagnostics::DiagnosticId::ReductionCarryBinderArity,
         ),
         (
             "reduce from xs carry 0 as total x {}",
-            "itera_binder_introducer_required",
+            radix_diagnostics::DiagnosticId::ForLoopBinderIntroducerRequired,
         ),
         (
             "reduce from xs carry 0 as total let x {} coalesce 1",
-            "reducta_carry_coalesce_refused",
+            radix_diagnostics::DiagnosticId::ReductionCarryCoalesceRefused,
         ),
         (
             "reduce via sum from xs carry 0 as total",
-            "reducta_carry_via_exclusive",
+            radix_diagnostics::DiagnosticId::ReductionCarryViaExclusive,
         ),
         (
             "reduce via sum from xs and ys carry 0 as total",
-            "reducta_carry_via_exclusive",
+            radix_diagnostics::DiagnosticId::ReductionCarryViaExclusive,
         ),
     ] {
         let result = parse_en(source);
         assert!(
             result.errors.iter().any(|error| {
                 error.kind == crate::ParseErrorKind::Expected
-                    && error
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == expected)
+                    && error.diagnostic_id == Some(expected)
             }),
-            "expected issue {expected} for {source}, got {:?}",
+            "expected {expected:?} for {source}, got {:?}",
             result.errors
         );
     }

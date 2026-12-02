@@ -14,7 +14,8 @@ use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{BinOp, ExprKind, StmtKind};
 
-const ISSUE: &str = "membership_keyword_retired";
+const ID: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::MembershipKeywordRetired;
 
 /// A reader surface that declares the retired words' rows (en and zh-Hans)
 /// beside the `const` introducer, the way the installed packs keep them.
@@ -56,12 +57,12 @@ fn assert_retired(result: &ParseResult, keyword: &str) -> BinOp {
     let found: Vec<_> = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", ISSUE))
+        .filter(|err| crate::test_support::has_id(err, ID))
         .collect();
     assert_eq!(
         found.len(),
         1,
-        "expected one {ISSUE} error, got {:?}",
+        "expected one {ID:?} error, got {:?}",
         result.errors
     );
     assert_eq!(result.errors.len(), 1, "no cascade: {:?}", result.errors);
@@ -110,7 +111,7 @@ fn recovery_continues_past_the_retired_word() {
     // builds and the one diagnostic is not followed by a cascade.
     let result = parse_program_la("sit _ v ← x inter xs et y");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
-    assert!(has_arg(&result.errors[0], "issue", ISSUE));
+    assert!(crate::test_support::has_id(&result.errors[0], ID));
 }
 
 #[test]
@@ -122,7 +123,7 @@ fn the_words_stay_ordinary_identifiers() {
         result
             .errors
             .iter()
-            .all(|err| !has_arg(err, "issue", ISSUE)),
+            .all(|err| !crate::test_support::has_id(err, ID)),
         "{:?}",
         result.errors
     );

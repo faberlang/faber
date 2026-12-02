@@ -5,7 +5,7 @@
 //! literals, retired syntax, and diagnostic emission. They do not depend on
 //! parser or semantic layers.
 
-use super::{HOMOGLYPH_ISSUE, Interner};
+use super::Interner;
 use crate::{
     KeywordPack, KeywordScope, LexErrorKind, LexResult, TokenKind, keyword_specs, lex,
     lex_with_locale_pack, lookup_keyword_spec, string_literal::decode_textus_literal,
@@ -254,7 +254,7 @@ fn rejects_line_start_section_directive() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::CharacterUnexpected
-            && has_arg(err, "issue", "unexpected_character")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
     }));
 }
 
@@ -264,7 +264,7 @@ fn rejects_c_style_line_comment() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::CommentSyntaxInvalid
-            && has_arg(err, "issue", "c_style_line_comment")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::CStyleLineComment)
     }));
     assert!(
         !result
@@ -280,7 +280,7 @@ fn rejects_c_style_block_comment() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::CommentSyntaxInvalid
-            && has_arg(err, "issue", "c_style_block_comment")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::CStyleBlockComment)
     }));
 }
 
@@ -290,7 +290,8 @@ fn rejects_unterminated_c_style_block_comment() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::CommentSyntaxInvalid
-            && has_arg(err, "issue", "unterminated_c_style_block_comment")
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnterminatedCStyleBlockComment)
     }));
 }
 
@@ -302,7 +303,7 @@ fn hash_after_c_block_comment_with_newline_is_line_comment() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::CommentSyntaxInvalid
-            && has_arg(err, "issue", "c_style_block_comment")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::CStyleBlockComment)
     }));
     assert!(
         result
@@ -825,10 +826,8 @@ fn minmax_confusable_arrows_do_not_suggest_retired_glyphs() {
     for source in ["⇡", "⇣", "⇑", "⇓", "↥", "↧", "⤈", "⤉", "⤊", "⤋"] {
         let result = lex(source);
         assert!(
-            result
-                .errors
-                .iter()
-                .any(|error| has_arg(error, "issue", "unexpected_character")),
+            result.errors.iter().any(|error| (error).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)),
             "{source} must be rejected: {:?}",
             result.errors
         );
@@ -881,7 +880,9 @@ fn assert_homoglyph_did_you_mean(source: &str, lookalike: &str, suggestion: &str
     let error = result
         .errors
         .iter()
-        .find(|error| has_arg(error, "issue", HOMOGLYPH_ISSUE))
+        .find(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::HomoglyphDidYouMean)
+        })
         .unwrap_or_else(|| {
             panic!(
                 "expected homoglyph diagnostic for {lookalike}: {:?}",
@@ -951,7 +952,8 @@ fn transpose_lookalikes_get_the_canonical_suffix_advice() {
         assert!(
             result.errors.iter().any(|error| {
                 error.kind == LexErrorKind::CharacterUnexpected
-                    && has_arg(error, "issue", "unexpected_character")
+                    && (error).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
                     && !error.args.iter().any(|arg| arg.name == "suggestion")
             }),
             "{glyph} must not receive a map-correct glyph suggestion: {:?}",
@@ -1197,7 +1199,8 @@ fn rejects_float_underflow() {
     let result = lex("1e-400");
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "float_underflow")
+        err.kind == LexErrorKind::NumberInvalid
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::FloatUnderflow)
     }));
     assert!(
         result.tokens.iter().any(|t| t.kind == TokenKind::Error),
@@ -1240,7 +1243,8 @@ fn rejects_float_overflow_to_infinity() {
     );
     assert!(
         result.errors.iter().any(|err| {
-            err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "float_overflow")
+            err.kind == LexErrorKind::NumberInvalid
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::FloatOverflow)
         }),
         "expected float_overflow diagnostic, got {:?}",
         result.errors
@@ -1268,7 +1272,8 @@ fn rejects_invalid_hexadecimal_literal() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::NumberInvalid
-            && has_arg(err, "issue", "invalid_hexadecimal_number")
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::InvalidHexadecimalNumber)
     }));
     assert!(
         result.tokens.iter().any(|t| t.kind == TokenKind::Error),
@@ -1281,7 +1286,8 @@ fn rejects_invalid_binary_literal() {
     let result = lex("0b");
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "invalid_binary_number")
+        err.kind == LexErrorKind::NumberInvalid
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidBinaryNumber)
     }));
 }
 
@@ -1290,7 +1296,8 @@ fn rejects_invalid_octal_literal() {
     let result = lex("0o");
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "invalid_octal_number")
+        err.kind == LexErrorKind::NumberInvalid
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidOctalNumber)
     }));
 }
 
@@ -1304,7 +1311,8 @@ fn rejects_invalid_trailing_digit_in_octal() {
     let result = lex("0o18");
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "invalid_octal_number")
+        err.kind == LexErrorKind::NumberInvalid
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidOctalNumber)
     }));
     // The whole span from 0 to after the bad digit is consumed as Error.
     assert!(
@@ -1329,7 +1337,8 @@ fn rejects_invalid_trailing_digit_in_binary() {
     let result = lex("0b12");
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
-        err.kind == LexErrorKind::NumberInvalid && has_arg(err, "issue", "invalid_binary_number")
+        err.kind == LexErrorKind::NumberInvalid
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::InvalidBinaryNumber)
     }));
     let ints: Vec<&u64> = result
         .tokens
@@ -1349,7 +1358,8 @@ fn rejects_invalid_trailing_digit_in_hexadecimal() {
     assert!(!result.success());
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::NumberInvalid
-            && has_arg(err, "issue", "invalid_hexadecimal_number")
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::InvalidHexadecimalNumber)
     }));
 }
 
@@ -1411,7 +1421,8 @@ fn escaped_newline_in_string_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_string_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInStringLiteral))
     );
     // Payload should include the `\` before the newline
     assert_eq!(first_string_payload(&result), "salve\\");
@@ -1425,7 +1436,8 @@ fn escaped_newline_in_ascii_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_ascii_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInAsciiLiteral))
     );
     // Payload should include the `\` before the newline
     assert_eq!(first_ascii_string_payload(&result), "salve\\");
@@ -1443,7 +1455,8 @@ fn bare_cr_in_string_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_string_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInStringLiteral))
     );
     assert_eq!(first_string_payload(&result), "salve");
 }
@@ -1456,7 +1469,8 @@ fn bare_cr_in_ascii_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_ascii_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInAsciiLiteral))
     );
     assert_eq!(first_ascii_string_payload(&result), "salve");
 }
@@ -1665,7 +1679,8 @@ fn escaped_cr_in_string_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_string_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInStringLiteral))
     );
     // Payload should include the `\` before the CR
     assert_eq!(first_string_payload(&result), "salve\\");
@@ -1679,7 +1694,8 @@ fn escaped_cr_in_ascii_literal_rejected() {
             .errors
             .iter()
             .any(|err| err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "newline_in_ascii_literal"))
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NewlineInAsciiLiteral))
     );
     // Payload should include the `\` before the CR
     assert_eq!(first_ascii_string_payload(&result), "salve\\");
@@ -1960,12 +1976,8 @@ fn byte_literal_lexes_hex_payload_and_empty_form() {
 #[test]
 fn unterminated_byte_literal_emits_diagnostic() {
     let result = lex("|deadbeef");
-    assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "unterminated_octeti_literal"))
-    );
+    assert!(result.errors.iter().any(|err| (err).diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::UnterminatedBytesLiteral)));
 }
 
 #[test]
@@ -2083,12 +2095,9 @@ fn block_string_opener_glyph_is_unexpected_character() {
     // Guillemets `«...»` are the only block-string spelling; `❝` fails as a
     // plain unexpected character.
     let result = lex("❝legacy❞");
-    assert!(
-        result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "unexpected_character"))
-    );
+    assert!(result.errors.iter().any(
+        |err| (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedCharacter)
+    ));
     assert!(matches!(result.tokens[0].kind, TokenKind::Error));
 }
 
@@ -2216,7 +2225,7 @@ fn prp030_escaped_newline_string_still_emits_newline_token() {
     let result = lex("\"salve\\\nmundus\n");
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::UnterminatedString
-            && has_arg(err, "issue", "newline_in_string_literal")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::NewlineInStringLiteral)
     }));
 
     let labels = kind_labels(&result);
@@ -2238,7 +2247,7 @@ fn prp030_line_start_comment_after_escaped_newline_string() {
     let result = lex("\"salve\\\n# next\n");
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::UnterminatedString
-            && has_arg(err, "issue", "newline_in_string_literal")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::NewlineInStringLiteral)
     }));
     assert!(
         !result
@@ -2262,7 +2271,7 @@ fn prp030_escaped_newline_ascii_then_line_start_comment() {
     let result = lex("'salve\\\n# next\n");
     assert!(result.errors.iter().any(|err| {
         err.kind == LexErrorKind::UnterminatedString
-            && has_arg(err, "issue", "newline_in_ascii_literal")
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::NewlineInAsciiLiteral)
     }));
     assert!(
         !result
@@ -2888,7 +2897,8 @@ fn regex_literal_unterminated_reports_issue() {
     assert!(
         result.errors.iter().any(|err| {
             err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "unterminated_regex_literal")
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::UnterminatedRegexLiteral)
         }),
         "{:?}",
         result.errors
@@ -2909,7 +2919,7 @@ fn regex_literal_empty_reports_issue() {
     assert!(
         result.errors.iter().any(|err| {
             err.kind == LexErrorKind::UnterminatedString
-                && has_arg(err, "issue", "empty_regex_literal")
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::EmptyRegexLiteral)
         }),
         "{:?}",
         result.errors
@@ -3024,7 +3034,9 @@ fn unknown_escape_quote_emits_lex003() {
     let result = lex(r#""a\qb""#);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
     assert_eq!(result.errors[0].kind, LexErrorKind::EscapeInvalid);
-    assert!(has_arg(&result.errors[0], "issue", "unknown_escape"));
+    assert!(
+        (&result.errors[0]).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownEscape)
+    );
     assert!(matches!(result.tokens[0].kind, TokenKind::String(_)));
 }
 
@@ -3033,7 +3045,9 @@ fn unknown_escape_guillemet_emits_lex003() {
     let result = lex(r#"«a\"b»"#);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
     assert_eq!(result.errors[0].kind, LexErrorKind::EscapeInvalid);
-    assert!(has_arg(&result.errors[0], "issue", "unknown_escape"));
+    assert!(
+        (&result.errors[0]).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownEscape)
+    );
     assert!(matches!(result.tokens[0].kind, TokenKind::String(_)));
 }
 
@@ -3042,7 +3056,9 @@ fn unknown_escape_backtick_emits_lex003() {
     let result = lex(r#"`a\"b`"#);
     assert_eq!(result.errors.len(), 1, "errors: {:?}", result.errors);
     assert_eq!(result.errors[0].kind, LexErrorKind::EscapeInvalid);
-    assert!(has_arg(&result.errors[0], "issue", "unknown_escape"));
+    assert!(
+        (&result.errors[0]).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownEscape)
+    );
     assert!(matches!(
         result.tokens[0].kind,
         TokenKind::BacktickString(_)

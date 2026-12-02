@@ -105,10 +105,9 @@ fn interface_assoc_size_initializer_is_refused_in_english() {
         result
             .errors
             .iter()
-            .any(|error| crate::test_support::has_arg(
+            .any(|error| crate::test_support::has_id(
                 error,
-                "issue",
-                "interface_assoc_size_initializer"
+                radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer
             )),
         "{:?}",
         result.errors
@@ -333,10 +332,8 @@ fn integer_markers_do_not_accept_implet_bounds() {
     let result = parse_with_surface("functio f<signatus I implet Contract>() {}", false);
     assert!(result.errors.iter().any(|error| {
         error.kind == ParseErrorKind::Expected
-            && error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "item_list_missing_separator")
+            && error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ItemListMissingSeparator)
     }));
 }
 
@@ -345,10 +342,7 @@ fn integer_marker_after_size_parameter_uses_existing_ordering_error() {
     let result = parse_with_surface("functio f<magnitudo N, insignatus U>() {}", false);
     assert!(result.errors.iter().any(|error| {
         error.kind == ParseErrorKind::TypeParameterInvalid
-            && error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "type_param_after_magnitudo")
+            && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TypeParamAfterSize)
     }));
 }
 

@@ -63,20 +63,18 @@ fn parse_ok_en(source: &str) -> ParseResult {
     result
 }
 
-fn assert_en_issue(source: &str, issue: &str) {
+fn assert_en_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
     let result = parse(lex_with_locale_pack(source, &LoopHeadEnPack));
     assert!(
         !result.success(),
         "expected English parse refusal for {source}"
     );
     assert!(
-        result.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        }),
-        "expected issue {issue} for {source}, got {:?}",
+        result
+            .errors
+            .iter()
+            .any(|error| { error.diagnostic_id == Some(id) }),
+        "expected {id:?} for {source}, got {:?}",
         result.errors
     );
 }
@@ -85,10 +83,10 @@ fn assert_en_issue(source: &str, issue: &str) {
 fn rejects_de_var_reproduction_with_fixed_repair() {
     assert_parse_error_matches_la(
         "itera de ys varia y { y ← y + 5 }",
-        ParseExpectation::Args(&[
-            ("issue", "itera_de_requires_fixum"),
-            ("expected", "the fixed form `sit`"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ForLoopFromRequiresConst,
+            &[("expected", "the fixed form `sit`")],
+        ),
     );
 }
 
@@ -194,11 +192,14 @@ fn omitted_let_loop_binders_are_rejected_by_name() {
         "for exclusive 3 index { }",
         "for from xs with ys x with y { }",
     ] {
-        assert_en_issue(source, "itera_binder_introducer_required");
+        assert_en_issue(
+            source,
+            radix_diagnostics::DiagnosticId::ForLoopBinderIntroducerRequired,
+        );
     }
     assert_parse_error_matches_la(
         "itera ex values value { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_binder_introducer_required")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBinderIntroducerRequired),
     );
 }
 
@@ -243,35 +244,47 @@ fn a_binderless_head_discards_every_source_and_opens_the_body_at_its_brace() {
 fn de_comma_head_has_its_own_refusal() {
     assert_parse_error_matches_la(
         "itera de ks, ex vs sit k { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_de_comma_clause")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopFromCommaClause),
     );
     assert_parse_error_matches_la(
         "itera ex xs, de ys sit x { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_de_comma_clause")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopFromCommaClause),
     );
-    assert_en_issue("for ref map, from xs let key { }", "itera_de_comma_clause");
-    assert_en_issue("for from xs, ref map let x { }", "itera_de_comma_clause");
+    assert_en_issue(
+        "for ref map, from xs let key { }",
+        radix_diagnostics::DiagnosticId::ForLoopFromCommaClause,
+    );
+    assert_en_issue(
+        "for from xs, ref map let x { }",
+        radix_diagnostics::DiagnosticId::ForLoopFromCommaClause,
+    );
 }
 
 #[test]
 fn bare_comma_source_has_its_own_refusal() {
     assert_parse_error_matches_la(
         "itera ex xs, ys sit x { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_bare_comma_source")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBareCommaSource),
     );
-    assert_en_issue("for from xs, ys let x { }", "itera_bare_comma_source");
+    assert_en_issue(
+        "for from xs, ys let x { }",
+        radix_diagnostics::DiagnosticId::ForLoopBareCommaSource,
+    );
 }
 
 #[test]
 fn refuses_underscore_binder_in_itera_head() {
     assert_parse_error_matches_la(
         "itera ex 0‥3 sit _ { tacet }",
-        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
-    assert_en_issue("for range 0‥3 let _ { }", "underscore_name_refused");
+    assert_en_issue(
+        "for range 0‥3 let _ { }",
+        radix_diagnostics::DiagnosticId::UnderscoreNameRefused,
+    );
     assert_en_issue(
         "for from xs with ys let x with _ { }",
-        "underscore_name_refused",
+        radix_diagnostics::DiagnosticId::UnderscoreNameRefused,
     );
 }
 
@@ -393,7 +406,7 @@ fn legacy_comma_sources_are_not_accepted_as_zip_or_product() {
     ] {
         assert_parse_error_matches_la(
             source,
-            ParseExpectation::Args(&[("issue", "itera_bare_comma_source")]),
+            ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBareCommaSource),
         );
     }
 }
@@ -451,7 +464,7 @@ fn de_remains_single_clause_and_fixed() {
 fn de_comma_has_dedicated_refusal() {
     assert_parse_error_matches_la(
         "itera de xs, ex ys sit x { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_de_comma_clause")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopFromCommaClause),
     );
 }
 
@@ -567,7 +580,7 @@ fn syntax_does_not_infer_mode_from_source_expression() {
 fn a_bare_comma_does_not_join_two_sources() {
     assert_parse_error_matches_la(
         "itera ex a, b sit x, y { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_bare_comma_source")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBareCommaSource),
     );
 }
 
@@ -585,7 +598,7 @@ fn clause_binder_names_are_not_flattened() {
 fn no_range_product_without_repeated_mode() {
     assert_parse_error_matches_la(
         "itera ab 0‥n, 0‥m sit i, j { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_bare_comma_source")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBareCommaSource),
     );
 }
 
@@ -683,7 +696,7 @@ fn any_number_of_clauses_is_retained() {
 fn fixed_de_loop_is_not_a_comma_clause() {
     assert_parse_error_matches_la(
         "itera de xs, ex ys sit x { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_de_comma_clause")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopFromCommaClause),
     );
 }
 
@@ -717,9 +730,9 @@ fn range_clauses_precede_binders_in_both_locales() {
         assert!(
             result.errors.iter().any(|error| {
                 error.kind == ParseErrorKind::BlockAbsent
-                    && argument(error, "issue") == Some("block_absent")
+                    && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BlockAbsent)
             }),
-            "expected PARSE022:block_absent, got {:?}",
+            "expected BlockAbsent, got {:?}",
             result.errors
         );
     }
@@ -750,8 +763,8 @@ fn assert_binder_type_before_name(result: &ParseResult, type_name: &str, binder:
         .find(|error| error.kind == ParseErrorKind::BlockAbsent)
         .unwrap_or_else(|| panic!("expected PARSE022, got {:?}", result.errors));
     assert_eq!(
-        argument(error, "issue"),
-        Some("itera_binder_type_before_name")
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ForLoopBinderTypeBeforeName)
     );
     assert_eq!(argument(error, "type"), Some(type_name));
     assert_eq!(argument(error, "binder"), Some(binder));
@@ -915,7 +928,9 @@ fn tail_after_a_pattern_or_hole_binder_is_refused_by_name() {
     ] {
         assert_parse_error_matches_la(
             source,
-            ParseExpectation::Args(&[("issue", "itera_binder_conversio_requires_name")]),
+            ParseExpectation::Id(
+                radix_diagnostics::DiagnosticId::ForLoopBinderConversionRequiresName,
+            ),
         );
     }
 }
@@ -924,7 +939,9 @@ fn tail_after_a_pattern_or_hole_binder_is_refused_by_name() {
 fn carried_reducta_refuses_a_binder_tail() {
     assert_parse_error_matches_la(
         "redde reducta ex xs fer 0 ut s sit s ↦ f32 { tacet }",
-        ParseExpectation::Args(&[("issue", "reducta_carry_binder_conversio_refused")]),
+        ParseExpectation::Id(
+            radix_diagnostics::DiagnosticId::ReductionCarryBinderConversionRefused,
+        ),
     );
 }
 
@@ -932,7 +949,7 @@ fn carried_reducta_refuses_a_binder_tail() {
 fn type_before_name_still_reports_the_conversion_form() {
     assert_parse_error_matches_la(
         "itera ante 16 sit f32 j { tacet }",
-        ParseExpectation::Args(&[("issue", "itera_binder_type_before_name")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::ForLoopBinderTypeBeforeName),
     );
 }
 
@@ -954,10 +971,7 @@ fn retired_lockstep_and_loop() {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)
         })
         .unwrap();
     assert_eq!(error.kind, ParseErrorKind::Expected);
@@ -978,10 +992,7 @@ fn retired_lockstep_and_loop() {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)
         })
         .unwrap();
     assert!(
@@ -998,24 +1009,27 @@ fn retired_lockstep_and_loop() {
     );
     assert_en_issue(
         "for from a and b and c let x and y and z { }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
     assert_parse_error_matches_la(
         "itera ex a et b sit x et y { }",
-        ParseExpectation::Args(&[("issue", "lockstep_and_retired")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::LockstepAndRetired),
     );
     assert_en_issue(
         "for from a.items() and b.items() let x and y { }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
     parse_ok_en("for from (a and b) let x { }");
     parse_ok_en("for from a with b let x with y { }");
     // Mixed spellings: an `and` binder join is retired in loops too, while an
     // `and` source with `with` binders stays the nested boolean reading there
     // (see `source_separator_does_not_leak_into_nested_boolean_expression`).
-    assert_en_issue("for from a with b let x and y { }", "lockstep_and_retired");
+    assert_en_issue(
+        "for from a with b let x and y { }",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
+    );
     assert_parse_error_matches_la(
         "itera ex a cum b sit x et y { }",
-        ParseExpectation::Args(&[("issue", "lockstep_and_retired")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::LockstepAndRetired),
     );
 }

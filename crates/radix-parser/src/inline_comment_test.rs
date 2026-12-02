@@ -16,12 +16,7 @@ fn assert_inline_rejected(source: &str) {
         .iter()
         .find(|error| error.error_kind == Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment)))
         .expect("LEX007 inline comment refusal");
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "inline_hash_after_code" })
-    );
+    assert!(error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::InlineHashAfterCode));
 }
 
 #[test]

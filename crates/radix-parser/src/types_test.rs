@@ -7,7 +7,11 @@ use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::{parse_ok_la, parse_program_la};
 use radix_syntax::{ClassMemberKind, ExprKind, GenericArgExpr, ShapeExpr, StmtKind, TypeExprKind};
 
-fn parse_errors_include_issue(source: &str, kind: ParseErrorKind, issue: &str) {
+fn parse_errors_include_issue(
+    source: &str,
+    kind: ParseErrorKind,
+    id: radix_diagnostics::DiagnosticId,
+) {
     let result = parse_program_la(source);
     let errors = result
         .errors
@@ -15,29 +19,20 @@ fn parse_errors_include_issue(source: &str, kind: ParseErrorKind, issue: &str) {
         .map(|err| (err.kind, err.args.clone()))
         .collect::<Vec<_>>();
     assert!(
-        result.errors.iter().any(|err| {
-            err.kind == kind
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        }),
-        "expected {kind:?} parse error with issue {issue:?}, got {errors:?}"
+        result
+            .errors
+            .iter()
+            .any(|err| { err.kind == kind && err.diagnostic_id == Some(id) }),
+        "expected {kind:?} parse error {id:?}, got {errors:?}"
     );
 }
 
-fn expect_expected_issue(source: &str, issue: &str) -> crate::ParseError {
+fn expect_expected_issue(source: &str, id: radix_diagnostics::DiagnosticId) -> crate::ParseError {
     let result = parse_program_la(source);
     let err = result
         .errors
         .into_iter()
-        .find(|err| {
-            err.kind == ParseErrorKind::Expected
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == ParseErrorKind::Expected && err.diagnostic_id == Some(id))
         .expect("structured expected diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -59,7 +54,11 @@ fn policy_generic_argument_rejects_glyphs() {
         "functio f(Heap<numerus, via ∑> x) → vacuum {}",
         "incipit { sit Heap<numerus, via ∑> x ← empty }",
     ] {
-        parse_errors_include_issue(source, ParseErrorKind::Expected, "expected_identifier");
+        parse_errors_include_issue(
+            source,
+            ParseErrorKind::Expected,
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
+        );
     }
 }
 
@@ -73,10 +72,7 @@ fn rejects_postfix_array_param_type() {
     );
     assert!(result.errors.iter().any(|err| {
         err.kind == ParseErrorKind::Expected
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "expected_identifier")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedIdentifier)
     }));
 }
 
@@ -95,9 +91,7 @@ fn invalid_type_emits_vector_sugar_angle_bracket_form() {
         "migrated diagnostic should not choose prose at emit site"
     );
     assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "vector_sugar_angle_bracket_form"),
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::VectorSugarAngleBracketForm),
         "expected vector_sugar_angle_bracket_form issue, got {:?}",
         err.args
     );
@@ -123,9 +117,7 @@ fn invalid_type_tensor_sugar_angle_form_carries_sugar_discriminator() {
         "migrated diagnostic should not choose prose at emit site"
     );
     assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "type_sugar_angle_bracket_form"),
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TypeSugarAngleBracketForm),
         "expected type_sugar_angle_bracket_form issue, got {:?}",
         err.args
     );
@@ -320,12 +312,8 @@ fn parses_bare_length_ranges_only_in_tensor_shape_slots() {
 
     let rejected = parse_program_la("functio f(vector<f32, [1 … ∞]> value) → vacuum {}");
     assert!(
-        rejected
-            .errors
-            .iter()
-            .any(|error| error.args.iter().any(|arg| {
-                arg.name == "issue" && arg.value == "figura_range_requires_tensor_shape"
-            })),
+        rejected.errors.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ShapeRangeRequiresTensorShape)),
         "expected named refusal outside a tensor shape: {:?}",
         rejected.errors
     );
@@ -381,7 +369,7 @@ fn parses_atomic_with_single_element_type() {
 #[test]
 fn atomic_extra_type_parameter_emits_structured_expected_issue() {
     let source = "functio f(atomic<i32, u32> cell) → vacuum {}";
-    expect_expected_issue(source, "atomic_single_element");
+    expect_expected_issue(source, radix_diagnostics::DiagnosticId::AtomicSingleElement);
 }
 
 #[test]
@@ -505,32 +493,44 @@ fn rejects_tensor_without_shape() {
     parse_errors_include_issue(
         "functio f(tensor<f32> value) → vacuum {}",
         ParseErrorKind::Expected,
-        "tensor_figura_after_element",
+        radix_diagnostics::DiagnosticId::TensorShapeAfterElement,
     );
 }
 
 #[test]
 fn tensor_without_shape_preserves_precise_message() {
     let source = "functio f(tensor<f32> value) → vacuum {}";
-    expect_expected_issue(source, "tensor_figura_after_element");
+    expect_expected_issue(
+        source,
+        radix_diagnostics::DiagnosticId::TensorShapeAfterElement,
+    );
 }
 
 #[test]
 fn sparsa_without_shape_emits_structured_expected_issue() {
     let source = "functio f(sparsa<f32> value) → vacuum {}";
-    expect_expected_issue(source, "sparsa_figura_after_element");
+    expect_expected_issue(
+        source,
+        radix_diagnostics::DiagnosticId::SparsaShapeAfterElement,
+    );
 }
 
 #[test]
 fn vector_without_width_emits_structured_expected_issue() {
     let source = "functio f(vector<f32> value) → vacuum {}";
-    expect_expected_issue(source, "vector_width_after_element");
+    expect_expected_issue(
+        source,
+        radix_diagnostics::DiagnosticId::VectorWidthAfterElement,
+    );
 }
 
 #[test]
 fn matrix_without_shape_emits_structured_expected_issue() {
     let source = "functio f(matrix<f32> value) → vacuum {}";
-    expect_expected_issue(source, "matrix_figura_after_element");
+    expect_expected_issue(
+        source,
+        radix_diagnostics::DiagnosticId::MatrixShapeAfterElement,
+    );
 }
 
 #[test]
@@ -677,7 +677,7 @@ fn matrix_sugar_requires_bracket_shape() {
     parse_errors_include_issue(
         "functio f(mf32 value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "matrix_sugar_missing_shape",
+        radix_diagnostics::DiagnosticId::MatrixSugarMissingShape,
     );
 }
 
@@ -775,7 +775,7 @@ fn rejects_sparsa_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(sf32<f32> value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "type_sugar_angle_bracket_form",
+        radix_diagnostics::DiagnosticId::TypeSugarAngleBracketForm,
     );
 }
 
@@ -798,7 +798,7 @@ fn rejects_tensor_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(tf32<f32> value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "type_sugar_angle_bracket_form",
+        radix_diagnostics::DiagnosticId::TypeSugarAngleBracketForm,
     );
 }
 
@@ -884,12 +884,12 @@ fn rejects_list_bits_sugar_arguments_and_shape() {
         parse_errors_include_issue(
             &format!("functio f({name}<b8> rows) → vacuum {{}}"),
             ParseErrorKind::TypeInvalid,
-            "lista_sugar_angle_bracket_form",
+            radix_diagnostics::DiagnosticId::ListSugarAngleBracketForm,
         );
         parse_errors_include_issue(
             &format!("functio f({name}[] rows) → vacuum {{}}"),
             ParseErrorKind::TypeInvalid,
-            "lista_sugar_bracket_form",
+            radix_diagnostics::DiagnosticId::ListSugarBracketForm,
         );
     }
 }
@@ -899,7 +899,7 @@ fn rejects_list_sugar_angle_bracket_form() {
     parse_errors_include_issue(
         "functio f(lu32<u32> rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "lista_sugar_angle_bracket_form",
+        radix_diagnostics::DiagnosticId::ListSugarAngleBracketForm,
     );
 }
 
@@ -908,7 +908,7 @@ fn rejects_list_sugar_bracket_suffix() {
     parse_errors_include_issue(
         "functio f(lu32[] rows) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "lista_sugar_bracket_form",
+        radix_diagnostics::DiagnosticId::ListSugarBracketForm,
     );
 }
 
@@ -1044,10 +1044,8 @@ fn rejects_duplicate_tuple_labels_at_the_duplicate_label() {
         .iter()
         .find(|error| {
             error.kind == ParseErrorKind::Expected
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "duplicate_tuple_element_label")
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::DuplicateTupleElementLabel)
         })
         .expect("duplicate label diagnostic");
     let duplicate_label_start =
@@ -1106,10 +1104,7 @@ fn labeled_tuple_arity_cap_counts_labeled_elements() {
     let rejected = parse_program_la(&format!("functio f(iuncta<{args}> many) → vacuum {{}}"));
     assert!(rejected.errors.iter().any(|error| {
         error.kind == ParseErrorKind::TypeInvalid
-            && error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "iuncta_arity_exceeded")
+            && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TupleArityExceeded)
     }));
 }
 
@@ -1138,7 +1133,7 @@ fn rejects_promissum_comma_alternate_type() {
     parse_errors_include_issue(
         "functio f(promissum<numerus, textus> future) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "promissum_alternate_uses_exit_arrow",
+        radix_diagnostics::DiagnosticId::PromiseAlternateUsesExitArrow,
     );
 }
 
@@ -1163,7 +1158,7 @@ fn rejects_tuple_with_seventeen_elements() {
     parse_errors_include_issue(
         "incipit { sit iuncta<u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8> big ← vacua }",
         ParseErrorKind::TypeInvalid,
-        "iuncta_arity_exceeded",
+        radix_diagnostics::DiagnosticId::TupleArityExceeded,
     );
 }
 
@@ -1253,7 +1248,7 @@ fn parses_ratio_as_an_ordinary_binding_name() {
 fn rejects_unlabeled_ratio_type_argument_with_targeted_issue() {
     expect_expected_issue(
         "functio f(ratio<f32, w: numerus> value) → vacuum {}",
-        "ratio_type_arg_label_required",
+        radix_diagnostics::DiagnosticId::RatioTypeArgLabelRequired,
     );
 }
 
@@ -1274,11 +1269,11 @@ fn record_field_list_hole_parses_as_hole_type() {
 fn record_field_list_hole_must_be_sole_argument() {
     expect_expected_issue(
         "functio f(ratio<g: f32, *> value) → vacuum {}",
-        "ratio_field_list_hole_not_sole",
+        radix_diagnostics::DiagnosticId::RatioFieldListHoleNotSole,
     );
     expect_expected_issue(
         "functio f(ratio<*, g: f32> value) → vacuum {}",
-        "ratio_field_list_hole_not_sole",
+        radix_diagnostics::DiagnosticId::RatioFieldListHoleNotSole,
     );
 }
 
@@ -1286,7 +1281,7 @@ fn record_field_list_hole_must_be_sole_argument() {
 fn record_underscore_argument_still_requires_label() {
     expect_expected_issue(
         "functio f(ratio<_> value) → vacuum {}",
-        "ratio_type_arg_label_required",
+        radix_diagnostics::DiagnosticId::RatioTypeArgLabelRequired,
     );
 }
 
@@ -1299,10 +1294,8 @@ fn rejects_duplicate_ratio_labels_at_the_duplicate_label() {
         .iter()
         .find(|error| {
             error.kind == ParseErrorKind::Expected
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "duplicate_tuple_element_label")
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::DuplicateTupleElementLabel)
         })
         .expect("duplicate label diagnostic");
     let duplicate_label_start =
@@ -1316,7 +1309,7 @@ fn rejects_trailing_comma_in_ratio_type_arguments() {
     parse_errors_include_issue(
         "functio f(ratio<g: f32,> value) → vacuum {}",
         ParseErrorKind::Expected,
-        "item_list_trailing_comma",
+        radix_diagnostics::DiagnosticId::ItemListTrailingComma,
     );
 }
 
@@ -1427,19 +1420,19 @@ fn rejects_cup_after_union_hole() {
     parse_errors_include_issue(
         "functio f(A ∪ ∪ value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "unexpected_cup_after_union_hole",
+        radix_diagnostics::DiagnosticId::UnexpectedCupAfterUnionHole,
     );
     // `A ∪ ∪ B`: same, with a member following the stray cup.
     parse_errors_include_issue(
         "functio f(A ∪ ∪ B value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "unexpected_cup_after_union_hole",
+        radix_diagnostics::DiagnosticId::UnexpectedCupAfterUnionHole,
     );
     // `∪ ∪`: a hole directly followed by a cup.
     parse_errors_include_issue(
         "functio f(∪ ∪ value) → vacuum {}",
         ParseErrorKind::TypeInvalid,
-        "unexpected_cup_after_union_hole",
+        radix_diagnostics::DiagnosticId::UnexpectedCupAfterUnionHole,
     );
 }
 
@@ -1765,9 +1758,7 @@ fn param_int_wrong_arity_has_issue_and_count() {
                 .iter()
                 .find(|e| {
                     e.kind == ParseErrorKind::TypeInvalid
-                        && e.args
-                            .iter()
-                            .any(|a| a.name == "issue" && a.value == "param_int_arity")
+                        && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ParamIntArity)
                 })
                 .expect("arity diagnostic");
             assert!(

@@ -2,20 +2,17 @@
 
 use crate::test_support::{parse_ok_la, parse_program_la};
 
-fn assert_issue(source: &str, issue: &str, position: &str) {
+fn assert_issue(source: &str, id: radix_diagnostics::DiagnosticId, position: &str) {
     let result = parse_program_la(source);
     assert!(
         result.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
+            error.diagnostic_id == Some(id)
                 && error
                     .args
                     .iter()
                     .any(|arg| arg.name == "position" && arg.value == position)
         }),
-        "expected {issue} at {position}, got {:?}",
+        "expected {id:?} at {position}, got {:?}",
         result.errors
     );
 }
@@ -24,7 +21,7 @@ fn assert_issue(source: &str, issue: &str, position: &str) {
 fn missing_discretio_variant_separator_is_targeted() {
     assert_issue(
         "discretio Color { Rubrum Viridis }",
-        "item_list_missing_separator",
+        radix_diagnostics::DiagnosticId::ItemListMissingSeparator,
         "discretio_variants",
     );
 }
@@ -33,7 +30,7 @@ fn missing_discretio_variant_separator_is_targeted() {
 fn discretio_payload_comma_is_targeted() {
     assert_issue(
         "discretio Color { Rubrum { numerus value, numerus other } }",
-        "declaration_block_comma",
+        radix_diagnostics::DiagnosticId::DeclarationBlockComma,
         "discretio_payload",
     );
 }
@@ -47,7 +44,7 @@ fn comma_less_discretio_payload_remains_lawful() {
 fn item_list_trailing_comma_is_targeted() {
     assert_issue(
         "functio f(numerus value,) → vacuum { }",
-        "item_list_trailing_comma",
+        radix_diagnostics::DiagnosticId::ItemListTrailingComma,
         "function_parameters",
     );
 }
@@ -56,7 +53,7 @@ fn item_list_trailing_comma_is_targeted() {
 fn tuple_type_arguments_trailing_comma_is_targeted() {
     assert_issue(
         "incipit { sit _ pair ← iuncta<textus, numerus,> [\"salve\", 42] }",
-        "item_list_trailing_comma",
+        radix_diagnostics::DiagnosticId::ItemListTrailingComma,
         "type_arguments",
     );
 }

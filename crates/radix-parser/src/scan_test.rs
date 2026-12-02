@@ -35,12 +35,8 @@ fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
         .find(|error| error.kind == crate::ParseErrorKind::BlockAbsent)
         .expect("PARSE022");
     assert_eq!(
-        error
-            .args
-            .iter()
-            .find(|arg| arg.name == "issue")
-            .map(|arg| arg.value.as_str()),
-        Some("scan_binder_type_before_name")
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ScanBinderTypeBeforeName)
     );
     assert_eq!(
         error
@@ -158,10 +154,7 @@ fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
             .iter()
             .find(|error| {
                 error.kind == crate::ParseErrorKind::Expected
-                    && error
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == "expected_keyword")
+                    && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedKeyword)
                     && error
                         .args
                         .iter()
@@ -182,10 +175,7 @@ fn scan_via_rejects_claimed_non_operator_keyword() {
     assert!(
         result.errors.iter().any(|error| {
             error.kind == crate::ParseErrorKind::Expected
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "expected_keyword")
+                && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedKeyword)
                 && error
                     .args
                     .iter()
@@ -225,10 +215,7 @@ fn scan_via_rejects_operator_glyph() {
             .errors
             .iter()
             .any(|error| error.kind == crate::ParseErrorKind::Expected
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "expected_keyword")),
+                && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedKeyword)),
         "{:?}",
         result.errors
     );

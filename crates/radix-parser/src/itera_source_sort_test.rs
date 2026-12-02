@@ -4,17 +4,14 @@
 
 use crate::test_support::{parse_ok_la, parse_program_la};
 
-const ISSUE: &str = "itera_source_sort_reduce_unbound";
+const ID: radix_diagnostics::DiagnosticId =
+    radix_diagnostics::DiagnosticId::ForLoopSourceSortReduceUnbound;
 
 fn refused(source: &str) -> usize {
     parse_program_la(source)
         .errors
         .iter()
-        .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == ISSUE)
-        })
+        .filter(|err| err.diagnostic_id == Some(ID))
         .count()
 }
 

@@ -37,12 +37,7 @@ fn inline_comment_in_unfinished_expression_is_lex007() {
         error.error_kind,
         Some(PhaseErrorKind::Lex(LexErrorKind::InlineComment))
     );
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "inline_hash_after_code" })
-    );
+    assert!(error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::InlineHashAfterCode));
 }
 
 #[test]

@@ -97,22 +97,17 @@ fn parse_la(source: &str) -> ParseResult {
     parse(lex_with_locale_pack(source, &LaPack))
 }
 
-fn issues(result: &ParseResult) -> Vec<String> {
+fn diagnostic_ids(result: &ParseResult) -> Vec<radix_diagnostics::DiagnosticId> {
     result
         .errors
         .iter()
-        .flat_map(|error| error.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
+        .filter_map(|error| error.diagnostic_id)
         .collect()
 }
 
-fn assert_issue(result: &ParseResult, issue: &str) {
-    let found = issues(result);
-    assert!(
-        found.iter().any(|found| found == issue),
-        "expected issue {issue}, got {found:?}"
-    );
+fn assert_issue(result: &ParseResult, id: radix_diagnostics::DiagnosticId) {
+    let found = diagnostic_ids(result);
+    assert!(found.contains(&id), "expected {id:?}, got {found:?}");
 }
 
 fn route_of(result: &ParseResult) -> String {
@@ -150,10 +145,7 @@ fn retired_english_call_annotation_is_not_a_handler() {
     // annotation with a payload.
     let result = parse_en("@ call 'clock/now'\nfn nunc() { }");
     assert!(result.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unexpected_annotation_token")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken)
     }));
     if let Some(program) = result.program.as_ref() {
         let stmt = &program.statements[0];
@@ -179,7 +171,7 @@ fn ad_annotation_stacks_with_visibility() {
 fn pattern_route_is_deferred() {
     assert_issue(
         &parse_la("@ ad sed \"orders:.*\"\nfunctio f() { }"),
-        "answer_pattern_route_deferred",
+        radix_diagnostics::DiagnosticId::AnswerPatternRouteDeferred,
     );
 }
 
@@ -187,11 +179,11 @@ fn pattern_route_is_deferred() {
 fn missing_route_is_pointed() {
     assert_issue(
         &parse_la("@ ad\nfunctio f() { }"),
-        "answer_annotation_route",
+        radix_diagnostics::DiagnosticId::AnswerAnnotationRoute,
     );
     assert_issue(
         &parse_la("@ ad \"x:y\"\nfunctio f() { }"),
-        "answer_annotation_route",
+        radix_diagnostics::DiagnosticId::AnswerAnnotationRoute,
     );
 }
 
@@ -199,7 +191,7 @@ fn missing_route_is_pointed() {
 fn trailing_token_after_route_is_rejected() {
     assert_issue(
         &parse_la("@ ad 'x:y' extra\nfunctio f() { }"),
-        "unexpected_annotation_token",
+        radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
     );
 }
 
@@ -207,7 +199,7 @@ fn trailing_token_after_route_is_rejected() {
 fn ad_annotation_requires_a_functio() {
     assert_issue(
         &parse_la("@ ad 'x:y'\nsit numerus n ← 1"),
-        "answer_annotation_requires_functio",
+        radix_diagnostics::DiagnosticId::AnswerAnnotationRequiresFunction,
     );
 }
 
@@ -215,7 +207,7 @@ fn ad_annotation_requires_a_functio() {
 fn wrong_locale_ad_spellings_are_rejected() {
     assert_issue(
         &parse_en("@ ad 'x:y'\nfn f() { }"),
-        "wrong_locale_annotation",
+        radix_diagnostics::DiagnosticId::WrongLocaleAnnotation,
     );
 }
 

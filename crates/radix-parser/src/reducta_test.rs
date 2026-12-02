@@ -3,7 +3,7 @@
 //! Parser pins for the contextual `reduce via Op` expression.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_issue_la, assert_parse_error_matches_la, parse_ok_la,
+    ParseExpectation, assert_parse_error_id_la, assert_parse_error_matches_la, parse_ok_la,
     parse_program_la,
 };
 use crate::{ParseResult, parse};
@@ -94,7 +94,10 @@ fn expression_statement(result: &ParseResult) -> &radix_syntax::Expr {
 #[test]
 fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
     let missing_via = "functio t(tensor<numerus, [4]> xs) → numerus { reducta ex xs }";
-    assert_parse_error_issue_la(missing_via, "reducta_requires_via");
+    crate::test_support::assert_parse_error_id_la(
+        missing_via,
+        radix_diagnostics::DiagnosticId::ReductionRequiresVia,
+    );
     assert_parse_error_matches_la(
         missing_via,
         ParseExpectation::Arg {
@@ -127,7 +130,10 @@ fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
 #[test]
 fn reduction_via_rejects_claimed_non_operator_keyword() {
     let source = "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ex ex xs }";
-    assert_parse_error_issue_la(source, "reducta_unknown_operator");
+    crate::test_support::assert_parse_error_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::ParseReductionUnknownOperator,
+    );
     assert_parse_error_matches_la(
         source,
         ParseExpectation::Arg {
@@ -467,10 +473,7 @@ fn a_logical_and_on_a_reduction_result_stays_a_binary_operator() {
         &ReductionEnPack,
     ));
     assert!(unparenthesized.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "reducta_lockstep_requires_body")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionLockstepRequiresBody)
     }));
 
     let result = parse_ok_en("(reduce via all from f) and r");
@@ -529,10 +532,8 @@ fn a_for_head_still_owns_the_cum_between_its_sources() {
     };
     assert!(reduction.lockstep.is_empty());
     assert!(
-        result.errors.iter().any(|error| error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "itera_source_sort_reduce_unbound")),
+        result.errors.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopSourceSortReduceUnbound)),
         "expected the existing loop-source refusal, got {:?}",
         result.errors
     );
@@ -559,10 +560,8 @@ fn a_for_head_owns_the_join_after_a_range_reduction_source() {
         );
         assert!(reduction.lockstep.is_empty(), "{source}");
         assert!(
-            result.errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_source_sort_reduce_unbound")),
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopSourceSortReduceUnbound)),
             "{source}: {:?}",
             result.errors
         );
@@ -581,33 +580,33 @@ fn a_call_argument_after_a_reduction_source_is_not_a_comma_clause() {
 
 #[test]
 fn lockstep_refusals_carry_their_named_issue() {
-    for (source, issue) in [
+    for (source, id) in [
         (
             "reducta via summa ex a cum b",
-            "reducta_lockstep_requires_body",
+            radix_diagnostics::DiagnosticId::ReductionLockstepRequiresBody,
         ),
         (
             "reducta via summa ex a cum b sit x { redde x }",
-            "reducta_lockstep_binder_arity",
+            radix_diagnostics::DiagnosticId::ReductionLockstepBinderArity,
         ),
         (
             "reducta via summa ex a sit x cum y { redde x }",
-            "reducta_lockstep_binder_arity",
+            radix_diagnostics::DiagnosticId::ReductionLockstepBinderArity,
         ),
         (
             "reducta via summa ex a cum b pro k sit x cum y { redde x }",
-            "reducta_lockstep_group_refused",
+            radix_diagnostics::DiagnosticId::ReductionLockstepGroupRefused,
         ),
         (
             "reducta via summa ex a cum b filum lane sit x cum y { redde x }",
-            "reducta_lockstep_filum_refused",
+            radix_diagnostics::DiagnosticId::ReductionLockstepLaneRefused,
         ),
         (
             "reducta via summa ex a, ex b sit x { redde x }",
-            "reducta_comma_clause",
+            radix_diagnostics::DiagnosticId::ReductionCommaClause,
         ),
     ] {
-        assert_parse_error_issue_la(source, issue);
+        assert_parse_error_id_la(source, id);
     }
 }
 
@@ -659,19 +658,17 @@ fn written_ranges_parse_in_lockstep_heads() {
 fn binder_arity_names_the_expected_and_actual_counts() {
     assert_parse_error_matches_la(
         "reducta via summa ex a cum b sit x { redde x }",
-        ParseExpectation::Args(&[
-            ("issue", "reducta_lockstep_binder_arity"),
-            ("expected", "2"),
-            ("actual", "1"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ReductionLockstepBinderArity,
+            &[("expected", "2"), ("actual", "1")],
+        ),
     );
     assert_parse_error_matches_la(
         "reducta via summa ex a sit x cum y { redde x }",
-        ParseExpectation::Args(&[
-            ("issue", "reducta_lockstep_binder_arity"),
-            ("expected", "1"),
-            ("actual", "2"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::ReductionLockstepBinderArity,
+            &[("expected", "1"), ("actual", "2")],
+        ),
     );
 }
 
@@ -717,10 +714,8 @@ fn reduction_conversion_recovery_comparisons_preserve_body_and_diagnostic() {
         let result = parse_program_la(&source);
         assert_eq!(result.errors.len(), 1, "{source}: {:?}", result.errors);
         assert!(
-            result.errors[0]
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "comparison_ascii_retired")
+            result.errors[0].diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ComparisonAsciiRetired)
         );
         let ExprKind::Reduce(reduction) = &expression_statement(&result).kind else {
             panic!("expected reduction: {source}");
@@ -871,11 +866,10 @@ fn reduction_binder_type_before_name_is_refused() {
     for body in ["{ redde j }", "∴ j"] {
         assert_parse_error_matches_la(
             &format!("reducta via summa ante 16 sit f32 j {body}"),
-            ParseExpectation::Args(&[
-                ("issue", "reducta_binder_type_before_name"),
-                ("type", "f32"),
-                ("binder", "j"),
-            ]),
+            ParseExpectation::IdAndArgs(
+                radix_diagnostics::DiagnosticId::ReductionBinderTypeBeforeName,
+                &[("type", "f32"), ("binder", "j")],
+            ),
         );
     }
 }
@@ -889,17 +883,15 @@ fn retired_lockstep_and_reduction() {
     ] {
         let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
         assert!(
-            result.errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")),
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)),
             "{source}: {:?}",
             result.errors
         );
     }
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "reducta via summa ex a et b sit x et y { redde x }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
     // The retired join is diagnosed in either position: sources joined by
     // `and` over `with` binders, and `with` sources over `and` binders.
@@ -910,32 +902,33 @@ fn retired_lockstep_and_reduction() {
     ] {
         let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
         assert!(
-            result.errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "lockstep_and_retired")),
+            result.errors.iter().any(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LockstepAndRetired)),
             "{source}: {:?}",
             result.errors
         );
     }
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "reducta via summa ex a et b sit x cum y { redde x }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "reducta via summa ex a cum b sit x et y { redde x }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "reducta via summa ex a cum b sit x cum y et z { redde x }",
-        "lockstep_and_retired",
+        radix_diagnostics::DiagnosticId::LockstepAndRetired,
     );
     for source in [
         "reducta via summa ex a cum b sit x ↦ f32 et y ∴ x",
         "reducta via summa ex a et b sit x ↦ f32 cum y ∴ x",
         "reducta via summa ex a cum b cum c sit x cum y ↦ f32 via hex ⊥ 0 et z ∴ x",
     ] {
-        assert_parse_error_issue_la(source, "lockstep_and_retired");
+        crate::test_support::assert_parse_error_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::LockstepAndRetired,
+        );
     }
     let _ = parse_ok_la("reducta via summa ex a cum b sit x ↦ f32 via hex ⊥ 0 cum y ∴ x");
     parse_ok_en("reduce via sum from (a and b) let x { return x }");
@@ -949,9 +942,9 @@ fn retired_lockstep_and_reduction() {
 
 #[test]
 fn reduction_via_rejects_operator_glyph() {
-    assert_parse_error_issue_la(
+    assert_parse_error_id_la(
         "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ∑ ex xs }",
-        "reducta_unknown_operator",
+        radix_diagnostics::DiagnosticId::ParseReductionUnknownOperator,
     );
 }
 
@@ -980,56 +973,62 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
     for (source, expected_issue) in [
         (
             "itera ex xs sit x si x ≻ 0 donec x ≡ 5 { scribe x }",
-            "itera_donec_after_si",
+            radix_diagnostics::DiagnosticId::ForLoopUntilAfterFilter,
         ),
         (
             "itera ex xs sit x donec x ≡ 0 donec x ≡ 5 { scribe x }",
-            "itera_duplicate_donec",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateUntil,
         ),
         (
             "itera ex xs sit x si x ≻ 0 si x ≺ 10 { scribe x }",
-            "itera_duplicate_si",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateFilter,
         ),
         (
             "reducta via summa ex xs sit x donec x ≡ 0 { redde x }",
-            "reducta_donec_refused",
+            radix_diagnostics::DiagnosticId::ReduceUntilRefused,
         ),
-        ("∑ ex xs sit x donec x ≡ 0 ∴ x", "reducta_donec_refused"),
+        (
+            "∑ ex xs sit x donec x ≡ 0 ∴ x",
+            radix_diagnostics::DiagnosticId::ReduceUntilRefused,
+        ),
         (
             "reducta via summa ex xs donec flag",
-            "reducta_donec_refused",
+            radix_diagnostics::DiagnosticId::ReduceUntilRefused,
         ),
     ] {
-        assert_parse_error_issue_la(source, expected_issue);
+        crate::test_support::assert_parse_error_id_la(source, expected_issue);
     }
 
     // English surface produces the same structured issues.
     for (source, expected_issue) in [
         (
             "for from xs let x if x ≻ 0 until x ≡ 5 { print x }",
-            "itera_donec_after_si",
+            radix_diagnostics::DiagnosticId::ForLoopUntilAfterFilter,
         ),
         (
             "for from xs let x until x ≡ 0 until x ≡ 5 { print x }",
-            "itera_duplicate_donec",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateUntil,
         ),
         (
             "for from xs let x if x ≻ 0 if x ≺ 10 { print x }",
-            "itera_duplicate_si",
+            radix_diagnostics::DiagnosticId::ForLoopDuplicateFilter,
         ),
         (
             "reduce via sum from xs let x until x ≡ 0 { return x }",
-            "reducta_donec_refused",
+            radix_diagnostics::DiagnosticId::ReduceUntilRefused,
         ),
-        ("∑ from xs let x until x ≡ 0 ∴ x", "reducta_donec_refused"),
+        (
+            "∑ from xs let x until x ≡ 0 ∴ x",
+            radix_diagnostics::DiagnosticId::ReduceUntilRefused,
+        ),
     ] {
         let result = parse(lex_with_locale_pack(source, &ReductionEnPack));
         assert!(
-            result.errors.iter().any(|error| error
-                .args
+            result
+                .errors
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == expected_issue)),
-            "{source}: expected {expected_issue}, got {:?}",
+                .any(|error| error.diagnostic_id == Some(expected_issue)),
+            "{source}: expected {expected_issue:?}, got {:?}",
             result.errors
         );
     }

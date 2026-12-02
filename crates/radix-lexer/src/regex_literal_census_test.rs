@@ -13,6 +13,7 @@
 //! tokens, but its regex issues are still fatal.
 
 use crate::{LexError, TokenKind, lex};
+use radix_diagnostics::DiagnosticId;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,8 +29,11 @@ const ALLOWED_DIVISIONS: &[(&str, u32)] = &[];
 const LITERAL_EXEMPLARS: &[&str] = &["corpus/reference/literal/literal/literal.fab"];
 const LITERAL_EXEMPLAR_DIRECTORIES: &[&str] = &["corpus/behavior/regex-literal-check/"];
 
-/// Issue facts this census treats as a regex-literal regression.
-const REGEX_ISSUES: &[&str] = &["unterminated_regex_literal", "empty_regex_literal"];
+/// Diagnostic IDs this census treats as a regex-literal regression.
+const REGEX_DIAGNOSTIC_IDS: &[DiagnosticId] = &[
+    DiagnosticId::UnterminatedRegexLiteral,
+    DiagnosticId::EmptyRegexLiteral,
+];
 
 #[test]
 #[ignore = "corpus-wide sweep; run with scripta/corpus-sweeps regex-literal-census"]
@@ -81,9 +85,9 @@ fn census(dir: &str, min_files_visited: usize) {
             if allowed(&root, path, line) {
                 continue;
             }
-            for issue in REGEX_ISSUES {
-                if has_issue(error, issue) {
-                    failures.push(format!("{}:{line}: {issue}", path.display()));
+            for &id in REGEX_DIAGNOSTIC_IDS {
+                if has_id(error, id) {
+                    failures.push(format!("{}:{line}: {}", path.display(), id.code()));
                 }
             }
         }
@@ -96,12 +100,9 @@ fn census(dir: &str, min_files_visited: usize) {
     );
 }
 
-/// Whether `error` carries exactly this `issue` fact.
-fn has_issue(error: &LexError, issue: &str) -> bool {
-    error
-        .args
-        .iter()
-        .any(|arg| arg.name == "issue" && arg.value.as_str() == issue)
+/// Whether `error` carries this central-registry diagnostic identity.
+fn has_id(error: &LexError, id: DiagnosticId) -> bool {
+    error.diagnostic_id == Some(id)
 }
 
 /// Recursively collect `.fab` files below `dir`, excluding frozen acceptance

@@ -60,17 +60,12 @@ fn only_function(result: &ParseResult, index: usize) -> &radix_syntax::FuncDecl 
     function
 }
 
-fn issue_error<'a>(result: &'a ParseResult, issue: &str) -> &'a ParseError {
+fn issue_error<'a>(result: &'a ParseResult, id: radix_diagnostics::DiagnosticId) -> &'a ParseError {
     result
         .errors
         .iter()
-        .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
-        .unwrap_or_else(|| panic!("expected issue {issue:?}, got {:?}", result.errors))
+        .find(|error| error.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got {:?}", result.errors))
 }
 
 #[test]
@@ -129,7 +124,7 @@ fn lone_float_type_spelling_remains_an_ordinary_type_parameter_name() {
 fn float_parameter_uses_existing_magnitudo_ordering_error() {
     let result = parse_with_surface("functio f<magnitudo N, fractus F>() {}", false);
     assert_eq!(
-        issue_error(&result, "type_param_after_magnitudo").kind,
+        issue_error(&result, radix_diagnostics::DiagnosticId::TypeParamAfterSize).kind,
         ParseErrorKind::TypeParameterInvalid
     );
 }
@@ -137,7 +132,10 @@ fn float_parameter_uses_existing_magnitudo_ordering_error() {
 #[test]
 fn float_parameter_without_default_uses_existing_trailing_default_error() {
     let result = parse_with_surface("functio f<T = U, fractus F>() {}", false);
-    let error = issue_error(&result, "generic_default_not_trailing");
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::GenericDefaultNotTrailing,
+    );
     assert_eq!(error.kind, ParseErrorKind::TypeParameterInvalid);
     assert!(
         error
@@ -150,7 +148,10 @@ fn float_parameter_without_default_uses_existing_trailing_default_error() {
 #[test]
 fn float_parameter_does_not_accept_implet_bounds() {
     let result = parse_with_surface("functio f<fractus F implet Contract>() {}", false);
-    let error = issue_error(&result, "item_list_missing_separator");
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ItemListMissingSeparator,
+    );
     assert_eq!(error.kind, ParseErrorKind::Expected);
     assert!(
         error

@@ -8,7 +8,7 @@
 use super::ParseResult;
 use crate::test_support::parse_program_la;
 
-const ISSUE: &str = "comparison_ascii_retired";
+const ID: radix_diagnostics::DiagnosticId = radix_diagnostics::DiagnosticId::ComparisonAsciiRetired;
 
 fn parse_source(source: &str) -> ParseResult {
     parse_program_la(source)
@@ -20,11 +20,7 @@ fn retired(source: &str) -> Vec<(String, String)> {
     result
         .errors
         .iter()
-        .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == ISSUE)
-        })
+        .filter(|err| err.diagnostic_id == Some(ID))
         .map(|err| {
             let arg = |name: &str| {
                 err.args

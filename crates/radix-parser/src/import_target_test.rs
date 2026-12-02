@@ -66,12 +66,15 @@ fn target_word(result: &ParseResult, decl: &ImportDecl) -> Option<String> {
         .map(|word| result.interner.resolve(word.name).to_owned())
 }
 
-fn issue_error<'a>(result: &'a ParseResult, issue: &str) -> &'a crate::ParseError {
+fn issue_error<'a>(
+    result: &'a ParseResult,
+    id: radix_diagnostics::DiagnosticId,
+) -> &'a crate::ParseError {
     result
         .errors
         .iter()
-        .find(|err| has_arg(err, "issue", issue))
-        .unwrap_or_else(|| panic!("expected {issue}: {:?}", result.errors))
+        .find(|err| err.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}: {:?}", result.errors))
 }
 
 #[test]
@@ -262,18 +265,18 @@ fn canonical_default_import_and_following_binding_declaration_stay_distinct() {
 
 #[test]
 fn canonical_braced_import_pattern_rejects_empty_rest_and_trailing_comma() {
-    for (source, issue) in [
+    for (source, id) in [
         (
             "import from \"./sample\" let {}",
-            "selective_import_missing_member",
+            radix_diagnostics::DiagnosticId::ParseSelectiveImportMissingMember,
         ),
         (
             "import from \"./sample\" let { a, }",
-            "selective_import_trailing_comma",
+            radix_diagnostics::DiagnosticId::SelectiveImportTrailingComma,
         ),
         (
             "import from \"./sample\" let { a, rest rest }",
-            "selective_import_rest_refused",
+            radix_diagnostics::DiagnosticId::SelectiveImportRestRefused,
         ),
     ] {
         let result = parse_en(source);
@@ -281,8 +284,8 @@ fn canonical_braced_import_pattern_rejects_empty_rest_and_trailing_comma() {
             result
                 .errors
                 .iter()
-                .any(|error| has_arg(error, "issue", issue)),
-            "expected {issue} for {source:?}, got {:?}",
+                .any(|error| error.diagnostic_id == Some(id)),
+            "expected {id:?} for {source:?}, got {:?}",
             result.errors
         );
     }
@@ -320,7 +323,10 @@ fn target_imports_stack_and_ordinary_imports_keep_no_target() {
 #[test]
 fn misspelled_target_is_named_with_a_did_you_mean() {
     let result = parse_en("import pyton \"math\" m");
-    let error = issue_error(&result, "import_target_unknown");
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ImportTargetUnknown,
+    );
     assert!(has_arg(error, "target", "pyton"));
     assert!(has_arg(error, "suggestion", "python"));
 }
@@ -328,14 +334,20 @@ fn misspelled_target_is_named_with_a_did_you_mean() {
 #[test]
 fn unknown_target_far_from_every_name_has_no_suggestion() {
     let result = parse_en("import zzzzzzzz \"math\" m");
-    let error = issue_error(&result, "import_target_unknown");
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ImportTargetUnknown,
+    );
     assert!(!error.args.iter().any(|arg| arg.name == "suggestion"));
 }
 
 #[test]
 fn target_import_requires_an_explicit_binding() {
     let result = parse_en("import python \"math\"");
-    issue_error(&result, "import_target_binding_required");
+    issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ImportTargetBindingRequired,
+    );
 }
 
 #[test]
@@ -343,10 +355,10 @@ fn target_word_is_contextual_to_the_slot() {
     // `python` is an ordinary identifier everywhere else.
     let result = parse_en("let _ python ← 1");
     assert!(
-        !result
-            .errors
-            .iter()
-            .any(|err| has_arg(err, "issue", "import_target_unknown")),
+        !result.errors.iter().any(|err| crate::test_support::has_id(
+            err,
+            radix_diagnostics::DiagnosticId::ImportTargetUnknown
+        )),
         "{:?}",
         result.errors
     );
@@ -355,6 +367,9 @@ fn target_word_is_contextual_to_the_slot() {
 #[test]
 fn latin_misspelling_gets_the_same_diagnostic() {
     let result = parse_program_la("importa goo \"fmt\" f");
-    let error = issue_error(&result, "import_target_unknown");
+    let error = issue_error(
+        &result,
+        radix_diagnostics::DiagnosticId::ImportTargetUnknown,
+    );
     assert!(has_arg(error, "suggestion", "go"));
 }

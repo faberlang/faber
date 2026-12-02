@@ -54,7 +54,12 @@ fn assert_binding_marker_retired(result: &ParseResult, keyword: &str, marker: &s
     let retired: Vec<_> = result
         .errors
         .iter()
-        .filter(|err| has_arg(err, "issue", "binding_marker_moved_to_value"))
+        .filter(|err| {
+            crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::BindingMarkerMovedToValue,
+            )
+        })
         .collect();
     assert_eq!(retired.len(), 1, "{:?}", result.errors);
     let err = retired[0];

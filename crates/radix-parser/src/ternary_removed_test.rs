@@ -16,10 +16,7 @@ fn assert_sic_migration_args(source: &str) {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "conditional_sic_removed")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConditionalSicRemoved)
         })
         .unwrap_or_else(|| {
             panic!(

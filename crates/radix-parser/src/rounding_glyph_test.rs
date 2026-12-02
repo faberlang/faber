@@ -26,9 +26,7 @@ fn rounding_glyph_forms_parse_without_errors() {
 fn ceiling_opened_floor_closed_is_a_named_error() {
     let result = parse_source("incipit { sit _ a ← ⌈x⌋ }");
     let named = result.errors.iter().any(|err| {
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "ceiling_floor_delimiters")
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CeilingFloorDelimiters)
     });
     assert!(named, "errors: {:?}", result.errors);
 }

@@ -5,9 +5,9 @@
 //! `sum_type_implements`) instead of a generic separator or expression error.
 
 use crate::ParseErrorKind;
-use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
+use crate::test_support::{parse_ok_la, parse_program_la};
 
-fn assert_single_issue(source: &str, issue: &str) {
+fn assert_single_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
     let result = parse_program_la(source);
     assert_eq!(
         result.errors.len(),
@@ -17,26 +17,26 @@ fn assert_single_issue(source: &str, issue: &str) {
     );
     let error = &result.errors[0];
     assert_eq!(error.kind, ParseErrorKind::DeclarationInvalid);
-    assert!(has_arg(error, "issue", issue), "got {error:?}");
+    assert_eq!(error.diagnostic_id, Some(id), "got {error:?}");
 }
 
 #[test]
 fn function_inside_ordo_is_sum_type_function() {
     assert_single_issue(
         "ordo Color {\n    rubrum,\n    functio f() → numerus { redde 1 }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
         "ordo Color {\n    functio f() → numerus { redde 1 }\n    rubrum\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
         "ordo Color {\n    rubrum\n    functio f() → numerus { redde 1 }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
         "discretio Figura {\n    Circulus { fractus r }\n    functio area() → fractus { redde 0.0 }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
 }
 
@@ -44,11 +44,11 @@ fn function_inside_ordo_is_sum_type_function() {
 fn function_inside_discretio_is_sum_type_function() {
     assert_single_issue(
         "discretio Figura {\n    Circulus { fractus r },\n    functio area() → fractus { redde 0.0 }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
     assert_single_issue(
         "discretio Figura {\n    functio area() → fractus { redde 0.0 }\n    Circulus { fractus r }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
 }
 
@@ -56,7 +56,7 @@ fn function_inside_discretio_is_sum_type_function() {
 fn annotated_function_inside_discretio_is_sum_type_function() {
     assert_single_issue(
         "discretio Figura {\n    @ publica\n    functio area() → fractus { redde 0.0 }\n    Circulus { fractus r }\n}\n",
-        "sum_type_function",
+        radix_diagnostics::DiagnosticId::SumTypeFunction,
     );
 }
 
@@ -64,15 +64,15 @@ fn annotated_function_inside_discretio_is_sum_type_function() {
 fn implet_on_sum_type_header_is_sum_type_implements() {
     assert_single_issue(
         "ordo Color implet Nominatum { rubrum }\n",
-        "sum_type_implements",
+        radix_diagnostics::DiagnosticId::SumTypeImplements,
     );
     assert_single_issue(
         "discretio Figura implet Mensurabile { Circulus }\n",
-        "sum_type_implements",
+        radix_diagnostics::DiagnosticId::SumTypeImplements,
     );
     assert_single_issue(
         "discretio Capsa<T> implet Mensurabile { Plena { T valor } }\n",
-        "sum_type_implements",
+        radix_diagnostics::DiagnosticId::SumTypeImplements,
     );
 }
 

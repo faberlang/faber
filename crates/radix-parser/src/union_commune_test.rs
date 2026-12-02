@@ -39,9 +39,8 @@ fn rejects_variant_redeclaration_of_commune_field() {
     assert!(
         result.errors.iter().any(|error| {
             error.kind == ParseErrorKind::Expected
-                && error.args.iter().any(|arg| {
-                    arg.name == "issue" && arg.value == "union_variant_redeclares_shared_field"
-                })
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ParseUnionVariantRedeclaresSharedField)
         }),
         "expected shared-field redeclaration issue: {:?}",
         result.errors

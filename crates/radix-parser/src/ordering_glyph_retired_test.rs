@@ -7,7 +7,7 @@
 use super::ParseResult;
 use crate::test_support::parse_program_la;
 
-const ISSUE: &str = "ordering_glyph_retired";
+const ID: radix_diagnostics::DiagnosticId = radix_diagnostics::DiagnosticId::OrderingGlyphRetired;
 
 fn parse_source(source: &str) -> ParseResult {
     parse_program_la(source)
@@ -18,11 +18,7 @@ fn retired(source: &str) -> Vec<(String, String)> {
     parse_source(source)
         .errors
         .iter()
-        .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == ISSUE)
-        })
+        .filter(|err| err.diagnostic_id == Some(ID))
         .map(|err| {
             let arg = |name: &str| {
                 err.args
@@ -64,11 +60,8 @@ fn retired_ordering_diagnostics_identify_each_glyph_span() {
             &source[error.span.start as usize..error.span.end as usize],
             glyph
         );
-        for (name, value) in [
-            ("issue", ISSUE),
-            ("glyph", glyph),
-            ("replacement", replacement),
-        ] {
+        assert_eq!(error.diagnostic_id, Some(ID));
+        for (name, value) in [("glyph", glyph), ("replacement", replacement)] {
             assert!(
                 error
                     .args
@@ -111,10 +104,8 @@ fn inclusive_ordering_glyphs_are_accepted() {
 fn ascii_comparison_remains_retired_alongside_ordering() {
     let result = parse_source("incipit { si a < b { nulla } }");
     assert!(
-        result.errors.iter().any(|err| err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "comparison_ascii_retired")),
+        result.errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ComparisonAsciiRetired)),
         "errors: {:?}",
         result.errors
     );

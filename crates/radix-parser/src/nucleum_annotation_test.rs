@@ -24,9 +24,8 @@ fn latin_retired_fragment_forms_keep_identity_and_span() {
             .iter()
             .find(|error| {
                 error.kind == ParseErrorKind::AnnotationInvalid
-                    && error.args.iter().any(|arg| {
-                        arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired"
-                    })
+                    && error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
             })
             .unwrap_or_else(|| {
                 panic!(
@@ -51,10 +50,7 @@ fn graphics_fragment_before_retired_kernel_fragment_reports_the_second_keyword()
     let error = result.errors.first().expect("retired fragment diagnostic");
     assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
     assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
     );
     assert!(
         error
@@ -110,20 +106,17 @@ fn retired_fragment_behavior_fixtures_report_retirement() {
             "../../../corpus/behavior/nucleum-head/kernel-head-with-graphics-fragment-annotation/main.fab"
         ),
     ] {
-        assert!(
-            fixture
-                .lines()
-                .any(|line| line == "diagnostics = [\"PARSE018:nucleum_fragment_mode_retired\"]")
+        let expected_line = format!(
+            "diagnostics = [\"{}\"]",
+            radix_diagnostics::DiagnosticId::KernelFragmentModeRetired.code()
         );
+        assert!(fixture.lines().any(|line| line == expected_line));
         let (_, source) = fixture.split_once("+++ faber\n").expect("Faber body");
         let result = parse_program_la(source);
         let error = result.errors.first().expect("retired fragment diagnostic");
         assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
         assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
         );
         assert_eq!(
             &source[error.span.start as usize..error.span.end as usize],
@@ -177,10 +170,7 @@ fn assert_retired_fragment(source: &str, spelling: &str) {
         )
     });
     assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "nucleum_fragment_mode_retired" })
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelFragmentModeRetired)
     );
     assert_eq!(error.kind, ParseErrorKind::AnnotationInvalid);
     assert_eq!(error.span, span_for(source, spelling));
@@ -267,7 +257,10 @@ fn kernel_braced_fragment_values_are_rejected_at_the_field() {
 fn rejects_removed_lane_sugar_with_the_migration_issue() {
     assert_parse_error_matches_la(
         "@ nucleum lane \"position\"\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[("issue", "nucleum_lane_removed"), ("name", "position")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::KernelLaneRemoved,
+            &[("name", "position")],
+        ),
     );
 }
 
@@ -275,7 +268,10 @@ fn rejects_removed_lane_sugar_with_the_migration_issue() {
 fn rejects_removed_lane_with_its_migration_issue() {
     assert_parse_error_matches_la(
         "@ nucleum { lane = \"position\" }\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[("issue", "nucleum_lane_removed"), ("name", "position")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::KernelLaneRemoved,
+            &[("name", "position")],
+        ),
     );
 }
 
@@ -283,10 +279,10 @@ fn rejects_removed_lane_with_its_migration_issue() {
 fn rejects_unexpected_token_after_kernel_sugar() {
     assert_parse_error_matches_la(
         "@ nucleum 5\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[
-            ("issue", "unexpected_annotation_token"),
-            ("context", "@ nucleum"),
-        ]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnexpectedAnnotationToken,
+            &[("context", "@ nucleum")],
+        ),
     );
 }
 
@@ -294,7 +290,10 @@ fn rejects_unexpected_token_after_kernel_sugar() {
 fn rejects_an_unknown_word_after_kernel_as_an_unknown_tier() {
     assert_parse_error_matches_la(
         "@ nucleum ignotum\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[("issue", "unknown_nucleum_tier"), ("name", "ignotum")]),
+        ParseExpectation::IdAndArgs(
+            radix_diagnostics::DiagnosticId::UnknownKernelTier,
+            &[("name", "ignotum")],
+        ),
     );
 }
 
@@ -336,7 +335,7 @@ fn kernel_tier_words_parse_to_their_tier() {
 fn a_second_tier_word_is_a_duplicate_tier() {
     assert_parse_error_matches_la(
         "@ nucleum laxus intutus\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[("issue", "duplicate_nucleum_tier")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::DuplicateKernelTier),
     );
 }
 
@@ -355,6 +354,6 @@ fn a_tier_beside_retired_fragment_reports_the_retirement_issue() {
 fn the_braced_form_takes_no_tier_field() {
     assert_parse_error_matches_la(
         "@ nucleum { laxus = verum }\nfunctio k() → vacuum { }\n",
-        ParseExpectation::Args(&[("issue", "invalid_nucleum_field")]),
+        ParseExpectation::Id(radix_diagnostics::DiagnosticId::InvalidKernelField),
     );
 }

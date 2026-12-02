@@ -105,10 +105,7 @@ fn shaped_conversion_shared_type_tail_preserves_wrapped_target_and_recovery() {
 fn shaped_conversion_shared_type_tail_rejects_exit_arrow_recovery() {
     let result = parse_program_la("sit _ result ← value ↦ f32 ⇥ 0");
     assert!(result.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "recovery_uses_exit_arrow")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RecoveryUsesExitArrow)
     }));
 }
 
@@ -785,11 +782,7 @@ fn est_non_is_not_the_identity_negation_spelling() {
     let err = result
         .errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "est_non_spelling")
-        })
+        .find(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IsNotSpelling))
         .expect("structured est non spelling diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -909,10 +902,7 @@ fn json_literal_trailing_commas_rejected_in_object_and_array() {
         let result = parse_program_la(source);
         assert!(
             result.errors.iter().any(|error| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "item_list_trailing_comma")
+                error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ItemListTrailingComma)
                     && error.args.iter().any(|arg| {
                         arg.name == "migration_help"
                             && arg.value == "remove the trailing comma; JSON follows RFC 8259"
@@ -1907,10 +1897,7 @@ fn retired_transpose_glyph_reports_migration_and_recovers_as_transpose() {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "transpose_glyph_retired")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TransposeGlyphRetired)
         })
         .expect("retired-glyph diagnostic");
     let arg = |name: &str| {
@@ -1940,10 +1927,7 @@ fn retired_transpose_glyph_recovers_when_spaced_from_its_receiver() {
         .errors
         .iter()
         .find(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "transpose_glyph_retired")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TransposeGlyphRetired)
         })
         .expect("retired-glyph diagnostic");
     let arg = |name: &str| {
@@ -2126,10 +2110,7 @@ fn prefix_nabla_fails_parse() {
     assert!(
         result.errors.iter().any(|err| {
             err.kind == crate::ParseErrorKind::ExpressionInvalid
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "expected_expression")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExpectedExpression)
         }),
         "prefix ∇ must report the expected-expression error, got {:?}",
         result.errors
@@ -2237,27 +2218,41 @@ fn pd26_optional_non_null_postfix_matrix() {
     assert_eq!(optional.object.span, span_for(source, "object"));
     assert!(matches!(optional.chain, OptionalChainKind::Member(_)));
 
-    for (source, arg_name, expected) in [
-        ("sit _ value ← a?.", "issue", "expected_identifier"),
-        ("sit _ value ← a?[0", "issue", "optional_index_end"),
-        ("sit _ value ← a?(1", "issue", "optional_call_arguments_end"),
-        ("sit _ value ← a!.", "issue", "expected_identifier"),
-        ("sit _ value ← a![0", "issue", "non_null_index_end"),
-        ("sit _ value ← a!(1", "issue", "non_null_call_arguments_end"),
+    for (source, expected) in [
+        (
+            "sit _ value ← a?.",
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
+        ),
+        (
+            "sit _ value ← a?[0",
+            radix_diagnostics::DiagnosticId::OptionalIndexEnd,
+        ),
+        (
+            "sit _ value ← a?(1",
+            radix_diagnostics::DiagnosticId::OptionalCallArgumentsEnd,
+        ),
+        (
+            "sit _ value ← a!.",
+            radix_diagnostics::DiagnosticId::ExpectedIdentifier,
+        ),
+        (
+            "sit _ value ← a![0",
+            radix_diagnostics::DiagnosticId::NotNullIndexEnd,
+        ),
+        (
+            "sit _ value ← a!(1",
+            radix_diagnostics::DiagnosticId::NotNullCallArgumentsEnd,
+        ),
     ] {
         let result = parse_program_la(source);
         let error = result
             .errors
             .iter()
             .find(|error| {
-                error.kind == ParseErrorKind::Expected
-                    && error
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == arg_name && arg.value == expected)
+                error.kind == ParseErrorKind::Expected && error.diagnostic_id == Some(expected)
             })
             .unwrap_or_else(|| panic!("expected {expected:?} error, got {:?}", result.errors));
-        let expected_span = if expected == "expected_identifier" {
+        let expected_span = if expected == radix_diagnostics::DiagnosticId::ExpectedIdentifier {
             span_for(source, if source.contains("?.") { "?." } else { "!." })
         } else {
             let end = u32::try_from(source.len()).unwrap();
@@ -2304,10 +2299,7 @@ fn equals_actual_reports_label_bind_distinction() {
     let result = crate::test_support::parse_program_la(r#"sit _ out ← "§ world"(greet = "x")"#);
     assert!(
         result.errors.iter().any(|error| {
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "label_bind_distinction")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LabelBindDistinction)
                 && error
                     .args
                     .iter()
@@ -2330,9 +2322,7 @@ fn extrema_glyph_retired_reports_each_site_and_recovers() {
         .errors
         .iter()
         .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "extrema_glyph_retired")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExtremaGlyphRetired)
         })
         .collect();
     assert_eq!(errors.len(), 3, "{:?}", result.errors);
@@ -2383,10 +2373,8 @@ fn extrema_glyph_retired_recovers_nested_expression_and_next_statement() {
     let result = parse_program_la("sit _ value ← a ⊔ (b ⤓ c * d)\nsit _ next ← e ⊓ f");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     assert!(
-        result.errors[0]
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "extrema_glyph_retired" })
+        result.errors[0].diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ExtremaGlyphRetired)
     );
     let program = result.program.as_ref().expect("recovered program");
     assert_eq!(program.statements.len(), 2);

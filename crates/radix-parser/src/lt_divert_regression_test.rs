@@ -29,7 +29,7 @@
 //! under every locale spelling.
 
 use crate::parse;
-use crate::test_support::{has_arg, parse_ok_la, parse_recovering_ascii_comparison_la};
+use crate::test_support::{parse_ok_la, parse_recovering_ascii_comparison_la};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{ExprKind, IfBody, StmtKind, TypeExprKind};
 
@@ -151,10 +151,10 @@ fn en_like_pack_mapped_spelling_less_than_parses_as_comparison() {
         let source = format!("incipit {{\n    sit bivalens ok ← {cell}\n}}");
         let result = parse_with_en_like_pack(&source);
         assert!(
-            result
-                .errors
-                .iter()
-                .all(|err| has_arg(err, "issue", "comparison_ascii_retired")),
+            result.errors.iter().all(|err| crate::test_support::has_id(
+                err,
+                radix_diagnostics::DiagnosticId::ComparisonAsciiRetired
+            )),
             "{cell}: {:?}",
             result.errors
         );
