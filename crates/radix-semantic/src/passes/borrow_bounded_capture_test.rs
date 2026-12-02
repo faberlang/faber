@@ -1620,6 +1620,31 @@ fn bounded_named_spread_elements_require_marker() {
 }
 
 #[test]
+fn bounded_spread_type_mismatch_keeps_named_refusal() {
+    for operand in ["xs", "holder.values"] {
+        let source = format!(
+            "class Holder {{\n    mut list<list<int, size 4>> values\n}}\nmain {{\n    let list<list<int, size 4>> xs ← [[1]]\n    let Holder holder ← Holder {{ values = [[2]] }}\n    let list<list<int, size 8>> out ← [spread {operand}]\n    print out[0][0]\n}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 3, "{operand}: {:?}", result.diagnostics);
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(DiagnosticId::ExplicitValueNeedsMarker)
+        );
+        assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
+        assert_eq!(
+            errors[1].diagnostic_id,
+            Some(DiagnosticId::IncompatibleTensorIndex)
+        );
+        assert_eq!(
+            errors[2].diagnostic_id,
+            Some(DiagnosticId::InitializerAnnotationMismatch)
+        );
+    }
+}
+
+#[test]
 fn bounded_indexed_copy_behavior_fixture_is_well_typed() {
     let case = include_str!(
         "../../../../corpus/behavior/bounded-acquisition/copy-indexed-element-independent/main.fab"
