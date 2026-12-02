@@ -3927,7 +3927,7 @@ pub static COLLECTION_TYPE_SPECS: &[CollectionTypeSpec] = &[
         canonical: true,
     },
     // `tabulae` (ledger) is one letter from `tabula` (map) by design: "two
-    // shades of the same thing" (see `CollectionKind::Tabulae`).
+    // shades of the same thing" (see `CollectionKind::Ledger`).
     CollectionTypeSpec {
         text: "tabulae",
         kind: CollectionKind::Ledger,
@@ -4790,12 +4790,12 @@ pub enum GenericParamSort {
 /// enforces the pairing at the source spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SemanticGenericParamDefault {
-    /// Type default, legal on [`GenericParamSort::Typus`] parameters.
+    /// Type default, legal on [`GenericParamSort::Type`] parameters.
     Type(TypeId),
-    /// Natural-literal default, legal on [`GenericParamSort::Magnitudo`]
+    /// Natural-literal default, legal on [`GenericParamSort::Size`]
     /// parameters.
     Size(u64),
-    /// Bare policy-member default, legal on [`GenericParamSort::Via`]
+    /// Bare policy-member default, legal on [`GenericParamSort::Policy`]
     /// parameters. Checked against the parameter's domain when it has one.
     PolicyName(LexSymbol),
     /// Compiler-owned policy default, carrying the concrete policy or a
@@ -4809,7 +4809,7 @@ pub enum SemanticGenericParamDefault {
 pub struct GenericParamDescriptor {
     /// Declared parameter name.
     pub name: LexSymbol,
-    /// Declared sort (type or compile-time size).
+    /// Declared sort (type, compile-time size, or policy).
     pub sort: GenericParamSort,
     /// Source-declared admission rule for concrete type arguments.
     pub constraint: TypeParamConstraint,
