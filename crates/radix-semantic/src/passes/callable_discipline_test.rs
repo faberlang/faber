@@ -652,13 +652,12 @@ functio c(lib.Lectum x) generis → numerus { redde lib.accipit_fn(x) }
 
 #[test]
 fn static_checks_same_module_callees_methods_and_closure_bindings() {
-    // Same-module non-static function refused
-    assert_has_only_id_la(
+    // Same-module unlabeled effect-free function settles static and is allowed
+    assert_accepts_la(
         r"
 functio ordinaria(numerus x) → numerus { redde x + 1 }
 functio voca(numerus x) generis → numerus { redde ordinaria(x) }
 ",
-        DiagnosticId::StaticCallForbidden,
     );
 
     // Same-module authored static function allowed
@@ -669,15 +668,14 @@ functio voca(numerus x) generis → numerus { redde parva(x) }
 ",
     );
 
-    // Same-module struct & interface methods: non-static refused, authored static allowed
-    assert_has_only_id_la(
+    // Same-module unlabeled effect-free struct method settles static; interface method stays signature-only
+    assert_accepts_la(
         r"
 genus Faber {
     functio fac(numerus x) → numerus { redde x + 1 }
 }
 functio voca(Faber f) generis → numerus { redde f.fac(1) }
 ",
-        DiagnosticId::StaticCallForbidden,
     );
 
     assert_has_only_id_la(
@@ -843,4 +841,206 @@ genus Faber {
         "{chain}\nfunctio voca(Faber f, numerus n) generis → textus {{ redde f.media(f, n) }}\n"
     );
     assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
+}
+
+#[test]
+fn static_accepts_unlabeled_effect_free_chain_methods_and_mutual_recursion() {
+    assert_accepts_la(
+        r"
+functio folium(numerus x) → numerus { redde x + 1 }
+functio media(numerus x) → numerus { redde folium(x) * 2 }
+functio par(numerus n) → bivalens {
+    si n ≡ 0 ergo redde verum
+    redde impar(n - 1)
+}
+functio impar(numerus n) → bivalens {
+    si n ≡ 0 ergo redde falsum
+    redde par(n - 1)
+}
+genus Computor {
+    sit numerus basis
+    functio adde(numerus x) → numerus { redde ego.basis + folium(x) }
+    functio duplex(Computor other, numerus x) → numerus { redde ego.adde(x) + other.adde(x) }
+}
+functio summa(Computor c, numerus n) generis → numerus {
+    si par(n) {
+        redde media(n) + c.duplex(c, n)
+    }
+    redde media(n)
+}
+",
+    );
+}
+
+#[test]
+fn static_refuses_unlabeled_chains_with_copy_growth_boxing_capture_or_async() {
+    let cases = [
+        // Copy argument
+        (
+            r"
+functio dup(copy lista<numerus> xs) → numerus { redde xs.longitudo() }
+functio media(lista<numerus> xs) → numerus { redde dup(copy xs) }
+",
+            "functio voca(lista<numerus> xs) generis → numerus { redde media(xs) }",
+        ),
+        // Unbounded receiver growth
+        (
+            r"
+functio cresce(varia lista<numerus> xs) → vacuum { xs.appende(1) }
+functio media(varia lista<numerus> xs) → vacuum { cresce(in xs) }
+",
+            "functio voca(varia lista<numerus> xs) generis → vacuum { media(in xs) }",
+        ),
+        // Interface boxing in argument position
+        (
+            r"
+implendum Lectum { functio lege() generis → numerus }
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() generis → numerus { redde ego.paginae }
+}
+functio accipit(Lectum p) → numerus { redde p.lege() }
+functio media(Liber l) → numerus { redde accipit(l) }
+",
+            "functio voca(Liber l) generis → numerus { redde media(l) }",
+        ),
+        // Capturing closure formation
+        (
+            r"
+functio crea(numerus x) → () captura → numerus { redde () captura → numerus ∴ x }
+functio media(numerus x) → numerus {
+    sit () captura → numerus f ← crea(x)
+    redde x
+}
+",
+            "functio voca(numerus x) generis → numerus { redde media(x) }",
+        ),
+        // Unlabeled async callee
+        (
+            r"
+functio lente() fiet → numerus { redde 1 }
+functio media() → promissum<numerus> { redde lente() }
+",
+            "functio voca() generis → promissum<numerus> { redde media() }",
+        ),
+        // Indirect non-static function-value call
+        (
+            r"
+functio applica((numerus) → numerus f, numerus x) → numerus { redde f(x) }
+functio media((numerus) → numerus f, numerus x) → numerus { redde applica(f, x) }
+",
+            "functio voca((numerus) → numerus f, numerus x) generis → numerus { redde media(f, x) }",
+        ),
+    ];
+
+    for (unlabeled, caller) in cases {
+        assert_accepts_la(unlabeled);
+        let source = format!("{unlabeled}\n{caller}\n");
+        assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
+    }
+}
+
+#[test]
+fn interface_dispatch_stays_signature_only_even_when_implementor_body_is_clean() {
+    let base = r"
+implendum Lectum {
+    functio lege() → numerus
+}
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() → numerus { redde ego.paginae }
+}
+";
+    // Direct call on concrete Liber uses settled struct method fact and accepts.
+    assert_accepts_la(&format!(
+        "{base}\nfunctio per_genus(Liber l) generis → numerus {{ redde l.lege() }}\n"
+    ));
+    // Dispatch through unlabeled interface stays signature-only and refuses E1810.
+    assert_has_only_id_la(
+        &format!(
+            "{base}\nfunctio per_implendum(Lectum p) generis → numerus {{ redde p.lege() }}\n"
+        ),
+        DiagnosticId::StaticCallForbidden,
+    );
+    // Unlabeled wrapper calling through unlabeled interface also settles non-static.
+    assert_has_only_id_la(
+        &format!(
+            "{base}\nfunctio media(Lectum p) → numerus {{ redde p.lege() }}\nfunctio voca(Lectum p) generis → numerus {{ redde media(p) }}\n"
+        ),
+        DiagnosticId::StaticCallForbidden,
+    );
+}
+
+#[test]
+fn unlabeled_wrapper_over_imported_callable_respects_imported_signature_only() {
+    for is_static in [false, true] {
+        let callable = InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: vec![],
+            tensor_edge_policy_requirements: vec![],
+            params: vec![],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static,
+        };
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "auxilium".into(),
+            kind: FileExportKind::Function(callable),
+        });
+        let namespace_exports = BTreeMap::from([(
+            "lib".into(),
+            BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+        )]);
+        let file_interfaces = BTreeMap::from([("lib".into(), interface)]);
+
+        let fixture = analyze_source_with_import_contract_la(
+            r#"
+importa ex "./lib" sit lib
+functio media() → numerus { redde lib.auxilium() }
+functio voca() generis → numerus { redde media() }
+"#,
+            namespace_exports,
+            file_interfaces,
+        );
+        let errors: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        if is_static {
+            assert!(
+                errors.is_empty(),
+                "expected static import chain ok, got: {errors:?}"
+            );
+        } else {
+            assert_eq!(
+                errors.len(),
+                1,
+                "expected 1 StaticCallForbidden error, got: {errors:?}"
+            );
+            assert!(has_id(errors[0], DiagnosticId::StaticCallForbidden));
+        }
+    }
+}
+
+#[test]
+fn authored_static_mark_is_never_downgraded_during_verification() {
+    // `fracta` is authored `generis` but allocates; it must report its own E1809,
+    // while `voca` calling `fracta` directly must not receive a downgraded E1810.
+    let errors = assert_has_only_id_la(
+        r#"
+functio fracta() generis → textus { redde "alloc" }
+functio voca() generis → textus { redde fracta() }
+"#,
+        DiagnosticId::StaticAllocationForbidden,
+    );
+    assert_eq!(allocation_families(&errors), vec!["textus"]);
 }

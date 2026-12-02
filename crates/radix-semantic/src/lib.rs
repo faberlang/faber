@@ -1039,11 +1039,17 @@ pub fn analyze_with_cli(
     ));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
+    let callable_discipline_report =
+        passes::callable_discipline::infer(&hir, &resolver, &types, interner);
     diagnostics.extend(passes::callable_purity::check(
         &hir, &resolver, &types, interner,
     ));
     diagnostics.extend(passes::callable_discipline::verify(
-        &hir, &resolver, &types, interner,
+        &hir,
+        &resolver,
+        &types,
+        interner,
+        &callable_discipline_report,
     ));
     // Eligibility records proofs for original typed bodies even when helper
     // admission is disabled. A separate proof view lets contextual checkers see

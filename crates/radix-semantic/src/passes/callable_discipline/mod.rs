@@ -1,23 +1,29 @@
-//! Collection and verification of authored callable discipline marks (`generis` / `static`).
+//! Collection, same-module inference, and verification of callable discipline marks
+//! (`generis` / `static`).
 //!
-//! This pass reads typed HIR without mutating it. Only callables carrying an authored
-//! `static` (`generis`) mark emit diagnostics here:
-//! - Mutually exclusive signature pairs (`capture static` -> `StaticCaptureForbidden`,
-//!   `static async` -> `StaticAsyncForbidden`) are refused on authored definitions.
-//! - Inside an authored `static` body, forming a `capture` closure emits
-//!   `StaticCaptureForbidden`, heap/unbounded allocation and growth sites emit
-//!   `StaticAllocationForbidden` with a `family` argument, and calling a non-static
-//!   same-module or imported callable emits `StaticCallForbidden`.
+//! This pass reads typed HIR without mutating it:
+//! - `infer` scans every same-module callable's static falsifiers and local call edges and
+//!   computes a greatest fixed-point `CallableDisciplineReport`. Imported callables and
+//!   interface methods contribute only their explicit signature flags.
+//! - `verify` enforces authored `static` (`generis`) marks while reading settled `is_static`
+//!   facts for unlabeled same-module callees (never downgrading authored marks or overriding
+//!   imported/interface signatures):
+//!   - Mutually exclusive signature pairs (`capture static` -> `StaticCaptureForbidden`,
+//!     `static async` -> `StaticAsyncForbidden`) are refused on authored definitions.
+//!   - Inside an authored `static` body, forming a `capture` closure emits
+//!     `StaticCaptureForbidden`, heap/unbounded allocation and growth sites emit
+//!     `StaticAllocationForbidden` with a `family` argument, and calling a non-static
+//!     same-module or imported callable emits `StaticCallForbidden`.
 
 mod alloc;
 mod calls;
 mod facts;
-#[allow(dead_code)]
-pub(in crate::passes) mod fixed_point;
+pub(crate) mod fixed_point;
 
 mod signatures;
 mod walk;
 
+pub(crate) use fixed_point::CallableDisciplineReport;
 #[cfg(test)]
 pub(super) use signatures::{AuthoredDiscipline, StaticSignatureConflicts, collect};
 
@@ -30,6 +36,29 @@ use radix_hir::visit::HirVisitor;
 use radix_hir::{DefId, HirFunction, HirItemKind, HirModule};
 use radix_lexer::{Interner, Span};
 
+/// Infer settled same-module callable discipline flags via fixed-point analysis.
+#[must_use]
+pub(crate) fn infer(
+    hir: &HirModule,
+    resolver: &Resolver,
+    types: &TypeTable,
+    interner: &Interner,
+) -> CallableDisciplineReport {
+    let authored = signatures::collect(hir, resolver);
+    let module_facts = kernel_legality::collect_facts(hir, interner);
+    let contracts = signatures::collect_contracts(hir, resolver);
+    let scanned = facts::scan(
+        hir,
+        resolver,
+        types,
+        interner,
+        &module_facts,
+        &contracts,
+        &authored,
+    );
+    fixed_point::settle(&scanned)
+}
+
 /// Verify authored `static` (`generis`) marks across functions, methods, interfaces, and closures.
 #[must_use]
 pub(crate) fn verify(
@@ -37,10 +66,12 @@ pub(crate) fn verify(
     resolver: &Resolver,
     types: &TypeTable,
     interner: &Interner,
+    report: &CallableDisciplineReport,
 ) -> Vec<SemanticError> {
     let authored = signatures::collect(hir, resolver);
     let facts = kernel_legality::collect_facts(hir, interner);
-    let contracts = signatures::collect_contracts(hir, resolver);
+    let mut contracts = signatures::collect_contracts(hir, resolver);
+    signatures::apply_settled(&mut contracts, hir, report);
 
     let mut verifier = StaticVerifier {
         resolver,
@@ -77,7 +108,11 @@ pub(crate) fn verify(
                     }
                 }
             }
-            _ => {}
+            HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
         }
     }
 

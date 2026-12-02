@@ -96,7 +96,12 @@ pub(in crate::passes) fn collect(hir: &HirModule, resolver: &Resolver) -> Author
                         );
                     }
                 }
-                _ => {}
+                HirItemKind::Struct(_)
+                | HirItemKind::Enum(_)
+                | HirItemKind::TypeAlias(_)
+                | HirItemKind::Schema(_)
+                | HirItemKind::Constant(_)
+                | HirItemKind::Import(_) => {}
             }
             walk_item(self, item);
         }
@@ -206,7 +211,11 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
                     );
                 }
             }
-            _ => {}
+            HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
         }
     }
 
@@ -214,7 +223,6 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
 }
 
 /// Apply settled local static facts without changing authored or imported contracts.
-#[allow(dead_code)]
 pub(super) fn apply_settled(
     contracts: &mut CallableContracts,
     hir: &HirModule,
@@ -242,7 +250,13 @@ pub(super) fn apply_settled(
                     }
                 }
             }
-            _ => {}
+            HirItemKind::Function(_)
+            | HirItemKind::Interface(_)
+            | HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
         }
     }
 }

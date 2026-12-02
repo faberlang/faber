@@ -1,48 +1,24 @@
 //! Allocation-family checks, type peeling, copy-marker checks, and interface-boxing detection.
+//!
+//! Shared between `StaticVerifier` (`walk.rs` / `calls.rs`) and `FactScanner` (`facts.rs`) so
+//! verification and fixed-point inference apply the exact same static falsifiers.
 
 use super::StaticVerifier;
+use crate::passes::kernel_legality::ModuleFacts;
 use crate::passes::kernel_legality_types::allocating_family;
-use crate::{Primitive, Type, TypeId};
-use radix_hir::{DefId, HirArgMarker, HirCallArg, HirExpression, HirExpressionKind};
-use radix_lexer::Span;
+use crate::{AccessMarker, Primitive, Resolver, Type, TypeId, TypeTable};
+use handroll::FxHashMap;
+use radix_hir::{
+    DefId, HirArgMarker, HirBinOp, HirCallArg, HirExpression, HirExpressionKind, HirLocal,
+    HirNonNullKind, HirOptionalChainKind,
+};
+use radix_lexer::{Span, Symbol};
 use radix_types::FuncSig;
 
 impl StaticVerifier<'_> {
     pub(super) fn check_allocating_type(&mut self, ty: TypeId, span: Span) {
         if let Some(family) = allocating_family(ty, self.types, self.facts) {
             self.report_allocation(family, span);
-        }
-    }
-
-    pub(super) fn func_sig_from_type(&self, mut ty: TypeId) -> Option<&FuncSig> {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
-                Type::Func(sig) => return Some(sig),
-                _ => return None,
-            }
-        }
-    }
-
-    pub(super) fn struct_def_from_type(&self, mut ty: TypeId) -> Option<DefId> {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                Type::Applied(base, _) => ty = *base,
-                Type::Struct(def_id) => return Some(*def_id),
-                _ => return None,
-            }
-        }
-    }
-
-    pub(super) fn interface_def_from_type(&self, mut ty: TypeId) -> Option<DefId> {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-                Type::Applied(base, _) => ty = *base,
-                Type::Interface(def_id) => return Some(*def_id),
-                _ => return None,
-            }
         }
     }
 
@@ -85,50 +61,255 @@ impl StaticVerifier<'_> {
     }
 }
 
+fn peel_wrappers(
+    mut ty: TypeId,
+    types: &TypeTable,
+    peel_option: bool,
+    peel_applied: bool,
+) -> TypeId {
+    loop {
+        if let Type::Alias(_, inner) | Type::Ref(_, inner) = types.get(ty) {
+            ty = *inner;
+        } else if peel_option && let Type::Option(inner) = types.get(ty) {
+            ty = *inner;
+        } else if peel_applied && let Type::Applied(base, _) = types.get(ty) {
+            ty = *base;
+        } else {
+            return ty;
+        }
+    }
+}
+
+pub(super) fn func_sig_from_type(ty: TypeId, types: &TypeTable) -> Option<&FuncSig> {
+    if let Type::Func(sig) = types.get(peel_wrappers(ty, types, true, false)) {
+        Some(sig)
+    } else {
+        None
+    }
+}
+
+pub(super) fn struct_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
+    if let Type::Struct(def_id) = types.get(peel_wrappers(ty, types, false, true)) {
+        Some(*def_id)
+    } else {
+        None
+    }
+}
+
+pub(super) fn interface_def_from_type(ty: TypeId, types: &TypeTable) -> Option<DefId> {
+    if let Type::Interface(def_id) = types.get(peel_wrappers(ty, types, false, true)) {
+        Some(*def_id)
+    } else {
+        None
+    }
+}
+
+/// Return the local's type when its access marker triggers an implicit copy not already covered
+/// by a `copy` marker on the initializer expression.
+pub(super) fn unmarked_copy_local_type(local: &HirLocal, types: &TypeTable) -> Option<TypeId> {
+    let local_ty = local.ty?;
+    let init_is_copy_marked = local.init.as_ref().is_some_and(|init| {
+        matches!(
+            init.kind,
+            HirExpressionKind::Marked {
+                marker: HirArgMarker::Copy,
+                ..
+            }
+        )
+    });
+    (types.peel_access_marker(local_ty).0 == Some(AccessMarker::Copy) && !init_is_copy_marked)
+        .then_some(local_ty)
+}
+
+/// Return whether any argument carries an allocating `copy` marker.
+pub(super) fn has_allocating_copy_arg(
+    args: &[HirCallArg],
+    types: &TypeTable,
+    facts: &ModuleFacts,
+) -> bool {
+    args.iter().any(|arg| {
+        arg.marker == Some(HirArgMarker::Copy)
+            && arg
+                .expr
+                .ty
+                .is_some_and(|ty| allocating_family(ty, types, facts).is_some())
+    })
+}
+
+/// Single-source static action classification for one HIR expression.
+///
+/// Shared by `StaticVerifier` (`walk.rs`) and `FactScanner` (`facts.rs`) so
+/// verification and fixed-point inference dispatch identically over every
+/// `HirExpressionKind` variant without wildcard fallbacks.
+pub(super) enum StaticExprAction<'a> {
+    Allocating(TypeId),
+    Assign {
+        target: &'a HirExpression,
+        value: &'a HirExpression,
+    },
+    Call {
+        callee: &'a HirExpression,
+        args: &'a [HirCallArg],
+    },
+    MethodCall {
+        receiver: &'a HirExpression,
+        method: Symbol,
+        args: &'a [HirCallArg],
+    },
+    None,
+}
+
+/// Classify a non-closure HIR expression for static checking and fact scanning.
+///
+/// Exhaustive over `HirExpressionKind` so new expression variants force an
+/// explicit static-discipline decision rather than falling through silently.
+pub(super) fn classify_static_expr(expr: &HirExpression) -> StaticExprAction<'_> {
+    match &expr.kind {
+        HirExpressionKind::FormatCall(..)
+        | HirExpressionKind::Format { .. }
+        | HirExpressionKind::Literal(_)
+        | HirExpressionKind::Empty
+        | HirExpressionKind::Array(_)
+        | HirExpressionKind::Struct(..)
+        | HirExpressionKind::Tuple(..)
+        | HirExpressionKind::Sort { .. }
+        | HirExpressionKind::Conversion { .. }
+        | HirExpressionKind::Widen { .. }
+        | HirExpressionKind::Unary(_, _) => expr
+            .ty
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::Ascribe { target, .. } => {
+            StaticExprAction::Allocating(expr.ty.unwrap_or(*target))
+        }
+        HirExpressionKind::ConversionAssign { target, .. } => expr
+            .ty
+            .or(target.ty)
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::Binary(op, _, _) => (!matches!(op, HirBinOp::Coalesce))
+            .then_some(expr.ty)
+            .flatten()
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Copy,
+            expr: inner,
+        } => expr
+            .ty
+            .or(inner.ty)
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::CopyInto { target, value } => target
+            .ty
+            .or(value.ty)
+            .map_or(StaticExprAction::None, StaticExprAction::Allocating),
+        HirExpressionKind::Assign(target, value) => StaticExprAction::Assign { target, value },
+        HirExpressionKind::Call(callee, _, args, _)
+        | HirExpressionKind::OptionalChain(callee, HirOptionalChainKind::Call(args))
+        | HirExpressionKind::NonNull(callee, HirNonNullKind::Call(args)) => {
+            StaticExprAction::Call { callee, args }
+        }
+        HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+            StaticExprAction::MethodCall {
+                receiver,
+                method: *method,
+                args,
+            }
+        }
+        // Closures are handled before `classify_static_expr`; remaining variants are
+        // non-allocating reads, non-copy markers, control flow, or checked via nested exprs.
+        HirExpressionKind::Marked {
+            marker: HirArgMarker::Ref | HirArgMarker::Mut | HirArgMarker::Own | HirArgMarker::Axis,
+            ..
+        }
+        | HirExpressionKind::Path(_)
+        | HirExpressionKind::Gradient { .. }
+        | HirExpressionKind::Field(..)
+        | HirExpressionKind::Index(..)
+        | HirExpressionKind::OptionalChain(
+            _,
+            HirOptionalChainKind::Member(_) | HirOptionalChainKind::Index(_),
+        )
+        | HirExpressionKind::NonNull(
+            _,
+            HirNonNullKind::Value | HirNonNullKind::Member(_) | HirNonNullKind::Index(_),
+        )
+        | HirExpressionKind::Block(_)
+        | HirExpressionKind::If { .. }
+        | HirExpressionKind::Match { .. }
+        | HirExpressionKind::PolicyDispatch { .. }
+        | HirExpressionKind::PolicyTest { .. }
+        | HirExpressionKind::Loop(_)
+        | HirExpressionKind::While { .. }
+        | HirExpressionKind::For { .. }
+        | HirExpressionKind::ForLockstep { .. }
+        | HirExpressionKind::ForFields { .. }
+        | HirExpressionKind::ForRange { .. }
+        | HirExpressionKind::Range { .. }
+        | HirExpressionKind::Output { .. }
+        | HirExpressionKind::ReadLine(_)
+        | HirExpressionKind::Comptime(_)
+        | HirExpressionKind::Embed { .. }
+        | HirExpressionKind::Assert { .. }
+        | HirExpressionKind::Panic(_)
+        | HirExpressionKind::Throw(_)
+        | HirExpressionKind::Handled { .. }
+        | HirExpressionKind::Trap(_)
+        | HirExpressionKind::CallDefault { .. }
+        | HirExpressionKind::Closure(..)
+        | HirExpressionKind::LegacySuspend(..)
+        | HirExpressionKind::ReturnAwait(..)
+        | HirExpressionKind::Await(..)
+        | HirExpressionKind::Yield(..)
+        | HirExpressionKind::Route { .. }
+        | HirExpressionKind::Ref(..)
+        | HirExpressionKind::Deref(_)
+        | HirExpressionKind::TypeCheck { .. }
+        | HirExpressionKind::SinkInto { .. }
+        | HirExpressionKind::Error
+        | HirExpressionKind::Reduction { .. }
+        | HirExpressionKind::CarriedReduction { .. }
+        | HirExpressionKind::CarriedReduce { .. }
+        | HirExpressionKind::Scan { .. }
+        | HirExpressionKind::ShapedCompare { .. } => StaticExprAction::None,
+    }
+}
+
 /// Type checking can overwrite a path's type with the expected interface type.
 /// Prefer its binding type when deciding whether an interface box is needed.
 pub(super) fn is_interface_boxing(
     target: TypeId,
     source: &HirExpression,
-    types: &crate::TypeTable,
-    resolver: &crate::Resolver,
-    bindings: &handroll::FxHashMap<DefId, TypeId>,
+    types: &TypeTable,
+    resolver: &Resolver,
+    bindings: &FxHashMap<DefId, TypeId>,
 ) -> bool {
-    fn is_interface(mut ty: TypeId, types: &crate::TypeTable) -> bool {
-        loop {
-            match types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Option(inner) => ty = *inner,
-                Type::Applied(base, _) => ty = *base,
-                Type::Interface(_) => return true,
-                _ => return false,
-            }
-        }
-    }
-    if !is_interface(target, types) {
+    let is_interface = |ty: TypeId| {
+        matches!(
+            types.get(peel_wrappers(ty, types, true, true)),
+            Type::Interface(_)
+        )
+    };
+    if !is_interface(target) {
         return false;
     }
     if matches!(source.kind, HirExpressionKind::Struct(..)) {
         return true;
     }
-    let source_ty = match &source.kind {
-        HirExpressionKind::Path(def) => bindings
+    let source_ty = if let HirExpressionKind::Path(def) = &source.kind {
+        bindings
             .get(def)
             .copied()
             .or_else(|| resolver.get_symbol(*def).and_then(|s| s.ty))
-            .or(source.ty),
-        _ => source.ty,
+            .or(source.ty)
+    } else {
+        source.ty
     };
-    let Some(mut src) = source_ty else {
+    let Some(src) = source_ty else {
         return false;
     };
-    if is_interface(src, types) {
+    if is_interface(src) {
         return false;
     }
-    loop {
-        match types.get(src) {
-            Type::Alias(_, inner) | Type::Ref(_, inner) => src = *inner,
-            Type::Primitive(Primitive::None | Primitive::Never) | Type::Error => return false,
-            _ => return true,
-        }
-    }
+    !matches!(
+        types.get(peel_wrappers(src, types, false, false)),
+        Type::Primitive(Primitive::None | Primitive::Never) | Type::Error
+    )
 }

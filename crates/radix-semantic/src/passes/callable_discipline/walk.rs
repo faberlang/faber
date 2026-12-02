@@ -1,13 +1,12 @@
 //! HIR body traversal for authored `static` (`generis`) verification.
 
 use super::StaticVerifier;
-use crate::AccessMarker;
+use super::alloc::{
+    StaticExprAction, classify_static_expr, func_sig_from_type, unmarked_copy_local_type,
+};
 use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
-use radix_hir::{
-    HirArgMarker, HirBinOp, HirExpression, HirExpressionKind, HirLocal, HirNonNullKind,
-    HirOptionalChainKind, HirStatement, HirStatementKind,
-};
+use radix_hir::{HirExpression, HirExpressionKind, HirLocal, HirStatement, HirStatementKind};
 use radix_lexer::Span;
 
 impl HirVisitor for StaticVerifier<'_> {
@@ -15,28 +14,17 @@ impl HirVisitor for StaticVerifier<'_> {
         if let Some(local_ty) = local.ty {
             self.binding_types.insert(local.def_id, local_ty);
         }
-        if self.in_static
-            && let Some(local_ty) = local.ty
-        {
-            let init_is_copy_marked = local.init.as_ref().is_some_and(|init| {
-                matches!(
-                    init.kind,
-                    HirExpressionKind::Marked {
-                        marker: HirArgMarker::Copy,
-                        ..
-                    }
-                )
-            });
-            if self.types.peel_access_marker(local_ty).0 == Some(AccessMarker::Copy)
-                && !init_is_copy_marked
-            {
+        if self.in_static {
+            if let Some(copy_ty) = unmarked_copy_local_type(local, self.types) {
                 let span = local
                     .init
                     .as_ref()
                     .map_or(Span::default(), |init| init.span);
-                self.check_allocating_type(local_ty, span);
+                self.check_allocating_type(copy_ty, span);
             }
-            if let Some(init) = &local.init {
+            if let Some(local_ty) = local.ty
+                && let Some(init) = &local.init
+            {
                 self.check_interface_boxing(local_ty, init, init.span);
             }
         }
@@ -72,7 +60,7 @@ impl HirVisitor for StaticVerifier<'_> {
 
             let closure_ret_ty = ret_ty.or_else(|| {
                 expr.ty
-                    .and_then(|ty| self.func_sig_from_type(ty).map(|sig| sig.ret))
+                    .and_then(|ty| func_sig_from_type(ty, self.types).map(|sig| sig.ret))
             });
             let prev_static = self.in_static;
             let prev_return_ty = self.current_return_ty;
@@ -105,62 +93,24 @@ impl HirVisitor for StaticVerifier<'_> {
 
 impl StaticVerifier<'_> {
     fn check_static_expr(&mut self, expr: &HirExpression) {
-        match &expr.kind {
-            HirExpressionKind::FormatCall(..)
-            | HirExpressionKind::Format { .. }
-            | HirExpressionKind::Literal(_)
-            | HirExpressionKind::Empty
-            | HirExpressionKind::Array(_)
-            | HirExpressionKind::Struct(..)
-            | HirExpressionKind::Tuple(..)
-            | HirExpressionKind::Sort { .. }
-            | HirExpressionKind::Conversion { .. }
-            | HirExpressionKind::Widen { .. }
-            | HirExpressionKind::Unary(_, _) => {
-                if let Some(ty) = expr.ty {
-                    self.check_allocating_type(ty, expr.span);
-                }
-            }
-            HirExpressionKind::Ascribe { target, .. } => {
-                self.check_allocating_type(expr.ty.unwrap_or(*target), expr.span);
-            }
-            HirExpressionKind::ConversionAssign { target, .. } => {
-                if let Some(ty) = expr.ty.or(target.ty) {
-                    self.check_allocating_type(ty, expr.span);
-                }
-            }
-            HirExpressionKind::Binary(op, _, _) if !matches!(op, HirBinOp::Coalesce) => {
-                if let Some(ty) = expr.ty {
-                    self.check_allocating_type(ty, expr.span);
-                }
-            }
-            HirExpressionKind::Marked {
-                marker: HirArgMarker::Copy,
-                expr: inner,
-            } => {
-                if let Some(ty) = expr.ty.or(inner.ty) {
-                    self.check_allocating_type(ty, expr.span);
-                }
-            }
-            HirExpressionKind::CopyInto { target, value } => {
-                if let Some(ty) = target.ty.or(value.ty) {
-                    self.check_allocating_type(ty, expr.span);
-                }
-            }
-            HirExpressionKind::Assign(target, value) => {
+        match classify_static_expr(expr) {
+            StaticExprAction::Allocating(ty) => self.check_allocating_type(ty, expr.span),
+            StaticExprAction::Assign { target, value } => {
                 if let Some(target_ty) = target.ty {
                     self.check_interface_boxing(target_ty, value, value.span);
                 }
             }
-            HirExpressionKind::Call(callee, _, args, _)
-            | HirExpressionKind::OptionalChain(callee, HirOptionalChainKind::Call(args))
-            | HirExpressionKind::NonNull(callee, HirNonNullKind::Call(args)) => {
+            StaticExprAction::Call { callee, args } => {
                 self.check_call_target(callee, args, expr.span);
             }
-            HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
-                self.check_method_call_target(receiver, *method, args, expr.span);
+            StaticExprAction::MethodCall {
+                receiver,
+                method,
+                args,
+            } => {
+                self.check_method_call_target(receiver, method, args, expr.span);
             }
-            _ => {}
+            StaticExprAction::None => {}
         }
     }
 }

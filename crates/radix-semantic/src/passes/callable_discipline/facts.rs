@@ -1,230 +1,314 @@
-//! Local call-graph edge collection for discipline inference.
+//! Same-module static fact and call-graph collection for discipline inference.
 //!
-//! This is only an edge scan, not a complete discipline fact scan. It must not
-//! be used to settle callable flags until intrinsic effects and non-local
-//! signature contracts are collected too.
+//! Scans every same-module callable into `CallableFacts` using the shared
+//! allocation, interface-boxing, and call-target resolution helpers from
+//! `alloc.rs` and `calls.rs` so inference stays in exact parity with
+//! `StaticVerifier`.
+//!
+//! Imported callables, interface methods, and bodiless declarations contribute
+//! strictly their signature flags (`InterfaceCallable` / HIR flags), never
+//! cross-module or dynamic body inference.
+//!
+//! Note: `intrinsic.is_pure` is seeded from authored `is_pure` marks for now;
+//! purity falsifier scanning is added in the purity-seeding follow-up.
 
-use super::fixed_point::CallableKey;
-use crate::{Type, TypeTable};
-use handroll::FxHashMap;
-use radix_hir::visit::{HirVisitor, walk_expr};
-use radix_hir::{
-    HirExpression, HirExpressionKind, HirItemKind, HirModule, HirNonNullKind, HirOptionalChainKind,
+use super::alloc::{
+    StaticExprAction, classify_static_expr, has_allocating_copy_arg, is_interface_boxing,
+    unmarked_copy_local_type,
 };
+use super::calls::{
+    CallResolutionCtx, ResolvedCall, ResolvedMethodCall, resolve_call_target,
+    resolve_method_call_target,
+};
+use super::fixed_point::{CallableFacts, CallableKey, Discipline};
+use super::signatures::{AuthoredCallables, CallableContracts};
+use crate::passes::kernel_legality::ModuleFacts;
+use crate::passes::kernel_legality_types::allocating_family;
+use crate::{Resolver, TypeId, TypeTable};
+use handroll::{FxHashMap, FxHashSet};
+use radix_hir::visit::{HirVisitor, walk_expr, walk_local, walk_stmt};
+use radix_hir::{
+    DefId, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirLocal,
+    HirModule, HirStatement, HirStatementKind,
+};
+use radix_lexer::{Interner, Symbol};
 
-#[allow(dead_code)]
-pub(super) fn local_edges(
+/// Collect local static falsifiers, external call contracts, and same-module call edges.
+pub(super) fn scan(
     hir: &HirModule,
+    resolver: &Resolver,
     types: &TypeTable,
-) -> FxHashMap<CallableKey, Vec<CallableKey>> {
-    let mut edges = FxHashMap::default();
-    for item in &hir.items {
-        match &item.kind {
-            HirItemKind::Function(func) if func.body.is_some() => {
-                edges.insert(CallableKey::Function(item.def_id), Vec::new());
-            }
-            HirItemKind::Struct(s) => {
-                for method in &s.methods {
-                    if method.func.body.is_some() {
-                        edges.insert(
-                            CallableKey::Method(item.def_id, method.func.name),
-                            Vec::new(),
-                        );
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    let local = edges.keys().copied().collect();
-    let mut scanner = EdgeScanner {
-        types,
-        local,
-        edges: Vec::new(),
-    };
+    interner: &Interner,
+    module_facts: &ModuleFacts,
+    contracts: &CallableContracts,
+    authored: &AuthoredCallables,
+) -> FxHashMap<CallableKey, CallableFacts> {
+    let mut local_bodies = FxHashSet::default();
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
-                if let Some(body) = &func.body {
-                    scanner.visit_block(body);
-                    edges.insert(
-                        CallableKey::Function(item.def_id),
-                        std::mem::take(&mut scanner.edges),
+                if func.body.is_some() {
+                    local_bodies.insert(CallableKey::Function(item.def_id));
+                }
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    if method.func.body.is_some() {
+                        local_bodies.insert(CallableKey::Method(item.def_id, method.func.name));
+                    }
+                }
+            }
+            HirItemKind::Interface(_)
+            | HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
+        }
+    }
+
+    let mut scanner = FactScanner {
+        ctx: CallResolutionCtx {
+            contracts,
+            resolver,
+            types,
+            facts: module_facts,
+            interner,
+        },
+        authored,
+        local_bodies,
+        bindings: FxHashMap::default(),
+        return_ty: None,
+        static_ok: true,
+        callees: Vec::new(),
+    };
+
+    let mut result = FxHashMap::default();
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) => {
+                let key = CallableKey::Function(item.def_id);
+                let fact = scanner.scan_function(func, None);
+                result.insert(key, fact);
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    let key = CallableKey::Method(item.def_id, method.func.name);
+                    let fact = scanner.scan_function(&method.func, Some(item.def_id));
+                    result.insert(key, fact);
+                }
+            }
+            HirItemKind::Interface(iface) => {
+                for method in &iface.methods {
+                    let authored_discipline = Discipline {
+                        is_pure: method.is_pure,
+                        is_static: method.is_static,
+                    };
+                    result.insert(
+                        CallableKey::InterfaceMethod(item.def_id, method.name),
+                        CallableFacts {
+                            authored: authored_discipline,
+                            intrinsic: authored_discipline,
+                            callees: Vec::new(),
+                        },
                     );
                 }
             }
-            HirItemKind::Struct(s) => {
-                for method in &s.methods {
-                    if let Some(body) = &method.func.body {
-                        scanner.visit_block(body);
-                        edges.insert(
-                            CallableKey::Method(item.def_id, method.func.name),
-                            std::mem::take(&mut scanner.edges),
-                        );
-                    }
-                }
-            }
-            _ => {}
+            HirItemKind::Enum(_)
+            | HirItemKind::TypeAlias(_)
+            | HirItemKind::Schema(_)
+            | HirItemKind::Constant(_)
+            | HirItemKind::Import(_) => {}
         }
     }
-    edges
-}
 
-struct EdgeScanner<'a> {
-    types: &'a TypeTable,
-    local: handroll::FxHashSet<CallableKey>,
-    edges: Vec<CallableKey>,
-}
-
-impl EdgeScanner<'_> {
-    fn record(&mut self, key: CallableKey) {
-        if self.local.contains(&key) && !self.edges.contains(&key) {
-            self.edges.push(key);
-        }
-    }
-}
-
-impl HirVisitor for EdgeScanner<'_> {
-    fn visit_expr(&mut self, expr: &HirExpression) {
-        match &expr.kind {
-            // Creating a closure does not execute its body.
-            HirExpressionKind::Closure(..) => return,
-            HirExpressionKind::Call(callee, _, _, _)
-            | HirExpressionKind::OptionalChain(callee, HirOptionalChainKind::Call(_))
-            | HirExpressionKind::NonNull(callee, HirNonNullKind::Call(_)) => {
-                if let HirExpressionKind::Path(def) = callee.kind {
-                    self.record(CallableKey::Function(def));
-                }
-            }
-            HirExpressionKind::MethodCall(receiver, method, _, _, _) => {
-                if let Some(mut ty) = receiver.ty {
-                    loop {
-                        match self.types.get(ty) {
-                            Type::Alias(_, inner)
-                            | Type::Ref(_, inner)
-                            | Type::Applied(inner, _) => ty = *inner,
-                            Type::Struct(def) => {
-                                self.record(CallableKey::Method(*def, *method));
-                                break;
-                            }
-                            _ => break,
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        walk_expr(self, expr);
-    }
-}
-
-#[cfg(test)]
-#[path = "facts_test.rs"]
-mod tests;
-
-/// Collect allocation-family expression sites independently of callee edges.
-/// This is only one part of the static falsifier scan: callers must also account
-/// for boxing and call contracts.
-/// Keep the expression cases in sync with `StaticVerifier::check_static_expr`.
-#[allow(dead_code)]
-pub(super) fn allocating_bodies(
-    hir: &HirModule,
-    types: &TypeTable,
-    resolver: &crate::Resolver,
-    facts: &super::ModuleFacts,
-    interner: &radix_lexer::Interner,
-    authored: &super::AuthoredCallables,
-) -> handroll::FxHashSet<CallableKey> {
-    let mut result = handroll::FxHashSet::default();
-    let mut scanner = AllocationScanner {
-        types,
-        resolver,
-        bindings: FxHashMap::default(),
-        return_ty: None,
-        facts,
-        interner,
-        authored,
-        found: false,
-    };
-    for item in &hir.items {
-        match &item.kind {
-            HirItemKind::Function(func) => {
-                if let Some(body) = &func.body {
-                    scanner.start_body(func);
-                    scanner.visit_block(body);
-                    if scanner.found {
-                        result.insert(CallableKey::Function(item.def_id));
-                    }
-                }
-            }
-            HirItemKind::Struct(s) => {
-                for method in &s.methods {
-                    if let Some(body) = &method.func.body {
-                        scanner.start_body(&method.func);
-                        scanner.visit_block(body);
-                        if scanner.found {
-                            result.insert(CallableKey::Method(item.def_id, method.func.name));
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
     result
 }
 
-struct AllocationScanner<'a> {
-    types: &'a TypeTable,
-    resolver: &'a crate::Resolver,
-    bindings: FxHashMap<radix_hir::DefId, crate::TypeId>,
-    return_ty: Option<crate::TypeId>,
-    facts: &'a super::ModuleFacts,
-    interner: &'a radix_lexer::Interner,
-    authored: &'a super::AuthoredCallables,
-    found: bool,
+struct FactScanner<'a> {
+    ctx: CallResolutionCtx<'a>,
+    authored: &'a AuthoredCallables,
+    local_bodies: FxHashSet<CallableKey>,
+    bindings: FxHashMap<DefId, TypeId>,
+    return_ty: Option<TypeId>,
+    static_ok: bool,
+    callees: Vec<CallableKey>,
 }
 
-impl HirVisitor for AllocationScanner<'_> {
-    fn visit_local(&mut self, local: &radix_hir::HirLocal) {
-        if let Some(ty) = local.ty {
-            self.bindings.insert(local.def_id, ty);
-            if let Some(init) = &local.init {
-                self.check_boxing(ty, init);
-            }
-            let marked = local.init.as_ref().is_some_and(|init| {
-                matches!(
-                    init.kind,
-                    HirExpressionKind::Marked {
-                        marker: radix_hir::HirArgMarker::Copy,
-                        ..
-                    }
-                )
-            });
-            if self.types.peel_access_marker(ty).0 == Some(crate::AccessMarker::Copy)
-                && !marked
-                && crate::passes::kernel_legality_types::allocating_family(
-                    ty, self.types, self.facts,
-                )
-                .is_some()
-            {
-                self.found = true;
-            }
+impl FactScanner<'_> {
+    fn scan_function(
+        &mut self,
+        func: &HirFunction,
+        receiver_struct: Option<DefId>,
+    ) -> CallableFacts {
+        let authored = Discipline {
+            is_pure: func.is_pure,
+            is_static: func.is_static,
+        };
+        let Some(body) = &func.body else {
+            return CallableFacts {
+                authored,
+                intrinsic: authored,
+                callees: Vec::new(),
+            };
+        };
+
+        self.bindings.clear();
+        if let Some(struct_def) = receiver_struct
+            && let Some(symbol) = self.ctx.resolver.get_symbol(struct_def)
+            && let Some(ty) = symbol.ty
+        {
+            self.bindings.insert(struct_def, ty);
         }
-        radix_hir::visit::walk_local(self, local);
+        for param in &func.params {
+            self.bindings.insert(param.def_id, param.ty);
+        }
+        self.return_ty = func.ret_ty;
+        self.static_ok = !func.is_async && !func.is_capturing;
+        self.callees.clear();
+
+        self.visit_block(body);
+
+        CallableFacts {
+            authored,
+            intrinsic: Discipline {
+                is_pure: authored.is_pure,
+                is_static: self.static_ok,
+            },
+            callees: std::mem::take(&mut self.callees),
+        }
     }
 
-    fn visit_stmt(&mut self, stmt: &radix_hir::HirStatement) {
-        if let radix_hir::HirStatementKind::Return(Some(expr)) = &stmt.kind
-            && let Some(ty) = self.return_ty
-        {
-            self.check_boxing(ty, expr);
+    fn record_edge(&mut self, key: CallableKey) {
+        if !self.callees.contains(&key) {
+            self.callees.push(key);
         }
-        radix_hir::visit::walk_stmt(self, stmt);
+    }
+
+    fn check_allocating(&mut self, ty: TypeId) {
+        if allocating_family(ty, self.ctx.types, self.ctx.facts).is_some() {
+            self.static_ok = false;
+        }
+    }
+
+    fn check_boxing(&mut self, target_ty: TypeId, source: &HirExpression) {
+        if is_interface_boxing(
+            target_ty,
+            source,
+            self.ctx.types,
+            self.ctx.resolver,
+            &self.bindings,
+        ) {
+            self.check_allocating(target_ty);
+        }
+    }
+
+    fn check_param_boxing(&mut self, param_types: &[TypeId], args: &[HirCallArg]) {
+        for (&param_ty, arg) in param_types.iter().zip(args.iter()) {
+            self.check_boxing(param_ty, &arg.expr);
+        }
+    }
+
+    fn scan_call(&mut self, callee: &HirExpression, args: &[HirCallArg]) {
+        if has_allocating_copy_arg(args, self.ctx.types, self.ctx.facts) {
+            self.static_ok = false;
+        }
+        match resolve_call_target(callee, &self.ctx) {
+            ResolvedCall::Function {
+                def_id,
+                is_static,
+                param_types,
+            } => {
+                self.check_param_boxing(&param_types, args);
+                let key = CallableKey::Function(def_id);
+                if self.local_bodies.contains(&key) {
+                    self.record_edge(key);
+                } else {
+                    self.static_ok &= is_static;
+                }
+            }
+            ResolvedCall::Signature {
+                is_static,
+                param_types,
+            } => {
+                self.check_param_boxing(&param_types, args);
+                self.static_ok &= is_static;
+            }
+            ResolvedCall::Unknown => {}
+        }
+    }
+
+    fn scan_method_call(&mut self, receiver: &HirExpression, method: Symbol, args: &[HirCallArg]) {
+        if has_allocating_copy_arg(args, self.ctx.types, self.ctx.facts) {
+            self.static_ok = false;
+        }
+        match resolve_method_call_target(receiver, method, args, &self.ctx) {
+            ResolvedMethodCall::Namespace {
+                is_static,
+                param_types,
+            } => {
+                self.check_param_boxing(&param_types, args);
+                if is_static == Some(false) {
+                    self.static_ok = false;
+                }
+            }
+            ResolvedMethodCall::StructMethod {
+                struct_def,
+                method,
+                is_static,
+                param_types,
+            } => {
+                self.check_param_boxing(&param_types, args);
+                let key = CallableKey::Method(struct_def, method);
+                if self.local_bodies.contains(&key) {
+                    self.record_edge(key);
+                } else {
+                    self.static_ok &= is_static;
+                }
+            }
+            ResolvedMethodCall::StructField {
+                is_static,
+                param_types,
+            }
+            | ResolvedMethodCall::InterfaceMethod {
+                is_static,
+                param_types,
+            } => {
+                self.check_param_boxing(&param_types, args);
+                self.static_ok &= is_static;
+            }
+            ResolvedMethodCall::MutatingReceiverGrowth { .. } => {
+                self.static_ok = false;
+            }
+            ResolvedMethodCall::Other => {}
+        }
+    }
+}
+
+impl HirVisitor for FactScanner<'_> {
+    fn visit_local(&mut self, local: &HirLocal) {
+        if let Some(local_ty) = local.ty {
+            self.bindings.insert(local.def_id, local_ty);
+            if let Some(init) = &local.init {
+                self.check_boxing(local_ty, init);
+            }
+        }
+        if let Some(copy_ty) = unmarked_copy_local_type(local, self.ctx.types) {
+            self.check_allocating(copy_ty);
+        }
+        walk_local(self, local);
+    }
+
+    fn visit_stmt(&mut self, stmt: &HirStatement) {
+        if let HirStatementKind::Return(Some(expr)) = &stmt.kind
+            && let Some(ret_ty) = self.return_ty
+        {
+            self.check_boxing(ret_ty, expr);
+        }
+        walk_stmt(self, stmt);
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
-        use radix_hir::{HirArgMarker, HirBinOp};
         if matches!(expr.kind, HirExpressionKind::Closure(..)) {
             if self
                 .authored
@@ -232,112 +316,32 @@ impl HirVisitor for AllocationScanner<'_> {
                 .get(&expr.id)
                 .is_some_and(|mark| mark.is_capturing)
             {
-                self.found = true;
+                self.static_ok = false;
             }
+            // Creating a closure does not execute its body.
             return;
         }
-        if let HirExpressionKind::Assign(target, value) = &expr.kind
-            && let Some(ty) = target.ty
-        {
-            self.check_boxing(ty, value);
-        }
-        let args = match &expr.kind {
-            HirExpressionKind::Call(_, _, args, _)
-            | HirExpressionKind::OptionalChain(_, HirOptionalChainKind::Call(args))
-            | HirExpressionKind::NonNull(_, HirNonNullKind::Call(args))
-            | HirExpressionKind::MethodCall(_, _, _, args, _) => Some(args),
-            _ => None,
-        };
-        if let Some(args) = args {
-            for arg in args {
-                if arg.marker == Some(HirArgMarker::Copy)
-                    && arg.expr.ty.is_some_and(|ty| {
-                        crate::passes::kernel_legality_types::allocating_family(
-                            ty, self.types, self.facts,
-                        )
-                        .is_some()
-                    })
-                {
-                    self.found = true;
+
+        match classify_static_expr(expr) {
+            StaticExprAction::Allocating(ty) => self.check_allocating(ty),
+            StaticExprAction::Assign { target, value } => {
+                if let Some(target_ty) = target.ty {
+                    self.check_boxing(target_ty, value);
                 }
             }
+            StaticExprAction::Call { callee, args } => self.scan_call(callee, args),
+            StaticExprAction::MethodCall {
+                receiver,
+                method,
+                args,
+            } => self.scan_method_call(receiver, method, args),
+            StaticExprAction::None => {}
         }
-        if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
-            && let Some(ty) = receiver.ty
-            && !self.is_struct_or_interface(ty)
-            && crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
-                .is_some()
-            && radix_intrinsics::lookup_method_for_type_id(
-                ty,
-                self.types,
-                self.interner.resolve(*method),
-                args.len(),
-            )
-            .is_some_and(radix_intrinsics::is_mutating_receiver)
-        {
-            self.found = true;
-        }
-        let ty = match &expr.kind {
-            HirExpressionKind::FormatCall(..)
-            | HirExpressionKind::Format { .. }
-            | HirExpressionKind::Literal(_)
-            | HirExpressionKind::Empty
-            | HirExpressionKind::Array(_)
-            | HirExpressionKind::Struct(..)
-            | HirExpressionKind::Tuple(..)
-            | HirExpressionKind::Sort { .. }
-            | HirExpressionKind::Conversion { .. }
-            | HirExpressionKind::Widen { .. }
-            | HirExpressionKind::Unary(_, _) => expr.ty,
-            HirExpressionKind::Ascribe { target, .. } => Some(expr.ty.unwrap_or(*target)),
-            HirExpressionKind::ConversionAssign { target, .. } => expr.ty.or(target.ty),
-            HirExpressionKind::Binary(op, _, _) if !matches!(op, HirBinOp::Coalesce) => expr.ty,
-            HirExpressionKind::Marked {
-                marker: HirArgMarker::Copy,
-                expr: inner,
-            } => expr.ty.or(inner.ty),
-            HirExpressionKind::CopyInto { target, value } => target.ty.or(value.ty),
-            _ => None,
-        };
-        if ty.is_some_and(|ty| {
-            crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
-                .is_some()
-        }) {
-            self.found = true;
-        }
+
         walk_expr(self, expr);
     }
 }
 
-impl AllocationScanner<'_> {
-    fn start_body(&mut self, func: &radix_hir::HirFunction) {
-        self.found = func.is_async;
-        self.return_ty = func.ret_ty;
-        self.bindings.clear();
-        for param in &func.params {
-            self.bindings.insert(param.def_id, param.ty);
-        }
-    }
-
-    fn check_boxing(&mut self, ty: crate::TypeId, source: &HirExpression) {
-        if super::alloc::is_interface_boxing(ty, source, self.types, self.resolver, &self.bindings)
-            && crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
-                .is_some()
-        {
-            self.found = true;
-        }
-    }
-
-    // The verifier resolves struct and interface methods before intrinsic growth.
-    fn is_struct_or_interface(&self, mut ty: crate::TypeId) -> bool {
-        loop {
-            match self.types.get(ty) {
-                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Applied(inner, _) => {
-                    ty = *inner
-                }
-                Type::Struct(_) | Type::Interface(_) => return true,
-                _ => return false,
-            }
-        }
-    }
-}
+#[cfg(test)]
+#[path = "facts_test.rs"]
+mod tests;

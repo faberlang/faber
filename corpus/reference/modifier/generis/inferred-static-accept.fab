@@ -1,0 +1,45 @@
++++ toml
+term = "generis"
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "genus_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "incipit_stmt", "sit_decl", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "An authored static function accepts an unlabeled, effect-free same-module call chain."
+syntax = "fn compute(Offset off, int x) static → int { return middle(x) + off.apply(x) }"
+related = ["generis", "static"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# inferred-static-accept — Same-module static inference across unlabeled chains.
+# =============================================================================
+
+fn leaf(int x) → int {
+    return x + 1
+}
+
+fn middle(int x) → int {
+    return leaf(x) * 2
+}
+
+class Offset {
+    let int bias
+
+    fn apply(int x) → int {
+        return leaf(x) + self.bias
+    }
+}
+
+fn compute(Offset off, int x) static → int {
+    return middle(x) + off.apply(x)
+}
+
+main {
+    let Offset off ← Offset { bias ← 5 }
+    print compute(off, 3)
+    print compute(off, 10)
+}
+
++++ text stdout
+17
+38

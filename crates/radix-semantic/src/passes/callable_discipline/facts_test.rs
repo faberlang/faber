@@ -1,5 +1,21 @@
 use super::*;
-use crate::test_support::analyze_source_la;
+use crate::test_support::{AnalyzedFixture, analyze_source_la};
+
+fn scan_fixture(fixture: &AnalyzedFixture) -> FxHashMap<CallableKey, CallableFacts> {
+    let hir = fixture.hir.as_ref().unwrap();
+    let module_facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
+    let contracts = super::super::signatures::collect_contracts(hir, &fixture.resolver);
+    let authored = super::super::signatures::collect(hir, &fixture.resolver);
+    scan(
+        hir,
+        &fixture.resolver,
+        &fixture.types,
+        &fixture.interner,
+        &module_facts,
+        &contracts,
+        &authored,
+    )
+}
 
 #[test]
 fn local_edges_follow_calls_but_not_uninvoked_closure_bodies() {
@@ -42,12 +58,16 @@ genus Maker {
             _ => {}
         }
     }
-    let edges = local_edges(hir, &fixture.types);
-    assert_eq!(edges[&names["top"]], vec![names["middle"]]);
-    assert_eq!(edges[&names["middle"]], vec![names["leaf"]]);
-    assert!(edges[&names["hidden"]].is_empty());
-    assert!(edges[&names["dispatch"]].is_empty());
-    assert_eq!(edges[&names["method_middle"]], vec![names["method_leaf"]]);
+    let facts = scan_fixture(&fixture);
+    assert_eq!(facts[&names["top"]].callees, vec![names["middle"]]);
+    assert_eq!(facts[&names["middle"]].callees, vec![names["leaf"]]);
+    assert!(facts[&names["hidden"]].callees.is_empty());
+    assert!(facts[&names["dispatch"]].callees.is_empty());
+    assert!(!facts[&names["dispatch"]].intrinsic.is_static);
+    assert_eq!(
+        facts[&names["method_middle"]].callees,
+        vec![names["method_leaf"]]
+    );
 }
 
 #[test]
@@ -69,22 +89,15 @@ functio outer() → numerus {
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     let hir = fixture.hir.as_ref().unwrap();
-    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
-    let authored = super::super::signatures::collect(hir, &fixture.resolver);
-    let allocating = allocating_bodies(
-        hir,
-        &fixture.types,
-        &fixture.resolver,
-        &facts,
-        &fixture.interner,
-        &authored,
-    );
+    let facts = scan_fixture(&fixture);
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
             if ["allocating", "clean", "outer", "asynchronous"].contains(&name) {
                 assert_eq!(
-                    allocating.contains(&CallableKey::Function(item.def_id)),
+                    !facts[&CallableKey::Function(item.def_id)]
+                        .intrinsic
+                        .is_static,
                     name == "allocating" || name == "asynchronous",
                     "{name}"
                 );
@@ -94,7 +107,9 @@ functio outer() → numerus {
             for method in &s.methods {
                 let name = fixture.interner.resolve(method.func.name);
                 assert_eq!(
-                    allocating.contains(&CallableKey::Method(item.def_id, method.func.name)),
+                    !facts[&CallableKey::Method(item.def_id, method.func.name)]
+                        .intrinsic
+                        .is_static,
                     name == "allocating",
                     "{name}"
                 );
@@ -121,21 +136,14 @@ functio nested() → vacuum {
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     let hir = fixture.hir.as_ref().unwrap();
-    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
-    let authored = super::super::signatures::collect(hir, &fixture.resolver);
-    let allocating = allocating_bodies(
-        hir,
-        &fixture.types,
-        &fixture.resolver,
-        &facts,
-        &fixture.interner,
-        &authored,
-    );
+    let facts = scan_fixture(&fixture);
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
             assert_eq!(
-                allocating.contains(&CallableKey::Function(item.def_id)),
+                !facts[&CallableKey::Function(item.def_id)]
+                    .intrinsic
+                    .is_static,
                 name == "copied" || name == "grow" || name == "capture",
                 "{name}"
             );
@@ -165,22 +173,68 @@ functio nested(Liber l) → vacuum {
     );
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     let hir = fixture.hir.as_ref().unwrap();
-    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
-    let authored = super::super::signatures::collect(hir, &fixture.resolver);
-    let allocating = allocating_bodies(
-        hir,
-        &fixture.types,
-        &fixture.resolver,
-        &facts,
-        &fixture.interner,
-        &authored,
-    );
+    let facts = scan_fixture(&fixture);
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
             assert_eq!(
-                allocating.contains(&CallableKey::Function(item.def_id)),
+                !facts[&CallableKey::Function(item.def_id)]
+                    .intrinsic
+                    .is_static,
                 name.starts_with("boxed_"),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn call_argument_boxing_and_indirect_contracts_falsify_intrinsic_static() {
+    let fixture = analyze_source_la(
+        r"
+implendum Lectum { functio lege() generis → numerus }
+genus Liber implet Lectum {
+    sit numerus paginae
+    functio lege() generis → numerus { redde ego.paginae }
+}
+genus Capsa {
+    functio accipit(Lectum x) → numerus { redde x.lege() }
+}
+implendum Portus {
+    functio accipit_static(Lectum x) generis → numerus
+    functio accipit_plain(Lectum x) → numerus
+}
+functio sink(Lectum x) → numerus { redde x.lege() }
+functio boxed_fn_arg(Liber l) → numerus { redde sink(l) }
+functio boxed_method_arg(Capsa c, Liber l) → numerus { redde c.accipit(l) }
+functio boxed_iface_arg(Portus p, Liber l) → numerus { redde p.accipit_static(l) }
+functio passthrough_fn_arg(Lectum x) → numerus { redde sink(x) }
+functio passthrough_method_arg(Capsa c, Lectum x) → numerus { redde c.accipit(x) }
+functio passthrough_iface_static(Portus p, Lectum x) → numerus { redde p.accipit_static(x) }
+functio passthrough_iface_plain(Portus p, Lectum x) → numerus { redde p.accipit_plain(x) }
+functio indirect_static((numerus) generis → numerus f, numerus x) → numerus { redde f(x) }
+functio indirect_plain((numerus) → numerus f, numerus x) → numerus { redde f(x) }
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = scan_fixture(&fixture);
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            let expect_static = matches!(
+                name,
+                "sink"
+                    | "passthrough_fn_arg"
+                    | "passthrough_method_arg"
+                    | "passthrough_iface_static"
+                    | "indirect_static"
+            );
+            assert_eq!(
+                facts[&CallableKey::Function(item.def_id)]
+                    .intrinsic
+                    .is_static,
+                expect_static,
                 "{name}"
             );
         }

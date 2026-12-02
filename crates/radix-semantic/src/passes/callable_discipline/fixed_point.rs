@@ -8,7 +8,7 @@ use radix_hir::DefId;
 use radix_lexer::Symbol;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::passes) struct Discipline {
+pub(crate) struct Discipline {
     pub is_pure: bool,
     pub is_static: bool,
 }
@@ -26,13 +26,13 @@ impl Discipline {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(in crate::passes) enum CallableKey {
+pub(crate) enum CallableKey {
     Function(DefId),
     Method(DefId, Symbol),
     InterfaceMethod(DefId, Symbol),
 }
 
-pub(in crate::passes) struct CallableFacts {
+pub(crate) struct CallableFacts {
     pub authored: Discipline,
     /// Local effects and external signature contracts, already intersected.
     pub intrinsic: Discipline,
@@ -41,15 +41,14 @@ pub(in crate::passes) struct CallableFacts {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::passes) struct CallableDiscipline {
+pub(crate) struct CallableDiscipline {
     pub authored: Discipline,
     pub settled: Discipline,
 }
 
-pub(in crate::passes) type CallableDisciplineReport = FxHashMap<CallableKey, CallableDiscipline>;
+pub(crate) type CallableDisciplineReport = FxHashMap<CallableKey, CallableDiscipline>;
 
 /// Compute the greatest fixed point. Missing local targets are conservative.
-#[allow(dead_code)]
 pub(super) fn settle(facts: &FxHashMap<CallableKey, CallableFacts>) -> CallableDisciplineReport {
     let mut report: CallableDisciplineReport = facts
         .iter()
