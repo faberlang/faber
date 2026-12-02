@@ -169,6 +169,8 @@ pub enum MirRuntimeAbiFamily {
     RuntimeVectorOp,
     /// Fused whole-shape comparison reductions returning a scalar boolean.
     RuntimeShapedCompare,
+    /// Synchronous host lane launch.
+    RuntimeHostLaneLaunch,
 }
 
 /// Coarse ABI classification of an intrinsic, without inspecting its operands.
@@ -346,6 +348,11 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiFamily::RuntimeVectorOp,
                 MirRuntimeAbiKind::CoreSemantics,
                 false,
+            ),
+            MirIntrinsic::HostLaneLaunch(_) => (
+                MirRuntimeAbiFamily::RuntimeHostLaneLaunch,
+                MirRuntimeAbiKind::CoreSemantics,
+                true,
             ),
             MirIntrinsic::ShapedCompare(_) => (
                 MirRuntimeAbiFamily::RuntimeShapedCompare,

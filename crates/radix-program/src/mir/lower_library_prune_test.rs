@@ -351,3 +351,54 @@ fn norma_crypto_policy_library_templates_prune_before_mir_lowering() {
     )
     .expect("norma:crypto library policy templates prune cleanly before MIR lowering");
 }
+
+#[test]
+fn host_lane_launch_retains_and_compacts_body_and_function_capture() {
+    use radix_mir::{MirConstant, MirHostLaneCaptureMode, MirHostLaneLaunch};
+    let span = radix_module::lexer::Span::default();
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+            body: MirFunctionId(3),
+            captures: vec![MirHostLaneCaptureMode::Owned],
+            min_parallel_lanes: 4,
+        }),
+        args: vec![
+            MirOperand::Constant(MirConstant::Int(2)),
+            MirOperand::Constant(MirConstant::Function(MirFunctionId(4))),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    let statement = MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call,
+        },
+        span,
+    };
+    let mut libraries = vec![reachability_library(
+        vec![
+            reachability_function(0, 100, vec![statement]),
+            reachability_function(1, 101, vec![]),
+            reachability_function(2, 102, vec![]),
+            reachability_function(3, 103, vec![]),
+            reachability_function(4, 104, vec![]),
+        ],
+        vec![],
+    )];
+    prune_unreachable_library_functions(&mut libraries, &mut HashSet::from([DefId(100)]));
+    let program = &libraries[0].program;
+    assert_eq!(program.functions.len(), 3);
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &program.functions[0].blocks[0].statements[0].kind
+    else {
+        panic!("missing launch")
+    };
+    let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic else {
+        panic!("missing descriptor")
+    };
+    assert_eq!(launch.body, MirFunctionId(1));
+    assert_eq!(
+        call.args[1],
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(2)))
+    );
+}

@@ -131,7 +131,8 @@ mod host_execution_project_test;
 // Version 19 adds `MirIntrinsic::ShapedCompare` for internal fused whole-shape comparisons.
 // Version 20 adds `MirCollectionOp::IsStrictSubset` and `MirCollectionOp::IsStrictSuperset`.
 // Version 21 adds `MirCollectionOp::Fma`, `MirCollectionOp::TensorFma`, and `MirVectorOp::Fma`.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 21;
+// Version 22 adds `MirIntrinsic::HostLaneLaunch`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 22;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

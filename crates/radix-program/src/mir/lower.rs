@@ -3359,6 +3359,9 @@ pub(super) fn shift_runtime_call_ids(call: &mut MirRuntimeCall, offset: u32) {
     for arg in &mut call.args {
         shift_operand_ids(arg, offset);
     }
+    if let MirIntrinsic::HostLaneLaunch(launch) = &mut call.intrinsic {
+        shift_function_id(&mut launch.body, offset);
+    }
     if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
         remap,
         transform,

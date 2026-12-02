@@ -509,6 +509,9 @@ fn remap_statement_function_ids(
             for arg in &mut call.args {
                 remap_operand_function_ids(arg, remap);
             }
+            if let MirIntrinsic::HostLaneLaunch(launch) = &mut call.intrinsic {
+                remap_function_id(&mut launch.body, remap);
+            }
             if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
                 remap: callback,
                 transform,
@@ -693,6 +696,9 @@ fn scan_statement_references(statement: &MirStatement, scan: &mut MirReferenceSc
         MirStatementKind::RuntimeCall { call, .. } => {
             for arg in &call.args {
                 scan_operand_references(arg, scan);
+            }
+            if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+                scan.functions.push(launch.body);
             }
             if let MirIntrinsic::TensorEdgePolicy(radix_mir::MirEdgePolicy::Custom {
                 remap,

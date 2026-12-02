@@ -3026,3 +3026,36 @@ fn matrix_with_non_literal_shape_keeps_a_named_gap() {
     let verdict = classify_with_types(&program, &types);
     assert_eq!(verdict.gaps()[0].shape(), "matrix non-literal shape");
 }
+
+#[test]
+fn host_lane_launch_is_refused_by_clif_capability() {
+    let types = TypeTable::new();
+    let vacuum = ty(&types, Primitive::Void);
+    let program = single_function(FunctionShape {
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        statements: vec![runtime_call(
+            MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                body: MirFunctionId(1),
+                captures: vec![],
+                min_parallel_lanes: 2,
+            }),
+            vec![MirOperand::Constant(MirConstant::Int(3))],
+            vacuum,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("runtime call HostLaneLaunch")),
+        "{verdict:?}"
+    );
+}

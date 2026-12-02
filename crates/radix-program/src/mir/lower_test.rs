@@ -1135,3 +1135,29 @@ fn linked_arena_variant_requires_variant_companions() {
             .any(|arg| arg.name == "table" && arg.value == "struct_field_order")
     );
 }
+
+#[test]
+fn host_lane_launch_shifts_body_and_function_capture() {
+    use radix_mir::{MirConstant, MirHostLaneCaptureMode, MirHostLaneLaunch};
+    let mut call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+            body: MirFunctionId(2),
+            captures: vec![MirHostLaneCaptureMode::Owned],
+            min_parallel_lanes: 3,
+        }),
+        args: vec![
+            MirOperand::Constant(MirConstant::Int(1)),
+            MirOperand::Constant(MirConstant::Function(MirFunctionId(4))),
+        ],
+        return_ty: MirType::semantic(TypeId(0)),
+    };
+    shift_runtime_call_ids(&mut call, 10);
+    let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic else {
+        panic!("missing descriptor")
+    };
+    assert_eq!(launch.body, MirFunctionId(12));
+    assert_eq!(
+        call.args[1],
+        MirOperand::Constant(MirConstant::Function(MirFunctionId(14)))
+    );
+}

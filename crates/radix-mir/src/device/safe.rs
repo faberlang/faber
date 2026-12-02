@@ -309,6 +309,7 @@ fn runtime_call_op_name(intrinsic: &MirIntrinsic) -> String {
         | MirIntrinsic::EligibilityScope(_)
         | MirIntrinsic::Abort
         | MirIntrinsic::Complex(_)
+        | MirIntrinsic::HostLaneLaunch(_)
         | MirIntrinsic::ShapedCompare(_) => String::new(),
     }
 }

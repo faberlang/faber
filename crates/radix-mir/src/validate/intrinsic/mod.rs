@@ -63,7 +63,7 @@ use crate::{
     MirType, MirTypeCheckOp, MirVectorOp,
 };
 use radix_lexer::Span;
-use radix_types::{Primitive, Type};
+use radix_types::{NumericWidth, Primitive, Type};
 
 impl Validator<'_, '_> {
     /// Validate a complete runtime-call statement against the current function and context.
@@ -94,6 +94,46 @@ impl Validator<'_, '_> {
             self.validate_operand(scope, arg, span);
         }
         self.validate_intrinsic(scope, call, span);
+        if let MirIntrinsic::HostLaneLaunch(launch) = &call.intrinsic {
+            let operand_types: Option<Vec<_>> = call
+                .args
+                .iter()
+                .map(|arg| self.validate_operand(scope, arg, span))
+                .collect();
+            match (scope.functions_by_id.get(&launch.body), operand_types) {
+                (Some(body), Some(mut types)) => {
+                    // Both canonical integer and explicitly sized i64 have the same lane width.
+                    let signed_lane = |ty: MirType| {
+                        matches!(
+                            self.type_kind(ty),
+                            Type::Primitive(Primitive::Int)
+                                | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
+                        )
+                    };
+                    let lane = body.params.first().map(|param| param.ty);
+                    let lanes_valid = lane.is_some_and(signed_lane)
+                        && types.first().is_some_and(|ty| signed_lane(*ty));
+                    if let Some(lane_ty) = lane.filter(|_| lanes_valid) {
+                        types[0] = lane_ty;
+                    }
+                    if !lanes_valid
+                        || !launch.accepts_call_signature(
+                            body,
+                            &call.args,
+                            &types,
+                            call.return_ty,
+                            destination.is_some(),
+                            lane.unwrap_or_else(|| self.primitive(Primitive::Int)),
+                            self.primitive(Primitive::Void),
+                        )
+                    {
+                        self.error(span, "invalid host lane launch signature");
+                    }
+                }
+                (None, _) => self.error(span, "host lane launch body does not exist"),
+                _ => {}
+            }
+        }
         // Destination errors are independent of a bad intrinsic payload. Keep checking them,
         // but isolate generic bindings so one call cannot constrain an unrelated later call.
         // TensorFill's destination-less form is a checked in-place statement; suppress only
@@ -134,6 +174,7 @@ impl Validator<'_, '_> {
         span: Span,
     ) {
         match &call.intrinsic {
+            MirIntrinsic::HostLaneLaunch(_) => {} // Validated with destination above.
             MirIntrinsic::Diagnostic(_) => self.validate_diagnostic_call(call, span),
             MirIntrinsic::Assert => self.validate_assert_call(scope, call, span),
             MirIntrinsic::FormatString { .. } => self.validate_format_string_call(call, span),

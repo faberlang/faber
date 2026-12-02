@@ -163,6 +163,7 @@ pub(super) fn collect_runtime_call_requirement(
         | MirIntrinsic::CharClassification(_)
         | MirIntrinsic::Atomic(_)
         | MirIntrinsic::Complex(_)
+        | MirIntrinsic::HostLaneLaunch(_)
         | MirIntrinsic::ShapedCompare(_)
         | MirIntrinsic::Panic
         | MirIntrinsic::Abort

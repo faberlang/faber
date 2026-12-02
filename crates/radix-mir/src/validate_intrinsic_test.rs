@@ -1515,3 +1515,177 @@ fn tensor_slice_nd_rejects_arity_and_length_mismatch() {
         "unexpected length diagnostic: {errors:?}"
     );
 }
+
+#[test]
+fn host_lane_launch_validates_calls_and_body() {
+    use crate::{MirHostLaneCaptureMode as Mode, MirHostLaneLaunch};
+    let mut types = TypeTable::new();
+    let lane = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::I64));
+    let unsigned = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::U64));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Void));
+    let param = |id, ty, mode| MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty,
+        mode,
+        span: Span::default(),
+    };
+    let function = |id, params| MirFunction {
+        id: MirFunctionId(id),
+        source: None,
+        name: None,
+        params,
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let mut caller = function(
+        0,
+        vec![
+            param(0, boolean, MirParamMode::Owned),
+            param(1, boolean, MirParamMode::Owned),
+        ],
+    );
+    let body = function(
+        1,
+        vec![
+            param(0, lane, MirParamMode::Owned),
+            param(1, boolean, MirParamMode::Owned),
+            param(2, boolean, MirParamMode::Ref),
+            param(3, boolean, MirParamMode::MutRef),
+        ],
+    );
+    caller.blocks[0].statements.push(MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+                    body: MirFunctionId(1),
+                    captures: vec![Mode::Owned, Mode::Ref, Mode::MutRef],
+                    min_parallel_lanes: 5,
+                }),
+                args: vec![
+                    MirOperand::Constant(MirConstant::Int(4)),
+                    MirOperand::Constant(MirConstant::Bool(true)),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                return_ty: vacuum,
+            },
+        },
+        span: Span::default(),
+    });
+    let program = MirProgram {
+        functions: vec![caller, body],
+    };
+    let rendered = crate::dump::dump_program(&program);
+    assert!(
+        rendered.contains(
+            "host_lane_launch body=@1 captures=[Owned, Ref, MutRef] min_parallel_lanes=5"
+        ),
+        "{rendered}"
+    );
+    struct Seen(Vec<MirOperand>);
+    impl crate::visit::MirVisitor for Seen {
+        fn visit_operand(&mut self, operand: &MirOperand) {
+            self.0.push(operand.clone());
+        }
+    }
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &program.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let mut seen = Seen(vec![]);
+    crate::visit::walk_runtime_call(&mut seen, call);
+    assert_eq!(seen.0, call.args);
+    assert_eq!(validate(&program, &types), Vec::<String>::new());
+    let mut cases = Vec::new();
+    let mut bad = program.clone();
+    bad.functions.pop();
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].params[0].ty = boolean;
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].params[0].ty = unsigned;
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].params[0].mode = MirParamMode::Lane;
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].params[2].mode = MirParamMode::Move;
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].params[1].ty = lane;
+    cases.push(bad);
+    let mut bad = program.clone();
+    bad.functions[1].return_ty = boolean;
+    cases.push(bad);
+    for case in 0..6 {
+        let mut bad = program.clone();
+        let MirStatementKind::RuntimeCall { destination, call } =
+            &mut bad.functions[0].blocks[0].statements[0].kind
+        else {
+            unreachable!()
+        };
+        match case {
+            0 => {
+                call.args[0] = MirOperand::Constant(MirConstant::Bool(true));
+            }
+            1 => {
+                call.args.pop();
+            }
+            2 => {
+                call.return_ty = boolean;
+            }
+            3 => {
+                *destination = Some(MirPlace::local(MirLocalId(0)));
+            }
+            4 => {
+                call.args[2] = MirOperand::Constant(MirConstant::Bool(true));
+            }
+            _ => {
+                call.args[3] = MirOperand::Constant(MirConstant::Bool(true));
+            }
+        }
+        cases.push(bad);
+    }
+    for (index, bad) in cases.iter().enumerate() {
+        let errors = validate(bad, &types);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("host lane launch")),
+            "case {index}: {errors:?}"
+        );
+    }
+    let mut empty = program.clone();
+    empty.functions[1].params.truncate(1);
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut empty.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!()
+    };
+    let MirIntrinsic::HostLaneLaunch(launch) = &mut call.intrinsic else {
+        unreachable!()
+    };
+    launch.captures.clear();
+    call.args.truncate(1);
+    assert_eq!(validate(&empty, &types), Vec::<String>::new());
+}

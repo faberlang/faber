@@ -287,3 +287,11 @@ fn thread_reduce_is_a_target_policy_rejection() {
         "filum reduce is a policy rejection, got {gap:?}"
     );
 }
+
+#[test]
+fn host_lane_launch_is_not_dispatchable() {
+    assert_eq!(
+        runner_dispatch_status(MirRuntimeAbiFamily::RuntimeHostLaneLaunch),
+        RunnerDispatchStatus::IntentionalReject
+    );
+}

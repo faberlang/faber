@@ -1838,6 +1838,10 @@ impl FunctionLower<'_, '_> {
                 self.builder.switch_to_block(dead);
                 Ok(())
             }
+            MirIntrinsic::HostLaneLaunch(_) => Err(crate::lower::decline_not_yet!(
+                "host_lane_launch",
+                "host lane launch"
+            )),
             MirIntrinsic::DeviceBlock(op) => self.device_block_marker(*op),
             _ => Err(crate::lower::decline_not_yet!(
                 "runtime_call",

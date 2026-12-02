@@ -1304,11 +1304,11 @@ impl MirHostLaneCaptureMode {
 
 /// Descriptor for a synchronous host lane launch.
 ///
-/// The future runtime call supplies an i64 extent followed by the captures in
+/// The runtime call supplies an i64 extent followed by the captures in
 /// this order. The body takes an i64 lane index and those captures and returns
 /// vacuum. Nonpositive extents execute no lanes. Captures remain live until all
 /// invocations complete; `min_parallel_lanes` selects the scheduling threshold.
-/// This descriptor is not yet an intrinsic and cannot be executed.
+/// Execution is not supported yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirHostLaneLaunch {
     /// Function invoked once per lane.
@@ -1713,6 +1713,8 @@ pub enum MirIntrinsic {
     /// directly to scalar `bool` without allocating an intermediate boolean
     /// mask buffer. Appended to keep existing FMIR discriminants stable.
     ShapedCompare(MirShapedCompare),
+    /// Synchronous host lane launch; operands are the extent followed by captures.
+    HostLaneLaunch(MirHostLaneLaunch),
 }
 
 /// Typed metadata carried by [`MirIntrinsic::ShapedCompare`].

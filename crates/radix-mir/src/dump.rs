@@ -573,6 +573,10 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::TensorShapeSize(expression) => {
             format!("tensor_shape_size {expression:?}")
         }
+        MirIntrinsic::HostLaneLaunch(launch) => format!(
+            "host_lane_launch body=@{} captures={:?} min_parallel_lanes={}",
+            launch.body.0, launch.captures, launch.min_parallel_lanes
+        ),
         MirIntrinsic::TensorEdgePolicy(policy) => format!("tensor_limes {}", edge_policy(policy)),
         // Optional metadata is abbreviated, not a round-trip encoding: an absent term-binder name
         // is rendered as 0, indistinguishable from symbol ID 0. The captured flat term body and

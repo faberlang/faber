@@ -725,3 +725,92 @@ fn inferred_provenance_admits_every_mode_and_keeps_structure_strict() {
         }
     }
 }
+
+#[test]
+fn host_lane_launch_round_trips_binary_and_text() {
+    use radix_mir::{
+        MirBlock, MirBlockId, MirConstant, MirFunction, MirFunctionId, MirHostLaneCaptureMode,
+        MirHostLaneLaunch, MirIntrinsic, MirLocalId, MirOperand, MirPlace, MirRuntimeCall,
+        MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    };
+    let table = TypeTable::new();
+    let vacuum = MirType::semantic(table.primitive(radix_types::Primitive::Void));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::HostLaneLaunch(MirHostLaneLaunch {
+            body: MirFunctionId(7),
+            captures: vec![
+                MirHostLaneCaptureMode::Owned,
+                MirHostLaneCaptureMode::Ref,
+                MirHostLaneCaptureMode::MutRef,
+            ],
+            min_parallel_lanes: 17,
+        }),
+        args: vec![
+            MirOperand::Constant(MirConstant::Int(9)),
+            MirOperand::Constant(MirConstant::Bool(true)),
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+            MirOperand::Place(MirPlace::local(MirLocalId(3))),
+        ],
+        return_ty: vacuum,
+    };
+    let span = radix_lexer::Span::default();
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: None,
+                        call: call.clone(),
+                    },
+                    span,
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span,
+                },
+                span,
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let mut text = text_image();
+    text.program.json = serde_json::to_string(&program).unwrap();
+    let decoded_text = decode_text_image(&encode_text_image(&text).unwrap(), "0.79.0").unwrap();
+    let text_program: MirProgram = serde_json::from_str(&decoded_text.program.json).unwrap();
+    let mut binary = binary_image();
+    binary.program = program;
+    let binary_program = decode_binary_image(&encode_binary_image(&binary).unwrap(), "0.79.0")
+        .unwrap()
+        .program;
+    for program in [text_program, binary_program] {
+        let MirStatementKind::RuntimeCall {
+            destination,
+            call: decoded,
+        } = &program.functions[0].blocks[0].statements[0].kind
+        else {
+            panic!("missing launch")
+        };
+        assert!(destination.is_none());
+        assert_eq!(decoded, &call);
+    }
+}
+
+#[test]
+fn host_lane_previous_version_rejected_before_binary_payload() {
+    assert!(
+        matches!(decode_binary_image(&[(PACKAGE_MIR_ARTIFACT_VERSION - 1) as u8], "0.79.0"),
+        Err(FmirImageError::VersionMismatch { actual, expected: PACKAGE_MIR_ARTIFACT_VERSION }) if actual == PACKAGE_MIR_ARTIFACT_VERSION - 1)
+    );
+}

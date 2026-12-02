@@ -2250,3 +2250,7 @@ fn try_route_of(caller: &MirFunction, site: &CallSite) -> Option<TryRoute> {
         });
     Some(TryRoute { ok_block: *ok_block, error_place: error_place.clone(), error_block: *error_block, propagates })
 }
+
+#[cfg(test)]
+#[path = "fragment_composition_test.rs"]
+mod host_lane_tests;
