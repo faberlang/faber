@@ -4,6 +4,7 @@ use crate::discovery::PackageSpec;
 use crate::test_support::test_analysis_seams;
 use crate::{MANIFEST_FILE, lockfile};
 use radix_module::codegen::Target;
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -311,7 +312,10 @@ entry = "main.fab"
 fn plan_or_reject_fails_closed_for_unsupported_targets() {
     let package = empty_package("/tmp/g4-plan-reject");
     let err = plan_or_reject(&package, Target::MirWgsl).expect_err("wgsl package unsupported");
-    assert_eq!(err.issue(), Some("package_target_unsupported"));
+    assert_eq!(
+        err.diagnostic_id,
+        Some(DiagnosticId::PackageTargetUnsupported)
+    );
 }
 
 #[test]
@@ -393,9 +397,10 @@ rustc = ""
     let diagnostics = native_library_deps(&root).expect_err("duplicate lock should fail closed");
 
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("duplicate_locked_package")),
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diagnostic.issue() == Some("duplicate_locked_package")
+        }),
         "expected duplicate lock diagnostic, got {diagnostics:?}"
     );
 }

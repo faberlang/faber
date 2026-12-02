@@ -2013,27 +2013,36 @@ fn c_in_process_emit_resolves_norma_with_embedded_fallback() {
         "corpus_locale_base_with_home must forward explicit library_home"
     );
 
+    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
+
     let result = super::compile_api_emit(&test_case, radix::module::Target::HirC, &base);
-    let identities: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter_map(radix::Diagnostic::lookup_key)
-        .collect();
-    assert!(
-        !identities.iter().any(|id| id.starts_with("PKG001")),
-        "norma:json import must resolve without PKG001: {identities:?}"
+    assert_eq!(
+        result
+            .diagnostics
+            .iter()
+            .map(|d| d.diagnostic_id)
+            .collect::<Vec<_>>(),
+        vec![
+            Some(DiagnosticId::IoFormDeprecated),
+            Some(DiagnosticId::CodegenUnsupportedNotYet),
+        ],
+        "norma:json import must resolve cleanly and hit only the C codegen refusal, got {:?}",
+        result.diagnostics
     );
     assert!(
-        identities
-            .iter()
-            .any(|id| id == "CODEGEN001:c_target_unsupported_not_yet"),
-        "expected C codegen refusal after resolving norma:json, got {identities:?}"
+        result.diagnostics[1]
+            .args
+            .contains(&DiagnosticArg::new("issue", "c_target_unsupported_not_yet")),
+        "expected C codegen refusal after resolving norma:json, got {:?}",
+        result.diagnostics
     );
 }
 
 #[cfg(feature = "hir-c")]
 #[test]
 fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
+    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
+
     let dir = tempfile::tempdir().expect("temp dir");
     let custom_home = dir.path().join("custom-home");
     let custom_src = custom_home.join("customlib").join("src");
@@ -2060,14 +2069,13 @@ fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
         radix::module::Target::HirC,
         &super::corpus_locale_base_with_home(None),
     );
-    let without_identities: Vec<_> = without_home
-        .diagnostics
-        .iter()
-        .filter_map(radix::Diagnostic::lookup_key)
-        .collect();
     assert!(
-        without_identities.iter().any(|id| id.starts_with("PKG001")),
-        "customlib:answer must fail with PKG001 when library_home is absent: {without_identities:?}"
+        without_home
+            .diagnostics
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownLibraryModule)),
+        "customlib:answer must fail with UnknownLibraryModule when library_home is absent: {:?}",
+        without_home.diagnostics
     );
 
     let with_home = super::compile_api_emit(
@@ -2075,20 +2083,25 @@ fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
         radix::module::Target::HirC,
         &super::corpus_locale_base_with_home(Some(&custom_home)),
     );
-    let with_identities: Vec<_> = with_home
-        .diagnostics
-        .iter()
-        .filter_map(radix::Diagnostic::lookup_key)
-        .collect();
-    assert!(
-        !with_identities.iter().any(|id| id.starts_with("PKG001")),
-        "customlib:answer must resolve through forwarded library_home without PKG001: {with_identities:?}"
+    assert_eq!(
+        with_home
+            .diagnostics
+            .iter()
+            .map(|d| d.diagnostic_id)
+            .collect::<Vec<_>>(),
+        vec![
+            Some(DiagnosticId::IoFormDeprecated),
+            Some(DiagnosticId::CodegenUnsupportedNotYet),
+        ],
+        "customlib:answer must resolve through forwarded library_home and hit only the C codegen refusal, got {:?}",
+        with_home.diagnostics
     );
     assert!(
-        with_identities
-            .iter()
-            .any(|id| id == "CODEGEN001:c_target_unsupported_not_yet"),
-        "expected C codegen refusal after resolving customlib:answer, got {with_identities:?}"
+        with_home.diagnostics[1]
+            .args
+            .contains(&DiagnosticArg::new("issue", "c_target_unsupported_not_yet")),
+        "expected C codegen refusal after resolving customlib:answer, got {:?}",
+        with_home.diagnostics
     );
 }
 

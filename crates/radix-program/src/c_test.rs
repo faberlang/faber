@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use radix_module::codegen::Target;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{Config, DiagnosticPolicy};
 
 use crate::c::{CPackageOptions, build_package_c, build_package_c_from_graph};
@@ -114,17 +115,18 @@ fn build_units(
     )
 }
 
-/// The issue arg of a package diagnostic, for refusal-identity assertions.
-fn issue_of(diagnostics: &[radix_module::diagnostics::Diagnostic]) -> String {
+/// The diagnostic ID and issue arg of a package diagnostic, for refusal-identity assertions.
+fn error_identity(
+    diagnostics: &[radix_module::diagnostics::Diagnostic],
+) -> (Option<DiagnosticId>, String) {
     diagnostics
         .iter()
         .find(|diagnostic| diagnostic.is_error())
-        .and_then(|diagnostic| {
-            diagnostic
-                .args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
+        .map(|diagnostic| {
+            (
+                diagnostic.diagnostic_id,
+                diagnostic.issue().unwrap_or_default().to_owned(),
+            )
         })
         .unwrap_or_default()
 }
@@ -443,9 +445,10 @@ fn the_c_package_lane_applies_the_warn_policy() {
     )
     .expect_err("a denied warning refuses the C package build");
     assert!(
-        diagnostics.iter().any(
-            |diagnostic| diagnostic.code.as_deref() == Some("WARN003") && diagnostic.is_error()
-        ),
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)
+                && diagnostic.is_error()
+        }),
         "the denied warning is promoted to an error: {diagnostics:#?}"
     );
 }
@@ -471,11 +474,10 @@ fn a_surviving_warning_rides_the_build() {
     let build =
         build_units(&dir, &Config::default().with_target(Target::HirC)).expect("package C build");
     assert!(
-        build
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code.as_deref() == Some("WARN003")
-                && !diagnostic.is_error()),
+        build.diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)
+                && !diagnostic.is_error()
+        }),
         "the surviving warning rides the build: {:#?}",
         build.diagnostics
     );
@@ -506,8 +508,11 @@ fn two_units_exporting_one_c_symbol_refuse_by_name() {
     let diagnostics = build_units(&dir, &Config::default().with_target(Target::HirC))
         .expect_err("an export collision must refuse");
     assert_eq!(
-        issue_of(&diagnostics),
-        "package_c_export_collision",
+        error_identity(&diagnostics),
+        (
+            Some(DiagnosticId::PackageBuildFailed),
+            "package_c_export_collision".to_owned(),
+        ),
         "{diagnostics:#?}"
     );
 }
@@ -533,8 +538,11 @@ fn a_library_imported_export_refuses_its_missing_home_by_name() {
     )
     .expect_err("a library import has no home unit in this package");
     assert_eq!(
-        issue_of(&diagnostics),
-        "package_c_export_home_missing",
+        error_identity(&diagnostics),
+        (
+            Some(DiagnosticId::PackageBuildFailed),
+            "package_c_export_home_missing".to_owned(),
+        ),
         "{diagnostics:#?}"
     );
 }
@@ -573,8 +581,11 @@ fn a_unit_set_without_an_entry_unit_refuses_by_name() {
     )
     .expect_err("a unit set without an entry must refuse");
     assert_eq!(
-        issue_of(&diagnostics),
-        "package_c_entry_missing",
+        error_identity(&diagnostics),
+        (
+            Some(DiagnosticId::PackageBuildFailed),
+            "package_c_entry_missing".to_owned(),
+        ),
         "{diagnostics:#?}"
     );
 }

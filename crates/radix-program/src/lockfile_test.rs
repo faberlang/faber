@@ -1,6 +1,7 @@
 use super::{
     FaberLock, LOCK_FILE, LockedPackage, lock_index, read_lock, validate_dependencies_against_lock,
 };
+use radix_module::diagnostics::DiagnosticId;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -67,10 +68,11 @@ rustc = ""
     .to_owned()
 }
 
-fn has_issue(diagnostics: &[radix_module::Diagnostic], issue: &str) -> bool {
-    diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.issue() == Some(issue))
+fn has_package_issue(diagnostics: &[radix_module::Diagnostic], issue: &str) -> bool {
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && diagnostic.issue() == Some(issue)
+    })
 }
 
 #[test]
@@ -80,7 +82,10 @@ fn read_lock_rejects_duplicate_package_names() {
 
     let diagnostic = read_lock(&root).expect_err("duplicate package name should fail");
 
-    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic.issue(), Some("duplicate_locked_package"));
     assert_eq!(
         diagnostic
@@ -101,7 +106,7 @@ fn lock_index_rejects_duplicate_package_names() {
 
     let diagnostics = lock_index(&root.join(LOCK_FILE), &lock).expect_err("duplicate index");
 
-    assert!(has_issue(&diagnostics, "duplicate_locked_package"));
+    assert!(has_package_issue(&diagnostics, "duplicate_locked_package"));
 }
 
 #[test]
@@ -114,8 +119,12 @@ fn dependency_validation_rejects_duplicate_package_names_before_version_match() 
 
     let diagnostics = validate_dependencies_against_lock(&root, &dependencies, Some(&lock));
 
-    assert!(has_issue(&diagnostics, "duplicate_locked_package"));
-    assert!(!has_issue(&diagnostics, "dependency_version_mismatch"));
+    assert!(has_package_issue(&diagnostics, "duplicate_locked_package"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.issue() == Some("dependency_version_mismatch"))
+    );
 }
 
 /// SHA-256 of the empty string; used as a well-formed stand-in digest.
@@ -192,6 +201,10 @@ fn read_lock_rejects_malformed_content_sha256_length() {
 
     let diagnostic = read_lock(&root).expect_err("short digest must fail closed");
 
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic.issue(), Some("locked_content_sha256_malformed"));
     assert_eq!(package_arg(&diagnostic), Some("liba"));
 }
@@ -207,6 +220,10 @@ fn read_lock_rejects_malformed_content_sha256_characters() {
 
     let diagnostic = read_lock(&root).expect_err("non-hex digest must fail closed");
 
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic.issue(), Some("locked_content_sha256_malformed"));
     assert_eq!(package_arg(&diagnostic), Some("liba"));
 }

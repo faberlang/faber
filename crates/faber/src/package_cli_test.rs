@@ -35,7 +35,7 @@ fn set_config() args args {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -86,7 +86,7 @@ fn run() args args {
         "expected package check success, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -125,7 +125,7 @@ fn run() args args {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -169,12 +169,10 @@ fn run() {}
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "local_option_global_collision"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "local_option_global_collision")
+    }));
 }
 
 #[test]
@@ -199,10 +197,11 @@ main args args {}
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| diagnostic_has_issue(
-        diag,
-        "mount_requires_wildcard_alias"
-    ) && diagnostic_has_arg(diag, "alias", "jobs")));
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "mount_requires_wildcard_alias")
+            && diagnostic_has_arg(diag, "alias", "jobs")
+    }));
 }
 
 #[test]
@@ -237,7 +236,7 @@ fn run() args args {
         "expected let-bound module import to mount, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -276,7 +275,7 @@ fn run() args args {
         "expected inferred module import to mount, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -307,7 +306,7 @@ main args args {}
         result
             .diagnostics
             .iter()
-            .any(|diag| diagnostic_has_issue(diag, "global_option_placement"))
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::GlobalOptionPlacement))
     );
 }
 
@@ -332,12 +331,11 @@ fn root_run() {}
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| diagnostic_has_issue(
-        diag,
-        "duplicate_command_path"
-    ) && diagnostic_has_arg(
-        diag, "path", "jobs/run"
-    )));
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "duplicate_command_path")
+            && diagnostic_has_arg(diag, "path", "jobs/run")
+    }));
 }
 
 #[test]
@@ -370,14 +368,11 @@ fn two() {}
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| diagnostic_has_issue(
-        diag,
-        "duplicate_command_alias"
-    ) && diagnostic_has_arg(
-        diag,
-        "alias",
-        "jobs/same"
-    )));
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "duplicate_command_alias")
+            && diagnostic_has_arg(diag, "alias", "jobs/same")
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -423,10 +418,8 @@ fn compile_package_rejects_import_cycles() {
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "package_import_cycle"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_import_cycle")
+    }));
 }

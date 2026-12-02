@@ -1,5 +1,6 @@
 use super::RustTestSelection as TestSelection;
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::parse_file_frontmatter;
 
 // ── validate_frontmatter_against_manifest ─────────────────────────────────
@@ -39,7 +40,7 @@ fn assert_frontmatter_conflict(
     manifest_label: &str,
     manifest_value: &str,
 ) {
-    assert_eq!(diag.code, Some("PKG001"));
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
     assert_eq!(diag.issue(), Some("frontmatter_manifest_override"));
     assert_eq!(diagnostic_arg(diag, "frontmatter"), Some(frontmatter_label));
     assert_eq!(

@@ -21,7 +21,10 @@ fn constructor_abi_refusal_carries_kernel_argument_and_unavailable_class() {
     .expect("the CPU device refuses the unsupported kernel ABI");
     let refusal = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("E_DEVICE_UNSUPPORTED"))
+        .find(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::DeviceUnsupported)
+        })
         .expect("unsupported-kernel diagnostic");
 
     assert!(

@@ -1,6 +1,6 @@
 //! Shared fixtures and assertions for package tests.
 
-use radix::module::diagnostics::{Diagnostic, DiagnosticArg};
+use radix::module::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
@@ -40,12 +40,9 @@ pub fn paths_equivalent(left: &Path, right: &Path) -> bool {
 
 use tempfile::TempDir;
 
-/// Test exact membership of an `issue` diagnostic argument.
-///
-/// Returns false when no matching argument exists; diagnostic code and severity must be checked
-/// separately when they matter.
-pub fn diagnostic_has_issue(diag: &Diagnostic, issue: &str) -> bool {
-    diag.args.contains(&DiagnosticArg::new("issue", issue))
+/// Test whether `diag` carries the central-registry [`DiagnosticId`].
+pub fn diagnostic_has_id(diag: &Diagnostic, id: DiagnosticId) -> bool {
+    diag.diagnostic_id == Some(id)
 }
 
 /// Test exact name/value membership in a diagnostic's structured arguments.

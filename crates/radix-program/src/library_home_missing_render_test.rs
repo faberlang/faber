@@ -7,7 +7,7 @@
 
 use crate::import_graph::library_resolve_diagnostic;
 use crate::library::LibraryResolver;
-use radix_module::diagnostics::render_plain;
+use radix_module::diagnostics::{DiagnosticId, render_plain};
 use radix_module::syntax::StmtKind;
 use std::fs;
 use std::path::PathBuf;
@@ -70,8 +70,8 @@ fn library_home_missing_renders_message_hint_and_real_line() {
     let _ = fs::remove_dir_all(&root);
 
     assert_eq!(
-        diagnostic.issue(),
-        Some("missing_library_home"),
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::MissingLibraryHome),
         "the failure must stay machine-identifiable: {diagnostic:?}"
     );
     let rendered = render_plain(&diagnostic);

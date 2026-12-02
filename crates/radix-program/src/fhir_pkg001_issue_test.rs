@@ -1,7 +1,7 @@
 //! FHIR artifact-write diagnostics must expose stable machine-readable issue names.
 //! These tests assert issue codes, not rendered message text.
 
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::Config;
 
 use crate::analyze::AnalysisSeams;
@@ -81,10 +81,10 @@ kind = "bin"
     (dir, src.join("main.fab"))
 }
 
-fn has_issue(diagnostics: &[Diagnostic], code: &str, issue: &str) -> bool {
+fn has_issue(diagnostics: &[Diagnostic], id: DiagnosticId, issue: &str) -> bool {
     diagnostics
         .iter()
-        .any(|diag| diag.code == Some(code) && diag.issue() == Some(issue))
+        .any(|diag| diag.diagnostic_id == Some(id) && diag.issue() == Some(issue))
 }
 
 /// A plain file where the artifact root directory must be created fails the
@@ -100,7 +100,11 @@ fn fhir_artifact_dir_failed_names_the_arm() {
 
     let diagnostics = result.expect_err("artifact dir creation must fail");
     assert!(
-        has_issue(&diagnostics, "PKG001", "fhir_artifact_dir_failed"),
+        has_issue(
+            &diagnostics,
+            DiagnosticId::PackageBuildFailed,
+            "fhir_artifact_dir_failed"
+        ),
         "the create_dir_all arm must carry its issue slug: {diagnostics:?}"
     );
 }
@@ -118,7 +122,11 @@ fn fhir_artifact_write_failed_names_the_arm() {
 
     let diagnostics = result.expect_err("artifact write must fail");
     assert!(
-        has_issue(&diagnostics, "PKG001", "fhir_artifact_write_failed"),
+        has_issue(
+            &diagnostics,
+            DiagnosticId::PackageBuildFailed,
+            "fhir_artifact_write_failed"
+        ),
         "the fs::write arm must carry its issue slug: {diagnostics:?}"
     );
 }

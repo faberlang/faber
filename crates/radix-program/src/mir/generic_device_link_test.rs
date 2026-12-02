@@ -10,6 +10,7 @@
 use super::fs;
 #[cfg(test)]
 use super::{Config, with_interpreted_lowered_package_mir};
+use radix_module::diagnostics::DiagnosticId;
 
 const DEVICE_MATH_LIB: &str = r#"+++
 locale = "en"
@@ -547,13 +548,14 @@ optlib = "1.0.0"
     )
     .expect_err("signature-only route must fail the package link");
     assert!(
-        errors
-            .iter()
-            .any(|error| error.issue() == Some("imported_device_body_missing")),
+        errors.iter().any(|error| {
+            error.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && error.issue() == Some("imported_device_body_missing")
+        }),
         "named fail-closed issue `imported_device_body_missing` required, got {:?}",
         errors
             .iter()
-            .map(|error| (error.code, error.issue()))
+            .map(|error| (error.diagnostic_id, error.issue()))
             .collect::<Vec<_>>()
     );
 }
@@ -574,13 +576,13 @@ fn package_mir_module_private_device_helper_is_not_importable_cross_package() {
         &crate::test_support::test_analysis_seams(),
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("namespace_missing_export")),
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::NamespaceMissingExport)
+        ),
         "the module-private helper must not be importable cross-package, got {:?}",
         diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>()
     );
 }

@@ -82,10 +82,15 @@ kind = "bin"
     src.join("main.fab")
 }
 
-fn issues(diagnostics: &[Diagnostic]) -> Vec<(Option<&str>, Option<&str>)> {
+fn issues(
+    diagnostics: &[Diagnostic],
+) -> Vec<(
+    Option<radix_module::diagnostics::DiagnosticId>,
+    Option<&str>,
+)> {
     diagnostics
         .iter()
-        .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+        .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
         .collect()
 }
 

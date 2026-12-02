@@ -180,7 +180,7 @@ fn package_test_imported_size_class_field_projection_links() {
             "applied-size package must lower on the test-link lane: {:?}",
             diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>()
         )
     });
@@ -349,7 +349,7 @@ fn library_self_import_size_class_field_projection_links() {
             "library self-import package must lower on the test-link lane: {:?}",
             diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>()
         )
     });

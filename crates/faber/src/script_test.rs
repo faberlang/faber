@@ -2,6 +2,7 @@ use crate::script::{
     BufferHost, RunSourceError, interpret_source, print_run_source_error, run_named, run_source,
 };
 use crate::source_probe::{source_declares_cli_entry, source_declares_non_kernel_import};
+use radix::module::diagnostics::DiagnosticId;
 use std::process::ExitCode;
 
 #[test]
@@ -131,8 +132,7 @@ main { print "ordinary-main" }
     };
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("contract_target_mismatch")
+            diagnostic.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch)
         }),
         "{diagnostics:?}"
     );

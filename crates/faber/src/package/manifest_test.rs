@@ -3,9 +3,18 @@
 //! for the `[device] threads` CPU worker count (gpu-reset rule 16.9).
 
 use super::*;
-use radix::module::diagnostics::DiagnosticArg;
+use crate::package::test_support::diagnostic_has_arg;
+use radix::module::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};
 use std::ops::Deref;
 use std::path::Path;
+
+fn assert_package_issue(diag: &Diagnostic, issue: &str) {
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(
+        diagnostic_has_arg(diag, "issue", issue),
+        "expected issue `{issue}`, got {diag:?}"
+    );
+}
 
 struct TestTempDir(tempfile::TempDir);
 
@@ -50,7 +59,7 @@ fn whitespace_around_spelling_is_tolerated() {
 fn unsupported_device_fails_closed_with_issue() {
     let err = manifest_device_choice(Some("rocm"), Path::new("faber.toml"))
         .expect_err("unsupported value must fail closed");
-    assert_eq!(err.issue(), Some("package_device_unsupported"));
+    assert_package_issue(&err, "package_device_unsupported");
     assert!(err.args.contains(&DiagnosticArg::new("device", "rocm")));
 }
 
@@ -66,7 +75,7 @@ fn validate_manifest_rejects_unknown_target_table() {
     let manifest = manifest_with_target_tables("\n[target.wgsl]\nbindings = \"b.toml\"\n");
     let err = validate_manifest(&manifest, Path::new("faber.toml"))
         .expect_err("an unknown [target.<key>] must fail check/build validation");
-    assert_eq!(err.issue(), Some("package_target_table_unknown"));
+    assert_package_issue(&err, "package_target_table_unknown");
 }
 
 #[test]
@@ -112,11 +121,7 @@ fn invalid_threads_fail_closed_with_issue() {
     ] {
         let err = manifest_device_threads(&device_table(body), Path::new("faber.toml"))
             .expect_err("an invalid count must fail closed");
-        assert_eq!(
-            err.issue(),
-            Some("package_device_threads_invalid"),
-            "{body}"
-        );
+        assert_package_issue(&err, "package_device_threads_invalid");
         assert!(
             err.args
                 .contains(&DiagnosticArg::new("key", "device.threads")),
@@ -135,11 +140,7 @@ fn threads_beside_a_non_cpu_device_fail_closed() {
         let body = format!("device = \"{device}\"\nthreads = 2\n");
         let err = manifest_device_threads(&device_table(&body), Path::new("faber.toml"))
             .expect_err("threads with a non-cpu device must fail closed");
-        assert_eq!(
-            err.issue(),
-            Some("package_device_threads_requires_cpu"),
-            "{device}"
-        );
+        assert_package_issue(&err, "package_device_threads_requires_cpu");
         assert!(err.args.contains(&DiagnosticArg::new("device", device)));
     }
 }
@@ -163,10 +164,7 @@ fn manifest_stream_chunk_bytes_requires_a_positive_u64() {
         let device = device_table(&format!("stream_chunk_bytes = {value}\n"));
         let error = manifest_device_stream_chunk_bytes(&device, Path::new("faber.toml"))
             .expect_err("invalid stream size");
-        assert_eq!(
-            error.issue(),
-            Some("package_device_stream_chunk_bytes_invalid")
-        );
+        assert_package_issue(&error, "package_device_stream_chunk_bytes_invalid");
         assert!(
             error
                 .args
@@ -204,10 +202,7 @@ fn stream_chunk_bytes_resolution_cli_overrides_manifest_and_absence_is_off() {
     );
     let zero = resolve_stream_chunk_bytes(Some(0), &configured)
         .expect_err("CLI zero must be rejected before reading the manifest");
-    assert_eq!(
-        zero.issue(),
-        Some("package_device_stream_chunk_bytes_invalid")
-    );
+    assert_package_issue(&zero, "package_device_stream_chunk_bytes_invalid");
 }
 
 #[test]
@@ -215,10 +210,7 @@ fn validate_manifest_rejects_invalid_stream_chunk_bytes() {
     let manifest = manifest_with_target_tables("\n[device]\nstream_chunk_bytes = 0\n");
     let err = validate_manifest(&manifest, Path::new("faber.toml"))
         .expect_err("zero stream size must fail package validation");
-    assert_eq!(
-        err.issue(),
-        Some("package_device_stream_chunk_bytes_invalid")
-    );
+    assert_package_issue(&err, "package_device_stream_chunk_bytes_invalid");
 }
 
 #[test]
@@ -226,7 +218,7 @@ fn validate_manifest_rejects_zero_threads() {
     let manifest = manifest_with_target_tables("\n[device]\nthreads = 0\n");
     let err = validate_manifest(&manifest, Path::new("faber.toml"))
         .expect_err("a zero worker count must fail package validation");
-    assert_eq!(err.issue(), Some("package_device_threads_invalid"));
+    assert_package_issue(&err, "package_device_threads_invalid");
 }
 
 /// A package directory whose manifest carries `device_lines` under `[device]`.
@@ -294,7 +286,7 @@ fn empty_cuda_libdevice_key_fails_closed() {
     let device = device_table("cuda_libdevice = \" \"\n");
     let err = manifest_device_cuda_libdevice(&device, Path::new("/pkg/faber.toml"))
         .expect_err("an empty path is a contradiction");
-    assert_eq!(err.issue(), Some("package_device_cuda_libdevice_empty"));
+    assert_package_issue(&err, "package_device_cuda_libdevice_empty");
 }
 
 #[test]
@@ -332,7 +324,7 @@ fn threads_flag_requires_the_cpu_device() {
     let dir = threads_package("flag-reference", "");
     let err = resolve_cpu_threads(Some(2), DeviceSelection::Interpreter, &dir)
         .expect_err("--threads with reference must fail closed");
-    assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
+    assert_package_issue(&err, "E_THREADS_REQUIRES_CPU");
     assert!(
         err.args
             .contains(&DiagnosticArg::new("device", "interpreter"))
@@ -344,7 +336,7 @@ fn invalid_manifest_threads_fail_the_cpu_route() {
     let dir = threads_package("invalid", "threads = -1\n");
     let err = resolve_cpu_threads(None, DeviceSelection::Cpu, &dir)
         .expect_err("an invalid manifest count fails the cpu route");
-    assert_eq!(err.issue(), Some("package_device_threads_invalid"));
+    assert_package_issue(&err, "package_device_threads_invalid");
 }
 
 // Width setting for `faber format` in `[format] width`.
@@ -432,10 +424,10 @@ fn format_width_invalid_values_fail_closed() {
     ] {
         let dir = format_package(label, Some(line));
         let err = resolve_format_width(None, &dir).expect_err(label);
-        assert_eq!(err.issue(), Some("package_format_width_invalid"), "{label}");
+        assert_package_issue(&err, "package_format_width_invalid");
         let manifest = read_manifest(&dir.join("faber.toml")).expect("manifest parses");
         let err = validate_manifest(&manifest, Path::new("faber.toml")).expect_err(label);
-        assert_eq!(err.issue(), Some("package_format_width_invalid"), "{label}");
+        assert_package_issue(&err, "package_format_width_invalid");
     }
 }
 
@@ -443,7 +435,7 @@ fn format_width_invalid_values_fail_closed() {
 fn format_width_unknown_format_key_fails_closed() {
     let dir = format_package("unknown-key", Some("width = 80\nindent = 4\n"));
     let err = resolve_format_width(None, &dir).expect_err("unknown [format] key");
-    assert_eq!(err.issue(), Some("invalid_package_manifest"));
+    assert_package_issue(&err, "invalid_package_manifest");
 }
 
 // ── `--device amd` and `[device] amd_device_libs` ─────────────────────────
@@ -490,7 +482,7 @@ fn empty_amd_device_libs_key_fails_closed() {
     let device = device_table("amd_device_libs = \" \"\n");
     let err = manifest_device_amd_device_libs(&device, Path::new("/pkg/faber.toml"))
         .expect_err("a blank directory must fail closed");
-    assert_eq!(err.issue(), Some("package_device_amd_device_libs_empty"));
+    assert_package_issue(&err, "package_device_amd_device_libs_empty");
     assert!(
         err.args
             .contains(&DiagnosticArg::new("key", "device.amd_device_libs"))
@@ -518,7 +510,7 @@ fn product_wasm_manifest_parses_and_validates_package_relative_source() {
     let manifest = read_manifest(&manifest_path).expect("read unsafe wasm product manifest");
     let err = validate_manifest(&manifest, &manifest_path)
         .expect_err("traversing wasm source fails validation");
-    assert_eq!(err.issue(), Some("invalid_product_path"));
+    assert_package_issue(&err, "invalid_product_path");
     assert!(
         err.args
             .iter()
@@ -534,7 +526,7 @@ fn product_wasm_manifest_parses_and_validates_package_relative_source() {
     )
     .expect("write unknown wasm field manifest");
     let err = read_manifest(&manifest_path).expect_err("unknown wasm field fails deserialization");
-    assert_eq!(err.issue(), Some("invalid_package_manifest"));
+    assert_package_issue(&err, "invalid_package_manifest");
 }
 
 #[test]
@@ -551,7 +543,10 @@ fn native_provider_values_are_validated() {
     );
     let manifest = manifest_with_target_tables("\n[device]\nproviders = \"maybe\"\n");
     let error = validate_manifest(&manifest, path).unwrap_err();
-    assert_eq!(error.issue(), Some("package_device_providers_invalid"));
+    assert_eq!(
+        error.diagnostic_id,
+        Some(DiagnosticId::PackageDeviceProvidersInvalid)
+    );
     assert!(
         error
             .args

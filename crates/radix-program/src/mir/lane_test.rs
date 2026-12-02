@@ -16,6 +16,7 @@
 use super::*;
 use radix_mir::{MirConversion, MirConversionFlavor};
 use radix_mir_interpreter::BufferHost;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::lexer::Span;
 use radix_module::semantic::Resolver;
 use std::path::PathBuf;
@@ -434,7 +435,7 @@ fn prove_linked_bodies() {
             "self-provider package test must link: {:?}",
             diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>()
         )
     });
@@ -1088,13 +1089,17 @@ fn package_mir_return_channel_mismatch_without_conversion_fails_closed() {
     )
     .expect_err("a return-channel mismatch without a declared conversion must fail closed");
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("failable_call_conversion_absent")),
+        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(DiagnosticId::FailableCallConversionAbsent)),
         "expected the declared-conversion-absent diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diagnostic| { (diagnostic.code, diagnostic.issue().map(str::to_owned),) })
+            .map(|diagnostic| {
+                (
+                    diagnostic.diagnostic_id,
+                    diagnostic.issue().map(str::to_owned),
+                )
+            })
             .collect::<Vec<_>>()
     );
 }
@@ -1135,7 +1140,7 @@ fn touch(i32 x) → i32 {
     .expect_err("an unexported library kernel template must stay an ADM001 orphan");
     let orphan = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("nucleum_orphaned_annotation"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation))
         .expect("the ADM001 orphan diagnostic must name the library module");
     assert!(
         orphan.file.ends_with("orphanlib/src/lib.fab"),
@@ -1143,9 +1148,8 @@ fn touch(i32 x) → i32 {
         orphan.file
     );
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("imported_library_parse_failure")),
+        !diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(DiagnosticId::ImportedLibraryParseFailure)),
         "the fail-closed orphan is an admission fact, not an import-site parse failure"
     );
 }

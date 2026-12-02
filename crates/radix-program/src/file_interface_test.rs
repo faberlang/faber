@@ -1,4 +1,5 @@
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{AnalyzeRequest, Config, ModuleImportContract, Session, analyze_source};
 use radix_module::file_interface::{
     FileExportKind, InterfaceBodyChannel, InterfaceDeviceRole, InterfaceDeviceVisibility,
@@ -301,12 +302,10 @@ fn unsolved_hole_param_export_fails_closed() {
     else {
         panic!("an unsolved hole param must fail closed at the seam");
     };
-    assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "interface_export_unrepresentable" }),
-        "expected interface_export_unrepresentable, got {diagnostic:?}"
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::InterfaceExportUnrepresentable),
+        "expected InterfaceExportUnrepresentable, got {diagnostic:?}"
     );
     assert!(
         diagnostic
@@ -450,7 +449,16 @@ fn analyze_nondum_consumer(source: &str) -> Result<(), Vec<radix_module::diagnos
 fn refused_functions(diagnostics: &[radix_module::diagnostics::Diagnostic]) -> Vec<String> {
     diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == Some("SEM017"))
+        .filter(|diagnostic| {
+            matches!(
+                diagnostic.diagnostic_id,
+                Some(
+                    DiagnosticId::ImportTargetBound
+                        | DiagnosticId::NondumFunctionForTarget
+                        | DiagnosticId::NondumMethodForTarget
+                )
+            )
+        })
         .filter_map(|diagnostic| {
             diagnostic
                 .args
@@ -926,10 +934,7 @@ incipit {{
                 .expect("mutating captured receiver must be rejected");
             assert!(
                 errors.iter().any(|d| {
-                    d.code.as_deref() == Some("SEM010")
-                        && d.args.iter().any(|a| {
-                            a.name == "issue" && a.value == "pure_capture_mutation_forbidden"
-                        })
+                    d.diagnostic_id == Some(DiagnosticId::PureCaptureMutationForbidden)
                 }),
                 "{method}: {errors:?}"
             );
@@ -1046,10 +1051,7 @@ functio outer(wrap.Custos box) → numerus {{
                 .expect("mutating captured receiver must be rejected");
             assert!(
                 errors.iter().any(|d| {
-                    d.code.as_deref() == Some("SEM010")
-                        && d.args.iter().any(|a| {
-                            a.name == "issue" && a.value == "pure_capture_mutation_forbidden"
-                        })
+                    d.diagnostic_id == Some(DiagnosticId::PureCaptureMutationForbidden)
                 }),
                 "{method}: {errors:?}"
             );

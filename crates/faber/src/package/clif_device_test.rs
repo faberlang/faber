@@ -273,11 +273,15 @@ fn tensor_duplicate_propagates_residency_download_failures() {
 fn reference_kernel_device_unavailability_has_structured_diagnostic_identity() {
     let diagnostic = clif_jit_reference_kernel_device_unavailable();
 
-    assert_eq!(diagnostic.code, Some("PKG001"));
     assert_eq!(
-        diagnostic.issue(),
-        Some("clif_jit_reference_kernel_device_unavailable")
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
     );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &diagnostic,
+        "issue",
+        "clif_jit_reference_kernel_device_unavailable"
+    ));
     for (name, value) in [
         (crate::exit_status::DEVICE_ARG, "interpreter"),
         ("target", "clif-jit"),
@@ -364,8 +368,10 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
     let DeviceJitOutcome::Refused(diagnostics) = outcome else {
         panic!("the default route must return the ENGINE001 refusal");
     };
-    assert_eq!(diagnostics[0].code.as_deref(), Some("ENGINE001"));
-    assert_eq!(diagnostics[0].issue(), Some("refused"));
+    assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::EngineRefused)
+    );
     assert_eq!(
         prepared, floor,
         "the package is prepared once before refusal, not prepared again by an interpreter retry"

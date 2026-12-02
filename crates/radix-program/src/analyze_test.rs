@@ -1,6 +1,7 @@
 use super::*;
 use crate::discovery::PackageSpec;
 use crate::library::LibraryResolver;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::file_interface::FileExportKind;
 use radix_module::semantic::passes::visibility_annotation::VisibilityTier;
 use std::collections::BTreeMap;
@@ -82,9 +83,10 @@ fn package_test_analysis_deadline_fails_closed() {
         panic!("expired package test analysis must fail closed");
     };
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("package_analysis_budget_exceeded")),
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diagnostic.issue() == Some("package_analysis_budget_exceeded")
+        }),
         "unexpected diagnostics: {diagnostics:?}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -133,7 +135,7 @@ fn label() → string {
         package
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     assert_eq!(package.nodes.len(), 2);
@@ -198,7 +200,8 @@ fn analyze_package_refuses_entry_and_root_mod_identity_collision() {
     };
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.issue() == Some("package_module_name_collision")
+            diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diagnostic.issue() == Some("package_module_name_collision")
                 && diagnostic
                     .args
                     .contains(&radix_module::diagnostics::DiagnosticArg::new(
@@ -309,7 +312,7 @@ fn broken() → int {
         "expected the sibling error diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let _ = fs::remove_dir_all(&dir);
@@ -544,7 +547,7 @@ fn add<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<
         !program
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("nucleum_orphaned_annotation")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation)),
         "no ADM001 for the exported template: {:?}",
         program.diagnostics
     );
@@ -607,7 +610,7 @@ fn add<size M, size N>(tensor<f32, [M, N]> a, tensor<f32, [M, N]> b) → tensor<
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("nucleum_orphaned_annotation")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation)),
         "ADM001 must survive for the unexported template: {diagnostics:?}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -669,13 +672,14 @@ fn independent_probe() → int {
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("nucleum_orphaned_annotation")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(DiagnosticId::KernelOrphanedAnnotation)),
         "the provider's ADM001 must remain authoritative: {diagnostics:?}"
     );
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == Some("PKG001")),
+            .any(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)),
         "the importer must not add a secondary missing-interface PKG001: {diagnostics:?}"
     );
     assert!(
@@ -726,7 +730,7 @@ fn unknown_library_module_diagnostic(source: &str, label: &str) -> Diagnostic {
     let _ = fs::remove_dir_all(&dir);
     diagnostics
         .into_iter()
-        .find(|diag| diag.issue() == Some("unknown_library_module"))
+        .find(|diag| diag.diagnostic_id == Some(DiagnosticId::UnknownLibraryModule))
         .expect("unknown_library_module diagnostic")
 }
 
@@ -739,7 +743,10 @@ fn unknown_library_module_diagnostic_names_the_import_line() {
         "unknown-module-line",
     );
 
-    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::UnknownLibraryModule)
+    );
     assert_eq!(diagnostic.line, Some(3), "{diagnostic:?}");
     assert_eq!(
         diagnostic.display_location(),
@@ -756,7 +763,10 @@ fn unknown_library_module_diagnostic_line_counts_frontmatter() {
         "unknown-module-frontmatter-line",
     );
 
-    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::UnknownLibraryModule)
+    );
     assert_eq!(diagnostic.line, Some(5), "{diagnostic:?}");
     assert_eq!(
         diagnostic.display_location(),
@@ -835,7 +845,7 @@ main {
         .expect("pure caller calling imported impure fn must fail");
     assert!(
         err.iter()
-            .any(|d| d.issue() == Some("pure_impure_call_forbidden")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::PureImpureCallForbidden)),
         "expected pure_impure_call_forbidden, got {err:?}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -941,7 +951,7 @@ main {
             .expect("sibling module constructing Vault with private field must fail");
     assert!(
         err.iter()
-            .any(|d| d.issue() == Some("member_private_construct")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::MemberPrivateConstruct)),
         "expected member_private_construct, got {err:?}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -1003,7 +1013,7 @@ fn package_analysis_explicit_target_bindings_do_not_inherit_inactive_stage_roles
         !agnostic
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "target-agnostic package analysis should suppress WARN003: {:?}",
         agnostic.diagnostics
     );
@@ -1030,7 +1040,7 @@ fn package_analysis_explicit_target_bindings_do_not_inherit_inactive_stage_roles
         explicit
             .diagnostics
             .iter()
-            .any(|d| d.code == Some("WARN003") && d.issue() == Some("unused_function")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)),
         "explicit target_bindings omitting Vertex must emit WARN003 in package analysis: {:?}",
         explicit.diagnostics
     );
@@ -1088,7 +1098,7 @@ test "local class constructs in test scope" {
         !analyzed
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_binding_retired")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportBindingRetired)),
         "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
         analyzed.diagnostics
     );
@@ -1161,7 +1171,7 @@ class Box {
         !analyzed
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_binding_retired")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportBindingRetired)),
         "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
         analyzed.diagnostics
     );
@@ -1214,7 +1224,7 @@ test "authored import overlaps the self-import" {
         !analyzed
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("import_binding_retired")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::ImportBindingRetired)),
         "the synthesized self-import must use the canonical let {{ … }} form, got {:?}",
         analyzed.diagnostics
     );
@@ -1260,7 +1270,7 @@ test "private reach is refused" {
             .expect("a test section reaching a module-private fn must be refused");
     assert!(
         err.iter()
-            .any(|d| d.issue() == Some("test_section_module_private")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::TestSectionModulePrivate)),
         "expected test_section_module_private, got {err:?}"
     );
     let _ = fs::remove_dir_all(&dir);

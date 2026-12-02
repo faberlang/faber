@@ -5,9 +5,10 @@
 
 use super::super::build_recipe;
 use super::super::c_build::{CBuildFailure, build_c_program};
-use super::super::test_support::test_temp_dir;
+use super::super::test_support::{diagnostic_has_arg, test_temp_dir};
 use super::super::{discover_build_layout, mir::faber_mir_seams};
 use radix::module::codegen::Target;
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::Config;
 use radix::module::mir::BufferHost;
 use std::fs;
@@ -186,15 +187,13 @@ fn a_const_data_member_import_stays_a_named_refusal() {
         .iter()
         .find(|diagnostic| diagnostic.is_error())
         .expect("an error diagnostic");
-    assert!(
-        diagnostic.code.as_deref() == Some("CODEGEN001"),
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::CodegenUnsupportedNotYet),
         "{diagnostic:#?}"
     );
     assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "c_target_unsupported_not_yet"),
+        diagnostic_has_arg(diagnostic, "issue", "c_target_unsupported_not_yet"),
         "the refusal is named: {diagnostic:#?}"
     );
     assert!(
@@ -271,9 +270,10 @@ fn a_denied_warning_refuses_the_c_package_build() {
         panic!("a denied warning refuses at compilation, not at a tool step");
     };
     assert!(
-        diagnostics.iter().any(
-            |diagnostic| diagnostic.code.as_deref() == Some("WARN003") && diagnostic.is_error()
-        ),
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)
+                && diagnostic.is_error()
+        }),
         "the denied warning is promoted to an error: {diagnostics:#?}"
     );
 }
@@ -316,11 +316,9 @@ fn a_path_without_a_c_compiler_refuses_by_name() {
     std::fs::create_dir_all(&empty_path).expect("create empty PATH dir");
     let failure = super::find_compiler_on_path(Some(empty_path.as_os_str()))
         .expect_err("no compiler may be found on an empty PATH");
-    assert!(
-        failure
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "c_compiler_unavailable"),
+    assert_eq!(
+        failure.diagnostic_id,
+        Some(DiagnosticId::CCompilerUnavailable),
         "the refusal is named: {failure:#?}"
     );
 }

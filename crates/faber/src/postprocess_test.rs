@@ -117,21 +117,20 @@ fn eslint_output_rejects_unusable_json() {
 /// their own note. Asserts codes, files, and issue names — never message text.
 #[test]
 fn normalize_locale002_keeps_one_note_per_file_first() {
-    use radix::module::diagnostics::Diagnostic;
+    use radix::module::diagnostics::{Diagnostic, DiagnosticId};
 
     let note = |file: &str| {
-        Diagnostic::warning("note")
-            .with_code("LOCALE002")
-            .with_arg("issue", "source_reads_as_other_locale")
+        Diagnostic::from_id_bridged_with_message(DiagnosticId::SourceReadsAsOtherLocale, "note")
             .with_file(file.to_owned())
     };
     let diagnostics = vec![
-        Diagnostic::error("unknown identifier")
-            .with_code("SEM001")
-            .with_file("a.fab"),
+        Diagnostic::from_id_bridged_with_message(
+            DiagnosticId::UnknownIdentifier,
+            "unknown identifier",
+        )
+        .with_file("a.fab"),
         note("a.fab"),
-        Diagnostic::error("undefined name")
-            .with_code("SEM008")
+        Diagnostic::from_id_bridged_with_message(DiagnosticId::UndefinedName, "undefined name")
             .with_file("a.fab"),
         note("a.fab"),
         note("b.fab"),
@@ -141,14 +140,15 @@ fn normalize_locale002_keeps_one_note_per_file_first() {
 
     let locale002: Vec<&str> = normalized
         .iter()
-        .filter(|diagnostic| diagnostic.code.as_deref() == Some("LOCALE002"))
+        .filter(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale)
+        })
         .map(|diagnostic| diagnostic.file.as_str())
         .collect();
     assert_eq!(locale002, vec!["a.fab", "b.fab"]);
-    assert_eq!(normalized[0].code.as_deref(), Some("LOCALE002"));
     assert_eq!(
-        normalized[0].issue().as_deref(),
-        Some("source_reads_as_other_locale")
+        normalized[0].diagnostic_id,
+        Some(DiagnosticId::SourceReadsAsOtherLocale)
     );
     assert!(
         normalized
@@ -157,21 +157,27 @@ fn normalize_locale002_keeps_one_note_per_file_first() {
             .all(|diagnostic| !diagnostic.is_error()),
         "notes come first: {normalized:?}"
     );
-    let errors: Vec<&str> = normalized
+    let errors: Vec<Option<DiagnosticId>> = normalized
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .filter_map(|diagnostic| diagnostic.code.as_deref())
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect();
-    assert_eq!(errors, vec!["SEM001", "SEM008"]);
+    assert_eq!(
+        errors,
+        vec![
+            Some(DiagnosticId::UnknownIdentifier),
+            Some(DiagnosticId::UndefinedName),
+        ]
+    );
 }
 
 /// A wrong-locale note for a file whose frontmatter declares a locale is
 /// dropped: the note must not claim the source "has no declared locale" when
-/// it does. Notes for files without a declared locale survive. Asserts codes
-/// and issue names — never message text.
+/// it does. Notes for files without a declared locale survive. Asserts typed
+/// diagnostic identities — never message text.
 #[test]
 fn drop_declared_locale002_notes_suppresses_only_declared_sources() {
-    use radix::module::diagnostics::Diagnostic;
+    use radix::module::diagnostics::{Diagnostic, DiagnosticId};
 
     let guard = tempfile::tempdir().expect("tempdir");
     let declared = guard.path().join("declared.fab");
@@ -180,9 +186,7 @@ fn drop_declared_locale002_notes_suppresses_only_declared_sources() {
     std::fs::write(&undeclared, "main { print 1 }\n").expect("write");
 
     let note_for = |file: &std::path::Path| {
-        Diagnostic::warning("note")
-            .with_code("LOCALE002")
-            .with_arg("issue", "source_reads_as_other_locale")
+        Diagnostic::from_id_bridged_with_message(DiagnosticId::SourceReadsAsOtherLocale, "note")
             .with_file(file.display().to_string())
     };
     let diagnostics = vec![note_for(&declared), note_for(&undeclared)];
@@ -191,13 +195,15 @@ fn drop_declared_locale002_notes_suppresses_only_declared_sources() {
 
     let files: Vec<&str> = kept
         .iter()
-        .filter(|diagnostic| diagnostic.code.as_deref() == Some("LOCALE002"))
+        .filter(|diagnostic| {
+            diagnostic.diagnostic_id == Some(DiagnosticId::SourceReadsAsOtherLocale)
+        })
         .map(|diagnostic| diagnostic.file.as_str())
         .collect();
     assert_eq!(files, vec![undeclared.display().to_string().as_str()]);
     assert_eq!(
-        kept[0].issue().as_deref(),
-        Some("source_reads_as_other_locale")
+        kept[0].diagnostic_id,
+        Some(DiagnosticId::SourceReadsAsOtherLocale)
     );
 }
 

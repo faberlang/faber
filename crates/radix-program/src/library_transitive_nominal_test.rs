@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::analyze::analyze_package;
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::Path;
 
@@ -109,7 +110,7 @@ fn write_fixture(dir: &Path, shape_failure_arm: &str) -> std::path::PathBuf {
     entry
 }
 
-fn error_codes(dir: &Path, shape_failure_arm: &str) -> Vec<(Option<String>, Option<String>)> {
+fn error_ids(dir: &Path, shape_failure_arm: &str) -> Vec<Option<DiagnosticId>> {
     let entry = write_fixture(dir, shape_failure_arm);
     let config = Config::default().with_library_home(dir.join("libhome"));
     match analyze_package(&config, &entry, &crate::test_support::test_analysis_seams()) {
@@ -117,12 +118,7 @@ fn error_codes(dir: &Path, shape_failure_arm: &str) -> Vec<(Option<String>, Opti
         Err(diagnostics) => diagnostics
             .iter()
             .filter(|diag| diag.is_error())
-            .map(|diag| {
-                (
-                    diag.code.map(str::to_owned),
-                    diag.issue().map(str::to_owned),
-                )
-            })
+            .map(|diag| diag.diagnostic_id)
             .collect(),
     }
 }
@@ -140,7 +136,7 @@ const SHARED_ONLY_ARM: &str = "
 #[test]
 fn library_dependency_binds_shared_and_transitive_payload_field() {
     let dir = crate::test_support::test_temp_dir("b10-shared-and-own");
-    let errors = error_codes(&dir, SHARED_AND_OWN_ARM);
+    let errors = error_ids(&dir, SHARED_AND_OWN_ARM);
     assert!(
         errors.is_empty(),
         "shared `message` + transitive `inner` must bind in a library dependency: {errors:?}"
@@ -150,11 +146,9 @@ fn library_dependency_binds_shared_and_transitive_payload_field() {
 #[test]
 fn library_dependency_rejects_shared_only_binding_arity() {
     let dir = crate::test_support::test_temp_dir("b10-shared-only");
-    let errors = error_codes(&dir, SHARED_ONLY_ARM);
+    let errors = error_ids(&dir, SHARED_ONLY_ARM);
     assert!(
-        errors
-            .iter()
-            .any(|(_, issue)| issue.as_deref() == Some("variant_pattern_arity_mismatch")),
+        errors.contains(&Some(DiagnosticId::VariantPatternArityMismatch)),
         "ShapeFailure binds two fields; one pattern is an arity mismatch: {errors:?}"
     );
 }
@@ -162,11 +156,9 @@ fn library_dependency_rejects_shared_only_binding_arity() {
 #[test]
 fn library_dependency_coverage_requires_transitive_payload_variant() {
     let dir = crate::test_support::test_temp_dir("b10-missing-arm");
-    let errors = error_codes(&dir, "");
+    let errors = error_ids(&dir, "");
     assert!(
-        errors
-            .iter()
-            .any(|(_, issue)| issue.as_deref() == Some("missing_variants")),
+        errors.contains(&Some(DiagnosticId::MissingVariants)),
         "a match missing ShapeFailure must name the missing variant: {errors:?}"
     );
 }

@@ -1,4 +1,5 @@
 use super::*;
+use radix::module::diagnostics::DiagnosticId;
 
 fn arg<'a>(diag: &'a Diagnostic, name: &str) -> Option<&'a str> {
     diag.args
@@ -47,8 +48,7 @@ fn diagnostic_carries_issue_code_and_target_identity() {
         Target::MirMetal,
     ] {
         let diag = target_not_in_this_build(target);
-        assert_eq!(diag.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
-        assert_eq!(diag.code, Some("PKG001"));
+        assert_eq!(diag.diagnostic_id, Some(DiagnosticId::TargetNotInThisBuild));
         assert_eq!(arg(&diag, "target"), Some(target.as_str()));
     }
 }
@@ -63,14 +63,14 @@ fn stepper_is_compiled_in_with_the_interpreter_feature() {
 #[cfg(not(feature = "interpreter"))]
 fn stepper_is_gated_without_the_interpreter_feature() {
     let err = require_target_compiled_in(Target::MirStepper).expect_err("interpreter is off");
-    assert_eq!(err.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::TargetNotInThisBuild));
 }
 
 #[test]
 #[cfg(not(feature = "hir-go"))]
 fn go_target_is_gated_without_feature() {
     let err = require_target_compiled_in(Target::HirGo).expect_err("hir-go is off");
-    assert_eq!(err.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::TargetNotInThisBuild));
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn go_target_is_compiled_in_with_feature() {
 #[cfg(not(feature = "hir-rust"))]
 fn rust_target_is_gated_without_feature() {
     let err = require_target_compiled_in(Target::HirRust).expect_err("hir-rust is off");
-    assert_eq!(err.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::TargetNotInThisBuild));
 }
 
 #[test]
@@ -107,8 +107,10 @@ fn evm_feature_gate_reports_the_experimental_feature() {
     );
     if !cfg!(feature = "mir-evm") {
         let error = require_target_compiled_in(Target::MirEvm).expect_err("EVM is opt-in");
-        assert_eq!(error.code, Some("PKG001"));
-        assert_eq!(error.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
+        assert_eq!(
+            error.diagnostic_id,
+            Some(DiagnosticId::TargetNotInThisBuild)
+        );
         assert_eq!(arg(&error, "feature"), Some("mir-evm"));
         assert_eq!(arg(&error, "target"), Some("evm"));
     }

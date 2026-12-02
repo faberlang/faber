@@ -1,7 +1,7 @@
 use super::*;
 use crate::cli::RunArgs;
 use faber_cli::package::DeviceChoice;
-use radix::module::diagnostics::DiagnosticArg;
+use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
 use radix::module::mir::RunSourceError;
 use radix::program::mir::DeviceSelection;
 use std::ops::Deref;
@@ -311,7 +311,11 @@ fn route_selection_retired_backend_key_is_refused_naming_device() {
     .expect("write manifest");
     let args = run_args(dir.to_path_buf(), None);
     let err = resolve_route_selection(&args, &dir).expect_err("retired key must fail closed");
-    assert_eq!(err.issue(), Some("package_device_backend_renamed"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(err.args.contains(&DiagnosticArg::new(
+        "issue",
+        "package_device_backend_renamed"
+    )));
     assert!(
         err.args
             .contains(&DiagnosticArg::new("replacement_key", "device")),
@@ -408,7 +412,11 @@ fn run_threads_requires_the_cpu_route() {
     args.threads = Some(2);
     let err =
         resolve_route_selection(&args, &dir).expect_err("threads with reference must fail closed");
-    assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(
+        err.args
+            .contains(&DiagnosticArg::new("issue", "E_THREADS_REQUIRES_CPU"))
+    );
     assert!(
         err.args
             .contains(&DiagnosticArg::new("device", "interpreter"))
@@ -439,7 +447,11 @@ fn run_partitions_requires_the_cpu_route() {
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir)
         .expect_err("partitions with reference must fail closed");
-    assert_eq!(err.issue(), Some("E_PARTITIONS_REQUIRES_CPU"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(
+        err.args
+            .contains(&DiagnosticArg::new("issue", "E_PARTITIONS_REQUIRES_CPU"))
+    );
     assert!(
         err.args
             .contains(&DiagnosticArg::new("device", "interpreter"))
@@ -485,7 +497,11 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
     let mut auto = run_args(dir.to_path_buf(), Some(DeviceChoice::Auto));
     auto.partitions = Some(2);
     let err = resolve_route_selection(&auto, &dir).expect_err("auto refuses --partitions");
-    assert_eq!(err.issue(), Some("E_PARTITIONS_REQUIRES_CPU"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(
+        err.args
+            .contains(&DiagnosticArg::new("issue", "E_PARTITIONS_REQUIRES_CPU"))
+    );
 }
 
 #[test]
@@ -519,7 +535,10 @@ fn run_partitions_on_amd_accept_one_and_refuse_more_by_name() {
     );
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir).expect_err("amd spanning is not built");
-    assert_eq!(err.issue(), Some("E_AMD_PARTITIONS"));
+    assert_eq!(
+        err.diagnostic_id,
+        Some(DiagnosticId::AmdPartitionsUnsupported)
+    );
     assert!(err.args.contains(&DiagnosticArg::new("device", "amd")));
     assert!(err.args.contains(&DiagnosticArg::new("partitions", "2")));
 }
@@ -1827,8 +1846,7 @@ mod default_engine_fallback_tests {
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
         let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
-        assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
-        assert_eq!(diagnostic.issue(), Some("refused"));
+        assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::EngineRefused));
         assert!(diagnostic.args.contains(&DiagnosticArg::new(
             "detail",
             "clif-jit declined: test decline detail"

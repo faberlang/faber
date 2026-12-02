@@ -1,5 +1,5 @@
 use super::*;
-use radix::module::diagnostics::Severity;
+use radix::module::diagnostics::{DiagnosticId, Severity};
 
 fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
     diagnostic
@@ -74,8 +74,7 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
     ] {
         let refusal = host_interpreter_diagnostic(&reason);
         assert_eq!(refusal.severity, Severity::Error);
-        assert_eq!(refusal.code, Some(HOST_INTERPRETER_CODE));
-        assert_eq!(refusal.issue(), Some("refused"));
+        assert_eq!(refusal.diagnostic_id, Some(DiagnosticId::EngineRefused));
         assert_eq!(arg(&refusal, "detail"), Some(reason.detail().as_str()));
         // Reference guidance is the renderer's contract; code, issue and detail identify
         // this refusal independently of the diagnostic wording.
@@ -90,8 +89,7 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
 fn a_declined_lane_kernel_is_refused_naming_the_kernel_and_the_decline() {
     let lane = lane_interpreter_diagnostic("step", "kernel body runtime call");
     assert_eq!(lane.severity, Severity::Error);
-    assert_eq!(lane.code, Some(LANE_INTERPRETER_CODE));
-    assert_eq!(lane.issue(), Some("refused"));
+    assert_eq!(lane.diagnostic_id, Some(DiagnosticId::EngineRefused002));
     assert_eq!(arg(&lane, "kernel"), Some("step"));
     assert_eq!(arg(&lane, "detail"), Some("kernel body runtime call"));
     assert_eq!(

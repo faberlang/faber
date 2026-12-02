@@ -2,6 +2,7 @@
 
 use super::*;
 use radix_mir_interpreter::BufferHost;
+use radix_module::diagnostics::DiagnosticId;
 use std::path::{Path, PathBuf};
 
 fn package(label: &str, source: &str) -> (crate::test_support::TestDir, PathBuf) {
@@ -84,11 +85,10 @@ fn package_artifact_route_checks_manifest_then_runs_its_entry() {
     std::fs::write(&artifact.manifest_path, "version = 0\n").expect("corrupt manifest");
     let diagnostics = run_package_mir_artifact(&Config::default(), &artifact, &seams, &mut host)
         .expect_err("manifest without the required artifact metadata must be rejected");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| { diag.issue() == Some("package_mir_artifact_manifest_metadata_missing") })
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diag.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && diag.issue() == Some("package_mir_artifact_manifest_metadata_missing")
+    }));
 }
 
 #[test]
@@ -159,11 +159,10 @@ fn device_bearing_package_is_refused_by_auto_but_cpu_selection_runs_host_form() 
         &mut host,
     )
     .expect_err("a device-bearing image cannot use the retired device runner route");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("E_DEVICE_IMAGE_ROUTE_RETIRED"))
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diag.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && diag.issue() == Some("E_DEVICE_IMAGE_ROUTE_RETIRED")
+    }));
     assert!(host.stdout_lines.is_empty());
 
     run_package_mir_with_selection(
@@ -237,8 +236,7 @@ main { print 7 }
 fn assert_contract_target_mismatch(diagnostics: &[Diagnostic]) {
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("contract_target_mismatch")
+            diagnostic.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch)
                 && diagnostic
                     .args
                     .iter()

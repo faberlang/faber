@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(any(feature = "hir-rust", feature = "hir-go"))]
 use radix_module::Output;
 use radix_module::codegen::Target;
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::Config;
 
 use super::*;
@@ -104,8 +104,7 @@ main { print 7 }
     assert!(result.output.is_none());
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("contract_target_mismatch")
+            diagnostic.diagnostic_id == Some(DiagnosticId::ContractTargetMismatch)
         }),
         "{:?}",
         result.diagnostics
@@ -299,12 +298,10 @@ fn compile_package_swift_dispatches_or_reports_unavailable() {
     let unavailable = EmissionSeams::with_analysis(test_analysis_seams());
     let result = compile_package(&config, &dir, &unavailable);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("package_target_unavailable"))
-    );
+    assert!(result.diagnostics.iter().any(|d| {
+        d.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && d.issue() == Some("package_target_unavailable")
+    }));
 }
 
 #[cfg(not(feature = "hir-swift"))]
@@ -321,12 +318,10 @@ fn compile_package_swift_without_feature_reports_unavailable() {
     let config = Config::default().with_target(Target::HirSwift);
     let result = compile_package(&config, &dir, &test_seams());
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("package_target_unavailable"))
-    );
+    assert!(result.diagnostics.iter().any(|d| {
+        d.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && d.issue() == Some("package_target_unavailable")
+    }));
 }
 
 #[test]
@@ -390,10 +385,9 @@ WARN001 = "deny"
         denied.diagnostics
     );
     assert!(
-        denied
-            .diagnostics
-            .iter()
-            .any(|diag| diag.code == Some("WARN001") && diag.is_error()),
+        denied.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001) && diag.is_error()
+        }),
         "expected promoted WARN001 from manifest [diagnostics]: {:?}",
         denied.diagnostics
     );
@@ -410,7 +404,7 @@ WARN001 = "deny"
         !allowed
             .diagnostics
             .iter()
-            .any(|diag| diag.code == Some("WARN001")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::WarnUnusedVariable001)),
         "CLI --allow WARN001 must override manifest deny rule: {:?}",
         allowed.diagnostics
     );
@@ -459,7 +453,7 @@ fn answer() → int {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -503,12 +497,12 @@ entry = "main.fab"
         unsupported
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("package_target_unsupported")),
-        "expected package_target_unsupported, got {:?}",
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::PackageTargetUnsupported)),
+        "expected PackageTargetUnsupported, got {:?}",
         unsupported
             .diagnostics
             .iter()
-            .map(|diag| diag.issue())
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 
@@ -529,7 +523,7 @@ entry = "main.fab"
                 .compile_result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>()
         );
         assert!(matches!(
@@ -579,7 +573,11 @@ entry = "main.fab"
         result
             .diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue(), &diagnostic.args))
+            .map(|diagnostic| (
+                diagnostic.diagnostic_id,
+                diagnostic.issue(),
+                &diagnostic.args
+            ))
             .collect::<Vec<_>>()
     );
     let Some(radix_module::Output::Sexp(sexp)) = result.output else {
@@ -661,8 +659,7 @@ entry = "main.fab"
     );
     assert!(
         declined.diagnostics.iter().any(|diag| {
-            diag.code == Some("PKG001")
-                && diag.issue() == Some("package_target_unsupported")
+            diag.diagnostic_id == Some(DiagnosticId::PackageTargetUnsupported)
                 && diag
                     .args
                     .iter()
@@ -672,7 +669,7 @@ entry = "main.fab"
         declined
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), &diag.args))
+            .map(|diag| (diag.diagnostic_id, diag.issue(), &diag.args))
             .collect::<Vec<_>>()
     );
 }
@@ -723,7 +720,7 @@ entry = "main.fab"
             result
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>()
         );
     }
@@ -754,7 +751,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -835,7 +832,7 @@ fn {function}(tf32[3] source) → tf32[3] {{
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -927,7 +924,7 @@ class Circle implements Figurable {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Go(output)) = result.output else {
@@ -1017,7 +1014,7 @@ main {
             .compile_result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     assert_eq!(envelope.python_modules.len(), 1);
@@ -1031,15 +1028,15 @@ main {
     );
     assert!(single_stream.output.is_none());
     assert!(
-        single_stream
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("package_python_single_stream_unsupported")),
+        single_stream.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diag.issue() == Some("package_python_single_stream_unsupported")
+        }),
         "expected the named single-stream refusal, got {:?}",
         single_stream
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| (diag.diagnostic_id, diag.issue()))
             .collect::<Vec<_>>()
     );
     let _ = fs::remove_dir_all(&dir);

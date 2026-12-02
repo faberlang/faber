@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use radix_module::Output;
 use radix_module::codegen::Target;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::Config;
 use radix_module::semantic::{NumericWidth, Primitive, Type};
 
@@ -38,7 +39,7 @@ fn compile_rust_package_source(dir: &Path) -> String {
             .compile_result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.compile_result.output else {
@@ -401,12 +402,11 @@ main {
     .expect("Go package analysis must refuse cross-module float-generic call");
     let refusal = errors
         .iter()
-        .find(|d| d.issue() == Some("numeric_param_cross_module_unspecialized"))
-        .expect("expected numeric_param_cross_module_unspecialized diagnostic");
-    assert_eq!(refusal.code, Some("SEM011"));
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::NumericParamCrossModuleUnspecialized))
+        .expect("expected NumericParamCrossModuleUnspecialized diagnostic");
     assert_eq!(
-        refusal.issue(),
-        Some("numeric_param_cross_module_unspecialized")
+        refusal.diagnostic_id,
+        Some(DiagnosticId::NumericParamCrossModuleUnspecialized)
     );
     assert_eq!(
         refusal
@@ -636,9 +636,12 @@ main {
 
     let refusal = errors
         .iter()
-        .find(|d| d.issue() == Some("numeric_param_cross_module_unspecialized"))
-        .expect("expected SEM011 numeric_param_cross_module_unspecialized");
-    assert_eq!(refusal.code, Some("SEM011"));
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::NumericParamCrossModuleUnspecialized))
+        .expect("expected NumericParamCrossModuleUnspecialized");
+    assert_eq!(
+        refusal.diagnostic_id,
+        Some(DiagnosticId::NumericParamCrossModuleUnspecialized)
+    );
     assert_eq!(
         refusal
             .args
@@ -826,7 +829,7 @@ main {
             .compile_result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.compile_result.output else {
@@ -909,10 +912,7 @@ main {
         .compile_result
         .diagnostics
         .iter()
-        .filter(|d| {
-            d.code == Some("SEM011")
-                && d.issue() == Some("numeric_param_cross_module_unspecialized")
-        })
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::NumericParamCrossModuleUnspecialized))
         .collect();
     assert_eq!(
         refusals.len(),
@@ -922,7 +922,7 @@ main {
             .compile_result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), d.args.clone()))
+            .map(|d| (d.diagnostic_id, d.args.clone()))
             .collect::<Vec<_>>()
     );
     let callees: Vec<Option<&str>> = refusals

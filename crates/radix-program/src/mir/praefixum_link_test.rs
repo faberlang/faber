@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::test_support::{test_mir_seams, test_temp_dir};
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -60,11 +61,11 @@ fn int_literal(expression: &HirExpression) -> i128 {
     }
 }
 
-fn sem064<'a>(diagnostics: &'a [Diagnostic], issue: &str) -> &'a Diagnostic {
+fn sem064<'a>(diagnostics: &'a [Diagnostic], id: DiagnosticId) -> &'a Diagnostic {
     diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("SEM064") && diagnostic.issue() == Some(issue))
-        .unwrap_or_else(|| panic!("expected SEM064 {issue}, got {diagnostics:?}"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got {diagnostics:?}"))
 }
 
 fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> &'a str {
@@ -259,7 +260,7 @@ fn prefix_link_imported_callee_that_prints_is_forbidden() {
          main {\n    print G\n}\n",
     );
     let diagnostics = analyze_err(dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_forbidden");
+    let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeForbidden);
     assert_eq!(arg(diagnostic, "name"), "G");
     assert_eq!(arg(diagnostic, "effect"), "scribe");
     assert!(
@@ -286,7 +287,7 @@ fn prefix_link_endless_imported_callee_hits_the_step_limit() {
          main {\n    print G\n}\n",
     );
     let diagnostics = analyze_err(dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_step_limit");
+    let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeStepLimit);
     assert_eq!(arg(diagnostic, "name"), "G");
 }
 
@@ -302,7 +303,7 @@ fn prefix_link_library_import_is_unavailable() {
          main {\n    print L\n}\n",
     );
     let diagnostics = analyze_err(dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_import_unavailable");
+    let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeImportUnavailable);
     assert_eq!(arg(diagnostic, "name"), "L");
     assert_eq!(arg(diagnostic, "callee"), "math.add");
 }
@@ -389,7 +390,7 @@ fn prefix_link_imported_type_result_is_the_importers_own() {
             );
         }
         Err(diagnostics) => {
-            sem064(&diagnostics, "praefixum_result_not_literal");
+            sem064(&diagnostics, DiagnosticId::ComptimeResultNotLiteral);
         }
     }
 }
@@ -432,7 +433,7 @@ fn prefix_link_method_that_prints_is_forbidden() {
          main {\n    print M\n}\n",
     );
     let diagnostics = analyze_err(dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_forbidden");
+    let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeForbidden);
     assert_eq!(arg(diagnostic, "name"), "M");
     assert_eq!(arg(diagnostic, "effect"), "scribe");
     assert!(
@@ -501,7 +502,7 @@ fn prefix_link_method_homonym_type_effect_is_its_own() {
     write(effect_dir, "b.fab", b_source);
     write(effect_dir, "main.fab", &main_source("b"));
     let diagnostics = analyze_err(effect_dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_forbidden");
+    let diagnostic = sem064(&diagnostics, DiagnosticId::ComptimeForbidden);
     assert_eq!(arg(diagnostic, "name"), "M");
 }
 
@@ -535,8 +536,7 @@ fn prefix_link_library_callee_evaluates_or_is_unavailable() {
             let matches: Vec<&Diagnostic> = diagnostics
                 .iter()
                 .filter(|diagnostic| {
-                    diagnostic.code == Some("SEM064")
-                        && diagnostic.issue() == Some("praefixum_import_unavailable")
+                    diagnostic.diagnostic_id == Some(DiagnosticId::ComptimeImportUnavailable)
                 })
                 .collect();
             assert_eq!(

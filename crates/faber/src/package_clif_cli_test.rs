@@ -2,7 +2,9 @@
 
 use super::config_with_locale;
 use super::mir::faber_mir_seams;
+use crate::package::test_support::diagnostic_has_id;
 use radix::module::codegen::Target;
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::{ClifEngine, ClifRuntimeTable, Output};
 use radix::program::emit::{compile_package_clif, compile_package_clif_with_arguments};
 
@@ -77,8 +79,7 @@ fn clif_package_jit_plans_cli_operands_from_run_arguments() {
     );
     assert!(
         refused.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("package_mir_cli_surface_unsupported")
+            diagnostic_has_id(diagnostic, DiagnosticId::PackageMirCliSurfaceUnsupported)
         }),
         "expected the CLI-surface refusal without arguments: {:?}",
         refused.diagnostics

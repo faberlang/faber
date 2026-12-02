@@ -72,11 +72,11 @@ fn run_cli_package(
     Ok(host.stdout_lines)
 }
 
-/// Diagnostic identity for failure context: code, issue and named args.
+/// Diagnostic identity for failure context: diagnostic id, issue and named args.
 fn diagnostic_identities(
     diagnostics: &[radix_module::diagnostics::Diagnostic],
 ) -> Vec<(
-    Option<&'static str>,
+    Option<radix_module::diagnostics::DiagnosticId>,
     Option<&str>,
     Vec<(&'static str, &str)>,
 )> {
@@ -88,7 +88,7 @@ fn diagnostic_identities(
                 .iter()
                 .map(|arg| (arg.name, arg.value.as_str()))
                 .collect();
-            (diag.code, diag.issue(), args)
+            (diag.diagnostic_id, diag.issue(), args)
         })
         .collect()
 }
@@ -373,7 +373,7 @@ fn package_mir_cli_dynamic_exit_expression_runs() {
             "a dynamic CLI exit expression must reach host.exit, got {:?}",
             result.map_err(|diagnostics| diagnostics
                 .iter()
-                .map(|diag| format!("{:?}:{:?}", diag.code, diag.issue()))
+                .map(|diag| format!("{:?}:{:?}", diag.diagnostic_id, diag.issue()))
                 .collect::<Vec<_>>())
         ),
     }

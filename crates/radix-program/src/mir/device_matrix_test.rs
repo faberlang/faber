@@ -20,6 +20,7 @@
 //! package round-trip + cache identity in `radix-module/src/hir/package_test.rs`.
 
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 
 /// The gradus `math.fab` twin shape: an exported public size-generic
 /// `@ kernel` template with ordered symbolic shape witnesses and **no
@@ -163,8 +164,11 @@ fn exported_generic_twin_template_is_admitted_and_representable_in_package_mode(
         .iter()
         .filter(|diagnostic| {
             matches!(
-                diagnostic.issue(),
-                Some("nucleum_orphaned_annotation") | Some("interface_export_unrepresentable")
+                diagnostic.diagnostic_id,
+                Some(
+                    DiagnosticId::KernelOrphanedAnnotation
+                        | DiagnosticId::InterfaceExportUnrepresentable
+                )
             )
         })
         .collect();
@@ -296,13 +300,13 @@ fn unmarked_twin_helper_is_module_private_and_not_importable() {
         &crate::test_support::test_analysis_seams(),
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("namespace_missing_export")),
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::NamespaceMissingExport)
+        ),
         "the unmarked helper twin must not be importable cross-package, got {:?}",
         diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>()
     );
 }
@@ -326,7 +330,7 @@ fn internal_tier_twin_template_is_not_admitted_and_stays_orphaned() {
     );
     let orphan = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("nucleum_orphaned_annotation"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::KernelOrphanedAnnotation))
         .expect("the internal-tier template must stay an ADM001 orphan");
     assert!(
         orphan.file.ends_with("twinslib/src/twins.fab"),
@@ -364,13 +368,14 @@ fn signature_only_twin_body_fails_closed_at_the_package_link() {
     )
     .expect_err("the signature-only twin must fail the package link");
     assert!(
-        errors
-            .iter()
-            .any(|error| error.issue() == Some("imported_device_body_missing")),
+        errors.iter().any(|error| {
+            error.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && error.issue() == Some("imported_device_body_missing")
+        }),
         "named fail-closed issue `imported_device_body_missing` required, got {:?}",
         errors
             .iter()
-            .map(|error| (error.code, error.issue()))
+            .map(|error| (error.diagnostic_id, error.issue()))
             .collect::<Vec<_>>()
     );
 }
@@ -399,13 +404,13 @@ fn unknown_imported_callee_stays_unresolved() {
         "an unknown imported callee must stay an error, got {diagnostics:?}"
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("namespace_missing_export")),
-        "the unresolved callee must fail with the named `namespace_missing_export` issue, got {:?}",
+        diagnostics.iter().any(
+            |diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::NamespaceMissingExport)
+        ),
+        "the unresolved callee must fail with the named `NamespaceMissingExport` diagnostic, got {:?}",
         unresolved
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>()
     );
 }

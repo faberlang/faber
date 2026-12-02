@@ -1,5 +1,6 @@
 use crate::cli::{Cli, Command};
 use clap::Parser;
+use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
 use std::path::{Path, PathBuf};
 
 fn parsed_command(argv: &[&str]) -> Command {
@@ -507,7 +508,11 @@ entry = "src/main.fab"
     .expect("write invalid manifest");
     let err = faber_cli::package::resolve_diagnostic_policy(&cli_policy, dir.path())
         .expect_err("legacy :issue slug must fail closed in resolve_diagnostic_policy");
-    assert_eq!(err.issue(), Some("package_diagnostic_selector_unknown"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
+    assert!(err.args.contains(&DiagnosticArg::new(
+        "issue",
+        "package_diagnostic_selector_unknown"
+    )));
 
     let doc_err = crate::commands::doc::document_input_with_config(
         &entry_file,
@@ -515,10 +520,14 @@ entry = "src/main.fab"
     )
     .expect_err("doc must fail closed when enclosing manifest has invalid [diagnostics]");
     assert!(
-        doc_err
-            .iter()
-            .any(|diag| diag.issue() == Some("package_diagnostic_selector_unknown")),
-        "expected package_diagnostic_selector_unknown from doc, got: {doc_err:?}"
+        doc_err.iter().any(|diag| {
+            diag.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diag.args.contains(&DiagnosticArg::new(
+                    "issue",
+                    "package_diagnostic_selector_unknown",
+                ))
+        }),
+        "expected PackageBuildFailed (package_diagnostic_selector_unknown) from doc, got: {doc_err:?}"
     );
 }
 
@@ -649,10 +658,10 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
         crate::commands::doc::document_input_with_config(&doc_file, &base).expect("doc warns only");
     assert_eq!(files.len(), 1);
     assert!(
-        warnings.iter().any(|d| !d.is_error()
-            && d.code == Some("PARSE052")
-            && d.issue() == Some("base64_line_too_long")),
-        "doc should preserve non-fatal PARSE052:base64_line_too_long warnings under default policy"
+        warnings
+            .iter()
+            .any(|d| !d.is_error() && d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong)),
+        "doc should preserve non-fatal Base64LineTooLong warnings under default policy"
     );
 
     let denied_by_code = base.with_diagnostic_policy(
@@ -660,9 +669,10 @@ fn diagnostics_policy_promotes_warnings_in_doc_and_format() {
     );
     let err = crate::commands::doc::document_input_with_config(&doc_file, &denied_by_code)
         .expect_err("doc must fail when --deny PARSE052 promotes section warning");
-    assert!(err.iter().any(|d| d.is_error()
-        && d.code == Some("PARSE052")
-        && d.issue() == Some("base64_line_too_long")));
+    assert!(
+        err.iter()
+            .any(|d| d.is_error() && d.diagnostic_id == Some(DiagnosticId::Base64LineTooLong))
+    );
 
     #[cfg(feature = "hir-faber")]
     {
@@ -902,8 +912,10 @@ fn check_edition_flag_parses_named_editions_and_rejects_unknown() {
     for (raw, expected) in [("2026", "2026"), ("", ""), ("unknown", "unknown")] {
         let diag = crate::commands::resolve_cli_edition(Some(raw))
             .expect_err("unsupported --edition must return a structured diagnostic");
-        assert_eq!(diag.code, Some("PKG001"));
-        assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+        assert_eq!(
+            diag.diagnostic_id,
+            Some(DiagnosticId::PackageEditionUnsupported)
+        );
         assert!(
             diag.args
                 .iter()

@@ -41,12 +41,10 @@ name = "minimal"
 
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "missing_binary_entry"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "missing_binary_entry")
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -168,11 +166,10 @@ bindings = "bindings/rust.toml"
     fs::write(dir.join("bindings/rust.toml"), "").expect("write bindings");
 
     let diagnostics = verify_library_bindings(&dir, "rust").expect_err("missing binding");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "binding_required_missing"))
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "binding_required_missing")
+    }));
 }
 
 #[test]
@@ -214,11 +211,10 @@ symbol = "crate::shim::missing"
     .expect("write bindings");
 
     let diagnostics = verify_library_bindings(&dir, "rust").expect_err("unknown binding");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "binding_unknown_declaration"))
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "binding_unknown_declaration")
+    }));
 }
 
 #[test]
@@ -325,7 +321,10 @@ bundler = "vite"
     )
     .expect("write unknown manifest");
     let err = read_manifest(&unknown).expect_err("unknown product fields fail closed");
-    assert!(diagnostic_has_issue(&err, "invalid_package_manifest"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_package_manifest")
+    );
 
     let traversal = dir.join("traversal.toml");
     fs::write(
@@ -349,7 +348,10 @@ out = "../dist"
     .expect("write traversal manifest");
     let manifest = read_manifest(&traversal).expect("read traversal manifest");
     let err = validate_manifest(&manifest, &traversal).expect_err("unsafe product path rejects");
-    assert!(diagnostic_has_issue(&err, "invalid_product_path"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_product_path")
+    );
 
     let wasm_unknown = dir.join("wasm-unknown.toml");
     fs::write(
@@ -375,7 +377,10 @@ wat2wasm = true
     )
     .expect("write unknown wasm manifest");
     let err = read_manifest(&wasm_unknown).expect_err("unknown wasm fields fail closed");
-    assert!(diagnostic_has_issue(&err, "invalid_package_manifest"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_package_manifest")
+    );
 
     let wasm_traversal = dir.join("wasm-traversal.toml");
     fs::write(
@@ -402,7 +407,10 @@ source = "../x"
     let manifest = read_manifest(&wasm_traversal).expect("read wasm traversal manifest");
     let err =
         validate_manifest(&manifest, &wasm_traversal).expect_err("unsafe wasm source path rejects");
-    assert!(diagnostic_has_issue(&err, "invalid_product_path"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_product_path")
+    );
     assert!(
         err.args
             .iter()
@@ -497,10 +505,10 @@ source = "components/faber"
     let manifest = read_manifest(&manifest_path).expect("read manifest");
     let err = validate_manifest(&manifest, &manifest_path)
         .expect_err("nested source root must be rejected");
-    assert!(diagnostic_has_issue(
-        &err,
-        "package_member_unsupported_source_root"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageFeatureNotYet)
+            && diagnostic_has_arg(&err, "issue", "package_member_unsupported_source_root")
+    );
     assert!(
         diagnostic_has_arg(&err, "source", "components/faber"),
         "diagnostic must name the rejected source root, got: {err:?}"
@@ -534,10 +542,10 @@ source = "lib"
     let manifest = read_manifest(&manifest_path).expect("read manifest");
     let err =
         validate_manifest(&manifest, &manifest_path).expect_err("depth-1 custom root rejected");
-    assert!(diagnostic_has_issue(
-        &err,
-        "package_member_unsupported_source_root"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageFeatureNotYet)
+            && diagnostic_has_arg(&err, "issue", "package_member_unsupported_source_root")
+    );
 }
 
 #[test]
@@ -560,19 +568,17 @@ entry = "main.fab"
 
     let spec = discover_package(&dir)
         .expect_err("discovery must reject an unsupported source root before resolution");
-    assert!(diagnostic_has_issue(
-        &spec,
-        "package_member_unsupported_source_root"
-    ));
+    assert!(
+        diagnostic_has_id(&spec, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&spec, "issue", "package_member_unsupported_source_root")
+    );
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "package_member_unsupported_source_root"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_member_unsupported_source_root")
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -637,10 +643,10 @@ entry = "main.fab"
     let Err(err) = load_with_faber_seams(&spec, &resolver, None, false, None) else {
         panic!("missing manifest after validation must be a diagnostic, not a silent default");
     };
-    assert!(
-        err.iter()
-            .any(|d| diagnostic_has_issue(d, "package_manifest_missing_after_validation"))
-    );
+    assert!(err.iter().any(|d| {
+        diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(d, "issue", "package_manifest_missing_after_validation")
+    }));
 }
 
 #[test]
@@ -652,7 +658,10 @@ fn load_package_with_config_rejects_malformed_manifest() {
 
     // Discovery itself fails loudly on a malformed manifest.
     let err = discover_package(&dir).expect_err("malformed manifest must fail at discovery");
-    assert!(diagnostic_has_issue(&err, "invalid_package_manifest"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_package_manifest")
+    );
 
     // A manifest-backed spec must not silently swallow a malformed manifest either.
     let spec = radix::program::discovery::PackageSpec {
@@ -667,10 +676,10 @@ fn load_package_with_config_rejects_malformed_manifest() {
     let Err(err) = load_with_faber_seams(&spec, &resolver, None, false, None) else {
         panic!("malformed manifest must fail loudly on load, not be swallowed");
     };
-    assert!(
-        err.iter()
-            .any(|d| diagnostic_has_issue(d, "invalid_package_manifest"))
-    );
+    assert!(err.iter().any(|d| {
+        diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(d, "issue", "invalid_package_manifest")
+    }));
 }
 
 #[test]
@@ -706,12 +715,10 @@ source = "src"
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "missing_binary_entry"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "missing_binary_entry")
+    }));
 }
 
 #[test]
@@ -735,12 +742,10 @@ targets = ["rust"]
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "invalid_package_name"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "invalid_package_name")
+    }));
 }
 
 #[test]
@@ -764,12 +769,10 @@ targets = ["rust"]
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "invalid_library_provider"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "invalid_library_provider")
+    }));
 }
 
 #[test]
@@ -792,12 +795,10 @@ kind = "lib"
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "missing_library_targets"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "missing_library_targets")
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -864,7 +865,7 @@ locale = "zh-Hans"
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert!(
@@ -900,7 +901,7 @@ fn installed_reader_locale_reference_examples_compile_from_installed_packs() {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert!(
@@ -1048,7 +1049,7 @@ fn probe() → bool {
         diagnostics
             .iter()
             .filter(|diag| diag.is_error())
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1153,14 +1154,27 @@ locale = "zh-Hans"
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.code == Some("SEM001")),
+            .any(|d| d.is_error() && diagnostic_has_id(d, DiagnosticId::UnknownIdentifier)),
         "undeclared spelling must fail as an ordinary undefined identifier: {:?}",
         result.diagnostics
     );
     assert!(
-        result.diagnostics.iter().all(|diagnostic| !diagnostic
-            .code
-            .is_some_and(|code| code.starts_with("LOCALE"))),
+        result.diagnostics.iter().all(|diagnostic| !matches!(
+            diagnostic.diagnostic_id,
+            Some(
+                DiagnosticId::LibraryLocalePackLoadFailed
+                    | DiagnosticId::LocaleKeywordSuggestion
+                    | DiagnosticId::SourceReadsAsOtherLocale
+                    | DiagnosticId::InvalidId
+                    | DiagnosticId::LoadFailed
+                    | DiagnosticId::NoRoot
+                    | DiagnosticId::NotAString
+                    | DiagnosticId::OutsideRoot
+                    | DiagnosticId::Unresolved
+                    | DiagnosticId::MixedScriptIdentifier
+                    | DiagnosticId::LocaleSpellingDeprecated
+            )
+        )),
         "no LOCALE diagnostic may be emitted on the flipped path: {:?}",
         result.diagnostics
     );
@@ -1236,10 +1250,11 @@ target = "ada"
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| diagnostic_has_issue(
-        diag,
-        "package_build_target_unsupported"
-    ) && diagnostic_has_arg(diag, "target", "ada")));
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_build_target_unsupported")
+            && diagnostic_has_arg(diag, "target", "ada")
+    }));
 }
 
 #[test]
@@ -1271,26 +1286,30 @@ provider = "lib-target"
 
     let package_err = super::manifest_build_target_for_input(dir.path())
         .expect_err("package target resolver must fail closed");
-    assert!(diagnostic_has_issue(
-        &package_err,
-        "package_build_target_unsupported"
-    ));
+    assert!(
+        diagnostic_has_id(&package_err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&package_err, "issue", "package_build_target_unsupported")
+    );
     let lane_err = super::executed_lane_analysis_target(&Config::default(), dir.path())
         .expect_err("executed lane resolver must fail closed");
-    assert!(diagnostic_has_issue(
-        &lane_err,
-        "package_build_target_unsupported"
-    ));
+    assert!(
+        diagnostic_has_id(&lane_err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&lane_err, "issue", "package_build_target_unsupported")
+    );
 
     let explicit_lane_err = super::executed_lane_analysis_target(
         &Config::default().with_target(Target::MirFmir),
         dir.path(),
     )
     .expect_err("an explicit executed target must not hide a manifest error");
-    assert!(diagnostic_has_issue(
-        &explicit_lane_err,
-        "package_build_target_unsupported"
-    ));
+    assert!(
+        diagnostic_has_id(&explicit_lane_err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(
+                &explicit_lane_err,
+                "issue",
+                "package_build_target_unsupported"
+            )
+    );
 
     // No manifest: every resolver reports "no manifest" and the caller picks
     // its own named default.
@@ -1360,10 +1379,12 @@ fn run() {}
 
     let result = compile_with_faber_seams(&Config::default(), &dir);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| {
-        diag.args
-            .contains(&DiagnosticArg::new("issue", "nested_module_mount"))
-    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::NestedModuleMount))
+    );
 }
 
 #[test]
@@ -1386,8 +1407,10 @@ fn discover_package_accepts_named_editions_and_rejects_unknown_edition() {
     )
     .expect("write legacy manifest");
     let err = discover_package(&dir).expect_err("year edition must be rejected");
-    assert_eq!(err.code, Some("PKG001"));
-    assert_eq!(err.issue(), Some("package_edition_unsupported"));
+    assert_eq!(
+        err.diagnostic_id,
+        Some(DiagnosticId::PackageEditionUnsupported)
+    );
 }
 
 #[test]

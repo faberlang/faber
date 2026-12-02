@@ -5,6 +5,7 @@ use super::manifest::escape_toml_basic_string;
 use super::requirements::{is_known_fmir_kernel_requirement, is_known_fmir_runtime_requirement};
 use super::*;
 use radix_mir::MirTempId;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::lexer::Span;
 use std::path::Path;
 
@@ -153,6 +154,10 @@ fn package_mir_append_reports_function_id_overflow() {
 
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
+    assert_eq!(
         diagnostics[0].issue(),
         Some("package_mir_function_id_overflow")
     );
@@ -184,6 +189,10 @@ fn package_mir_append_reports_reserved_function_id_overflow() {
 
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
+    assert_eq!(
         diagnostics[0].issue(),
         Some("package_mir_function_id_overflow")
     );
@@ -214,6 +223,10 @@ fn package_mir_append_reports_incoming_reserved_id_overflow_before_mutation() {
     .expect_err("an incoming template or metadata id must fit the append offset");
 
     assert_eq!(diagnostics.len(), 1);
+    assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(
         diagnostics[0].issue(),
         Some("package_mir_function_id_overflow")
@@ -323,7 +336,10 @@ fn package_mir_link_rejects_distinct_defs_on_one_source() {
     .expect_err("distinct declarations must not share a source");
 
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, Some("PKG001"));
+    assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(
         diagnostics[0].issue(),
         Some("package_mir_duplicate_function_source")

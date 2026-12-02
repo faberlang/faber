@@ -33,7 +33,7 @@ fn saluta(string nomen) → string {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -93,7 +93,7 @@ fn adde(int left, int right) → int {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -138,7 +138,7 @@ fn label(string nomen) → string {
         "expected typed file namespace function call, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -192,7 +192,7 @@ class Felis {
         "expected selective type import to check, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -246,7 +246,7 @@ class Felis {
         "expected imported-type est targets to check, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -281,11 +281,11 @@ fn label(string nomen) → string {
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diagnostic_has_issue(diag, "argument_type_mismatch")),
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::SemanticArgumentTypeMismatch)),
         "expected argument mismatch, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -313,7 +313,7 @@ main {
         "expected typed fs/path namespace call, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -356,7 +356,7 @@ main {
         "expected typed top-level json/solve namespace call, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -553,7 +553,7 @@ fn dupla(int n) → int {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -597,7 +597,7 @@ fn publicum() → string {
     let result = compile_with_faber_seams(&Config::default(), &dir.join("main.fab"));
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "import_module_private")
+        diagnostic_has_id(diag, DiagnosticId::ImportModulePrivate)
             && diagnostic_has_arg(diag, "name", "secretum")
     }));
 }
@@ -668,7 +668,7 @@ fn solve(string input) → string {
     let result = compile_with_faber_seams(&Config::default(), &dir.join("main.fab"));
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "import_module_private")
+        diagnostic_has_id(diag, DiagnosticId::ImportModulePrivate)
             && diagnostic_has_arg(diag, "name", "scan")
     }));
 }
@@ -707,12 +707,15 @@ main {
 
     let result = compile_with_faber_seams(&config_with_library_home(library_home.path()), &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| { diagnostic_has_issue(diag, "qualified_type_not_exported") })
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        matches!(
+            diag.diagnostic_id,
+            Some(
+                DiagnosticId::SemanticQualifiedTypeNotExported
+                    | DiagnosticId::SemanticQualifiedTypeNotExported008
+            )
+        )
+    }));
 }
 
 #[test]
@@ -752,7 +755,7 @@ main {
     let result = compile_with_faber_seams(&config_with_library_home(library_home.path()), &entry);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "namespace_missing_export")
+        diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
             && diagnostic_has_arg(diag, "member", "secretum")
     }));
 }

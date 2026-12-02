@@ -405,7 +405,10 @@ fn g10_web2_product_static_assets_fail_closed_on_missing_root_collision_and_stal
     let manifest = read_manifest(&missing.join("faber.toml")).expect("manifest");
     let err = build_browser_product_static_assets(&missing, manifest.product.as_ref().unwrap())
         .expect_err("missing public root fails closed");
-    assert!(diagnostic_has_issue(&err, "product_asset_root_missing"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_asset_root_missing")
+    );
 
     let collision = test_temp_dir("g10-web2-collision");
     write_browser_product_manifest(
@@ -425,7 +428,10 @@ public = "public"
     let manifest = read_manifest(&collision.join("faber.toml")).expect("manifest");
     let err = build_browser_product_static_assets(&collision, manifest.product.as_ref().unwrap())
         .expect_err("duplicate output fails closed");
-    assert!(diagnostic_has_issue(&err, "product_asset_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_asset_collision")
+    );
 
     let stale = test_temp_dir("g10-web2-stale-output");
     write_browser_product_manifest(&stale, r"");
@@ -436,7 +442,10 @@ public = "public"
     let manifest = read_manifest(&stale.join("faber.toml")).expect("manifest");
     let err = build_browser_product_static_assets(&stale, manifest.product.as_ref().unwrap())
         .expect_err("stale output fails closed");
-    assert!(diagnostic_has_issue(&err, "product_stale_output"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_stale_output")
+    );
 
     // Manifest path collides with a planned asset output → fail closed.
     let manifest_collision = test_temp_dir("g10-web2-manifest-collision");
@@ -475,7 +484,10 @@ assets_manifest = "pages/index.html"
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("manifest/asset collision fails closed");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 
     // Controllers-json path collides with a planned asset output → fail closed.
     // Regression for auditor-1 block_ship on b0c0e3d: the manifest collision
@@ -516,7 +528,10 @@ controllers_json = "pages/index.html"
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("controllers_json/asset collision fails closed");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 
     // Controllers-json path equals assets-manifest path → fail closed.
     let self_collision = test_temp_dir("g10-web2-output-self-collision");
@@ -549,7 +564,10 @@ controllers_json = "shared.json"
     let err =
         build_browser_product_static_assets(&self_collision, manifest.product.as_ref().unwrap())
             .expect_err("generated output self-collision fails closed");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 
     // Static asset inside generated directory (faber-ts) → fail closed.
     // Regression for auditor-1 block_ship 272ca15: equality-only collision
@@ -593,7 +611,10 @@ public = "public"
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("static asset inside generated directory fails closed");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 
     // Static asset inside generated directory (faber-esm) → fail closed.
     let esm_collision = test_temp_dir("g10-web2-esm-dir-collision");
@@ -628,7 +649,10 @@ public = "faber-esm"
     let err =
         build_browser_product_static_assets(&esm_collision, manifest.product.as_ref().unwrap())
             .expect_err("static asset inside generated esm directory fails closed");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 }
 
 fn write_browser_product_manifest(root: &Path, product_overrides: &str) {
@@ -713,7 +737,10 @@ source = "modules"
     let manifest = read_manifest(&collision.join("faber.toml")).expect("manifest");
     let err = build_browser_product_static_assets(&collision, manifest.product.as_ref().unwrap())
         .expect_err("static assets cannot occupy generated wasm subtree");
-    assert!(diagnostic_has_issue(&err, "product_output_collision"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_output_collision")
+    );
 
     let stale_unconfigured = test_temp_dir("g10-web2-wasm-stale-unconfigured");
     write_browser_product_manifest(&stale_unconfigured, "");
@@ -726,7 +753,10 @@ source = "modules"
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("unconfigured wasm output is stale");
-    assert!(diagnostic_has_issue(&err, "product_stale_output"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_stale_output")
+    );
 
     let stale_sibling = test_temp_dir("g10-web2-wasm-stale-sibling");
     write_browser_product_manifest(
@@ -743,7 +773,10 @@ source = "modules"
     let err =
         build_browser_product_static_assets(&stale_sibling, manifest.product.as_ref().unwrap())
             .expect_err("wasm reservation does not own sibling generated files");
-    assert!(diagnostic_has_issue(&err, "product_stale_output"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_stale_output")
+    );
 
     let stale_owned = test_temp_dir("g10-web2-wasm-stale-owned");
     write_browser_product_manifest(
@@ -860,7 +893,10 @@ fn two(d.Scope scope) → void {}
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("duplicate mount fails closed");
-    assert!(diagnostic_has_issue(&err, "product_duplicate_mount"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_duplicate_mount")
+    );
 
     let invalid = root.join("invalid");
     write_tela_consumer_app(
@@ -883,10 +919,10 @@ fn shell(d.Scope scope) → void {}
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("invalid static selector fails closed");
-    assert!(diagnostic_has_issue(
-        &err,
-        "product_invalid_static_selector"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_invalid_static_selector")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -943,10 +979,10 @@ functio shell(Scope scope) → vacuum {}
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("local WebController must fail closed");
-    assert!(diagnostic_has_issue(
-        &err,
-        "product_controller_unqualified_origin"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_controller_unqualified_origin")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -967,10 +1003,10 @@ fn g10_web3_rejects_local_scope_shadowing() {
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("local Scope must fail closed");
-    assert!(diagnostic_has_issue(
-        &err,
-        "product_invalid_controller_signature"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_invalid_controller_signature")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -1005,7 +1041,10 @@ fn helper(d.Scope scope) → void {
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("browser product without WebController functions must fail closed");
-    assert!(diagnostic_has_issue(&err, "product_controller_missing"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_controller_missing")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -1103,10 +1142,10 @@ fn shell(d.Scope scope) → void {}
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("local WebController must fail closed in a tela-importing package");
-    assert!(diagnostic_has_issue(
-        &err,
-        "product_controller_unqualified_origin"
-    ));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_controller_unqualified_origin")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -1138,7 +1177,10 @@ fn helper(d.Scope scope) → void {}
         manifest.product.as_ref().unwrap(),
     )
     .expect_err("browser product without WebController functions must fail closed");
-    assert!(diagnostic_has_issue(&err, "product_controller_missing"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "product_controller_missing")
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -1278,7 +1320,8 @@ fn g10_web3_failed_rebuild_keeps_previous_product_usable() {
         )
         .expect_err("injected failure must abort the product build");
         assert!(
-            diagnostic_has_issue(&err, "product_injected_failure"),
+            diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(&err, "issue", "product_injected_failure"),
             "stage {stage}: unexpected error: {err:?}"
         );
         let controllers_after = fs::read_to_string(&build.controllers_json).expect("controllers");
@@ -1334,7 +1377,10 @@ fn g10_web3_first_build_failure_leaves_no_partial_product() {
             product,
         )
         .expect_err("injected failure must abort the product build");
-        assert!(diagnostic_has_issue(&err, "product_injected_failure"));
+        assert!(
+            diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(&err, "issue", "product_injected_failure")
+        );
         // No final output directory may appear for a failed first build.
         assert!(
             !app.join("dist").exists(),

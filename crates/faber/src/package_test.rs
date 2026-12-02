@@ -192,7 +192,7 @@ fn run_mir_artifact_for_faber<H: Host + ?Sized>(
 #[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]
 use radix::module::Output;
 use radix::module::codegen::Target;
-use radix::module::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticPhase};
+use radix::module::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId, DiagnosticPhase};
 use radix::module::driver::Config;
 use radix::module::file_interface::FileExportKind;
 use radix::module::hir::{
@@ -207,7 +207,7 @@ use std::thread;
 
 #[cfg(feature = "hir-ts")]
 use super::product::inject_product_failure_at;
-use super::test_support::{TestDir, test_temp_dir};
+use super::test_support::{TestDir, diagnostic_has_id, test_temp_dir};
 
 use super::mir;
 #[cfg(any(feature = "hir-rust", feature = "hir-go", feature = "hir-ts"))]
@@ -243,10 +243,6 @@ mod package_web_test;
 
 #[cfg(feature = "hir-rust")]
 use package_library_test::transitive_test_diagnostic_facts;
-fn diagnostic_has_issue(diag: &Diagnostic, issue: &str) -> bool {
-    diag.args.contains(&DiagnosticArg::new("issue", issue))
-}
-
 fn diagnostic_has_arg(diag: &Diagnostic, name: &'static str, value: impl Into<String>) -> bool {
     diag.args.contains(&DiagnosticArg::new(name, value))
 }
@@ -711,12 +707,10 @@ fn compile_package_reports_unresolved_external_imports() {
 
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "package_import_unsupported_path"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_import_unsupported_path")
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1053,7 +1047,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1098,7 +1092,7 @@ fn label() → string {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1148,7 +1142,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1218,7 +1212,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1272,7 +1266,8 @@ main {
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "rust_field_name_collision")
+        diagnostic_has_id(diag, DiagnosticId::CodegenSourceReemissionFailed)
+            && diagnostic_has_arg(diag, "issue", "rust_field_name_collision")
             && diagnostic_has_arg(diag, "owner_kind", "genus")
             && diagnostic_has_arg(diag, "owner", "Collidens")
             && diagnostic_has_arg(diag, "previous_field", "fooBar")
@@ -1332,7 +1327,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1365,12 +1360,10 @@ rust_field_names = "camel"
 
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "invalid_package_manifest"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "invalid_package_manifest")
+    }));
 }
 
 #[test]
@@ -1418,7 +1411,10 @@ host = "native"
     let manifest_path = dir.join("faber.toml");
     let manifest = read_manifest(&manifest_path).expect("read manifest");
     let err = validate_manifest(&manifest, &manifest_path).expect_err("host policy must fail");
-    assert!(diagnostic_has_issue(&err, "invalid_target_host"));
+    assert!(
+        diagnostic_has_id(&err, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&err, "issue", "invalid_target_host")
+    );
 }
 
 #[test]
@@ -1441,9 +1437,9 @@ steps = {value}
         )
         .expect("write manifest");
         let err = read_manifest(&manifest_path).expect_err("steps must be rejected at read time");
-        assert_eq!(err.code, Some("PKG001"), "value: {value}");
-        assert!(
-            diagnostic_has_issue(&err, "package_device_steps_retired"),
+        assert_eq!(
+            err.diagnostic_id,
+            Some(DiagnosticId::PackageDeviceStepsRetired),
             "value: {value}"
         );
     }
@@ -1504,9 +1500,11 @@ fn summa(tf32[2] x) → f32 {
         &[],
     );
     let diagnostics = result.expect_err("steps on a SingleRun device program must fail closed");
-    assert!(diagnostics.iter().any(|diag| {
-        diag.code == Some("PKG001") && diagnostic_has_issue(diag, "package_device_steps_retired")
-    }));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::PackageDeviceStepsRetired))
+    );
 }
 
 /// `faber build` of a `[device]` package requires Metal-compatible kernels, so
@@ -1561,7 +1559,7 @@ main {}
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diagnostic_has_issue(diag, "kernel_target_requirements_not_met")),
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::KernelTargetRequirementsNotMet)),
         "{diagnostics:?}"
     );
 }
@@ -1926,7 +1924,7 @@ main {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(
@@ -1989,8 +1987,7 @@ fn check_package_reports_the_locale_an_undeclared_file_reads_as() {
     let note = diagnostics
         .iter()
         .position(|diag| {
-            diag.code == Some("LOCALE002")
-                && diagnostic_has_issue(diag, "source_reads_as_other_locale")
+            diagnostic_has_id(diag, DiagnosticId::SourceReadsAsOtherLocale)
                 && diagnostic_has_arg(diag, "detected", "la")
         })
         .unwrap_or_else(|| panic!("no detected-locale diagnostic: {diagnostics:?}"));

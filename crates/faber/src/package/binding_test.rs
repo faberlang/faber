@@ -42,9 +42,20 @@ bindings = "bindings/rust.toml"
 
 fn has_issue(diagnostics: &[radix::module::diagnostics::Diagnostic], issue: &str) -> bool {
     let expected = radix::module::diagnostics::DiagnosticArg::new("issue", issue);
-    diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.args.contains(&expected))
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id
+            == Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+            && diagnostic.args.contains(&expected)
+    })
+}
+
+fn has_not_yet_issue(diagnostics: &[radix::module::diagnostics::Diagnostic], issue: &str) -> bool {
+    let expected = radix::module::diagnostics::DiagnosticArg::new("issue", issue);
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id
+            == Some(radix::module::diagnostics::DiagnosticId::PackageFeatureNotYet)
+            && diagnostic.args.contains(&expected)
+    })
 }
 
 #[cfg(feature = "hir-rust")]
@@ -223,7 +234,7 @@ fn parent_escaping_source_path_is_rejected() {
     // member-path containment guards can run.
     let diagnostics =
         verify_library_bindings(root.path(), "rust").expect_err("escaping source rejected");
-    assert!(has_issue(
+    assert!(has_not_yet_issue(
         &diagnostics,
         "package_member_unsupported_source_root"
     ));
@@ -369,7 +380,7 @@ fn missing_source_below_symlinked_parent_is_rejected() {
     // member-path containment guards run.
     let diagnostics =
         verify_library_bindings(root.path(), "rust").expect_err("missing symlink child rejected");
-    assert!(has_issue(
+    assert!(has_not_yet_issue(
         &diagnostics,
         "package_member_unsupported_source_root"
     ));

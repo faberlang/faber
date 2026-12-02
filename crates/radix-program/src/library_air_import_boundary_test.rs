@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::analyze::analyze_package;
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::Path;
 
@@ -109,20 +110,20 @@ fn write_fixture_with(dir: &Path, lib_source: &str, source: &str) -> std::path::
     entry
 }
 
-fn diagnostic_pairs(dir: &Path) -> Vec<(Option<String>, Option<String>)> {
-    diagnostic_pairs_with_lib(dir, NN_SOURCE, MAIN_SOURCE, None)
+fn diagnostic_ids(dir: &Path) -> Vec<Option<DiagnosticId>> {
+    diagnostic_ids_with_lib(dir, NN_SOURCE, MAIN_SOURCE, None)
 }
 
-fn diagnostic_pairs_for(dir: &Path, source: &str) -> Vec<(Option<String>, Option<String>)> {
-    diagnostic_pairs_with_lib(dir, NN_SOURCE, source, None)
+fn diagnostic_ids_for(dir: &Path, source: &str) -> Vec<Option<DiagnosticId>> {
+    diagnostic_ids_with_lib(dir, NN_SOURCE, source, None)
 }
 
-fn diagnostic_pairs_with_lib(
+fn diagnostic_ids_with_lib(
     dir: &Path,
     lib_source: &str,
     source: &str,
     target: Option<radix_module::codegen::Target>,
-) -> Vec<(Option<String>, Option<String>)> {
+) -> Vec<Option<DiagnosticId>> {
     let entry = write_fixture_with(dir, lib_source, source);
     let mut config = Config::default().with_library_home(dir.join("libhome"));
     if let Some(target) = target {
@@ -136,61 +137,54 @@ fn diagnostic_pairs_with_lib(
     diagnostics
         .iter()
         .filter(|diag| diag.is_error())
-        .map(|diag| {
-            (
-                diag.code.map(str::to_owned),
-                diag.issue().map(str::to_owned),
-            )
-        })
+        .map(|diag| diag.diagnostic_id)
         .collect()
 }
 
 #[test]
 fn air_import_boundary_module_qualified_call_declines_non_air_call() {
     let dir = crate::test_support::test_temp_dir("gt02-module-qualified");
-    let pairs = diagnostic_pairs(&dir);
+    let ids = diagnostic_ids(&dir);
     assert!(
-        pairs
-            .iter()
-            .any(|(code, issue)| code.as_deref() == Some("SEM059")
-                && issue.as_deref() == Some("non_air_call")),
+        ids.contains(&Some(DiagnosticId::NotAirCall)),
         "a module-qualified call to a non-AIR imported layer in the air lane \
-         must decline as SEM059.non_air_call: {pairs:?}"
+         must decline as NotAirCall: {ids:?}"
     );
 }
 
 #[test]
 fn air_import_boundary_module_qualified_air_call_succeeds() {
     let dir = crate::test_support::test_temp_dir("gt02-module-qualified-air");
-    let pairs = diagnostic_pairs_with_lib(
+    let ids = diagnostic_ids_with_lib(
         &dir,
         AIR_NN_SOURCE,
         MAIN_SOURCE,
         Some(radix_module::codegen::Target::MirClif),
     );
     assert!(
-        pairs.is_empty(),
+        ids.is_empty(),
         "an exported @ radix {{ lane = \"air\" }} library layer must be admitted \
-         in the caller AIR lane without errors: {pairs:?}"
+         in the caller AIR lane without errors: {ids:?}"
     );
 }
 
 #[test]
 fn air_import_boundary_leaf_binding_declines_at_the_call_site() {
     let dir = crate::test_support::test_temp_dir("gt02-leaf-binding");
-    let pairs = diagnostic_pairs_for(&dir, LEAF_SOURCE);
+    let ids = diagnostic_ids_for(&dir, LEAF_SOURCE);
     assert!(
-        pairs
-            .iter()
-            .any(|(code, issue)| code.as_deref() == Some("SEM012")
-                && issue.as_deref() == Some("namespace_not_callable")),
+        ids.contains(&Some(DiagnosticId::NamespaceNotCallable)),
         "a namespace-imported name that is not an exported function must decline \
-         at the call site as SEM012.namespace_not_callable: {pairs:?}"
+         at the call site as NamespaceNotCallable: {ids:?}"
     );
     assert!(
-        !pairs
-            .iter()
-            .any(|(_, issue)| issue.as_deref() == Some("selective_import_missing_member")),
-        "the lenient namespace path must not emit an import-surface diagnostic: {pairs:?}"
+        !ids.iter().any(|id| matches!(
+            id,
+            Some(
+                DiagnosticId::SelectiveImportMissingMember
+                    | DiagnosticId::ParseSelectiveImportMissingMember
+            )
+        )),
+        "the lenient namespace path must not emit an import-surface diagnostic: {ids:?}"
     );
 }

@@ -438,39 +438,6 @@ pub fn assert_compile_fails_with_id_and_args(
     );
 }
 
-/// Require an error-severity diagnostic with both the exact stable code and issue slug.
-///
-/// Extra diagnostics are allowed; empty input fails. Matches one diagnostic, rather than allowing
-/// the requested code and issue to come from separate entries.
-///
-/// # Panics
-///
-/// Panics with compact diagnostic facts if no entry matches all three conditions.
-pub fn assert_has_error_issue(diagnostics: &[Diagnostic], code: &str, issue: &str) {
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| { diag.is_error() && diag.code == Some(code) && diag.issue() == Some(issue) }),
-        "expected error {code} with issue {issue:?}, got {:?}",
-        diagnostic_facts(diagnostics)
-    );
-}
-
-/// Require that no diagnostic carries the given issue slug, regardless of severity or code.
-///
-/// Empty input passes. This excludes one issue, not all errors or warnings.
-///
-/// # Panics
-///
-/// Panics with compact diagnostic facts when any entry carries the issue.
-pub fn assert_no_issue(diagnostics: &[Diagnostic], issue: &str) {
-    assert!(
-        !diagnostics.iter().any(|diag| diag.issue() == Some(issue)),
-        "expected no diagnostic with issue {issue:?}, got {:?}",
-        diagnostic_facts(diagnostics)
-    );
-}
-
 /// Compile supplied source with the session policy and require `CompileResult::success`.
 ///
 /// Uses `ModuleCompileRequest::default()` and returns the complete result unchanged. Success
@@ -513,42 +480,4 @@ pub fn compile_fail(session: &Session, name: &str, source: &str) -> CompileResul
         diagnostic_facts(&result.diagnostics)
     );
     result
-}
-
-/// Require unsuccessful compilation and an error diagnostic with the exact issue slug.
-///
-/// Uses [`compile_fail`]; other diagnostics are allowed and no diagnostic code or argument ordering
-/// is required. No output value escapes this assertion helper.
-///
-/// # Panics
-///
-/// Panics if compilation succeeds or if the failed result lacks a matching error diagnostic.
-pub fn assert_compile_fails_with_issue(session: &Session, name: &str, source: &str, issue: &str) {
-    let result = compile_fail(session, name, source);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-        "expected diagnostic issue '{issue}', got {:?}",
-        diagnostic_facts(&result.diagnostics)
-    );
-}
-
-/// Require unsuccessful compilation and one diagnostic with exactly the expected argument vector.
-///
-/// Uses [`compile_fail`]. Matching is order- and duplicate-sensitive, but does not require that the
-/// matching diagnostic itself has error severity; another diagnostic may account for failure.
-/// Empty `args` matches a diagnostic with no arguments, not an empty diagnostic list.
-///
-/// # Panics
-///
-/// Panics if compilation succeeds or if no diagnostic has the exact argument vector.
-pub fn assert_compile_fails_with_args(session: &Session, name: &str, source: &str, args: &[DiagnosticArg]) {
-    let result = compile_fail(session, name, source);
-    assert!(
-        result.diagnostics.iter().any(|diag| diag.args == args),
-        "expected diagnostic with args {args:?}, got {:?}",
-        result.diagnostics
-    );
 }

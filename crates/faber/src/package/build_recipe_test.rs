@@ -42,7 +42,15 @@ fn a_missing_tool_fails_naming_the_tool() {
     let empty = OsString::from("/nonexistent-faber-path");
     let diag = require_tool_on(&words(&["frobnicate"]), Some(empty.as_os_str()), &TOOLCHAIN)
         .expect_err("not on PATH");
-    assert_eq!(diag.issue(), Some("package_demo_tool_missing"));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+    );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &diag,
+        "issue",
+        "package_demo_tool_missing"
+    ));
     assert!(
         diag.args
             .iter()

@@ -25,7 +25,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -68,15 +68,15 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "unused_import"))
-    );
+    assert!(!result.diagnostics.iter().any(|diag| {
+        matches!(
+            diag.diagnostic_id,
+            Some(DiagnosticId::WarnUnusedImport | DiagnosticId::WarnUnusedImport002)
+        )
+    }));
     let Some(Output::Rust(output)) = result.output else {
         panic!("expected rust output");
     };
@@ -124,15 +124,15 @@ class Thing {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "unused_import"))
-    );
+    assert!(!result.diagnostics.iter().any(|diag| {
+        matches!(
+            diag.diagnostic_id,
+            Some(DiagnosticId::WarnUnusedImport | DiagnosticId::WarnUnusedImport002)
+        )
+    }));
     let Some(Output::Rust(output)) = result.output else {
         panic!("expected rust output");
     };
@@ -185,7 +185,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -230,7 +230,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -269,7 +269,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -317,7 +317,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -354,7 +354,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -393,7 +393,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -422,7 +422,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -457,7 +457,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -500,7 +500,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -535,7 +535,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -572,7 +572,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -622,7 +622,7 @@ main async {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -667,7 +667,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -715,7 +715,7 @@ main async {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -763,7 +763,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -803,7 +803,7 @@ main {}
     let unknown_module = result
         .diagnostics
         .iter()
-        .find(|diag| diagnostic_has_issue(diag, "unknown_library_module"))
+        .find(|diag| diagnostic_has_id(diag, DiagnosticId::UnknownLibraryModule))
         .expect("unknown built-in library module diagnostic");
     assert!(diagnostic_has_arg(
         unknown_module,
@@ -840,7 +840,7 @@ main {
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
         diag.is_error()
-            && diagnostic_has_issue(diag, "namespace_missing_export")
+            && diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
             && diagnostic_has_arg(diag, "member", "siste")
             && diag
                 .source_line
@@ -873,7 +873,7 @@ main {{
         assert!(result.output.is_none());
         assert!(
             result.diagnostics.iter().any(|diag| diag.is_error()
-                && diagnostic_has_issue(diag, "namespace_missing_export")
+                && diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
                 && diagnostic_has_arg(diag, "member", method)
                 && diag
                     .source_line
@@ -928,7 +928,7 @@ main async {
         compile_result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = compile_result.output else {
@@ -1032,7 +1032,7 @@ main {
 
     let diagnostics = check_with_faber_seams(&Config::default(), &dir.join("faber.toml"));
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "namespace_missing_export")
+        diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
             && diagnostic_has_arg(diag, "member", "nonexistent")
     }));
 }
@@ -1076,7 +1076,7 @@ main {
         "expected wildcard library import to resolve in check, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1096,12 +1096,10 @@ main {}
 
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "kernel_import_script_mode_only"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "kernel_import_script_mode_only")
+    }));
 }
 
 #[test]
@@ -1122,7 +1120,7 @@ main {}
     let unknown_module = result
         .diagnostics
         .iter()
-        .find(|diag| diagnostic_has_issue(diag, "unknown_library_module"))
+        .find(|diag| diagnostic_has_id(diag, DiagnosticId::UnknownLibraryModule))
         .expect("unknown built-in library module diagnostic");
     assert!(diagnostic_has_arg(
         unknown_module,
@@ -1155,7 +1153,8 @@ main {}
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "old_builtin_norma_specifier")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "old_builtin_norma_specifier")
             && diagnostic_has_arg(diag, "replacement", "norma:http")
     }));
 }
@@ -1191,7 +1190,7 @@ fn salve() → string {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -1211,22 +1210,17 @@ main {}
 
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
-    assert!(result.diagnostics.iter().any(|diag| diagnostic_has_issue(
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "unknown_library_provider")
+            && diagnostic_has_arg(diag, "provider", "sqlite")
+            && diagnostic_has_arg(diag, "specifier", "sqlite:client")
+    }));
+    assert!(!result.diagnostics.iter().any(|diag| diagnostic_has_arg(
         diag,
-        "unknown_library_provider"
-    ) && diagnostic_has_arg(
-        diag, "provider", "sqlite"
-    ) && diagnostic_has_arg(
-        diag,
-        "specifier",
-        "sqlite:client"
+        "issue",
+        "package_import_unsupported_path"
     )));
-    assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "package_import_unsupported_path"))
-    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -1278,7 +1272,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1329,7 +1323,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1445,7 +1439,7 @@ main async {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {
@@ -1600,7 +1594,8 @@ main {
     let result = compile_with_faber_seams(&config_with_library_home(library_home.path()), &dir);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "missing_installed_library_source_root")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "missing_installed_library_source_root")
             && diagnostic_has_arg(diag, "provider", "altlib")
     }));
 }
@@ -1642,7 +1637,8 @@ main {
     let result = compile_with_faber_seams(&config_with_library_home(library_home.path()), &dir);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "invalid_installed_library_manifest")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "invalid_installed_library_manifest")
             && diagnostic_has_arg(diag, "provider", "altlib")
             && diagnostic_has_arg(
                 diag,
@@ -1655,11 +1651,11 @@ main {
 #[cfg(feature = "hir-rust")]
 pub(super) fn transitive_test_diagnostic_facts(
     result: &radix::module::CompileResult,
-) -> Vec<(Option<&str>, Option<&str>)> {
+) -> Vec<Option<DiagnosticId>> {
     result
         .diagnostics
         .iter()
-        .map(|diag| (diag.code, diag.issue()))
+        .map(|diag| diag.diagnostic_id)
         .collect()
 }
 
@@ -1805,18 +1801,17 @@ main {
     assert!(files.is_err(), "cycle should fail package load");
     let err = files.err().expect("diagnostics");
     assert!(err.iter().any(|diag| {
-        diagnostic_has_issue(diag, "library_import_cycle")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "library_import_cycle")
             && diagnostic_has_arg(diag, "cycle", "cycle_a -> cycle_b -> cycle_a")
     }));
 
     let result = compile_with_faber_seams(&config, &entry);
     assert!(result.output.is_none());
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "library_import_cycle"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "library_import_cycle")
+    }));
 }
 
 #[test]
@@ -1839,7 +1834,8 @@ main {
     let result = compile_with_faber_seams(&Config::default(), &entry);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "library_conflicting_aliases")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "library_conflicting_aliases")
             && diagnostic_has_arg(diag, "module", "text")
             && diagnostic_has_arg(diag, "alias", "ropes")
     }));
@@ -2120,7 +2116,7 @@ main {
     let result = compile_with_faber_seams(&config_with_library_home(library_home.path()), &entry);
     assert!(result.output.is_none());
     assert!(result.diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "namespace_missing_export")
+        diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
             && diagnostic_has_arg(diag, "member", "child.label")
     }));
 }
@@ -2279,7 +2275,7 @@ main {
     let diagnostics = check_with_faber_seams(&config, &consumer.join("src/main.fab"));
     let refused = diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some("nondum_function_for_target"))
+        .filter(|diag| diagnostic_has_id(diag, DiagnosticId::NondumFunctionForTarget))
         .count();
     assert_eq!(
         refused,
@@ -2287,7 +2283,7 @@ main {
         "expected SEM017 for the method call and the function call, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

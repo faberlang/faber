@@ -242,7 +242,10 @@ fn package_mir_links_generic_failable_namespace_call_with_error_type() {
     .unwrap_or_else(|errors| {
         panic!(
             "generic failable namespace call with a declared error type must link, got {:?}",
-            errors.iter().map(|diag| diag.issue()).collect::<Vec<_>>()
+            errors
+                .iter()
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
+                .collect::<Vec<_>>()
         )
     });
 }
@@ -544,7 +547,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!("norma:fs read_file package must lower, got {facts:?}");
     }
@@ -594,7 +597,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!("norma:fs read_file operand package must lower, got {facts:?}");
     }
@@ -641,7 +644,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!(
             "norma:fs read_file literal-in-cli-main package must lower, got {facts:?}\n{diagnostics:#?}"
@@ -693,7 +696,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!(
             "norma:fs cli operand print-only package must lower, got {facts:?}\n{diagnostics:#?}"
@@ -888,7 +891,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!("norma:time awaited sleep_async package must lower, got {facts:?}");
     }
@@ -942,7 +945,7 @@ kind = "bin"
     if let Err(diagnostics) = &result {
         let facts = diagnostics
             .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>();
         panic!("norma:fs awaited read_file_async package must lower, got {facts:?}");
     }

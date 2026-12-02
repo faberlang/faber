@@ -203,7 +203,10 @@ fn package_mir_merged_validation_carries_imported_enum_type_params() {
     .unwrap_or_else(|errors| {
         panic!(
             "cross-module generic union construction must validate, got {:?}",
-            errors.iter().map(|diag| diag.issue()).collect::<Vec<_>>()
+            errors
+                .iter()
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
+                .collect::<Vec<_>>()
         )
     });
 }
@@ -246,7 +249,10 @@ fn package_mir_merged_validation_carries_sibling_enum_type_params() {
     .unwrap_or_else(|errors| {
         panic!(
             "sibling generic union construction must validate, got {:?}",
-            errors.iter().map(|diag| diag.issue()).collect::<Vec<_>>()
+            errors
+                .iter()
+                .map(|diag| (diag.diagnostic_id, diag.issue()))
+                .collect::<Vec<_>>()
         )
     });
 }

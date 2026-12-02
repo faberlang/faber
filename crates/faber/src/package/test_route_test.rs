@@ -3,7 +3,8 @@ use super::{
     bounded_analyze_diagnostic, run_with_analyze_budget, test_route_descent,
     test_source_filter_for_input,
 };
-use crate::package::test_support::{diagnostic_has_arg, diagnostic_has_issue, test_temp_dir};
+use crate::package::test_support::{diagnostic_has_arg, diagnostic_has_id, test_temp_dir};
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::Config;
 use std::fs;
 use std::path::Path;
@@ -138,8 +139,13 @@ fn bounded_diagnostic_names_input_filter_and_descent() {
         ],
     };
     let diagnostic = bounded_analyze_diagnostic(PACKAGE_TEST_ANALYZE_BUDGET, &descent);
-    assert!(diagnostic_has_issue(
+    assert!(diagnostic_has_id(
         &diagnostic,
+        DiagnosticId::PackageBuildFailed
+    ));
+    assert!(diagnostic_has_arg(
+        &diagnostic,
+        "issue",
         "package_test_analyze_budget_exceeded"
     ));
     assert!(diagnostic_has_arg(&diagnostic, "phase", "analyze"));

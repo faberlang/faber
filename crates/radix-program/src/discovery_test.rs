@@ -1,4 +1,5 @@
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 
 // ── sanitize_crate_name ───────────────────────────────────────────────────
 
@@ -148,7 +149,10 @@ fn missing_package_input_names_path_base_and_manifest_artifact() {
 
     let diagnostic = discover_package_with_base(&input, base).expect_err("missing package");
 
-    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic.issue(), Some("package_path_missing"));
     assert_eq!(
         diagnostic
@@ -188,6 +192,7 @@ fn compiler_manifest_rejects_unknown_target_table() {
     let manifest = compiler_manifest_with_tables("\n[target.wgsl]\nbindings = \"b.toml\"\n");
     let err = validate_compiler_manifest(&manifest, Path::new("faber.toml"))
         .expect_err("an unknown [target.<key>] must fail discovery validation");
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
     assert_eq!(err.issue(), Some("package_target_table_unknown"));
 }
 

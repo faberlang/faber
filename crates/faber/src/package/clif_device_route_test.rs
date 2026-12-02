@@ -124,7 +124,10 @@ fn explicit_clif_jit_route_admits_a_non_cpu_device_and_names_an_unavailable_one(
         Err(diagnostic) => diagnostic,
         Ok(_) => panic!("an unavailable explicit device must fail closed"),
     };
-    assert_eq!(diagnostic[0].issue(), Some("E_DEVICE_UNAVAILABLE"));
+    assert_eq!(
+        diagnostic[0].diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::DeviceUnavailable)
+    );
     assert!(
         diagnostic[0]
             .args

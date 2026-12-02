@@ -4,6 +4,7 @@
 
 use super::fs;
 use super::{Config, with_interpreted_lowered_package_mir};
+use radix_module::diagnostics::DiagnosticId;
 
 const HELPER: &str = r#"+++
 locale = "en"
@@ -68,22 +69,14 @@ fn a_kernel_calling_an_imported_host_function_is_a_named_error() {
     let errors = lower("kernel-import-host", "host_mul").expect_err("host call from a kernel");
     let error = errors
         .iter()
-        .find(|error| error.code == Some("SEM008"))
-        .unwrap_or_else(|| panic!("SEM008 expected, got {errors:?}"));
+        .find(|error| error.diagnostic_id == Some(DiagnosticId::KernelHostCall))
+        .unwrap_or_else(|| panic!("KernelHostCall expected, got {errors:?}"));
     assert!(
         error
             .args
             .iter()
             .any(|arg| arg.name == "callee" && arg.value == "helper.host_mul"),
         "the diagnostic names the qualified callee: {:?}",
-        error.args
-    );
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "nucleum_host_call"),
-        "named issue: {:?}",
         error.args
     );
     assert!(

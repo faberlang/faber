@@ -113,12 +113,16 @@ kind = "bin"
     };
     // A kernel-free package, a kernel package, and a MIR validation failure must all preserve
     // their own preparation diagnostics on the stats route.
-    for (source, code, issue) in [
-        ("main { print missing }\n", "SEM008", "undefined_name"),
+    for (source, expected_id, expected_issue) in [
+        (
+            "main { print missing }\n",
+            radix::module::diagnostics::DiagnosticId::UndefinedName,
+            None,
+        ),
         (
             "@ kernel\n@ public\nfn broken() → i32 { return missing }\nmain { print 0 }\n",
-            "SEM008",
-            "undefined_name",
+            radix::module::diagnostics::DiagnosticId::UndefinedName,
+            None,
         ),
         (
             r#"kernel pick(tensor<tuple<f32, i32>, [4]> t, i32 x) → f32 {
@@ -130,8 +134,8 @@ kernel k(tensor<tuple<f32, i32>, [4]> t) → f32 {
 }
 main { print 0 }
 "#,
-            "PKG001",
-            "invalid_mir_tensor_runtime_aggregate_has_no_device_view_projection_contract",
+            radix::module::diagnostics::DiagnosticId::PackageBuildFailed,
+            Some("invalid_mir_tensor_runtime_aggregate_has_no_device_view_projection_contract"),
         ),
     ] {
         std::fs::write(&entry, source).expect("source");
@@ -149,9 +153,12 @@ main { print 0 }
             panic!("stats must preserve preparation failure");
         };
         assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == Some(code) && d.issue() == Some(issue)),
+            diagnostics.iter().any(|d| {
+                d.diagnostic_id == Some(expected_id)
+                    && expected_issue.is_none_or(|issue| {
+                        crate::package::test_support::diagnostic_has_arg(d, "issue", issue)
+                    })
+            }),
             "{diagnostics:?}"
         );
         assert!(

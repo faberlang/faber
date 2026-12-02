@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use radix::module::codegen::{OutputMode, Target};
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::locale::LocalePack;
 use radix::services::{DiagnosticMode, EmitCommand};
 
@@ -32,8 +33,7 @@ fn typescript_emit_names_test_only_input_refusal() {
     let command = emit_command(&input, Target::HirTypeScript);
     let diagnostic = emit::typescript_test_only_source_diagnostic(&command)
         .expect("test-only TypeScript input is refused");
-    assert_eq!(diagnostic.code, Some("PKG001"));
-    assert_eq!(diagnostic.issue(), Some("test_only_source"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::TestOnlySource));
 }
 
 const FORBIDDEN_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.shout()\n}\n\nmain {\n    print G\n}\n";
@@ -179,11 +179,11 @@ fn single_file_result(command: &EmitCommand, pack: Option<&LocalePack>) -> radix
     )
 }
 
-fn issues(result: &radix::CompileResult) -> Vec<String> {
+fn diagnostic_ids(result: &radix::CompileResult) -> Vec<Option<DiagnosticId>> {
     result
         .diagnostics
         .iter()
-        .filter_map(|diagnostic| diagnostic.issue().map(str::to_owned))
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -209,11 +209,9 @@ fn emit_retry_folds_imported_comptime_for_ts_and_go() {
             "{target}: expected the single-file refusal"
         );
         assert!(
-            issues(&single)
-                .iter()
-                .any(|issue| issue == "praefixum_import_unavailable"),
+            diagnostic_ids(&single).contains(&Some(DiagnosticId::ComptimeImportUnavailable)),
             "{target}: expected the structured import refusal, got {:?}",
-            issues(&single)
+            diagnostic_ids(&single)
         );
 
         let retried = emit::retry_single_file_via_package_analysis(
@@ -221,10 +219,10 @@ fn emit_retry_folds_imported_comptime_for_ts_and_go() {
             pack.as_ref(),
             single,
         );
-        let retry_issues = issues(&retried);
+        let retry_ids = diagnostic_ids(&retried);
         let output = retried
             .output
-            .unwrap_or_else(|| panic!("{target}: retry emitted nothing: {retry_issues:?}"));
+            .unwrap_or_else(|| panic!("{target}: retry emitted nothing: {retry_ids:?}"));
         let code = radix::services::output_code(output);
         assert!(
             code.contains('7'),
@@ -246,7 +244,7 @@ fn emit_retry_skips_package_analysis_for_unrelated_error() {
     let pack = code_pack(&command);
     let single = single_file_result(&command, pack.as_ref());
     assert!(single.output.is_none());
-    let expected = issues(&single);
+    let expected = diagnostic_ids(&single);
     assert!(
         !expected.is_empty(),
         "expected single-file diagnostics from the undefined name"
@@ -265,7 +263,7 @@ fn emit_retry_skips_package_analysis_for_unrelated_error() {
     );
     assert!(retried.output.is_none());
     assert_eq!(
-        issues(&retried),
+        diagnostic_ids(&retried),
         expected,
         "the unrelated error is reported once, untouched by the retry"
     );
@@ -299,14 +297,14 @@ fn emit_retry_matches_single_file_output_for_plain_imports() {
                     let pack = code_pack(&command);
 
                     let single = single_file_result(&command, pack.as_ref());
-                    let single_issues = issues(&single);
+                    let single_ids = diagnostic_ids(&single);
                     let single_code = single.output.map(radix::services::output_code);
                     let package = emit::emit_through_package_analysis(
                         emit::PackageAnalysisRetry::from(&command),
                         pack.as_ref(),
                         &plain,
                     );
-                    let package_issues = issues(&package);
+                    let package_ids = diagnostic_ids(&package);
                     let package_code = package.output.map(radix::services::output_code);
 
                     let context = format!(
@@ -317,10 +315,7 @@ fn emit_retry_matches_single_file_output_for_plain_imports() {
                             assert_eq!(single_code, package_code, "parity for {context}");
                         }
                         (None, None) => {
-                            assert_eq!(
-                                single_issues, package_issues,
-                                "refusal parity for {context}"
-                            );
+                            assert_eq!(single_ids, package_ids, "refusal parity for {context}");
                         }
                         (single_code, package_code) => {
                             panic!(
@@ -347,11 +342,9 @@ fn emit_retry_reports_forbidden_effect_once() {
     let single = single_file_result(&command, pack.as_ref());
     assert!(single.output.is_none());
     assert!(
-        issues(&single)
-            .iter()
-            .any(|issue| issue == "praefixum_import_unavailable"),
+        diagnostic_ids(&single).contains(&Some(DiagnosticId::ComptimeImportUnavailable)),
         "expected the single-file import refusal, got {:?}",
-        issues(&single)
+        diagnostic_ids(&single)
     );
 
     emit::reset_package_analysis_entries();
@@ -369,13 +362,13 @@ fn emit_retry_reports_forbidden_effect_once() {
     let forbidden = retried
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.issue() == Some("praefixum_forbidden"))
+        .filter(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::ComptimeForbidden))
         .count();
     assert_eq!(
         forbidden,
         1,
         "expected one forbidden-effect diagnostic: {:?}",
-        issues(&retried)
+        diagnostic_ids(&retried)
     );
 }
 
@@ -402,7 +395,7 @@ fn package_analysis_bindings_skip_non_wgsl_targets() {
     assert!(
         retried.output.is_some(),
         "a non-WGSL target must keep emitting through the retry: {:?}",
-        issues(&retried)
+        diagnostic_ids(&retried)
     );
 }
 
@@ -577,11 +570,7 @@ fn rust_host_worker_package_analysis_retry_preserves_policy() {
         (None, "available_parallelism()", "= 1usize; let "),
     ] {
         let refused = single_file_result(&source_command, pack.as_ref());
-        assert!(
-            issues(&refused)
-                .iter()
-                .any(|issue| issue == "praefixum_import_unavailable")
-        );
+        assert!(diagnostic_ids(&refused).contains(&Some(DiagnosticId::ComptimeImportUnavailable)));
         let retry = emit::PackageAnalysisRetry {
             host_worker_count: policy,
             ..emit::PackageAnalysisRetry::from(&lane_command)

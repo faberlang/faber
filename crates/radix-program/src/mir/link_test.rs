@@ -1,6 +1,7 @@
 //! Focused behavior tests for package-MIR linking and rewrite decisions.
 
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::hir::visit::HirVisitorMut;
 use radix_module::lexer::Span;
 
@@ -61,7 +62,10 @@ fn namespace_call_diagnostics_distinguish_member_and_nested_failures() {
         diagnostic_arg(&exported_member, "reason"),
         Some("non_function_namespace_member")
     );
-    assert_eq!(exported_member.code, Some("PKG001"));
+    assert_eq!(
+        exported_member.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic_arg(&exported_member, "member"), Some("VALUE"));
 
     let missing_member =
@@ -71,7 +75,10 @@ fn namespace_call_diagnostics_distinguish_member_and_nested_failures() {
         diagnostic_arg(&missing_member, "reason"),
         Some("namespace_member_not_exported")
     );
-    assert_eq!(missing_member.code, Some("PKG001"));
+    assert_eq!(
+        missing_member.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic_arg(&missing_member, "member"), Some("missing"));
 
     let nested_receiver = field_expr(path_expr(namespace), nested);
@@ -82,7 +89,10 @@ fn namespace_call_diagnostics_distinguish_member_and_nested_failures() {
         diagnostic_arg(&nested_call, "reason"),
         Some("nested_namespace_call")
     );
-    assert_eq!(nested_call.code, Some("PKG001"));
+    assert_eq!(
+        nested_call.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(diagnostic_arg(&nested_call, "member"), Some("child.VALUE"));
 }
 
@@ -301,7 +311,10 @@ fn linker_refusal_diagnostics_keep_issue_args_and_consumer_policy() {
         PackageMirConsumer::Interpreted,
     );
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, Some("PKG001"));
+    assert_eq!(
+        diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageFeatureNotYet)
+    );
     assert_eq!(
         diagnostic_arg(&diagnostics[0], "issue"),
         Some("package_mir_library_imports_unsupported_not_yet")
@@ -328,7 +341,10 @@ fn linker_refusal_diagnostics_keep_issue_args_and_consumer_policy() {
         PackageMirConsumer::Interpreted,
     );
     let companion = diagnostics.last().expect("companion refusal diagnostic");
-    assert_eq!(companion.code, Some("PKG001"));
+    assert_eq!(
+        companion.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
     assert_eq!(
         diagnostic_arg(companion, "issue"),
         Some("package_mir_companion_unresolved")
@@ -621,6 +637,10 @@ fn not_yet_diagnostic_issues_end_in_the_not_yet_suffix() {
     ));
     assert_eq!(diagnostics.len(), 2);
     for diagnostic in &diagnostics {
+        assert_eq!(
+            diagnostic.diagnostic_id,
+            Some(DiagnosticId::PackageFeatureNotYet)
+        );
         let issue = diagnostic_arg(diagnostic, "issue").expect("issue argument");
         assert!(
             issue.ends_with("_not_yet"),
@@ -635,6 +655,10 @@ fn not_yet_diagnostic_issues_end_in_the_not_yet_suffix() {
         "provider:module",
         "provider:companion",
         PackageMirConsumer::Interpreted,
+    );
+    assert_eq!(
+        impossible_diagnostics[0].diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
     );
     let issue = diagnostic_arg(&impossible_diagnostics[0], "issue").expect("issue argument");
     assert!(!issue.ends_with("_not_yet"), "impossible keeps {issue}");

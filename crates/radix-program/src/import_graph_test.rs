@@ -1,6 +1,7 @@
 use super::*;
 use crate::discovery::PackageSpec;
 use crate::library::{LibraryResolver, LockedLibraryPackage};
+use radix_module::diagnostics::DiagnosticId;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -153,6 +154,11 @@ fn resolve_import_local_parent_escape_rejected() {
 
     match resolve_import(&package, &resolver, &from_file, "../outside") {
         ImportResolution::Error(diag) => {
+            assert_eq!(
+                diag.diagnostic_id,
+                Some(DiagnosticId::PackageBuildFailed),
+                "{diag:?}"
+            );
             assert_eq!(diag.issue(), Some("package_import_escape"), "{diag:?}");
         }
         other => panic!("expected parent-escape rejection, got {other:?}"),
@@ -173,6 +179,11 @@ fn resolve_import_bare_escape_rejected() {
 
     match resolve_import(&package, &resolver, &from_file, "a/../../outside") {
         ImportResolution::Error(diag) => {
+            assert_eq!(
+                diag.diagnostic_id,
+                Some(DiagnosticId::PackageBuildFailed),
+                "{diag:?}"
+            );
             assert_eq!(diag.issue(), Some("package_import_escape"), "{diag:?}");
         }
         other => panic!("expected bare-escape rejection, got {other:?}"),
@@ -195,6 +206,11 @@ fn resolve_import_local_symlink_escape_rejected() {
 
     match resolve_import(&package, &resolver, &from_file, "./link") {
         ImportResolution::Error(diag) => {
+            assert_eq!(
+                diag.diagnostic_id,
+                Some(DiagnosticId::PackageBuildFailed),
+                "{diag:?}"
+            );
             assert_eq!(diag.issue(), Some("package_import_escape"), "{diag:?}");
         }
         other => panic!("expected symlink-escape rejection, got {other:?}"),
@@ -383,6 +399,7 @@ fn resolve_import_proba_specifier_is_forbidden() {
 
     match resolve_import(&package, &resolver, &from_file, "helpers.proba") {
         ImportResolution::Error(diag) => {
+            assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
             assert_eq!(diag.issue(), Some("proba_import_forbidden"));
         }
         other => panic!("expected proba-import error, got {other:?}"),
@@ -402,6 +419,7 @@ fn resolve_import_proba_local_target_is_forbidden() {
     // rejected before any local resolution runs.
     match resolve_import(&package, &resolver, &from_file, "./helpers.proba") {
         ImportResolution::Error(diag) => {
+            assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
             assert_eq!(diag.issue(), Some("proba_import_forbidden"));
         }
         other => panic!("expected proba-import error, got {other:?}"),
@@ -418,6 +436,7 @@ fn resolve_import_kernel_import_is_script_mode_only() {
 
     match resolve_import(&package, &resolver, &from_file, "faber:kernel") {
         ImportResolution::Error(diag) => {
+            assert_eq!(diag.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
             assert_eq!(diag.issue(), Some("kernel_import_script_mode_only"));
         }
         other => panic!("expected kernel-import error, got {other:?}"),
@@ -434,7 +453,7 @@ fn resolve_import_library_resolve_error_is_diagnostic() {
 
     match resolve_import(&package, &resolver, &from_file, "prov:mod") {
         ImportResolution::Error(diag) => {
-            assert_eq!(diag.issue(), Some("missing_library_home"));
+            assert_eq!(diag.diagnostic_id, Some(DiagnosticId::MissingLibraryHome));
         }
         other => panic!("expected library resolve error, got {other:?}"),
     }
@@ -609,9 +628,10 @@ fn detect_import_cycles_reports_cycle_with_diagnostic() {
 
     let diagnostics = detect_import_cycles(&package, &files);
     assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("package_import_cycle")),
+        diagnostics.iter().any(|diag| {
+            diag.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+                && diag.issue() == Some("package_import_cycle")
+        }),
         "expected an import-cycle diagnostic, got {diagnostics:?}"
     );
     let _ = fs::remove_dir_all(&root);
@@ -643,6 +663,11 @@ fn provider_specifier_invalid_diagnostic_carries_issue_and_reason() {
 
     let diagnostic = library_resolve_diagnostic(Path::new("main.fab"), err);
 
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed),
+        "the failure must stay machine-identifiable: {diagnostic:?}"
+    );
     assert_eq!(
         diagnostic.issue(),
         Some("invalid_library_specifier"),

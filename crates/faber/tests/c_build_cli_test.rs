@@ -13,6 +13,7 @@
 //! everywhere.
 #![cfg(feature = "hir-c")]
 
+use radix::module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -176,9 +177,8 @@ fn single_file_emit_keeps_the_c_import_refusal() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::CodegenUnsupportedNotYet))
         .expect("the refusal is a code-generation diagnostic");
-    assert_eq!(diagnostic.issue(), Some("c_target_unsupported_not_yet"));
     for (name, value) in [
         ("issue", "c_target_unsupported_not_yet"),
         ("construct", "import (library modules)"),

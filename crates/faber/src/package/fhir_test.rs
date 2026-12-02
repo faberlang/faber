@@ -684,10 +684,10 @@ fn strict_pack_rejects_unlisted_canonical_member_spelling() {
         Err(diagnostics) => diagnostics,
     };
     assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.code == Some("SEM004")
-                && diag.issue() == Some("namespace_missing_export")),
+        diagnostics.iter().any(|diag| {
+            diag.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::NamespaceMissingExport)
+        }),
         "canonical spelling must be rejected under the strict pack: {:?}",
         diagnostics
             .iter()
@@ -1214,10 +1214,19 @@ fn neutral_package_resolves_importer_constant_over_authored_units() {
 
     let program = analyze_with_faber_seams(&neutral, &entry).expect("neutral package analysis");
     assert!(
-        !program
-            .diagnostics
-            .iter()
-            .any(|diag| diag.code == Some("SEM060")),
+        !program.diagnostics.iter().any(|diag| {
+            matches!(
+                diag.diagnostic_id,
+                Some(
+                    radix::module::diagnostics::DiagnosticId::StaticInitializerInvalid
+                        | radix::module::diagnostics::DiagnosticId::ConstantArithmeticOverflow
+                        | radix::module::diagnostics::DiagnosticId::ConstantDeferred
+                        | radix::module::diagnostics::DiagnosticId::ConstantDependency
+                        | radix::module::diagnostics::DiagnosticId::ConstantDivisionByZero
+                        | radix::module::diagnostics::DiagnosticId::ConstantInitializerNotConstant
+                )
+            )
+        }),
         "the importer's constant must resolve without SEM060: {:?}",
         program.diagnostics
     );
@@ -1465,12 +1474,11 @@ fn loaded_package_undeclared_library_import_fails_before_codegen() {
     match result {
         Err(diagnostics) => {
             assert!(
-                diagnostics
-                    .iter()
-                    .any(|diag| crate::package::test_support::diagnostic_has_issue(
-                        diag,
-                        "fhir_dependency_unresolved"
-                    )),
+                diagnostics.iter().any(|diag| {
+                    diag.diagnostic_id
+                        == Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+                        && diagnostic_has_arg(diag, "issue", "fhir_dependency_unresolved")
+                }),
                 "expected fhir_dependency_unresolved, got {diagnostics:?}"
             );
         }

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use radix_module::diagnostics::Diagnostic;
+use radix_module::diagnostics::{Diagnostic, DiagnosticId};
 use radix_module::driver::Config;
 
 use crate::analyze::{AnalyzedProgram, analyze_package};
@@ -51,8 +51,8 @@ fn analyze(dir: &Path) -> Result<AnalyzedProgram, Vec<Diagnostic>> {
 fn duplicate(diagnostics: &[Diagnostic]) -> &Diagnostic {
     diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("ad_route_duplicate"))
-        .unwrap_or_else(|| panic!("expected ad_route_duplicate, got {diagnostics:?}"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::AdRouteDuplicate))
+        .unwrap_or_else(|| panic!("expected AdRouteDuplicate, got {diagnostics:?}"))
 }
 
 fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> &'a str {
@@ -112,7 +112,10 @@ fn duplicate_route_across_packages_names_both_definitions() {
         panic!("duplicate route across packages must fail");
     };
     let diagnostic = duplicate(&diagnostics);
-    assert_eq!(diagnostic.code, Some("SEM005"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::AdRouteDuplicate)
+    );
     assert_eq!(arg(diagnostic, "route"), "orders:list");
     let both = format!("{} {}", arg(diagnostic, "first"), arg(diagnostic, "second"));
     assert!(
@@ -152,10 +155,10 @@ fn checked_source_offsets_do_not_wrap() {
 
 // ---- A5/U10: imported handlers type the caller's conversation (D6.11) ----
 
-fn issue_present(diagnostics: &[Diagnostic], issue: &str) -> bool {
+fn id_present(diagnostics: &[Diagnostic], id: DiagnosticId) -> bool {
     diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.issue() == Some(issue))
+        .any(|diagnostic| diagnostic.diagnostic_id == Some(id))
 }
 
 fn caller_body(body: &str) -> String {
@@ -176,7 +179,7 @@ fn imported_handler_types_the_opener() {
         panic!("opener mismatch must fail");
     };
     assert!(
-        issue_present(&diagnostics, "ad_route_opener_type_mismatch"),
+        id_present(&diagnostics, DiagnosticId::AdRouteOpenerTypeMismatch),
         "{diagnostics:?}"
     );
 }
@@ -193,7 +196,7 @@ fn imported_handler_types_the_reply() {
         panic!("reply mismatch must fail");
     };
     assert!(
-        issue_present(&diagnostics, "sermo_reply_type_mismatch"),
+        id_present(&diagnostics, DiagnosticId::StreamReplyTypeMismatch),
         "{diagnostics:?}"
     );
 }

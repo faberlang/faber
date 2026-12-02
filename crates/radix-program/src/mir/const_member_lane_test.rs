@@ -16,6 +16,7 @@
 
 use super::*;
 use radix_mir_interpreter::BufferHost;
+use radix_module::diagnostics::DiagnosticId;
 
 fn write_const_member_package(
     dir: &Path,
@@ -271,11 +272,11 @@ test "module const set conversion membership" {
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("top_level_binding")),
-        "expected top_level_binding rejection: {:?}",
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::TopLevelBinding)),
+        "expected TopLevelBinding rejection: {:?}",
         diagnostics
             .iter()
-            .map(|d| (d.code, d.issue()))
+            .map(|d| (d.diagnostic_id, d.issue()))
             .collect::<Vec<_>>()
     );
 }

@@ -10,6 +10,7 @@
 //! (the `lista<numerus> ∪ textus` shape is the `ct-hole` solve's member set).
 
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::{AnalyzeRequest, Config, ModuleImportContract, Session, analyze_source};
 use radix_module::file_interface::{
     FileExportKind, InterfaceAliasExport, InterfaceGenericParam, InterfaceIndexSnapshot,
@@ -184,11 +185,9 @@ functio bad() → math.Vector<textus>
         panic!("type-for-size mismatch must fail closed");
     };
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "generic_argument_kind_mismatch")),
-        "expected generic_argument_kind_mismatch, got {diagnostics:?}"
+        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(DiagnosticId::GenericArgumentKindMismatch)),
+        "expected GenericArgumentKindMismatch, got {diagnostics:?}"
     );
 
     // Size argument in a `typus` slot must fail closed symmetrically.
@@ -202,11 +201,9 @@ functio bad() → math.Wrapper<3>
         panic!("size-for-type mismatch must fail closed");
     };
     assert!(
-        diagnostics.iter().any(|diagnostic| diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "generic_argument_kind_mismatch")),
-        "expected generic_argument_kind_mismatch, got {diagnostics:?}"
+        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(DiagnosticId::GenericArgumentKindMismatch)),
+        "expected GenericArgumentKindMismatch, got {diagnostics:?}"
     );
 }
 

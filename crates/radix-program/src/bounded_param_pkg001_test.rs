@@ -9,7 +9,7 @@
 //! diagnostic — never the empty `error[PKG001]: <file>` body this suite
 //! guards against.
 
-use radix_module::diagnostics::{Diagnostic, render_plain};
+use radix_module::diagnostics::{Diagnostic, DiagnosticId, render_plain};
 use radix_module::driver::Config;
 
 use crate::analyze::{AnalysisSeams, check_package};
@@ -105,7 +105,7 @@ fn bounded_param_exported_signature_emits_real_rendered_diagnostic() {
     assert!(
         diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("interface_export_unrepresentable")),
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::InterfaceExportUnrepresentable)),
         "the rejection must be machine-identifiable: {diagnostics:?}"
     );
 }

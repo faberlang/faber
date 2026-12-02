@@ -89,7 +89,10 @@ fn target_not_in_this_build_uses_canonical_spelling_for_every_gated_target() {
         Target::HirTypeScript,
     ] {
         let diag = super::super::target_gate::target_not_in_this_build(target);
-        assert_eq!(diag.issue(), Some("target_not_in_this_build"));
+        assert_eq!(
+            diag.diagnostic_id,
+            Some(radix::module::diagnostics::DiagnosticId::TargetNotInThisBuild)
+        );
         let reported = diag
             .args
             .iter()

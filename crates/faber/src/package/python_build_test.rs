@@ -622,7 +622,8 @@ main {
 /// identity the package graph keys on.
 #[test]
 fn python_package_refuses_colliding_module_names() {
-    use super::super::test_support::{diagnostic_has_arg, diagnostic_has_issue};
+    use super::super::test_support::{diagnostic_has_arg, diagnostic_has_id};
+    use radix::module::diagnostics::DiagnosticId;
 
     let write_unit = |dir: &std::path::Path, name: &str, module: &str, fn_name: &str| {
         fs::write(
@@ -695,7 +696,8 @@ main {
     .expect("entry");
     let (error, module_root) = build(&dir);
     let entry_collision = error.iter().any(|diag| {
-        diagnostic_has_issue(diag, "package_python_module_collision")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_python_module_collision")
             && diagnostic_has_arg(diag, "module", "main")
             && diagnostic_has_arg(diag, "file", "main.py")
     });
@@ -728,7 +730,8 @@ main {
     .expect("entry");
     let (error, module_root) = build(&dir);
     let twin_collision = error.iter().any(|diag| {
-        diagnostic_has_issue(diag, "package_module_name_collision")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "package_module_name_collision")
             && diagnostic_has_arg(diag, "module", "twin")
             && error.iter().any(|other| {
                 diagnostic_has_arg(
@@ -1128,7 +1131,8 @@ main {
 /// (the textual transform would even load the entry's own `main.py`).
 #[test]
 fn python_package_refuses_a_source_root_module() {
-    use super::super::test_support::{diagnostic_has_arg, diagnostic_has_issue};
+    use super::super::test_support::{diagnostic_has_arg, diagnostic_has_id};
+    use radix::module::diagnostics::DiagnosticId;
 
     let dir = test_temp_dir("python-root-module");
     fs::create_dir_all(dir.join("src")).expect("src");
@@ -1183,7 +1187,8 @@ main {
     .expect_err("a source-root module must be refused");
     assert!(
         error.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_python_root_module_unsupported")
+            diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(diag, "issue", "package_python_root_module_unsupported")
                 && diagnostic_has_arg(diag, "module", "__init__")
         }),
         "expected the named source-root refusal: {error:?}"
@@ -1362,10 +1367,15 @@ main {
         "a leaf the python target refuses must produce no output"
     );
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("leaf_unsupported_on_target_not_yet")),
+        result.diagnostics.iter().any(|diag| {
+            diag.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::PackageFeatureNotYet)
+                && super::super::test_support::diagnostic_has_arg(
+                    diag,
+                    "issue",
+                    "leaf_unsupported_on_target_not_yet",
+                )
+        }),
         "expected the named leaf-gate refusal, got {:?}",
         result
             .diagnostics

@@ -138,9 +138,9 @@ main {}
     let diagnostics = compile_package_metal_text(&config, &entry)
         .expect_err("a narrow-typed wide intermediate must not emit");
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("kernel_target_requirements_not_met")),
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic_has_id(diagnostic, DiagnosticId::KernelTargetRequirementsNotMet)
+        }),
         "{diagnostics:?}"
     );
 }
@@ -319,7 +319,7 @@ importa ex "./auxilium" auxilium
     assert!(single_file.output.is_none());
     assert!(
         single_file.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("CODEGEN001")
+            diagnostic_has_id(diagnostic, DiagnosticId::CodegenSourceReemissionFailed)
                 && diagnostic_has_arg(diagnostic, "category", "missing-abi-fact")
                 && diagnostic_has_arg(diagnostic, "shape", "external definition call")
         }),
@@ -688,13 +688,11 @@ entry = "main.fab"
     // package target for the fail-closed seam.
     let result = compile_with_faber_seams(&Config::default().with_target(Target::MirWgsl), &dir);
     assert!(!result.success());
-    assert!(result.diagnostics.iter().any(|d| diagnostic_has_issue(
-        d,
-        "package_target_unsupported"
-    ) || diagnostic_has_issue(
-        d,
-        "package_target_assembly_pending"
-    )));
+    assert!(result.diagnostics.iter().any(|d| {
+        diagnostic_has_id(d, DiagnosticId::PackageTargetUnsupported)
+            || (diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "package_target_assembly_pending"))
+    }));
 }
 
 #[cfg(feature = "hir-rust")]
@@ -886,10 +884,10 @@ main args args exit 0 {
     let result = compile_with_faber_seams(&Config::default().with_target(Target::HirGo), &dir);
     assert!(!result.success(), "expected compile failure on collision");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| diagnostic_has_issue(d, "package_go_func_name_collision")),
+        result.diagnostics.iter().any(|d| {
+            diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "package_go_func_name_collision")
+        }),
         "expected package_go_func_name_collision: {:?}",
         result.diagnostics
     );
@@ -1043,10 +1041,11 @@ entry = "main.fab"
         result.diagnostics
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| diagnostic_has_issue(d, "package_target_assembly_pending")),
+        !result.diagnostics.iter().any(|d| diagnostic_has_arg(
+            d,
+            "issue",
+            "package_target_assembly_pending"
+        )),
         "TS fold must not report a pending assembly: {:?}",
         result.diagnostics
     );
@@ -1120,10 +1119,10 @@ main args args exit 0 {
         compile_with_faber_seams(&Config::default().with_target(Target::HirTypeScript), &dir);
     assert!(!result.success(), "expected TS merge collision failure");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| diagnostic_has_issue(d, "package_ts_merge_collision")),
+        result.diagnostics.iter().any(|d| {
+            diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "package_ts_merge_collision")
+        }),
         "expected package_ts_merge_collision diagnostic: {:?}",
         result.diagnostics
     );

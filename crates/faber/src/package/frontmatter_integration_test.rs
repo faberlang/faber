@@ -7,9 +7,10 @@
 //! Unit-level frontmatter tests live in `frontmatter_test.rs`.
 
 use super::library_resolver_from_config;
-use super::test_support::{diagnostic_has_arg, diagnostic_has_issue, test_temp_dir};
+use super::test_support::{diagnostic_has_arg, diagnostic_has_id, test_temp_dir};
 #[cfg(feature = "hir-rust")]
 use radix::module::Output;
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::Config;
 use radix::program::analyze::AnalysisSeams;
 use radix::program::discovery::PackageSpec;
@@ -198,7 +199,7 @@ fn package_diagnostics_use_physical_frontmatter_lines() {
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == Some("SEM008"))
+        .find(|diagnostic| diagnostic_has_id(diagnostic, DiagnosticId::UndefinedName))
         .expect("undefined name diagnostic");
     assert_eq!(diagnostic.line, Some(7));
     assert_eq!(diagnostic.source_line.as_deref(), Some("    print missing"));
@@ -230,7 +231,10 @@ main {}
     let result = load_with_faber_seams(&spec, &library_resolver_from_config(&config));
     assert!(result.is_err());
     let err = result.err().expect("diagnostics");
-    assert!(err.iter().any(|diag| diag.code == Some("PARSE052")));
+    assert!(
+        err.iter()
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::InvalidFrontmatter))
+    );
 }
 
 #[test]
@@ -269,7 +273,8 @@ main {}
     assert!(result.is_err());
     let err = result.err().expect("diagnostics");
     assert!(err.iter().any(|diag| {
-        diagnostic_has_issue(diag, "frontmatter_manifest_override")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "frontmatter_manifest_override")
             && diagnostic_has_arg(diag, "frontmatter", "[build].target")
             && diagnostic_has_arg(diag, "frontmatter_value", "ts")
             && diagnostic_has_arg(diag, "manifest", "target")

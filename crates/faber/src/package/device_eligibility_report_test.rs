@@ -51,8 +51,10 @@ fn device_eligibility_report_status_reasons_dependencies_and_mode_independence()
     assert_eq!(find("generic").status, "conditional");
     for row in &explicit {
         let diagnostic = row.diagnostic();
-        assert_eq!(diagnostic.code, Some("INFO001"));
-        assert_eq!(diagnostic.issue(), Some("device_eligibility"));
+        assert_eq!(
+            diagnostic.diagnostic_id,
+            Some(radix::module::diagnostics::DiagnosticId::DeviceEligibility)
+        );
         assert!(
             diagnostic
                 .args
@@ -85,7 +87,10 @@ fn device_eligibility_report_templates_render_english_and_latin() {
     let diagnostic = rows(&analyze(DeviceMode::Explicit), Path::new("report.fab"))
         .remove(0)
         .diagnostic();
-    assert_eq!(diagnostic.code, Some("INFO001"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::DeviceEligibility)
+    );
     for locale in ["en", "la"] {
         let pack = crate::package::embedded_conversion_locale_pack(locale).expect("locale");
         let text = pack

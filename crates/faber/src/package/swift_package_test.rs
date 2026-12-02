@@ -112,8 +112,8 @@ main {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("package_swift_merge_collision")
+            diagnostic.diagnostic_id
+                == Some(radix::module::diagnostics::DiagnosticId::PackageSwiftMergeCollision)
                 && diagnostic
                     .args
                     .iter()
@@ -150,8 +150,8 @@ fn swift_package_refuses_entry_declaration_namespace_collisions() {
         assert!(result.output.is_none(), "{case}: collision emitted output");
         assert!(
             result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.code == Some("PKG001")
-                    && diagnostic.issue() == Some("package_swift_merge_collision")
+                diagnostic.diagnostic_id
+                    == Some(radix::module::diagnostics::DiagnosticId::PackageSwiftMergeCollision)
                     && diagnostic
                         .args
                         .iter()

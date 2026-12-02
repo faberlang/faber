@@ -67,8 +67,24 @@ fn missing_build_and_run_tools_are_told_apart_by_name() {
             .find(|arg| arg.name == "tool")
             .map(|arg| arg.value.clone())
     };
-    assert_eq!(tsc.issue(), Some("package_ts_tool_missing"));
-    assert_eq!(node.issue(), Some("package_ts_tool_missing"));
+    assert_eq!(
+        tsc.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+    );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &tsc,
+        "issue",
+        "package_ts_tool_missing"
+    ));
+    assert_eq!(
+        node.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+    );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &node,
+        "issue",
+        "package_ts_tool_missing"
+    ));
     assert_eq!(tool_arg(&tsc).as_deref(), Some("tsc"));
     assert_eq!(tool_arg(&node).as_deref(), Some("node"));
 }

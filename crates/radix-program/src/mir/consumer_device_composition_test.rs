@@ -652,13 +652,15 @@ fn consumer_local_cycle_fails_closed_with_named_identity() {
     .expect_err("a consumer-local device cycle must fail closed at the seam");
 
     assert!(
+        errors.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_module::diagnostics::DiagnosticId::PackageBuildFailed)
+                && diagnostic.issue() == Some("nucleum_fragment_cycle")
+        }),
+        "expected the named nucleum_fragment_cycle identity, got {:?}",
         errors
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("nucleum_fragment_cycle")),
-        "expected the named nucleum_fragment_cycle identity, got issues {:?}",
-        errors
-            .iter()
-            .filter_map(|diagnostic| diagnostic.issue())
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>()
     );
 }
@@ -689,13 +691,15 @@ fn consumer_local_budget_overflow_fails_closed_with_named_identity() {
     .expect_err("a consumer-local depth overflow must fail closed at the seam");
 
     assert!(
+        errors.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_module::diagnostics::DiagnosticId::PackageBuildFailed)
+                && diagnostic.issue() == Some("nucleum_fragment_expansion")
+        }),
+        "expected the named nucleum_fragment_expansion identity, got {:?}",
         errors
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("nucleum_fragment_expansion")),
-        "expected the named nucleum_fragment_expansion identity, got issues {:?}",
-        errors
-            .iter()
-            .filter_map(|diagnostic| diagnostic.issue())
+            .map(|diagnostic| (diagnostic.diagnostic_id, diagnostic.issue()))
             .collect::<Vec<_>>()
     );
 }

@@ -25,6 +25,7 @@
 //!
 //! Identity assertions never match rendered prose.
 
+use radix::module::diagnostics::DiagnosticId;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1264,22 +1265,22 @@ fn double_head_stays_a_named_error() {
         let diagnostic = result
             .diagnostics
             .iter()
-            .find(|diagnostic| diagnostic.issue() == Some("nucleum_double_head"))
+            .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::KernelDoubleHead))
             .unwrap_or_else(|| {
                 panic!(
                     "{label}: missing double-head diagnostic: {:?}",
                     result.diagnostics
                 )
             });
-        assert_eq!(diagnostic.code, Some("PARSE018"), "{label}");
-        assert_eq!(diagnostic.issue(), Some("nucleum_double_head"), "{label}");
         assert_eq!(
-            diagnostic.args,
-            vec![radix::diagnostics::DiagnosticArg::new(
-                "issue",
-                "nucleum_double_head",
-            )],
+            diagnostic.diagnostic_id,
+            Some(DiagnosticId::KernelDoubleHead),
             "{label}"
+        );
+        assert!(
+            diagnostic.args.iter().all(|arg| arg.name == "issue"),
+            "{label}: unexpected extra args: {:?}",
+            diagnostic.args
         );
     }
 }

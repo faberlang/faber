@@ -9,6 +9,7 @@
 
 use super::driver::with_prepared_package_mir_with_cli_mode_and_consumer;
 use super::{CliPlanningMode, Config, Diagnostic, PackageMirConsumer};
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 
 const PACKAGE_TOML: &str = "[package]\nname = \"mono-budget\"\nversion = \"1.0.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[build]\nkind = \"bin\"\n";
@@ -76,13 +77,8 @@ fn published_key_count(
 fn limit_issue(errors: &[Diagnostic]) -> String {
     errors
         .iter()
-        .filter_map(|diagnostic| {
-            diagnostic
-                .args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed))
+        .filter_map(|diagnostic| diagnostic.issue().map(str::to_owned))
         .find(|issue| issue.contains("monomorphization_limit_exceeded"))
         .unwrap_or_else(|| panic!("no monomorphization limit issue in {errors:?}"))
 }
@@ -332,10 +328,9 @@ fn monomorphization_runaway_source_refusal() {
         let errors =
             published_key_count(&entry, &[]).expect_err("growing recursion must be refused");
         assert!(
-            errors.iter().any(|error| error.code == Some("SEM011")
-                && error.args.iter().any(
-                    |arg| arg.name == "issue" && arg.value == "vacua_requires_resolved_extents"
-                )),
+            errors.iter().any(
+                |error| error.diagnostic_id == Some(DiagnosticId::VacuaRequiresResolvedExtents)
+            ),
             "expected unresolved extent refusal (imported={imported}): {errors:?}"
         );
     }

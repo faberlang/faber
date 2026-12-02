@@ -6,6 +6,7 @@
 
 use crate::analyze::analyze_package;
 use crate::test_support::{test_analysis_seams, test_temp_dir};
+use radix_module::diagnostics::DiagnosticId;
 use radix_module::driver::Config;
 use std::fs;
 use std::path::Path;
@@ -21,11 +22,11 @@ fn write(dir: &Path, relative: &str, source: &str) {
     fs::write(path, source).expect("write");
 }
 
-type ErrorFacts = (Option<String>, Vec<(String, String)>);
+type ErrorFacts = (Option<DiagnosticId>, Vec<(String, String)>);
 
 fn error_facts(diagnostic: &radix_module::Diagnostic) -> ErrorFacts {
     (
-        diagnostic.issue().map(str::to_owned),
+        diagnostic.diagnostic_id,
         diagnostic
             .args
             .iter()
@@ -113,7 +114,7 @@ fn two_default_imports_of_one_module_name_collide() {
     assert!(
         errors
             .iter()
-            .any(|(issue, _)| issue.as_deref() == Some("default_import_name_collision")),
+            .any(|(id, _)| *id == Some(DiagnosticId::DefaultImportNameCollision)),
         "{errors:?}"
     );
 }

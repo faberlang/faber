@@ -1,6 +1,7 @@
 //! Package-level conversion `via` policy validation for AIR and localized numeric-host instances.
 
 use super::*;
+use radix_module::diagnostics::DiagnosticId;
 
 fn write_package(
     dir: &std::path::Path,
@@ -61,8 +62,7 @@ main {
     .expect_err("package AIR specialization must reject incompatible conversion policy binding");
     assert!(
         errors.iter().any(|diag| {
-            diag.code.as_deref() == Some("SEM016")
-                && diag.issue() == Some("conversio_via_policy_param_mismatch")
+            diag.diagnostic_id == Some(DiagnosticId::ConversionViaPolicyParamMismatch)
                 && radix_module::diagnostics::arg_value(&diag.args, "hint") == Some("hex")
         }),
         "expected SEM016 conversio_via_policy_param_mismatch(hint=hex), got {errors:?}"
@@ -134,8 +134,7 @@ start {
     .expect_err("localized package conversion policy mismatch must be rejected");
     assert!(
         errors.iter().any(|diag| {
-            diag.code.as_deref() == Some("SEM016")
-                && diag.issue() == Some("conversio_via_policy_param_mismatch")
+            diag.diagnostic_id == Some(DiagnosticId::ConversionViaPolicyParamMismatch)
                 && radix_module::diagnostics::arg_value(&diag.args, "hint") == Some("hex")
         }),
         "expected SEM016 conversio_via_policy_param_mismatch(hint=hex), got {errors:?}"
@@ -189,8 +188,8 @@ main {
     assert!(
         errors
             .iter()
-            .any(|diag| diag.issue() == Some("reducta_unknown_operator")),
-        "expected reducta_unknown_operator, got {errors:?}"
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::ReductionUnknownOperator)),
+        "expected ReductionUnknownOperator, got {errors:?}"
     );
 
     let de_util = r#"@ öffentlich
@@ -241,8 +240,8 @@ start {
     assert!(
         errors
             .iter()
-            .any(|diag| diag.issue() == Some("sort_unknown_direction")),
-        "expected sort_unknown_direction, got {errors:?}"
+            .any(|diag| diag.diagnostic_id == Some(DiagnosticId::SortUnknownDirection)),
+        "expected SortUnknownDirection, got {errors:?}"
     );
 }
 

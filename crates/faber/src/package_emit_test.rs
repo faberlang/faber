@@ -430,10 +430,10 @@ entry = "main.fab"
     assert!(plan.host.is_none());
     let diagnostic = package_host_selection_diagnostic(&plan, &pkg.join("faber.toml"))
         .expect("missing host selection diagnostic");
-    assert!(diagnostic_has_issue(
-        &diagnostic,
-        "package_host_selection_required"
-    ));
+    assert!(
+        diagnostic_has_id(&diagnostic, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(&diagnostic, "issue", "package_host_selection_required")
+    );
 }
 
 #[cfg(feature = "hir-rust")]
@@ -617,15 +617,17 @@ fn package_host_routes_fail_closed_with_and_without_native_host() {
     // `[target.rust] host = "native"` is set, while the manifest line
     // itself still parses. `solum:*` is the shared fs leaf and is not
     // host-required (core-norma N2).
-    for (label, target_rust, issue) in [
+    for (label, target_rust, expected_id, issue) in [
         (
             "package-host-route-hostless",
             "",
+            DiagnosticId::PackageBuildFailed,
             "package_host_selection_required",
         ),
         (
             "package-host-route-native",
             "\n[target.rust]\nhost = \"native\"\n",
+            DiagnosticId::PackageFeatureNotYet,
             "host_provider_unsupported",
         ),
     ] {
@@ -653,8 +655,9 @@ fn package_host_routes_fail_closed_with_and_without_native_host() {
         let diagnostic = package_host_selection_diagnostic(&plan, &pkg.join("faber.toml"))
             .unwrap_or_else(|| panic!("{label}: host route must fail closed at plan time"));
         assert!(
-            diagnostic_has_issue(&diagnostic, issue),
-            "{label}: expected {issue}, got {diagnostic:?}"
+            diagnostic_has_id(&diagnostic, expected_id)
+                && diagnostic_has_arg(&diagnostic, "issue", issue),
+            "{label}: expected {expected_id:?} ({issue}), got {diagnostic:?}"
         );
     }
 }
@@ -697,7 +700,7 @@ main {
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     let Some(Output::Rust(output)) = result.output else {

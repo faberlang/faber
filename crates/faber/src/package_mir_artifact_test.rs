@@ -30,7 +30,7 @@ main {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["Salve, Munde!".to_owned()]);
@@ -293,7 +293,7 @@ fn artifact_harness_run_test(
                 case.name,
                 diagnostics
                     .iter()
-                    .map(|diag| (diag.code, diag.issue()))
+                    .map(|diag| diag.diagnostic_id)
                     .collect::<Vec<_>>()
             )
         });
@@ -310,7 +310,7 @@ fn artifact_harness_run_test(
             case.name,
             diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         )
     });
@@ -351,12 +351,14 @@ main {
     let diagnostics = run_mir_artifact_for_faber(&Config::default(), &artifact, &mut host)
         .expect_err("malformed package MIR artifact should fail closed");
 
-    assert!(
-        diagnostics.iter().any(|diag| diagnostic_has_issue(
-            diag,
-            "package_mir_artifact_manifest_metadata_missing"
-        ))
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(
+                diag,
+                "issue",
+                "package_mir_artifact_manifest_metadata_missing",
+            )
+    }));
     let manifest_file = artifact.manifest_path.to_string_lossy();
     assert!(
         diagnostics
@@ -593,7 +595,8 @@ fn package_fmir_text_image_rejects_bad_version_without_source_fallback() {
         .expect_err("bad version should fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -621,11 +624,10 @@ fn package_fmir_text_image_rejects_unknown_records_without_source_fallback() {
     let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
         .expect_err("unknown fmir-text records should fail closed");
 
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "fmir_text_image_parse_failed"))
-    );
+    assert!(diagnostics.iter().any(|diag| {
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_text_image_parse_failed")
+    }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
 
@@ -659,7 +661,8 @@ fn package_fmir_text_image_rejects_unknown_runtime_requirement_without_source_fa
         .expect_err("unknown fmir-text runtime requirement should fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_runtime_requirement_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_runtime_requirement_unsupported")
             && diagnostic_has_arg(diag, "format", "fmir-text")
             && diagnostic_has_arg(diag, "requirement", "host:teleport")
     }));
@@ -698,7 +701,8 @@ main args args {
         .expect_err("bad type metadata should fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_image_type_metadata_invalid")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_image_type_metadata_invalid")
             && diagnostic_has_arg(diag, "format", "fmir-text")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
@@ -1032,7 +1036,8 @@ fn package_fmir_image_rejects_bad_version_without_source_fallback() {
         .expect_err("bad fmir version should fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -1071,7 +1076,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["Ian".to_owned()]);
@@ -1116,7 +1121,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["Ian".to_owned()]);
@@ -1185,7 +1190,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec![r"line\nraw".to_owned()]);
@@ -1218,7 +1223,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![value.to_owned()]);
@@ -1249,11 +1254,11 @@ main args args {
     assert!(
         diagnostics
             .iter()
-            .any(|diag| { diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported") }),
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::PackageMirCliSurfaceUnsupported)),
         "expected CLI argument parsing diagnostic for non-numeric input, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1291,7 +1296,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["seed".to_owned(), "2".to_owned()]);
@@ -1324,7 +1329,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["3".to_owned()]);
@@ -1357,7 +1362,7 @@ main args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["2".to_owned()]);
@@ -1395,7 +1400,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1434,7 +1439,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1471,7 +1476,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1509,7 +1514,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1546,7 +1551,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1580,7 +1585,7 @@ main args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -1609,13 +1614,14 @@ main args args {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported_not_yet")
+            diagnostic_has_id(diag, DiagnosticId::PackageFeatureNotYet)
+                && diagnostic_has_arg(diag, "issue", "package_mir_cli_surface_unsupported_not_yet")
                 && diagnostic_has_arg(diag, "surface", "CLI argument parsing")
         }),
         "expected CLI argument parsing diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
 }
@@ -1644,11 +1650,11 @@ main args args {
     assert!(
         diagnostics
             .iter()
-            .any(|diag| { diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported") }),
+            .any(|diag| diagnostic_has_id(diag, DiagnosticId::PackageMirCliSurfaceUnsupported)),
         "expected CLI argument diagnostic for missing operand, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -1733,7 +1739,8 @@ main args args {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_mir_cli_surface_unsupported_not_yet")
+            diagnostic_has_id(diag, DiagnosticId::PackageFeatureNotYet)
+                && diagnostic_has_arg(diag, "issue", "package_mir_cli_surface_unsupported_not_yet")
                 && diagnostic_has_arg(
                     diag,
                     "surface",
@@ -1743,7 +1750,7 @@ main args args {
         "expected unsupported option default diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -1783,7 +1790,7 @@ fn run() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["running".to_owned()]);
@@ -1826,7 +1833,7 @@ fn run() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["Ian".to_owned()]);
@@ -1869,7 +1876,7 @@ fn run() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["7".to_owned()]);
@@ -1918,7 +1925,7 @@ fn sum() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["3".to_owned()]);
@@ -1967,7 +1974,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2021,7 +2028,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2080,7 +2087,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2130,7 +2137,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2180,7 +2187,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2230,7 +2237,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2280,7 +2287,7 @@ fn run() args args {
                 .err()
                 .unwrap_or_default()
                 .iter()
-                .map(|diag| (diag.code, diag.issue()))
+                .map(|diag| diag.diagnostic_id)
                 .collect::<Vec<_>>()
         );
         assert_eq!(host.stdout_lines, vec![expected.to_owned()]);
@@ -2329,7 +2336,7 @@ fn run() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["acme:Ian".to_owned()]);
@@ -2376,7 +2383,7 @@ fn run() args args {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["Ian".to_owned()]);
@@ -2419,7 +2426,7 @@ fn identity(string word) → string {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["salve".to_owned()]);
@@ -2469,7 +2476,7 @@ fn inter_spatia(list<string> verba) → string {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["salve munde".to_owned()]);
@@ -2524,7 +2531,7 @@ fn identity(string word) → string {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, vec!["salve".to_owned()]);
@@ -2573,13 +2580,14 @@ fn value() → int {
 
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diagnostic_has_issue(diag, "package_import_cycle")),
+        diagnostics.iter().any(|diag| {
+            diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(diag, "issue", "package_import_cycle")
+        }),
         "expected shared import cycle diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2620,13 +2628,13 @@ fn identity(string word) → string {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "import_module_private")
+            diagnostic_has_id(diag, DiagnosticId::ImportModulePrivate)
                 && diagnostic_has_arg(diag, "name", "hidden")
         }),
         "expected private shared export diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2670,13 +2678,13 @@ fn publicum() → int {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "import_module_private")
+            diagnostic_has_id(diag, DiagnosticId::ImportModulePrivate)
                 && diagnostic_has_arg(diag, "name", "occultum")
         }),
         "expected module-private diagnostic for unmarked member, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2718,13 +2726,13 @@ fn publicum() → int {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "import_module_private")
+            diagnostic_has_id(diag, DiagnosticId::ImportModulePrivate)
                 && diagnostic_has_arg(diag, "name", "secretum")
         }),
         "expected private export diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2761,13 +2769,13 @@ fn dupla(int n) → int {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "namespace_missing_export")
+            diagnostic_has_id(diag, DiagnosticId::NamespaceMissingExport)
                 && diagnostic_has_arg(diag, "member", "mathesis.dupla")
         }),
         "expected nested namespace diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -2862,7 +2870,8 @@ fn package_fmir_text_image_rejects_version_2_images() {
         .expect_err("version-2 fmir-text images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -2894,7 +2903,8 @@ fn package_fmir_text_image_rejects_future_versions() {
         .expect_err("future fmir-text versions must fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -2923,7 +2933,8 @@ fn package_fmir_image_rejects_version_2_images() {
         .expect_err("version-2 fmir images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -2952,7 +2963,8 @@ fn package_fmir_image_rejects_future_versions() {
         .expect_err("future fmir versions must fail closed");
 
     assert!(diagnostics.iter().any(|diag| {
-        diagnostic_has_issue(diag, "fmir_image_version_unsupported")
+        diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+            && diagnostic_has_arg(diag, "issue", "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
             && diagnostic_has_arg(diag, "expected", "12")
     }));
@@ -3101,7 +3113,7 @@ fn simple_loss(
         package
             .diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 
@@ -3241,7 +3253,7 @@ main {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(
@@ -3331,14 +3343,15 @@ main {
     assert_eq!(host.stdout_lines, [] as [String; 0]);
     assert!(
         diagnostics.iter().any(|diag| {
-            diagnostic_has_issue(diag, "package_mir_companion_unresolved")
+            diagnostic_has_id(diag, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(diag, "issue", "package_mir_companion_unresolved")
                 && diagnostic_has_arg(diag, "companion", "ghost")
                 && diagnostic_has_arg(diag, "import", "testgrad:gradient")
         }),
         "expected package_mir_companion_unresolved diagnostic, got {:?}",
         diagnostics
             .iter()
-            .map(|diag| (diag.code, diag.issue()))
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }
@@ -3439,7 +3452,7 @@ main {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(
@@ -3529,7 +3542,7 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, expected);
@@ -3550,7 +3563,7 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, expected);
@@ -3567,7 +3580,7 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
+            .map(|diag| (diag.diagnostic_id, diag.args.clone()))
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, expected);
@@ -3621,7 +3634,7 @@ fn run_mir_ok(config: &Config, entry: &Path, label: &str) -> Vec<String> {
             .err()
             .unwrap_or_default()
             .iter()
-            .map(|diag| (diag.code, diag.issue(), &diag.args))
+            .map(|diag| (diag.diagnostic_id, &diag.args))
             .collect::<Vec<_>>()
     );
     host.stdout_lines
@@ -4097,7 +4110,7 @@ main {
             failure
                 .diagnostics
                 .iter()
-                .map(|diag| (diag.code, diag.issue(), &diag.args))
+                .map(|diag| (diag.diagnostic_id, &diag.args))
                 .collect::<Vec<_>>()
         )
     })

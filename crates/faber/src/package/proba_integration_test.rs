@@ -4,9 +4,10 @@
 //! (not a reimplemented mini-harness).
 
 use super::library_resolver_from_config;
-use super::test_support::{diagnostic_has_arg, diagnostic_has_issue, test_temp_dir};
+use super::test_support::{diagnostic_has_arg, diagnostic_has_id, test_temp_dir};
 #[cfg(feature = "hir-rust")]
 use radix::module::Output;
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::Config;
 use radix::module::locale::LocalePack;
 use radix::program::analyze::AnalysisSeams;
@@ -292,8 +293,10 @@ fn single_file_test_entry_fails_closed_outside_test_path() {
         panic!("non-test load of .proba must fail");
     };
     assert!(
-        err.iter()
-            .any(|d| diagnostic_has_issue(d, "proba_source_build_forbidden")),
+        err.iter().any(|d| {
+            diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "proba_source_build_forbidden")
+        }),
         "expected proba_source_build_forbidden, got {:?}",
         err
     );
@@ -323,8 +326,10 @@ fn product_fab_cannot_import_test_file() {
         panic!("import of .proba must fail");
     };
     assert!(
-        err.iter()
-            .any(|d| diagnostic_has_issue(d, "proba_import_forbidden")),
+        err.iter().any(|d| {
+            diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "proba_import_forbidden")
+        }),
         "expected proba_import_forbidden: {:?}",
         err
     );
@@ -362,9 +367,11 @@ describe "b" { test "use a" { assert a.shared() ≡ 1 } }
         panic!("proba→proba import must fail");
     };
     assert!(
-        err.iter()
-            .any(|d| diagnostic_has_issue(d, "proba_import_forbidden")
-                && diagnostic_has_arg(d, "remediation", PROBA_IMPORT_REMEDIATION)),
+        err.iter().any(|d| {
+            diagnostic_has_id(d, DiagnosticId::PackageBuildFailed)
+                && diagnostic_has_arg(d, "issue", "proba_import_forbidden")
+                && diagnostic_has_arg(d, "remediation", PROBA_IMPORT_REMEDIATION)
+        }),
         "expected proba_import_forbidden with required remediation: {:?}",
         err
     );

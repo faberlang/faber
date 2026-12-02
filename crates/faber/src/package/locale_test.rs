@@ -234,8 +234,15 @@ fn missing_emit_package_path_is_a_structured_diagnostic() {
 
     let diagnostic = locale_pack_for_emit_with_diagnostic(&input, Some("th-TH"))
         .expect_err("missing package path");
-    assert_eq!(diagnostic.code, Some("PKG001"));
-    assert_eq!(diagnostic.issue(), Some("package_path_missing"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+    );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &diagnostic,
+        "issue",
+        "package_path_missing"
+    ));
     assert_eq!(diagnostic.file, missing.display().to_string());
     assert!(
         diagnostic

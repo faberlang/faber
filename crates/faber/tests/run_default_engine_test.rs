@@ -21,6 +21,7 @@
 
 #![cfg(all(feature = "run", feature = "mir-clif"))]
 
+use radix::module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -380,8 +381,7 @@ fn plain_run_with_shuffle_seed_is_refused_naming_the_interpreter_reason() {
     );
     let reason = faber_cli::engine_route::HostFallback::ShuffleSeed;
     let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
-    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
-    assert_eq!(diagnostic.issue(), Some("refused"));
+    assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::EngineRefused));
     assert!(diagnostic.args.iter().any(|arg| {
         arg.name == "detail" && arg.value == "--shuffle-seed needs the interpreter"
     }));

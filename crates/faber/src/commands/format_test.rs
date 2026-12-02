@@ -5,6 +5,7 @@ use super::format::{
     formatted_source_for_write, normalize_trailing_newline,
 };
 use faber_cli::exit_status;
+use radix::module::diagnostics::DiagnosticId;
 use radix::module::driver::faber_format::test_gate::{
     assert_canonical_idempotent_with_session, assert_canonical_reparses_with,
     canonical_format_once_with_session,
@@ -198,7 +199,7 @@ class Proba {
     let glyphs: Vec<String> = result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("PARSE030"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::ComparisonAsciiRetired))
         .filter_map(|d| {
             d.args
                 .iter()
@@ -322,7 +323,7 @@ class Proba {
     let replacements: Vec<String> = result
         .diagnostics
         .iter()
-        .filter(|d| d.code == Some("PARSE030"))
+        .filter(|d| d.diagnostic_id == Some(DiagnosticId::NeqGlyphRetired))
         .filter_map(|d| {
             d.args
                 .iter()
@@ -1165,13 +1166,9 @@ pub(crate) fn assert_invalid_frontmatter_diagnostic(path: &Path, source: &str) {
         Err(diagnostic) => diagnostic,
         Ok(_) => panic!("invalid frontmatter must be rejected"),
     };
-    assert_eq!(diagnostic.code, Some("PARSE052"));
-    assert_eq!(diagnostic.issue(), Some("invalid_frontmatter"));
-    assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "invalid_frontmatter" })
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::InvalidFrontmatter)
     );
 }
 
@@ -1292,10 +1289,7 @@ fn format_refuses_hook_loss() {
     let refusal = result
         .diagnostics
         .iter()
-        .find(|diagnostic| {
-            diagnostic.code == Some("CODEGEN006")
-                && diagnostic.issue() == Some("ast_construct_dropped")
-        })
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::AstConstructDropped))
         .expect("hook loss must have a structure-loss diagnostic");
     let lost = refusal
         .args
@@ -2614,12 +2608,15 @@ fn warning_only_exemplars_format_with_full_output() {
                 .collect::<Vec<_>>()
         );
         assert!(
-            result.diagnostics.iter().any(|d| d.code == Some("WARN013")),
-            "{example}: expected WARN013, got {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.severity, d.code, d.issue()))
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013)),
+            "{example}: expected WarnUnnecessaryMut013, got {:?}",
+            result
+                .diagnostics
+                .iter()
+                .map(|d| (d.severity, d.diagnostic_id))
                 .collect::<Vec<_>>()
         );
 
@@ -2665,7 +2662,7 @@ fn warning_only_exemplars_format_with_full_output() {
             canonical_result
                 .diagnostics
                 .iter()
-                .any(|d| d.code == Some("WARN013"))
+                .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013))
         );
         match super::format::format_single_doc_with_pack(
             &canonical_path,

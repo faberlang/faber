@@ -276,13 +276,14 @@ fn wrong_shape_initializer_on_imported_nominal_keeps_sem010() {
     let diagnostics =
         crate::analyze::check_package(&config, &entry, &crate::test_support::test_analysis_seams());
     assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_module::diagnostics::DiagnosticId::FieldInitializerTypeMismatch)
+        }),
+        "wrong-width `ln1` on `util.Box<4, 4>` must keep the structured FieldInitializerTypeMismatch rejection, got {:?}",
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("field_initializer_type_mismatch")),
-        "wrong-width `ln1` on `util.Box<4, 4>` must keep the structured SEM010 rejection, got {:?}",
-        diagnostics
-            .iter()
-            .map(|diag| diag.issue())
+            .map(|diag| diag.diagnostic_id)
             .collect::<Vec<_>>()
     );
 }

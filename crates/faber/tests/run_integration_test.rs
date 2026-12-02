@@ -2855,8 +2855,10 @@ fn assert_host_jit_declined_before_execution(
     // contract structurally here; engine_route's unit tests exercise the same producer.
     let reason = faber_cli::engine_route::HostFallback::JitDeclined("decline detail".to_owned());
     let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
-    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
-    assert_eq!(diagnostic.issue(), Some("refused"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::EngineRefused)
+    );
     assert!(
         diagnostic.args.iter().any(|arg| {
             arg.name == "detail" && arg.value == "clif-jit declined: decline detail"

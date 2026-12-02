@@ -5,7 +5,7 @@
 //! (including tolerance of product-only sections) and build-target mapping.
 
 use super::*;
-use radix_module::diagnostics::DiagnosticPhase;
+use radix_module::diagnostics::{DiagnosticId, DiagnosticPhase};
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -237,7 +237,7 @@ fn build_target_trims_spelling() {
 fn build_target_rejects_unsupported_spelling() {
     let err = manifest_build_target(Some("ada"), Path::new("faber.toml"))
         .expect_err("unsupported value must fail closed");
-    assert_eq!(err.code, Some("PKG001"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
     assert_eq!(err.issue(), Some("package_build_target_unsupported"));
     assert_eq!(
         err.args
@@ -297,7 +297,7 @@ fn build_target_rejects_internal_targets_with_the_rule_named() {
     for internal in ["stepper", "amd"] {
         let err = manifest_build_target(Some(internal), Path::new("faber.toml"))
             .expect_err("internal spelling must be rejected");
-        assert_eq!(err.code, Some("PKG001"));
+        assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
         assert_eq!(err.issue(), Some("package_build_target_internal"));
         assert_eq!(
             err.args
@@ -325,7 +325,7 @@ fn target_tables_reject_unknown_key_naming_it_and_the_accepted_spellings() {
     let manifest = manifest_with_target_tables("\n[target.wgsl]\nbindings = \"b.toml\"\n");
     let err = validate_target_tables(&manifest.target, Path::new("faber.toml"))
         .expect_err("an unknown [target.<key>] must fail validation");
-    assert_eq!(err.code, Some("PKG001"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
     assert_eq!(err.issue(), Some("package_target_table_unknown"));
     assert!(
         err.args
@@ -385,8 +385,10 @@ fn manifest_edition_rejects_empty_and_unknown_with_pkg001_issue() {
     ] {
         let err = manifest_edition(raw, path)
             .expect_err("empty or unknown edition spelling must fail manifest validation");
-        assert_eq!(err.code, Some("PKG001"));
-        assert_eq!(err.issue(), Some("package_edition_unsupported"));
+        assert_eq!(
+            err.diagnostic_id,
+            Some(DiagnosticId::PackageEditionUnsupported)
+        );
         assert!(
             err.args
                 .iter()
@@ -400,7 +402,7 @@ fn manifest_edition_rejects_empty_and_unknown_with_pkg001_issue() {
 
 #[test]
 fn manifest_diagnostics_table_validates_groups_flat_codes_and_specificity() {
-    use radix_module::diagnostics::{Diagnostic, DiagnosticId, Severity};
+    use radix_module::diagnostics::{Diagnostic, Severity};
     use std::collections::BTreeMap;
 
     let path = Path::new("faber.toml");
@@ -438,7 +440,7 @@ fn manifest_diagnostics_table_rejects_unknown_selectors_legacy_slugs_and_bad_lev
         table.insert(bad_key.to_owned(), "warn".to_owned());
         let err = validate_diagnostics_table(&table, path)
             .expect_err("unknown selector or legacy :issue slug must fail");
-        assert_eq!(err.code, Some("PKG001"));
+        assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
         assert_eq!(err.issue(), Some("package_diagnostic_selector_unknown"));
     }
 
@@ -446,7 +448,7 @@ fn manifest_diagnostics_table_rejects_unknown_selectors_legacy_slugs_and_bad_lev
     bad_level.insert("deprecated".to_owned(), "error".to_owned());
     let err =
         validate_diagnostics_table(&bad_level, path).expect_err("invalid level spelling must fail");
-    assert_eq!(err.code, Some("PKG001"));
+    assert_eq!(err.diagnostic_id, Some(DiagnosticId::PackageBuildFailed));
     assert_eq!(err.issue(), Some("package_diagnostic_level_invalid"));
 }
 

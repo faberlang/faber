@@ -72,8 +72,10 @@ fn explicit_stats_refuses_bridge_routes_before_emission() {
             let DeviceJitOutcome::Refused(diagnostics) = outcome else {
                 panic!("bridge route must refuse stats before execution");
             };
-            assert_eq!(diagnostics[0].code, Some("ENGINE001"));
-            assert_eq!(diagnostics[0].issue(), Some("refused"));
+            assert_eq!(
+                diagnostics[0].diagnostic_id,
+                Some(radix::module::diagnostics::DiagnosticId::EngineRefused)
+            );
         } else {
             assert!(matches!(outcome, DeviceJitOutcome::KernelFree));
         }

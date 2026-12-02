@@ -1,4 +1,6 @@
 use super::*;
+use crate::package::test_support::diagnostic_has_arg;
+use radix::module::diagnostics::DiagnosticId;
 
 #[test]
 fn prebuilt_archive_rides_only_with_the_feature() {
@@ -12,7 +14,15 @@ fn prebuilt_archive_rides_only_with_the_feature() {
 #[test]
 fn refuses_when_the_host_archive_is_not_embedded() {
     let diagnostic = embedded_runtime_for_host(None, "x86_64-unknown-linux-gnu").unwrap_err();
-    assert_eq!(diagnostic.issue(), Some("clif_runtime_archive_unavailable"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
+    assert!(diagnostic_has_arg(
+        &diagnostic,
+        "issue",
+        "clif_runtime_archive_unavailable"
+    ));
 }
 
 #[test]
@@ -22,7 +32,15 @@ fn refuses_an_embedded_archive_for_another_host() {
         "x86_64-unknown-linux-gnu",
     )
     .unwrap_err();
-    assert_eq!(diagnostic.issue(), Some("clif_runtime_archive_unavailable"));
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(DiagnosticId::PackageBuildFailed)
+    );
+    assert!(diagnostic_has_arg(
+        &diagnostic,
+        "issue",
+        "clif_runtime_archive_unavailable"
+    ));
 }
 
 #[test]

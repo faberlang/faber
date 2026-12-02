@@ -35,7 +35,15 @@ fn python_version_refuses_fake_old_interpreter_with_named_versions() {
     let requirement = python_requirement();
     let error = check_interpreter_requirement_at(Path::new(&interpreter), &requirement)
         .expect_err("must refuse 3.8");
-    assert_eq!(error.issue(), Some("python_version_unsupported"));
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
+    );
+    assert!(crate::package::test_support::diagnostic_has_arg(
+        &error,
+        "issue",
+        "python_version_unsupported"
+    ));
     assert!(error.args.iter().any(|argument| {
         argument.name == "required" && argument.value == requirement.minimum_version
     }));

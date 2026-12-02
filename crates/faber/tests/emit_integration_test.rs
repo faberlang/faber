@@ -796,6 +796,7 @@ fn warning_only_single_file_emit_succeeds_on_rust_and_go() {
 #[test]
 fn in_process_single_file_emit_keeps_warning_without_failing() {
     use radix::module::codegen::Target;
+    use radix::module::diagnostics::DiagnosticId;
 
     const SOURCE: &str = "fn unused() → int { return 1 }\nmain { print 0 }\n";
     let dir = temp_dir("warning-only-in-process-emit");
@@ -812,10 +813,10 @@ fn in_process_single_file_emit_keeps_warning_without_failing() {
         );
         assert!(result.output.is_some(), "{target} returned no output");
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.code == Some("WARN003") && !diagnostic.is_error() }),
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.diagnostic_id == Some(DiagnosticId::WarnUnusedFunction003)
+                    && !diagnostic.is_error()
+            }),
             "{target} should retain its unused-function warning: {:?}",
             result.diagnostics
         );

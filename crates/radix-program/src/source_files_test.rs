@@ -2,6 +2,7 @@ use super::{
     MAX_PACKAGE_SOURCE_BYTES, MAX_PACKAGE_SOURCE_FILES, is_package_source_path,
     is_proba_source_path, package_source_files,
 };
+use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::PathBuf;
 
@@ -69,11 +70,10 @@ fn package_source_files_rejects_excess_file_count() {
     }
 
     let diagnostics = package_source_files(&root, false).expect_err("file cap must fail closed");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("package_source_file_limit"))
-    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && diagnostic.issue() == Some("package_source_file_limit")
+    }));
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -87,11 +87,10 @@ fn package_source_files_rejects_excess_total_bytes() {
     drop(file);
 
     let diagnostics = package_source_files(&root, false).expect_err("byte cap must fail closed");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("package_source_byte_limit"))
-    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id == Some(DiagnosticId::PackageBuildFailed)
+            && diagnostic.issue() == Some("package_source_byte_limit")
+    }));
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -184,8 +183,10 @@ fn resolve_source_edition_precedence_and_validation() {
         .is_err()
     );
     let diag = bad_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(DiagnosticId::PackageEditionUnsupported)
+    );
 
     // 6. Non-string frontmatter edition emits PKG001 package_edition_unsupported.
     let mut int_diags = Vec::new();
@@ -200,8 +201,10 @@ fn resolve_source_edition_precedence_and_validation() {
         .is_err()
     );
     let diag = int_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(DiagnosticId::PackageEditionUnsupported)
+    );
 
     // 7. Invalid frontmatter edition still fails even when explicit CLI edition is set.
     let mut explicit_bad_diags = Vec::new();
@@ -216,6 +219,8 @@ fn resolve_source_edition_precedence_and_validation() {
         .is_err()
     );
     let diag = explicit_bad_diags.first().expect("PKG001 diagnostic");
-    assert_eq!(diag.code, Some("PKG001"));
-    assert_eq!(diag.issue(), Some("package_edition_unsupported"));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(DiagnosticId::PackageEditionUnsupported)
+    );
 }
