@@ -1,0 +1,108 @@
++++ toml
+term = "param-bits"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_bits_type", "figura", "conversio_expr", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = true
+summary = "Parameterized raw-bits types `bits[W]` (`W ∈ 1..=64`) with byte-aligned shorthands (`b8`..`b64`), exact-width bitwise operations, universal exact-width bitcasts (including `float[S, E, M] ↔ bits[S + E + M]`), `<bits B>` generics, and packed `tensor<bits[W], ...>` storage."
+syntax = "bits[W]"
+related = ["b8", "b16", "b32", "b64", "param-float", "param-int"]
+locale = "en"
+
++++ faber
+fn flip_all<bits B>(B value) → B {
+    return ¬ value
+}
+
+fn float_to_bits<size S, size E, size M>(float[S, E, M] x) → bits[S + E + M] {
+    return x ↦ bits[S + E + M]
+}
+
+fn bits_to_float<size S, size E, size M>(bits[S + E + M] raw) → float[S, E, M] {
+    return raw ↦ float[S, E, M]
+}
+
+main {
+    let bits[1] flag ← 1
+    let bits[4] nibble ← 10
+    let bits[6] six ← 42
+    let bits[12] twelve ← 2748
+    let bits[63] sixty_three ← 9223372036854775807
+    let bits[64] wide ← 16045690984503098046
+    let b8 byte_short ← 90
+    let bits[8] byte_param ← byte_short
+
+    print flag
+    print ¬ flag
+    print nibble
+    print ¬ nibble
+    print nibble ⇐ 2
+    print nibble ⇒ 1
+    print flip_all<bits[4]>(nibble)
+    print flip_all<bits[12]>(twelve)
+    print ¬ sixty_three
+    print byte_param ≡ byte_short
+    print wide
+
+    let i4 neg_one ← -1
+    let bits[4] neg_bits ↤ neg_one
+    let i4 back_i4 ↤ neg_bits
+    let u12 u12_val ← 2748
+    let bits[12] u12_bits ↤ u12_val
+    let u12 back_u12 ↤ u12_bits
+    print neg_bits
+    print back_i4
+    print u12_bits
+    print back_u12
+
+    let float[2, 1] fp4 ← -1.5
+    let bits[4] fp4_raw ← float_to_bits<size 1, size 2, size 1>(fp4)
+    let float[2, 1] fp4_back ← bits_to_float<size 1, size 2, size 1>(fp4_raw)
+    print fp4_raw
+    print fp4_back
+
+    let float[3, 2] fp6 ← 1.5
+    let bits[6] fp6_raw ← float_to_bits<size 1, size 3, size 2>(fp6)
+    let float[3, 2] fp6_back ← bits_to_float<size 1, size 3, size 2>(fp6_raw)
+    print fp6_raw
+    print fp6_back
+
+    let d64 dec_val ← 1.25
+    let bits[64] dec_raw ← dec_val ↦ b64
+    let d64 dec_back ← dec_raw ↦ d64
+    print dec_raw
+    print dec_back
+
+    mut tensor<bits[4], [4]> packed ← tensor<bits[4], [4]> {}
+    packed[[0]] ← 5
+    packed[[3]] ← 15
+    print packed[[0]]
+    print packed[[3]]
+    print six
+}
+
++++ text stdout
+0x1
+0x0
+0xa
+0x5
+0x8
+0x5
+0x5
+0x543
+0x0000000000000000
+true
+0xdeadbeefcafebabe
+0xf
+-1
+0xabc
+2748
+0xb
+-1.5
+0x0e
+1.5
+0x0000000007735940
+1.25
+0x5
+0xf
+0x2a

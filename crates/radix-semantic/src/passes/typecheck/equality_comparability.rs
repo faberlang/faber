@@ -118,7 +118,8 @@ impl TypeChecker<'_> {
             | Type::Error
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
-            | Type::SymbolicUnsigned { .. } => (false, None),
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. } => (false, None),
         }
     }
     /// Inspect stored fields after substituting an applied nominal's witnesses.

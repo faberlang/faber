@@ -86,7 +86,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ty = *inner;
         }
         Some(match self.types.get(ty) {
-            Type::Bits(width) => Cell::Raw(width.bits()),
+            Type::Bits(width) if width.is_byte_aligned() => Cell::Raw(width.bits()),
             Type::SizedNumeric(Primitive::Int, width) => match width {
                 NumericWidth::U8 => Cell::Unsigned(8),
                 NumericWidth::U16 => Cell::Unsigned(16),

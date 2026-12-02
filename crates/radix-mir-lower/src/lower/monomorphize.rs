@@ -540,6 +540,8 @@ impl RuntimeShapeConflictCollector<'_> {
             | IndexExpr::LengthRange { .. }
             | IndexExpr::Affine { .. }
             | IndexExpr::Divide { .. }
+            | IndexExpr::Add { .. }
+            | IndexExpr::Subtract { .. }
             | IndexExpr::Infer(_)
             | IndexExpr::Unspecified => true,
         }
@@ -612,6 +614,8 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
         | IndexExpr::Param(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Tuple(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => false,
@@ -663,6 +667,8 @@ fn formal_shape_expr(types: &TypeTable, witness: IndexId) -> Option<MirShapeExpr
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Tuple(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => None,
@@ -3917,6 +3923,8 @@ fn direct_runtime_carrier_source(types: &TypeTable, bound: IndexId) -> Option<Ru
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Tuple(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => None,
@@ -4210,6 +4218,10 @@ pub(super) fn resolve_parent_shape_binding(
         IndexExpr::Divide { numerator, divisor } => {
             resolve_divide_parent_shape(types, shape, *numerator, *divisor, parent_shape_bindings)
         }
+        IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => radix_types::evaluate_index_dimension(shape, types)
+            .ok()
+            .flatten()
+            .map(|_| shape),
         IndexExpr::Tuple(dims) => resolve_tuple_parent_shape(types, shape, dims, parent_shape_bindings),
         IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
     }
@@ -4325,6 +4337,8 @@ pub(super) fn literal_size_product(types: &TypeTable, index: IndexId) -> Option<
                 | IndexExpr::LengthRange { .. }
                 | IndexExpr::Affine { .. }
                 | IndexExpr::Divide { .. }
+                | IndexExpr::Add { .. }
+                | IndexExpr::Subtract { .. }
                 | IndexExpr::Tuple(_)
                 | IndexExpr::Infer(_)
                 | IndexExpr::Unspecified => None,
@@ -4334,6 +4348,8 @@ pub(super) fn literal_size_product(types: &TypeTable, index: IndexId) -> Option<
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => None,
     }
@@ -4938,6 +4954,8 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified
             if axis == 0 =>
@@ -4950,6 +4968,8 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => return None,
     };
@@ -5080,7 +5100,9 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
-        | IndexExpr::Divide { .. } => 1,
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => 1,
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,
     };
     Some((*element, rank))

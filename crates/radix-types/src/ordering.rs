@@ -72,7 +72,7 @@ pub fn ordering_kind(
             Some(OrderingKind::Integer)
         }
         // Raw bits have no numeric widening, but their unsigned pattern still has total order.
-        Type::Bits(_) => Some(OrderingKind::Integer),
+        Type::Bits(_) | Type::SymbolicBits { .. } => Some(OrderingKind::Integer),
         Type::Primitive(Primitive::Float) => Some(OrderingKind::Float),
         Type::SizedNumeric(Primitive::Float, width) if width.is_float() => {
             Some(OrderingKind::Float)

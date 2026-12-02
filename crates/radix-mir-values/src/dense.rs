@@ -510,6 +510,9 @@ pub fn packed_int_of_type(types: &TypeTable, ty: TypeId) -> Option<(u8, bool)> {
     match types.get(ty) {
         Type::Alias(_, inner) => packed_int_of_type(types, *inner),
         Type::SizedNumeric(Primitive::Int, width) => radix_mir::non_native_int_width(*width),
+        Type::Bits(radix_types::BitsWidth::Width(bits)) if (1..=63).contains(bits) => {
+            Some((*bits, false))
+        }
         _ => None,
     }
 }

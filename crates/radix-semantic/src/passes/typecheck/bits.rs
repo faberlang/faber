@@ -68,24 +68,25 @@ enum BitsConversionPeer {
     NonRaw,
 }
 
-/// Pairing identity of a raw-bits operand: a concrete width or an active `bits B` parameter.
-///
-/// Two operands pair exactly when their keys are equal, so `B op B` is legal and `B op b32`
-/// or `B op C` is `bits_operand_mismatch`, exactly like two different concrete widths.
+/// Pairing identity of a raw-bits operand: a concrete width, a `bits B` parameter,
+/// or a symbolic parameterized `bits[W]` extent.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BitsKey {
-    /// A concrete `b8`..`b64`.
+    /// A concrete `bits[1]`..`bits[64]` (including `b8`..`b64`).
     Width(BitsWidth),
     /// A rigid `bits B` parameter, whose width is fixed only per instance.
     Param(radix_lexer::Symbol),
+    /// A symbolic `bits[W]` whose width is an index expression over `size` parameters.
+    Symbolic(radix_types::IndexId),
 }
 
 impl TypeChecker<'_> {
     /// Returns the bits pairing key of `ty`, through the same normalization as
-    /// `bits_width_of`, including an active `bits B` parameter.
+    /// `bits_width_of`, including an active `bits B` parameter or symbolic `bits[W]`.
     pub(super) fn bits_key_of(&self, ty: TypeId) -> Option<BitsKey> {
         match self.types.get(self.bits_type_of(ty)) {
             Type::Bits(width) => Some(BitsKey::Width(*width)),
+            Type::SymbolicBits { width } => Some(BitsKey::Symbolic(*width)),
             Type::Param(symbol)
                 if self.numeric_param_family(*symbol)
                     == Some(radix_syntax::NumericParamKind::Bits) =>
@@ -96,9 +97,31 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether two optional bits pairing keys denote the same width (up to linear
+    /// index equivalence for symbolic widths such as `S + E + M` vs `M + E + S`).
+    fn bits_keys_equal(&self, lhs: Option<BitsKey>, rhs: Option<BitsKey>) -> bool {
+        match (lhs, rhs) {
+            (Some(BitsKey::Width(a)), Some(BitsKey::Width(b))) => a == b,
+            (Some(BitsKey::Param(a)), Some(BitsKey::Param(b))) => a == b,
+            (Some(BitsKey::Symbolic(a)), Some(BitsKey::Symbolic(b))) => {
+                radix_types::index_terms_linear_equal(a, b, self.types)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `ty` is an active `bits B` parameter.
     pub(super) fn is_bits_param_type(&self, ty: TypeId) -> bool {
         matches!(self.bits_key_of(ty), Some(BitsKey::Param(_)))
+    }
+
+    /// Whether `ty` is a `bits B` parameter or a symbolic `bits[W]` type whose
+    /// concrete width is only known at specialization.
+    pub(super) fn is_symbolic_or_param_bits_type(&self, ty: TypeId) -> bool {
+        matches!(
+            self.bits_key_of(ty),
+            Some(BitsKey::Param(_) | BitsKey::Symbolic(_))
+        )
     }
 
     /// Returns a raw-bits width through outer inference, aliases, and an access marker.
@@ -292,7 +315,7 @@ impl TypeChecker<'_> {
             | HirBinOp::Gt
             | HirBinOp::LtEq
             | HirBinOp::GtEq => {
-                if !either_error && lhs_width != rhs_width {
+                if !either_error && !self.bits_keys_equal(lhs_width, rhs_width) {
                     self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
                 }
                 // Keep the predicate's type after a mismatch so enclosing conditions do not
@@ -303,7 +326,7 @@ impl TypeChecker<'_> {
                 if either_error {
                     return Some(self.error_type);
                 }
-                if lhs_width != rhs_width {
+                if !self.bits_keys_equal(lhs_width, rhs_width) {
                     self.invalid_operand_types(BITS_OPERAND_MISMATCH, span);
                     return Some(self.error_type);
                 }
@@ -352,10 +375,12 @@ impl TypeChecker<'_> {
     ///
     /// Access markers and aliases use numeric normalization. Sized integers and binary
     /// floats, including both 16-bit float formats, have fixed widths. Unsized `numerus`
-    /// and `fractus`, decimal `d64`, and `inf` use `Unsized`. Policy-wrapped and ranged
-    /// numeric types use `NonRaw`. `None` means this peer is outside these rows and must
-    /// be left to general conversion dispatch. Does not bind inference variables or emit
-    /// diagnostics, though resolving existing substitutions may path-compress them.
+    /// Unsized `numerus` and `fractus` and `inf` use `Unsized`. Fixed-width
+    /// decimal `d64` has bit width 64 for scalar bitcasts and `NonRaw` for lists.
+    /// Policy-wrapped and ranged numeric types use `NonRaw`. `None` means this
+    /// peer is outside these rows and must be left to general conversion dispatch.
+    /// Does not bind inference variables or emit diagnostics, though resolving
+    /// existing substitutions may path-compress them.
     fn bits_conversion_peer(
         &self,
         width: BitsWidth,
@@ -372,33 +397,65 @@ impl TypeChecker<'_> {
             }
         };
         match self.types.get(other) {
-            Type::Bits(peer) => Some(same(peer.bits())),
-            Type::SizedNumeric(_, W::U8 | W::I8) => Some(same(8)),
-            Type::SizedNumeric(_, W::U16 | W::I16 | W::F16 | W::BF16) => Some(same(16)),
-            Type::SizedNumeric(_, W::U32 | W::I32 | W::F32) => Some(same(32)),
-            Type::SizedNumeric(_, W::U64 | W::I64 | W::F64) => Some(same(64)),
-            Type::SizedNumeric(Primitive::Float, W::FloatBits(format)) => {
-                let total = u32::from(format.total_bits());
-                if matches!(total, 8 | 16 | 32 | 64) {
-                    Some(same(total))
-                } else if lists {
+            Type::Bits(peer) => {
+                if lists && (width.is_non_byte() || peer.is_non_byte()) {
                     Some(BitsConversionPeer::NonRaw)
                 } else {
-                    Some(BitsConversionPeer::OtherWidth)
+                    Some(same(peer.bits()))
                 }
             }
-            Type::SizedNumeric(_, w) if w.is_non_native_int() => {
-                // Non-native integer widths have no packed list carrier (`list<uK|iK>`
-                // stays deferred), while scalar `bN ↔ uK|iK` fails as a width mismatch.
+            Type::SizedNumeric(Primitive::Int, w) if w.int_bit_width().is_some() => {
+                let bits = u32::from(w.int_bit_width().unwrap_or(0));
+                if lists && (w.is_non_native_int() || width.is_non_byte()) {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(bits))
+                }
+            }
+            Type::SizedNumeric(Primitive::Float, W::F16 | W::BF16) => {
+                if lists && width.is_non_byte() {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(16))
+                }
+            }
+            Type::SizedNumeric(Primitive::Float, W::F32) => {
+                if lists && width.is_non_byte() {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(32))
+                }
+            }
+            Type::SizedNumeric(Primitive::Float, W::F64) => {
+                if lists && width.is_non_byte() {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(64))
+                }
+            }
+            Type::SizedNumeric(Primitive::Float, W::FloatBits(format)) => {
+                let total = u32::from(format.total_bits());
+                if lists && (!matches!(total, 8 | 16 | 32 | 64) || width.is_non_byte()) {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(total))
+                }
+            }
+            Type::SizedNumeric(Primitive::Int, W::D64) => {
                 if lists {
                     Some(BitsConversionPeer::NonRaw)
                 } else {
-                    Some(BitsConversionPeer::OtherWidth)
+                    Some(same(64))
                 }
             }
-            Type::Primitive(Primitive::Float) if lists => Some(same(64)),
-            Type::SizedNumeric(_, W::D64 | W::Inf)
-            | Type::Primitive(Primitive::Int | Primitive::Float) => {
+            Type::Primitive(Primitive::Float) if lists => {
+                if width.is_non_byte() {
+                    Some(BitsConversionPeer::NonRaw)
+                } else {
+                    Some(same(64))
+                }
+            }
+            Type::SizedNumeric(_, W::Inf) | Type::Primitive(Primitive::Int | Primitive::Float) => {
                 Some(BitsConversionPeer::Unsized)
             }
             Type::ModularWord(_)
@@ -462,7 +519,7 @@ impl TypeChecker<'_> {
             return None;
         };
         let result = self.resolve_inferred_type(target);
-        if matches!(width, BitsWidth::B64) {
+        if !matches!(width, BitsWidth::B8 | BitsWidth::B16 | BitsWidth::B32) {
             self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
             return Some(self.error_type);
         }
@@ -514,16 +571,15 @@ impl TypeChecker<'_> {
         let result = self.resolve_inferred_type(target);
         let is_unsized_peer = |this: &Self, resolved: TypeId| match this.types.get(resolved) {
             Type::Primitive(Primitive::Int | Primitive::Float) => true,
-            Type::SizedNumeric(_, width) => width.is_decimal() || width.is_unbounded(),
+            Type::SizedNumeric(_, width) => width.is_unbounded(),
             _ => false,
         };
         let is_fixed_binary_peer =
             |this: &Self, resolved: TypeId, in_list: bool| match this.types.get(resolved) {
                 Type::Bits(_) => true,
                 Type::SizedNumeric(_, width) => {
-                    !width.is_decimal()
-                        && !width.is_unbounded()
-                        && !(in_list && width.is_non_native_int())
+                    !width.is_unbounded()
+                        && !(in_list && (width.is_decimal() || width.is_non_native_int()))
                 }
                 Type::Param(sym) => this.numeric_param_family(*sym).is_some(),
                 _ => false,
@@ -644,6 +700,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
     ) -> Option<TypeId> {
         let has_hint = !params.is_empty();
+        if let Some(res) = self.check_symbolic_bits_conversion(source_ty, target, params, span) {
+            return Some(res);
+        }
         let scalar = (self.bits_width_of(source_ty), self.bits_width_of(target));
         let listed = |this: &Self, ty: TypeId| match this.types.get(this.resolve_inferred_type(ty))
         {
@@ -727,5 +786,106 @@ impl TypeChecker<'_> {
         };
         self.invalid_conversion(issue, span);
         Some(self.error_type)
+    }
+
+    /// Checks scalar bitcasts involving a symbolic `bits[W]` type (for example
+    /// `float[S, E, M] ↔ bits[S + E + M]` or `signed[W] ↔ bits[W]`).
+    fn check_symbolic_bits_conversion(
+        &mut self,
+        source_ty: TypeId,
+        target: TypeId,
+        params: &[Symbol],
+        span: radix_lexer::Span,
+    ) -> Option<TypeId> {
+        let src_sym = match self.bits_key_of(source_ty) {
+            Some(BitsKey::Symbolic(w)) => Some(w),
+            _ => None,
+        };
+        let dst_sym = match self.bits_key_of(target) {
+            Some(BitsKey::Symbolic(w)) => Some(w),
+            _ => None,
+        };
+        let (bits_width, other_ty) = match (src_sym, dst_sym) {
+            (Some(w), _) => (w, target),
+            (None, Some(w)) => (w, source_ty),
+            (None, None) => return None,
+        };
+        let result = self.resolve_inferred_type(target);
+        let other = self.numeric_expected_type(self.resolve_inferred_type(other_ty));
+        if self.types.equals(other, self.error_type) {
+            return Some(self.error_type);
+        }
+        if !params.is_empty() {
+            self.invalid_conversion(BITS_VIA_CLAUSE_NOT_ALLOWED, span);
+            return Some(self.error_type);
+        }
+        let peer_width_matches = match self.types.get(other).clone() {
+            Type::SymbolicBits { width }
+            | Type::SymbolicSigned { width }
+            | Type::SymbolicUnsigned { width } => {
+                radix_types::index_terms_linear_equal(bits_width, width, self.types)
+            }
+            Type::SymbolicFloat { sign, exp, mant } => {
+                let sum_se = self.types.intern_index(radix_types::IndexExpr::Add {
+                    lhs: sign,
+                    rhs: exp,
+                });
+                let sum_sem = self.types.intern_index(radix_types::IndexExpr::Add {
+                    lhs: sum_se,
+                    rhs: mant,
+                });
+                radix_types::index_terms_linear_equal(bits_width, sum_sem, self.types)
+            }
+            Type::Bits(w) => {
+                let lit = self
+                    .types
+                    .intern_index(radix_types::IndexExpr::Literal(u64::from(w.bits())));
+                radix_types::index_terms_linear_equal(bits_width, lit, self.types)
+            }
+            Type::SizedNumeric(Primitive::Int, w) if w.int_bit_width().is_some() => {
+                let bits = u64::from(w.int_bit_width().unwrap_or(0));
+                let lit = self
+                    .types
+                    .intern_index(radix_types::IndexExpr::Literal(bits));
+                radix_types::index_terms_linear_equal(bits_width, lit, self.types)
+            }
+            Type::SizedNumeric(Primitive::Float, w) => {
+                let bits = match w {
+                    radix_types::NumericWidth::F16 | radix_types::NumericWidth::BF16 => 16,
+                    radix_types::NumericWidth::F32 => 32,
+                    radix_types::NumericWidth::F64 => 64,
+                    radix_types::NumericWidth::FloatBits(f) => u64::from(f.total_bits()),
+                    _ => 0,
+                };
+                if bits == 0 {
+                    false
+                } else {
+                    let lit = self
+                        .types
+                        .intern_index(radix_types::IndexExpr::Literal(bits));
+                    radix_types::index_terms_linear_equal(bits_width, lit, self.types)
+                }
+            }
+            Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::D64) => {
+                let lit = self.types.intern_index(radix_types::IndexExpr::Literal(64));
+                radix_types::index_terms_linear_equal(bits_width, lit, self.types)
+            }
+            Type::Param(sym) if self.numeric_param_family(sym).is_some() => true,
+            Type::SizedNumeric(_, radix_types::NumericWidth::Inf)
+            | Type::Primitive(Primitive::Int | Primitive::Float) => {
+                self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+                return Some(self.error_type);
+            }
+            _ => {
+                self.invalid_conversion(UNSUPPORTED_CONVERSION, span);
+                return Some(self.error_type);
+            }
+        };
+        if peer_width_matches {
+            Some(result)
+        } else {
+            self.invalid_conversion(BITS_CONVERSION_WIDTH_MISMATCH, span);
+            Some(self.error_type)
+        }
     }
 }

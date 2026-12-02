@@ -945,6 +945,10 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => output.push(*binding),
             IndexExpr::Affine { base, .. } => visit_index(types, *base, seen, output),
             IndexExpr::Divide { numerator, .. } => visit_index(types, *numerator, seen, output),
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                visit_index(types, *lhs, seen, output);
+                visit_index(types, *rhs, seen, output);
+            }
             IndexExpr::Tuple(dimensions) => {
                 for dimension in dimensions {
                     visit_index(types, *dimension, seen, output);
@@ -997,7 +1001,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 visit_index(types, *exp, seen_indices, output);
                 visit_index(types, *mant, seen_indices, output);
             }
-            Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+            Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } | Type::SymbolicBits { width } => {
                 visit_index(types, *width, seen_indices, output);
             }
             Type::Map(key, value)

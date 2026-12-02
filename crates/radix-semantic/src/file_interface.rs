@@ -1510,7 +1510,8 @@ fn snapshot_interface_type_inner(
         | Type::RangedFloat { .. }
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
-        | Type::SymbolicUnsigned { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. } => Err(FileInterfaceError::InferenceTypeUnsupported),
         Type::PolicyFloat(policy, width) => Ok(InterfaceTypeSnapshot::PolicyFloat(*policy, *width)),
         Type::SizedInstant(precision) => Ok(InterfaceTypeSnapshot::SizedInstans(*precision)),
         Type::Option(inner) => Ok(InterfaceTypeSnapshot::Option(Box::new(
@@ -2633,6 +2634,14 @@ fn snapshot_interface_index(
                 numerator: Box::new(snapshot_interface_index(*numerator, types, interner)?),
                 divisor: *divisor,
             })
+        }
+        IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => {
+            match radix_types::evaluate_index_dimension(index_id, types)
+                .map_err(FileInterfaceError::InvalidIndexArithmetic)?
+            {
+                Some(value) => Ok(InterfaceIndexSnapshot::Literal(value)),
+                None => Err(FileInterfaceError::InferenceTypeUnsupported),
+            }
         }
         IndexExpr::Tuple(dims) => dims
             .iter()

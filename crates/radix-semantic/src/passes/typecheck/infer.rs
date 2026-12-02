@@ -895,6 +895,27 @@ impl TypeChecker<'_> {
                 };
                 return self.types.symbolic_unsigned(width);
             }
+            (Type::SymbolicBits { width: wa }, Type::SymbolicBits { width: wb }) => {
+                if radix_types::index_terms_linear_equal(wa, wb, self.types) {
+                    return self.types.symbolic_bits(wa);
+                }
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_bits(width);
+            }
+            (Type::SymbolicBits { width: wa }, Type::Bits(width))
+            | (Type::Bits(width), Type::SymbolicBits { width: wa }) => {
+                let wb = self
+                    .types
+                    .intern_index(radix_types::IndexExpr::Literal(u64::from(width.bits())));
+                let Ok(width) = super::tensor_index::unify_tensor_shape_indices(self, wa, wb, span)
+                else {
+                    return self.error_type;
+                };
+                return self.types.symbolic_bits(width);
+            }
             (Type::SymbolicSigned { width: wa }, Type::SizedNumeric(Primitive::Int, width))
             | (Type::SizedNumeric(Primitive::Int, width), Type::SymbolicSigned { width: wa }) => {
                 if width.is_signed_int()
@@ -1349,6 +1370,9 @@ impl TypeChecker<'_> {
                 .any(|dimension| self.index_contains_length_range(*dimension)),
             IndexExpr::Affine { base, .. } => self.index_contains_length_range(*base),
             IndexExpr::Divide { numerator, .. } => self.index_contains_length_range(*numerator),
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                self.index_contains_length_range(*lhs) || self.index_contains_length_range(*rhs)
+            }
             IndexExpr::Literal(_)
             | IndexExpr::Param(_)
             | IndexExpr::Runtime(_)
@@ -1374,6 +1398,10 @@ impl TypeChecker<'_> {
             IndexExpr::Affine { base, .. } => self.index_reads_call_argument_element(*base),
             IndexExpr::Divide { numerator, .. } => {
                 self.index_reads_call_argument_element(*numerator)
+            }
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                self.index_reads_call_argument_element(*lhs)
+                    || self.index_reads_call_argument_element(*rhs)
             }
             IndexExpr::Literal(_)
             | IndexExpr::Param(_)

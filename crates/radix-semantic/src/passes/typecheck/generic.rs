@@ -1570,6 +1570,10 @@ impl TypeChecker<'_> {
                 let width = self.freshen_anonymous_index_holes(width, holes);
                 self.types.symbolic_unsigned(width)
             }
+            Type::SymbolicBits { width } => {
+                let width = self.freshen_anonymous_index_holes(width, holes);
+                self.types.symbolic_bits(width)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.freshen_anonymous_type_holes(element, holes);
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
@@ -1704,6 +1708,18 @@ impl TypeChecker<'_> {
                     self.types
                         .intern_index(IndexExpr::Divide { numerator, divisor })
                 })
+            }
+            IndexExpr::Add { lhs, rhs } => {
+                let lhs = self.freshen_anonymous_index_holes(lhs, holes);
+                let rhs = self.freshen_anonymous_index_holes(rhs, holes);
+                radix_types::add_index_terms(self.types, lhs, rhs)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Add { lhs, rhs }))
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                let lhs = self.freshen_anonymous_index_holes(lhs, holes);
+                let rhs = self.freshen_anonymous_index_holes(rhs, holes);
+                radix_types::subtract_index_terms(self.types, lhs, rhs)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Subtract { lhs, rhs }))
             }
             _ => id,
         }
@@ -1968,6 +1984,10 @@ impl TypeChecker<'_> {
                 let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
                 self.types.symbolic_unsigned(width)
             }
+            Type::SymbolicBits { width } => {
+                let width = self.substitute_index_params(width, shape_vars.as_deref_mut());
+                self.types.symbolic_bits(width)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.substitute_type_params_with_policies(
                     element,
@@ -2183,6 +2203,18 @@ impl TypeChecker<'_> {
                     self.types
                         .intern_index(IndexExpr::Divide { numerator, divisor })
                 })
+            }
+            IndexExpr::Add { lhs, rhs } => {
+                let lhs = self.substitute_index_params(lhs, Some(shape_vars));
+                let rhs = self.substitute_index_params(rhs, Some(shape_vars));
+                radix_types::add_index_terms(self.types, lhs, rhs)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Add { lhs, rhs }))
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                let lhs = self.substitute_index_params(lhs, Some(shape_vars));
+                let rhs = self.substitute_index_params(rhs, Some(shape_vars));
+                radix_types::subtract_index_terms(self.types, lhs, rhs)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Subtract { lhs, rhs }))
             }
             IndexExpr::Literal(_)
             | IndexExpr::LengthRange { .. }
@@ -3282,6 +3314,9 @@ fn type_mentions_size(
             IndexExpr::Tuple(items) => items.iter().any(|id| index_has(*id, sym, types)),
             IndexExpr::Affine { base, .. } => index_has(*base, sym, types),
             IndexExpr::Divide { numerator, .. } => index_has(*numerator, sym, types),
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                index_has(*lhs, sym, types) || index_has(*rhs, sym, types)
+            }
             _ => false,
         }
     }
@@ -3324,7 +3359,9 @@ fn type_mentions_size(
         Type::SymbolicFloat { sign, exp, mant } => {
             has_index(*sign) || has_index(*exp) || has_index(*mant)
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => has_index(*width),
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => has_index(*width),
         Type::WitnessRangedInt { lo, hi, .. } => has_index(*lo) || has_index(*hi),
         Type::Map(a, b)
         | Type::Ledger(a, b)
@@ -3410,7 +3447,8 @@ fn first_index_arithmetic_error_in_type(
             .or_else(|| check_index(*exp, seen_indices))
             .or_else(|| check_index(*mant, seen_indices)),
         radix_types::Type::SymbolicSigned { width }
-        | radix_types::Type::SymbolicUnsigned { width } => check_index(*width, seen_indices),
+        | radix_types::Type::SymbolicUnsigned { width }
+        | radix_types::Type::SymbolicBits { width } => check_index(*width, seen_indices),
         radix_types::Type::Map(key, value) => check_type(*key, seen_types, seen_indices)
             .or_else(|| check_type(*value, seen_types, seen_indices)),
         radix_types::Type::Ledger(key, value) => check_type(*key, seen_types, seen_indices)
@@ -3480,6 +3518,12 @@ fn first_index_arithmetic_error_in_index(
         IndexExpr::Divide { numerator, .. } => radix_types::evaluate_index_dimension(id, types)
             .err()
             .or_else(|| first_index_arithmetic_error_in_index(*numerator, types, seen_indices)),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            radix_types::evaluate_index_dimension(id, types)
+                .err()
+                .or_else(|| first_index_arithmetic_error_in_index(*lhs, types, seen_indices))
+                .or_else(|| first_index_arithmetic_error_in_index(*rhs, types, seen_indices))
+        }
         _ => None,
     }
 }

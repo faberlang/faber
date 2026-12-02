@@ -112,6 +112,16 @@ impl Emitter<'_> {
                     std::cmp::Ordering::Greater => Ok(format!("(({base}) + INT64_C({offset}))")),
                 }
             }
+            IndexExpr::Add { lhs, rhs } => {
+                let lhs = self.extent_text_at(*lhs, depth + 1)?;
+                let rhs = self.extent_text_at(*rhs, depth + 1)?;
+                Ok(format!("(({lhs}) + ({rhs}))"))
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                let lhs = self.extent_text_at(*lhs, depth + 1)?;
+                let rhs = self.extent_text_at(*rhs, depth + 1)?;
+                Ok(format!("(({lhs}) - ({rhs}))"))
+            }
             IndexExpr::Divide { numerator, divisor } => {
                 if *divisor == 0 {
                     return Err(not_yet("tensor shape division with a zero divisor"));

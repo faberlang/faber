@@ -212,6 +212,7 @@ scan_exclusive = "exclusive"
 [types]
 signatus = "มีเครื่องหมาย"
 insignatus = "ไม่มีเครื่องหมาย"
+bits = "บิต"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -4616,6 +4617,26 @@ help = "declare exactly one @ nucleum lane binding"
 [diagnostics.E1787]
 message = "@ nucleum lane binding '{name}' is not a valid identifier"
 help = "use a valid identifier for the lane binding"
+
+[diagnostics.E1796]
+message = "`{bits}` ต้องการความกว้างหนึ่งค่าในวงเล็บ พบ {count}"
+help = "เขียน `{bits}[W]` โดยระบุความกว้างหนึ่งค่าในช่วง `1..=64`"
+
+[diagnostics.E1797]
+message = "ความกว้างของ `{bits}` ต้องเป็นค่าคงที่"
+help = "ใช้ค่าคงที่จำนวนเต็มหรือพารามิเตอร์ขนาดในขอบเขต"
+
+[diagnostics.E1798]
+message = "ความกว้างของ `{bits}` ไม่ถูกต้อง"
+help = "ใช้ความกว้างในช่วง `1..=64`"
+
+[diagnostics.E1799]
+message = "`{bits}` เดี่ยวๆ ไม่ใช่ชนิดรูปธรรม"
+help = "เขียน `{bits}[W]` พร้อมความกว้างในช่วง `1..=64` หรือใช้ `b8`, `b16`, `b32`, `b64`"
+
+[diagnostics.E1800]
+message = "เป้าหมายยังไม่รองรับ `{bits}[W]` ที่ไม่ลงตัวกับไบต์"
+help = "ใช้ความกว้างที่ลงตัวกับไบต์ (`b8`, `b16`, `b32`, `b64`) หรือใช้เป้าหมาย CLIF / MIR interpreter"
 
 [diagnostics.I0001]
 message = "เคอร์เนล `{kernel}` ทำงานแบบอนุกรมบนอุปกรณ์ {device}"

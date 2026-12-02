@@ -1048,7 +1048,9 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
                 visitor.visit_type_expr(m);
             }
         }
-        TypeExprKind::ParamInt { width, .. } => walk_figura_expr(visitor, width),
+        TypeExprKind::ParamInt { width, .. } | TypeExprKind::ParamBits { width } => {
+            walk_figura_expr(visitor, width)
+        }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             if let Some(sign) = sign {
                 walk_figura_expr(visitor, sign);
@@ -1095,6 +1097,10 @@ fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &ShapeExpr) {
         ShapeExpr::Var(ident) => visitor.visit_ident(ident),
         ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _) => {
             walk_figura_expr(visitor, value)
+        }
+        ShapeExpr::AddExpr(lhs, rhs) | ShapeExpr::SubtractExpr(lhs, rhs) => {
+            walk_figura_expr(visitor, lhs);
+            walk_figura_expr(visitor, rhs);
         }
         ShapeExpr::Lift(extent) => match &**extent {
             LiftExtent::Infer | LiftExtent::Literal(_) | LiftExtent::Negative { .. } => {}

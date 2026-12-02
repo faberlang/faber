@@ -2013,3 +2013,65 @@ fn bracketed_container_capacities_and_list_ranges_parse() {
         );
     }
 }
+
+#[test]
+fn parses_parameterized_bits_widths_and_symbolic_sums() {
+    let result = parse_ok_la(
+        "functio f<magnitudo S, magnitudo E, magnitudo M>(bits[1] a, bits[4] b, bits[64] c, bits[S + E + M] d) → bits[1 + E + M] {}",
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    assert!(matches!(
+        &func.params[0].ty.kind,
+        TypeExprKind::ParamBits { width } if matches!(width.as_ref(), ShapeExpr::Literal(1))
+    ));
+    assert!(matches!(
+        &func.params[1].ty.kind,
+        TypeExprKind::ParamBits { width } if matches!(width.as_ref(), ShapeExpr::Literal(4))
+    ));
+    assert!(matches!(
+        &func.params[2].ty.kind,
+        TypeExprKind::ParamBits { width } if matches!(width.as_ref(), ShapeExpr::Literal(64))
+    ));
+    assert!(matches!(
+        &func.params[3].ty.kind,
+        TypeExprKind::ParamBits { width } if matches!(width.as_ref(), ShapeExpr::AddExpr(_, _))
+    ));
+    let ret = func.ret.as_ref().expect("return type");
+    assert!(matches!(
+        &ret.kind,
+        TypeExprKind::ParamBits { width } if matches!(width.as_ref(), ShapeExpr::AddExpr(_, _))
+    ));
+
+    // Bare `bits` in type position records builtin head `Bits` for semantic refusal;
+    // value-position `bits` local bindings and indexing stay unaffected.
+    let bare = parse_ok_la("functio g(bits x) → vacuum {}");
+    let StmtKind::Func(g) = &bare.program.as_ref().expect("program").statements[0].kind else {
+        panic!("expected function");
+    };
+    assert_eq!(
+        g.params[0].ty.builtin_head,
+        Some(radix_syntax::SyntaxBuiltinTypeHead::Bits)
+    );
+    let _ =
+        parse_ok_la("incipit { sit b8 bits ← 0xf0\n sit lista<b8> arr ← [bits]\n nota arr[0] }");
+
+    // Empty or multi-argument `bits[...]` emits `ParamBitsArity`.
+    for bad in [
+        "functio h(bits[] x) → vacuum {}",
+        "functio h(bits[4, 8] x) → vacuum {}",
+    ] {
+        let parsed = parse_program_la(bad);
+        assert!(
+            parsed
+                .errors
+                .iter()
+                .any(|err| err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ParamBitsArity)),
+            "expected ParamBitsArity for `{bad}`, got {:?}",
+            parsed.errors
+        );
+    }
+}

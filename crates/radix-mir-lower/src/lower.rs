@@ -3008,6 +3008,10 @@ fn index_contains_extent(
         IndexExpr::Param(_) => param_is_runtime,
         IndexExpr::Affine { base, .. } => index_contains_extent(types, *base, param_is_runtime, seen),
         IndexExpr::Divide { numerator, .. } => index_contains_extent(types, *numerator, param_is_runtime, seen),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_contains_extent(types, *lhs, param_is_runtime, seen)
+                || index_contains_extent(types, *rhs, param_is_runtime, seen)
+        }
         IndexExpr::Tuple(dimensions) => dimensions
             .iter()
             .any(|dimension| index_contains_extent(types, *dimension, param_is_runtime, seen)),
@@ -3653,6 +3657,10 @@ impl<'a> FunctionBuilder<'a> {
             }
             IndexExpr::Divide { numerator, .. } => {
                 self.body_index_contains_runtime_extent(*numerator, seen, witnessed_size_params)
+            }
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                self.body_index_contains_runtime_extent(*lhs, seen, witnessed_size_params)
+                    || self.body_index_contains_runtime_extent(*rhs, seen, witnessed_size_params)
             }
             IndexExpr::Tuple(dimensions) => dimensions
                 .iter()

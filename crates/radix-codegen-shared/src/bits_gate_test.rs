@@ -122,3 +122,49 @@ fn byte_text_conversion_is_the_eight_bit_pair_in_both_directions() {
     assert!(!is_byte_text_conversion(&types, text, units));
     assert!(!is_byte_text_conversion(&types, bytes, bytes));
 }
+
+#[test]
+fn non_byte_bits_are_admitted_on_native_and_ir_targets_and_refused_elsewhere() {
+    let mut types = TypeTable::new();
+    let _b4 = types.bits(BitsWidth::Width(4));
+
+    for admitted in [
+        Target::HirFaber,
+        Target::MirStepper,
+        Target::MirFmir,
+        Target::MirFmirBinary,
+        Target::MirClif,
+        Target::MirMetal,
+    ] {
+        assert!(
+            reject_bits_type(&types, admitted).is_ok(),
+            "expected {admitted:?} to admit bits[4]"
+        );
+    }
+
+    for refused in [
+        Target::HirRust,
+        Target::HirTypeScript,
+        Target::HirGo,
+        Target::HirC,
+        Target::HirSwift,
+        Target::HirPython,
+        Target::MirSexp,
+        Target::MirWasm,
+    ] {
+        let err = reject_bits_type(&types, refused)
+            .expect_err(&format!("expected {refused:?} to refuse bits[4]"));
+        assert!(
+            err.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "non_byte_bits_target_unsupported_not_yet"
+            }),
+            "expected non_byte_bits_target_unsupported_not_yet for {refused:?}, got {err:?}"
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "type" && arg.value == "bits[4]"),
+            "expected type=bits[4] for {refused:?}, got {err:?}"
+        );
+    }
+}

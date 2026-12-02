@@ -876,12 +876,7 @@ impl FunctionLower<'_, '_> {
             (MirUnOp::Exp | MirUnOp::Log, Rep::Float | Rep::Int) => self.exp_log(op, value, rep),
             (MirUnOp::BitNot, Rep::Int) => Ok((self.builder.ins().bnot(value), Rep::Int)),
             (MirUnOp::BitNot, Rep::Bits(width)) => {
-                let mask = if width == BitsWidth::B64 {
-                    -1
-                } else {
-                    (1i64 << width.bits()) - 1
-                };
-                let mask = self.builder.ins().iconst(types::I64, mask);
+                let mask = self.builder.ins().iconst(types::I64, width.mask_i64());
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
             (MirUnOp::BitNot, Rep::Words) => {
@@ -1462,11 +1457,7 @@ impl FunctionLower<'_, '_> {
         width: BitsWidth,
     ) -> Lowered<(Value, Rep)> {
         let bits = i64::from(width.bits());
-        let mask = if width == BitsWidth::B64 {
-            -1
-        } else {
-            (1i64 << bits) - 1
-        };
+        let mask = width.mask_i64();
         let a = self.bits_pattern(lhs.0, lhs.1, lhs.2, width)?;
         if matches!(op, MirBinOp::Shl | MirBinOp::Shr) {
             if rhs.2 != Rep::Int {

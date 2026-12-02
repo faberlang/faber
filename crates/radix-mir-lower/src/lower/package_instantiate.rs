@@ -2691,7 +2691,9 @@ fn tensor_type_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(Ty
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
-        | IndexExpr::Divide { .. } => 1,
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => 1,
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,
     };
     Some((*element, rank))
@@ -2721,6 +2723,10 @@ fn runtime_extents_are_caller_formal_axes(types: &TypeTable, index: IndexId, see
         IndexExpr::Runtime(_) => false,
         IndexExpr::Affine { base, .. } => runtime_extents_are_caller_formal_axes(types, *base, seen),
         IndexExpr::Divide { numerator, .. } => runtime_extents_are_caller_formal_axes(types, *numerator, seen),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            runtime_extents_are_caller_formal_axes(types, *lhs, seen)
+                && runtime_extents_are_caller_formal_axes(types, *rhs, seen)
+        }
         IndexExpr::Tuple(dimensions) => dimensions
             .iter()
             .all(|dimension| runtime_extents_are_caller_formal_axes(types, *dimension, seen)),

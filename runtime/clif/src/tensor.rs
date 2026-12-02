@@ -286,7 +286,7 @@ impl PackedStorage {
             }
             bits as u64
         } else {
-            if tag != TAG_INT && tag != TAG_U64 {
+            if tag != TAG_INT && tag != TAG_U64 && !crate::values::is_bits_tag(tag) {
                 return Err(trap_text::TENSOR_STORE_ELEMENT_KIND);
             }
             if tag == TAG_INT && bits < 0 {
@@ -1092,13 +1092,21 @@ impl Tensor {
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
             DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
-            DenseKind::U64 if tag == TAG_U64 || tag == TAG_INT => Ok(bits as u64),
-            DenseKind::U8 if tag == TAG_INT => u8::try_from(bits)
-                .map(u64::from)
-                .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::U32 if tag == TAG_INT => u32::try_from(bits)
-                .map(u64::from)
-                .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
+            DenseKind::U64
+                if tag == TAG_U64 || tag == TAG_INT || crate::values::is_bits_tag(tag) =>
+            {
+                Ok(bits as u64)
+            }
+            DenseKind::U8 if tag == TAG_INT || crate::values::is_bits_tag(tag) => {
+                u8::try_from(bits)
+                    .map(u64::from)
+                    .map_err(|_| NUMERUS_OVERFLOW.to_owned())
+            }
+            DenseKind::U32 if tag == TAG_INT || crate::values::is_bits_tag(tag) => {
+                u32::try_from(bits)
+                    .map(u64::from)
+                    .map_err(|_| NUMERUS_OVERFLOW.to_owned())
+            }
             DenseKind::Bool if tag == TAG_BOOL => match bits {
                 0 | 1 => Ok(bits as u64),
                 _ => Err(trap_text::TENSOR_STORE_ELEMENT_RANGE.to_owned()),

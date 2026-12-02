@@ -1030,7 +1030,8 @@ fn layout_kind_for_type(
         | Type::BoundedStack { .. }
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
-        | Type::SymbolicUnsigned { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. } => LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle),
     };
     visiting.remove(&ty);
     memo.insert(ty, kind.clone());
@@ -1373,6 +1374,9 @@ fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option
         match types.get(ty) {
             Type::Alias(_, target) => ty = *target,
             Type::SizedNumeric(Primitive::Int, width) => break non_native_int_width(*width),
+            Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) => {
+                break Some((*bits, false));
+            }
             _ => break None,
         }
     }
@@ -1501,7 +1505,9 @@ fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
-        | IndexExpr::Divide { .. } => 1,
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => 1,
         IndexExpr::Tuple(dims) => dims.len(),
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,
     };
@@ -1598,14 +1604,27 @@ pub fn non_native_int_carrier(bits: u8, signed: bool) -> MirScalarLayout {
     }
 }
 
-/// A `bN` bit word is an unsigned N-bit scalar.
+/// A `bits[W]` bit word is an unsigned scalar in its next native register (`1..=8 → U8`,
+/// `9..=16 → U16`, `17..=32 → U32`, `33..=64 → U64`).
 fn bits_layout(width: BitsWidth) -> LayoutResolution {
-    LayoutResolution::Resolved(MirLayoutKind::Scalar(match width {
+    let scalar = match width {
         BitsWidth::B8 => MirScalarLayout::U8,
         BitsWidth::B16 => MirScalarLayout::U16,
         BitsWidth::B32 => MirScalarLayout::U32,
         BitsWidth::B64 => MirScalarLayout::U64,
-    }))
+        BitsWidth::Width(bits) if (1..=63).contains(&bits) => non_native_int_carrier(bits, false),
+        BitsWidth::Width(bits) => {
+            return LayoutResolution::MissingFact(
+                format!("bits[{bits}] has no named layout arm"),
+                vec![
+                    ("reason", "no_named_layout_arm".to_owned()),
+                    ("family", "bits".to_owned()),
+                    ("width", format!("bits[{bits}]")),
+                ],
+            );
+        }
+    };
+    LayoutResolution::Resolved(MirLayoutKind::Scalar(scalar))
 }
 
 /// The layout of a `modulus`/`saturating`/ranged word: the scalar of its

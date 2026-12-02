@@ -212,6 +212,7 @@ scan_exclusive = "exclusive"
 [types]
 signatus = "có_dấu"
 insignatus = "không_dấu"
+bits = "bit"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -4607,6 +4608,26 @@ help = "declare exactly one @ nucleum lane binding"
 [diagnostics.E1787]
 message = "@ nucleum lane binding '{name}' is not a valid identifier"
 help = "use a valid identifier for the lane binding"
+
+[diagnostics.E1796]
+message = "`{bits}` cần một độ rộng trong ngoặc, nhận {count}"
+help = "viết `{bits}[W]` với một độ rộng trong `1..=64`"
+
+[diagnostics.E1797]
+message = "độ rộng của `{bits}` phải là hằng tĩnh"
+help = "dùng hằng số nguyên hoặc tham số kích thước trong phạm vi"
+
+[diagnostics.E1798]
+message = "độ rộng của `{bits}` không hợp lệ"
+help = "dùng độ rộng trong `1..=64`"
+
+[diagnostics.E1799]
+message = "`{bits}` trần không phải là kiểu cụ thể"
+help = "viết `{bits}[W]` với độ rộng rõ ràng trong `1..=64`, hoặc dùng `b8`, `b16`, `b32`, `b64`"
+
+[diagnostics.E1800]
+message = "đích chưa hỗ trợ `{bits}[W]` không căn theo byte"
+help = "dùng độ rộng căn theo byte (`b8`, `b16`, `b32`, `b64`) hoặc chọn CLIF / trình thông dịch MIR"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` chạy tuần tự trên thiết bị {device}"

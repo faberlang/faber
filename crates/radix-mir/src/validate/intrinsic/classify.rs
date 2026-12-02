@@ -141,7 +141,9 @@ impl Validator<'_, '_> {
                 | IndexExpr::Runtime(_)
                 | IndexExpr::LengthRange { .. }
                 | IndexExpr::Affine { .. }
-                | IndexExpr::Divide { .. } => Some(1),
+                | IndexExpr::Divide { .. }
+                | IndexExpr::Add { .. }
+                | IndexExpr::Subtract { .. } => Some(1),
                 IndexExpr::Tuple(dims) => Some(dims.len()),
                 IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
             },

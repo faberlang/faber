@@ -150,6 +150,12 @@ pub enum IndexExpr {
     Infer(IndexVar),
     /// Internal sentinel for an omitted shape; not a scalar extent or an inference proof.
     Unspecified,
+    /// Sum of two natural-number index terms (`S + E`, `S + E + M`).
+    /// Appended to preserve earlier serialized discriminants.
+    Add { lhs: IndexId, rhs: IndexId },
+    /// Difference of two natural-number index terms (`W - S`).
+    /// Appended to preserve earlier serialized discriminants.
+    Subtract { lhs: IndexId, rhs: IndexId },
 }
 
 /// Failure while evaluating or constructing natural-number index arithmetic.
@@ -213,6 +219,26 @@ pub fn evaluate_index_dimension(
                 return Err(IndexArithmeticError::NonIntegral);
             }
             Ok(Some(numerator / *divisor))
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = evaluate_index_dimension(*lhs, types)?;
+            let rhs = evaluate_index_dimension(*rhs, types)?;
+            let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+                return Ok(None);
+            };
+            lhs.checked_add(rhs)
+                .ok_or(IndexArithmeticError::Overflow)
+                .map(Some)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = evaluate_index_dimension(*lhs, types)?;
+            let rhs = evaluate_index_dimension(*rhs, types)?;
+            let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+                return Ok(None);
+            };
+            lhs.checked_sub(rhs)
+                .ok_or(IndexArithmeticError::Negative)
+                .map(Some)
         }
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
@@ -296,6 +322,163 @@ pub fn compose_index_affine_constant(
     }
 }
 
+/// Add two scalar index terms, folding concrete operands and normalizing literal
+/// offsets onto [`IndexExpr::Affine`].
+///
+/// # Errors
+/// Returns an error for non-scalar operands or concrete arithmetic overflow.
+pub fn add_index_terms(
+    types: &mut crate::TypeTable,
+    lhs: IndexId,
+    rhs: IndexId,
+) -> Result<IndexId, IndexArithmeticError> {
+    if matches!(
+        types.get_index(lhs),
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified
+    ) || matches!(
+        types.get_index(rhs),
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified
+    ) {
+        return Err(IndexArithmeticError::NotScalar);
+    }
+    if let IndexExpr::Literal(c) = types.get_index(rhs) {
+        return compose_index_affine_constant(types, lhs, i128::from(*c));
+    }
+    if let IndexExpr::Literal(c) = types.get_index(lhs) {
+        return compose_index_affine_constant(types, rhs, i128::from(*c));
+    }
+    let term = types.intern_index(IndexExpr::Add { lhs, rhs });
+    match evaluate_index_dimension(term, types)? {
+        Some(value) => Ok(types.intern_index(IndexExpr::Literal(value))),
+        None => Ok(term),
+    }
+}
+
+/// Subtract one scalar index term from another, folding concrete operands and
+/// normalizing a literal right-hand side onto [`IndexExpr::Affine`].
+///
+/// # Errors
+/// Returns an error for non-scalar operands or a concrete negative/overflowing result.
+pub fn subtract_index_terms(
+    types: &mut crate::TypeTable,
+    lhs: IndexId,
+    rhs: IndexId,
+) -> Result<IndexId, IndexArithmeticError> {
+    if matches!(
+        types.get_index(lhs),
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified
+    ) || matches!(
+        types.get_index(rhs),
+        IndexExpr::Tuple(_) | IndexExpr::Unspecified
+    ) {
+        return Err(IndexArithmeticError::NotScalar);
+    }
+    if let IndexExpr::Literal(c) = types.get_index(rhs) {
+        return compose_index_affine_constant(types, lhs, -i128::from(*c));
+    }
+    let term = types.intern_index(IndexExpr::Subtract { lhs, rhs });
+    match evaluate_index_dimension(term, types)? {
+        Some(value) => Ok(types.intern_index(IndexExpr::Literal(value))),
+        None => Ok(term),
+    }
+}
+
+/// Compare two scalar index terms up to additive commutativity, associativity,
+/// and constant folding (for example `S + E + M == M + E + S` and `1 + E + M == E + M + 1`).
+#[must_use]
+pub fn index_terms_linear_equal(a: IndexId, b: IndexId, types: &crate::TypeTable) -> bool {
+    if types.index_equals(a, b) {
+        return true;
+    }
+    let mut terms_a = Vec::new();
+    let mut const_a = 0_i128;
+    if !collect_linear_terms(a, 1, types, &mut terms_a, &mut const_a) {
+        return false;
+    }
+    let mut terms_b = Vec::new();
+    let mut const_b = 0_i128;
+    if !collect_linear_terms(b, 1, types, &mut terms_b, &mut const_b) {
+        return false;
+    }
+    if const_a != const_b {
+        return false;
+    }
+    let mut net: Vec<(IndexId, i128)> = Vec::new();
+    for (id, coeff) in terms_a {
+        add_linear_coeff(&mut net, id, coeff, types);
+    }
+    for (id, coeff) in terms_b {
+        add_linear_coeff(&mut net, id, -coeff, types);
+    }
+    net.into_iter().all(|(_, coeff)| coeff == 0)
+}
+
+fn add_linear_coeff(
+    terms: &mut Vec<(IndexId, i128)>,
+    id: IndexId,
+    delta: i128,
+    types: &crate::TypeTable,
+) {
+    if delta == 0 {
+        return;
+    }
+    if let Some((_, coeff)) = terms
+        .iter_mut()
+        .find(|(existing, _)| types.index_equals(*existing, id))
+    {
+        *coeff += delta;
+    } else {
+        terms.push((id, delta));
+    }
+}
+
+fn collect_linear_terms(
+    id: IndexId,
+    sign: i128,
+    types: &crate::TypeTable,
+    terms: &mut Vec<(IndexId, i128)>,
+    constant: &mut i128,
+) -> bool {
+    match types.get_index(id) {
+        IndexExpr::Literal(v) => {
+            let Some(scaled) = i128::from(*v).checked_mul(sign) else {
+                return false;
+            };
+            let Some(next) = constant.checked_add(scaled) else {
+                return false;
+            };
+            *constant = next;
+            true
+        }
+        IndexExpr::Affine { base, offset } => {
+            let Some(scaled) = offset.checked_mul(sign) else {
+                return false;
+            };
+            let Some(next) = constant.checked_add(scaled) else {
+                return false;
+            };
+            *constant = next;
+            collect_linear_terms(*base, sign, types, terms, constant)
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            collect_linear_terms(*lhs, sign, types, terms, constant)
+                && collect_linear_terms(*rhs, sign, types, terms, constant)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            collect_linear_terms(*lhs, sign, types, terms, constant)
+                && collect_linear_terms(*rhs, -sign, types, terms, constant)
+        }
+        IndexExpr::Param(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Infer(_) => {
+            terms.push((id, sign));
+            true
+        }
+        IndexExpr::Tuple(_) | IndexExpr::LengthRange { .. } | IndexExpr::Unspecified => false,
+    }
+}
+
 /// Divide an index term by a positive constant, folding known values and
 /// retaining a structured exact-division obligation for symbolic terms.
 ///
@@ -363,7 +546,11 @@ impl IndexExpr {
 #[must_use]
 pub fn i64s_from_literal_index(index_id: IndexId, types: &crate::TypeTable) -> Option<Vec<i64>> {
     match types.get_index(index_id) {
-        IndexExpr::Literal(_) | IndexExpr::Affine { .. } | IndexExpr::Divide { .. } => Some(vec![
+        IndexExpr::Literal(_)
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => Some(vec![
             i64::try_from(evaluate_index_dimension(index_id, types).ok()??).ok()?,
         ]),
         IndexExpr::Tuple(dims) => dims
@@ -452,6 +639,8 @@ fn dims_from_shape(shape_id: IndexId, types: &crate::TypeTable) -> Vec<IndexId> 
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_) => vec![shape_id],
         IndexExpr::Unspecified => vec![],
     }

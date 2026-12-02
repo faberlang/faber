@@ -94,3 +94,88 @@ fn symbolic_param_int_hir_lowering() {
     }
     assert!(lowerer.take_errors().is_empty());
 }
+
+#[test]
+fn concrete_and_symbolic_param_bits_hir_lowering_and_refusals() {
+    let mut resolver = Resolver::new();
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let s = interner.intern("S");
+    let e = interner.intern("E");
+    let m = interner.intern("M");
+    let mut lowerer =
+        Lowerer::new_with_contracts(&mut resolver, &mut types, &mut interner, None, None, None);
+    let expr = |width| TypeExpr {
+        nullable: false,
+        mode: None,
+        kind: TypeExprKind::ParamBits {
+            width: Box::new(width),
+        },
+        builtin_head: None,
+        span: Span::new(0, 1),
+        form: radix_syntax::TypeFormLevel::LONG,
+        iuncta_label: None,
+    };
+
+    for (bits, expected) in [
+        (1, radix_types::BitsWidth::Width(1)),
+        (4, radix_types::BitsWidth::Width(4)),
+        (6, radix_types::BitsWidth::Width(6)),
+        (8, radix_types::BitsWidth::B8),
+        (16, radix_types::BitsWidth::B16),
+        (32, radix_types::BitsWidth::B32),
+        (63, radix_types::BitsWidth::Width(63)),
+        (64, radix_types::BitsWidth::B64),
+    ] {
+        let ty = lowerer.lower_type(&expr(ShapeExpr::Literal(bits)));
+        assert_eq!(lowerer.types.get(ty), &Type::Bits(expected));
+    }
+
+    for (width, issue) in [
+        (ShapeExpr::Literal(0), "param_bits_invalid_width"),
+        (ShapeExpr::Literal(65), "param_bits_invalid_width"),
+        (ShapeExpr::Infer, "param_bits_extent_not_static"),
+    ] {
+        let ty = lowerer.lower_type(&expr(width));
+        assert_eq!(lowerer.types.get(ty), &Type::Error);
+        let errors = lowerer.take_errors();
+        assert_eq!(errors.len(), 1);
+        assert!(
+            errors[0]
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == issue),
+            "expected issue {issue}, got {:?}",
+            errors[0]
+        );
+    }
+
+    // Symbolic `bits[S + E + M]` lowers to `Type::SymbolicBits` over `IndexExpr::Add`.
+    lowerer.push_type_params([
+        (radix_hir::DefId(0), s, radix_syntax::GenericParamKind::Size),
+        (radix_hir::DefId(1), e, radix_syntax::GenericParamKind::Size),
+        (radix_hir::DefId(2), m, radix_syntax::GenericParamKind::Size),
+    ]);
+    let sem_shape = ShapeExpr::AddExpr(
+        Box::new(ShapeExpr::AddExpr(
+            Box::new(ShapeExpr::Var(radix_syntax::Ident {
+                name: s,
+                span: Span::new(0, 1),
+            })),
+            Box::new(ShapeExpr::Var(radix_syntax::Ident {
+                name: e,
+                span: Span::new(0, 1),
+            })),
+        )),
+        Box::new(ShapeExpr::Var(radix_syntax::Ident {
+            name: m,
+            span: Span::new(0, 1),
+        })),
+    );
+    let sym_ty = lowerer.lower_param_bits_type(&sem_shape);
+    assert!(matches!(
+        lowerer.types.get(sym_ty),
+        Type::SymbolicBits { .. }
+    ));
+    assert!(lowerer.take_errors().is_empty());
+}

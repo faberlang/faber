@@ -940,25 +940,11 @@ impl FunctionLower<'_, '_> {
                 self.apply_float_store_policy(stored, stored, site, conversion.target_ty)?
             }
             (Rep::Bits(from), Rep::Int) => {
-                let mask = self.builder.ins().iconst(
-                    types::I64,
-                    if from == BitsWidth::B64 {
-                        -1
-                    } else {
-                        (1_i64 << from.bits()) - 1
-                    },
-                );
+                let mask = self.builder.ins().iconst(types::I64, from.mask_i64());
                 self.builder.ins().band(value, mask)
             }
             (Rep::Int, Rep::Bits(to)) => {
-                let mask = self.builder.ins().iconst(
-                    types::I64,
-                    if to == BitsWidth::B64 {
-                        -1
-                    } else {
-                        (1_i64 << to.bits()) - 1
-                    },
-                );
+                let mask = self.builder.ins().iconst(types::I64, to.mask_i64());
                 self.builder.ins().band(value, mask)
             }
             (Rep::Float, Rep::Float) => {

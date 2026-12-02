@@ -192,6 +192,11 @@ fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
             radix_types::evaluate_index_dimension(index, types).is_ok()
                 && valid_declared_dimension(*numerator, types)
         }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            radix_types::evaluate_index_dimension(index, types).is_ok()
+                && valid_declared_dimension(*lhs, types)
+                && valid_declared_dimension(*rhs, types)
+        }
         IndexExpr::Tuple(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
     }
 }

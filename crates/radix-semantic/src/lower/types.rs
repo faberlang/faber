@@ -235,6 +235,7 @@ impl Lowerer<'_> {
             TypeExprKind::ParamFloat { sign, exp, mant } => {
                 self.lower_param_float_type(sign.as_deref(), exp, mant)
             }
+            TypeExprKind::ParamBits { width } => self.lower_param_bits_type(width),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::PromiseFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
@@ -287,6 +288,25 @@ impl Lowerer<'_> {
             Ok(Some(ty)) => ty,
             Ok(None) if signed => self.types.symbolic_signed(width),
             Ok(None) => self.types.symbolic_unsigned(width),
+            Err(issue) => {
+                self.error(sem008_diagnostic_id_from_issue(issue));
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
+    /// Lower a parameterized raw-bits type `bits[W]`.
+    fn lower_param_bits_type(&mut self, width: &ShapeExpr) -> TypeId {
+        let width = match self.lower_figura_expr(width) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error_from_message(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        match crate::passes::resolve::validate_param_bits_indices(width, self.types) {
+            Ok(Some(ty)) => ty,
+            Ok(None) => self.types.symbolic_bits(width),
             Err(issue) => {
                 self.error(sem008_diagnostic_id_from_issue(issue));
                 self.types.intern(Type::Error)
@@ -1383,6 +1403,10 @@ impl Lowerer<'_> {
             Some(BuiltinTypeHead::Unsigned) => {
                 return Some(self.lower_primitive_type(Primitive::Unsigned, params));
             }
+            Some(BuiltinTypeHead::Bits) => {
+                self.error(radix_diagnostics::DiagnosticId::BareBitsRequiresWidth);
+                return Some(self.types.intern(Type::Error));
+            }
             Some(BuiltinTypeHead::Primitive(prim)) => {
                 return Some(self.lower_primitive_type(prim, params));
             }
@@ -1741,6 +1765,10 @@ impl Lowerer<'_> {
             crate::locale::TypeBindingKind::Complex => Some(self.lower_complex_type(params)),
             crate::locale::TypeBindingKind::ParamSigned => Some(self.lower_primitive_type(Primitive::Signed, params)),
             crate::locale::TypeBindingKind::ParamUnsigned => Some(self.lower_primitive_type(Primitive::Unsigned, params)),
+            crate::locale::TypeBindingKind::ParamBits => {
+                self.error(radix_diagnostics::DiagnosticId::BareBitsRequiresWidth);
+                Some(self.types.intern(Type::Error))
+            }
             // Shape families require dedicated TypeExprKind nodes, not a flat argument list.
             // Other rows have no direct constructor in this locale dispatcher and continue
             // through canonical-name lookup. In particular, bare series keeps its dynamic
@@ -1928,6 +1956,9 @@ fn index_contains_runtime(types: &radix_types::TypeTable, index_id: IndexId) -> 
         IndexExpr::Runtime(_) => true,
         IndexExpr::Affine { base, .. } => index_contains_runtime(types, *base),
         IndexExpr::Divide { numerator, .. } => index_contains_runtime(types, *numerator),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_contains_runtime(types, *lhs) || index_contains_runtime(types, *rhs)
+        }
         IndexExpr::Tuple(dims) => dims.iter().any(|dim| index_contains_runtime(types, *dim)),
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
@@ -2593,6 +2624,18 @@ impl Lowerer<'_> {
             ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) => {
                 self.lower_figura_affine_expr(figura)
             }
+            ShapeExpr::AddExpr(lhs, rhs) => {
+                let lhs = self.lower_figura_expr(lhs)?;
+                let rhs = self.lower_figura_expr(rhs)?;
+                radix_types::add_index_terms(self.types, lhs, rhs)
+                    .map_err(crate::shape::figura_arithmetic_error_message)
+            }
+            ShapeExpr::SubtractExpr(lhs, rhs) => {
+                let lhs = self.lower_figura_expr(lhs)?;
+                let rhs = self.lower_figura_expr(rhs)?;
+                radix_types::subtract_index_terms(self.types, lhs, rhs)
+                    .map_err(crate::shape::figura_arithmetic_error_message)
+            }
             ShapeExpr::Divide(value, divisor) => {
                 let numerator = self.lower_figura_expr(value)?;
                 divide_index_exact(self.types, numerator, *divisor)
@@ -2701,6 +2744,9 @@ const fn width_lower_diagnostic_id(
         WidthLowerIssue::ParamFloatInvalidFormat => DiagnosticId::ParamFloatInvalidFormat,
         WidthLowerIssue::ParamIntExtentNotStatic => DiagnosticId::ParamIntExtentNotStatic,
         WidthLowerIssue::ParamIntInvalidWidth => DiagnosticId::ParamIntInvalidWidth,
+        WidthLowerIssue::ParamBitsExtentNotStatic => DiagnosticId::ParamBitsExtentNotStatic,
+        WidthLowerIssue::ParamBitsInvalidWidth => DiagnosticId::ParamBitsInvalidWidth,
+        WidthLowerIssue::BareBitsRequiresWidth => DiagnosticId::BareBitsRequiresWidth,
     }
 }
 

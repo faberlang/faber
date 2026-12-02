@@ -3509,3 +3509,72 @@ fn numeric_constraint_width_constant_members() {
         assert!(!constraint.supports_width_constant("MAX"));
     }
 }
+
+#[test]
+fn parameterized_bits_widths_masks_ordering_and_symbolic_linear_equality() {
+    use crate::{BitsWidth, IndexExpr, Type, add_index_terms, index_terms_linear_equal};
+
+    assert_eq!(BitsWidth::from_bits(0), None);
+    assert_eq!(BitsWidth::from_bits(65), None);
+    assert_eq!(BitsWidth::from_bits(1), Some(BitsWidth::Width(1)));
+    assert_eq!(BitsWidth::from_bits(4), Some(BitsWidth::Width(4)));
+    assert_eq!(BitsWidth::from_bits(8), Some(BitsWidth::B8));
+    assert_eq!(BitsWidth::from_bits(16), Some(BitsWidth::B16));
+    assert_eq!(BitsWidth::from_bits(32), Some(BitsWidth::B32));
+    assert_eq!(BitsWidth::from_bits(63), Some(BitsWidth::Width(63)));
+    assert_eq!(BitsWidth::from_bits(64), Some(BitsWidth::B64));
+
+    assert_eq!(BitsWidth::Width(1).mask_u64(), 1);
+    assert_eq!(BitsWidth::Width(4).mask_u64(), 0x0f);
+    assert_eq!(BitsWidth::Width(6).mask_u64(), 0x3f);
+    assert_eq!(BitsWidth::Width(63).mask_u64(), (1u64 << 63) - 1);
+    assert_eq!(BitsWidth::Width(63).mask_i64(), i64::MAX);
+    assert_eq!(BitsWidth::B64.mask_u64(), u64::MAX);
+    assert_eq!(BitsWidth::B64.mask_i64(), -1);
+
+    assert_eq!(BitsWidth::Width(4).faber_marker(), "bits[4]");
+    assert_eq!(BitsWidth::B8.faber_marker(), "b8");
+    assert_eq!(BitsWidth::B64.faber_marker(), "b64");
+
+    assert!(BitsWidth::Width(1) < BitsWidth::Width(4));
+    assert!(BitsWidth::Width(4) < BitsWidth::B8);
+    assert!(BitsWidth::B8 < BitsWidth::Width(12));
+    assert!(BitsWidth::Width(12) < BitsWidth::B16);
+    assert!(BitsWidth::B16 < BitsWidth::B32);
+    assert!(BitsWidth::B32 < BitsWidth::Width(63));
+    assert!(BitsWidth::Width(63) < BitsWidth::B64);
+
+    let mut types = TypeTable::new();
+    let s = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let e = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(2)));
+    let m = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(3)));
+    let lit1 = types.intern_index(IndexExpr::Literal(1));
+    let lit2 = types.intern_index(IndexExpr::Literal(2));
+
+    // Concrete arithmetic folds to concrete `Type::Bits`.
+    let sum_1_2 = add_index_terms(&mut types, lit1, lit2).expect("1 + 2");
+    let sum_4 = add_index_terms(&mut types, sum_1_2, lit1).expect("3 + 1");
+    let concrete_4 = types.symbolic_bits(sum_4);
+    assert_eq!(types.get(concrete_4), &Type::Bits(BitsWidth::Width(4)));
+    assert_eq!(types.first_non_byte_bits(), Some(BitsWidth::Width(4)));
+
+    // Symbolic sums canonicalize by linear equality (`S + E + M == M + E + S`).
+    let se = add_index_terms(&mut types, s, e).expect("S + E");
+    let sem = add_index_terms(&mut types, se, m).expect("S + E + M");
+    let me = add_index_terms(&mut types, m, e).expect("M + E");
+    let mes = add_index_terms(&mut types, me, s).expect("M + E + S");
+    let em = add_index_terms(&mut types, e, m).expect("E + M");
+    assert!(index_terms_linear_equal(sem, mes, &types));
+    assert!(!index_terms_linear_equal(sem, em, &types));
+
+    let sym_sem = types.symbolic_bits(sem);
+    let sym_mes = types.symbolic_bits(mes);
+    assert!(types.equals(sym_sem, sym_mes));
+    assert!(types.is_assignable(sym_sem, sym_mes));
+
+    // Snapshot preserves authored non-byte bits and symbolic bits.
+    let restored = TypeTable::from_snapshot(types.snapshot()).expect("snapshot restores");
+    assert_eq!(restored.get(concrete_4), &Type::Bits(BitsWidth::Width(4)));
+    assert_eq!(restored.first_non_byte_bits(), Some(BitsWidth::Width(4)));
+    assert_eq!(restored.get(sym_sem), &Type::SymbolicBits { width: sem });
+}

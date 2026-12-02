@@ -964,6 +964,13 @@ impl<'a> DerivedCapabilityQueries<'a> {
                 }
                 self.index_solved(*numerator)
             }
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                if radix_types::evaluate_index_dimension(index_id, self.types).is_err() {
+                    return Err(CapabilityReason::UnsupportedRepresentation);
+                }
+                self.index_solved(*lhs)?;
+                self.index_solved(*rhs)
+            }
             IndexExpr::Infer(_) => Err(CapabilityReason::UnresolvedInference),
             IndexExpr::Unspecified => Err(CapabilityReason::UnspecifiedObservableIndex),
             IndexExpr::Tuple(dims) => {

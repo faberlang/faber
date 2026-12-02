@@ -143,6 +143,21 @@ pub const TAG_TEXT: i64 = 3;
 /// Base tagged-cell discriminator for raw bits, carried as a zero-extended pattern.
 /// Widths 8, 16, 32 and 64 use `TAG_BITS + log2(width / 8)`: tags 4, 5, 6 and 7.
 pub const TAG_BITS: i64 = 4;
+/// Base tagged-cell discriminator for non-byte-aligned raw bits `bits[W]` (`1..=63`
+/// excluding `8`, `16`, `32`), encoded as `TAG_BITS_WIDTH_BASE + W` (`101..=163`).
+pub const TAG_BITS_WIDTH_BASE: i64 = 100;
+
+/// Encode a raw-bits width (`1..=64`) into its tagged-cell discriminator.
+#[must_use]
+pub const fn bits_tag(width: radix_types::BitsWidth) -> i64 {
+    match width {
+        radix_types::BitsWidth::B8 => TAG_BITS,
+        radix_types::BitsWidth::B16 => TAG_BITS + 1,
+        radix_types::BitsWidth::B32 => TAG_BITS + 2,
+        radix_types::BitsWidth::B64 => TAG_BITS + 3,
+        radix_types::BitsWidth::Width(bits) => TAG_BITS_WIDTH_BASE + bits as i64,
+    }
+}
 /// Tagged-cell discriminator for a runtime list handle.
 pub const TAG_LIST: i64 = 8;
 /// Tagged-cell discriminator for a device-bridge tensor registry handle, used only in

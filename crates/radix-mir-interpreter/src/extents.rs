@@ -64,6 +64,32 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     )
                 })
             }
+            IndexExpr::Add { lhs, rhs } => {
+                let left = i128::from(self.runtime_index_value(*lhs, span)?);
+                let right = i128::from(self.runtime_index_value(*rhs, span)?);
+                let sum = left.checked_add(right).ok_or_else(|| {
+                    RunnerError::internal(span, "runtime shape additive extent overflow")
+                })?;
+                u64::try_from(sum).map_err(|_| {
+                    RunnerError::internal(
+                        span,
+                        "runtime shape additive extent is negative or too large",
+                    )
+                })
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                let left = i128::from(self.runtime_index_value(*lhs, span)?);
+                let right = i128::from(self.runtime_index_value(*rhs, span)?);
+                let diff = left.checked_sub(right).ok_or_else(|| {
+                    RunnerError::internal(span, "runtime shape subtractive extent overflow")
+                })?;
+                u64::try_from(diff).map_err(|_| {
+                    RunnerError::internal(
+                        span,
+                        "runtime shape subtractive extent is negative or too large",
+                    )
+                })
+            }
             IndexExpr::Divide { numerator, divisor } => {
                 if *divisor == 0 {
                     return Err(RunnerError::internal(

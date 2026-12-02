@@ -173,6 +173,9 @@
 # and E1795 (CaptureOnFunctionDecl, PARSE001.issues.capture_on_function_decl), message + help
 # each; en/la carry them, translated packs budget the absent translation.
 # 2026-12-01: +4 each for missing help rows added to en/la (E0051, E0052, E0470, I0001).
+# 2026-12-01: +10 each for es, pt-BR, de, fr, ru for E1796..E1800 (parameterized
+# bits[W] diagnostics, message + help each); en, la, ar, hi, th-TH, vi, zh-Hans,
+# and zh-Hant carry them.
 [budget]
 ar = 1150
 hi = 1149
@@ -180,8 +183,8 @@ hi = 1149
 vi = 1150
 "zh-Hans" = 1155
 "zh-Hant" = 1157
-es = 2678
-"pt-BR" = 2678
-de = 2678
-fr = 2678
-ru = 2678
+es = 2688
+"pt-BR" = 2688
+de = 2688
+fr = 2688
+ru = 2688

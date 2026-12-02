@@ -587,6 +587,7 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
         | Type::Func(_)
         | Type::Param(_)
         | Type::Infer(_)
@@ -642,6 +643,8 @@ fn portable_tensor_edge_shape_identity(types: &TypeTable, shape: IndexId) -> Opt
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => None,
     }

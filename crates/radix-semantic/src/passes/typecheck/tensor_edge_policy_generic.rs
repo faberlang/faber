@@ -803,6 +803,7 @@ fn type_contains_param(
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
         | Type::SizedInstant(_)
         | Type::Struct(_)
         | Type::Enum(_)

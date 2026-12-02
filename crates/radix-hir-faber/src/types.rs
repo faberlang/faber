@@ -283,8 +283,14 @@ impl super::FaberCodegen<'_> {
                 width.faber_marker()
             ),
 
-            // A bare, locale-neutral marker like `u8`.
-            Type::Bits(width) => width.faber_marker().to_owned(),
+            // A bare byte-aligned marker (`b8..b64`) or localized parameterized `bits[W]`.
+            Type::Bits(width) => match width {
+                BitsWidth::Width(bits) => format!(
+                    "{}[{bits}]",
+                    surface.type_surface(TypeBindingKind::ParamBits)
+                ),
+                _ => width.faber_marker().to_owned(),
+            },
 
             Type::SaturatingWord(width) => format!(
                 "{}<{}>",
@@ -568,6 +574,11 @@ impl super::FaberCodegen<'_> {
             }
             Type::SymbolicUnsigned { width } => {
                 let head = surface.type_surface(TypeBindingKind::ParamUnsigned);
+                let width_s = self.format_figura(*width, surface);
+                format!("{head}[{width_s}]")
+            }
+            Type::SymbolicBits { width } => {
+                let head = surface.type_surface(TypeBindingKind::ParamBits);
                 let width_s = self.format_figura(*width, surface);
                 format!("{head}[{width_s}]")
             }
@@ -985,10 +996,17 @@ impl super::FaberCodegen<'_> {
                 Self::expect_no_form_args(form)?;
                 Ok(width.faber_marker().to_owned())
             }
-            // Bits markers (`b8`..`b64`) are bare, locale-neutral tokens.
+            // Bits markers (`b8`..`b64`) are bare, locale-neutral tokens; non-byte `bits[W]`
+            // uses the localized `bits` type head.
             Type::Bits(width) => {
                 Self::expect_no_form_args(form)?;
-                Ok(width.faber_marker().to_owned())
+                Ok(match width {
+                    BitsWidth::Width(bits) => format!(
+                        "{}[{bits}]",
+                        surface.type_surface(TypeBindingKind::ParamBits)
+                    ),
+                    _ => width.faber_marker().to_owned(),
+                })
             }
             // Words short sugar (`w1`..`w32`) is bare, locale-neutral.
             Type::Words { count } => {
@@ -1181,6 +1199,12 @@ impl super::FaberCodegen<'_> {
                 let width_s = self.format_figura(*width, surface);
                 Ok(format!("{head}[{width_s}]"))
             }
+            Type::SymbolicBits { width } => {
+                Self::expect_no_form_args(form)?;
+                let head = surface.type_surface(TypeBindingKind::ParamBits);
+                let width_s = self.format_figura(*width, surface);
+                Ok(format!("{head}[{width_s}]"))
+            }
             Type::SizedInstant(precision) => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(
@@ -1191,7 +1215,11 @@ impl super::FaberCodegen<'_> {
             }
             Type::Bits(width) => {
                 Self::expect_no_form_args(form)?;
-                Ok(width.faber_marker().to_owned())
+                Ok(format!(
+                    "{}[{}]",
+                    surface.type_surface(TypeBindingKind::ParamBits),
+                    width.bits()
+                ))
             }
             Type::Words { count } => {
                 Self::expect_no_form_args(form)?;

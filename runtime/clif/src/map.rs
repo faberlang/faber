@@ -6,7 +6,7 @@ use crate::arena::{Arena, ArenaBuf, ArenaPointer};
 use crate::list::{List, list_new_from};
 use crate::text::{text_bytes, text_new, text_str};
 use crate::values::{
-    Present, TAG_BITS, TAG_BOOL, TAG_CHAR, TAG_INT, TAG_OPT, TAG_TEXT, TAG_U64, element_equal,
+    Present, TAG_BOOL, TAG_CHAR, TAG_INT, TAG_OPT, TAG_TEXT, TAG_U64, element_equal,
     element_text_in, is_float_tag,
 };
 use crate::{emit, exit_contract_trap};
@@ -98,7 +98,7 @@ pub(crate) fn map_key_hash(tag: i32, bits: i64) -> Option<u64> {
     let key = match tag {
         // One multiply and rotate folds high numeric bits into the low table
         // index bits without the full avalanche used for text and float keys.
-        TAG_INT | TAG_U64 | TAG_BOOL | TAG_BITS => {
+        tag if matches!(tag, TAG_INT | TAG_U64 | TAG_BOOL) || crate::values::is_bits_tag(tag) => {
             let key = u64::from_ne_bytes(bits.to_ne_bytes());
             return Some(key.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_right(32));
         }

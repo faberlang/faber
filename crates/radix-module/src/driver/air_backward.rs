@@ -936,6 +936,10 @@ pub(super) fn companion_shape_symbols(
                 }
             }
             crate::semantic::IndexExpr::Affine { base, .. } => collect_index(types, *base, symbols),
+            crate::semantic::IndexExpr::Add { lhs, rhs } | crate::semantic::IndexExpr::Subtract { lhs, rhs } => {
+                collect_index(types, *lhs, symbols);
+                collect_index(types, *rhs, symbols);
+            }
             crate::semantic::IndexExpr::Divide { numerator, .. } => collect_index(types, *numerator, symbols),
             crate::semantic::IndexExpr::Literal(_)
             | crate::semantic::IndexExpr::Runtime(_)

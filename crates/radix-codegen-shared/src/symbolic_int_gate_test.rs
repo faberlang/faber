@@ -105,4 +105,27 @@ fn hir_roots_ignore_unmentioned_symbolic_integers_and_find_declared_ones() {
             .iter()
             .any(|arg| arg.name == "target" && arg.value == "HirRust")
     );
+
+    let sym_bits = types.symbolic_bits(width);
+    unused.items[0].kind = HirItemKind::TypeAlias(HirTypeAlias {
+        name: interner.intern("BitsWidth"),
+        type_params: Vec::new(),
+        ty: sym_bits,
+    });
+    assert_eq!(symbolic_int_in_hir(&unused, &types), Some("bits[W]"));
+    let bits_err = reject_symbolic_int_type(&unused, &types, Target::HirRust)
+        .expect_err("a used symbolic bits type must be refused");
+    assert!(
+        bits_err
+            .args
+            .iter()
+            .any(|arg| arg.name == "issue"
+                && arg.value == "non_byte_bits_target_unsupported_not_yet")
+    );
+    assert!(
+        bits_err
+            .args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "bits[W]")
+    );
 }

@@ -3790,7 +3790,7 @@ impl Emitter<'_> {
                     BitsWidth::B8 => "b8",
                     BitsWidth::B16 => "b16",
                     BitsWidth::B32 => "b32",
-                    BitsWidth::B64 => "b64",
+                    BitsWidth::B64 | BitsWidth::Width(_) => "b64",
                 };
                 let direction = if op == HirBinOp::Shl { "shl" } else { "shr" };
                 format!(

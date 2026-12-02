@@ -178,6 +178,46 @@ fn symbolic_integer_and_bare_primitive_types_round_trip_through_image_codecs() {
 }
 
 #[test]
+fn parameterized_and_symbolic_bits_types_round_trip_through_image_codecs() {
+    use radix_types::{BitsWidth, IndexExpr, Type, add_index_terms};
+
+    let mut table = TypeTable::new();
+    let s = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(71)));
+    let e = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(72)));
+    let m = table.intern_index(IndexExpr::Param(radix_lexer::Symbol(73)));
+    let se = add_index_terms(&mut table, s, e).expect("S + E");
+    let sem = add_index_terms(&mut table, se, m).expect("S + E + M");
+
+    let b1 = table.bits(BitsWidth::Width(1));
+    let b4 = table.bits(BitsWidth::Width(4));
+    let b63 = table.bits(BitsWidth::Width(63));
+    let sym_bits = table.symbolic_bits(sem);
+    let expected = [
+        (b1, Type::Bits(BitsWidth::Width(1))),
+        (b4, Type::Bits(BitsWidth::Width(4))),
+        (b63, Type::Bits(BitsWidth::Width(63))),
+        (sym_bits, Type::SymbolicBits { width: sem }),
+    ];
+
+    let snapshot = table.snapshot();
+    let mut text = text_image();
+    text.types.table = snapshot.clone();
+    let encoded = encode_text_image(&text).expect("encode text image");
+    let decoded = decode_text_image(&encoded, "0.79.0").expect("decode text image");
+    let mut binary = binary_image();
+    binary.types.table = snapshot;
+    let bytes = encode_binary_image(&binary).expect("encode binary image");
+    let decoded_binary = decode_binary_image(&bytes, "0.79.0").expect("decode binary image");
+    for snapshot in [decoded.types.table, decoded_binary.types.table] {
+        let restored = TypeTable::from_snapshot(snapshot).expect("restore type table");
+        for (id, ty) in &expected {
+            assert_eq!(restored.get(*id), ty);
+        }
+        assert_eq!(restored.first_non_byte_bits(), Some(BitsWidth::Width(1)));
+    }
+}
+
+#[test]
 fn shaped_compare_intrinsic_round_trips_through_image_codecs() {
     use radix_mir::{
         MirBlock, MirBlockId, MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId,

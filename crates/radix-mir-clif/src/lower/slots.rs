@@ -705,7 +705,7 @@ impl FunctionLower<'_, '_> {
             Rep::Dec => abi::TAG_DEC,
             Rep::Inf => abi::TAG_INF,
             Rep::Ins => abi::TAG_INS,
-            Rep::Bits(width) => abi::TAG_BITS + i64::from(width.bits().trailing_zeros() - 3),
+            Rep::Bits(width) => abi::bits_tag(width),
             Rep::Words => abi::TAG_WORDS,
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,

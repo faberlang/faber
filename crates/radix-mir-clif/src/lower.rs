@@ -609,7 +609,9 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16) => {
             Some(abi::device::DENSE_KIND_I64)
         }
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) => Some(abi::device::TENSOR_KIND_U16),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) | Type::Bits(BitsWidth::B16) => {
+            Some(abi::device::TENSOR_KIND_U16)
+        }
         Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
             Some(abi::device::TENSOR_KIND_F16)
         }
@@ -635,6 +637,9 @@ pub(crate) fn packed_tensor_kind_code(table: &TypeTable, element: TypeId) -> Opt
         Type::SizedNumeric(Primitive::Int, width) => {
             let (bits, signed) = radix_mir::non_native_int_width(*width)?;
             abi::device::packed_kind_code(bits, signed)
+        }
+        Type::Bits(BitsWidth::Width(bits)) if (1..=63).contains(bits) => {
+            abi::device::packed_kind_code(*bits, false)
         }
         Type::SizedNumeric(Primitive::Float, NumericWidth::FloatBits(format)) => {
             abi::device::packed_float_kind_code(

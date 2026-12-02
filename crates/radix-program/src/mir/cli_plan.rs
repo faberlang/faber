@@ -1850,6 +1850,10 @@ pub(super) fn import_semantic_type_with_nominal(
             let width = import_index_expr_with_nominal(source, target, width, nominal);
             target.symbolic_unsigned(width)
         }
+        Type::SymbolicBits { width } => {
+            let width = import_index_expr_with_nominal(source, target, width, nominal);
+            target.symbolic_bits(width)
+        }
         Type::Map(key, value) => {
             let key = import_semantic_type_with_nominal(source, target, key, imported, nominal);
             let value = import_semantic_type_with_nominal(source, target, value, imported, nominal);
@@ -2173,6 +2177,24 @@ pub(super) fn import_index_expr_with_nominal(
                 .and_then(|ctx| ctx.param_symbols.get(&symbol).copied())
                 .unwrap_or(symbol);
             target.intern_index(IndexExpr::Param(remapped))
+        }
+        IndexExpr::Affine { base, offset } => {
+            let base = import_index_expr_with_nominal(source, target, base, nominal);
+            target.intern_index(IndexExpr::Affine { base, offset })
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = import_index_expr_with_nominal(source, target, lhs, nominal);
+            let rhs = import_index_expr_with_nominal(source, target, rhs, nominal);
+            target.intern_index(IndexExpr::Add { lhs, rhs })
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = import_index_expr_with_nominal(source, target, lhs, nominal);
+            let rhs = import_index_expr_with_nominal(source, target, rhs, nominal);
+            target.intern_index(IndexExpr::Subtract { lhs, rhs })
+        }
+        IndexExpr::Divide { numerator, divisor } => {
+            let numerator = import_index_expr_with_nominal(source, target, numerator, nominal);
+            target.intern_index(IndexExpr::Divide { numerator, divisor })
         }
         other => target.intern_index(other),
     }

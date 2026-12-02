@@ -323,11 +323,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Primitive(Primitive::Bytes) => {
                 self.convert_to_octeti_from(value, source_ty, params, span)
             }
-            // `uN ↦ bN` and `bN ↦ bN` at one width keep the pattern (the
-            // checker admits no other source); bits live as unsigned cells.
-            Type::Bits(_) => match value {
-                Value::UInt(_) => Ok(value),
-                Value::Int(v) => Ok(Value::UInt(v.cast_unsigned())),
+            // `uN ↦ bits[N]` and `bits[N] ↦ bits[N]` at one width keep the pattern
+            // masked to `N` bits; bits live as unsigned cells.
+            Type::Bits(width) => match value {
+                Value::UInt(v) => Ok(Value::UInt(v & width.mask_u64())),
+                Value::Int(v) => Ok(Value::UInt(v.cast_unsigned() & width.mask_u64())),
                 other => Err(RunnerError::not_yet(
                     span,
                     &format!("runtime conversio to bits from {other:?}"),
@@ -596,6 +596,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 Some(Value::UInt(v.cast_unsigned() & mask))
             }
+            (Type::Bits(BitsWidth::B64), Type::SizedNumeric(Primitive::Int, NumericWidth::D64)) => {
+                Some(Value::Int(bits_pattern(value)?.cast_signed()))
+            }
+            (Type::SizedNumeric(Primitive::Int, NumericWidth::D64), Type::Bits(BitsWidth::B64)) => {
+                match value {
+                    Value::Int(v) => Some(Value::UInt(v.cast_unsigned())),
+                    Value::Dec(carrier, scale) => crate::decimal::store_carrier(*carrier, *scale)
+                        .map(|v| Value::UInt(v.cast_unsigned())),
+                    _ => None,
+                }
+            }
             (Type::SizedNumeric(Primitive::Float, float), Type::Bits(width)) => {
                 pattern_from_float(value, *float, *width)
             }
@@ -653,11 +664,15 @@ fn bytes_of_list(items: &[Value], span: Span) -> Result<Vec<u8>, RunnerError> {
         })
 }
 
-/// Restrict sign reinterpretation to bounded signed machine widths, excluding decimal and inf.
+/// Restrict sign reinterpretation to bounded signed integer widths, excluding decimal and inf.
 fn is_signed_width(width: NumericWidth) -> bool {
     matches!(
         width,
-        NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+        NumericWidth::I8
+            | NumericWidth::I16
+            | NumericWidth::I32
+            | NumericWidth::I64
+            | NumericWidth::SignedBits(_)
     )
 }
 

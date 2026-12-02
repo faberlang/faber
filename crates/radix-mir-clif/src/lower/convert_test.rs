@@ -3119,3 +3119,24 @@ fn numeric_list_elements_check_bounds_and_reject_unsupported_sources() {
     assert_eq!(sequence_conversion(&f.types, bounded_int, list_i8), None);
     assert_eq!(sequence_conversion(&f.types, bounded_int, list_float), None);
 }
+
+#[test]
+fn decimal_d64_bits_bitcast_plans_require_exact_64_bit_width() {
+    let mut f = Fixture::new();
+    let d64 = f.sized(Primitive::Int, NumericWidth::D64);
+    let b64 = f.types.bits(radix_types::BitsWidth::B64);
+    let b32 = f.types.bits(radix_types::BitsWidth::B32);
+    let bits4 = f.types.bits(radix_types::BitsWidth::Width(4));
+
+    assert_eq!(
+        numeric_conversion(&f.types, d64, b64).map(super::Plan::target),
+        Some(Num::Bits(radix_types::BitsWidth::B64))
+    );
+    assert_eq!(
+        numeric_conversion(&f.types, b64, d64).map(super::Plan::target),
+        Some(Num::Dec)
+    );
+    assert_eq!(numeric_conversion(&f.types, d64, b32), None);
+    assert_eq!(numeric_conversion(&f.types, b32, d64), None);
+    assert_eq!(numeric_conversion(&f.types, d64, bits4), None);
+}

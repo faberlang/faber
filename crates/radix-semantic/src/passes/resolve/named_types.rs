@@ -986,6 +986,11 @@ pub(super) fn lower_named_type(
         Some(BuiltinTypeHead::Pages) => {
             return lower_words_or_pages_named_type(false, params, resolver, interner, types);
         }
+        Some(BuiltinTypeHead::Bits) => {
+            return Err(TypeLowerError::Issue(
+                crate::numeric_width::WidthLowerIssue::BARE_BITS_REQUIRES_WIDTH,
+            ));
+        }
         _ => {}
     }
 

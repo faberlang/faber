@@ -127,3 +127,75 @@ fn non_byte_order_clause_on_an_eight_bit_row_is_refused() {
         );
     }
 }
+
+#[test]
+fn decimal_d64_exact_width_bits_bitcasts_accept_and_mismatched_widths_refuse() {
+    for source in [
+        "functio f(d64 x) → b64 { redde x ↦ b64 }",
+        "functio f(b64 x) → d64 { redde x ↦ d64 }",
+        "functio f(d64 x) → bits[64] { redde x ↦ bits[64] }",
+        "functio f(bits[64] x) → d64 { redde x ↦ d64 }",
+        "functio g<bits B>(d64 x) → d64 {\n    sit B r ← x ↦ B\n    redde r ↦ d64\n}\nfunctio caller(d64 x) → d64 { redde g<b64>(x) }",
+        "functio g<bits B>(d64 x) → d64 {\n    sit B r ← x ↦ B\n    redde r ↦ d64\n}\nfunctio caller(d64 x) → d64 { redde g<bits[64]>(x) }",
+        "functio sym_d64<magnitudo W>(d64 x) → bits[(W - W) + 64] { redde x ↦ bits[(W - W) + 64] }",
+    ] {
+        test_support::assert_accepts_la(source);
+    }
+
+    for source in [
+        "functio f(d64 x) → b32 { redde x ↦ b32 }",
+        "functio f(b32 x) → d64 { redde x ↦ d64 }",
+        "functio f(d64 x) → bits[32] { redde x ↦ bits[32] }",
+        "functio f(bits[16] x) → d64 { redde x ↦ d64 }",
+        "functio sym_bad<magnitudo W>(d64 x) → bits[W] { redde x ↦ bits[W] }",
+    ] {
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+        );
+    }
+
+    let mut ok_fixture = test_support::analyze_source_la(
+        "functio g<bits B>(d64 x) → d64 {\n    sit B r ← x ↦ B\n    redde r ↦ d64\n}\nfunctio caller(d64 x) → d64 { redde g<b64>(x) }",
+    );
+    assert!(
+        ok_fixture.result.is_ok(),
+        "expected d64 <-> b64 generic analysis to succeed, got: {:?}",
+        ok_fixture.result.diagnostics
+    );
+    let mut ok_hir = ok_fixture.result.hir.take().expect("hir");
+    crate::passes::numeric_specialize::specialize(
+        &mut ok_hir,
+        &ok_fixture.result.resolver,
+        &mut ok_fixture.result.radix_lanes,
+        &mut ok_fixture.result.types,
+        &mut ok_fixture.interner,
+    )
+    .expect("d64 <-> b64 generic instantiation must specialize cleanly");
+
+    let mut bad_fixture = test_support::analyze_source_la(
+        "functio g<bits B>(d64 x) → B { redde x ↦ B }\nfunctio caller(d64 x) → b32 { redde g<b32>(x) }",
+    );
+    assert!(
+        bad_fixture.result.is_ok(),
+        "generic definition itself is width-parametric, got: {:?}",
+        bad_fixture.result.diagnostics
+    );
+    let mut bad_hir = bad_fixture.result.hir.take().expect("hir");
+    let errors = crate::passes::numeric_specialize::specialize(
+        &mut bad_hir,
+        &bad_fixture.result.resolver,
+        &mut bad_fixture.result.radix_lanes,
+        &mut bad_fixture.result.types,
+        &mut bad_fixture.interner,
+    )
+    .expect_err("d64 -> b32 generic instantiation must be refused");
+    assert!(
+        errors.iter().any(|err| {
+            err.is_error()
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
+        }),
+        "expected BitsConversionWidthMismatch for d64 -> b32 generic instantiation, got: {errors:?}"
+    );
+}

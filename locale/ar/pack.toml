@@ -212,6 +212,7 @@ scan_exclusive = "exclusive"
 [types]
 signatus = "بإشارة"
 insignatus = "بلا_إشارة"
+bits = "بتات"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -4607,6 +4608,26 @@ help = "declare exactly one @ nucleum lane binding"
 [diagnostics.E1787]
 message = "@ nucleum lane binding '{name}' is not a valid identifier"
 help = "use a valid identifier for the lane binding"
+
+[diagnostics.E1796]
+message = "يتطلب `{bits}` المعلمي عرضاً واحداً بين قوسين، وُجد {count}"
+help = "اكتب `{bits}[W]` بعرض واحد ضمن `1..=64`"
+
+[diagnostics.E1797]
+message = "يجب أن يكون عرض `{bits}` المعلمي ثابتاً"
+help = "استخدم عدداً صحيحاً ثابتاً أو معامل حجم عام"
+
+[diagnostics.E1798]
+message = "عرض `{bits}` المعلمي غير صالح"
+help = "استخدم عرضاً ضمن `1..=64`"
+
+[diagnostics.E1799]
+message = "`{bits}` المجرد ليس نوعاً محدداً"
+help = "اكتب `{bits}[W]` بعرض صريح ضمن `1..=64` أو استخدم `b8` أو `b16` أو `b32` أو `b64`"
+
+[diagnostics.E1800]
+message = "الهدف لا يدعم `{bits}[W]` غير المحاذى للبايت بعد"
+help = "استخدم عرضاً محاذياً للبايت (`b8`, `b16`, `b32`, `b64`) أو استهدف CLIF أو مفسر MIR"
 
 [diagnostics.I0001]
 message = "النواة `{kernel}` تعمل بشكل متسلسل على جهاز {device}"

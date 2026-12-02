@@ -107,6 +107,8 @@ pub enum SyntaxBuiltinTypeHead {
     Signed,
     /// `insignatus` — parameterized unsigned integer head.
     Unsigned,
+    /// `bits` — parameterized raw-bits head (`bits[W]`).
+    Bits,
     /// `scrinium` — frame envelope carrier.
     Frame,
     /// `status` — frame lifecycle enum.

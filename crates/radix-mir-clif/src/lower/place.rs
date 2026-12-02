@@ -229,7 +229,9 @@ impl FunctionLower<'_, '_> {
             | radix_types::IndexExpr::Runtime(_)
             | radix_types::IndexExpr::LengthRange { .. }
             | radix_types::IndexExpr::Affine { .. }
-            | radix_types::IndexExpr::Divide { .. } => 1,
+            | radix_types::IndexExpr::Divide { .. }
+            | radix_types::IndexExpr::Add { .. }
+            | radix_types::IndexExpr::Subtract { .. } => 1,
             radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {
                 return Err(Decline::new("tensor element write of an unknown rank"));
             }

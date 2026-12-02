@@ -172,6 +172,7 @@ impl Walk<'_> {
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }
+            | Type::SymbolicBits { .. }
             | Type::Complex(_)
             | Type::Bits(_)
             | Type::ModularWord(_)

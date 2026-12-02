@@ -523,6 +523,7 @@ fn lower_type_expr_with_context(
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             lower_param_float_type_expr(sign.as_deref(), exp, mant, ty.span, resolver, types)?
         }
+        TypeExprKind::ParamBits { width } => lower_param_bits_type_expr(width, resolver, types)?,
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::PromiseFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
@@ -804,6 +805,9 @@ fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> b
         IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
         IndexExpr::Affine { base, .. } => is_static_param_float_index(types, *base),
         IndexExpr::Divide { numerator, .. } => is_static_param_float_index(types, *numerator),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            is_static_param_float_index(types, *lhs) && is_static_param_float_index(types, *rhs)
+        }
         IndexExpr::Runtime(_)
         | IndexExpr::Tuple(_)
         | IndexExpr::LengthRange { .. }
@@ -824,6 +828,17 @@ pub(crate) fn validate_param_int_indices(
     let width = radix_types::NumericWidth::parameterized_integer_index(width, signed, types)
         .map_err(WidthLowerIssue::issue)?;
     Ok(width.map(|width| types.sized_numeric(Primitive::Int, width)))
+}
+
+/// Validate a raw-bits extent (`bits[W]`) and intern its concrete `Type::Bits`, when known.
+/// A static symbolic extent returns `Ok(None)` so callers intern `Type::SymbolicBits`.
+pub(crate) fn validate_param_bits_indices(
+    width: radix_types::IndexId,
+    types: &mut TypeTable,
+) -> Result<Option<TypeId>, &'static str> {
+    let width = radix_types::BitsWidth::parameterized_bits_index(width, types)
+        .map_err(WidthLowerIssue::issue)?;
+    Ok(width.map(|width| types.bits(width)))
 }
 
 #[cfg(test)]
@@ -902,6 +917,20 @@ fn lower_param_int_type_expr(
         Some(ty) => Ok(ty),
         None if signed => Ok(types.symbolic_signed(width)),
         None => Ok(types.symbolic_unsigned(width)),
+    }
+}
+
+/// Lower and validate a parameterized raw-bits extent (`bits[W]`).
+fn lower_param_bits_type_expr(
+    width: &ShapeExpr,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let width =
+        crate::lower_figura_expr(width, resolver, types).map_err(type_lower_error_from_message)?;
+    match validate_param_bits_indices(width, types).map_err(TypeLowerError::Issue)? {
+        Some(ty) => Ok(ty),
+        None => Ok(types.symbolic_bits(width)),
     }
 }
 

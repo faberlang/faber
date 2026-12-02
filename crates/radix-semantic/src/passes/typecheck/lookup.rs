@@ -827,9 +827,10 @@ impl TypeChecker<'_> {
                 {
                     return self.bits_literal_type(Some(*value), width, slot, span);
                 }
-                // A literal in a `bits B` slot takes `B`; its fit is judged per instance.
+                // A literal in a `bits B` or symbolic `bits[W]` slot takes that type;
+                // its fit is judged per concrete instance.
                 if let Some(slot) = expected
-                    && self.is_bits_param_type(slot)
+                    && self.is_symbolic_or_param_bits_type(slot)
                 {
                     return self.numeric_expected_type(self.resolve_inferred_type(slot));
                 }

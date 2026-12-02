@@ -546,7 +546,12 @@ impl Elem {
             Self::Sized(width) | Self::Modular(width) | Self::Saturating(width) => {
                 u32::from(*width as u8)
             }
-            Self::Bits(width) => u32::from(*width as u8),
+            Self::Bits(width) => match width {
+                BitsWidth::B8 => 0,
+                BitsWidth::B16 => 1,
+                BitsWidth::B32 => 2,
+                BitsWidth::B64 | BitsWidth::Width(_) => 3,
+            },
             Self::Genus(def_id) => def_id.0,
             Self::Tensor(element) => element.code(),
             _ => 0,
@@ -736,7 +741,7 @@ pub(crate) fn int_width_of_bits(width: BitsWidth) -> IntWidth {
         BitsWidth::B8 => IntWidth::U8,
         BitsWidth::B16 => IntWidth::U16,
         BitsWidth::B32 => IntWidth::U32,
-        BitsWidth::B64 => IntWidth::U64,
+        BitsWidth::B64 | BitsWidth::Width(_) => IntWidth::U64,
     }
 }
 
@@ -844,6 +849,7 @@ pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<T
             Some(width) => Ok(Ty::Saturating(width)),
             None => Err(not_yet(describe(types.get(ty)))),
         },
+        Type::Bits(width) if width.is_non_byte() => Err(not_yet("non-byte-aligned raw-bits type")),
         Type::Bits(width) => Ok(Ty::Bits(*width)),
         Type::Primitive(Primitive::Json | Primitive::Value) => Ok(Ty::Valor),
         Type::Primitive(Primitive::Regex) => Ok(Ty::Regex),
@@ -1432,7 +1438,7 @@ impl TensorElem {
             BitsWidth::B8 => 0,
             BitsWidth::B16 => 1,
             BitsWidth::B32 => 2,
-            BitsWidth::B64 => 3,
+            BitsWidth::B64 | BitsWidth::Width(_) => 3,
         };
         match self {
             Self::Bool => 0,

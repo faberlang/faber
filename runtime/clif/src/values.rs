@@ -25,6 +25,24 @@ pub(crate) const fn is_float_tag(tag: i32) -> bool {
 pub(crate) const TAG_BOOL: i32 = 2;
 pub(crate) const TAG_TEXT: i32 = 3;
 pub(crate) const TAG_BITS: i32 = 4;
+/// Base tag for non-byte parameterized `bits[W]` cells (`100 + W` for `W ∈ 1..=63`).
+pub(crate) const TAG_BITS_WIDTH_BASE: i32 = 100;
+
+/// Bit width of a raw-bits runtime tag (`8`, `16`, `32`, `64`, or non-byte `1..=63`).
+pub(crate) const fn bits_tag_width(tag: i32) -> Option<i32> {
+    if tag >= TAG_BITS && tag < TAG_BITS + 4 {
+        Some(8 << (tag - TAG_BITS))
+    } else if tag > TAG_BITS_WIDTH_BASE && tag <= TAG_BITS_WIDTH_BASE + 63 {
+        Some(tag - TAG_BITS_WIDTH_BASE)
+    } else {
+        None
+    }
+}
+
+/// Whether `tag` carries a raw-bits pattern (`b8..b64` or parameterized `bits[W]`).
+pub(crate) const fn is_bits_tag(tag: i32) -> bool {
+    bits_tag_width(tag).is_some()
+}
 pub(crate) const TAG_LIST: i32 = 8;
 pub(crate) const TAG_TUPLE: i32 = 23;
 pub(crate) const TAG_STRUCT: i32 = 9;
@@ -130,7 +148,9 @@ pub(crate) fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
             None => tokens().none.clone(),
         },
         TAG_MAP | TAG_LEDGER => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
-        tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
+        tag if is_bits_tag(tag) => {
+            bits_tag_width(tag).map_or_else(|| bits.to_string(), |width| bits_text(bits, width))
+        }
         _ => bits.to_string(),
     }
 }
@@ -534,7 +554,7 @@ pub(crate) fn element_order(tag: i32, left: i64, right: i64) -> std::cmp::Orderi
         TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) },
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) },
         TAG_INT => left.cmp(&right),
-        TAG_U64 | TAG_BITS..=7 => {
+        tag if tag == TAG_U64 || is_bits_tag(tag) => {
             u64::from_ne_bytes(left.to_ne_bytes()).cmp(&u64::from_ne_bytes(right.to_ne_bytes()))
         }
         TAG_LIST | TAG_TUPLE => unsafe {

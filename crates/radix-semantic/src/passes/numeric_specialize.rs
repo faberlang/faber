@@ -48,10 +48,10 @@ fn fixed_bit_width(types: &TypeTable, ty: radix_types::TypeId) -> Option<u32> {
             W::I8 | W::U8 => Some(8),
             W::I16 | W::U16 | W::F16 | W::BF16 => Some(16),
             W::I32 | W::U32 | W::F32 => Some(32),
-            W::I64 | W::U64 | W::F64 => Some(64),
+            W::I64 | W::U64 | W::F64 | W::D64 => Some(64),
             W::SignedBits(bits) | W::UnsignedBits(bits) => Some(u32::from(*bits)),
             W::FloatBits(format) => Some(u32::from(format.total_bits())),
-            W::D64 | W::Inf => None,
+            W::Inf => None,
         },
         _ => None,
     }
@@ -404,7 +404,15 @@ impl InstanceConstantStoreChecker<'_> {
                 ) else {
                     return;
                 };
-                if from != to && params.is_empty() {
+                let byte_aligned =
+                    matches!(from, 8 | 16 | 32 | 64) && matches!(to, 8 | 16 | 32 | 64);
+                if !byte_aligned && from != to {
+                    self.push(
+                        SemanticErrorKind::ConversionInvalid,
+                        ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
+                        expr.span,
+                    );
+                } else if from != to && params.is_empty() {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_VIA_CLAUSE_REQUIRED,
@@ -422,7 +430,7 @@ impl InstanceConstantStoreChecker<'_> {
             | (Type::Primitive(radix_types::Primitive::String), Type::Array(element))
                 if matches!(
                     self.types.get(*element),
-                    Type::Bits(radix_types::BitsWidth::B64)
+                    Type::Bits(width) if !matches!(width, radix_types::BitsWidth::B8 | radix_types::BitsWidth::B16 | radix_types::BitsWidth::B32)
                 ) =>
             {
                 self.push(

@@ -397,6 +397,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
         | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. }
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstant(_)
         | Type::Param(_)

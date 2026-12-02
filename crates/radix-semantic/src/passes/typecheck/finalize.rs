@@ -414,6 +414,10 @@ impl TypeChecker<'_> {
                 let width = self.canonicalize_index(width);
                 self.types.symbolic_unsigned(width)
             }
+            Type::SymbolicBits { width } => {
+                let width = self.canonicalize_index(width);
+                self.types.symbolic_bits(width)
+            }
             Type::BoundedArray { element, capacity } => {
                 let element = self.canonicalize_type(element);
                 let capacity = self.canonicalize_index(capacity);

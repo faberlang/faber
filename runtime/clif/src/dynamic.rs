@@ -279,7 +279,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
         let pattern = match tag {
             TAG_INT => u64::try_from(bits).ok(),
             TAG_U64 => Some(u64::from_ne_bytes(bits.to_ne_bytes())),
-            tag if (TAG_BITS..TAG_LIST).contains(&tag) => Some(bits.cast_unsigned()),
+            tag if crate::values::is_bits_tag(tag) => Some(bits.cast_unsigned()),
             _ => None,
         };
         match pattern.and_then(|pattern| u8::try_from(pattern).ok()) {

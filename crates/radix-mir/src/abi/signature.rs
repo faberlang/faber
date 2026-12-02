@@ -281,7 +281,9 @@ fn scan_tensor_rank(shape: radix_types::IndexId, types: &TypeTable) -> Option<us
         | radix_types::IndexExpr::Runtime(_)
         | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
-        | radix_types::IndexExpr::Divide { .. } => 1,
+        | radix_types::IndexExpr::Divide { .. }
+        | radix_types::IndexExpr::Add { .. }
+        | radix_types::IndexExpr::Subtract { .. } => 1,
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => return None,
     })
 }
@@ -321,7 +323,9 @@ fn scan_tensor_element_count(
         | radix_types::IndexExpr::Runtime(_)
         | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
-        | radix_types::IndexExpr::Divide { .. } => vec![shape],
+        | radix_types::IndexExpr::Divide { .. }
+        | radix_types::IndexExpr::Add { .. }
+        | radix_types::IndexExpr::Subtract { .. } => vec![shape],
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {
             return Ok(RUNTIME_SHAPED_ELEMENT_COUNT);
         }
@@ -1330,7 +1334,9 @@ fn append_scan_capture_extents(
         | radix_types::IndexExpr::Runtime(_)
         | radix_types::IndexExpr::LengthRange { .. }
         | radix_types::IndexExpr::Affine { .. }
-        | radix_types::IndexExpr::Divide { .. } => 1,
+        | radix_types::IndexExpr::Divide { .. }
+        | radix_types::IndexExpr::Add { .. }
+        | radix_types::IndexExpr::Subtract { .. } => 1,
         radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {
             return Err(MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_OPERAND));
         }

@@ -2701,7 +2701,7 @@ fn bits_display_spec(width: BitsWidth) -> &'static str {
         BitsWidth::B8 => "0x%02\" PRIx8 \"",
         BitsWidth::B16 => "0x%04\" PRIx16 \"",
         BitsWidth::B32 => "0x%08\" PRIx32 \"",
-        BitsWidth::B64 => "0x%016\" PRIx64 \"",
+        BitsWidth::B64 | BitsWidth::Width(_) => "0x%016\" PRIx64 \"",
     }
 }
 

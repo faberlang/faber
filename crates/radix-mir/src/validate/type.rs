@@ -1116,7 +1116,8 @@ impl Validator<'_, '_> {
             | Type::BoundedBytes { .. }
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
-            | Type::SymbolicUnsigned { .. } => {}
+            | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. } => {}
         }
     }
 

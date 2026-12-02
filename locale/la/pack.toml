@@ -219,6 +219,7 @@ causal = "causal"
 [types]
 signatus = "signatus"
 insignatus = "insignatus"
+bits = "bits"
 # Built-in fault unions resolve through the implicit prelude; the family
 # names use their canonical source spelling on the Latin surface.
 ConversioFault = "ConversioFault"
@@ -7344,6 +7345,26 @@ help = "remove `{word}`; adde `{captura}` solum in clausuris et typis functionum
 [diagnostics.E1795]
 message = "`{captura}` solum in clausuris et typis functionum valet, non in declarationibus functionum aut methodorum"
 help = "remove `{captura}` ab hac declaratione"
+
+[diagnostics.E1796]
+message = "{bits} parametricum unam latitudinem intra uncos requirit, {count} acceptae"
+help = "scribe `{bits}[W]` cum una latitudine in `1..=64`"
+
+[diagnostics.E1797]
+message = "latitudo `{bits}` parametrici statica esse debet"
+help = "literali integro aut parametro generico magnitudinis utere"
+
+[diagnostics.E1798]
+message = "latitudo `{bits}` parametrici invalida"
+help = "latitudine in `1..=64` utere"
+
+[diagnostics.E1799]
+message = "`{bits}` nudum typus concretus non est"
+help = "scribe `{bits}[W]` cum latitudine explicita in `1..=64`, aut `b8`, `b16`, `b32`, `b64` utere"
+
+[diagnostics.E1800]
+message = "scopus `{bits}[W]` non ad octetos ordinatum nondum sustinet"
+help = "utere latitudine ad octetos ordinata (`b8`, `b16`, `b32`, `b64`) aut scopum CLIF vel interpretem MIR elige"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

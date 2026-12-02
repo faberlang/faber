@@ -109,6 +109,16 @@ fn format_figura_at_precedence(
             let (numerator, _) = format_figura_at_precedence(*numerator, types, interner, 2);
             parenthesize_figura(format!("{numerator} / {divisor}"), 2, parent_precedence)
         }
+        IndexExpr::Add { lhs, rhs } => {
+            let (lhs, _) = format_figura_at_precedence(*lhs, types, interner, 1);
+            let (rhs, _) = format_figura_at_precedence(*rhs, types, interner, 1);
+            parenthesize_figura(format!("{lhs} + {rhs}"), 1, parent_precedence)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let (lhs, _) = format_figura_at_precedence(*lhs, types, interner, 1);
+            let (rhs, _) = format_figura_at_precedence(*rhs, types, interner, 2);
+            parenthesize_figura(format!("{lhs} - {rhs}"), 1, parent_precedence)
+        }
         IndexExpr::Tuple(dims) if dims.is_empty() => ("[]".to_owned(), 3),
         IndexExpr::Tuple(dims) => {
             // Brackets and commas isolate tuple elements, so no enclosing arithmetic precedence

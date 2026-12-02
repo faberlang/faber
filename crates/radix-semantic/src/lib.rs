@@ -1615,6 +1615,7 @@ fn register_locale_pack_type_spellings(
             kind,
             TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::ParamBits
                 | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
@@ -1665,6 +1666,7 @@ fn register_locale_pack_type_spellings(
             binding.kind,
             TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::ParamBits
                 | TypeBindingKind::Frame(_)
                 | TypeBindingKind::TensorEdgePolicy(_)
                 | TypeBindingKind::Erratum
@@ -1688,6 +1690,7 @@ fn register_locale_pack_type_spellings(
                 // above and do not reach this match.
                 TypeBindingKind::ParamSigned
                 | TypeBindingKind::ParamUnsigned
+                | TypeBindingKind::ParamBits
                 | TypeBindingKind::Collection(_)
                 | TypeBindingKind::TensorFamily(_)
                 | TypeBindingKind::ModularWord

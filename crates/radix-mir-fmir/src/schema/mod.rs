@@ -132,7 +132,8 @@ mod host_execution_project_test;
 // Version 20 adds `MirCollectionOp::IsStrictSubset` and `MirCollectionOp::IsStrictSuperset`.
 // Version 21 adds `MirCollectionOp::Fma`, `MirCollectionOp::TensorFma`, and `MirVectorOp::Fma`.
 // Version 22 adds `MirIntrinsic::HostLaneLaunch`.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 22;
+// Version 23 adds `BitsWidth::Width`, `Type::SymbolicBits`, and `IndexExpr::Add`/`Subtract`.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 23;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

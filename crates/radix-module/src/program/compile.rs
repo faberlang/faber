@@ -3912,6 +3912,7 @@ fn interface_index_snapshot(figura: &ShapeExpr, interner: &crate::lexer::Interne
                 base => Some(InterfaceIndexSnapshot::Affine { base: Box::new(base), offset }),
             }
         }
+        ShapeExpr::AddExpr(_, _) | ShapeExpr::SubtractExpr(_, _) => None,
         ShapeExpr::Divide(value, divisor) => {
             if *divisor == 0 {
                 return None;

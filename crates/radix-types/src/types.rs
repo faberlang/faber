@@ -146,10 +146,10 @@ pub struct TypeTable {
     /// First interned non-native integer width (`u1`..`u63`, `i2`..`i63` excluding
     /// `{8, 16, 32}`), if any. Snapshot restore recomputes from the types arena.
     first_authored_non_native_int: Option<NumericWidth>,
-    /// Raw-bits widths interned through [`Self::intern`] (bit 0 `b8` .. bit 3
-    /// `b64`). The `lista<b8>` the `octeti` word names is seeded without
-    /// setting a bit, so a module that never writes a `bN` marker has none.
-    authored_bits: u8,
+    /// Raw-bits widths interned through [`Self::intern`] (bit `W - 1` for
+    /// `bits[W]`, `W ∈ 1..=64`). The `lista<b8>` the `octeti` word names is seeded
+    /// without setting a bit, so a module that never writes a raw-bits type has none.
+    authored_bits: u64,
     /// Inferred holes left without a type slot by a bare `{ field = value }`
     /// literal, which defaults to a record shaped by its fields.
     ///
@@ -224,10 +224,10 @@ pub struct TypeTableSnapshot {
     indices: Vec<IndexExpr>,
     unspecified_shape: Option<IndexId>,
     next_index_var: u32,
-    /// Raw-bits widths the source authored (bit 0 `b8` .. bit 3 `b64`). The
-    /// arena alone cannot tell an authored `b8` from the seeded `octeti` byte
+    /// Raw-bits widths the source authored (bit `W - 1` for `bits[W]`, `W ∈ 1..=64`).
+    /// The arena alone cannot tell an authored `b8` from the seeded `octeti` byte
     /// list, so the fact travels beside it.
-    authored_bits: u8,
+    authored_bits: u64,
 }
 
 impl TypeTableSnapshot {
@@ -382,13 +382,13 @@ impl TypeTable {
         self.intern_unmarked(ty)
     }
 
-    // One `authored_bits` flag per raw-bits width: b8 -> 1, b16 -> 2, b32 -> 4, b64 -> 8.
-    fn bits_mask(width: BitsWidth) -> u8 {
-        match width {
-            BitsWidth::B8 => 1,
-            BitsWidth::B16 => 2,
-            BitsWidth::B32 => 4,
-            BitsWidth::B64 => 8,
+    // One `authored_bits` flag per raw-bits width `1..=64`: bit `W - 1`.
+    const fn bits_mask(width: BitsWidth) -> u64 {
+        let bits = width.bits();
+        if bits >= 1 && bits <= 64 {
+            1_u64 << (bits - 1)
+        } else {
+            0
         }
     }
 
@@ -397,14 +397,25 @@ impl TypeTable {
     /// probe used by backend rejection.
     #[must_use]
     pub fn first_authored_bits(&self) -> Option<BitsWidth> {
-        [
-            BitsWidth::B8,
-            BitsWidth::B16,
-            BitsWidth::B32,
-            BitsWidth::B64,
-        ]
-        .into_iter()
-        .find(|width| self.authored_bits & Self::bits_mask(*width) != 0)
+        if self.authored_bits == 0 {
+            return None;
+        }
+        let width = u8::try_from(self.authored_bits.trailing_zeros() + 1).ok()?;
+        BitsWidth::from_bits(width)
+    }
+
+    /// The narrowest non-byte-aligned raw-bits width (`bits[1]`..`bits[63]` excluding
+    /// `8`, `16`, `32`) a module wrote through [`Self::intern`], or `None` when only
+    /// byte-aligned widths (`b8`, `b16`, `b32`, `b64`) were authored. O(1) probe.
+    #[must_use]
+    pub fn first_non_byte_bits(&self) -> Option<BitsWidth> {
+        const BYTE_MASK: u64 = (1_u64 << 7) | (1_u64 << 15) | (1_u64 << 31) | (1_u64 << 63);
+        let non_byte = self.authored_bits & !BYTE_MASK;
+        if non_byte == 0 {
+            return None;
+        }
+        let width = u8::try_from(non_byte.trailing_zeros() + 1).ok()?;
+        BitsWidth::from_bits(width)
     }
 
     /// Intern without recording an authored raw-bits width.
@@ -866,6 +877,7 @@ impl TypeTable {
                 | Type::SymbolicFloat { .. }
                 | Type::SymbolicSigned { .. }
                 | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. }
                 | Type::SizedInstant(_)
                 | Type::Struct(_)
                 | Type::Enum(_)
@@ -1292,6 +1304,7 @@ impl TypeTable {
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
             | Type::Complex(_)
             | Type::SizedInstant(_) => true,
             _ => false,
@@ -1575,6 +1588,26 @@ impl TypeTable {
                     divisor: b_divisor,
                 },
             ) => a_divisor == b_divisor && self.index_equals(*a_numerator, *b_numerator),
+            (
+                IndexExpr::Add {
+                    lhs: a_lhs,
+                    rhs: a_rhs,
+                },
+                IndexExpr::Add {
+                    lhs: b_lhs,
+                    rhs: b_rhs,
+                },
+            )
+            | (
+                IndexExpr::Subtract {
+                    lhs: a_lhs,
+                    rhs: a_rhs,
+                },
+                IndexExpr::Subtract {
+                    lhs: b_lhs,
+                    rhs: b_rhs,
+                },
+            ) => self.index_equals(*a_lhs, *b_lhs) && self.index_equals(*a_rhs, *b_rhs),
             (IndexExpr::Infer(va), IndexExpr::Infer(vb)) => va == vb,
             (IndexExpr::Unspecified, IndexExpr::Unspecified) => true,
             (IndexExpr::Tuple(a_dims), IndexExpr::Tuple(b_dims)) => {
@@ -1883,6 +1916,16 @@ impl TypeTable {
         self.intern(Type::SymbolicUnsigned { width })
     }
 
+    /// Allocate a symbolic parameterized raw-bits type (`bits[W]` when the width
+    /// depends on generic `size` parameters, e.g. `bits[S + E + M]`). If `width`
+    /// evaluates to a concrete valid raw-bits width (`1..=64`), canonicalizes to `Type::Bits`.
+    pub fn symbolic_bits(&mut self, width: IndexId) -> TypeId {
+        if let Ok(Some(resolved)) = BitsWidth::parameterized_bits_index(width, self) {
+            return self.bits(resolved);
+        }
+        self.intern(Type::SymbolicBits { width })
+    }
+
     /// Policy, width, rounded endpoint bits and upper-end posture of a ranged float; aliases peeled.
     #[must_use]
     pub fn ranged_float_parts(
@@ -2092,7 +2135,10 @@ impl TypeTable {
             }
             (Type::SymbolicSigned { width: a }, Type::SymbolicSigned { width: b })
             | (Type::SymbolicUnsigned { width: a }, Type::SymbolicUnsigned { width: b }) => {
-                self.index_equals(*a, *b)
+                crate::index_terms_linear_equal(*a, *b, self)
+            }
+            (Type::SymbolicBits { width: a }, Type::SymbolicBits { width: b }) => {
+                crate::index_terms_linear_equal(*a, *b, self)
             }
             (Type::SizedInstant(ap), Type::SizedInstant(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
@@ -2581,12 +2627,16 @@ impl TypeTable {
             }
             (Type::SymbolicSigned { width: a }, Type::SymbolicSigned { width: b })
             | (Type::SymbolicUnsigned { width: a }, Type::SymbolicUnsigned { width: b }) => {
-                self.index_equals(*a, *b)
+                crate::index_terms_linear_equal(*a, *b, self)
+            }
+            (Type::SymbolicBits { width: a }, Type::SymbolicBits { width: b }) => {
+                crate::index_terms_linear_equal(*a, *b, self)
             }
             (
                 Type::SymbolicFloat { .. }
                 | Type::SymbolicSigned { .. }
-                | Type::SymbolicUnsigned { .. },
+                | Type::SymbolicUnsigned { .. }
+                | Type::SymbolicBits { .. },
                 Type::Primitive(Primitive::Value),
             ) => true,
 
@@ -3130,6 +3180,14 @@ pub enum Type {
     SymbolicUnsigned {
         width: IndexId,
     },
+
+    /// Parameterized raw bits `bits[W]` whose width extent is a symbolic `size` term
+    /// (generic `<size W>` or arithmetic like `bits[S + E + M]`). Concrete literal
+    /// extents in `1..=64` canonicalize to [`Type::Bits`] via [`TypeTable::symbolic_bits`].
+    /// Appended to preserve postcard discriminants of preceding `Type` variants.
+    SymbolicBits {
+        width: IndexId,
+    },
 }
 
 impl Hash for Type {
@@ -3261,7 +3319,9 @@ impl Hash for Type {
                 exp.hash(state);
                 mant.hash(state);
             }
-            Self::SymbolicSigned { width } | Self::SymbolicUnsigned { width } => width.hash(state),
+            Self::SymbolicSigned { width }
+            | Self::SymbolicUnsigned { width }
+            | Self::SymbolicBits { width } => width.hash(state),
             Self::Complex(component) => component.hash(state),
             Self::Error => {}
         }
@@ -3973,6 +4033,8 @@ pub enum BuiltinTypeHead {
     Signed,
     /// Parameterized unsigned integer head (`insignatus`).
     Unsigned,
+    /// Parameterized raw-bits head (`bits`).
+    Bits,
     /// Frame envelope carrier (`scrinium`).
     Frame,
     /// Frame lifecycle enum (`status`).
@@ -4013,6 +4075,7 @@ impl BuiltinTypeHead {
             "forma" => Some(Self::Template),
             "signatus" => Some(Self::Signed),
             "insignatus" => Some(Self::Unsigned),
+            "bits" => Some(Self::Bits),
             "scrinium" => Some(Self::Frame),
             "status" => Some(Self::Status),
             "sermo" => Some(Self::Channel),
@@ -4041,6 +4104,7 @@ impl BuiltinTypeHead {
             Self::Template => "forma",
             Self::Signed => "signatus",
             Self::Unsigned => "insignatus",
+            Self::Bits => "bits",
             Self::Frame => "scrinium",
             Self::Status => "status",
             Self::Channel => "sermo",
@@ -4134,6 +4198,7 @@ impl BuiltinTypeHead {
             Self::Template => Syntax::Template,
             Self::Signed => Syntax::Signed,
             Self::Unsigned => Syntax::Unsigned,
+            Self::Bits => Syntax::Bits,
             Self::Frame => Syntax::Frame,
             Self::Status => Syntax::Status,
             Self::Channel => Syntax::Channel,
@@ -4192,6 +4257,7 @@ impl BuiltinTypeHead {
             Syntax::Template => Self::Template,
             Syntax::Signed => Self::Signed,
             Syntax::Unsigned => Self::Unsigned,
+            Syntax::Bits => Self::Bits,
             Syntax::Frame => Self::Frame,
             Syntax::Status => Self::Status,
             Syntax::Channel => Self::Channel,
@@ -4350,6 +4416,9 @@ fn index_refs_in_bounds(expr: &IndexExpr, indices_len: usize) -> bool {
         IndexExpr::Tuple(dims) => dims.iter().all(index_in_bounds),
         IndexExpr::Affine { base, .. } => index_in_bounds(base),
         IndexExpr::Divide { numerator, .. } => index_in_bounds(numerator),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_in_bounds(lhs) && index_in_bounds(rhs)
+        }
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
@@ -4429,7 +4498,9 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         Type::SymbolicFloat { sign, exp, mant } => {
             index_in_bounds(sign) && index_in_bounds(exp) && index_in_bounds(mant)
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => index_in_bounds(width),
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => index_in_bounds(width),
         Type::Primitive(_)
         | Type::TensorEdgePolicy(_)
         | Type::SizedNumeric(_, _)

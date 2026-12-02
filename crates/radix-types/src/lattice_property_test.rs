@@ -597,6 +597,7 @@ impl TypeName for Type {
             Type::SymbolicFloat { .. } => "symbolic_float",
             Type::SymbolicSigned { .. } => "symbolic_signed",
             Type::SymbolicUnsigned { .. } => "symbolic_unsigned",
+            Type::SymbolicBits { .. } => "symbolic_bits",
             Type::Complex(_) => "complexus",
             Type::TensorEdgePolicy(_) => "tensor_edge_policy",
             Type::Union(_) => "union",

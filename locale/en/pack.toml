@@ -228,6 +228,7 @@ causal = "causal"
 [types]
 signatus = "signed"
 insignatus = "unsigned"
+bits = "bits"
 # Built-in fault unions resolve through the implicit prelude; the la
 # registry names keep their spellings, two families re-spell for readers.
 ConversioFault = "ConversionFault"
@@ -7161,6 +7162,26 @@ help = "remove `{word}`; add `{captura}` only on closures and function types tha
 [diagnostics.E1795]
 message = "`{captura}` is only valid on closures and function types, not function or method declarations"
 help = "remove `{captura}` from this declaration"
+
+[diagnostics.E1796]
+message = "parameterized {bits} expects one bracketed width, got {count}"
+help = "write `{bits}[W]` with one width in `1..=64`"
+
+[diagnostics.E1797]
+message = "parameterized {bits} width must be static"
+help = "use an integer literal or an in-scope size generic"
+
+[diagnostics.E1798]
+message = "invalid parameterized {bits} width"
+help = "use a width in `1..=64`"
+
+[diagnostics.E1799]
+message = "bare `{bits}` is not a concrete type"
+help = "write `{bits}[W]` with an explicit width in `1..=64`, or use `b8`, `b16`, `b32`, or `b64`"
+
+[diagnostics.E1800]
+message = "target does not support non-byte-aligned `{bits}[W]` yet"
+help = "use a byte-aligned width (`b8`, `b16`, `b32`, or `b64`) or target CLIF / the MIR interpreter"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

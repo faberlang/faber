@@ -212,6 +212,7 @@ scan_exclusive = "exclusive"
 [types]
 signatus = "有符号"
 insignatus = "无符号"
+bits = "位"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -4604,6 +4605,26 @@ help = "declare exactly one @ nucleum lane binding"
 [diagnostics.E1787]
 message = "@ nucleum lane binding '{name}' is not a valid identifier"
 help = "use a valid identifier for the lane binding"
+
+[diagnostics.E1796]
+message = "`{bits}` 需要一个方括号内的宽度，得到 {count} 个"
+help = "使用 `1..=64` 内的一个宽度写作 `{bits}[W]`"
+
+[diagnostics.E1797]
+message = "`{bits}` 宽度必须是静态的"
+help = "使用整数字面量或作用域内的大小泛型参数"
+
+[diagnostics.E1798]
+message = "无效的 `{bits}` 宽度"
+help = "请使用 `1..=64` 范围内的宽度"
+
+[diagnostics.E1799]
+message = "裸 `{bits}` 不是具体类型"
+help = "请写带明确宽度 `1..=64` 的 `{bits}[W]`，或使用 `b8`、`b16`、`b32`、`b64`"
+
+[diagnostics.E1800]
+message = "目标尚不支持非字节对齐的 `{bits}[W]`"
+help = "请使用字节对齐宽度（`b8`、`b16`、`b32`、`b64`）或目标 CLIF / MIR 解释器"
 
 [diagnostics.I0001]
 message = "内核 `{kernel}` 在 {device} 设备上串行运行"

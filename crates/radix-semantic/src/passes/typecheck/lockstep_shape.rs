@@ -155,6 +155,9 @@ fn definite_extent(checker: &TypeChecker<'_>, extent: IndexId) -> bool {
         IndexExpr::Divide { numerator, divisor } => {
             *divisor != 0 && definite_extent(checker, *numerator)
         }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            definite_extent(checker, *lhs) && definite_extent(checker, *rhs)
+        }
         IndexExpr::Tuple(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
     }
 }

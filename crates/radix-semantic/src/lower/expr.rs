@@ -1511,6 +1511,8 @@ impl Lowerer<'_> {
             }
             radix_syntax::ShapeExpr::Add(_, _)
             | radix_syntax::ShapeExpr::Subtract(_, _)
+            | radix_syntax::ShapeExpr::AddExpr(_, _)
+            | radix_syntax::ShapeExpr::SubtractExpr(_, _)
             | radix_syntax::ShapeExpr::Divide(_, _)
             | radix_syntax::ShapeExpr::Tuple(_)
             | radix_syntax::ShapeExpr::Range(_) => {
@@ -3254,6 +3256,8 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
                     | crate::IndexExpr::LengthRange { .. }
                     | crate::IndexExpr::Affine { .. }
                     | crate::IndexExpr::Divide { .. }
+                    | crate::IndexExpr::Add { .. }
+                    | crate::IndexExpr::Subtract { .. }
                     | crate::IndexExpr::Infer(_)
                     | crate::IndexExpr::Unspecified
                     | crate::IndexExpr::Tuple(_),

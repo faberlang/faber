@@ -1290,6 +1290,7 @@ impl Lowerer<'_> {
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
             | Type::SizedInstant(_)
             | Type::Struct(_)
             | Type::Enum(_)

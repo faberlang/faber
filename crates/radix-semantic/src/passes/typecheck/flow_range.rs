@@ -801,6 +801,11 @@ fn axis_term(types: &TypeTable, id: IndexId) -> Option<AxisTerm> {
                 divisor: *divisor,
             })),
         },
+        IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => {
+            radix_types::evaluate_index_dimension(id, types)
+                .ok()?
+                .map(|value| AxisTerm::Const(i128::from(value)))
+        }
         IndexExpr::LengthRange { .. }
         | IndexExpr::Tuple(_)
         | IndexExpr::Infer(_)

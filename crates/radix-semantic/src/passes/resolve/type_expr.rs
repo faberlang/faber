@@ -64,7 +64,7 @@ pub(super) fn resolve_type_expr(
             resolve_type_expr(resolver, interner, elem, errors);
             resolve_figura_expr(resolver, interner, figura, errors);
         }
-        TypeExprKind::ParamInt { width, .. } => {
+        TypeExprKind::ParamInt { width, .. } | TypeExprKind::ParamBits { width } => {
             resolve_figura_expr(resolver, interner, width, errors);
         }
         TypeExprKind::ParamFloat { sign, exp, mant } => {
@@ -165,6 +165,14 @@ fn resolve_named_type_expr(
         }
         Some(BuiltinTypeHead::Words | BuiltinTypeHead::Pages) => {
             resolve_words_or_pages_type_params(resolver, interner, name, params, errors);
+            return;
+        }
+        Some(BuiltinTypeHead::Bits) => {
+            resolve_generic_args(resolver, interner, params, errors);
+            errors.push(lowering_error(
+                crate::numeric_width::WidthLowerIssue::BARE_BITS_REQUIRES_WIDTH,
+                name.span,
+            ));
             return;
         }
         Some(BuiltinTypeHead::Complex) => {
@@ -470,6 +478,10 @@ fn resolve_figura_expr(
         | radix_syntax::ShapeExpr::Divide(value, _) => {
             resolve_figura_expr(resolver, interner, value, errors);
         }
+        ShapeExpr::AddExpr(lhs, rhs) | ShapeExpr::SubtractExpr(lhs, rhs) => {
+            resolve_figura_expr(resolver, interner, lhs, errors);
+            resolve_figura_expr(resolver, interner, rhs, errors);
+        }
         radix_syntax::ShapeExpr::Tuple(dims) => {
             for dim in dims {
                 resolve_figura_expr(resolver, interner, dim, errors);
@@ -554,7 +566,11 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(ShapeExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
         GenericArgExpr::Size(ShapeExpr::Lift(extent)) => lift_extent_span(extent),
         GenericArgExpr::Size(
-            ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _),
+            ShapeExpr::Add(value, _)
+            | ShapeExpr::Subtract(value, _)
+            | ShapeExpr::AddExpr(value, _)
+            | ShapeExpr::SubtractExpr(value, _)
+            | ShapeExpr::Divide(value, _),
         ) => generic_figura_span(value),
         GenericArgExpr::Size(ShapeExpr::Tuple(dims)) => {
             dims.first().map(generic_figura_span).unwrap_or_default()
@@ -574,9 +590,11 @@ fn generic_figura_span(figura: &ShapeExpr) -> radix_lexer::Span {
         ShapeExpr::Range(range) => range.span,
         ShapeExpr::Var(ident) => ident.span,
         ShapeExpr::Lift(extent) => lift_extent_span(extent),
-        ShapeExpr::Add(value, _) | ShapeExpr::Subtract(value, _) | ShapeExpr::Divide(value, _) => {
-            generic_figura_span(value)
-        }
+        ShapeExpr::Add(value, _)
+        | ShapeExpr::Subtract(value, _)
+        | ShapeExpr::AddExpr(value, _)
+        | ShapeExpr::SubtractExpr(value, _)
+        | ShapeExpr::Divide(value, _) => generic_figura_span(value),
         ShapeExpr::Tuple(dims) => dims.first().map(generic_figura_span).unwrap_or_default(),
     }
 }
@@ -777,6 +795,10 @@ fn validate_bracketed_capacity_term(
         ShapeExpr::Add(base, _) | ShapeExpr::Subtract(base, _) | ShapeExpr::Divide(base, _) => {
             validate_bracketed_capacity_term(resolver, base, fallback_span, errors);
         }
+        ShapeExpr::AddExpr(lhs, rhs) | ShapeExpr::SubtractExpr(lhs, rhs) => {
+            validate_bracketed_capacity_term(resolver, lhs, fallback_span, errors);
+            validate_bracketed_capacity_term(resolver, rhs, fallback_span, errors);
+        }
         ShapeExpr::Lift(extent) => match &**extent {
             radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Literal(_) => {}
             radix_syntax::LiftExtent::Negative { span, .. } => {
@@ -854,7 +876,11 @@ fn capacity_index_issue(
             ..
         }) => (ident, !nested.is_empty()),
         GenericArgExpr::Size(
-            ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) | ShapeExpr::Divide(_, _),
+            ShapeExpr::Add(_, _)
+            | ShapeExpr::Subtract(_, _)
+            | ShapeExpr::AddExpr(_, _)
+            | ShapeExpr::SubtractExpr(_, _)
+            | ShapeExpr::Divide(_, _),
         )
         | GenericArgExpr::Type(_) => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
     };

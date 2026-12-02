@@ -68,3 +68,45 @@ fn format_scalar_expression_extent_fails_closed() {
         "<error>"
     );
 }
+
+#[test]
+fn format_shape_preserves_grouping_for_symbolic_subtraction() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let s = types.intern_index(IndexExpr::Param(interner.intern("S")));
+    let e = types.intern_index(IndexExpr::Param(interner.intern("E")));
+    let m = types.intern_index(IndexExpr::Param(interner.intern("M")));
+
+    let e_plus_m = types.intern_index(IndexExpr::Add { lhs: e, rhs: m });
+    let s_minus_grouped_add = types.intern_index(IndexExpr::Subtract {
+        lhs: s,
+        rhs: e_plus_m,
+    });
+    let s_minus_e = types.intern_index(IndexExpr::Subtract { lhs: s, rhs: e });
+    let left_assoc_sub = types.intern_index(IndexExpr::Subtract {
+        lhs: s_minus_e,
+        rhs: m,
+    });
+    let e_minus_m = types.intern_index(IndexExpr::Subtract { lhs: e, rhs: m });
+    let right_assoc_sub = types.intern_index(IndexExpr::Subtract {
+        lhs: s,
+        rhs: e_minus_m,
+    });
+    let e_plus_one = types.intern_index(IndexExpr::Affine { base: e, offset: 1 });
+    let s_minus_affine = types.intern_index(IndexExpr::Subtract {
+        lhs: s,
+        rhs: e_plus_one,
+    });
+    let s_plus_e = types.intern_index(IndexExpr::Add { lhs: s, rhs: e });
+    let sum_sem = types.intern_index(IndexExpr::Add {
+        lhs: s_plus_e,
+        rhs: m,
+    });
+
+    let codegen = crate::FaberCodegen::new(&types, &interner);
+    assert_eq!(figura(&codegen, s_minus_grouped_add), "S - (E + M)");
+    assert_eq!(figura(&codegen, left_assoc_sub), "S - E - M");
+    assert_eq!(figura(&codegen, right_assoc_sub), "S - (E - M)");
+    assert_eq!(figura(&codegen, s_minus_affine), "S - (E + 1)");
+    assert_eq!(figura(&codegen, sum_sem), "S + E + M");
+}

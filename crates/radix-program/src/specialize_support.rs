@@ -614,6 +614,24 @@ fn import_index_expr_basic(source: &TypeTable, target: &mut TypeTable, index: In
                 .collect();
             target.intern_index(IndexExpr::Tuple(items))
         }
+        IndexExpr::Affine { base, offset } => {
+            let base = import_index_expr_basic(source, target, base);
+            target.intern_index(IndexExpr::Affine { base, offset })
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = import_index_expr_basic(source, target, lhs);
+            let rhs = import_index_expr_basic(source, target, rhs);
+            target.intern_index(IndexExpr::Add { lhs, rhs })
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = import_index_expr_basic(source, target, lhs);
+            let rhs = import_index_expr_basic(source, target, rhs);
+            target.intern_index(IndexExpr::Subtract { lhs, rhs })
+        }
+        IndexExpr::Divide { numerator, divisor } => {
+            let numerator = import_index_expr_basic(source, target, numerator);
+            target.intern_index(IndexExpr::Divide { numerator, divisor })
+        }
         other => target.intern_index(other),
     }
 }
@@ -684,6 +702,10 @@ pub(crate) fn import_semantic_type_basic(
         Type::SymbolicUnsigned { width } => {
             let width = import_index_expr_basic(source, target, width);
             target.symbolic_unsigned(width)
+        }
+        Type::SymbolicBits { width } => {
+            let width = import_index_expr_basic(source, target, width);
+            target.symbolic_bits(width)
         }
         Type::Map(key, value) => {
             let key = import_semantic_type_basic(source, target, key, imported);
@@ -1064,9 +1086,9 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
                 || index_contains_symbolic(*exp, types)
                 || index_contains_symbolic(*mant, types)
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
-            index_contains_symbolic(*width, types)
-        }
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => index_contains_symbolic(*width, types),
         Type::WitnessRangedInt { lo, hi, .. } => {
             require_concrete_sizes
                 && (index_contains_symbolic(*lo, types) || index_contains_symbolic(*hi, types))
@@ -1145,6 +1167,9 @@ pub(crate) fn index_contains_symbolic(index: IndexId, types: &TypeTable) -> bool
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
         IndexExpr::Affine { base, .. } => index_contains_symbolic(*base, types),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_contains_symbolic(*lhs, types) || index_contains_symbolic(*rhs, types)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_symbolic(*numerator, types),
         IndexExpr::Tuple(items) => items
             .iter()

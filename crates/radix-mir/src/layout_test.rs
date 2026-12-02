@@ -215,7 +215,8 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::Func(_)
         | Type::SymbolicFloat { .. }
         | Type::SymbolicSigned { .. }
-        | Type::SymbolicUnsigned { .. } => Bucket::OpaqueHandle,
+        | Type::SymbolicUnsigned { .. }
+        | Type::SymbolicBits { .. } => Bucket::OpaqueHandle,
     }
 }
 

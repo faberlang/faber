@@ -1,0 +1,20 @@
++++ toml
+term = "param-bits"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "param_bits_type", "param_float_type", "figura", "conversio_expr"]
+category = "bits"
+canonical = false
+summary = "Symbolic bitcast `float[S, E, M] ↦ bits[E + M]` is rejected when total widths do not match."
+syntax = "float[S, E, M] ↦ bits[E + M] — rejected"
+related = ["param-bits", "param-float", "↦"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1347"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn bad<size S, size E, size M>(float[S, E, M] x) → bits[E + M] {
+    return x ↦ bits[E + M]
+}

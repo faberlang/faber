@@ -176,6 +176,17 @@ pub fn lower_figura_expr(
         ShapeExpr::Add(_, _) | ShapeExpr::Subtract(_, _) => {
             lower_figura_affine_expr(figura, resolver, types)
         }
+        ShapeExpr::AddExpr(lhs, rhs) => {
+            let lhs = lower_figura_expr(lhs, resolver, types)?;
+            let rhs = lower_figura_expr(rhs, resolver, types)?;
+            radix_types::add_index_terms(types, lhs, rhs).map_err(figura_arithmetic_error_message)
+        }
+        ShapeExpr::SubtractExpr(lhs, rhs) => {
+            let lhs = lower_figura_expr(lhs, resolver, types)?;
+            let rhs = lower_figura_expr(rhs, resolver, types)?;
+            radix_types::subtract_index_terms(types, lhs, rhs)
+                .map_err(figura_arithmetic_error_message)
+        }
         ShapeExpr::Divide(value, divisor) => {
             // Validate the numerator before dividing: outer affine cancellation must not erase
             // a non-integral inner division or another arithmetic obligation.
@@ -331,6 +342,16 @@ fn format_figura_at_precedence(
             } else {
                 format!("{base} + {offset}")
             }
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let (lhs, _) = format_figura_at_precedence(*lhs, types, interner, 1);
+            let (rhs, _) = format_figura_at_precedence(*rhs, types, interner, 1);
+            format!("{lhs} + {rhs}")
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let (lhs, _) = format_figura_at_precedence(*lhs, types, interner, 1);
+            let (rhs, _) = format_figura_at_precedence(*rhs, types, interner, 2);
+            format!("{lhs} - {rhs}")
         }
         IndexExpr::Divide { numerator, divisor } => {
             let (numerator, _) = format_figura_at_precedence(*numerator, types, interner, 2);

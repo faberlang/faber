@@ -975,6 +975,29 @@ fn alias_index_expression_matches(
                 && alias_index_expression_matches(types, *left_base, *right_base, seen)
         }
         (
+            radix_types::IndexExpr::Add {
+                lhs: left_lhs,
+                rhs: left_rhs,
+            },
+            radix_types::IndexExpr::Add {
+                lhs: right_lhs,
+                rhs: right_rhs,
+            },
+        )
+        | (
+            radix_types::IndexExpr::Subtract {
+                lhs: left_lhs,
+                rhs: left_rhs,
+            },
+            radix_types::IndexExpr::Subtract {
+                lhs: right_lhs,
+                rhs: right_rhs,
+            },
+        ) => {
+            alias_index_expression_matches(types, *left_lhs, *right_lhs, seen)
+                && alias_index_expression_matches(types, *left_rhs, *right_rhs, seen)
+        }
+        (
             radix_types::IndexExpr::Divide {
                 numerator: left_numerator,
                 divisor: left_divisor,
@@ -1745,7 +1768,8 @@ fn validate_type_form(
                 | radix_types::Type::Pages { .. }
                 | radix_types::Type::SymbolicFloat { .. }
                 | radix_types::Type::SymbolicSigned { .. }
-                | radix_types::Type::SymbolicUnsigned { .. } => {
+                | radix_types::Type::SymbolicUnsigned { .. }
+                | radix_types::Type::SymbolicBits { .. } => {
                     // A bare width word (`b8`, `w4`, `p4`) is authored at SHORT level; the
                     // long form remains legal for a spelled-out head (`words<size N>`, `pages<size N>`).
                     if !matches!(level.0, 0 | 1) || !form.args.is_empty() {

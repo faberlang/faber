@@ -180,3 +180,24 @@ fn bytes_list_round_trip_keeps_float_nan_payloads_and_signed_zero() {
         assert_eq!(list_bytes(&back), f64_bytes, "f64 via {hint}");
     }
 }
+
+#[test]
+fn d64_and_b64_scalar_bitcasts_preserve_raw_carrier_pattern() {
+    let mut types = TypeTable::new();
+    let d64 = types.sized_numeric(Primitive::Int, NumericWidth::D64);
+    let b64 = types.bits(BitsWidth::B64);
+
+    let pos_bits = convert(&types, Value::Int(125_000_000), d64, b64, "").expect("d64 -> b64 pos");
+    assert_eq!(pos_bits, Value::UInt(0x0000_0000_0773_5940));
+    let pos_back = convert(&types, pos_bits, b64, d64, "").expect("b64 -> d64 pos");
+    assert_eq!(pos_back, Value::Int(125_000_000));
+
+    let neg_bits = convert(&types, Value::Int(-250_000_000), d64, b64, "").expect("d64 -> b64 neg");
+    assert_eq!(neg_bits, Value::UInt(0xffff_ffff_f119_4d80));
+    let neg_back = convert(&types, neg_bits, b64, d64, "").expect("b64 -> d64 neg");
+    assert_eq!(neg_back, Value::Int(-250_000_000));
+
+    let exact_bits =
+        convert(&types, Value::Dec(125_000_000, 8), d64, b64, "").expect("exact Dec -> b64");
+    assert_eq!(exact_bits, Value::UInt(0x0000_0000_0773_5940));
+}

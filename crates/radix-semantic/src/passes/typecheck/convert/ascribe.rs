@@ -212,6 +212,7 @@ impl TypeChecker<'_> {
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
             | Type::Primitive(
                 Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
             ) => {

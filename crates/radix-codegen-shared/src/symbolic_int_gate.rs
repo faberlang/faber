@@ -42,10 +42,15 @@ pub fn reject_symbolic_int_type(
     let Some(spelling) = symbolic_int_in_hir(hir, types) else {
         return Ok(());
     };
+    let issue = if spelling == "bits[W]" {
+        "non_byte_bits_target_unsupported_not_yet"
+    } else {
+        ISSUE
+    };
     Err(CodegenError::not_yet(
-        format!("the parameterized integer type `{spelling}` has no {target:?} lowering yet"),
+        format!("the parameterized type `{spelling}` has no {target:?} lowering yet"),
         vec![
-            DiagnosticArg::new("issue", ISSUE),
+            DiagnosticArg::new("issue", issue),
             DiagnosticArg::new("type", spelling),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
@@ -232,6 +237,7 @@ pub fn symbolic_int_in_types(
         match types.get(id) {
             Type::SymbolicSigned { .. } => return Some("signed[W]"),
             Type::SymbolicUnsigned { .. } => return Some("unsigned[W]"),
+            Type::SymbolicBits { .. } => return Some("bits[W]"),
             Type::Array(t)
             | Type::Queue(t)
             | Type::Stack(t)

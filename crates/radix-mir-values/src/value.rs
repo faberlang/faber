@@ -141,10 +141,10 @@ static NO_BITS_FIELDS: std::sync::LazyLock<FieldBitsWidths> =
     std::sync::LazyLock::new(FxHashMap::default);
 
 /// Hexadecimal display of a raw-bits value: `0x` then lowercase digits at the
-/// type's full width (`0x7f` for a `b8`, `0x007f` for a `b16`). Callers must
-/// supply a zero-extended pattern: formatting pads but does not mask excess bits.
+/// type's full width (`0x7f` for a `b8`, `0xa` for a `bits[4]`, `0x007f` for a `b16`).
+/// Callers must supply a zero-extended pattern: formatting pads but does not mask excess bits.
 fn display_bits(pattern: u64, width: radix_types::BitsWidth) -> String {
-    let digits = usize::try_from(width.bits() / 4).unwrap_or(0);
+    let digits = usize::try_from(width.bits().div_ceil(4)).unwrap_or(0);
     format!("0x{pattern:0digits$x}")
 }
 
@@ -2755,7 +2755,10 @@ impl Value {
         float_width: Option<NumericWidth>,
     ) -> Result<String, RunnerError> {
         Ok(match self {
-            Value::Int(v) => display_int_at_width(*v, float_width),
+            Value::Int(v) => match order.bits {
+                Some(width) if *v >= 0 => display_bits(v.cast_unsigned(), width),
+                _ => display_int_at_width(*v, float_width),
+            },
             Value::UInt(v) => order
                 .bits
                 .map_or_else(|| v.to_string(), |width| display_bits(*v, width)),

@@ -1097,6 +1097,10 @@ fn index_is_specializable(
         IndexExpr::Divide { numerator, .. } => {
             index_is_specializable(*numerator, types, seen, false)
         }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_is_specializable(*lhs, types, seen, false)
+                && index_is_specializable(*rhs, types, seen, false)
+        }
         IndexExpr::LengthRange { .. } => true,
         IndexExpr::Param(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
     };
@@ -1115,7 +1119,10 @@ fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexI
     let concrete = match types.get_index(index) {
         IndexExpr::Literal(_) => true,
         IndexExpr::Tuple(dims) => dims.iter().all(|dim| concrete_index(*dim, types, seen)),
-        IndexExpr::Affine { .. } | IndexExpr::Divide { .. } => {
+        IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => {
             radix_types::evaluate_index_dimension(index, types).is_ok_and(|value| value.is_some())
         }
         IndexExpr::Param(_)
@@ -1211,14 +1218,14 @@ fn contains_unresolved_type(
                 require_concrete_sizes,
             )
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
-            !index_is_specializable(
-                *width,
-                types,
-                &mut FxHashSet::default(),
-                require_concrete_sizes,
-            )
-        }
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => !index_is_specializable(
+            *width,
+            types,
+            &mut FxHashSet::default(),
+            require_concrete_sizes,
+        ),
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromiseFailable(key, value)

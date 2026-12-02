@@ -3484,7 +3484,8 @@ pub(crate) fn validate_referential_integrity(
                 checks.check_index(*mant)?;
             }
             radix_types::Type::SymbolicSigned { width }
-            | radix_types::Type::SymbolicUnsigned { width } => {
+            | radix_types::Type::SymbolicUnsigned { width }
+            | radix_types::Type::SymbolicBits { width } => {
                 checks.check_index(*width)?;
             }
             radix_types::Type::Struct(d)
@@ -4044,6 +4045,11 @@ pub(crate) fn validate_referential_integrity(
                 }
                 radix_types::IndexExpr::Param(symbol) => checks.check_symbol(*symbol)?,
                 radix_types::IndexExpr::Affine { base, .. } => checks.check_index(*base)?,
+                radix_types::IndexExpr::Add { lhs, rhs }
+                | radix_types::IndexExpr::Subtract { lhs, rhs } => {
+                    checks.check_index(*lhs)?;
+                    checks.check_index(*rhs)?;
+                }
                 radix_types::IndexExpr::Divide { numerator, .. } => {
                     checks.check_index(*numerator)?;
                 }

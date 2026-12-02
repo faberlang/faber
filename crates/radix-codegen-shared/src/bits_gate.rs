@@ -18,29 +18,40 @@ use radix_target::Target;
 use radix_types::{BitsWidth, Primitive, Type, TypeId, TypeTable};
 
 const ISSUE: &str = "bits_type_unsupported_on_target";
+const NON_BYTE_BITS_ISSUE: &str = "non_byte_bits_target_unsupported_not_yet";
 
-/// Target identities exempt from the authored-bits rejection.
+/// Level of raw-bits admission on a target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BitsAdmission {
+    None,
+    ByteAlignedOnly,
+    All,
+}
+
+/// Target admission level for authored raw-bits types.
 ///
 /// This is independent of feature availability and does not inspect lowering.
 /// C and Metal validate their supported carriers and conversions in their
 /// respective backends; the Faber path preserves source form, and the
 /// interpreter route does not use HIR source emission.
-fn target_admits_bits(target: Target) -> bool {
-    matches!(
-        target,
+fn target_bits_admission(target: Target) -> BitsAdmission {
+    match target {
         Target::HirFaber
-            | Target::MirStepper
-            | Target::HirRust
-            | Target::HirTypeScript
-            | Target::HirGo
-            | Target::HirC
-            | Target::HirSwift
-            | Target::HirPython
-            | Target::MirSexp
-            | Target::MirWasm
-            | Target::MirClif
-            | Target::MirMetal
-    )
+        | Target::MirStepper
+        | Target::MirFmir
+        | Target::MirFmirBinary
+        | Target::MirClif
+        | Target::MirMetal => BitsAdmission::All,
+        Target::HirRust
+        | Target::HirTypeScript
+        | Target::HirGo
+        | Target::HirC
+        | Target::HirSwift
+        | Target::HirPython
+        | Target::MirSexp
+        | Target::MirWasm => BitsAdmission::ByteAlignedOnly,
+        _ => BitsAdmission::None,
+    }
 }
 
 /// Reject an authored raw-bits marker on a target outside the admission list.
@@ -51,25 +62,45 @@ fn target_admits_bits(target: Target) -> bool {
 ///
 /// # Errors
 ///
-/// Returns [`CodegenError`] with issue `bits_type_unsupported_on_target`, the
-/// marker, and the target's debug spelling when an authored width is refused.
+/// Returns [`CodegenError`] with issue `bits_type_unsupported_on_target` (or
+/// `non_byte_bits_target_unsupported_not_yet` for non-byte `bits[W]` on a target
+/// that only admits byte-aligned `b8..b64`), the marker, and the target's debug
+/// spelling when an authored width is refused.
 pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
-    if target_admits_bits(target) {
-        return Ok(());
+    match target_bits_admission(target) {
+        BitsAdmission::None => {
+            // `first_authored_bits` names only a written raw-bits marker: the seeded
+            // `lista<b8>` behind the `octeti` word is not one.
+            let Some(marker) = types.first_authored_bits().map(BitsWidth::faber_marker) else {
+                return Ok(());
+            };
+            Err(CodegenError::not_yet(
+                format!("the raw-bits type `{marker}` has no carrier on the {target:?} target"),
+                vec![
+                    DiagnosticArg::new("issue", ISSUE),
+                    DiagnosticArg::new("type", marker),
+                    DiagnosticArg::new("target", format!("{target:?}")),
+                ],
+            ))
+        }
+        BitsAdmission::ByteAlignedOnly => {
+            if let Some(width) = types.first_non_byte_bits() {
+                let marker = width.faber_marker();
+                return Err(CodegenError::not_yet(
+                    format!(
+                        "the non-byte-aligned raw-bits type `{marker}` is not yet supported on the {target:?} target"
+                    ),
+                    vec![
+                        DiagnosticArg::new("issue", NON_BYTE_BITS_ISSUE),
+                        DiagnosticArg::new("type", marker),
+                        DiagnosticArg::new("target", format!("{target:?}")),
+                    ],
+                ));
+            }
+            Ok(())
+        }
+        BitsAdmission::All => Ok(()),
     }
-    // `first_authored_bits` names only a written `bN` marker: the seeded
-    // `lista<b8>` behind the `octeti` word is not one.
-    let Some(marker) = types.first_authored_bits().map(BitsWidth::faber_marker) else {
-        return Ok(());
-    };
-    Err(CodegenError::not_yet(
-        format!("the raw-bits type `{marker}` has no carrier on the {target:?} target"),
-        vec![
-            DiagnosticArg::new("issue", ISSUE),
-            DiagnosticArg::new("type", marker),
-            DiagnosticArg::new("target", format!("{target:?}")),
-        ],
-    ))
 }
 
 const LIST_DECODE_ISSUE: &str = "bits_conversion_unsupported_on_target";

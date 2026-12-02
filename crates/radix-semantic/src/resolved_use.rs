@@ -544,6 +544,7 @@ impl UseVisitor<'_> {
             | Type::SymbolicFloat { .. }
             | Type::SymbolicSigned { .. }
             | Type::SymbolicUnsigned { .. }
+            | Type::SymbolicBits { .. }
             | Type::SizedInstant(_)
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }

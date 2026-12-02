@@ -504,7 +504,9 @@ impl TypeChecker<'_> {
             | IndexExpr::Runtime(_)
             | IndexExpr::LengthRange { .. }
             | IndexExpr::Affine { .. }
-            | IndexExpr::Divide { .. } => Some(vec![shape]),
+            | IndexExpr::Divide { .. }
+            | IndexExpr::Add { .. }
+            | IndexExpr::Subtract { .. } => Some(vec![shape]),
             // A root inference hole has unknown rank. Let ordinary inference
             // bind it; never manufacture a rank from a scalar assumption.
             IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
@@ -539,6 +541,16 @@ impl TypeChecker<'_> {
             IndexExpr::Divide { numerator, divisor } => {
                 let numerator = self.runtime_substitute_shape_params(numerator);
                 radix_types::divide_index_exact(self.types, numerator, divisor).unwrap_or(index)
+            }
+            IndexExpr::Add { lhs, rhs } => {
+                let lhs = self.runtime_substitute_shape_params(lhs);
+                let rhs = self.runtime_substitute_shape_params(rhs);
+                radix_types::add_index_terms(self.types, lhs, rhs).unwrap_or(index)
+            }
+            IndexExpr::Subtract { lhs, rhs } => {
+                let lhs = self.runtime_substitute_shape_params(lhs);
+                let rhs = self.runtime_substitute_shape_params(rhs);
+                radix_types::subtract_index_terms(self.types, lhs, rhs).unwrap_or(index)
             }
             _ => index,
         }
@@ -1263,7 +1275,9 @@ fn collect_value_parameter_extents(
             check_index(*exp, seen_indices, out);
             check_index(*mant, seen_indices, out);
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => {
             check_index(*width, seen_indices, out);
         }
         Type::Map(key, value) | Type::Ledger(key, value) => {
@@ -1343,6 +1357,10 @@ fn collect_value_parameter_extents_in_index(
         }
         IndexExpr::Divide { numerator, .. } => {
             collect_value_parameter_extents_in_index(*numerator, types, seen_indices, out);
+        }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            collect_value_parameter_extents_in_index(*lhs, types, seen_indices, out);
+            collect_value_parameter_extents_in_index(*rhs, types, seen_indices, out);
         }
         _ => {}
     }

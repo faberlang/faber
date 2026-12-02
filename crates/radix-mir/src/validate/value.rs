@@ -1728,6 +1728,16 @@ fn spell_index_at_precedence(
             let (numerator, _) = spell_index_at_precedence(types, *numerator, depth + 1, 2);
             parenthesize_index(format!("{numerator} / {divisor}"), 2, parent_precedence)
         }
+        IndexExpr::Add { lhs, rhs } => {
+            let (lhs, _) = spell_index_at_precedence(types, *lhs, depth + 1, 1);
+            let (rhs, _) = spell_index_at_precedence(types, *rhs, depth + 1, 1);
+            parenthesize_index(format!("{lhs} + {rhs}"), 1, parent_precedence)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let (lhs, _) = spell_index_at_precedence(types, *lhs, depth + 1, 1);
+            let (rhs, _) = spell_index_at_precedence(types, *rhs, depth + 1, 2);
+            parenthesize_index(format!("{lhs} - {rhs}"), 1, parent_precedence)
+        }
         IndexExpr::Tuple(dims) => {
             let parts = dims
                 .iter()

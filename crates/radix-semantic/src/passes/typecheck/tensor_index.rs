@@ -182,7 +182,9 @@ pub(super) fn glyph_transpose_rank_issue(
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
-        | IndexExpr::Divide { .. } => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
         IndexExpr::Tuple(dims) => match dims.len() {
             0 | 1 => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
             _ => None,
@@ -2554,6 +2556,8 @@ fn static_tensor_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Vec<u6
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => Vec::new(),
     }

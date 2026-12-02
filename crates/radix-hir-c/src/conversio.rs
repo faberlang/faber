@@ -99,12 +99,7 @@ fn int_width_for_class(class: Ty) -> Option<u8> {
 
 /// Bit count of a raw-bits class, used to compare views and derive list element byte sizes.
 fn bits_width(width: radix_types::BitsWidth) -> u8 {
-    match width {
-        radix_types::BitsWidth::B8 => 8,
-        radix_types::BitsWidth::B16 => 16,
-        radix_types::BitsWidth::B32 => 32,
-        radix_types::BitsWidth::B64 => 64,
-    }
+    width.bits_u8()
 }
 
 /// Return the named refusal for a recognized scalar bit-view pair with unequal storage widths.

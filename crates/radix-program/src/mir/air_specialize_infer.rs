@@ -403,6 +403,9 @@ fn index_contains_symbolic(index: IndexId, types: &TypeTable) -> bool {
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
         IndexExpr::Affine { base, .. } => index_contains_symbolic(*base, types),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_contains_symbolic(*lhs, types) || index_contains_symbolic(*rhs, types)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_symbolic(*numerator, types),
         IndexExpr::Tuple(items) => items
             .iter()

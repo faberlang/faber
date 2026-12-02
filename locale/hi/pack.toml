@@ -212,6 +212,7 @@ scan_exclusive = "exclusive"
 [types]
 signatus = "चिह्नित"
 insignatus = "अचिह्नित"
+bits = "बिट"
 # Built-in fault unions resolve through the implicit prelude; the family
 # words use the shared source spelling in every reader pack.
 ConversioFault = "ConversioFault"
@@ -4616,6 +4617,26 @@ help = "declare exactly one @ nucleum lane binding"
 [diagnostics.E1787]
 message = "@ nucleum lane binding '{name}' is not a valid identifier"
 help = "use a valid identifier for the lane binding"
+
+[diagnostics.E1796]
+message = "`{bits}` के लिए कोष्ठकों में एक चौड़ाई चाहिए, मिले {count}"
+help = "`1..=64` में एक चौड़ाई के साथ `{bits}[W]` लिखें"
+
+[diagnostics.E1797]
+message = "`{bits}` की चौड़ाई स्थैतिक होनी चाहिए"
+help = "पूर्णांक मान या स्कोप में आकार पैरामीटर का उपयोग करें"
+
+[diagnostics.E1798]
+message = "अमान्य `{bits}` चौड़ाई"
+help = "`1..=64` के भीतर की चौड़ाई का उपयोग करें"
+
+[diagnostics.E1799]
+message = "केवल `{bits}` एक ठोस प्रकार नहीं है"
+help = "`1..=64` में स्पष्ट चौड़ाई के साथ `{bits}[W]` लिखें, या `b8`, `b16`, `b32`, `b64` का उपयोग करें"
+
+[diagnostics.E1800]
+message = "लक्ष्य अभी गैर-बाइट-संरेखित `{bits}[W]` का समर्थन नहीं करता"
+help = "बाइट-संरेखित चौड़ाई (`b8`, `b16`, `b32`, `b64`) या CLIF / MIR इंटरप्रेटर का उपयोग करें"
 
 [diagnostics.I0001]
 message = "कर्नेल `{kernel}` {device} डिवाइस पर क्रमिक रूप से चलता है"

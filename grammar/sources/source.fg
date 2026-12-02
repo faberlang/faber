@@ -1252,7 +1252,8 @@ float_param    := 'fractus' IDENTIFIER generic_type_default?
 signed_param   := 'signatus' IDENTIFIER generic_type_default?
 unsigned_param := 'insignatus' IDENTIFIER generic_type_default?
 # `bits` (en and la alike) is claimed only here before an IDENTIFIER
-# (`<bits>` stays a parameter named `bits`); a witness is `b8`, `b16`, `b32` or `b64`.
+# (`<bits>` stays a parameter named `bits`); a witness is `bits[W]` for `W ∈ 1..=64`
+# (including the byte-aligned shorthands `b8`, `b16`, `b32`, `b64`).
 bits_param     := 'bits' IDENTIFIER generic_type_default?
 # `verbum` (en `word`) is claimed only here before an IDENTIFIER
 # (`<word>` stays a parameter named `word`); a witness is `w1`..`w32` / `verba<magnitudo N>`.
@@ -1499,7 +1500,7 @@ owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # There is no grouping parenthesis in type position: `(` opens a function type
 # only, so `(A ∪ B)` is a parse error. A union member that needs its own access
 # marker is written on the member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | bounded_text_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | param_bits_type | bounded_text_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
@@ -1509,6 +1510,10 @@ param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # `[E, M]` / `[1, E, M]` spellings. Either form may be wrapped in `exactus<...>`
 # or `saturatus<...>` (en `trapping<...>` / `saturating<...>`), with or without a range.
 param_float_type := 'fractus' '[' figura ',' figura (',' figura)? ']'
+# Parameterized raw bits: `bits[W]` with static `size` extent `W ∈ 1..=64`.
+# Byte-aligned widths have canonical shorthands `b8`..`b64`; bare `bits` without
+# `[W]` is not a concrete type.
+param_bits_type := 'bits' '[' figura ']'
 # Bounded text and ASCII buffers: `textus[N]` / `textus[_]` (en `string[N]` /
 # `string[_]`) and `ascii[N]` / `ascii[_]`, valid in every type and `↦`
 # conversion position. The head must be the `textus` or `ascii` type name (a
@@ -1581,7 +1586,7 @@ shape_suffix    := '[' figura_list? ']'
 # a natural, or a parenthesized figura term (`size (n - 1)`). The value is
 # checked at the store that observes it. In a call's type-argument list the
 # marker also admits a whole bracketed shape (`size [4]`, `size [2, 3]`).
-figura          := spelled_lift | figura_product (('+' | '-') NATURAL)*
+figura          := spelled_lift | figura_product (('+' | '-') figura_product)*
 spelled_lift    := 'magnitudo' lift_extent
 lift_extent     := '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 figura_product  := figura_primary ('/' NATURAL)*

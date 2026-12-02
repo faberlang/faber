@@ -258,7 +258,11 @@ impl Plan {
 fn signed_width(width: NumericWidth) -> bool {
     matches!(
         width,
-        NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+        NumericWidth::I8
+            | NumericWidth::I16
+            | NumericWidth::I32
+            | NumericWidth::I64
+            | NumericWidth::SignedBits(_)
     )
 }
 
@@ -366,6 +370,7 @@ pub(crate) fn numeric_conversion(
                 NumericWidth::FloatBits(format) if u32::from(format.total_bits()) == width.bits()
             )
         }
+        (Num::Dec, Num::Bits(width)) | (Num::Bits(width), Num::Dec) => width.bits() == 64,
         _ => false,
     };
     let supported = supported
@@ -415,6 +420,7 @@ fn int_bits(width: NumericWidth) -> u32 {
         NumericWidth::I8 | NumericWidth::U8 => 8,
         NumericWidth::I16 | NumericWidth::U16 => 16,
         NumericWidth::I32 | NumericWidth::U32 => 32,
+        NumericWidth::SignedBits(bits) | NumericWidth::UnsignedBits(bits) => u32::from(bits),
         _ => 64,
     }
 }
@@ -1306,7 +1312,7 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
         let rep = rep_of(table, MirType::semantic(*to)).ok()?;
         let tag = match rep {
             Rep::Int => abi::TAG_INT,
-            Rep::Bits(width) => abi::TAG_BITS + i64::from(width.bits().trailing_zeros() - 3),
+            Rep::Bits(width) => abi::bits_tag(width),
             _ => return None,
         };
         Some(Seq::Retag { tag, capacity })
@@ -1481,6 +1487,7 @@ impl FunctionLower<'_, '_> {
         let want = match plan.target.bare_float() {
             Num::Int(_) => Rep::Int,
             Num::Float(_) => Rep::Float,
+            Num::Dec => Rep::Dec,
             Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
@@ -3896,6 +3903,15 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
+            (Num::Dec, Num::Bits(BitsWidth::B64)) => {
+                (self.decimal_cell_raw(value, "conversion")?, None)
+            }
+            (Num::Bits(BitsWidth::B64), Num::Dec) => {
+                let decimal = self
+                    .call_runtime(&abi::DEC_STORED, &[value])?
+                    .ok_or_else(|| Decline::new("decimal stored carrier result"))?;
+                (decimal, None)
+            }
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "explicit_numeric_conversion",
@@ -4760,10 +4776,7 @@ impl FunctionLower<'_, '_> {
         if width.bits() == 64 {
             return value;
         }
-        let mask = self
-            .builder
-            .ins()
-            .iconst(types::I64, (1i64 << width.bits()) - 1);
+        let mask = self.builder.ins().iconst(types::I64, width.mask_i64());
         self.builder.ins().band(value, mask)
     }
 

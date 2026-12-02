@@ -3057,6 +3057,10 @@ pub enum ShapeExpr {
     Add(Box<ShapeExpr>, u64),
     /// Subtract a natural constant from an index term (`N - 1`).
     Subtract(Box<ShapeExpr>, u64),
+    /// Add two index terms (`S + E`, `S + E + M`).
+    AddExpr(Box<ShapeExpr>, Box<ShapeExpr>),
+    /// Subtract two index terms (`W - S`).
+    SubtractExpr(Box<ShapeExpr>, Box<ShapeExpr>),
     /// Divide an index term exactly by a positive natural constant (`D / 2`).
     Divide(Box<ShapeExpr>, u64),
     /// Spelled size lift in an extent position: `size <primary>` (la
@@ -3148,6 +3152,11 @@ pub enum TypeExprKind {
         exp: Box<ShapeExpr>,
         /// Mantissa (fraction) bit count `M`.
         mant: Box<ShapeExpr>,
+    },
+    /// Parameterized raw bits: `bits[W]` with a static width expression in `1..=64`.
+    ParamBits {
+        /// Written width expression.
+        width: Box<ShapeExpr>,
     },
 }
 

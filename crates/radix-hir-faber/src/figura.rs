@@ -180,6 +180,9 @@ impl super::FaberCodegen<'_> {
         match self.types.get_index(index_id) {
             IndexExpr::Runtime(_) => true,
             IndexExpr::Affine { base, .. } => self.index_has_runtime(*base),
+            IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                self.index_has_runtime(*lhs) || self.index_has_runtime(*rhs)
+            }
             IndexExpr::Divide { numerator, .. } => self.index_has_runtime(*numerator),
             IndexExpr::Tuple(dims) => dims.iter().any(|dim| self.index_has_runtime(*dim)),
             IndexExpr::Literal(_)
@@ -194,15 +197,27 @@ impl super::FaberCodegen<'_> {
     ///
     /// Signed affine offsets and division stay symbolic, without folding or
     /// checking divisibility. Division groups its numerator to retain its tree
-    /// shape; an affine offset is appended to the rendered base without folding,
-    /// including `+ 0`. Negative offsets use unsigned magnitude so the minimum
-    /// `i128` offset can be spelled without overflowing signed negation. Tuples
-    /// delegate to the shape writer; holes and unspecified terms collapse to `_`.
-    /// Runtime lookup may record a deferred error even inside a compound term.
+    /// shape, and nested additive/subtractive terms preserve left-associative
+    /// precedence so `S - (E + M)` round-trips with parentheses while `(S - E) - M`
+    /// renders as `S - E - M`. Negative affine offsets use unsigned magnitude so
+    /// the minimum `i128` offset can be spelled without overflowing signed
+    /// negation. Tuples delegate to the shape writer; holes and unspecified terms
+    /// collapse to `_`. Runtime lookup may record a deferred error even inside a
+    /// compound term.
     fn format_figura_term(&self, index_id: IndexId, surface: &impl KeywordSurface) -> String {
-        match self.types.get_index(index_id) {
-            IndexExpr::Literal(value) => value.to_string(),
-            IndexExpr::Param(symbol) => self.interner.resolve(*symbol).to_owned(),
+        self.format_shape_term_at_precedence(index_id, surface, 0)
+    }
+
+    /// Render one shape term with precedence awareness (`0` root, `1` additive, `2` tighter than additive).
+    fn format_shape_term_at_precedence(
+        &self,
+        index_id: IndexId,
+        surface: &impl KeywordSurface,
+        parent_precedence: u8,
+    ) -> String {
+        let (text, prec) = match self.types.get_index(index_id) {
+            IndexExpr::Literal(value) => (value.to_string(), 3),
+            IndexExpr::Param(symbol) => (self.interner.resolve(*symbol).to_owned(), 3),
             IndexExpr::LengthRange {
                 min,
                 max,
@@ -216,27 +231,50 @@ impl super::FaberCodegen<'_> {
                         endpoint.to_string()
                     },
                 );
-                format!("{min} {glyph} {high}")
+                (format!("{min} {glyph} {high}"), 3)
             }
             IndexExpr::Affine { base, offset } => {
-                let base = self.format_figura_term(*base, surface);
-                if *offset < 0 {
+                let base = self.format_shape_term_at_precedence(*base, surface, 1);
+                let rendered = if *offset < 0 {
                     format!("{base} - {}", offset.unsigned_abs())
                 } else {
                     format!("{base} + {offset}")
-                }
+                };
+                (rendered, 1)
             }
-            IndexExpr::Divide { numerator, divisor } => {
+            IndexExpr::Add { lhs, rhs } => (
+                format!(
+                    "{} + {}",
+                    self.format_shape_term_at_precedence(*lhs, surface, 1),
+                    self.format_shape_term_at_precedence(*rhs, surface, 1)
+                ),
+                1,
+            ),
+            IndexExpr::Subtract { lhs, rhs } => (
+                format!(
+                    "{} - {}",
+                    self.format_shape_term_at_precedence(*lhs, surface, 1),
+                    self.format_shape_term_at_precedence(*rhs, surface, 2)
+                ),
+                1,
+            ),
+            IndexExpr::Divide { numerator, divisor } => (
                 format!(
                     "({}) / {divisor}",
-                    self.format_figura_term(*numerator, surface)
-                )
-            }
+                    self.format_shape_term_at_precedence(*numerator, surface, 0)
+                ),
+                2,
+            ),
             // Callers hand tuples to `format_figura`; recursing keeps the
             // match total without a panic arm.
-            IndexExpr::Tuple(_) => self.format_figura(index_id, surface),
-            IndexExpr::Runtime(source) => self.format_runtime_extent(source),
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => "_".to_owned(),
+            IndexExpr::Tuple(_) => (self.format_figura(index_id, surface), 3),
+            IndexExpr::Runtime(source) => (self.format_runtime_extent(source), 3),
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => ("_".to_owned(), 3),
+        };
+        if prec < parent_precedence {
+            format!("({text})")
+        } else {
+            text
         }
     }
 

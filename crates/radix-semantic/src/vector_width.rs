@@ -122,9 +122,11 @@ pub fn lower_vector_width_expr(
 #[must_use]
 pub fn literal_vector_width(index_id: IndexId, types: &TypeTable) -> Option<u8> {
     match types.get_index(index_id) {
-        IndexExpr::Literal(_) | IndexExpr::Affine { .. } | IndexExpr::Divide { .. } => {
-            index_literal_u8(index_id, types)
-        }
+        IndexExpr::Literal(_)
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. } => index_literal_u8(index_id, types),
         IndexExpr::Tuple(dims) if dims.len() == 1 => index_literal_u8(dims[0], types),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
@@ -167,6 +169,11 @@ pub fn is_vector_width_shape(index_id: IndexId, types: &TypeTable) -> bool {
             radix_types::evaluate_index_dimension(index_id, types).is_ok()
                 && is_static_width_term(*numerator, types)
         }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            radix_types::evaluate_index_dimension(index_id, types).is_ok()
+                && is_static_width_term(*lhs, types)
+                && is_static_width_term(*rhs, types)
+        }
         // This branch recognizes the width container only. Evaluating its child is a
         // separate query, so callers must not treat this result as a usable lane count.
         IndexExpr::Tuple(dims) => dims.len() == 1,
@@ -186,6 +193,11 @@ fn is_static_width_term(index_id: IndexId, types: &TypeTable) -> bool {
         IndexExpr::Divide { numerator, .. } => {
             radix_types::evaluate_index_dimension(index_id, types).is_ok()
                 && is_static_width_term(*numerator, types)
+        }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            radix_types::evaluate_index_dimension(index_id, types).is_ok()
+                && is_static_width_term(*lhs, types)
+                && is_static_width_term(*rhs, types)
         }
         IndexExpr::Tuple(_)
         | IndexExpr::Runtime(_)

@@ -287,7 +287,10 @@ pub(super) fn integer_cell_value(tag: i32, bits: i64) -> Option<Value> {
     let tag_i64 = i64::from(tag);
     if tag_i64 == abi::TAG_INT {
         Some(Value::Int(bits))
-    } else if tag_i64 == abi::TAG_U64 || (abi::TAG_BITS..=(abi::TAG_BITS + 3)).contains(&tag_i64) {
+    } else if tag_i64 == abi::TAG_U64
+        || (abi::TAG_BITS..=(abi::TAG_BITS + 3)).contains(&tag_i64)
+        || (abi::TAG_BITS_WIDTH_BASE + 1..=abi::TAG_BITS_WIDTH_BASE + 63).contains(&tag_i64)
+    {
         Some(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
     } else {
         None

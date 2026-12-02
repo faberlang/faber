@@ -438,7 +438,9 @@ pub extern "C" fn __faber_clif_v1_print_bool(_arena: *const Arena, stream: i32, 
 }
 
 pub(crate) fn bits_text(pattern: i64, width: i32) -> String {
-    let digits = usize::try_from(width / 4).unwrap_or(0);
+    let digits = u32::try_from(width)
+        .ok()
+        .map_or(0, |width| width.div_ceil(4) as usize);
     let pattern = u64::from_ne_bytes(pattern.to_ne_bytes());
     format!("0x{pattern:0digits$x}")
 }

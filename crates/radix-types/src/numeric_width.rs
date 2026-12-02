@@ -110,11 +110,12 @@ pub fn width_constant(width: NumericWidth, member: &str) -> Option<WidthConstant
     Some(WidthConstant::FloatBits(bits))
 }
 
-/// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`).
+/// Raw-bits width marker (`b8`, `b16`, `b32`, `b64`, or parameterized `bits[1]`..`bits[64]`).
 ///
-/// Bits are not numbers: a `bN` is exactly N bits with no arithmetic and no
-/// numeric widening. The markers are locale-neutral, like `u8` and `f16`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// Bits are not numbers: a `bits[W]` is exactly `W` bits with no arithmetic and no
+/// numeric widening. The byte-aligned shorthands (`b8`, `b16`, `b32`, `b64`) are
+/// canonical aliases for `bits[8]`, `bits[16]`, `bits[32]`, and `bits[64]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BitsWidth {
     /// Raw 8-bit container with no signed interpretation.
     B8,
@@ -124,11 +125,39 @@ pub enum BitsWidth {
     B32,
     /// Raw 64-bit container with no signed interpretation.
     B64,
+    /// Non-byte-aligned raw-bits width (`bits[1]`–`bits[63]` excluding `8`, `16`, `32`).
+    /// Appended to preserve earlier serialized discriminants; construct via [`Self::from_bits`].
+    Width(u8),
+}
+
+/// Canonical marker table for raw-bits widths `0..=64` (`b8`/`b16`/`b32`/`b64` for byte-aligned
+/// widths, `bits[W]` for all other widths).
+const BITS_WIDTH_MARKERS: [&str; 65] = [
+    "bits[0]", "bits[1]", "bits[2]", "bits[3]", "bits[4]", "bits[5]", "bits[6]", "bits[7]", "b8",
+    "bits[9]", "bits[10]", "bits[11]", "bits[12]", "bits[13]", "bits[14]", "bits[15]", "b16",
+    "bits[17]", "bits[18]", "bits[19]", "bits[20]", "bits[21]", "bits[22]", "bits[23]", "bits[24]",
+    "bits[25]", "bits[26]", "bits[27]", "bits[28]", "bits[29]", "bits[30]", "bits[31]", "b32",
+    "bits[33]", "bits[34]", "bits[35]", "bits[36]", "bits[37]", "bits[38]", "bits[39]", "bits[40]",
+    "bits[41]", "bits[42]", "bits[43]", "bits[44]", "bits[45]", "bits[46]", "bits[47]", "bits[48]",
+    "bits[49]", "bits[50]", "bits[51]", "bits[52]", "bits[53]", "bits[54]", "bits[55]", "bits[56]",
+    "bits[57]", "bits[58]", "bits[59]", "bits[60]", "bits[61]", "bits[62]", "bits[63]", "b64",
+];
+
+impl PartialOrd for BitsWidth {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for BitsWidth {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.bits().cmp(&other.bits())
+    }
 }
 
 impl BitsWidth {
-    /// Parse exactly `b8`, `b16`, `b32`, or `b64` with no whitespace or case folding.
-    /// Returns `None` for any other spelling, including numeric width markers.
+    /// Parse strictly byte-aligned shorthands `b8`, `b16`, `b32`, or `b64` with no
+    /// whitespace or case folding. Non-byte widths use `bits[W]`, not bare `bN` markers.
     #[must_use]
     pub fn from_marker(marker: &str) -> Option<Self> {
         match marker {
@@ -140,26 +169,115 @@ impl BitsWidth {
         }
     }
 
-    /// Number of bits in the container.
+    /// Construct the canonical raw-bits width for `bits` in `1..=64`, normalizing
+    /// `{8, 16, 32, 64}` to `B8`/`B16`/`B32`/`B64`.
     #[must_use]
-    pub fn bits(self) -> u32 {
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        match bits {
+            8 => Some(Self::B8),
+            16 => Some(Self::B16),
+            32 => Some(Self::B32),
+            64 => Some(Self::B64),
+            1..=63 => Some(Self::Width(bits)),
+            _ => None,
+        }
+    }
+
+    /// Validate a concrete parameterized raw-bits width (`1..=64`).
+    pub fn parameterized_bits(bits: u64) -> Result<Self, WidthLowerIssue> {
+        let bits = u8::try_from(bits).map_err(|_| WidthLowerIssue::ParamBitsInvalidWidth)?;
+        Self::from_bits(bits).ok_or(WidthLowerIssue::ParamBitsInvalidWidth)
+    }
+
+    /// Validate a raw-bits extent index (`bits[W]`). Returns `Ok(None)` for static
+    /// symbolic extents, `Ok(Some(width))` for concrete `1..=64`, or a structured error.
+    pub fn parameterized_bits_index(
+        index: IndexId,
+        types: &TypeTable,
+    ) -> Result<Option<Self>, WidthLowerIssue> {
+        fn is_static(index: IndexId, types: &TypeTable) -> bool {
+            match types.get_index(index) {
+                IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
+                IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                    is_static(*lhs, types) && is_static(*rhs, types)
+                }
+                IndexExpr::Runtime(_)
+                | IndexExpr::Tuple(_)
+                | IndexExpr::LengthRange { .. }
+                | IndexExpr::Infer(_)
+                | IndexExpr::Unspecified => false,
+            }
+        }
+        if !is_static(index, types) {
+            return Err(WidthLowerIssue::ParamBitsExtentNotStatic);
+        }
+        match crate::evaluate_index_dimension(index, types) {
+            Ok(Some(bits)) => Self::parameterized_bits(bits).map(Some),
+            Ok(None) => Ok(None),
+            Err(_) => Err(WidthLowerIssue::ParamBitsInvalidWidth),
+        }
+    }
+
+    /// Number of bits in the container (`1..=64`).
+    #[must_use]
+    pub const fn bits(self) -> u32 {
         match self {
             Self::B8 => 8,
             Self::B16 => 16,
             Self::B32 => 32,
             Self::B64 => 64,
+            Self::Width(n) => n as u32,
         }
     }
 
-    /// Source marker spelling (also the diagnostic display).
+    /// Number of bits in the container as `u8` (`1..=64`).
+    #[must_use]
+    pub const fn bits_u8(self) -> u8 {
+        match self {
+            Self::B8 => 8,
+            Self::B16 => 16,
+            Self::B32 => 32,
+            Self::B64 => 64,
+            Self::Width(n) => n,
+        }
+    }
+
+    /// Whether this width is one of the four byte-aligned widths (`8`, `16`, `32`, `64`).
+    #[must_use]
+    pub const fn is_byte_aligned(self) -> bool {
+        matches!(self, Self::B8 | Self::B16 | Self::B32 | Self::B64)
+    }
+
+    /// Whether this width is non-byte-aligned (`1..=63` excluding `8`, `16`, `32`).
+    #[must_use]
+    pub const fn is_non_byte(self) -> bool {
+        matches!(self, Self::Width(_))
+    }
+
+    /// Unsigned bitmask covering the low `self.bits()` bits (`u64::MAX` for 64).
+    #[must_use]
+    pub const fn mask_u64(self) -> u64 {
+        let bits = self.bits();
+        if bits >= 64 {
+            u64::MAX
+        } else {
+            (1_u64 << bits) - 1
+        }
+    }
+
+    /// Signed-carrier bitmask covering the low `self.bits()` bits (overflow-safe for `63` and `64`).
+    #[must_use]
+    pub const fn mask_i64(self) -> i64 {
+        self.mask_u64().cast_signed()
+    }
+
+    /// Source marker spelling (`b8`..`b64` for byte-aligned widths, `bits[W]` otherwise).
     #[must_use]
     pub fn faber_marker(self) -> &'static str {
-        match self {
-            Self::B8 => "b8",
-            Self::B16 => "b16",
-            Self::B32 => "b32",
-            Self::B64 => "b64",
-        }
+        let idx = usize::from(self.bits_u8());
+        BITS_WIDTH_MARKERS.get(idx).copied().unwrap_or("bits[?]")
     }
 }
 
@@ -363,6 +481,12 @@ pub enum WidthLowerIssue {
     ParamIntExtentNotStatic,
     /// A parameterized integer width is outside its allowed range.
     ParamIntInvalidWidth,
+    /// A parameterized raw-bits extent is not static.
+    ParamBitsExtentNotStatic,
+    /// A parameterized raw-bits width is outside `1..=64`.
+    ParamBitsInvalidWidth,
+    /// Bare `bits` used as a concrete type without an explicit `[W]` width.
+    BareBitsRequiresWidth,
 }
 
 impl WidthLowerIssue {
@@ -424,6 +548,12 @@ impl WidthLowerIssue {
     pub const PARAM_INT_EXTENT_NOT_STATIC: &str = "param_int_extent_not_static";
     /// Diagnostic key for an out-of-bounds parameterized integer width.
     pub const PARAM_INT_INVALID_WIDTH: &str = "param_int_invalid_width";
+    /// Diagnostic key for a non-static parameterized raw-bits extent.
+    pub const PARAM_BITS_EXTENT_NOT_STATIC: &str = "param_bits_extent_not_static";
+    /// Diagnostic key for an out-of-bounds parameterized raw-bits width.
+    pub const PARAM_BITS_INVALID_WIDTH: &str = "param_bits_invalid_width";
+    /// Diagnostic key for bare `bits` used as a type without `[W]`.
+    pub const BARE_BITS_REQUIRES_WIDTH: &str = "bare_bits_requires_width";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
     /// bound a value). The count is `list<T, size 4>` or `list<T, size 1…8>`.
@@ -471,6 +601,9 @@ impl WidthLowerIssue {
             Self::ParamFloatInvalidFormat => Self::PARAM_FLOAT_INVALID_FORMAT,
             Self::ParamIntExtentNotStatic => Self::PARAM_INT_EXTENT_NOT_STATIC,
             Self::ParamIntInvalidWidth => Self::PARAM_INT_INVALID_WIDTH,
+            Self::ParamBitsExtentNotStatic => Self::PARAM_BITS_EXTENT_NOT_STATIC,
+            Self::ParamBitsInvalidWidth => Self::PARAM_BITS_INVALID_WIDTH,
+            Self::BareBitsRequiresWidth => Self::BARE_BITS_REQUIRES_WIDTH,
         }
     }
 }
@@ -489,6 +622,9 @@ impl NumericWidth {
                 IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
                 IndexExpr::Affine { base, .. } => is_static(*base, types),
                 IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
+                IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+                    is_static(*lhs, types) && is_static(*rhs, types)
+                }
                 IndexExpr::Runtime(_)
                 | IndexExpr::Tuple(_)
                 | IndexExpr::LengthRange { .. }
@@ -1988,6 +2124,16 @@ fn eval_param_float_dim(
         ShapeExpr::Add(inner, rhs) => eval_param_float_dim(inner, size_value)?.checked_add(*rhs),
         ShapeExpr::Subtract(inner, rhs) => {
             eval_param_float_dim(inner, size_value)?.checked_sub(*rhs)
+        }
+        ShapeExpr::AddExpr(lhs, rhs) => {
+            let l = eval_param_float_dim(lhs, size_value)?;
+            let r = eval_param_float_dim(rhs, size_value)?;
+            l.checked_add(r)
+        }
+        ShapeExpr::SubtractExpr(lhs, rhs) => {
+            let l = eval_param_float_dim(lhs, size_value)?;
+            let r = eval_param_float_dim(rhs, size_value)?;
+            l.checked_sub(r)
         }
         ShapeExpr::Divide(inner, rhs) if *rhs > 0 => {
             let lhs = eval_param_float_dim(inner, size_value)?;

@@ -365,6 +365,11 @@ impl Parser {
             {
                 self.parse_param_float(name.span)?
             } else if path.len() == 1
+                && head_kind == Some(BuiltinTypeHead::Bits)
+                && self.check(&TokenKind::LBracket)
+            {
+                self.parse_param_bits(name.span)?
+            } else if path.len() == 1
                 && matches!(
                     head_kind,
                     Some(BuiltinTypeHead::Primitive(
@@ -868,6 +873,26 @@ impl Parser {
             ret,
             err,
         })
+    }
+
+    /// Parse a single raw-bits width `bits[W]`; width bounds (`1..=64`) are checked at lowering.
+    fn parse_param_bits(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let count = dims.len();
+        if count == 1
+            && let Some(width) = dims.into_iter().next()
+        {
+            return Ok(TypeExprKind::ParamBits {
+                width: Box::new(width),
+            });
+        }
+        Err(ParseError::from_id(
+            DiagnosticId::ParamBitsArity,
+            ParseErrorKind::TypeInvalid,
+            span,
+        )
+        .with_arg("count", count.to_string()))
     }
 
     /// Parse a single integer width; validation of its value belongs to lowering.
@@ -1694,8 +1719,8 @@ impl Parser {
 
     /// Fold additions/subtractions left-to-right after parsing the higher-precedence division.
     ///
-    /// Right operands must be literal natural constants, not arbitrary shape expressions;
-    /// the AST records operations without computing them or checking underflow.
+    /// Literal natural right operands retain `ShapeExpr::Add` / `ShapeExpr::Subtract`;
+    /// symbolic right operands (`S + E + M`, `W - S`) produce `AddExpr` / `SubtractExpr`.
     fn parse_shape_additive(&mut self) -> Result<ShapeExpr, ParseError> {
         let mut value = self.parse_shape_product()?;
         loop {
@@ -1709,11 +1734,12 @@ impl Parser {
             let Some(add) = add else {
                 break;
             };
-            let amount = self.parse_shape_natural_operand()?;
-            value = if add {
-                ShapeExpr::Add(Box::new(value), amount)
-            } else {
-                ShapeExpr::Subtract(Box::new(value), amount)
+            let rhs = self.parse_shape_product()?;
+            value = match (add, rhs) {
+                (true, ShapeExpr::Literal(amount)) => ShapeExpr::Add(Box::new(value), amount),
+                (false, ShapeExpr::Literal(amount)) => ShapeExpr::Subtract(Box::new(value), amount),
+                (true, rhs) => ShapeExpr::AddExpr(Box::new(value), Box::new(rhs)),
+                (false, rhs) => ShapeExpr::SubtractExpr(Box::new(value), Box::new(rhs)),
             };
         }
         Ok(value)

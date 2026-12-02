@@ -454,6 +454,16 @@ fn freshen_index_holes(types: &mut TypeTable, id: IndexId) -> IndexId {
             let numerator = freshen_index_holes(types, numerator);
             types.intern_index(IndexExpr::Divide { numerator, divisor })
         }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = freshen_index_holes(types, lhs);
+            let rhs = freshen_index_holes(types, rhs);
+            types.intern_index(IndexExpr::Add { lhs, rhs })
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = freshen_index_holes(types, lhs);
+            let rhs = freshen_index_holes(types, rhs);
+            types.intern_index(IndexExpr::Subtract { lhs, rhs })
+        }
         // Literal, Param, Runtime, LengthRange and Unspecified carry no holes.
         _ => id,
     }

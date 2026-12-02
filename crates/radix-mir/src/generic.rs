@@ -407,8 +407,12 @@ fn try_bind_generic_type_witness(
                 && try_bind_index_literal(types, *em, u64::from(fmt.mant_bits()), env.shape)
         }
         (Type::SymbolicSigned { width: ew }, Type::SymbolicSigned { width: aw })
-        | (Type::SymbolicUnsigned { width: ew }, Type::SymbolicUnsigned { width: aw }) => {
+        | (Type::SymbolicUnsigned { width: ew }, Type::SymbolicUnsigned { width: aw })
+        | (Type::SymbolicBits { width: ew }, Type::SymbolicBits { width: aw }) => {
             try_bind_index_witness(types, *ew, *aw, env.shape)
+        }
+        (Type::SymbolicBits { width: ew }, Type::Bits(width)) => {
+            try_bind_index_literal(types, *ew, u64::from(width.bits()), env.shape)
         }
         (
             Type::SymbolicSigned { width: ew },
@@ -797,6 +801,39 @@ fn bind_shape_param(
 
 /// Match a possibly-symbolic index expression against a concrete `u64` literal (used when
 /// matching `Type::SymbolicFloat` against a concrete `SizedNumeric(Fractus, ...)`).
+fn eval_index_with_bindings(
+    types: &TypeTable,
+    index_id: IndexId,
+    shape_bindings: &MirShapeBindings,
+) -> Option<u64> {
+    match types.get_index(index_id) {
+        IndexExpr::Literal(value) => Some(*value),
+        IndexExpr::Param(sym) => {
+            let bound = shape_bindings.get(sym).copied()?;
+            eval_index_with_bindings(types, bound, shape_bindings)
+        }
+        IndexExpr::Affine { base, offset } => {
+            let base = i128::from(eval_index_with_bindings(types, *base, shape_bindings)?);
+            u64::try_from(base.checked_add(*offset)?).ok()
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = eval_index_with_bindings(types, *lhs, shape_bindings)?;
+            let rhs = eval_index_with_bindings(types, *rhs, shape_bindings)?;
+            lhs.checked_add(rhs)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = eval_index_with_bindings(types, *lhs, shape_bindings)?;
+            let rhs = eval_index_with_bindings(types, *rhs, shape_bindings)?;
+            lhs.checked_sub(rhs)
+        }
+        IndexExpr::Divide { numerator, divisor } if *divisor > 0 => {
+            let numerator = eval_index_with_bindings(types, *numerator, shape_bindings)?;
+            (numerator % *divisor == 0).then_some(numerator / *divisor)
+        }
+        _ => None,
+    }
+}
+
 fn try_bind_index_literal(
     types: &TypeTable,
     expected: IndexId,
@@ -813,6 +850,15 @@ fn try_bind_index_literal(
                     shape_bindings.insert(*sym, witness);
                 }
                 true
+            }
+        }
+        IndexExpr::Affine { .. }
+        | IndexExpr::Add { .. }
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Divide { .. } => {
+            match eval_index_with_bindings(types, expected, shape_bindings) {
+                Some(evaluated) => evaluated == value,
+                None => true,
             }
         }
         IndexExpr::Infer(_) => true,
@@ -1336,6 +1382,8 @@ trait InstantiateWalk {
     ) -> Result<TypeId, MirGenericError>;
 
     /// Substitute shape terms using the walk's read-only lookup or mutable interning policy.
+    fn eval_index(&self, index_id: IndexId, shape_bindings: &MirShapeBindings) -> Option<u64>;
+
     fn substitute_index(
         &mut self,
         index_id: IndexId,
@@ -1360,6 +1408,10 @@ impl InstantiateWalk for &TypeTable {
         index: &ExistingTypeIndex,
     ) -> Result<TypeId, MirGenericError> {
         find_existing_type(self, candidate, span, index)
+    }
+
+    fn eval_index(&self, index_id: IndexId, shape_bindings: &MirShapeBindings) -> Option<u64> {
+        eval_index_with_bindings(self, index_id, shape_bindings)
     }
 
     fn substitute_index(
@@ -1388,6 +1440,10 @@ impl InstantiateWalk for TypeTable {
         index: &ExistingTypeIndex,
     ) -> Result<TypeId, MirGenericError> {
         Ok(intern_or_find(self, candidate, index))
+    }
+
+    fn eval_index(&self, index_id: IndexId, shape_bindings: &MirShapeBindings) -> Option<u64> {
+        eval_index_with_bindings(self, index_id, shape_bindings)
     }
 
     fn substitute_index(
@@ -1590,6 +1646,18 @@ fn instantiate_type_id<W: InstantiateWalk>(
             resolve_type(types, &target, span, index)
         }
         Type::SymbolicSigned { width } => {
+            if let Some(w) = types
+                .eval_index(width, env.shape)
+                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(radix_types::NumericWidth::signed_int)
+            {
+                return resolve_type(
+                    types,
+                    &Type::SizedNumeric(radix_types::Primitive::Int, w),
+                    span,
+                    index,
+                );
+            }
             let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u8::try_from(bits)
@@ -1602,6 +1670,18 @@ fn instantiate_type_id<W: InstantiateWalk>(
             resolve_type(types, &target, span, index)
         }
         Type::SymbolicUnsigned { width } => {
+            if let Some(w) = types
+                .eval_index(width, env.shape)
+                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(radix_types::NumericWidth::unsigned_int)
+            {
+                return resolve_type(
+                    types,
+                    &Type::SizedNumeric(radix_types::Primitive::Int, w),
+                    span,
+                    index,
+                );
+            }
             let width = types.substitute_index(width, env.shape, span)?;
             let concrete = match types.get_index(width) {
                 IndexExpr::Literal(bits) => u8::try_from(bits)
@@ -1611,6 +1691,25 @@ fn instantiate_type_id<W: InstantiateWalk>(
                 _ => None,
             };
             let target = concrete.unwrap_or(Type::SymbolicUnsigned { width });
+            resolve_type(types, &target, span, index)
+        }
+        Type::SymbolicBits { width } => {
+            if let Some(bits) = types
+                .eval_index(width, env.shape)
+                .and_then(|bits| u8::try_from(bits).ok())
+                .and_then(radix_types::BitsWidth::from_bits)
+            {
+                return resolve_type(types, &Type::Bits(bits), span, index);
+            }
+            let width = types.substitute_index(width, env.shape, span)?;
+            let concrete = match types.get_index(width) {
+                IndexExpr::Literal(bits) => u8::try_from(bits)
+                    .ok()
+                    .and_then(radix_types::BitsWidth::from_bits)
+                    .map(Type::Bits),
+                _ => None,
+            };
+            let target = concrete.unwrap_or(Type::SymbolicBits { width });
             resolve_type(types, &target, span, index)
         }
         Type::Atomic(inner) => instantiate_unary_type(types, inner, env, span, index, Type::Atomic),
@@ -1832,6 +1931,76 @@ fn substitute_existing_index_params(
             };
             find_existing_index(types, &candidate, span)
         }
+        IndexExpr::Add { lhs, rhs } => {
+            if let Some(sum) = eval_index_with_bindings(types, index_id, shape_bindings) {
+                return find_existing_index(types, &IndexExpr::Literal(sum), span);
+            }
+            let new_lhs = substitute_existing_index_params(types, lhs, shape_bindings, span)?;
+            let new_rhs = substitute_existing_index_params(types, rhs, shape_bindings, span)?;
+            if new_lhs == lhs && new_rhs == rhs {
+                return Ok(index_id);
+            }
+            let candidate = match (
+                radix_types::evaluate_index_dimension(new_lhs, types),
+                radix_types::evaluate_index_dimension(new_rhs, types),
+            ) {
+                (Ok(Some(a)), Ok(Some(b))) => match a.checked_add(b) {
+                    Some(sum) => IndexExpr::Literal(sum),
+                    None => {
+                        return Err(MirGenericError::new(
+                            span,
+                            "invalid additive shape arithmetic",
+                        ));
+                    }
+                },
+                (Err(_), _) | (_, Err(_)) => {
+                    return Err(MirGenericError::new(
+                        span,
+                        "invalid additive shape arithmetic",
+                    ));
+                }
+                _ => IndexExpr::Add {
+                    lhs: new_lhs,
+                    rhs: new_rhs,
+                },
+            };
+            find_existing_index(types, &candidate, span)
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            if let Some(diff) = eval_index_with_bindings(types, index_id, shape_bindings) {
+                return find_existing_index(types, &IndexExpr::Literal(diff), span);
+            }
+            let new_lhs = substitute_existing_index_params(types, lhs, shape_bindings, span)?;
+            let new_rhs = substitute_existing_index_params(types, rhs, shape_bindings, span)?;
+            if new_lhs == lhs && new_rhs == rhs {
+                return Ok(index_id);
+            }
+            let candidate = match (
+                radix_types::evaluate_index_dimension(new_lhs, types),
+                radix_types::evaluate_index_dimension(new_rhs, types),
+            ) {
+                (Ok(Some(a)), Ok(Some(b))) => match a.checked_sub(b) {
+                    Some(diff) => IndexExpr::Literal(diff),
+                    None => {
+                        return Err(MirGenericError::new(
+                            span,
+                            "invalid subtractive shape arithmetic",
+                        ));
+                    }
+                },
+                (Err(_), _) | (_, Err(_)) => {
+                    return Err(MirGenericError::new(
+                        span,
+                        "invalid subtractive shape arithmetic",
+                    ));
+                }
+                _ => IndexExpr::Subtract {
+                    lhs: new_lhs,
+                    rhs: new_rhs,
+                },
+            };
+            find_existing_index(types, &candidate, span)
+        }
         IndexExpr::Literal(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Runtime(_)
@@ -1878,6 +2047,26 @@ fn index_expr_matches(types: &TypeTable, id: IndexId, candidate: &IndexExpr) -> 
                 divisor: b_divisor,
             },
         ) => a_divisor == b_divisor && types.index_equals(*a_numerator, *b_numerator),
+        (
+            IndexExpr::Add {
+                lhs: a_lhs,
+                rhs: a_rhs,
+            },
+            IndexExpr::Add {
+                lhs: b_lhs,
+                rhs: b_rhs,
+            },
+        )
+        | (
+            IndexExpr::Subtract {
+                lhs: a_lhs,
+                rhs: a_rhs,
+            },
+            IndexExpr::Subtract {
+                lhs: b_lhs,
+                rhs: b_rhs,
+            },
+        ) => types.index_equals(*a_lhs, *b_lhs) && types.index_equals(*a_rhs, *b_rhs),
         (IndexExpr::Tuple(a), IndexExpr::Tuple(b)) => {
             a.len() == b.len()
                 && a.iter()
@@ -1936,6 +2125,18 @@ pub fn substitute_index_params(
             let numerator = substitute_index_params(types, numerator, shape_bindings);
             radix_types::divide_index_exact(types, numerator, divisor)
                 .unwrap_or_else(|_| types.intern_index(IndexExpr::Divide { numerator, divisor }))
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = substitute_index_params(types, lhs, shape_bindings);
+            let rhs = substitute_index_params(types, rhs, shape_bindings);
+            radix_types::add_index_terms(types, lhs, rhs)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Add { lhs, rhs }))
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = substitute_index_params(types, lhs, shape_bindings);
+            let rhs = substitute_index_params(types, rhs, shape_bindings);
+            radix_types::subtract_index_terms(types, lhs, rhs)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Subtract { lhs, rhs }))
         }
         IndexExpr::Literal(_)
         | IndexExpr::LengthRange { .. }
@@ -2230,9 +2431,9 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
                 || index_contains_param(types, *exp)
                 || index_contains_param(types, *mant)
         }
-        Type::SymbolicSigned { width } | Type::SymbolicUnsigned { width } => {
-            index_contains_param(types, *width)
-        }
+        Type::SymbolicSigned { width }
+        | Type::SymbolicUnsigned { width }
+        | Type::SymbolicBits { width } => index_contains_param(types, *width),
         Type::Map(key, value)
         | Type::Ledger(key, value)
         | Type::PromiseFailable(key, value)
@@ -2304,6 +2505,9 @@ fn index_contains_param(types: &TypeTable, id: IndexId) -> bool {
         IndexExpr::Tuple(dims) => dims.iter().any(|dim| index_contains_param(types, *dim)),
         IndexExpr::Affine { base, .. } => index_contains_param(types, *base),
         IndexExpr::Divide { numerator, .. } => index_contains_param(types, *numerator),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            index_contains_param(types, *lhs) || index_contains_param(types, *rhs)
+        }
         IndexExpr::Literal(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Runtime(_)

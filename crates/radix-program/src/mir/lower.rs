@@ -1405,6 +1405,40 @@ fn import_shape_size_index(
             );
             target_types.intern_index(IndexExpr::Affine { base, offset })
         }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = import_shape_size_index(
+                source_types,
+                target_types,
+                lhs,
+                param_symbols,
+                record_field_symbols,
+            );
+            let rhs = import_shape_size_index(
+                source_types,
+                target_types,
+                rhs,
+                param_symbols,
+                record_field_symbols,
+            );
+            target_types.intern_index(IndexExpr::Add { lhs, rhs })
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = import_shape_size_index(
+                source_types,
+                target_types,
+                lhs,
+                param_symbols,
+                record_field_symbols,
+            );
+            let rhs = import_shape_size_index(
+                source_types,
+                target_types,
+                rhs,
+                param_symbols,
+                record_field_symbols,
+            );
+            target_types.intern_index(IndexExpr::Subtract { lhs, rhs })
+        }
         IndexExpr::Divide { numerator, divisor } => {
             let numerator = import_shape_size_index(
                 source_types,

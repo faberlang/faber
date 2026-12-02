@@ -957,8 +957,10 @@ pub struct FunctionProvenanceTableWire {
 /// `PolicyDispatch`/`PolicyTest` HIR expression variants, internal
 /// `HirExpressionKind::ShapedCompare`, capture-free-by-default callable
 /// `is_capturing` fields (`#5434`), generic `TokenKind::RetiredGlyph`,
-/// and authored allocation-free callable `is_static` fields (`#5716`).
-pub const SCHEMA_VERSION: u32 = 125;
+/// authored allocation-free callable `is_static` fields (`#5716`),
+/// and parameterized `bits[W]` (`BitsWidth::Width`, `Type::SymbolicBits`,
+/// and additive `IndexExpr::Add`/`Subtract`).
+pub const SCHEMA_VERSION: u32 = 126;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -282,7 +282,14 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             _ => type_word(TypeBindingKind::Primitive(Primitive::Unknown)).to_owned(),
         },
 
-        Type::Bits(width) => width.faber_marker().to_owned(),
+        Type::Bits(width) => {
+            if width.is_byte_aligned() {
+                width.faber_marker().to_owned()
+            } else {
+                let head = type_word(TypeBindingKind::ParamBits);
+                format!("{head}[{}]", width.bits())
+            }
+        }
 
         Type::ModularWord(width) => {
             format!("{}<{}>", kw_word(TokenKind::Modulus), width.faber_marker())
@@ -349,6 +356,11 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
         }
         Type::SymbolicUnsigned { width } => {
             let head = type_word(TypeBindingKind::ParamUnsigned);
+            let width_s = format_capacity(*width, types, interner, locale_pack);
+            format!("{head}[{width_s}]")
+        }
+        Type::SymbolicBits { width } => {
+            let head = type_word(TypeBindingKind::ParamBits);
             let width_s = format_capacity(*width, types, interner, locale_pack);
             format!("{head}[{width_s}]")
         }
