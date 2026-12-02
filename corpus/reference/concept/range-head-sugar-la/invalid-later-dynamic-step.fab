@@ -1,0 +1,38 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range"]
+canonical = false
+summary = "Gradus posterior dynamicus etiam post intervallum vacuum comprobatur."
+syntax = "itera ante <finis> cum usque <finis> per <gradus> sit <i> cum <j> { … }"
+related = ["itera", "ante", "usque"]
+
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
++++ faber
+functio finis(numerus n) → numerus {
+    nota "bound", n
+    redde n
+}
+
+functio gradus(numerus n) → numerus {
+    nota "step", n
+    redde n
+}
+
+incipit {
+    itera ante finis(-1) per gradus(2) cum usque finis(0) per gradus(0) sit i cum j {
+        nota "unreachable", i, j
+    }
+}
+
++++ text stdout
+bound -1
+step 2
+bound 0
+step 0

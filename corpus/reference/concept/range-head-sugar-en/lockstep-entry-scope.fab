@@ -1,0 +1,62 @@
++++ toml
+embed = true
+locale = "en"
+term = "range-head-sugar-en"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Joined range bounds and steps are captured before binders shadow outer names."
+syntax = "for exclusive <end> step <step> with <range> let <i> with <j> { … }"
+related = ["for", "exclusive", "inclusive"]
+
++++ faber
+fn bound(int n) → int {
+    print "bound", n
+    return n
+}
+
+fn stride(int n) → int {
+    print "step", n
+    return n
+}
+
+main {
+    let int i ← 3
+    let int j ← 2
+
+    for exclusive bound(i) step stride(j) with 3 … bound(2) step stride(1) let i with j {
+        print i, j
+    }
+
+    print "outer", i, j
+
+    for exclusive 3, inclusive bound(k - 1) step stride(2) let k, m {
+        print "nested", k, m
+    }
+
+    for exclusive bound(-1) step stride(2) with inclusive bound(0) step stride(1) let a with b {
+        print a, b
+    }
+}
+
++++ text stdout
+bound 3
+step 2
+bound 2
+step 1
+0 3
+2 2
+outer 3 2
+bound -1
+step 2
+bound 0
+step 2
+nested 1 0
+bound 1
+step 2
+nested 2 0
+bound -1
+step 2
+bound 0
+step 1

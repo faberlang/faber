@@ -254,6 +254,50 @@ fn dynamic_lockstep_ranges_lower_through_the_pipeline() {
 }
 
 #[test]
+fn lockstep_entry_scope_cases_lower_through_the_pipeline() {
+    for (source, locale) in [
+        (
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-en/lockstep-entry-scope.fab"),
+            "en",
+        ),
+        (
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-la/lockstep-entry-scope.fab"),
+            "la",
+        ),
+    ] {
+        let body = source
+            .split_once("+++ faber\n")
+            .and_then(|(_, body)| body.split_once("\n+++ "))
+            .map(|(body, _)| body)
+            .unwrap();
+        lower_case(body, locale);
+    }
+}
+
+#[test]
+fn later_dynamic_step_after_empty_range_lowers_with_a_trap() {
+    for (source, locale) in [
+        (
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-en/invalid-later-dynamic-step.fab"),
+            "en",
+        ),
+        (
+            include_str!("../../../../corpus/reference/concept/range-head-sugar-la/invalid-later-dynamic-step.fab"),
+            "la",
+        ),
+    ] {
+        let body = source
+            .split_once("+++ faber\n")
+            .and_then(|(_, body)| body.split_once("\n+++ "))
+            .map(|(body, _)| body)
+            .unwrap();
+        with_lowered_case(body, locale, |validated| {
+            assert!(format!("{:?}", validated.program()).contains("Panic"));
+        });
+    }
+}
+
+#[test]
 fn invalid_lockstep_stride_does_not_suppress_dynamic_axis_in_pipeline() {
     for source in [
         "main { let int n ← 3

@@ -1,0 +1,62 @@
++++ toml
+embed = true
+locale = "la"
+term = "range-head-sugar-la"
+kind = "concept"
+category = "loop"
+grammar = ["itera_stmt", "itera_clause", "implied_range", "range_expr"]
+canonical = false
+summary = "Termini et gradus capitum iunctorum ante nomina ligata aestimantur."
+syntax = "itera ante <finis> per <gradus> cum <intervallum> sit <i> cum <j> { … }"
+related = ["itera", "ante", "usque"]
+
++++ faber
+functio finis(numerus n) → numerus {
+    nota "bound", n
+    redde n
+}
+
+functio gradus(numerus n) → numerus {
+    nota "step", n
+    redde n
+}
+
+incipit {
+    sit numerus i ← 3
+    sit numerus j ← 2
+
+    itera ante finis(i) per gradus(j) cum 3 … finis(2) per gradus(1) sit i cum j {
+        nota i, j
+    }
+
+    nota "outer", i, j
+
+    itera ante 3, usque finis(k - 1) per gradus(2) sit k, m {
+        nota "nested", k, m
+    }
+
+    itera ante finis(-1) per gradus(2) cum usque finis(0) per gradus(1) sit a cum b {
+        nota a, b
+    }
+}
+
++++ text stdout
+bound 3
+step 2
+bound 2
+step 1
+0 3
+2 2
+outer 3 2
+bound -1
+step 2
+bound 0
+step 2
+nested 1 0
+bound 1
+step 2
+nested 2 0
+bound -1
+step 2
+bound 0
+step 1
