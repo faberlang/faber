@@ -97,6 +97,63 @@ fn stub_artifact_round_trips_through_msgpack() {
     assert_eq!(original, decoded);
 }
 
+#[test]
+fn msgpack_function_signature_missing_static_defaults_without_accepting_invalid_values() {
+    use radix_types::{FuncSig, Primitive, Type, TypeTable};
+
+    let mut artifact = stub_artifact();
+    let mut types = TypeTable::new();
+    let ret = types.primitive(Primitive::Int);
+    let id = types.intern(Type::Func(FuncSig {
+        type_params: Vec::new(),
+        params: Vec::new(),
+        ret,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: true,
+    }));
+    artifact.types = types.snapshot();
+    let mut value = parse(&encode_msgpack(&artifact).expect("encode"));
+
+    fn signature(value: &mut Value) -> Option<&mut Vec<(Value, Value)>> {
+        match value {
+            Value::Map(entries) => {
+                if entries
+                    .iter()
+                    .any(|(key, _)| matches!(key, Value::Str(s) if s == "is_static"))
+                    && entries
+                        .iter()
+                        .any(|(key, _)| matches!(key, Value::Str(s) if s == "ret"))
+                {
+                    return Some(entries);
+                }
+                entries.iter_mut().find_map(|(_, value)| signature(value))
+            }
+            Value::Array(items) => items.iter_mut().find_map(signature),
+            _ => None,
+        }
+    }
+    let fields = signature(&mut value).expect("function signature in wire");
+    let index = fields
+        .iter()
+        .position(|(key, _)| matches!(key, Value::Str(s) if s == "is_static"))
+        .unwrap();
+    assert_eq!(fields[index].1, Value::Bool(true));
+    fields[index].1 = Value::Str("invalid".into());
+    assert!(decode_msgpack(&reserialize(&value)).is_err());
+    signature(&mut value).unwrap().remove(index);
+    let decoded = decode_msgpack(&reserialize(&value)).expect("missing static defaults");
+    let restored = TypeTable::from_snapshot(decoded.types).expect("restore types");
+    let Type::Func(sig) = restored.get(id) else {
+        panic!("expected function type")
+    };
+    assert!(!sig.is_static);
+}
+
 /// N7E-1: the policy-float cell survives the `MessagePack` wire at the current
 /// schema (the encode/decode pair validates the artifact on both sides).
 #[test]
