@@ -8,21 +8,54 @@ enum LiftOperand {
     Tensor { shape: Vec<i64>, values: Vec<Value> },
 }
 
+// Keep all tensor arguments alive while an edge callback can reenter and collect.
+struct OperandRoots<'a> {
+    arena: &'a Arena,
+    base: *mut i64,
+}
+
+impl Drop for OperandRoots<'_> {
+    fn drop(&mut self) {
+        with_bridge(self.arena, |state| state.roots.leave(self.base));
+    }
+}
+
+fn operand_roots<'a>(arena: &'a Arena, roots: &[i64]) -> OperandRoots<'a> {
+    with_bridge(arena, |state| {
+        let base = state
+            .roots
+            .enter(roots.len())
+            .unwrap_or_else(|| trap(arena, "device bridge frame stack"));
+        // SAFETY: the new frame has one writable word per root.
+        unsafe { std::ptr::copy_nonoverlapping(roots.as_ptr(), base, roots.len()) };
+        OperandRoots { arena, base }
+    })
+}
+
+fn tagged_roots(operands: &[(i32, i64)]) -> Vec<i64> {
+    operands
+        .iter()
+        .filter_map(|&(tag, bits)| (tag == abi::TAG_TENSOR as i32).then_some(bits))
+        .collect()
+}
+
 /// Read one lift operand cell: a tensor tag resolves through the registry, any
 /// other cell is the scalar the generated code marshalled.
-fn lift_operand(arena: &Arena, state: &mut BridgeState, tag: i32, bits: i64) -> LiftOperand {
+fn lift_operand(arena: &Arena, tag: i32, bits: i64) -> LiftOperand {
     if tag == abi::TAG_TENSOR as i32 {
-        let tensor = lookup_tensor(arena, state, bits);
-        let borrow = tensor.borrow();
-        let Some(values) = borrow.logical_values() else {
-            drop(borrow);
-            trap(arena, "tensor lift layout is invalid");
+        let tensor = with_bridge(arena, |state| {
+            lookup_tensor(arena, state, bits).borrow().clone()
+        });
+        let values =
+            super::views::view_logical_values(arena, &tensor, "tensor lift layout is invalid");
+        return LiftOperand::Tensor {
+            shape: tensor.shape.clone(),
+            values,
         };
-        let shape = borrow.shape.clone();
-        drop(borrow);
-        return LiftOperand::Tensor { shape, values };
     }
-    LiftOperand::Scalar(cell_value(arena, state, tag, bits))
+    LiftOperand::Scalar(with_bridge(arena, |state| {
+        cell_value(arena, state, tag, bits)
+    }))
 }
 
 /// Broadcast a tensor pair whose shapes differ by one leading axis (`[B, D]` with `[D]`).
@@ -982,19 +1015,25 @@ pub(super) unsafe extern "C" fn tensor_method(
     }
     // SAFETY: the generated caller owns the live arena.
     let arena = unsafe { &*arena };
-    with_bridge(arena, |state| {
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
+    );
+    if let Some(handle) = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left_bits, right_bits]);
-        if let Some(handle) = dense_float_method(
+        dense_float_method(
             arena, state, op, left_tag, left_bits, right_tag, right_bits, kind,
-        ) {
-            return handle;
-        }
-        let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = if op == 5 {
-            LiftOperand::Scalar(Value::Float(0.0))
-        } else {
-            lift_operand(arena, state, right_tag, right_bits)
-        };
+        )
+    }) {
+        return handle;
+    }
+    let left = lift_operand(arena, left_tag, left_bits);
+    let right = if op == 5 {
+        LiftOperand::Scalar(Value::Float(0.0))
+    } else {
+        lift_operand(arena, right_tag, right_bits)
+    };
+    with_bridge(arena, |state| {
         let (left, right) = rank_extend_pair(arena, left, right);
         let shape = match (&left, &right) {
             (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
@@ -1519,9 +1558,13 @@ pub(super) unsafe extern "C" fn tensor_lift(
         trap(arena, "device bridge tensor lift operator");
     }
     let op = op;
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
+    );
+    let left = lift_operand(arena, left_tag, left_bits);
+    let right = lift_operand(arena, right_tag, right_bits);
     with_bridge(arena, move |state| {
-        let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = lift_operand(arena, state, right_tag, right_bits);
         let (shape, extra) = match (&left, &right) {
             (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
                 if left != right {
@@ -1609,13 +1652,17 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
     if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
         trap(arena, "tensor math requires a floating element type");
     }
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[(left_tag, left_bits), (right_tag, right_bits)]),
+    );
+    let left = lift_operand(arena, left_tag, left_bits);
+    let right = if matches!(op, 5 | 9 | 10 | 17) {
+        LiftOperand::Scalar(Value::Int(0))
+    } else {
+        lift_operand(arena, right_tag, right_bits)
+    };
     with_bridge(arena, move |state| {
-        let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = if matches!(op, 5 | 9 | 10 | 17) {
-            LiftOperand::Scalar(Value::Int(0))
-        } else {
-            lift_operand(arena, state, right_tag, right_bits)
-        };
         let (shape, count, extra) = match (&left, &right) {
             (
                 LiftOperand::Tensor {
@@ -1803,10 +1850,18 @@ pub(super) unsafe extern "C" fn tensor_select(
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     let kind = kind_from_code(arena, kind);
+    let _roots = operand_roots(
+        arena,
+        &tagged_roots(&[
+            (mask_tag, mask_bits),
+            (then_tag, then_bits),
+            (else_tag, else_bits),
+        ]),
+    );
+    let mask = lift_operand(arena, mask_tag, mask_bits);
+    let then_operand = lift_operand(arena, then_tag, then_bits);
+    let else_operand = lift_operand(arena, else_tag, else_bits);
     with_bridge(arena, move |state| {
-        let mask = lift_operand(arena, state, mask_tag, mask_bits);
-        let then_operand = lift_operand(arena, state, then_tag, then_bits);
-        let else_operand = lift_operand(arena, state, else_tag, else_bits);
         let LiftOperand::Tensor {
             shape,
             values: mask_values,
@@ -1954,24 +2009,19 @@ fn checked_i64_mac(acc: i128, factor: i128, rhs: i128) -> Result<i128, &'static 
 
 fn read_matmul_operands(
     arena: &Arena,
-    state: &BridgeState,
     left: i64,
     right: i64,
 ) -> (Vec<i64>, Vec<i64>, Vec<Value>, Vec<Value>) {
-    let left_tensor = lookup_tensor(arena, state, left);
-    let right_tensor = lookup_tensor(arena, state, right);
-    let left = left_tensor.borrow();
-    let right = right_tensor.borrow();
-    let Some(l_values) = left.logical_values() else {
-        drop(left);
-        drop(right);
-        trap(arena, "tensor matmul layout is invalid");
-    };
-    let Some(r_values) = right.logical_values() else {
-        drop(left);
-        drop(right);
-        trap(arena, "tensor matmul layout is invalid");
-    };
+    let (left, right) = with_bridge(arena, |state| {
+        (
+            lookup_tensor(arena, state, left).borrow().clone(),
+            lookup_tensor(arena, state, right).borrow().clone(),
+        )
+    });
+    let l_values =
+        super::views::view_logical_values(arena, &left, "tensor matmul layout is invalid");
+    let r_values =
+        super::views::view_logical_values(arena, &right, "tensor matmul layout is invalid");
     (left.shape.clone(), right.shape.clone(), l_values, r_values)
 }
 
@@ -2085,13 +2135,15 @@ pub(super) unsafe extern "C" fn tensor_matmul(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    with_bridge(arena, move |state| {
+    let _roots = operand_roots(arena, &[left, right]);
+    if let Some(handle) = with_bridge(arena, |state| {
         collect_if_due(arena, state, &[left, right]);
-        if let Some(handle) = dense_float_matmul(arena, state, left, right, kind_code) {
-            return handle;
-        }
-        let (l_shape, r_shape, l_values, r_values) =
-            read_matmul_operands(arena, state, left, right);
+        dense_float_matmul(arena, state, left, right, kind_code)
+    }) {
+        return handle;
+    }
+    let (l_shape, r_shape, l_values, r_values) = read_matmul_operands(arena, left, right);
+    with_bridge(arena, move |state| {
         let plan = matmul_plan(arena, &l_shape, &r_shape);
         let data = match matmul_arithmetic(kind, &l_values, &r_values) {
             MatmulArithmetic::Float => {

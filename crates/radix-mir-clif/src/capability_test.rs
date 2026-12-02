@@ -760,7 +760,7 @@ fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
 }
 
 #[test]
-fn clif_route_admits_builtin_and_refuses_custom_edge_policies() {
+fn clif_route_admits_custom_edge_policies_but_object_refuses_them() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Float);
     let integer = types.primitive(Primitive::Int);
@@ -817,7 +817,7 @@ fn clif_route_admits_builtin_and_refuses_custom_edge_policies() {
             );
         }
     }
-    // Both custom forms must be refused before any view consumer can invoke a callback.
+    // The JIT bridge accepts custom callbacks; the object runtime still refuses them.
     for transform in [None, Some(MirFunctionId(1))] {
         let policy = MirEdgePolicy::Custom {
             policy_def: radix_hir::DefId(7),
@@ -826,12 +826,7 @@ fn clif_route_admits_builtin_and_refuses_custom_edge_policies() {
         };
         for tensor in [tensor, text_tensor] {
             let verdict = classify(policy.clone(), false, tensor);
-            assert_eq!(verdict.gaps().len(), 1);
-            assert_eq!(
-                verdict.gaps()[0].shape(),
-                "tensor edge custom policy (view consumers unavailable on clif jit)"
-            );
-            assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+            assert!(verdict.is_capable(), "custom bridge policy: {verdict:?}");
             let verdict = classify(policy.clone(), true, tensor);
             assert_eq!(verdict.gaps().len(), 1);
             assert_eq!(

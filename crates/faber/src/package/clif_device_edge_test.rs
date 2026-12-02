@@ -519,6 +519,22 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         assert_eq!(REMAPS.load(Ordering::Relaxed), 2);
         assert_eq!(TRANSFORMS.load(Ordering::Relaxed), 1);
 
+        // Scalar broadcast uses the lift operand path and reenters the bridge on the edge.
+        let lifted = unsafe {
+            super::lift::tensor_lift(
+                arena,
+                0,
+                abi::TAG_TENSOR as i32,
+                resolved,
+                abi::TAG_FLOAT as i32,
+                1.0_f64.to_bits() as i64,
+                device::DENSE_KIND_F64,
+            )
+        };
+        for (index, expected) in [3.0, 4.0, 0.0].into_iter().enumerate() {
+            assert_eq!(read(lifted, index), Some(Value::Float(expected)));
+        }
+
         // Flatten must release the bridge before the remap reenters tensor_index.
         // SAFETY: both views and the returned lists are live for this run.
         let flattened = unsafe { tensor_flatten(arena, resolved, abi::TAG_FLOAT as i32) };
@@ -739,6 +755,75 @@ fn custom_edge_views_resolve_their_callbacks_through_the_bridge() {
         0
     }
     // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn custom_edge_matmul_roots_peer_during_callback_collection() {
+    unsafe extern "C" fn remap(arena: *const Arena, _env: i64, _receiver: i64, _coord: i64) -> i64 {
+        for _ in 0..256 {
+            unsafe { super::cells::tensor_empty(arena) };
+        }
+        let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe {
+            push_cell(&*arena, list, abi::TAG_INT as i32, 0);
+            push_cell(&*arena, list, abi::TAG_INT as i32, 0);
+        }
+        list as i64
+    }
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-edge-matmul-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let make = |values: [f64; 4]| {
+            Rc::new(RefCell::new(
+                TensorValue::try_contiguous_typed(
+                    radix_mir_values::dense::DenseStorage::Values(
+                        values.map(Value::Float).to_vec(),
+                    ),
+                    vec![2, 2],
+                )
+                .expect("matrix"),
+            ))
+        };
+        let source = make([1.0, 2.0, 3.0, 4.0]);
+        let peer = make([1.0, 0.0, 0.0, 1.0]);
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let peer = with_bridge(arena, |state| tensor_handle(state, &peer));
+        let offsets = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        unsafe {
+            push_cell(arena, offsets, abi::TAG_INT as i32, 0);
+            push_cell(arena, offsets, abi::TAG_INT as i32, 1);
+        }
+        let shifted = unsafe { tensor_shift(arena, handle, offsets) };
+        let view =
+            unsafe { tensor_limes_custom(arena, shifted, 0, remap as *const u8, std::ptr::null()) };
+        let before = with_bridge(arena, |state| state.tensors.stats().collections);
+        let product =
+            unsafe { super::lift::tensor_matmul(arena, view, peer, device::DENSE_KIND_F64) };
+        let after = with_bridge(arena, |state| {
+            assert_eq!(state.roots.words().count(), 0);
+            state.tensors.stats().collections
+        });
+        assert!(after > before, "callback must collect while peer is rooted");
+        let product = with_bridge(arena, |state| {
+            lookup_tensor(arena, state, product).borrow().clone()
+        });
+        for (index, expected) in [2.0, 1.0, 4.0, 1.0].into_iter().enumerate() {
+            assert_eq!(
+                super::cells::bridge_read(arena, &product, index),
+                Some(Value::Float(expected))
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
 

@@ -2022,19 +2022,15 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // Custom callbacks can reenter the bridge. Some view consumers still hold bridge state
-        // while reading and discard callback errors, so refuse these policies until all reads
-        // preserve failures and release the state before invoking generated code.
-        if matches!(
-            &call.intrinsic,
-            MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
-        ) {
-            let shape = if self.object_runtime {
-                "tensor edge custom policy (unavailable on clif object runtime)"
-            } else {
-                "tensor edge custom policy (view consumers unavailable on clif jit)"
-            };
-            self.record(Gap::Policy(shape.to_owned()));
+        if self.object_runtime
+            && matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorEdgePolicy(MirEdgePolicy::Custom { .. })
+            )
+        {
+            self.record(Gap::Policy(
+                "tensor edge custom policy (unavailable on clif object runtime)".to_owned(),
+            ));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
