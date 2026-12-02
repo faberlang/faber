@@ -124,12 +124,47 @@ fn glyph_product_tokens_are_operators_not_registered_keywords() {
         TokenKind::SquareAbove,
         TokenKind::SquareAboveEq,
         TokenKind::Transpose,
+        TokenKind::Imaginary,
         TokenKind::Nabla,
     ] {
         assert_eq!(keyword_spelling_for_token(&kind), None, "{kind:?}");
         assert!(!kind.is_comment(), "{kind:?} must not classify as trivia");
         assert!(!kind.is_trivia(), "{kind:?} must not classify as trivia");
     }
+}
+
+#[test]
+fn imaginary_glyph_splits_identifiers_before_normalization() {
+    for source in ["bⅈ", "b ⅈ", "ⅈb"] {
+        let result = crate::lex(source);
+        assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+        let kinds: Vec<_> = result
+            .tokens
+            .iter()
+            .filter(|t| !t.kind.is_trivia())
+            .map(|t| &t.kind)
+            .collect();
+        if source == "ⅈb" {
+            assert!(matches!(
+                kinds.as_slice(),
+                [TokenKind::Imaginary, TokenKind::Ident(_), TokenKind::Eof]
+            ));
+        } else {
+            assert!(matches!(
+                kinds.as_slice(),
+                [TokenKind::Ident(_), TokenKind::Imaginary, TokenKind::Eof]
+            ));
+        }
+    }
+    let ordinary = crate::lex("bi");
+    assert!(ordinary.errors.is_empty());
+    assert!(matches!(ordinary.tokens[0].kind, TokenKind::Ident(_)));
+    assert!(
+        !ordinary
+            .tokens
+            .iter()
+            .any(|t| t.kind == TokenKind::Imaginary)
+    );
 }
 
 #[test]

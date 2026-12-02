@@ -223,6 +223,28 @@ fn authored_transpose_glyph_formats_with_one_space_and_parenthesizes_compound_re
 }
 
 #[test]
+fn authored_imaginary_glyph_formats_postfix_receivers() {
+    let mut ctx = Ctx::new();
+    let a = ctx.path("a");
+    let b = ctx.path("b");
+    let compound = HirExpression {
+        id: HirId(2),
+        ..ctx.method(sum(a, b), "__faber_glyph_imaginary")
+    };
+    assert_eq!(
+        ctx.render_with_glyph_ids(&compound, &[HirId(2)]),
+        "(a + b) ⅈ"
+    );
+    let b = ctx.path("b");
+    let atomic = HirExpression {
+        id: HirId(3),
+        ..ctx.method(b, "__faber_glyph_imaginary")
+    };
+    assert_eq!(ctx.render_with_glyph_ids(&atomic, &[HirId(3)]), "b ⅈ");
+    assert_eq!(ctx.render(&atomic), "b.__faber_glyph_imaginary()");
+}
+
+#[test]
 fn receiver_of_field_access_is_parenthesized() {
     let mut ctx = Ctx::new();
     let x = ctx.path("x");

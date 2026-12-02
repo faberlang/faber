@@ -228,6 +228,11 @@ impl crate::FaberCodegen<'_> {
             }
             return true;
         }
+        if self.interner.resolve(name) == "__faber_glyph_imaginary" {
+            self.write_expr_prec_env(receiver, 13, env, writer);
+            writer.write(" ⅈ");
+            return true;
+        }
         // Authored `x ⊺`: typecheck rewrote the glyph marker to the transpose intrinsic.
         self.write_expr_prec_env(receiver, 13, env, writer);
         writer.write(" ⊺");

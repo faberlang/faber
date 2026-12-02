@@ -765,6 +765,7 @@ impl<'a> Lexer<'a> {
             '0'..='9' => return self.scan_number(start, c),
             // Modifier letters normalize into identifiers; intercept before NFKC.
             '⊺' => return self.emit_token(TokenKind::Transpose, start),
+            'ⅈ' => return self.emit_token(TokenKind::Imaginary, start),
             'ᵗ' | '⊤' => {
                 self.emit_error_with_args(
                     DiagnosticId::HomoglyphDidYouMean,
@@ -1295,7 +1296,7 @@ impl<'a> Lexer<'a> {
         // produces `Ident("x")`, `TransposeRetired` instead of one normalized name.
         // The lowercase lookalike must also split before NFKC erases it.
         self.cursor
-            .eat_while(|c| !matches!(c, 'ᵀ' | 'ᵗ') && is_ident_continue(c));
+            .eat_while(|c| !matches!(c, 'ᵀ' | 'ᵗ' | 'ⅈ') && is_ident_continue(c));
 
         let text = self.cursor.slice(start, self.cursor.pos());
         let normalized: String = text.nfkc().collect();

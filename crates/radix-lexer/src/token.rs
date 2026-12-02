@@ -612,6 +612,8 @@ pub enum TokenKind {
     // === Postfix tensor transpose (tensor-glyphs family) ===
     /// Postfix transpose glyph `⊺` (U+22BA).
     Transpose, // ⊺ U+22BA rank-2 postfix transpose sugar
+    /// Postfix imaginary glyph `ⅈ` (U+2148).
+    Imaginary,
 
     // === Generic retired operator glyph ===
     /// Retired operator glyph retained for clean parser recovery and fix-it diagnostics.
