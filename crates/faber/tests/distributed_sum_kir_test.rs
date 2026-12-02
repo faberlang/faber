@@ -147,10 +147,7 @@ fn declared_distributed_sum_direct_and_tail_run_on_metal() {
     let output = run_faber(&["run", "--device", "metal"], &file);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr
-        .lines()
-        .any(|line| line.starts_with("error[PKG001:E_DEVICE_UNAVAILABLE]"))
-    {
+    if stderr.lines().any(|line| line.starts_with("error[E0477]")) {
         assert!(
             std::env::var_os("FABER_REQUIRE_METAL").is_none(),
             "FABER_REQUIRE_METAL is set but Metal was unavailable:\n{stderr}"

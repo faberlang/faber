@@ -862,11 +862,10 @@ pub(super) fn retry_single_file_via_package_analysis(
     if single_file.output.is_some() {
         return single_file;
     }
-    if !single_file
-        .diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.issue() == Some("praefixum_import_unavailable"))
-    {
+    if !single_file.diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id()
+            == Some(radix::module::diagnostics::DiagnosticId::ComptimeImportUnavailable)
+    }) {
         return single_file;
     }
     emit_through_package_analysis(retry, code_pack, path)

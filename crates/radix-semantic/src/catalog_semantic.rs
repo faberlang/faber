@@ -435,6 +435,26 @@ pub fn semantic_spec(kind: SemanticErrorKind) -> DiagnosticSpec {
 /// recommendations. Defaults are local to each handler, not a validation of the supplied facts.
 /// Interpolated values are not escaped for terminals or markup; callers presenting this text
 /// must apply their destination's output policy. Message rendering is a separate concern.
+/// Look up semantic help using the typed [`DiagnosticId`] when `args` no longer carries a legacy
+/// `"issue"` argument.
+#[must_use]
+pub fn semantic_help_for_id(
+    id: Option<radix_diagnostics::DiagnosticId>,
+    kind: SemanticErrorKind,
+    args: &[DiagnosticArg],
+) -> Option<String> {
+    if arg_value(args, "issue").is_some() {
+        return semantic_help(kind, args);
+    }
+    if let Some(issue) = id.and_then(|id| id.legacy_identity().issue) {
+        let mut with_issue = Vec::with_capacity(args.len() + 1);
+        with_issue.push(DiagnosticArg::new("issue", issue));
+        with_issue.extend(args.iter().cloned());
+        return semantic_help(kind, &with_issue);
+    }
+    semantic_help(kind, args)
+}
+
 #[must_use]
 pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<String> {
     // TypeMismatch spans independent rules; issue-specific advice keeps ordinary

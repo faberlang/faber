@@ -93,7 +93,7 @@ fn metal_route_observed(run: &Outcome, device_available: bool) -> Result<bool, &
 fn a_missing_metal_receipt_is_not_evidence_that_the_device_is_unavailable() {
     let host_refusal = Outcome {
         stdout: Vec::new(),
-        stderr: "error[ENGINE001]: clif-jit host lowering refused the program".to_owned(),
+        stderr: "error[E0051]: clif-jit host lowering refused the program".to_owned(),
         status: Some(69),
     };
     assert_eq!(
@@ -152,19 +152,19 @@ fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
     stderr.lines().any(|line| line.starts_with(identity))
 }
 
-/// The `ENGINE001` host-fallback note lines of a stderr, in order.
+/// The `E0051` host-fallback note lines of a stderr, in order.
 fn host_notes(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("info[ENGINE001]"))
+        .filter(|line| line.starts_with("info[E0051]"))
         .collect()
 }
 
-/// The `ENGINE002` kernel-fallback note lines of a stderr, in order.
+/// The `E0052` kernel-fallback note lines of a stderr, in order.
 fn lane_notes(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
-        .filter(|line| line.starts_with("info[ENGINE002]"))
+        .filter(|line| line.starts_with("info[E0052]"))
         .collect()
 }
 
@@ -375,7 +375,7 @@ fn plain_run_with_shuffle_seed_is_refused_naming_the_interpreter_reason() {
     assert_eq!(plain.status, Some(69), "{plain:?}");
     assert!(plain.stdout.is_empty(), "{plain:?}");
     assert!(
-        has_diagnostic_identity(&plain.stderr, "error[ENGINE001:refused]"),
+        has_diagnostic_identity(&plain.stderr, "error[E0051]"),
         "{}",
         plain.stderr
     );
@@ -392,7 +392,12 @@ fn plain_run_with_shuffle_seed_is_refused_naming_the_interpreter_reason() {
     );
     assert_eq!(runner.status, Some(0), "{runner:?}");
     assert_eq!(runner.stdout, b"hello\n");
-    assert!(!runner.stderr.contains("ENGINE00"), "{}", runner.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(
+        !runner.stderr.contains("E0051") && !runner.stderr.contains("E0052"),
+        "{}",
+        runner.stderr
+    );
 }
 
 /// A trap on clif-jit owns its process: the program's output appears once and
@@ -525,10 +530,7 @@ fn kernel_declaring_inputs_keep_the_device_route() {
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
     assert!(lane_notes(&jit.stderr).is_empty(), "{}", jit.stderr);
-    assert!(!has_diagnostic_identity(
-        &jit.stderr,
-        "error[ENGINE002:refused]"
-    ));
+    assert!(!has_diagnostic_identity(&jit.stderr, "error[E0052]"));
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 
@@ -599,10 +601,7 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             refusal.stdout.is_empty(),
             "the program never ran: {refusal:?}"
         );
-        assert!(has_diagnostic_identity(
-            &refusal.stderr,
-            "error[ENGINE001:refused]"
-        ));
+        assert!(has_diagnostic_identity(&refusal.stderr, "error[E0051]"));
         assert!(
             host_notes(&refusal.stderr).is_empty(),
             "an error, not a note"
@@ -620,7 +619,8 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
         reference
             .stderr
             .lines()
-            .all(|line| !line.contains("ENGINE00"))
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+            .all(|line| !line.contains("E0051") && !line.contains("E0052"))
     );
 }
 
@@ -655,7 +655,11 @@ fn the_oracle_route_prints_no_engine_note() {
         );
         assert_eq!(result.status, Some(0), "{extra:?}: {result:?}");
         assert!(
-            result.stderr.lines().all(|line| !line.contains("ENGINE00")),
+            result
+                .stderr
+                .lines()
+                // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+                .all(|line| !line.contains("E0051") && !line.contains("E0052")),
             "{extra:?}: {}",
             result.stderr
         );
@@ -672,7 +676,11 @@ fn a_source_error_is_reported_without_an_engine_note() {
     let result = outcome(faber().arg("run").arg(&broken));
     assert_eq!(result.status, Some(65), "{result:?}");
     assert!(
-        result.stderr.lines().all(|line| !line.contains("ENGINE00")),
+        result
+            .stderr
+            .lines()
+            // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+            .all(|line| !line.contains("E0051") && !line.contains("E0052")),
         "{}",
         result.stderr
     );
@@ -714,7 +722,7 @@ fn every_interpreter_landing_is_refused_with_its_reason() {
         let refusal = result
             .stderr
             .lines()
-            .find(|line| line.starts_with("error[ENGINE001:refused]"))
+            .find(|line| line.starts_with("error[E0051]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
         assert!(
@@ -744,7 +752,7 @@ fn command_strings_and_the_repl_need_the_reference_device() {
     assert_eq!(refused.status, Some(69), "{refused:?}");
     assert!(refused.stdout.is_empty(), "{refused:?}");
     assert!(
-        refused.stderr.starts_with("error[ENGINE001:refused]")
+        refused.stderr.starts_with("error[E0051]")
             && refused.stderr.contains("--device interpreter"),
         "{}",
         refused.stderr
@@ -891,10 +899,7 @@ fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
         "the kernel package never ran: {result:?}"
     );
     assert!(
-        has_diagnostic_identity(
-            &result.stderr,
-            "error[PKG001:clif_jit_reference_kernel_device_unavailable]"
-        ),
+        has_diagnostic_identity(&result.stderr, "error[E0470]"),
         "the unsupported route has a stable diagnostic identity: {result:?}"
     );
 }
@@ -1245,10 +1250,7 @@ main args args {{
         "no effect before the fault: {faulted:?}"
     );
     assert_eq!(
-        faulted
-            .stderr
-            .matches("error[PKG001:E_DEVICE_KERNEL_FAULT]")
-            .count(),
+        faulted.stderr.matches("error[E0474]").count(),
         1,
         "{}",
         faulted.stderr
@@ -1562,10 +1564,7 @@ main args args {
         "nothing printed after the fault"
     );
     assert_eq!(
-        faulted
-            .stderr
-            .matches("error[PKG001:E_DEVICE_KERNEL_FAULT]")
-            .count(),
+        faulted.stderr.matches("error[E0474]").count(),
         1,
         "one packaged diagnostic: {}",
         faulted.stderr
@@ -1589,7 +1588,7 @@ fn a_softmax_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
     assert_eq!(refused.status, Some(69), "{refused:?}");
     assert!(refused.stdout.is_empty(), "the program never ran");
     assert!(
-        has_diagnostic_identity(&refused.stderr, "error[ENGINE002:refused]")
+        has_diagnostic_identity(&refused.stderr, "error[E0052]")
             && refused.stderr.contains("`soft`")
             && refused.stderr.contains("Collection(TensorSoftmax)"),
         "{}",
@@ -1602,8 +1601,9 @@ fn a_softmax_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
     );
     assert_eq!(reference.status, Some(0), "{reference:?}");
     assert_eq!(reference.stdout, b"0.25\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !reference.stderr.contains("ENGINE00"),
+        !reference.stderr.contains("E0051") && !reference.stderr.contains("E0052"),
         "{}",
         reference.stderr
     );
@@ -1686,7 +1686,7 @@ main {{
     );
     assert!(!written.exists(), "the file write never ran");
     assert!(
-        has_diagnostic_identity(&result.stderr, "error[ENGINE001:refused]"),
+        has_diagnostic_identity(&result.stderr, "error[E0051]"),
         "{result:?}"
     );
     assert!(
@@ -1763,8 +1763,9 @@ fn strict_cpu_kernel_run(source: &str, name: &str) -> Outcome {
 fn assert_strict_cpu_jit_success(result: Outcome, construct: &str) {
     assert_eq!(result.status, Some(0), "{construct}: {result:?}");
     assert!(result.stdout.is_empty(), "{construct}: {result:?}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !result.stderr.contains("ENGINE001"),
+        !result.stderr.contains("E0051"),
         "{construct} fell back from the strict JIT host: {result:?}"
     );
 }
@@ -1888,8 +1889,9 @@ fn assert_strict_metal_jit_matches_reference(source: &str, name: &str) -> Vec<u8
         return reference.stdout;
     }
     assert_eq!(metal.status, Some(0), "{name} Metal: {metal:?}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !metal.stderr.contains("ENGINE001"),
+        !metal.stderr.contains("E0051"),
         "{name} fell back from the strict JIT host: {metal:?}"
     );
     assert_eq!(
@@ -2030,9 +2032,9 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         refusal.stdout.is_empty(),
         "the program never ran: {refusal:?}"
     );
-    assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
+    assert_eq!(first_error_code(&refusal.stderr), Some("E0051"));
     assert!(
-        has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
+        has_diagnostic_identity(&refusal.stderr, "error[E0051]"),
         "{refusal:?}"
     );
     assert!(
@@ -3440,8 +3442,9 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
         return;
     }
     assert_eq!(metal.status, Some(0), "Metal: {metal:?}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !metal.stderr.contains("ENGINE001"),
+        !metal.stderr.contains("E0051"),
         "the backward companion fell back from the strict JIT host: {metal:?}"
     );
     assert_eq!(

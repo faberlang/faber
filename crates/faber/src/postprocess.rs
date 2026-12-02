@@ -119,9 +119,11 @@ pub fn drop_declared_locale002_notes(
     diagnostics
         .into_iter()
         .filter(|diagnostic| {
-            if diagnostic.code != Some("LOCALE002")
-                || diagnostic.issue().as_deref() != Some("source_reads_as_other_locale")
-            {
+            let is_wrong_locale_note = diagnostic.diagnostic_id()
+                == Some(radix::module::diagnostics::DiagnosticId::SourceReadsAsOtherLocale)
+                || (diagnostic.code == Some("LOCALE002")
+                    && diagnostic.issue() == Some("source_reads_as_other_locale"));
+            if !is_wrong_locale_note {
                 return true;
             }
             let declares = checked_files
@@ -152,12 +154,20 @@ fn file_declares_locale(file: &str) -> bool {
 /// every other coded diagnostic keeps the compact identity. Any pack-rendering error is ignored
 /// in favor of the compact renderer; normal-mode presentation must not hide the diagnostic
 /// merely because a localized row cannot be rendered.
+/// Whether `diag` belongs to the package diagnostic family (flat or legacy `PKG001`).
+pub fn is_package_diagnostic(diag: &radix::module::diagnostics::Diagnostic) -> bool {
+    diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE)
+        || diag
+            .diagnostic_id()
+            .is_some_and(|id| id.legacy_identity().code == crate::PACKAGE_DIAGNOSTIC_CODE)
+}
+
 pub(crate) fn render_normal(
     diag: &radix::module::diagnostics::Diagnostic,
     pack: Option<&radix::module::locale::LocalePack>,
 ) -> String {
     if let Some(pack) = pack
-        && diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE)
+        && is_package_diagnostic(diag)
         && let Ok(rendered) = radix::module::diagnostics::render_plain_with_pack(diag, pack)
     {
         return rendered;
@@ -218,27 +228,30 @@ pub(crate) fn package_refusal_without_row(
     diag: &radix::module::diagnostics::Diagnostic,
     pack: Option<&radix::module::locale::LocalePack>,
 ) -> bool {
-    let Some(issue) = diag.issue() else {
+    if !is_package_diagnostic(diag) {
         return false;
-    };
-    diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE)
-        && !pack.is_some_and(|pack| {
-            let has_flat = diag
-                .diagnostic_id()
-                .filter(|id| *id != radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
-                .or_else(|| {
-                    radix::module::diagnostics::lookup_by_legacy(
-                        crate::PACKAGE_DIAGNOSTIC_CODE,
-                        Some(issue),
-                    )
-                })
-                .is_some_and(|id| pack.diagnostics.contains_key(id.code()));
-            has_flat
-                || pack
-                    .diagnostics
+    }
+    let is_envelope = matches!(
+        diag.diagnostic_id(),
+        Some(
+            radix::module::diagnostics::DiagnosticId::PackageBuildFailed
+                | radix::module::diagnostics::DiagnosticId::PackageFeatureNotYet
+        )
+    );
+    if is_envelope {
+        // Issue-less package build failures already keep their prose in render_plain;
+        // issue-bearing envelope refusals lack a dedicated pack row and rely on compact prose.
+        return diag.issue().is_some();
+    }
+    !pack.is_some_and(|pack| {
+        diag.diagnostic_id()
+            .is_some_and(|id| pack.diagnostics.contains_key(id.code()))
+            || diag.issue().is_some_and(|issue| {
+                pack.diagnostics
                     .get(crate::PACKAGE_DIAGNOSTIC_CODE)
                     .is_some_and(|package| package.issues.contains_key(issue))
-        })
+            })
+    })
 }
 
 /// Print diagnostics for a command whose compact form already carries the
@@ -286,7 +299,14 @@ static EXPLAIN_FOOTER_PRINTED: std::sync::atomic::AtomicBool =
 /// diagnostics were rendered with another pack; lookup/load errors suppress the candidate.
 fn explain_footer_query(diagnostics: &[radix::module::diagnostics::Diagnostic]) -> Option<String> {
     let first_error = diagnostics.iter().find(|diag| diag.is_error())?;
-    let code = first_error.code?;
+    let code = first_error.effective_code()?;
+    if radix::module::diagnostics::is_flat_diagnostic_code(code) {
+        return matches!(
+            crate::diagnostic_explain::lookup_embedded_diagnostic(code, None),
+            Ok(Some(_))
+        )
+        .then(|| code.to_owned());
+    }
     let issue_query = first_error.issue().map(|issue| format!("{code}.{issue}"));
     [issue_query, Some(code.to_owned())]
         .into_iter()

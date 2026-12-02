@@ -76,8 +76,12 @@ main {
                     == Some(radix_diagnostics::DiagnosticId::RuntimeExtentFixedCallUnsupported)
         })
         .expect("the checker should explain the unsupported runtime-to-fixed call");
-    let help = crate::catalog_semantic::semantic_help(diagnostic.kind, &diagnostic.args)
-        .expect("the fixed-call diagnostic has issue-specific help");
+    let help = crate::catalog_semantic::semantic_help_for_id(
+        diagnostic.diagnostic_id,
+        diagnostic.kind,
+        &diagnostic.args,
+    )
+    .expect("the fixed-call diagnostic has issue-specific help");
     assert!(help.contains("<size N>"), "help: {help}");
     assert!(help.contains("tf32[4]"), "help: {help}");
 }

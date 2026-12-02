@@ -37,8 +37,12 @@ fn assert_sem067(errors: &[crate::SemanticError]) {
             Some(radix_diagnostics::DiagnosticId::BoundedBufferCapture)
         );
         assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
-        let help = crate::catalog_semantic::semantic_help(error.kind, &error.args)
-            .expect("SEM067 has parameter-passing help");
+        let help = crate::catalog_semantic::semantic_help_for_id(
+            error.diagnostic_id,
+            error.kind,
+            &error.args,
+        )
+        .expect("SEM067 has parameter-passing help");
         assert!(help.contains("closure parameter"), "{help}");
         for choice in ["`copy`", "`own`", "`ref`"] {
             assert!(
@@ -127,7 +131,12 @@ fn bounded_named_path_bind_is_sem067() {
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
-    let help = crate::catalog_semantic::semantic_help(errors[0].kind, &errors[0].args).unwrap();
+    let help = crate::catalog_semantic::semantic_help_for_id(
+        errors[0].diagnostic_id,
+        errors[0].kind,
+        &errors[0].args,
+    )
+    .unwrap();
     for choice in ["`copy`", "`own`", "`ref`"] {
         assert!(help.contains(choice));
     }

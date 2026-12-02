@@ -104,17 +104,9 @@ fn format_is_idempotent_over_the_tier_words() {
 fn a_bad_tier_refuses_by_name() {
     let dir = TempDir::new("faber-kernel-tier", "bad");
     for (label, annotation, expected) in [
-        (
-            "duplicate",
-            "@ kernel relaxed unsafe",
-            "PARSE018:duplicate_nucleum_tier",
-        ),
-        ("unknown", "@ kernel fast", "PARSE018:unknown_nucleum_tier"),
-        (
-            "fragment",
-            "@ kernel fragment unsafe",
-            "PARSE018:nucleum_fragment_mode_retired",
-        ),
+        ("duplicate", "@ kernel relaxed unsafe", "E0345"),
+        ("unknown", "@ kernel fast", "E0354"),
+        ("fragment", "@ kernel fragment unsafe", "E0350"),
     ] {
         let file = dir.join(format!("{label}.fab"));
         fs::write(
@@ -143,8 +135,8 @@ fn a_tier_on_a_non_kernel_declaration_refuses_by_name() {
     let output = faber(&["check", file.to_str().expect("utf8 path")]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(65), "{stderr}");
-    // The subprocess prints only the rendered `CODE:issue` identity label.
-    let expected = "PARSE018:nucleum_tier_non_kernel";
+    // The subprocess prints only the rendered flat diagnostic code.
+    let expected = "E0352";
     assert!(stderr.contains(expected), "{stderr}");
 }
 

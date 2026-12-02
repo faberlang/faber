@@ -42,19 +42,21 @@ fn assert_pair(flagged: &str, clean: &str, identity: &str) {
 
 #[test]
 fn performance_warning_examples_match_check_oracles() {
+    use radix::module::diagnostics::DiagnosticId;
+
     assert_pair(
         "kernel-index-unproven.fab",
         "kernel-index-proven.fab",
-        "WARN033:unproven_kernel_index",
+        &format!("warning[{}]", DiagnosticId::UnprovenKernelIndex.code()),
     );
     assert_pair(
         "kernel-narrowing-guarded.fab",
         "kernel-narrowing-checkfree.fab",
-        "WARN039:narrowing_annotation_guard",
+        &format!("warning[{}]", DiagnosticId::NarrowingAnnotationGuard.code()),
     );
     assert_pair(
         "batch-host-sync.fab",
         "batch-read-after.fab",
-        "WARN038:batch_host_sync",
+        &format!("warning[{}]", DiagnosticId::WarnBatchHostSync038.code()),
     );
 }

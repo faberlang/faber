@@ -29,7 +29,7 @@ source (`--device NAME`, or a `[device]` table in `faber.toml`):
 - `--device metal` / `--device cuda` — GPU devices; CUDA below `sm_80` is
   refused with a capability error.
 - `--device interpreter` — the sequential oracle. Plain `faber run` refuses an
-  interpreter landing (`ENGINE001`/`ENGINE002`, exit 69) instead of printing a
+  interpreter landing (`E0051`/`E0052`, exit 69) instead of printing a
   slow number; only `--device interpreter` runs on it.
 - Host programs build `-t rust --release` for the AOT path. CLIF-JIT is a
   correctness route: dense-float matmul takes an unboxed fast path and host
@@ -152,7 +152,7 @@ the verified shapes; `corpus/bench-gpu/PATTERNS.md` carries the receipts.
 
 Every per-element pass is a lane loop whose body writes only its own
 coordinate of the output tensor(s). The `thread` clause demands proven
-iteration independence (`SEM010 filum_independence_unproven` otherwise): each
+iteration independence (`E0884` otherwise): each
 lane writes storage the checker can attribute to its own coordinate. A
 rank-matched lane may write at a permutation of its own bare coordinates
 (`out[[p, i]]` for domain `[N, P]`, output `[P, N]`) — a bijective one-writer
@@ -179,7 +179,7 @@ bound 2.3 us. A mutable or converted copy of a guarded bound loses the guard's
 floor. Strides are literal-step ranges: `for range p ‥ 960 step 32 let k` —
 3.8 us against 4.6-5.1 us for the `while` form; a run-time positive step is
 admitted and traps on a non-positive step before any iteration. Indexes the
-checker cannot prove stay checked — `WARN033 unproven_kernel_index`, one
+checker cannot prove stay checked — `W0053`, one
 compare per lane per access; bounding the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or
 a bounded search removes the compare where it matters.
 
@@ -224,7 +224,7 @@ main {
 
 Inside `do batch { … } catch err { … }` (the deferred-fault block; legacy
 `do all` is the same spelling slot), reading a tensor on the host after an
-earlier launch in the same block wrote it triggers `WARN038 batch_host_sync`
+earlier launch in the same block wrote it triggers `W0061`
 because it forces an early synchronization before the block exit.
 
 ### Math tiers: `kernel … relaxed`
@@ -324,7 +324,7 @@ copy it into a buffer allocated once (`out ⇇ x.softmax()` in the kernel, a
 
 A matrix × vector product is `y ⇇ w ⋅ x` (a kernel `mut` tensor parameter is
 device storage, so the write is the copy-into `⇇`; a whole-tensor `←` there is
-`SEM057 mut_tensor_param_rebind`), and a matrix product is `y ⇇ x ⋅ w`. The
+`E1561`), and a matrix product is `y ⇇ x ⋅ w`. The
 compiler owns the parallel form — row tiles shared across a workgroup,
 four-wide loads, a `simd_sum` reduction — and each body beats the hand-written
 splits in the receipts (decode GEMVs 2.75 ms per token against 4.3 ms
@@ -380,7 +380,7 @@ binding); the Rust emitter declines a `size` *parameter* or an expression
 extent — read a local binding instead. The reverse encode
 (`tensor ↦ list<b8> via le|be`) supports bulk conversion of tensors with
 supported scalar element types on the runner, Rust and clif-jit. Vector element
-types are refused (`tensor_to_list_b8_element_unsupported`); compute on the
+types are refused (`E1426`); compute on the
 device and read a small result instead.
 
 ## Numeric facts at the store
@@ -392,7 +392,7 @@ instruction family; where neither applies the compiler fails closed rather
 than guessing.
 
 - Kernel coordinates, lane binders, size reads, reduction coordinates and
-  scans are `i32`; unsized `int` in a kernel is `SEM008 nucleum_int_not_allowed`.
+  scans are `i32`; unsized `int` in a kernel is `E0680`.
   Host `at [...]` coordinate binders are `trapping<int, 0 ‥ E>`.
 - Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject
   to target support; stores check finiteness. KIR can omit extremum NaN checks
@@ -405,20 +405,20 @@ than guessing.
   exact to 2^24. A trapping store the range rule cannot prove is checked at
   run time and traps through the kernel's fault record; a proof removes the
   check. A constant that cannot fit is a build error
-  (`store_constant_out_of_range`), never a runtime trap.
+  (`E1069`), never a runtime trap.
 - `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` are legal kernel
   values with per-target support (Metal carries them). `f64` is legal on the
   CPU device and CUDA (native binary64) and refused on Metal, WGSL, and AMD;
   implicit `f64` widening requires explicit conversion
-  (`SEM011 kernel_float_widening_requires_conversion`). Plan `f32` (or
+  (`E1183`). Plan `f32` (or
   `d64`/`i64` where carried) from the start on the refusing targets.
 - Ranged integer cells (`trapping<i32, 0 ‥ A>`, `saturating<u32, 0 ‥ 8>`,
   `wrapping<u32, 0 ‥ 5>`) are admitted in kernels and their policies are
   enforced in device lowering; ranged *float* cells are refused in kernels
-  (`SEM008 nucleum_ranged_policy_not_built`). On host targets, ranged integer
+  (`E0684`). On host targets, ranged integer
   stores run in the MIR interpreter, on `clif-jit` and in Rust, and ranged
   float stores run on `clif-jit` and in Rust; other executable targets decline
-  by name (`ranged_policy_target_unsupported`). A range is applied once, at
+  by name (`E0986`). A range is applied once, at
   the store.
 - Cross-policy stores need no conversion: a value of any integer policy stores
   into a cell and the destination's policy applies to the exact value
@@ -426,7 +426,7 @@ than guessing.
   decimal / float) still needs it. Narrow every counter only where the value's
   proven interval already fits the annotation — loop-guard facts are not
   inputs to the arithmetic proof, and an annotation the prover cannot read
-  adds a guard (`WARN039 narrowing_annotation_guard`), not a speedup.
+  adds a guard (`W0062`), not a speedup.
 - Host and kernel floats differ (ruling 2026-11-21): on the host a float
   expression computes in f64 and rounds once at the store; in kernels, on
   every device (`--device cpu` included), floats round at their declared width
@@ -440,10 +440,10 @@ than guessing.
 
 ### The performance-lint family
 
-`WARN033 unproven_kernel_index` (one compare per lane per unproven access),
-`WARN038 batch_host_sync` (a host read inside `do batch`/`do all` of a tensor
-an earlier launch in the same block wrote) and `WARN039
-narrowing_annotation_guard` are scoped to device-intent blocks — kernels,
+`W0053` (unproven kernel index: one compare per lane per unproven access),
+`W0061` (a host read inside `do batch`/`do all` of a tensor
+an earlier launch in the same block wrote) and `W0062`
+(narrowing annotation guard) are scoped to device-intent blocks — kernels,
 `do device` and `do batch` — and stay silent in ordinary host code. Treat a
 warning as a source-fact request: bound the index, move the read after the
 block, or drop the annotation.
@@ -451,7 +451,7 @@ block, or drop the annotation.
 ## Measuring honestly
 
 - GPU numbers only come from real device paths. The runner and CLIF are
-  oracles. Confirm the route by the absence of `ENGINE001`/`ENGINE002`; on the
+  oracles. Confirm the route by the absence of `E0051`/`E0052`; on the
   CPU device, check `--stats-file`'s native-versus-evaluator counters before
   trusting a number (a Cranelift decline is now refused loudly, not silent).
 - Under `faber run --device <gpu> --stats`, read
@@ -477,7 +477,7 @@ block, or drop the annotation.
   or at the next host read or the `do batch` handler inside `do batch`. Writes
   from other lanes on a failing loop are unspecified.
 - `return thread` ends the current lane but is refused as
-  `SEM010:return_thread_lowering_pending` until lowering supports it.
+  `E1037` until lowering supports it.
 - `for … thread` marks independent host iteration; a direct host effect in a
   lane body (such as `print`) is refused (`unproved_call_effect`).
   `--threads N` runs kernels on CPU workers; `auto` is GPU-only. Metal/CUDA

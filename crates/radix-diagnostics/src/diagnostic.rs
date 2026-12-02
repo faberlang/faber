@@ -682,38 +682,24 @@ impl Diagnostic {
             .with_id(id)
     }
 
-    /// Create a diagnostic from a [`DiagnosticId`] while populating its legacy
-    /// `(code, issue)` wire identity during the Phase 4–5 migration window.
+    /// Create a diagnostic from a [`DiagnosticId`] with its flat `[EWI]nnnn` code.
     ///
     /// Sets `severity` to `id.severity()`, `diagnostic_id` to `Some(id)`, `code`
-    /// to the bridged legacy code, attaches an `"issue"` argument when present,
-    /// and sets `message` to the legacy identity (`CODE` or `CODE:issue`).
-    ///
-    /// Phase 5 (`#7576`) switches emission to flat `[EWI]nnnn` codes; Phase 6
-    /// (`#7577`) removes this transition bridge.
+    /// to `Some(id.code())`, and `message` to `id.code().to_owned()` with no
+    /// `"issue"` argument.
     #[must_use]
     pub fn from_id_bridged(id: DiagnosticId) -> Self {
-        let legacy = id.legacy_identity();
-        let message = match legacy.issue {
-            Some(issue) => format!("{}:{issue}", legacy.code),
-            None => legacy.code.to_owned(),
-        };
-        Self::from_id_bridged_with_message(id, message)
+        Self::from_id_bridged_with_message(id, id.code())
     }
 
-    /// Create a bridged diagnostic from a [`DiagnosticId`] while keeping caller-supplied
-    /// prose in `message` (used by backend, package, and I/O diagnostics whose message
-    /// carries non-template detail).
+    /// Create a diagnostic from a [`DiagnosticId`] with its flat `[EWI]nnnn` code
+    /// while keeping caller-supplied prose in `message` (used by backend, package,
+    /// and I/O diagnostics whose message carries non-template detail).
     #[must_use]
     pub fn from_id_bridged_with_message(id: DiagnosticId, message: impl Into<String>) -> Self {
-        let legacy = id.legacy_identity();
-        let mut diag = Self::new(id.severity(), message)
+        Self::new(id.severity(), message)
             .with_id(id)
-            .with_code(legacy.code);
-        if let Some(issue) = legacy.issue {
-            diag = diag.with_arg("issue", issue);
-        }
-        diag
+            .with_code(id.code())
     }
 
     /// Create an error-severity diagnostic with the other defaults of `Self::new`.
@@ -759,17 +745,14 @@ impl Diagnostic {
         self
     }
 
-    /// Attach a [`DiagnosticId`] and populate its bridged legacy `(code, issue)` identity
-    /// on an existing diagnostic (such as one built by [`Diagnostic::io_error`]).
+    /// Attach a [`DiagnosticId`] and populate its flat `[EWI]nnnn` code on an
+    /// existing diagnostic (such as one built by [`Diagnostic::io_error`]),
+    /// stripping any legacy `"issue"` argument.
     #[must_use]
     pub fn with_bridged_id(mut self, id: DiagnosticId) -> Self {
-        let legacy = id.legacy_identity();
         self.diagnostic_id = Some(id);
-        self.code = Some(legacy.code);
+        self.code = Some(id.code());
         self.args.retain(|arg| arg.name != "issue");
-        if let Some(issue) = legacy.issue {
-            self.args.push(DiagnosticArg::new("issue", issue));
-        }
         self
     }
 
@@ -870,32 +853,29 @@ impl Diagnostic {
         self
     }
 
-    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`CODEGEN001`,
-    /// `PKG001`, or `INFO001`) and later receives an `"issue"` argument, refine
-    /// `diagnostic_id` to the specific registered identity (or `_not_yet` gap class).
+    /// When a diagnostic starts from a base envelope [`DiagnosticId`] (`E0002`/CODEGEN001,
+    /// `E0470`/PKG001, or `I0001`/INFO001) and later receives an `"issue"` argument, refine
+    /// `diagnostic_id` and `code` to the specific registered identity (or `_not_yet` gap class).
     fn refine_envelope_id(&mut self) {
-        if !matches!(
-            self.diagnostic_id,
-            Some(
-                DiagnosticId::CodegenSourceReemissionFailed
-                    | DiagnosticId::PackageBuildFailed
-                    | DiagnosticId::KernelSerializedOnDevice
-            )
-        ) {
-            return;
-        }
-        let Some(code) = self.code else {
-            return;
+        let legacy_code = match self.diagnostic_id {
+            Some(DiagnosticId::CodegenSourceReemissionFailed) => "CODEGEN001",
+            Some(DiagnosticId::PackageBuildFailed) => "PKG001",
+            Some(DiagnosticId::KernelSerializedOnDevice) => "INFO001",
+            _ => return,
         };
         let Some(issue) = self.issue() else {
             return;
         };
-        if let Some(specific) = crate::lookup_by_legacy(code, Some(issue)) {
+        if let Some(specific) = crate::lookup_by_legacy(legacy_code, Some(issue)) {
             self.diagnostic_id = Some(specific);
-        } else if code == "CODEGEN001" && issue.ends_with("_not_yet") {
+            self.code = Some(specific.code());
+            self.args.retain(|arg| arg.name != "issue");
+        } else if legacy_code == "CODEGEN001" && issue.ends_with("_not_yet") {
             self.diagnostic_id = Some(DiagnosticId::CodegenUnsupportedNotYet);
-        } else if code == "PKG001" && issue.ends_with("_not_yet") {
+            self.code = Some(DiagnosticId::CodegenUnsupportedNotYet.code());
+        } else if legacy_code == "PKG001" && issue.ends_with("_not_yet") {
             self.diagnostic_id = Some(DiagnosticId::PackageFeatureNotYet);
+            self.code = Some(DiagnosticId::PackageFeatureNotYet.code());
         }
     }
 

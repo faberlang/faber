@@ -1659,7 +1659,7 @@ pub fn cmd_check_package_with_routing(
     // original diagnostics. Expanded rendering above therefore retains error severities.
     for diag in &diagnostics {
         let downgraded_error =
-            command.permissive && diag.is_error() && is_permissive_check_code(diag.code);
+            command.permissive && diag.is_error() && is_permissive_check_diagnostic(diag);
         if command.diagnostic_mode == DiagnosticMode::Normal {
             let display = if downgraded_error {
                 diag.clone()
@@ -2122,7 +2122,8 @@ fn print_region_report(
     for row in &rows {
         if !json
             && mode == DiagnosticMode::Diagnostics
-            && row.issue() == Some("device_eligibility")
+            && row.diagnostic_id()
+                == Some(radix::module::diagnostics::DiagnosticId::DeviceEligibility)
             && let Some(pack) = locale_pack
         {
             let rendered = radix::module::diagnostics::render_expanded_diagnostics_with_pack(
@@ -2793,11 +2794,16 @@ pub fn compile_package_input(
 /// Missing or unknown codes stay fatal: without a named allowlist entry, treating an arbitrary
 /// semantic or package failure as recoverable would make the check's success verdict misleading.
 /// Classification uses the code, not localized prose or the diagnostic phase.
-fn is_permissive_check_code(code: Option<&'static str>) -> bool {
+fn is_permissive_check_diagnostic(diag: &radix::module::diagnostics::Diagnostic) -> bool {
     matches!(
-        code,
+        diag.code,
         Some("SEM001" | "SEM002" | "SEM003" | "SEM004" | "SEM006")
-    )
+    ) || diag.diagnostic_id().is_some_and(|id| {
+        matches!(
+            id.legacy_identity().code,
+            "SEM001" | "SEM002" | "SEM003" | "SEM004" | "SEM006"
+        )
+    })
 }
 
 #[cfg(test)]

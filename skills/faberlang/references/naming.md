@@ -21,7 +21,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
    - `locale/*/pack.toml` keys (`[keywords]`, `[types]`, `[intrinsics]`) and library canonical export keys (`lib/norma/locale/`) remain Latin, with documented exceptions for universal mathematical, ML, and industry terms (`sin`, `matmul`, `relu`, `tensor`, `matrix`, `scan`, `json`, `ascii`).
    - `radix-lexer` (`keywords.rs`, `TokenKind`, `KeywordId`) owns the canonical Latin keyword and token registry.
    - `radix-semantic::locale` (`LocalePack`) owns the bidirectional projection tables (`surface <-> canonical Latin key`).
-   - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg/issue keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The current scanner exempts these whole files, not just those declarations; its exemption is not proof that every literal in a file is a justified boundary.
+   - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The current scanner exempts these whole files, not just those declarations; its exemption is not proof that every literal in a file is a justified boundary.
 2. **Entry Translation Wall (`radix-parser`):**
    - `radix-parser` consumes Latin `radix-lexer` identities (`TokenKind` / `KeywordId`) and translates them once into strongly-typed, English-named `radix-syntax` AST nodes.
    - Built-in type heads and braced annotation families/fields become typed enums at or before the AST boundary rather than canonicalized Latin `Ident` strings.
@@ -69,8 +69,8 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
 
 ## R3. Diagnostics
 
-1. Codes (`SEM010`) are neutral and unchanged.
-2. Existing `CODE.issue` identifiers are user- and corpus-visible (`faber explain`, `diagnostics = [...]`); keep existing issue IDs stable unless a dedicated change explicitly scopes aliasing or migration. New issue IDs use English internal names plus plain English.
+1. Flat `[EWI]nnnn` codes (`E0001`–`E9999`, `W0001`–`W9999`, `I0001`–`I9999`) are locale-neutral, 1-to-1 user- and corpus-visible identities (`faber explain <CODE>`, `diagnostics = [...]`). Once assigned in `crates/radix-diagnostics/src/registry.rs`, a code is immutable and never reused (removed codes move to `RETIRED_DIAGNOSTIC_CODES`).
+2. Internal `DiagnosticId` enum variants in `registry.rs` use English `PascalCase` names.
 3. Message and help text is per locale and lives only in the reader packs. The `en` pack is English prose and the `la` pack is Latin prose.
 4. A message never hard-codes a keyword or type spelling. It uses a placeholder resolved through the reader's pack (`{filum}`, `{textus}`). This applies to compiler messages built in Rust (`catalog_syntax.rs`) and to runtime messages emitted into generated code (rendered in the program's locale, or neutral English type names if the runtime cannot know the locale).
 5. The naming-hygiene test enforces `0` hard-coded `la` spellings outside placeholders across `locale/en/pack.toml` (`en_message_strings`), Rust-built syntax messages (`rust_catalog_syntax_strings`), and projected `en` explain text (`en_explain_strings`). In explain prose, an identity word is spelled for the reader by backticking it (`` `itera` `` renders `for`); plain English is used where no identity applies.
@@ -228,8 +228,8 @@ key comparison.
 
 [`2026-11-30-identity-and-loss-output.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-identity-and-loss-output.tsv)
 accounts for another 165: 136 raw identity-dispatch uses and 29 diagnostic-output
-uses. The latter include source-inventory keys passed into `CODEGEN006` loss
-diagnostics and Go lift-error labels. The first five tables account for 1,112 of the 1,897 private counted literal
+uses. The latter include source-inventory keys passed into source-loss
+diagnostics (`E0043`–`E0049`) and Go lift-error labels. The first five tables account for 1,112 of the 1,897 private counted literal
 candidates; the continuation tables below classify the remainder.
 
 The continuation table
@@ -267,11 +267,11 @@ candidates in the snapshot.
 
 [`2026-11-30-parser-and-exhaustiveness.tsv`](../../../crates/radix-hygiene/audits/2026-11-30-parser-and-exhaustiveness.tsv)
 classifies 36 parser and exhaustiveness occurrences. Twenty pass canonical
-spellings into diagnostic output; the rest are stable diagnostic keys, issue
-identities, or locale-projection inputs. For example, explicit diagnostic
+spellings into diagnostic output; the rest are stable diagnostic keys or
+locale-projection inputs. For example, explicit diagnostic
 arguments take precedence over pack words, so passing `"ceteri"` as the
 `keyword` argument can render Latin in English help. Preserve argument names
-and issue IDs when repairing values. The ten literal tables now account for
+and diagnostic codes when repairing values. The ten literal tables now account for
 1,645 of 1,897 counted private candidates.
 
 The final three literal tables classify the remaining 252 occurrences:

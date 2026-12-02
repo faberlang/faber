@@ -1464,19 +1464,12 @@ fn missing_instance_diagnostic(path: &Path, issue: &'static str) -> Diagnostic {
         }
         _ => radix_module::diagnostics::DiagnosticId::GenericAirInstanceProviderMissing,
     };
-    let mut diag = Diagnostic::from_id_bridged_with_message(
+    Diagnostic::from_id_bridged_with_message(
         id,
         "generic AIR call has no concrete analyzed template instance",
     )
     .with_phase(DiagnosticPhase::Analysis)
-    .with_file(path.display().to_string());
-    if diag.issue() != Some(issue) {
-        diag.args.insert(
-            0,
-            radix_module::diagnostics::DiagnosticArg::new("issue", issue),
-        );
-    }
-    diag
+    .with_file(path.display().to_string())
 }
 
 /// Rewrites namespace-call callees to their instance synthetic ids, after

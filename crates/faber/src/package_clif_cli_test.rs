@@ -144,7 +144,10 @@ fn clif_package_jit_runs_cli_operands_on_normal_and_timed_routes() {
             );
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
             assert!(
-                stderr.contains("PKG001") && stderr.contains("package_mir_cli_surface_unsupported"),
+                stderr.contains(&format!(
+                    "error[{}]",
+                    DiagnosticId::PackageMirCliSurfaceUnsupported.code()
+                )),
                 "unexpected refusal: {stderr}"
             );
         } else {

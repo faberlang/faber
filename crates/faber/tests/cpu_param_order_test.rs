@@ -89,7 +89,7 @@ fn scalar_after_output_runs_on_the_cpu_device() {
         .expect("run faber");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNSUPPORTED]"),
+        !has_diagnostic_identity(&stderr, "error[E0478]"),
         "the CPU device admitted the kernel: stderr={stderr:?}"
     );
     assert!(

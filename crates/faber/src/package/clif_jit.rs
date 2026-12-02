@@ -732,7 +732,9 @@ fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
     let source_failure = |diagnostic: &Diagnostic| {
         use radix::module::diagnostics::DiagnosticPhase as Phase;
         // A target-lane refusal is raised during analysis but is the JIT lane's own restriction.
-        diagnostic.code != Some("TARGETLANE001")
+        diagnostic.diagnostic_id()
+            != Some(radix::module::diagnostics::DiagnosticId::LaneRequiresMirBackedTarget)
+            && diagnostic.code != Some("TARGETLANE001")
             && matches!(
                 diagnostic.phase,
                 Phase::Io

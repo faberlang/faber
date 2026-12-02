@@ -2095,7 +2095,7 @@ fn runner_trap_lines(diagnostics: &[Diagnostic]) -> Option<Vec<String>> {
             let is_trap_class = radix_runtime_contract::trap::TRAP_TABLE
                 .iter()
                 .any(|row| row.class == class);
-            (diagnostic.code == Some("PKG001")
+            (faber_cli::postprocess::is_package_diagnostic(diagnostic)
                 && is_trap_class
                 && !diagnostic
                     .message

@@ -82,7 +82,7 @@ fn assert_kernel_fault(output: &Output, wrapped_sentinel: &str, context: &str) {
         "{context}: expected device fault exit 70\nstdout={stdout:?}\nstderr={stderr:?}"
     );
     assert!(
-        has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_KERNEL_FAULT]"),
+        has_diagnostic_identity(&stderr, "error[E0474]"),
         "{context}: expected E_DEVICE_KERNEL_FAULT\nstdout={stdout:?}\nstderr={stderr:?}"
     );
     assert!(
@@ -105,7 +105,7 @@ fn assert_wide_carrier_refusal(output: &Output, wrapped_sentinel: &str, context:
         "{context}: expected device unsupported exit 69\nstdout={stdout:?}\nstderr={stderr:?}"
     );
     assert!(
-        has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNSUPPORTED]"),
+        has_diagnostic_identity(&stderr, "error[E0478]"),
         "{context}: expected E_DEVICE_UNSUPPORTED\nstdout={stdout:?}\nstderr={stderr:?}"
     );
     assert!(
@@ -135,7 +135,7 @@ fn store_one_past_i64_max_faults_on_metal() {
     let path = corpus_case("a-kernel-store-one-past-i64-max-faults");
     let output = run_metal(&path);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNAVAILABLE]") {
+    if has_diagnostic_identity(&stderr, "error[E0477]") {
         assert!(
             !metal_required(),
             "FABER_REQUIRE_METAL is set but no Metal device admitted the run:\n{stderr}"
@@ -167,7 +167,7 @@ fn sum_above_i64_max_divides_back_into_range_on_metal() {
     let path = corpus_case("a-kernel-sum-above-i64-max-divides-back-into-range");
     let output = run_metal(&path);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNAVAILABLE]") {
+    if has_diagnostic_identity(&stderr, "error[E0477]") {
         assert!(
             !metal_required(),
             "FABER_REQUIRE_METAL is set but no Metal device admitted the run:\n{stderr}"

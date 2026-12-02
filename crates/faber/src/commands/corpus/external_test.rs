@@ -2013,7 +2013,7 @@ fn c_in_process_emit_resolves_norma_with_embedded_fallback() {
         "corpus_locale_base_with_home must forward explicit library_home"
     );
 
-    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
+    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId, DiagnosticPhase};
 
     let result = super::compile_api_emit(&test_case, radix::module::Target::HirC, &base);
     assert_eq!(
@@ -2029,10 +2029,16 @@ fn c_in_process_emit_resolves_norma_with_embedded_fallback() {
         "norma:json import must resolve cleanly and hit only the C codegen refusal, got {:?}",
         result.diagnostics
     );
+    assert_eq!(
+        result.diagnostics[1].phase,
+        DiagnosticPhase::Codegen,
+        "expected C codegen refusal phase, got {:?}",
+        result.diagnostics
+    );
     assert!(
         result.diagnostics[1]
             .args
-            .contains(&DiagnosticArg::new("issue", "c_target_unsupported_not_yet")),
+            .contains(&DiagnosticArg::new("target", "c")),
         "expected C codegen refusal after resolving norma:json, got {:?}",
         result.diagnostics
     );
@@ -2041,7 +2047,7 @@ fn c_in_process_emit_resolves_norma_with_embedded_fallback() {
 #[cfg(feature = "hir-c")]
 #[test]
 fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
-    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId};
+    use radix::module::diagnostics::{DiagnosticArg, DiagnosticId, DiagnosticPhase};
 
     let dir = tempfile::tempdir().expect("temp dir");
     let custom_home = dir.path().join("custom-home");
@@ -2096,10 +2102,16 @@ fn c_in_process_emit_resolves_module_from_forwarded_library_home() {
         "customlib:answer must resolve through forwarded library_home and hit only the C codegen refusal, got {:?}",
         with_home.diagnostics
     );
+    assert_eq!(
+        with_home.diagnostics[1].phase,
+        DiagnosticPhase::Codegen,
+        "expected C codegen refusal phase, got {:?}",
+        with_home.diagnostics
+    );
     assert!(
         with_home.diagnostics[1]
             .args
-            .contains(&DiagnosticArg::new("issue", "c_target_unsupported_not_yet")),
+            .contains(&DiagnosticArg::new("target", "c")),
         "expected C codegen refusal after resolving customlib:answer, got {:?}",
         with_home.diagnostics
     );
@@ -2151,19 +2163,22 @@ fn c_run_case_forwards_library_home_to_the_emit_session() {
         )
     };
 
+    use radix::module::diagnostics::DiagnosticId;
+
     let refused = run(Some(&custom_home));
     assert_eq!(refused["status"], "refused", "{refused}");
     assert_eq!(refused["refusal"], "not-yet", "{refused}");
     assert_eq!(refused["phase"], "emit", "{refused}");
     let refused_reason = refused["reason"].as_str().unwrap_or("");
+    let codegen_not_yet = DiagnosticId::CodegenUnsupportedNotYet.code();
     assert!(
-        refused_reason.starts_with("CODEGEN001:c_target_unsupported_not_yet"),
-        "forwarded library home must resolve customlib:answer before C codegen refuses: {refused}"
+        refused_reason.starts_with(codegen_not_yet),
+        "forwarded library home must resolve customlib:answer before C codegen refuses with {codegen_not_yet}: {refused}"
     );
+    let unknown_module = DiagnosticId::UnknownLibraryModule.code();
+    let package_failed = DiagnosticId::PackageBuildFailed.code();
     assert!(
-        !refused_reason
-            .split_whitespace()
-            .any(|token| token.starts_with("PKG001")),
+        !refused_reason.contains(unknown_module) && !refused_reason.contains(package_failed),
         "forwarded library home must not leave the import unresolved: {refused}"
     );
 
@@ -2172,7 +2187,7 @@ fn c_run_case_forwards_library_home_to_the_emit_session() {
     assert_eq!(absent["phase"], "emit", "{absent}");
     let absent_reason = absent["reason"].as_str().unwrap_or("");
     assert!(
-        absent_reason.starts_with("PKG001:unknown_library_module"),
-        "an absent library home must still refuse customlib:answer with PKG001: {absent}"
+        absent_reason.starts_with(unknown_module),
+        "an absent library home must still refuse customlib:answer with {unknown_module}: {absent}"
     );
 }

@@ -64,13 +64,13 @@ The `radix` crate is a library only: it has no binary.
 `faber debug` carries single-file phase commands (`lex`, `parse`, `hir`, `mir`,
 `cli-ir`), alongside `faber emit`, so most probes need only that binary. `faber --device interpreter -c '<source>'`
 and `faber repl --device interpreter` interpret one-liners. Read diagnostics with the default expanded `faber check` output or
-`faber explain <CODE>[.<issue>]`; `--no-diagnostics` selects the compact code-first identity.
+`faber explain <CODE>`; `--no-diagnostics` selects the compact code-first identity (`error[E####]`).
 
 `faber check --lower <file-or-package>` also lowers what it checked to MIR (the
 mid-level intermediate representation the runner executes) and runs the MIR
 validator, without running anything. It finds programs that pass semantic
 analysis but cannot be lowered. Failures print as located diagnostics
-(`PKG001:<issue>`), and the run ends with `<path>: checks but does not lower`. A
+(`error[E####]`), and the run ends with `<path>: checks but does not lower`. A
 package with no entry unit, such as a library like Norma, is lowered module by
 module.
 
@@ -234,16 +234,18 @@ reported, never silent.
 
 ## Diagnostics
 
-Diagnostics are identified by code, issue and named arguments, never by prose.
-A new issue is a catalog entry in `radix-semantic/src/catalog*.rs` plus message
-and help rows in the packs (`locale/<id>/pack.toml`,
-`[diagnostics.CODE.issues.<issue>]`), `en` and `la` together. The
-`*_pack_completeness_test.rs` tests in `radix-module/src/` enforce completeness.
-Tests assert code, issue and args; the hygiene test
-`non_renderer_tests_do_not_assert_diagnostic_text` (`crates/radix-hygiene/tests/`)
-fails a test that matches diagnostic text. A diagnostic that lacks structured
-facts (code, issue, named arguments) is fixed at the emission site; never match
-English fragments of the message and never add a shim.
+Diagnostics are identified by flat `[EWI]nnnn` code (`E0001`–`E9999`, `W0001`–`W9999`,
+`I0001`–`I9999`) and named arguments, never by prose. A new diagnostic is a registry
+entry in `crates/radix-diagnostics/src/registry.rs`, a catalog entry in
+`radix-semantic/src/catalog*.rs`, and message and help rows in the packs
+(`locale/<id>/pack.toml`, `[diagnostics.<CODE>]`), `en` and `la` together. The
+`*_pack_completeness_test.rs` tests in `radix-module/src/` and
+`scripta/check-diagnostic-registry.py` enforce completeness. Tests assert code
+and args; the hygiene test `non_renderer_tests_do_not_assert_diagnostic_text`
+(`crates/radix-hygiene/tests/`) fails a test that matches diagnostic text. A
+diagnostic that lacks structured facts (code, named arguments) is fixed at the
+emission site; never match English fragments of the message and never add a
+shim.
 
 ## Corpus and the public suite
 
@@ -286,7 +288,7 @@ Add an exemplar:
    stdout section is the oracle. A target that cannot express the construct
    refuses it by name (`refused` in the summary); an output or exit mismatch
    is a failure, never an expected one.
-3. A negative exemplar declares `diagnostics = ["CODE:issue"]` in its header
+3. A negative exemplar declares `diagnostics = ["E####"]` in its header
    (and `[case.expect] check_only = true` when it must not run).
 4. Run the three targets above with `--filter <term>`.
 
@@ -457,10 +459,10 @@ commits of their own.
 ## Refusal invariants
 
 These current language boundaries have named diagnostics asserted in the tree:
-prefix `PARSE010 static_decl_retired` / `static_member_retired` (postfix `generis` / `static` is the active allocation-free callable modifier),
-`PARSE010 runtime_const_retired` / `var_retired` / `binding_type_slot_required` /
-`binder_fixum_retired`, `ref_binder_refused`, `ref_field_refused`,
-`field_modifier_missing`, and `SEM010 discerne_pattern_not_in_closed_set` for
+prefix `static` module/member declarations (`E0319` / `E0320`; postfix `generis` / `static` is the active allocation-free callable modifier),
+run-time `const` (`E0310`), `var` (`E0324`), missing binding type slot (`E0288`),
+`const` binder (`E0286`), `ref` binder (`E0304`), `ref` field (`E0305`),
+missing field modifier (`E0295`), and `E0870` for
 `match` over open scrutinees. Run-time names are `let`, `mut`, `ref`; `const`
 is compile-time only and takes `=`.
 

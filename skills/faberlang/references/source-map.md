@@ -25,8 +25,8 @@ or `rg` before relying on it.
 | Grammar (generated, do not hand-edit) | `grammar/EBNF.md`, `grammar/EBNF.<locale>.md`, `grammar/sources/grammar.jsonl` |
 | Language exempla | `corpus/reference/` (`explains = [...]` frontmatter owns `faber explain` terms) |
 | Package fixtures | `corpus/product/` |
-| Diagnostic catalog | `crates/radix-semantic/src/catalog*.rs` |
-| Diagnostic text | `locale/<id>/pack.toml`, `[diagnostics.CODE.issues.<issue>]` |
+| Diagnostic registry & catalog | `crates/radix-diagnostics/src/registry.rs`, `crates/radix-semantic/src/catalog*.rs` |
+| Diagnostic text | `locale/<id>/pack.toml`, `[diagnostics.<CODE>]` |
 | CLI | `crates/faber/src/` (`cli/mod.rs`, `commands/`, `package/`) |
 | Verifier command | `crates/faber/src/commands/corpus.rs` and `commands/corpus/` |
 | Norma | `lib/norma/src/` |
@@ -81,8 +81,8 @@ style, then `EBNF.md` for legality. Or run `faber explain <term>`.
 Compiler-owned collection methods: `crates/radix-intrinsics/src/`, then
 `corpus/intrinseca/`.
 
-A diagnostic: search the code and issue name across `crates/radix-semantic/src`
-and `locale/en/pack.toml`.
+A diagnostic: search the flat `[EWI]nnnn` code (or its `DiagnosticId` variant) across
+`crates/radix-diagnostics/src/registry.rs`, `crates/radix-semantic/src`, and `locale/en/pack.toml`.
 
 ## Grep hints
 

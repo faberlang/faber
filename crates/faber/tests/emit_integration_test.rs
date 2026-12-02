@@ -182,7 +182,7 @@ fn emit_metal_text_refuses_a_program_with_no_admitted_kernel() {
         .collect();
     assert_eq!(
         labels,
-        vec!["PKG001"],
+        vec!["E0470"],
         "expected a named refusal, stdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
@@ -429,7 +429,7 @@ main {
     assert!(normal_stdout.is_empty());
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI rendered diagnostic contract
     assert!(
-        normal_stderr.contains("error[SEM010:"),
+        normal_stderr.contains("error[E0900]"),
         "normal diagnostics should use coded compact headers:\n{normal_stderr}"
     );
     assert!(
@@ -661,7 +661,7 @@ fn emit_reader_locale_missing_package_path_surfaces_missing_path_error() {
     );
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
     assert!(
-        stderr.contains("error[PKG001:package_path_missing]"),
+        stderr.contains("error[E0470]"),
         "expected structured missing path diagnostic, got:\n{stderr}"
     );
     assert!(
@@ -736,9 +736,8 @@ fn emit_faber_target_localizes_reader_locale() {
     );
 }
 
-/// `PKG001` has no locale-pack template, so a package emit failure shows only
-/// the `error[PKG001:<issue>]` header. An issue-less `error[PKG001]:` header
-/// renders as an empty body, so every failure must name its issue.
+/// Package emit failures must render a flat error code with non-empty body
+/// (never an empty `error[E....]:` header).
 #[cfg(all(feature = "hir-go", feature = "hir-ts", feature = "mir-sexp"))]
 #[test]
 fn tensor_fragment_package_emit_failures_name_their_issue() {
@@ -753,14 +752,25 @@ fn tensor_fragment_package_emit_failures_name_their_issue() {
             continue;
         }
         // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
+        let labels: Vec<&str> = stderr
+            .lines()
+            .filter_map(|line| {
+                let rest = line.strip_prefix("error[")?;
+                rest.split_once(']').map(|(label, _)| label)
+            })
+            .collect();
         assert!(
-            stderr.contains("error[PKG001:"),
-            "`faber emit -t {target}` failure must name a PKG001 issue:\n{stderr}"
+            !labels.is_empty()
+                && labels.iter().all(|label| {
+                    radix::module::diagnostics::is_flat_diagnostic_code(label)
+                        && label.starts_with('E')
+                }),
+            "`faber emit -t {target}` failure must render a flat error code:\n{stderr}"
         );
         // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
         assert!(
-            !stderr.contains("error[PKG001]:"),
-            "`faber emit -t {target}` rendered an issue-less PKG001 header:\n{stderr}"
+            !stderr.lines().any(|line| line.trim_end().ends_with("]:")),
+            "`faber emit -t {target}` rendered an empty diagnostic header:\n{stderr}"
         );
     }
 }
@@ -786,7 +796,7 @@ fn warning_only_single_file_emit_succeeds_on_rust_and_go() {
         );
         // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
         assert!(
-            stderr.contains("WARN003"),
+            stderr.contains("W0014"),
             "warning should remain visible: {stderr}"
         );
     }

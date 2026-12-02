@@ -1,7 +1,7 @@
 //! Subprocess checks for `faber check --complexity-budget`.
 //!
 //! Identity assertions target the rendered label
-//! `WARN027:complexity_budget_exceeded` (catalog code + issue), never
+//! `W0046` (complexity budget exceeded), never
 //! free-form prose. Warn-count differentials prove the budget value reached
 //! the pass: `branchy` scores 13 and `steady` scores 12 (base 1 plus one
 //! decision point per standalone `si`), so the pair pins the baked default
@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 mod temp;
 use temp::TempDir;
 
-const WARN_LABEL: &str = "WARN027:complexity_budget_exceeded";
+const WARN_LABEL: &str = "W0046";
 
 /// `branchy` = 12 standalone `si` branches (score 13, over the baked default
 /// 12); `steady` = 11 branches (score 12, exactly at it). Identifiers avoid

@@ -40,14 +40,14 @@ The language is mechanical on purpose; the compiler should honor that.
   clarity over clever inference.
 - Recovery is part of correctness. Malformed input produces diagnostics and
   forward motion, not a panic, a hang, or silently dropped structure.
-- Diagnostics are code-first: emit `code`, `issue` and named args, and leave
+- Diagnostics are code-first: emit a flat `[EWI]nnnn` code (`DiagnosticId`) and named args, and leave
   prose to the reader packs. The default CLI prints the message and help; `--no-diagnostics` selects the
-  compact identity, and `faber explain` provides catalog detail.
-- A new diagnostic issue is a catalog entry (`radix-semantic/src/catalog*.rs`)
-  plus message and help rows in `locale/<id>/pack.toml`
-  (`[diagnostics.CODE.issues.<issue>]`), `en` and `la` in the same change. The
-  `*_pack_completeness_test.rs` tests in `radix-module/src/` enforce it. Tests
-  assert code, issue and args, never prose.
+  compact identity (`error[E####]`), and `faber explain <CODE>` provides catalog detail.
+- A new diagnostic is a registry entry (`crates/radix-diagnostics/src/registry.rs`)
+  and catalog entry (`radix-semantic/src/catalog*.rs`) plus message and help rows in
+  `locale/<id>/pack.toml` (`[diagnostics.<CODE>]`), `en` and `la` in the same change.
+  The `*_pack_completeness_test.rs` tests in `radix-module/src/` and
+  `scripta/check-diagnostic-registry.py` enforce it. Tests assert code and args, never prose.
 - Make phase boundaries, recovery points and invariants visible in the code.
 - Refactor only when it sharpens structure; do not hide grammar truth behind
   abstraction.

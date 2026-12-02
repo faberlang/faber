@@ -4,7 +4,7 @@ kind = "reject"
 category = "conversion"
 grammar = ["conversio_tail", "via_clause", "generic_params", "policy_param"]
 locale = "la"
-diagnostics = ["SEM016:conversio_via_policy_param_mismatch"]
+diagnostics = ["E1360"]
 
 [case.expect]
 check_only = true

@@ -1730,8 +1730,12 @@ fn is_value_literals_name_equality() {
             .filter(|d| d.diagnostic_id == Some(DiagnosticId::IsValueLiteralNamesEquality))
             .collect();
         assert_eq!(hits.len(), 1, "{rhs}: {:?}", result.diagnostics);
-        let help = radix_semantic::catalog_syntax::parse_help(radix_parser::ParseErrorKind::TypeInvalid, &hits[0].args)
-            .unwrap_or_default();
+        let help = radix_semantic::catalog_syntax::parse_help_for_id(
+            hits[0].diagnostic_id,
+            radix_parser::ParseErrorKind::TypeInvalid,
+            &hits[0].args,
+        )
+        .unwrap_or_default();
         assert!(
             help.contains('≡') && help.contains('≅') && help.contains('≈'),
             "{rhs}: help must name the equality family: {help:?}"

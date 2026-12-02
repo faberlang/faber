@@ -382,15 +382,41 @@ fn diagnostic_display_text(
 ) -> Result<Option<DiagnosticDisplayText>, DiagnosticTemplateRenderError> {
     let effective_code = diag.effective_code();
     let is_flat = effective_code.is_some_and(radix_diagnostics::is_flat_diagnostic_code);
-    // For CODEGEN001, this backend-envelope row carries useful prose in `diag.message`. Let
-    // matching issue rows localize known cases, but do not replace uncatalogued backend details
-    // with the generic base row plus a missing-row note. Flat `[EWI]nnnn` rows resolve directly.
+    let is_pkg_envelope = matches!(
+        diag.diagnostic_id(),
+        Some(
+            radix_diagnostics::DiagnosticId::PackageBuildFailed | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
+        )
+    ) || diag.code == Some("PKG001");
+    let is_codegen_envelope = matches!(
+        diag.diagnostic_id(),
+        Some(
+            radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
+                | radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet
+        )
+    ) || diag.code == Some("CODEGEN001");
+    // Uncatalogued package and codegen envelope diagnostics carry their specific detail in
+    // `diag.message`; do not replace them with generic `E0470`/`E0002`/`E1741`/`E1765` rows.
     let pack = pack.filter(|pack| {
-        is_flat
-            || ((diag.code != Some("PKG001") || pack_has_issue_row(pack, "PKG001", diag))
-                && !(diag.code == Some("CODEGEN001")
-                    && diag.phase == DiagnosticPhase::Codegen
-                    && !pack_has_issue_row(pack, "CODEGEN001", diag)))
+        if is_pkg_envelope {
+            return !matches!(
+                diag.diagnostic_id(),
+                Some(
+                    radix_diagnostics::DiagnosticId::PackageBuildFailed
+                        | radix_diagnostics::DiagnosticId::PackageFeatureNotYet
+                )
+            ) && pack_has_issue_row(pack, "PKG001", diag);
+        }
+        if is_codegen_envelope && diag.phase == DiagnosticPhase::Codegen {
+            return !matches!(
+                diag.diagnostic_id(),
+                Some(
+                    radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed
+                        | radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet
+                )
+            ) && pack_has_issue_row(pack, "CODEGEN001", diag);
+        }
+        is_flat || true
     });
     if let Some(pack) = pack {
         match pack.render_diagnostic_text(diag) {
@@ -420,10 +446,11 @@ fn diagnostic_display_text(
 
     // Issue-less package failures have no structured issue to display, so their ad-hoc prose
     // must survive. Structured package failures stay compact without a matching issue row:
-    // raw filesystem prose must not displace their stable code/issue identity.
+    // raw filesystem prose must not displace their stable identity. Codegen envelope
+    // diagnostics retain their backend detail message.
     if effective_code.is_none()
-        || (!is_flat && diag.phase == DiagnosticPhase::Codegen)
-        || (diag.code == Some("PKG001") && diag.issue().is_none())
+        || (diag.phase == DiagnosticPhase::Codegen && (!is_flat || is_codegen_envelope))
+        || (is_pkg_envelope && diag.issue().is_none())
     {
         return Ok(Some(DiagnosticDisplayText {
             message: diag.message.clone(),

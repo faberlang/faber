@@ -10,7 +10,7 @@ use super::{
 };
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticConvert;
-use crate::diagnostics::{Diagnostic, DiagnosticArg};
+use crate::diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId};
 use crate::driver::{Config, ModuleCompileRequest, Session, compile};
 use crate::file_interface::{InterfaceLibraryIdentity, InterfaceMemberKind};
 use crate::lexer::{LexError, LexErrorKind, LocaleSuggestion, Span, TokenKind, lex_with_locale_pack};
@@ -362,13 +362,12 @@ fn installed_batch_modifier_rows_are_contextual_in_all_six_locales() {
             let source = format!("{fac} {first} {second} {{ {tacet} }}");
             let parsed = parse(lex_with_locale_pack(&source, &pack));
             assert!(
-                parsed.errors.iter().any(|error| {
-                    error
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == "fac_modifier_redundant")
-                }),
-                "{locale} pair/repetition should be PARSE020: {source:?}: {:?}",
+                parsed
+                    .errors
+                    .iter()
+                    .any(|error| error.diagnostic_id == Some(DiagnosticId::DoModifierRedundant)),
+                "{locale} pair/repetition should be {} (DoModifierRedundant): {source:?}: {:?}",
+                DiagnosticId::DoModifierRedundant.code(),
                 parsed.errors
             );
         }
@@ -1205,9 +1204,8 @@ fn answer_pattern_route_template_names_the_annotation_spelling_each_pack_dispatc
 fn expected_gpu_builtin_markers(pack: &LocalePack, locale: &str) -> (String, String) {
     let raw_help = pack
         .diagnostics
-        .get("SEM011")
-        .and_then(|d| d.issues.get("gpu_builtin_device_function_required"))
-        .and_then(|i| i.help.as_deref())
+        .get(DiagnosticId::GpuBuiltinDeviceFunctionRequired.code())
+        .and_then(|d| d.help.as_deref())
         .unwrap_or_default();
     let kernel = if raw_help.contains("{nucleum}") {
         format!(
@@ -1240,12 +1238,16 @@ fn expected_gpu_builtin_markers(pack: &LocalePack, locale: &str) -> (String, Str
 fn installed_packs_render_gpu_builtin_device_function_help() {
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = installed_pack(locale);
-        let diagnostic =
-            diagnostic_with_code("SEM011", vec![diagnostic_arg("issue", "gpu_builtin_device_function_required")]);
+        let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::GpuBuiltinDeviceFunctionRequired);
         let rendered = pack
             .render_diagnostic_text(&diagnostic)
             .unwrap_or_else(|err| panic!("{locale} should render: {err:?}"))
-            .unwrap_or_else(|| panic!("{locale} SEM011 row should exist"));
+            .unwrap_or_else(|| {
+                panic!(
+                    "{locale} {} row should exist",
+                    DiagnosticId::GpuBuiltinDeviceFunctionRequired.code()
+                )
+            });
         let help = rendered.help.expect("GPU builtin help should exist");
         let (kernel, fragment) = expected_gpu_builtin_markers(&pack, locale);
         assert!(help.contains(&kernel), "{locale} missing {kernel}: {help}");
@@ -1269,14 +1271,17 @@ fn host_gpu_builtin_rejection_renders_surviving_help() {
         let diagnostic = result
             .diagnostics
             .iter()
-            .find(|d| d.code == Some("SEM011") && d.issue() == Some("gpu_builtin_device_function_required"))
+            .find(|d| {
+                d.diagnostic_id == Some(DiagnosticId::GpuBuiltinDeviceFunctionRequired)
+                    && d.code == Some(DiagnosticId::GpuBuiltinDeviceFunctionRequired.code())
+            })
             .expect("host GPU builtin must be rejected");
         for locale in crate::locale::installed_locale_registry().all_ids() {
             let pack = installed_pack(locale);
             let help = pack
                 .render_diagnostic_text(diagnostic)
                 .expect("help renders")
-                .expect("SEM011 row exists")
+                .expect("GPU builtin row exists")
                 .help
                 .expect("help exists");
             let (kernel, fragment) = expected_gpu_builtin_markers(&pack, locale);
@@ -1319,7 +1324,8 @@ fn parse022_body_keyword_uses_the_source_reader_surface_in_message_and_help() {
             .find(|error| error.kind == ParseErrorKind::BlockAbsent)
             .unwrap_or_else(|| panic!("{locale} source should raise PARSE022: {:?}", parsed.errors));
         let diagnostic = crate::diagnostics::from_parse_error("parse022.fab", source, error);
-        assert_eq!(diagnostic.code, Some("PARSE022"));
+        assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::BlockAbsent));
+        assert_eq!(diagnostic.code, Some(DiagnosticId::BlockAbsent.code()));
 
         let rendered = pack
             .render_diagnostic_text(&diagnostic)
@@ -1356,33 +1362,54 @@ fn normalized_diagnostics_render_against_installed_pack_rows_without_prose_asser
         assert_issue_template(&pack, "SEM010", "initializer_annotation_mismatch");
 
         let diagnostics = [
-            lex_diagnostic(
-                LexErrorKind::CharacterUnexpected,
-                vec![
-                    diagnostic_arg("issue", "unexpected_character"),
-                    diagnostic_arg("char", "１"),
-                ],
+            (
+                DiagnosticId::UnexpectedCharacter,
+                lex_diagnostic(
+                    LexErrorKind::CharacterUnexpected,
+                    vec![
+                        diagnostic_arg("issue", "unexpected_character"),
+                        diagnostic_arg("char", "１"),
+                    ],
+                ),
             ),
-            semantic_diagnostic(
-                SemanticErrorKind::VariableUndefined,
-                vec![
-                    diagnostic_arg("issue", "unknown_identifier"),
-                    diagnostic_arg("spelling", "nomen"),
-                ],
+            (
+                DiagnosticId::UnknownIdentifier,
+                semantic_diagnostic(
+                    SemanticErrorKind::VariableUndefined,
+                    vec![
+                        diagnostic_arg("issue", "unknown_identifier"),
+                        diagnostic_arg("spelling", "nomen"),
+                    ],
+                ),
             ),
-            semantic_diagnostic(
-                SemanticErrorKind::TypeMismatch,
-                vec![
-                    diagnostic_arg("issue", "initializer_annotation_mismatch"),
-                    diagnostic_arg("expected", "numerus"),
-                    diagnostic_arg("actual", "textus"),
-                ],
+            (
+                DiagnosticId::InitializerAnnotationMismatch,
+                semantic_diagnostic(
+                    SemanticErrorKind::TypeMismatch,
+                    vec![
+                        diagnostic_arg("issue", "initializer_annotation_mismatch"),
+                        diagnostic_arg("expected", "numerus"),
+                        diagnostic_arg("actual", "textus"),
+                    ],
+                ),
             ),
         ];
 
-        for diagnostic in diagnostics {
-            assert!(diagnostic.code.is_some(), "{locale} diagnostic should be coded");
-            assert!(diagnostic.issue().is_some(), "{locale} diagnostic should carry an issue");
+        for (expected_id, diagnostic) in diagnostics {
+            assert_eq!(
+                diagnostic.diagnostic_id,
+                Some(expected_id),
+                "{locale} diagnostic should carry its registered DiagnosticId"
+            );
+            assert_eq!(
+                diagnostic.code,
+                Some(expected_id.code()),
+                "{locale} diagnostic should emit its flat code"
+            );
+            assert!(
+                diagnostic.issue().is_none(),
+                "{locale} registered diagnostic must not retain legacy issue arg"
+            );
             let rendered = pack
                 .render_diagnostic_text(&diagnostic)
                 .unwrap_or_else(|err| panic!("{locale} template should render: {err:?}"))
@@ -1492,7 +1519,7 @@ fallback = ["la"]
 [keywords]
 functio = "函数"
 
-[diagnostics.LOCALE002]
+[diagnostics.W0001]
 message = "SUGGEST:{spelling}:{suggestion}:{pack}"
 
 [llm]
@@ -1511,6 +1538,7 @@ exemplars = ["./exemplars/salve-munde.zh-Hans.fab"]
             pack_id: "zh-Hans".to_string(),
         },
     );
+    assert_eq!(suggestion.code, Some(DiagnosticId::LocaleKeywordSuggestion.code()));
 
     assert_eq!(
         pack.render_diagnostic_text(&suggestion)
@@ -2079,7 +2107,8 @@ fn en_empty_named_binding_rhs_claims_as_marker() {
     );
     assert!(
         reference.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("SEM014") && diagnostic.issue() == Some("vacua_requires_declared_type")
+            diagnostic.diagnostic_id == Some(DiagnosticId::VacuaRequiresDeclaredType)
+                && diagnostic.code == Some(DiagnosticId::VacuaRequiresDeclaredType.code())
         }),
         "bare en `empty` reference must require a declared collection type: {:?}",
         reference.diagnostics
@@ -2089,16 +2118,16 @@ fn en_empty_named_binding_rhs_claims_as_marker() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn marker_named_bindings_warn_under_en_and_la_packs() {
-    for (locale, source, issue) in [
+    for (locale, source, expected_id) in [
         (
             "en",
             "main { let list<int> empty ← [1] print empty.length() }",
-            "empty_marker_shadowing",
+            DiagnosticId::WarnEmptyMarkerShadowing021,
         ),
         (
             "la",
             "incipit { sit lista<numerus> vacua ← [1] nota vacua }",
-            "empty_marker_shadowing",
+            DiagnosticId::WarnEmptyMarkerShadowing021,
         ),
     ] {
         let pack = installed_pack(locale);
@@ -2119,11 +2148,11 @@ fn marker_named_bindings_warn_under_en_and_la_packs() {
             result.diagnostics
         );
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| { diagnostic.code == Some("WARN021") && diagnostic.issue() == Some(issue) }),
-            "{locale} marker-named binding should emit WARN021, got {:?}",
+            result.diagnostics.iter().any(|diagnostic| {
+                diagnostic.diagnostic_id == Some(expected_id) && diagnostic.code == Some(expected_id.code())
+            }),
+            "{locale} marker-named binding should emit {} ({expected_id:?}), got {:?}",
+            expected_id.code(),
             result.diagnostics
         );
     }
@@ -2499,60 +2528,57 @@ fn installed_packs_carry_census_diagnostic_issue_rows() {
 /// family-scoped lookup missed them and only the fallback text rendered.
 #[test]
 fn census_diagnostic_rows_render_from_their_raising_families() {
-    // Raised key → (raising family, a source that raises it). Mirrors the
-    // code-level assertions in schema_resolve_test.rs.
-    let cases: &[(&str, &str, &str)] = &[
+    // Raised DiagnosticId → a source that raises it. Mirrors the
+    // assertions in schema_resolve_test.rs.
+    let cases: &[(DiagnosticId, &str)] = &[
         (
-            "schema_duplicate_visible",
-            "SEM005",
+            DiagnosticId::SchemaDuplicateVisible,
             "schema S {\n            columna numerus id\n            columna textus nomen\n            columna bivalens nomen\n        }",
         ),
         (
-            "schema_duplicate_source",
-            "SEM005",
+            DiagnosticId::SchemaDuplicateSource,
             "schema S {\n            columna textus nomen : plenum\n            columna textus plenum\n        }",
         ),
         (
-            "schema_unknown_type",
-            "SEM002",
+            DiagnosticId::SchemaUnknownType,
             "schema S {\n            columna IgnotaRes nomen\n        }",
         ),
         (
-            "schema_method",
-            "PARSE010",
+            DiagnosticId::SchemaMethod,
             "schema S {\n            columna numerus id\n            functio f() → vacuum {}\n        }",
         ),
-        ("schema_inheritance", "PARSE010", "schema S sub T { }"),
+        (DiagnosticId::SchemaInheritance, "schema S sub T { }"),
         (
-            "schema_nested_column",
-            "SEM008",
+            DiagnosticId::SchemaNestedColumn,
             "schema A {\n            columna numerus id\n        }\n\n        schema B {\n            columna A interior\n        }",
         ),
     ];
 
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = owned_pack(locale);
-        for (key, family, source) in cases {
+        for (id, source) in cases {
+            let flat_code = id.code();
             let compiler = crate::Compiler::new(crate::Config::default().with_latin_locale());
             let result = compiler.compile_str("render.fab", source);
             let diag = result
                 .diagnostics
                 .iter()
-                .find(|d| d.code == Some(*family) && d.issue() == Some(*key))
-                .unwrap_or_else(|| panic!("{locale} {family}.{key} should raise through the compiler"));
+                .find(|d| d.diagnostic_id == Some(*id) && d.code == Some(flat_code))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} ({id:?}) should raise through the compiler"));
 
             let rendered = pack
                 .render_diagnostic_text(diag)
-                .unwrap_or_else(|err| panic!("{locale} {family}.{key} template should render: {err:?}"))
-                .unwrap_or_else(|| {
-                    panic!("{locale} {family}.{key} raised diagnostic must resolve a pack row (family-scoped lookup)")
-                });
+                .unwrap_or_else(|err| panic!("{locale} {flat_code} ({id:?}) template should render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} ({id:?}) raised diagnostic must resolve a pack row"));
 
-            let row = diagnostic_row(&pack, family, Some(key)).expect("row exists under the raising family");
+            let row = pack
+                .diagnostics
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} pack is missing {flat_code} ({id:?})"));
             assert_eq!(
                 rendered.message,
                 pack_row_message(&pack, &diag.args, row),
-                "{locale} {family}.{key} must render the localized pack row, not the fallback"
+                "{locale} {flat_code} ({id:?}) must render the localized pack row, not the fallback"
             );
         }
     }
@@ -3240,10 +3266,7 @@ fn installed_packs_own_the_import_record_field_words() {
     assert!(
         refused.errors.iter().any(|error| {
             error.kind == ParseErrorKind::ImportInvalid
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "wrong_locale_import_field")
+                && error.diagnostic_id == Some(DiagnosticId::WrongLocaleImportField)
                 && error
                     .args
                     .iter()
@@ -3319,36 +3342,49 @@ fn import_private_removed_names_the_pack_marker_words() {
 /// looks a row up by the diagnostic's code, so the row is owned under PARSE040.
 #[test]
 fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_rows() {
-    const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
-        (ParseErrorKind::Expected, "PARSE001", "ratio_field_list_hole_not_sole", &[]),
-        (ParseErrorKind::Expected, "PARSE001", "ratio_type_arg_label_required", &[]),
+    const ROWS: &[(ParseErrorKind, DiagnosticId, &str, &[(&str, &str)])] = &[
+        (
+            ParseErrorKind::Expected,
+            DiagnosticId::RatioFieldListHoleNotSole,
+            "ratio_field_list_hole_not_sole",
+            &[],
+        ),
+        (
+            ParseErrorKind::Expected,
+            DiagnosticId::RatioTypeArgLabelRequired,
+            "ratio_type_arg_label_required",
+            &[],
+        ),
         (
             ParseErrorKind::TypeInvalid,
-            "PARSE040",
+            DiagnosticId::PromiseAlternateUsesExitArrow,
             "promissum_alternate_uses_exit_arrow",
             &[],
         ),
         (
             ParseErrorKind::Unexpected,
-            "PARSE002",
+            DiagnosticId::DeclarationBlockComma,
             "declaration_block_comma",
             &[("family", "declaration_block"), ("position", "field")],
         ),
     ];
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
-        for &(kind, code, issue, args) in ROWS {
-            let row =
-                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+        for &(kind, id, issue, args) in ROWS {
+            let flat_code = id.code();
+            let row = owned
+                .diagnostics
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} must own {flat_code} ({issue})"));
             assert!(
                 !row.message.trim().is_empty(),
-                "{locale} {code}.{issue} message must not be empty"
+                "{locale} {flat_code} ({issue}) message must not be empty"
             );
             assert!(
                 row.help
                     .as_deref()
                     .is_some_and(|help| !help.trim().is_empty()),
-                "{locale} {code}.{issue} help must not be empty"
+                "{locale} {flat_code} ({issue}) help must not be empty"
             );
             let mut diagnostic_args = vec![diagnostic_arg("issue", issue)];
             diagnostic_args.extend(
@@ -3357,17 +3393,22 @@ fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_r
             );
             let diagnostic = parse_diagnostic(kind, diagnostic_args);
             assert_eq!(
+                diagnostic.diagnostic_id,
+                Some(id),
+                "{locale} {flat_code} ({issue}) emission DiagnosticId must match"
+            );
+            assert_eq!(
                 diagnostic.code,
-                Some(code),
-                "{locale} {code}.{issue} emission code must match the owned row"
+                Some(flat_code),
+                "{locale} {flat_code} ({issue}) emission code must match the owned row"
             );
             let rendered = installed_pack(locale)
                 .render_diagnostic_text(&diagnostic)
-                .unwrap_or_else(|err| panic!("{locale} {code}.{issue} template should render: {err:?}"))
-                .unwrap_or_else(|| panic!("{locale} {code} row should exist"));
+                .unwrap_or_else(|err| panic!("{locale} {flat_code} ({issue}) template should render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} row should exist"));
             assert!(
                 !rendered.message.contains("locale pack missing row"),
-                "{locale} {code}.{issue}: {}",
+                "{locale} {flat_code} ({issue}): {}",
                 rendered.message
             );
             assert!(
@@ -3378,7 +3419,7 @@ fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_r
                         .help
                         .as_deref()
                         .is_some_and(|help| help.contains("locale pack template missing placeholder")),
-                "{locale} {code}.{issue} must not miss a template placeholder: {} / {:?}",
+                "{locale} {flat_code} ({issue}) must not miss a template placeholder: {} / {:?}",
                 rendered.message,
                 rendered.help
             );
@@ -3393,26 +3434,33 @@ fn installed_packs_render_parse001_record_and_parse002_declaration_block_comma_r
 /// name each row here so a deletion fails by name.
 #[test]
 fn installed_packs_render_parse002_range_and_json_rows() {
-    const ROWS: &[(&str, &[(&str, &str)])] = &[
-        ("enum_value_out_of_range", &[]),
-        ("exitus_value_out_of_range", &[]),
-        ("json_integer_overflow", &[]),
-        ("test_modifier_integer_out_of_range", &[("modifier", "repete")]),
+    const ROWS: &[(DiagnosticId, &str, &[(&str, &str)])] = &[
+        (DiagnosticId::EnumValueOutOfRange, "enum_value_out_of_range", &[]),
+        (DiagnosticId::ExitValueOutOfRange, "exitus_value_out_of_range", &[]),
+        (DiagnosticId::JsonIntegerOverflow, "json_integer_overflow", &[]),
+        (
+            DiagnosticId::TestModifierIntegerOutOfRange,
+            "test_modifier_integer_out_of_range",
+            &[("modifier", "repete")],
+        ),
     ];
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
-        for &(issue, args) in ROWS {
-            let row = diagnostic_row(&owned, "PARSE002", Some(issue))
-                .unwrap_or_else(|| panic!("{locale} must own PARSE002.{issue}"));
+        for &(id, issue, args) in ROWS {
+            let flat_code = id.code();
+            let row = owned
+                .diagnostics
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} must own {flat_code} ({issue})"));
             assert!(
                 !row.message.trim().is_empty(),
-                "{locale} PARSE002.{issue} message must not be empty"
+                "{locale} {flat_code} ({issue}) message must not be empty"
             );
             assert!(
                 row.help
                     .as_deref()
                     .is_some_and(|help| !help.trim().is_empty()),
-                "{locale} PARSE002.{issue} help must not be empty"
+                "{locale} {flat_code} ({issue}) help must not be empty"
             );
             let mut diagnostic_args = vec![diagnostic_arg("issue", issue)];
             diagnostic_args.extend(
@@ -3421,17 +3469,22 @@ fn installed_packs_render_parse002_range_and_json_rows() {
             );
             let diagnostic = parse_diagnostic(ParseErrorKind::Unexpected, diagnostic_args);
             assert_eq!(
+                diagnostic.diagnostic_id,
+                Some(id),
+                "{locale} {flat_code} ({issue}) emission DiagnosticId must match"
+            );
+            assert_eq!(
                 diagnostic.code,
-                Some("PARSE002"),
-                "{locale} PARSE002.{issue} emission code must match the owned row"
+                Some(flat_code),
+                "{locale} {flat_code} ({issue}) emission code must match the owned row"
             );
             let rendered = installed_pack(locale)
                 .render_diagnostic_text(&diagnostic)
-                .unwrap_or_else(|err| panic!("{locale} PARSE002.{issue} template should render: {err:?}"))
-                .unwrap_or_else(|| panic!("{locale} PARSE002 row should exist"));
+                .unwrap_or_else(|err| panic!("{locale} {flat_code} ({issue}) template should render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} row should exist"));
             assert!(
                 !rendered.message.contains("locale pack missing row"),
-                "{locale} PARSE002.{issue}: {}",
+                "{locale} {flat_code} ({issue}): {}",
                 rendered.message
             );
             assert!(
@@ -3442,7 +3495,7 @@ fn installed_packs_render_parse002_range_and_json_rows() {
                         .help
                         .as_deref()
                         .is_some_and(|help| help.contains("locale pack template missing placeholder")),
-                "{locale} PARSE002.{issue} must not miss a template placeholder: {} / {:?}",
+                "{locale} {flat_code} ({issue}) must not miss a template placeholder: {} / {:?}",
                 rendered.message,
                 rendered.help
             );
@@ -3461,41 +3514,49 @@ fn installed_packs_render_parse002_range_and_json_rows() {
 /// names only the PARSE020 statement-area row.
 #[test]
 fn installed_packs_render_parse018_kernel_and_depth_rows() {
-    const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
-        (ParseErrorKind::AnnotationInvalid, "PARSE018", "duplicate_nucleum", &[]),
+    const ROWS: &[(ParseErrorKind, DiagnosticId, &str, &[(&str, &str)])] = &[
         (
             ParseErrorKind::AnnotationInvalid,
-            "PARSE018",
+            DiagnosticId::DuplicateKernel,
+            "duplicate_nucleum",
+            &[],
+        ),
+        (
+            ParseErrorKind::AnnotationInvalid,
+            DiagnosticId::KernelFragmentModeRetired,
             "nucleum_fragment_mode_retired",
             &[("keyword", "fragment")],
         ),
         (
             ParseErrorKind::StatementInvalid,
-            "PARSE020",
+            DiagnosticId::ParseNestingTooDeep,
             "nesting_too_deep",
             &[("limit", "256")],
         ),
         (
             ParseErrorKind::ExpressionInvalid,
-            "PARSE030",
+            DiagnosticId::ExpressionTooLong,
             "expression_too_long",
             &[("limit", "256")],
         ),
     ];
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
-        for &(kind, code, issue, args) in ROWS {
-            let row =
-                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+        for &(kind, id, issue, args) in ROWS {
+            let flat_code = id.code();
+            let row = owned
+                .diagnostics
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} must own {flat_code} ({issue})"));
             assert!(
                 !row.message.trim().is_empty(),
-                "{locale} {code}.{issue} message must not be empty"
+                "{locale} {flat_code} ({issue}) message must not be empty"
             );
             assert!(
                 row.help
                     .as_deref()
                     .is_some_and(|help| !help.trim().is_empty()),
-                "{locale} {code}.{issue} help must not be empty"
+                "{locale} {flat_code} ({issue}) help must not be empty"
             );
             let mut diagnostic_args = vec![diagnostic_arg("issue", issue)];
             diagnostic_args.extend(
@@ -3504,17 +3565,22 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
             );
             let diagnostic = parse_diagnostic(kind, diagnostic_args);
             assert_eq!(
+                diagnostic.diagnostic_id,
+                Some(id),
+                "{locale} {flat_code} ({issue}) emission DiagnosticId must match"
+            );
+            assert_eq!(
                 diagnostic.code,
-                Some(code),
-                "{locale} {code}.{issue} emission code must match the owned row"
+                Some(flat_code),
+                "{locale} {flat_code} ({issue}) emission code must match the owned row"
             );
             let rendered = installed_pack(locale)
                 .render_diagnostic_text(&diagnostic)
-                .unwrap_or_else(|err| panic!("{locale} {code}.{issue} template should render: {err:?}"))
-                .unwrap_or_else(|| panic!("{locale} {code} row should exist"));
+                .unwrap_or_else(|err| panic!("{locale} {flat_code} ({issue}) template should render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} row should exist"));
             assert!(
                 !rendered.message.contains("locale pack missing row"),
-                "{locale} {code}.{issue}: {}",
+                "{locale} {flat_code} ({issue}): {}",
                 rendered.message
             );
             assert!(
@@ -3525,7 +3591,7 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
                         .help
                         .as_deref()
                         .is_some_and(|help| help.contains("locale pack template missing placeholder")),
-                "{locale} {code}.{issue} must not miss a template placeholder: {} / {:?}",
+                "{locale} {flat_code} ({issue}) must not miss a template placeholder: {} / {:?}",
                 rendered.message,
                 rendered.help
             );
@@ -3544,31 +3610,49 @@ fn installed_packs_render_parse018_kernel_and_depth_rows() {
 /// names only the expression-area PARSE030 row and the type-area PARSE040 row.
 #[test]
 fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
-    const ROWS: &[(ParseErrorKind, &str, &str, &[(&str, &str)])] = &[
+    const ROWS: &[(ParseErrorKind, DiagnosticId, &str, &[(&str, &str)])] = &[
         (
             ParseErrorKind::ExpressionInvalid,
-            "PARSE030",
+            DiagnosticId::ParseNestingTooDeep030,
             "nesting_too_deep",
             &[("limit", "256")],
         ),
-        (ParseErrorKind::TypeInvalid, "PARSE040", "nesting_too_deep", &[("limit", "256")]),
-        (ParseErrorKind::TypeInvalid, "PARSE040", "unexpected_cap_after_union_hole", &[]),
-        (ParseErrorKind::TypeInvalid, "PARSE040", "unexpected_cup_after_union_hole", &[]),
+        (
+            ParseErrorKind::TypeInvalid,
+            DiagnosticId::ParseNestingTooDeep040,
+            "nesting_too_deep",
+            &[("limit", "256")],
+        ),
+        (
+            ParseErrorKind::TypeInvalid,
+            DiagnosticId::UnexpectedCapAfterUnionHole,
+            "unexpected_cap_after_union_hole",
+            &[],
+        ),
+        (
+            ParseErrorKind::TypeInvalid,
+            DiagnosticId::UnexpectedCupAfterUnionHole,
+            "unexpected_cup_after_union_hole",
+            &[],
+        ),
     ];
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let owned = owned_pack(locale);
-        for &(kind, code, issue, args) in ROWS {
-            let row =
-                diagnostic_row(&owned, code, Some(issue)).unwrap_or_else(|| panic!("{locale} must own {code}.{issue}"));
+        for &(kind, id, issue, args) in ROWS {
+            let flat_code = id.code();
+            let row = owned
+                .diagnostics
+                .get(flat_code)
+                .unwrap_or_else(|| panic!("{locale} must own {flat_code} ({issue})"));
             assert!(
                 !row.message.trim().is_empty(),
-                "{locale} {code}.{issue} message must not be empty"
+                "{locale} {flat_code} ({issue}) message must not be empty"
             );
             assert!(
                 row.help
                     .as_deref()
                     .is_some_and(|help| !help.trim().is_empty()),
-                "{locale} {code}.{issue} help must not be empty"
+                "{locale} {flat_code} ({issue}) help must not be empty"
             );
             let mut diagnostic_args = vec![diagnostic_arg("issue", issue)];
             diagnostic_args.extend(
@@ -3577,17 +3661,22 @@ fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
             );
             let diagnostic = parse_diagnostic(kind, diagnostic_args);
             assert_eq!(
+                diagnostic.diagnostic_id,
+                Some(id),
+                "{locale} {flat_code} ({issue}) emission DiagnosticId must match"
+            );
+            assert_eq!(
                 diagnostic.code,
-                Some(code),
-                "{locale} {code}.{issue} emission code must match the owned row"
+                Some(flat_code),
+                "{locale} {flat_code} ({issue}) emission code must match the owned row"
             );
             let rendered = installed_pack(locale)
                 .render_diagnostic_text(&diagnostic)
-                .unwrap_or_else(|err| panic!("{locale} {code}.{issue} template should render: {err:?}"))
-                .unwrap_or_else(|| panic!("{locale} {code} row should exist"));
+                .unwrap_or_else(|err| panic!("{locale} {flat_code} ({issue}) template should render: {err:?}"))
+                .unwrap_or_else(|| panic!("{locale} {flat_code} row should exist"));
             assert!(
                 !rendered.message.contains("locale pack missing row"),
-                "{locale} {code}.{issue}: {}",
+                "{locale} {flat_code} ({issue}): {}",
                 rendered.message
             );
             assert!(
@@ -3598,7 +3687,7 @@ fn installed_packs_render_parse030_parse040_depth_and_union_hole_rows() {
                         .help
                         .as_deref()
                         .is_some_and(|help| help.contains("locale pack template missing placeholder")),
-                "{locale} {code}.{issue} must not miss a template placeholder: {} / {:?}",
+                "{locale} {flat_code} ({issue}) must not miss a template placeholder: {} / {:?}",
                 rendered.message,
                 rendered.help
             );
@@ -4718,7 +4807,7 @@ fn extrema_glyph_expressions_parse_in_all_installed_reader_packs() {
 #[test]
 fn deprecated_locale_spellings_emit_soft_info_before_retired_hard_error_at_retired_and_machine_applicable_fixes() {
     use crate::Target;
-    use crate::diagnostics::{DiagnosticId, Edition, FixApplicability, Severity, apply_edits};
+    use crate::diagnostics::{Edition, FixApplicability, Severity, apply_edits};
     use crate::driver::{Config, DiagnosticPolicy, ModuleCompileRequest, Session, compile};
 
     // Extend the live English pack with deprecated keyword (ASCII + non-ASCII),
@@ -4791,7 +4880,7 @@ fn check(list<str_old> xs, str_old needle, bool ∪ none fallback) → bool {
     assert_eq!(dep_diags.len(), 7, "expected 7 deprecated-spelling diagnostics: {dep_diags:?}");
     for diag in &dep_diags {
         assert_eq!(diag.severity, Severity::Info);
-        assert_eq!(diag.code, Some("LOCALE005"));
+        assert_eq!(diag.code, Some(DiagnosticId::LocaleSpellingDeprecated.code()));
         assert_eq!(diag.fixes.len(), 1);
         assert_eq!(diag.fixes[0].applicability, FixApplicability::MachineApplicable);
     }

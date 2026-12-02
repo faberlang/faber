@@ -500,7 +500,7 @@ fn diagnostics_check_reports_parse_record() {
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
 
-    assert!(output.contains("error[PARSE022:block_absent] parse main.fab"));
+    assert!(output.contains(&format!("error[{}] parse main.fab", DiagnosticId::BlockAbsent.code())));
     assert!(output.contains("phase: parse"));
     assert!(output.contains("file: main.fab"));
     assert!(output.contains("span: "));
@@ -540,7 +540,7 @@ fn diagnostics_check_reports_semantic_record() {
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
 
-    assert!(output.contains("error[SEM001:unknown_identifier] analysis main.fab"));
+    assert!(output.contains(&format!("error[{}] analysis main.fab", DiagnosticId::UnknownIdentifier.code())));
     assert!(output.contains("phase: analysis"));
     assert!(output.contains("file: main.fab"));
     assert!(output.contains("span: "));
@@ -550,7 +550,7 @@ fn diagnostics_check_reports_semantic_record() {
     let lowered = crate::diagnostics::render_expanded(&result.diagnostics[1]);
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
-    assert!(lowered.contains("error[SEM008:undefined_name] analysis main.fab"));
+    assert!(lowered.contains(&format!("error[{}] analysis main.fab", DiagnosticId::UndefinedName.code())));
     assert!(lowered.contains("source: \u{2068}missing\u{2069}"));
 }
 
@@ -1599,8 +1599,8 @@ fn diagnostics_emit_can_render_semantic_record() {
     let output = crate::diagnostics::render_expanded_diagnostics(&result.diagnostics);
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
-    assert!(output.contains("error[SEM001:unknown_identifier] analysis main.fab"));
-    assert!(output.contains("error[SEM008:undefined_name] analysis main.fab"));
+    assert!(output.contains(&format!("error[{}] analysis main.fab", DiagnosticId::UnknownIdentifier.code())));
+    assert!(output.contains(&format!("error[{}] analysis main.fab", DiagnosticId::UndefinedName.code())));
     assert!(output.contains("phase: analysis"));
     assert!(output.contains("source: \u{2068}missing\u{2069}"));
     assert!(!output.contains("help: "));
@@ -1730,7 +1730,10 @@ fn emit_fmir_target_rejection_preserves_delegation_message() {
     let rendered = crate::diagnostics::render_plain(diagnostic);
 
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: this test verifies the plain rendered delegation text.
-    assert!(rendered.contains("CODEGEN001"), "{rendered}");
+    assert!(
+        rendered.contains(DiagnosticId::CodegenSourceReemissionFailed.code()),
+        "{rendered}"
+    );
     assert!(
         rendered.contains("fmir-text package images must be built through"),
         "{rendered}"
@@ -1775,7 +1778,7 @@ fn mir_output_reports_unknown_library_module_for_unresolved_norma_import() {
         .find_map(|error| error.strip_prefix("error[")?.split_once("]: "))
         .map(|(identity, _)| identity)
         .expect("error output should have a diagnostic identity header");
-    assert_eq!(identity, "PKG001:unknown_library_module");
+    assert_eq!(identity, DiagnosticId::UnknownLibraryModule.code());
 }
 
 #[test]

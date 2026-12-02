@@ -212,10 +212,7 @@ fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
     );
     assert_eq!(result.status, Some(64), "{result:?}");
     assert!(
-        has_diagnostic_identity(
-            &result.stderr,
-            "error[PKG001:clif_jit_reference_kernel_device_unavailable]"
-        ),
+        has_diagnostic_identity(&result.stderr, "error[E0470]"),
         "the refusal has a stable diagnostic identity: {result:?}"
     );
 }
@@ -535,7 +532,7 @@ main {
     assert_ne!(built.status, Some(0), "clif must decline the exemplar");
     assert_eq!(
         first_error_code(&built.stderr),
-        Some("CODEGEN001"),
+        Some("E1765"),
         "unexpected clif refusal:\n{}",
         built.stderr
     );
@@ -674,8 +671,9 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
     );
     assert_eq!(ok.status, Some(0), "stderr: {}", ok.stderr);
     assert_eq!(ok.stdout, "bob\n8\nfalse\nnone\nx\n");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !ok.stderr.contains("ENGINE001"),
+        !ok.stderr.contains("E0051"),
         "no interpreter fallback: {}",
         ok.stderr
     );

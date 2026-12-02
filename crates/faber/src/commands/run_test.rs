@@ -767,7 +767,7 @@ main {
     );
     let stderr = String::from_utf8_lossy(&strict.stderr);
     assert!(
-        !stderr.contains("ENGINE001"),
+        !stderr.contains(DiagnosticId::EngineRefused.code()),
         "strict JIT run fell back: {stderr}"
     );
     let strict_stdout = String::from_utf8_lossy(&strict.stdout);
@@ -803,7 +803,8 @@ main {
     );
     assert_eq!(interpreted.status.code(), Some(69));
     assert!(
-        String::from_utf8_lossy(&interpreted.stderr).contains("ENGINE001"),
+        String::from_utf8_lossy(&interpreted.stderr)
+            .contains(&format!("error[{}]", DiagnosticId::EngineRefused.code())),
         "{}",
         String::from_utf8_lossy(&interpreted.stderr)
     );
@@ -1529,8 +1530,11 @@ fn single_file_cli_run_missing_operand_refuses_by_name() {
     );
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("PKG001") && stderr.contains("package_mir_cli_surface_unsupported"),
-        "missing operand must refuse with the named CLI-surface diagnostic: {stderr}"
+        stderr.contains(&format!(
+            "error[{}]",
+            DiagnosticId::PackageMirCliSurfaceUnsupported.code()
+        )),
+        "missing operand must refuse with the CLI-surface diagnostic: {stderr}"
     );
 }
 
@@ -1732,7 +1736,9 @@ fn device_mode_source_commands_admit_verified_helpers_and_refuse_host_effects() 
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI exposes refusal identity only through rendered stderr.
                     assert!(
-                        stderr.contains("SEM008") || stderr.contains("SEM010"),
+                        stderr.contains(DiagnosticId::KernelHostCall.code())
+                            || stderr.contains(DiagnosticId::KernelHostEffect.code())
+                            || stderr.contains(DiagnosticId::LaneIndependenceUnproven.code()),
                         "{stderr}"
                     );
                     assert!(!String::from_utf8_lossy(&output.stdout).contains("entered-main"));
@@ -1837,10 +1843,9 @@ mod default_engine_fallback_tests {
         assert_eq!(refused.status.code(), Some(69), "{refused:?}");
         assert!(refused.stdout.is_empty(), "the program never ran");
         let stderr = String::from_utf8_lossy(&refused.stderr);
+        let engine_refused = format!("error[{}]", DiagnosticId::EngineRefused.code());
         assert!(
-            stderr
-                .lines()
-                .any(|line| line.starts_with("error[ENGINE001:refused]")),
+            stderr.lines().any(|line| line.starts_with(&engine_refused)),
             "{stderr}"
         );
 
@@ -1904,10 +1909,10 @@ mod default_engine_fallback_tests {
     fn package_runner_traps_use_the_shared_one_line_text() {
         let diagnostics = [
             Diagnostic::error("integer overflow")
-                .with_code("PKG001")
+                .with_id(DiagnosticId::PackageBuildFailed)
                 .with_arg("exit_status", "70"),
             Diagnostic::error("list range 0‥9 outside 0‥3")
-                .with_code("PKG001")
+                .with_id(DiagnosticId::PackageBuildFailed)
                 .with_arg("exit_status", "70"),
         ];
         assert_eq!(
@@ -1922,11 +1927,12 @@ mod default_engine_fallback_tests {
     #[test]
     fn aborts_and_non_trap_package_diagnostics_keep_their_renderer() {
         let abort = Diagnostic::error("abort: assertion failed")
-            .with_code("PKG001")
+            .with_id(DiagnosticId::PackageBuildFailed)
             .with_arg("exit_status", "70");
         assert_eq!(runner_trap_lines(&[abort]), None);
 
-        let ordinary = Diagnostic::error("invalid manifest").with_code("PKG001");
+        let ordinary =
+            Diagnostic::error("invalid manifest").with_id(DiagnosticId::PackageBuildFailed);
         assert_eq!(runner_trap_lines(&[ordinary]), None);
     }
 

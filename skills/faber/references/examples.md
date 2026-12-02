@@ -61,7 +61,7 @@ Every corpus `.fab` begins with `+++` TOML frontmatter (the repo's own
 checks enforce it). Keys seen: `term`,
 `kind`, `category`, `grammar` (EBNF rule names), `canonical`, `summary`,
 `syntax`, `aliases`, `related`, `locale`, `diagnostics` (a reject exemplum's
-oracle: `diagnostics = ["CODE:issue", …]`, the stable identities `faber check`
+oracle: `diagnostics = ["E####", …]`, the flat `[EWI]nnnn` codes `faber check`
 must draw, enforced by `scripta/grammar-reject-harness.py`), plus package keys.
 The `locale` key
 selects the reader pack for that file: most exempla are `en`, a minority are
@@ -153,7 +153,7 @@ Paths are under `corpus/` unless noted.
 | `concept/integratio/` | multi-construct happy paths |
 | `conversio/`, `operator-group/conversion/`, `operator-group/conversion-assign/` | conversions, casts and conversion-directed assignment |
 | `operator-group/assign/` | assignment operators |
-| `concept/mutabilitas/`, `reject/mutabilitas/` | access markers: `mut` / `own` / `copy` / `ref`, call-site markers (`call-marker.fab`), writable `own`/`copy` parameters (`own-param-writable.fab`, `copy-param-writable.fab`), own-argument and use-after-own rules (`own-arg-*.fab`) and their SEM rejections |
+| `concept/mutabilitas/`, `reject/mutabilitas/` | access markers: `mut` / `own` / `copy` / `ref`, call-site markers (`call-marker.fab`), writable `own`/`copy` parameters (`own-param-writable.fab`, `copy-param-writable.fab`), own-argument and use-after-own rules (`own-arg-*.fab`) and their semantic rejections |
 | `keyword/ex/destructuring.fab`, `operator-group/cup/` | destructuring and pattern forms |
 | `literal/` | literal forms including JSON |
 | `annotation/` | compiler metadata directives: `@` itself (`annotation/annotation/directiva.fab`), `nondum` (including `nondum-function`/`nondum-method` for bodiless unavailable functions and class methods), `unstable`, `versio`, `commune`, `cli`, `optio`, `nucleum`, `cape`, `ad`. Throw (`iacit`), require (`requirit`) and reject (`reice`) are modifier/keyword forms, not annotations: `modifier/iacit/`, `keyword/requirit/`, `keyword/reice/`, with rejects in `reject/requirit/` and `reject/reice/` |

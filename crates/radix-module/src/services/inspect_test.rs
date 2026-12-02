@@ -4,6 +4,7 @@
 //! identity (the token stream the stage-5 Earley reference parser consumes).
 
 use super::{hir_inspection_for_source, lex_inspection_for_source, parse_inspection_for_source};
+use crate::diagnostics::DiagnosticId;
 
 const EN_SOURCE: &str = "+++\nlocale = \"en\"\n+++\nfn salve() {\n    if true then return\n}\n";
 
@@ -34,7 +35,7 @@ fn hir_inspection_honors_frontmatter_locale() {
     assert_eq!(payload["items"], 1);
     assert_eq!(payload["success"], true);
     assert!(payload["presentation"]["owners"].is_array());
-    assert_eq!(payload["errors"][0]["message"], "SEM008.io_form_deprecated");
+    assert_eq!(payload["errors"][0]["message"], DiagnosticId::IoFormDeprecated.code());
 }
 
 #[test]
@@ -49,13 +50,13 @@ fn hir_inspection_lowering_error_remains_unsuccessful_with_warning() {
     assert!(
         errors
             .iter()
-            .any(|d| d["message"] == "SEM008.io_form_deprecated")
+            .any(|d| d["message"] == DiagnosticId::IoFormDeprecated.code())
     );
-    assert!(errors.iter().any(|d| {
-        d["message"]
-            .as_str()
-            .is_some_and(|s| s.contains("comment_without_owner"))
-    }));
+    assert!(
+        errors
+            .iter()
+            .any(|d| d["message"] == DiagnosticId::CommentWithoutOwner.code())
+    );
 }
 
 #[test]
@@ -121,7 +122,7 @@ fn hir_inspection_resolves_imported_library_types() {
     assert!(
         diagnostics
             .iter()
-            .all(|d| d["message"] == "SEM008.io_form_deprecated")
+            .all(|d| d["message"] == DiagnosticId::IoFormDeprecated.code())
     );
     assert!(payload["items"].as_u64().expect("items") > 0);
 }

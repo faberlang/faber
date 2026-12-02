@@ -62,8 +62,9 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
             reference.status.success(),
             "{name} reference failed: {reference_stderr}"
         );
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
         assert!(
-            !jit_stderr.contains("ENGINE001"),
+            !jit_stderr.contains("E0051"),
             "{name} fell back from strict JIT: {jit_stderr}"
         );
         assert_eq!(

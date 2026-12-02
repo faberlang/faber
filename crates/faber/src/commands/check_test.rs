@@ -1,3 +1,4 @@
+use radix::module::diagnostics::DiagnosticId;
 use std::process::Command;
 
 #[test]
@@ -73,7 +74,10 @@ fn check_default_prints_help_and_no_diagnostics_keeps_the_compact_form() {
         .expect("run faber check");
     let plain = String::from_utf8_lossy(&plain.stderr);
     assert!(
-        plain.contains("error[PARSE012]"),
+        plain.contains(&format!(
+            "error[{}]",
+            DiagnosticId::FunctionBodyAbsent.code()
+        )),
         "--no-diagnostics keeps the code header:\n{plain}"
     );
     assert!(
@@ -140,7 +144,10 @@ fn single_file_check_honours_diagnostics_locale_override() {
         "diagnostic locale must affect single-file output"
     );
     assert!(
-        latin.contains("error[PARSE012]"),
+        latin.contains(&format!(
+            "error[{}]",
+            DiagnosticId::FunctionBodyAbsent.code()
+        )),
         "diagnostic identity remains stable:\n{latin}"
     );
 }
@@ -190,8 +197,9 @@ fn check_lower_reports_a_program_that_checks_but_does_not_lower() {
         plain_ok,
         "plain check stays semantic analysis only:\n{plain}"
     );
+    let not_yet_code = DiagnosticId::PackageFeatureNotYet.code();
     assert!(
-        !plain.contains("PKG001"),
+        !plain.contains(not_yet_code),
         "plain check never lowers:\n{plain}"
     );
 
@@ -201,8 +209,8 @@ fn check_lower_reports_a_program_that_checks_but_does_not_lower() {
         "--lower must fail a program that does not lower:\n{lower}"
     );
     assert!(
-        lower.contains("error[PKG001:package_mir_cli_surface_unsupported_not_yet]"),
-        "the lowering failure keeps its named issue:\n{lower}"
+        lower.contains(&format!("error[{not_yet_code}]")),
+        "the lowering failure keeps its flat diagnostic code:\n{lower}"
     );
     assert!(
         lower.contains(&format!(
@@ -266,8 +274,11 @@ fn check_lower_diagnostics_mode_keeps_the_named_issue() {
     let (ok, stderr) = run_check(&["--lower"], &file);
     assert!(!ok, "{stderr}");
     assert!(
-        stderr.contains("package_mir_cli_surface_unsupported_not_yet"),
-        "default diagnostics keeps the named issue:\n{stderr}"
+        stderr.contains(&format!(
+            "error[{}]",
+            DiagnosticId::PackageFeatureNotYet.code()
+        )),
+        "default diagnostics keeps the flat diagnostic code:\n{stderr}"
     );
 }
 
@@ -384,7 +395,12 @@ fn check_default_prints_one_explain_footer_for_the_first_error() {
         "the fixture must report two errors:\n{default}"
     );
     assert_eq!(
-        default.matches("explain: faber explain PARSE012").count(),
+        default
+            .matches(&format!(
+                "explain: faber explain {}",
+                DiagnosticId::FunctionBodyAbsent.code()
+            ))
+            .count(),
         1,
         "one footer, for the first error:\n{default}"
     );
@@ -436,7 +452,7 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
             "`faber {command} --no-diagnostics` is compact:\n{compact}"
         );
         assert!(
-            compact.contains("PARSE012"),
+            compact.contains(DiagnosticId::FunctionBodyAbsent.code()),
             "`faber {command} --no-diagnostics` keeps the code:\n{compact}"
         );
     }
@@ -531,8 +547,11 @@ fn check_target_reports_codegen_refusals_analysis_cannot_see() {
     );
     let stderr = String::from_utf8_lossy(&c.stderr);
     assert!(
-        stderr.contains("CODEGEN001:c_target_unsupported_not_yet"),
-        "refusal identity is code+issue, never prose:\n{stderr}"
+        stderr.contains(&format!(
+            "error[{}]",
+            DiagnosticId::CodegenUnsupportedNotYet.code()
+        )),
+        "refusal identity is flat code, never prose:\n{stderr}"
     );
 
     #[cfg(feature = "hir-rust")]
@@ -781,7 +800,10 @@ fn check_target_refuses_a_target_this_build_lacks() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("PKG001:target_not_in_this_build"),
-        "refusal identity is code+issue, never prose:\n{stderr}"
+        stderr.contains(&format!(
+            "error[{}]",
+            DiagnosticId::TargetNotInThisBuild.code()
+        )),
+        "refusal identity is flat code, never prose:\n{stderr}"
     );
 }

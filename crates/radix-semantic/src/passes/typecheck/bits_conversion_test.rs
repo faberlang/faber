@@ -35,8 +35,9 @@ fn retirement_help_names_the_bn_replacement() {
         crate::error::SemanticErrorKind::ConversionInvalid,
         test_support::test_span(),
     );
-    let help = crate::catalog_semantic::semantic_help(err.kind, &err.args)
-        .expect("catalog carries help for the retirement");
+    let help =
+        crate::catalog_semantic::semantic_help_for_id(err.diagnostic_id, err.kind, &err.args)
+            .expect("catalog carries help for the retirement");
     assert!(
         help.contains("↦ b32"),
         "help names the bN replacement: {help}"

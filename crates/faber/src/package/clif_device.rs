@@ -867,10 +867,10 @@ fn clif_jit_tensor_method_refusal(
     validated: &radix_mir::ValidatedMir<'_>,
     diagnostics: &[Diagnostic],
 ) -> Option<Diagnostic> {
-    if !diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.issue() == Some("E_DEVICE_NONE_ADMITTED"))
-    {
+    if !diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id()
+            == Some(radix::module::diagnostics::DiagnosticId::DeviceNoneAdmitted)
+    }) {
         return None;
     }
     clif_jit_tensor_method_diagnostic(input, validated, None)

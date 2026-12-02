@@ -214,24 +214,7 @@ pub(crate) fn exit_code_of(status: ExitStatus) -> i32 {
 
 /// Whether `pack` has a reader-pack row for the package refusal `diag`.
 fn pack_has_row(diag: &Diagnostic, pack: Option<&radix::module::locale::LocalePack>) -> bool {
-    let (Some(pack), Some(issue)) = (pack, diag.issue()) else {
-        return false;
-    };
-    let has_flat = diag
-        .diagnostic_id()
-        .filter(|id| *id != radix::module::diagnostics::DiagnosticId::PackageBuildFailed)
-        .or_else(|| {
-            radix::module::diagnostics::lookup_by_legacy(
-                crate::PACKAGE_DIAGNOSTIC_CODE,
-                Some(issue),
-            )
-        })
-        .is_some_and(|id| pack.diagnostics.contains_key(id.code()));
-    has_flat
-        || pack
-            .diagnostics
-            .get(crate::PACKAGE_DIAGNOSTIC_CODE)
-            .is_some_and(|package| package.issues.contains_key(issue))
+    !crate::postprocess::package_refusal_without_row(diag, pack)
 }
 
 /// Print the failure of a built-program build or run and terminate. In
@@ -251,8 +234,7 @@ pub(crate) fn report_and_exit_mode(
 ) -> ! {
     crate::postprocess::print_diagnostics_or_compact(diagnostics, mode, locale_pack, |batch| {
         for diag in batch {
-            if diag.code == Some(crate::PACKAGE_DIAGNOSTIC_CODE) && !pack_has_row(diag, locale_pack)
-            {
+            if crate::postprocess::is_package_diagnostic(diag) && !pack_has_row(diag, locale_pack) {
                 // No message template, but the identity is still the report's
                 // key: print it so a named capability refusal stays visible.
                 eprintln!("{}", radix::module::diagnostics::render_plain(diag));

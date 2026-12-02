@@ -110,7 +110,7 @@ finding. The live tree always wins over this library.
 - `non-preferred` — legal, but a documented preference or corpus-dominant form
   was not taken (block guard instead of the one-statement `then return`,
   Allman braces, `∪ none` for an omittable parameter instead of `optional`,
-  a leading `_` on a private helper — `WARN030`, …).
+  a leading `_` on a private helper — `W0049`, …).
 - `observation` — suspected non-idiom with no backing yet; stated as a
   question and queued for the pattern library.
 - `preferred` — used only on library entries that document an endorsed form
@@ -129,9 +129,9 @@ the tone list here. Two pairs the compiler now enforces or hints at:
 
 - `match` (la `discerne`) discriminates closed sets only — unions, enums, variant
   types. Literal and range dispatch is `switch` (la `elige`) or an `si` test; the
-  pack help for `SEM010 discerne_literal_arm_not_in_closed_set` says "test values
+  pack help for `E0869` says "test values
   with `elige`".
-- Module constants are `const T X = e` with `=` (compile-time value; a module-level `let`/`mut` binding there is `SEM062 top_level_binding`). A failable `↦` is covered by `⊥ default`, a local handler, or an enclosing `⇥ string` (`main` is exempt and traps): `SEM011 failable_conversio_requires_handler` otherwise.
+- Module constants are `const T X = e` with `=` (compile-time value; a module-level `let`/`mut` binding there is `E1642`). A failable `↦` is covered by `⊥ default`, a local handler, or an enclosing `⇥ string` (`main` is exempt and traps): `E1138` otherwise.
 
 ## Growing the library
 
@@ -270,7 +270,7 @@ name across locales. Trust boundaries still require an explicit `match err` in
 the function body. One row per concrete source→destination pair; duplicates,
 builtin shadowing, both-ends-foreign pairs, and impure bodies are all
 violations. Missing direct pairs are refused with
-`failable_call_conversion_absent`; no transitive chain is inferred.
+`E1136`; no transitive chain is inferred.
 
 Evidence: `lib/norma/exempla/error-conversio/src/error_conversio.fab` is the
 small runnable pair.
@@ -339,7 +339,7 @@ own recorded boundary — flagging a keep-class site for conversion is as wrong
 as leaving a convert-class site on the counter form.
 
 The live tree has changed since those conversions: the cited helpers lost
-their leading `_` (`WARN030`; unmarked top-level declarations are already
+their leading `_` (`W0049`; unmarked top-level declarations are already
 private). Snippets are trimmed to the pattern; redundant `∷` ascriptions were
 dropped and `0 - 1` negation was written as `-1`.
 
@@ -516,7 +516,7 @@ fn _digit(string c) → bool {
 }
 ```
 
-Membership never applies to text (`SEM010 membership_over_text`), so the
+Membership never applies to text (`E0964`), so the
 charset-string form is `.contains` (la `continet`). The set may be a literal list instead, with the
 membership glyph: `c ∈ [" ", "\t", "\n", "\r"]`. Whole-string
 predicates compose `for from` with the cast: `for from s let c { if not
@@ -621,7 +621,7 @@ fn key_value(string k) → bool {
 ```
 
 A module constant must be compile-time evaluable, and a
-`↦ set<string>` conversion is not (`SEM060 constant_initializer_not_constant`). The
+`↦ set<string>` conversion is not (`E1632`). The
 current forms are a module-level `const list<string> NAMES = [ … ]` (a plain list
 literal is a constant; `const T X = e`, with `=`) read through `k ∈
 NAMES`, or a zero-argument function returning the set when a `set<T>` value is
@@ -767,7 +767,7 @@ Section 11 covers a body that is already pure glyphs. This section covers the
 mixed function: host-only policy or data (`require`, containers, handlers) and
 tensor math in one body. Cut it. The `⇥` signature alone is not the test: a
 host-free kernel may declare `⇥ string` and `throw`; any other typed error
-channel `⇥ E` is `SEM008 nucleum_typed_error_channel` and local handlers are
+channel `⇥ E` is `E0693` and local handlers are
 host-only. Inspect the body and the declared error type before recommending a
 split. Full pair and decision tree: `kernel-region-split` in
 `references/patterns.md`.
@@ -777,7 +777,7 @@ device region.**
 
 **Good — the wrapper keeps `require` / host-side containers / `source` / optional-bias presence;
 math reuses existing `kernel` leaves, or a named `kernel` leaf (`@ public` when host code calls it; a private kernel
-called from host is `SEM008 nucleum_private_host_call`) when a second caller
+called from host is `E0683`) when a second caller
 will share it:**
 
 ```fab

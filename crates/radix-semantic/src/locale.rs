@@ -1106,10 +1106,12 @@ impl LocalePack {
         if let Some(flat_code) = flat_code {
             // Backend refusal slugs identify uncatalogued backend capability gaps, not
             // localized diagnostic issues. Preserve the backend's specific explanation when
-            // only the generic CODEGEN001 envelope (`E0002`) matched.
-            if flat_code == radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code()
-                && diagnostic.phase == DiagnosticPhase::Codegen
-                && issue.is_some()
+            // only the generic CODEGEN001 envelope (`E0002`) or `_not_yet` gap (`E1765`) matched.
+            if flat_code == radix_diagnostics::DiagnosticId::CodegenUnsupportedNotYet.code()
+                || (flat_code
+                    == radix_diagnostics::DiagnosticId::CodegenSourceReemissionFailed.code()
+                    && diagnostic.phase == DiagnosticPhase::Codegen
+                    && issue.is_some())
             {
                 return Ok(Some(RenderedDiagnosticText {
                     message: diagnostic.message.clone(),
@@ -1117,10 +1119,11 @@ impl LocalePack {
                 }));
             }
             // Structured package refusals whose issue has no dedicated flat row must not
-            // silently substitute the generic `PKG001` (`E0470`) envelope prose.
+            // silently substitute the generic `PKG001` (`E0470`) or `E1741` envelope prose.
             let skip_generic_pkg_envelope = flat_code
-                == radix_diagnostics::DiagnosticId::PackageBuildFailed.code()
-                && issue.is_some();
+                == radix_diagnostics::DiagnosticId::PackageFeatureNotYet.code()
+                || (flat_code == radix_diagnostics::DiagnosticId::PackageBuildFailed.code()
+                    && issue.is_some());
             if !skip_generic_pkg_envelope && let Some(template) = self.diagnostics.get(flat_code) {
                 let message = self.render_template(
                     flat_code,

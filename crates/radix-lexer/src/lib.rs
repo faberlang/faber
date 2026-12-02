@@ -487,20 +487,12 @@ pub struct LexError {
 
 impl LexError {
     /// Construct a lexical error identified by a central-registry [`DiagnosticId`].
-    ///
-    /// During the Phase 4–5 migration window, attaches the bridged legacy `"issue"`
-    /// argument when present so existing consumers and tests observe unchanged wire
-    /// facts while carrying the typed `diagnostic_id`.
     #[must_use]
     pub fn from_id(id: DiagnosticId, kind: LexErrorKind, span: Span) -> Self {
-        let mut args = Vec::new();
-        if let Some(issue) = id.legacy_identity().issue {
-            args.push(DiagnosticArg::new("issue", issue));
-        }
         Self {
             kind,
             span,
-            args,
+            args: Vec::new(),
             diagnostic_id: Some(id),
         }
     }

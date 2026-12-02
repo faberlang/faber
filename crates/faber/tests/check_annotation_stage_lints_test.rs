@@ -1,8 +1,8 @@
 //! Subprocess checks for issue #2974: annotation-only imports and manifest-bound
 //! graphics stage entry functions under `faber check --library-home`.
 //!
-//! Assertions match structured diagnostic labels (`WARN002:unused_import`,
-//! `WARN003:unused_function`) rather than rendered prose.
+//! Assertions match structured diagnostic labels (`W0012`,
+//! `W0014`) rather than rendered prose.
 
 use std::fs;
 use std::path::Path;
@@ -12,8 +12,8 @@ use std::process::{Command, Stdio};
 mod temp;
 use temp::TempDir;
 
-const WARN_UNUSED_IMPORT: &str = "WARN002:unused_import";
-const WARN_UNUSED_FUNCTION: &str = "WARN003:unused_function";
+const WARN_UNUSED_IMPORT: &str = "W0012";
+const WARN_UNUSED_FUNCTION: &str = "W0014";
 
 const LIB_MANIFEST: &str = "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
      [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"wgsl-text\"]\n\

@@ -119,9 +119,8 @@ fn boxed_tensor_type_checks_on_valor_run_natively_and_match_golden() {
         let output = run_clif_jit(&source);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{source:?}: {stderr}");
-        assert_ne!(
-            first_error_code(&stderr),
-            Some("CODEGEN001"),
+        assert!(
+            !matches!(first_error_code(&stderr), Some("E0002" | "E1765")),
             "{source:?}: CLIF must not decline this boxed-value check"
         );
         assert_eq!(
@@ -144,9 +143,8 @@ fn assert_refused(source: &Path, shape: &str) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(65), "{source:?}: {stderr}");
         assert!(output.stdout.is_empty(), "refusal must precede execution");
-        assert_eq!(
-            first_error_code(&stderr),
-            Some("CODEGEN001"),
+        assert!(
+            matches!(first_error_code(&stderr), Some("E0002" | "E1765")),
             "refusal is the compile-lane decline: {stderr}"
         );
         assert!(stderr.contains(shape), "expected {shape}: {stderr}");
@@ -184,9 +182,9 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
         return;
     }
     let runner_stderr = String::from_utf8_lossy(&runner.stderr);
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        runner_stderr.contains("TARGETLANE001")
-            || runner_stderr.contains("unsupported MIR lowering"),
+        runner_stderr.contains("E1667") || runner_stderr.contains("unsupported MIR lowering"),
         "the reference route must refuse this unsupported AIR shape by name: {runner_stderr}"
     );
     let output = run(&source, "clif-jit");

@@ -53,8 +53,9 @@ fn named_error_help_names_the_glyphs_and_the_via_forms() {
             e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding)
         })
         .expect("expected FloatToIntegerRequiresRounding diagnostic");
-    let help = crate::catalog_semantic::semantic_help(err.kind, &err.args)
-        .expect("catalog carries help for the rounding error");
+    let help =
+        crate::catalog_semantic::semantic_help_for_id(err.diagnostic_id, err.kind, &err.args)
+            .expect("catalog carries help for the rounding error");
     for needle in [
         "⌊x⌋",
         "⌈x⌉",

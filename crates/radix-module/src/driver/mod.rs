@@ -792,8 +792,8 @@ fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -
         )),
         codegen::go::GoCliQualification::Rejected(rejections) => {
             let first = rejections.first().map_or("go_cli_unsupported", |r| r.issue);
-            let id = crate::diagnostics::lookup_by_legacy("CODEGEN002", Some(first))
-                .unwrap_or(DiagnosticId::GoCliUnsupported);
+            let matched = crate::diagnostics::lookup_by_legacy("CODEGEN002", Some(first));
+            let id = matched.unwrap_or(DiagnosticId::GoCliUnsupported);
             let surfaces = rejections
                 .iter()
                 .map(|r| format!("{} ({})", r.issue, r.surface))
@@ -802,7 +802,7 @@ fn go_cli_codegen_diagnostic(name: &str, cli_program: &crate::cli::CliProgram) -
             let mut diag = codegen_diagnostic(name, id, format!("Go CLI surface rejected: {surfaces}"))
                 .with_arg("target", "go")
                 .with_arg("surface", surfaces);
-            if diag.issue() != Some(first) {
+            if matched.is_none() && first != "go_cli_unsupported" {
                 diag.args.insert(0, DiagnosticArg::new("issue", first));
             }
             Some(diag)

@@ -206,7 +206,14 @@ pub fn normalize_locale002_notes(
     let mut rest = Vec::new();
     let mut noted_files = std::collections::BTreeSet::new();
     for diagnostic in diagnostics {
-        if diagnostic.code == Some("LOCALE002") {
+        let is_locale_note = matches!(
+            diagnostic.diagnostic_id(),
+            Some(
+                crate::diagnostics::DiagnosticId::LocaleKeywordSuggestion
+                    | crate::diagnostics::DiagnosticId::SourceReadsAsOtherLocale
+            )
+        ) || diagnostic.code == Some("LOCALE002");
+        if is_locale_note {
             if noted_files.insert(diagnostic.file.clone()) {
                 notes.push(diagnostic);
             }

@@ -30,7 +30,7 @@ fn emit_fhir_without_feature_refuses_by_identity() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         first_error_identity(&stderr),
-        Some("PKG001:target_not_in_this_build"),
+        Some("E1746"),
         "refusal must preserve its structured identity, got:\n{stderr}"
     );
     assert!(

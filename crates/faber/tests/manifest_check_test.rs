@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 mod temp;
 use temp::TempDir;
 
-const WARN_LABEL: &str = "WARN027:complexity_budget_exceeded";
+const WARN_LABEL: &str = "W0046";
 
 const MAIN_FAB: &str = r#"+++
 locale = "en"

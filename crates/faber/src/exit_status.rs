@@ -189,7 +189,13 @@ fn classify(diag: &Diagnostic, back_end_is_source: bool) -> i32 {
         Some(CLASS_INTERNAL) => return SOFTWARE,
         _ => {}
     }
-    if diag
+    if matches!(
+        diag.diagnostic_id(),
+        Some(
+            radix::module::diagnostics::DiagnosticId::CodegenTargetUnavailable
+                | radix::module::diagnostics::DiagnosticId::TargetNotInThisBuild
+        )
+    ) || diag
         .issue()
         .is_some_and(|issue| UNAVAILABLE_ISSUES.contains(&issue))
     {

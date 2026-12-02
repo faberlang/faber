@@ -35,13 +35,17 @@ fn faber_check(args: &[&str], package: &Path) -> (String, Option<i32>) {
     )
 }
 
-/// The advice lines of `stderr`: `info[INFO001:<issue>]` rows.
+/// The advice lines of `stderr`: `info[I0001..I0007]` rows excluding `I0003` (`device_eligibility`).
 fn advice(stderr: &str) -> Vec<&str> {
     stderr
         .lines()
         .filter(|line| {
-            line.starts_with("info[INFO001:")
-                && !line.starts_with("info[INFO001:device_eligibility]")
+            matches!(
+                line.strip_prefix("info[")
+                    .and_then(|rest| rest.split_once(']'))
+                    .map(|(code, _)| code),
+                Some("I0001" | "I0002" | "I0004" | "I0005" | "I0006" | "I0007")
+            )
         })
         .collect()
 }
@@ -62,10 +66,9 @@ fn library_recipes_are_advised_as_not_splitting_across_metal_partitions() {
     assert_eq!(rows.len(), 1, "{stderr}");
     for (kernel, entry) in [("residual_add", "k0")] {
         assert!(
-            rows.iter()
-                .any(|row| row.starts_with("info[INFO001:not_split]")
-                    && row.contains(&format!("`{kernel}`"))
-                    && row.contains(&format!("`{entry}`"))),
+            rows.iter().any(|row| row.starts_with("info[I0005]")
+                && row.contains(&format!("`{kernel}`"))
+                && row.contains(&format!("`{entry}`"))),
             "{kernel} ({entry}) is advised as not splitting:\n{stderr}"
         );
     }
@@ -82,8 +85,9 @@ fn without_device_the_check_prints_no_advice() {
 fn a_cuda_check_over_one_partition_prints_no_sync_audit() {
     let (stderr, code) = faber_check(&["--device", "cuda"], &acceptance("a2-flood-stencil"));
     assert_eq!(code, Some(0), "{stderr}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        !stderr.contains("INFO001:avoidable_sync"),
+        !stderr.contains("I0002"),
         "one partition syncs nothing:\n{stderr}"
     );
 }
@@ -101,7 +105,7 @@ fn a_cuda_check_audits_the_cross_partition_syncs_of_a2() {
     assert_eq!(code, Some(0), "advice never fails the check:\n{stderr}");
     let audit: Vec<&str> = stderr
         .lines()
-        .filter(|line| line.starts_with("info[INFO001:avoidable_sync]"))
+        .filter(|line| line.starts_with("info[I0002]"))
         .collect();
     for kernel in ["stage1", "stage2"] {
         assert!(
@@ -143,7 +147,8 @@ fn a_metal_check_prints_no_sync_audit() {
         &acceptance("a2-flood-stencil"),
     );
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(!stderr.contains("INFO001:avoidable_sync"), "{stderr}");
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+    assert!(!stderr.contains("I0002"), "{stderr}");
 }
 
 /// The placement table (need, S4) names every multi-element buffer of
@@ -235,9 +240,10 @@ fn a_manifest_check_locates_a_dependency_cycle_in_the_entry_file_not_the_manifes
         Some(0),
         "a device dependency cycle fails the check:\n{stderr}"
     );
+    // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("device_dependency_cycle"),
-        "the failure names its issue:\n{stderr}"
+        stderr.contains("error[E0491]"),
+        "the failure names its code:\n{stderr}"
     );
     let file_lines: Vec<&str> = stderr
         .lines()
@@ -325,14 +331,8 @@ fn transform(f32 value) → f32 { return value * 2.0 }
         .find(|row| row["data"]["eligibility"]["callable"]["name"] == "host_effect")
         .expect("effect proof");
     assert_eq!(effect["data"]["eligibility"]["status"], "rejected");
-    assert_eq!(effect["data"]["diagnostic"]["code"], "INFO001");
-    assert!(
-        effect["data"]["diagnostic"]["args"]
-            .as_array()
-            .expect("args")
-            .iter()
-            .any(|arg| arg["name"] == "issue" && arg["value"] == "device_eligibility")
-    );
+    assert_eq!(effect["data"]["diagnostic"]["code"], "I0003");
+    assert_eq!(effect["data"]["diagnostic"]["diagnostic_id"], "I0003");
     assert!(
         effect["data"]["eligibility"]["reasons"]
             .as_array()
@@ -358,10 +358,13 @@ fn device_eligibility_json_retains_advice_and_labels_placement_text() {
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON row"))
         .collect();
-    assert!(
-        rows.iter()
-            .any(|row| row["kind"] == "diagnostic" && row["data"]["code"] == "INFO001")
-    );
+    assert!(rows.iter().any(|row| {
+        row["kind"] == "diagnostic"
+            && matches!(
+                row["data"]["code"].as_str(),
+                Some("I0001" | "I0002" | "I0004" | "I0005" | "I0006" | "I0007")
+            )
+    }));
     let placement = rows
         .iter()
         .find(|row| row["kind"] == "placement_text")

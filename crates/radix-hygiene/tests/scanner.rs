@@ -440,11 +440,19 @@ fn contains_diagnostic_prose_word(line: &str) -> bool {
 }
 
 fn contains_diagnostic_code_token(line: &str) -> bool {
-    [
-        "LEX", "PARSE", "SEM", "WARN", "LOCALE", "PKG", "CODEGEN", "MIR", "AIR", "ABI",
-    ]
-    .iter()
-    .any(|prefix| line.contains(prefix) && line.contains(|ch: char| ch.is_ascii_digit()))
+    let bytes = line.as_bytes();
+    let has_flat = bytes.windows(5).enumerate().any(|(idx, window)| {
+        matches!(window[0], b'E' | b'W' | b'I')
+            && window[1..].iter().all(u8::is_ascii_digit)
+            && (idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric())
+            && (idx + 5 == bytes.len() || !bytes[idx + 5].is_ascii_alphanumeric())
+    });
+    has_flat
+        || [
+            "LEX", "PARSE", "SEM", "WARN", "LOCALE", "PKG", "CODEGEN", "MIR", "AIR", "ABI",
+        ]
+        .iter()
+        .any(|prefix| line.contains(prefix) && line.contains(|ch: char| ch.is_ascii_digit()))
 }
 
 fn contains_subprocess_diagnostic_phrase(line: &str) -> bool {

@@ -39,13 +39,11 @@ fn assert_refusal_carries_text(output: &Output, stderr: &str) {
         "gated build must fail:\n{stderr}"
     );
     assert!(
-        !stderr
-            .trim_end()
-            .ends_with("error[PKG001:target_not_in_this_build]:"),
+        !stderr.trim_end().ends_with("error[E1746]:"),
         "gate refusal printed with no message:\n{stderr}"
     );
     assert!(
-        stderr.contains("error[PKG001:target_not_in_this_build]"),
+        stderr.contains("error[E1746]"),
         "refusal must keep the structured identity, got:\n{stderr}"
     );
     assert!(

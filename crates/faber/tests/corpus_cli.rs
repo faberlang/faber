@@ -274,13 +274,13 @@ fn c_corpus_route_resolves_norma_import() {
     assert_eq!(row["phase"], "emit", "{row}");
     let reason = row["reason"].as_str().unwrap_or("");
     assert!(
-        reason.starts_with("CODEGEN001:c_target_unsupported_not_yet"),
+        reason.starts_with("E1765"),
         "the norma:text import must resolve before C codegen refuses: {row}"
     );
     assert!(
         !reason
             .split_whitespace()
-            .any(|token| token.starts_with("PKG001")),
+            .any(|token| token.starts_with("E0470") || token.starts_with("E1739")),
         "the corpus route must not leave norma:text unresolved: {row}"
     );
 }
@@ -796,8 +796,7 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
         toml::Value::String(rust_runtime().display().to_string())
     );
     let suite = probe_suite(&recipe, "[expect]\ncheck_only = true\n");
-    let source =
-        format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
+    let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
     let output = run_corpus(suite.path(), "rust");
@@ -809,7 +808,7 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
     );
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "SEM002:unknown_type");
+    assert_eq!(rows[0]["reason"], "E0528");
     let summary = rows.last().expect("summary");
     assert_eq!(summary["refused"], 1);
     assert_eq!(summary["failed"], 0);
@@ -832,8 +831,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
         toml::Value::String(rust_runtime().display().to_string())
     );
     let suite = probe_suite(&recipe, "[expect]\ncheck_only = true\n");
-    let source =
-        format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
+    let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
     let output = run_corpus(suite.path(), "canonical");
@@ -845,7 +843,7 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
     );
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "SEM002:unknown_type");
+    assert_eq!(rows[0]["reason"], "E0528");
     let summary = rows.last().expect("summary");
     assert_eq!(summary["refused"], 1);
     assert_eq!(summary["failed"], 0);
@@ -872,8 +870,7 @@ fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
         "",
         "[expect]\ncheck_only = true\nstderr_contains = 'runtime-only output'\n",
     );
-    let source =
-        format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
+    let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
     let output = run_corpus(suite.path(), "roundtrip");
@@ -885,7 +882,7 @@ fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
     );
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "SEM002:unknown_type");
+    assert_eq!(rows[0]["reason"], "E0528");
     let summary = rows.last().expect("summary");
     assert_eq!(summary["refused"], 1);
     assert_eq!(summary["failed"], 0);
@@ -921,7 +918,7 @@ fn corpus_roundtrip_checks_rejection_oracles_on_the_default_target() {
     );
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "SEM010:return_thread_lowering_pending");
+    assert_eq!(rows[0]["reason"], "E1037");
     let summary = rows.last().expect("summary");
     assert_eq!(summary["refused"], 1);
     assert_eq!(summary["failed"], 0);
@@ -959,8 +956,7 @@ fn corpus_known_failure_becoming_green_requires_reclassification() {
 #[test]
 fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     let suite = probe_suite("", "[expect]\ncheck_only = true\n");
-    let source =
-        format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
+    let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
     let output = run_corpus(suite.path(), "interpreter");
@@ -972,7 +968,7 @@ fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     );
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "refused");
-    assert_eq!(rows[0]["reason"], "SEM002:unknown_type");
+    assert_eq!(rows[0]["reason"], "E0528");
     let summary = rows.last().expect("summary");
     assert_eq!(summary["refused"], 1);
     assert_eq!(summary["failed"], 0);
@@ -1221,7 +1217,7 @@ fn corpus_loader_rejects_all_retired_target_outcome_fields() {
         "outcome = 'not-applicable'",
         "phase = 'run'",
         "failure_kind = 'timeout'",
-        "diagnostic_contains = 'SEM002:unknown_type'",
+        "diagnostic_contains = 'E0528'",
         "known_fail_why = 'compiler gap'",
         "known_fail_why = ''",
         "observed_exit = 1",
@@ -1825,9 +1821,9 @@ fn corpus_target_missing_from_the_build_exits_69() {
             .expect("run corpus");
         assert_eq!(output.status.code(), Some(69), "{target}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let identity = format!("{}:{}", "PKG001", "target_not_in_this_build");
+        let identity = "E1746";
         assert!(
-            stderr.contains(&identity),
+            stderr.contains(identity),
             "{target}: expected diagnostic identity {identity}, got {stderr}"
         );
     }
@@ -2082,8 +2078,7 @@ fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
 #[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_single_file_header_pins_a_rejection_and_a_default() {
-    let source =
-        format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
+    let source = format!("+++ toml\ndiagnostics = [\"E0528\"]\n+++ faber\n{REJECTED}");
     let suite = file_suite("", &[("rejected.fab", &source)]);
     for target in ["interpreter", "clif-jit"] {
         let output = run_corpus(suite.path(), target);
@@ -2348,7 +2343,7 @@ fn corpus_refuses_a_reject_case_that_carries_a_test_section() {
     let input = temp.path().join("input.fab");
     let refused = corpus_on(
         &input,
-        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"SEM001:unknown_identifier\"]\n\n+++ faber\nmain {\n    print nope\n}\n\n+++ faber test\ntest \"x\" {\n    assert true\n}\n",
+        "+++ toml\nlocale = \"en\"\ndiagnostics = [\"E0510\"]\n\n+++ faber\nmain {\n    print nope\n}\n\n+++ faber test\ntest \"x\" {\n    assert true\n}\n",
         &[],
     );
     assert!(!refused.status.success());

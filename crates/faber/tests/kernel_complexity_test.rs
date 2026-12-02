@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 mod temp;
 use temp::TempDir;
 
-const WARN_LABEL: &str = "WARN027:complexity_budget_exceeded";
+const WARN_LABEL: &str = "W0046";
 
 const MAIN_FAB: &str = r#"+++
 locale = "en"
@@ -235,17 +235,17 @@ fn kernel_complexity_layering_is_independent_of_the_regular_budget() {
 
 #[test]
 fn kernel_complexity_deny_warn027_promotes_both_budgets_together() {
-    // One diagnostic code covers both tiers: `--deny WARN027` promotes the
+    // One diagnostic code covers both tiers: `--deny W0046` promotes the
     // kernel-budget finding (densa) AND the regular-budget finding
     // (brancha) in the same run — a documented consequence of sharing
-    // WARN027, asserted here so it can never silently diverge.
+    // W0046, asserted here so it can never silently diverge.
     let package = kernel_complexity_package("deny", None);
     // Kernel budget 2 so densa (3) produces a kernel-tier finding.
     let (_, stderr, code) = run_faber_check(
         &[
             "check",
             "--deny",
-            "WARN027",
+            "W0046",
             "--kernel-complexity-budget",
             "2",
         ],

@@ -411,14 +411,9 @@ impl LowerError {
         extra_args: Vec<DiagnosticArg>,
         span: Span,
     ) -> Self {
-        let mut args = Vec::with_capacity(extra_args.len() + 1);
-        if let Some(issue) = id.legacy_identity().issue {
-            args.push(DiagnosticArg::new("issue", issue));
-        }
-        args.extend(extra_args);
         Self {
             kind,
-            args,
+            args: extra_args,
             span,
             diagnostic_id: Some(id),
         }

@@ -891,7 +891,9 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact() {
-    const REFUSAL_CODE: &str = "ENGINE001:refused";
+    use radix::module::diagnostics::DiagnosticId;
+
+    let refusal_code = format!("error[{}]", DiagnosticId::EngineRefused.code());
 
     // The manifest selects Metal, but this fixture has no kernel to dispatch. Run statistics for
     // a kernel-free program require the interpreter, so the default route must refuse rather than
@@ -928,8 +930,8 @@ device = "metal"
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(REFUSAL_CODE),
-        "a kernel-free device selection with stats must fail closed with {REFUSAL_CODE}: {stderr}"
+        stderr.contains(&refusal_code),
+        "a kernel-free device selection with stats must fail closed with {refusal_code}: {stderr}"
     );
     assert!(
         !output
@@ -954,7 +956,10 @@ fn stats_file_reports_the_preparation_failure_instead_of_the_stats_refusal() {
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("stats.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let diagnostic = "SEM008:undefined_name";
+    use radix::module::diagnostics::DiagnosticId;
+
+    let diagnostic = format!("error[{}]", DiagnosticId::UndefinedName.code());
+    let engine_refused = format!("error[{}]", DiagnosticId::EngineRefused.code());
     for flags in [
         vec!["--device", "cpu", "--stats"],
         vec!["--device", "cpu", "--stats-file", stats_arg],
@@ -963,11 +968,11 @@ fn stats_file_reports_the_preparation_failure_instead_of_the_stats_refusal() {
         assert!(!output.status.success(), "preparation must fail: {flags:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains(diagnostic),
+            stderr.contains(&diagnostic),
             "the preparation diagnostic must reach stderr: {stderr}"
         );
         assert!(
-            !stderr.contains("ENGINE001:refused"),
+            !stderr.contains(&engine_refused),
             "the stats route must not mask the failure as an engine refusal: {stderr}"
         );
         assert!(
@@ -997,8 +1002,10 @@ main { print 0 }
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("stats.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let diagnostic =
-        "PKG001:invalid_mir_tensor_runtime_aggregate_has_no_device_view_projection_contract";
+    use radix::module::diagnostics::DiagnosticId;
+
+    let diagnostic = format!("error[{}]", DiagnosticId::PackageBuildFailed.code());
+    let engine_refused = format!("error[{}]", DiagnosticId::EngineRefused.code());
     for flags in [
         vec!["--device", "cpu", "--stats"],
         vec!["--device", "cpu", "--stats-file", stats_arg],
@@ -1010,11 +1017,11 @@ main { print 0 }
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains(diagnostic),
+            stderr.contains(&diagnostic),
             "the MIR validation diagnostic must reach stderr: {stderr}"
         );
         assert!(
-            !stderr.contains("ENGINE001:refused"),
+            !stderr.contains(&engine_refused),
             "the stats route must not mask the MIR failure: {stderr}"
         );
         assert!(

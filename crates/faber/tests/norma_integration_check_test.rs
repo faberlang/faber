@@ -16,10 +16,7 @@ use std::process::{Command, Stdio};
 
 /// Packages that fail `faber check` when checked as a whole, as (package
 /// directory, first error diagnostic identity).
-const KNOWN_FAILING: &[(&str, &str)] = &[
-    ("na1-csv-https", "SEM011:failable_call_requires_handler"),
-    ("na2-https-stack", "SEM011:failable_call_requires_handler"),
-];
+const KNOWN_FAILING: &[(&str, &str)] = &[("na1-csv-https", "E1137"), ("na2-https-stack", "E1137")];
 
 fn integration_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/norma-integration")

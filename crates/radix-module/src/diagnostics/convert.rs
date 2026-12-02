@@ -23,11 +23,18 @@ use radix_diagnostics::{
 use radix_semantic::catalog_semantic;
 use radix_semantic::catalog_syntax;
 
-/// Attach a central-registry [`DiagnosticId`], preferring an explicit producer-supplied id
-/// and falling back to the legacy `(code, issue)` bridge during migration.
-fn attach_diagnostic_id(diag: Diagnostic, explicit: Option<DiagnosticId>, code: &str) -> Diagnostic {
+/// Attach a central-registry [`DiagnosticId`] and emit its flat `[EWI]nnnn` code
+/// and identity message with no legacy `"issue"` argument.
+fn attach_diagnostic_id(mut diag: Diagnostic, explicit: Option<DiagnosticId>, code: &str) -> Diagnostic {
     match explicit.or_else(|| lookup_by_legacy(code, diag.issue())) {
-        Some(id) => diag.with_id(id),
+        Some(id) => {
+            let flat = id.code();
+            diag.diagnostic_id = Some(id);
+            diag.code = Some(flat);
+            diag.message = flat.to_owned();
+            diag.args.retain(|arg| arg.name != "issue");
+            diag
+        }
         None => diag,
     }
 }

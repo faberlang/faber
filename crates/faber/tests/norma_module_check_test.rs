@@ -287,7 +287,7 @@ fn norma_console_sink_rejects_non_string_item() {
     assert_ne!(status, Some(0), "console.out ⇇ 3 should fail faber check");
     assert_eq!(
         first_error_code(&stderr),
-        Some("SEM010:sink_into_item_type_mismatch"),
-        "expected SEM010:sink_into_item_type_mismatch, got:\n{stderr}"
+        Some("E1058"),
+        "expected E1058, got:\n{stderr}"
     );
 }

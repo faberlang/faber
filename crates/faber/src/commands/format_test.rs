@@ -1336,8 +1336,12 @@ fn format_refuses_top_level_statement_loss() {
         );
         // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
         assert!(
-            stderr.contains("SEM008") && stderr.contains("top_level_statement_beside_entry"),
-            "beside: {mode} must name the SEM008 issue:\n{stderr}"
+            stderr.contains(&format!(
+                "error[{}]",
+                DiagnosticId::TopLevelStatementBesideEntry.code()
+            )),
+            "beside: {mode} must name the {} error:\n{stderr}",
+            DiagnosticId::TopLevelStatementBesideEntry.code()
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         if prints_summary {
@@ -2123,14 +2127,13 @@ locale = "en"
     ] {
         let failed = run_isolated(cwd, &args);
         let stderr = String::from_utf8_lossy(&failed.stderr);
-        let diagnostic_id = stderr.lines().find_map(|line| {
-            let identity = line.strip_prefix("error[")?.split(']').next()?;
-            let (code, issue) = identity.split_once(':')?;
-            Some((code, issue))
-        });
+        let diagnostic_id = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("error[")?.split(']').next());
+        let expected_code = DiagnosticId::UnknownLibraryModule.code();
         assert!(
-            !failed.status.success() && diagnostic_id == Some(("PKG001", "unknown_library_module")),
-            "{} should reject missing norma:text with PKG001:unknown_library_module, got: {stderr}",
+            !failed.status.success() && diagnostic_id == Some(expected_code),
+            "{} should reject missing norma:text with {expected_code}, got: {stderr}",
             args.join(" ")
         );
         assert_eq!(
@@ -2249,8 +2252,8 @@ fn format_cli_formats_valid_imported_mut_call() {
         );
         assert!(
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
-            // (`faber format` has no structured diagnostics; this pins the code:issue).
-            !stderr.contains("SEM057"),
+            // (`faber format` has no structured diagnostics; this pins the flat code).
+            !stderr.contains(DiagnosticId::CallMarkerOnReadOnly.code()),
             "format {} must not report a call-marker refusal:\n{stderr}",
             mode.join(" ")
         );
@@ -2330,8 +2333,11 @@ fn format_cli_still_refuses_read_only_imported_argument() {
         );
         assert!(
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: tool output rendered diagnostic contract
-            // (`faber format` has no structured diagnostics; this pins the code:issue).
-            stderr.contains("SEM057:call_marker_on_read_only"),
+            // (`faber format` has no structured diagnostics; this pins the flat code).
+            stderr.contains(&format!(
+                "error[{}]",
+                DiagnosticId::CallMarkerOnReadOnly.code()
+            )),
             "format {} must name the call-marker refusal:\n{stderr}",
             mode.join(" ")
         );
@@ -2898,10 +2904,11 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
         );
         // The warning must land on stderr with its coded identity: this is a
         // subprocess CLI contract, not an in-process diagnostic assertion.
+        let warn_header = format!("warning[{}]", DiagnosticId::WarnUnnecessaryMut013.code());
         assert!(
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract
             // (`faber format` has no structured diagnostics; this pins the code).
-            stderr.contains("WARN013"),
+            stderr.contains(&warn_header),
             "{example}: the warning must land on stderr:\n{stderr}"
         );
         assert!(
@@ -2929,7 +2936,7 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
         );
         assert!(
             // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess stderr contract pins the code.
-            canonical_stderr.contains("WARN013"),
+            canonical_stderr.contains(&warn_header),
             "{example}: canonical source must retain its warning: {canonical_stderr}"
         );
     }

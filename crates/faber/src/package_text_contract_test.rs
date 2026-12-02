@@ -21,7 +21,6 @@ use radix::module::diagnostics::{Diagnostic, DiagnosticId};
 use radix::module::locale::LocalePack;
 use std::path::PathBuf;
 
-const ISSUE_INITIALIZER_ANNOTATION_MISMATCH: &str = "initializer_annotation_mismatch";
 const BIDI_ISOLATE_START: &str = "\u{2068}";
 const BIDI_ISOLATE_END: &str = "\u{2069}";
 
@@ -94,9 +93,7 @@ fn assert_single_locale_lex004(locale: &str) {
     assert_eq!(pack.metadata.id.as_str(), locale);
     assert!(
         pack.diagnostics
-            .get("LEX004")
-            .and_then(|template| template.issues.get("unexpected_character"))
-            .is_some()
+            .contains_key(DiagnosticId::UnexpectedCharacter.code())
     );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
@@ -107,18 +104,18 @@ fn assert_single_locale_lex004(locale: &str) {
 
     assert!(
         !unexpected_character.is_empty(),
-        "expected {locale} LEX004 unexpected_character; diagnostics: {diagnostics:?}"
+        "expected {locale} E0080 unexpected_character; diagnostics: {diagnostics:?}"
     );
     for diag in unexpected_character {
         assert!(diag.args.iter().any(|arg| arg.name == "char"));
         assert!(
             pack.render_diagnostic_text(diag)
-                .expect("LEX004 template should render")
+                .expect("E0080 template should render")
                 .is_some()
         );
         assert_plain_render_contract(
             &render_plain(diag, &pack),
-            "error[LEX004:unexpected_character]",
+            &format!("error[{}]", DiagnosticId::UnexpectedCharacter.code()),
         );
     }
 }
@@ -129,7 +126,10 @@ fn package_render_emits_thai_sem010_initializer_mismatch() {
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some("th-TH"), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("SEM010"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::InitializerAnnotationMismatch.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
     let issue_sem010: Vec<_> = diagnostics
@@ -147,7 +147,13 @@ fn package_render_emits_thai_sem010_initializer_mismatch() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    assert_plain_render_contract(&rendered, "error[SEM010:initializer_annotation_mismatch]");
+    assert_plain_render_contract(
+        &rendered,
+        &format!(
+            "error[{}]",
+            DiagnosticId::InitializerAnnotationMismatch.code()
+        ),
+    );
 }
 
 #[test]
@@ -158,9 +164,7 @@ fn package_render_preserves_bidi_for_arabic_sem010() {
     let pack = pack.expect("reader pack");
     assert!(
         pack.diagnostics
-            .get("SEM010")
-            .and_then(|template| template.issues.get(ISSUE_INITIALIZER_ANNOTATION_MISMATCH))
-            .is_some()
+            .contains_key(DiagnosticId::InitializerAnnotationMismatch.code())
     );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
@@ -179,7 +183,13 @@ fn package_render_preserves_bidi_for_arabic_sem010() {
         .collect::<Vec<_>>()
         .join("\n");
 
-    assert_plain_render_contract(&rendered, "error[SEM010:initializer_annotation_mismatch]");
+    assert_plain_render_contract(
+        &rendered,
+        &format!(
+            "error[{}]",
+            DiagnosticId::InitializerAnnotationMismatch.code()
+        ),
+    );
 }
 
 #[test]
@@ -207,7 +217,10 @@ fn assert_single_locale_sem010(locale: &str, fault_rel: &str) {
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some(locale), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("SEM010"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::InitializerAnnotationMismatch.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
     let issue_sem010: Vec<_> = diagnostics
@@ -225,16 +238,25 @@ fn assert_single_locale_sem010(locale: &str, fault_rel: &str) {
         .collect::<Vec<_>>()
         .join("\n");
 
-    assert_plain_render_contract(&rendered, "error[SEM010:initializer_annotation_mismatch]");
+    assert_plain_render_contract(
+        &rendered,
+        &format!(
+            "error[{}]",
+            DiagnosticId::InitializerAnnotationMismatch.code()
+        ),
+    );
 }
 
-/// Some locales produce SEM010, others SEM001. Accept either and verify rendering.
+/// Some locales produce E0900 (InitializerAnnotationMismatch), others E0510 (UnknownIdentifier). Accept either and verify rendering.
 fn assert_single_locale_sem010_or_sem001(locale: &str, fault_rel: &str) {
     let fault = locale_fault_path(locale, fault_rel);
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some(locale), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("SEM010"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::InitializerAnnotationMismatch.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
 
@@ -254,30 +276,33 @@ fn assert_single_locale_sem010_or_sem001(locale: &str, fault_rel: &str) {
         for diag in unknown_id {
             assert!(
                 pack.render_diagnostic_text(diag)
-                    .expect("SEM001 template should render")
+                    .expect("E0510 template should render")
                     .is_some()
             );
             assert_plain_render_contract(
                 &render_plain(diag, &pack),
-                "error[SEM001:unknown_identifier]",
+                &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
             );
         }
     } else {
         for diag in issue_sem010 {
             assert!(
                 pack.render_diagnostic_text(diag)
-                    .expect("SEM010 template should render")
+                    .expect("E0900 template should render")
                     .is_some()
             );
             assert_plain_render_contract(
                 &render_plain(diag, &pack),
-                "error[SEM010:initializer_annotation_mismatch]",
+                &format!(
+                    "error[{}]",
+                    DiagnosticId::InitializerAnnotationMismatch.code()
+                ),
             );
         }
     }
 }
 
-/// The fault must surface as a semantic error (SEM010 or SEM001) and render
+/// The fault must surface as a semantic error (E0900 or E0510) and render
 /// with the pack template. The retired reader-locale fallback warning is no
 /// longer a fallback path (S0-U5): if neither semantic error appears, the
 /// test fails loudly.
@@ -286,7 +311,10 @@ fn assert_single_locale_sem010_or_sem001_renders(locale: &str, fault_rel: &str) 
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some(locale), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("SEM010"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::InitializerAnnotationMismatch.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
 
@@ -299,12 +327,15 @@ fn assert_single_locale_sem010_or_sem001_renders(locale: &str, fault_rel: &str) 
         for diag in issue_sem010 {
             assert!(
                 pack.render_diagnostic_text(diag)
-                    .expect("SEM010 template should render")
+                    .expect("E0900 template should render")
                     .is_some()
             );
             assert_plain_render_contract(
                 &render_plain(diag, &pack),
-                "error[SEM010:initializer_annotation_mismatch]",
+                &format!(
+                    "error[{}]",
+                    DiagnosticId::InitializerAnnotationMismatch.code()
+                ),
             );
         }
         return;
@@ -321,12 +352,12 @@ fn assert_single_locale_sem010_or_sem001_renders(locale: &str, fault_rel: &str) 
     for diag in unknown_id {
         assert!(
             pack.render_diagnostic_text(diag)
-                .expect("SEM001 template should render")
+                .expect("E0510 template should render")
                 .is_some()
         );
         assert_plain_render_contract(
             &render_plain(diag, &pack),
-            "error[SEM001:unknown_identifier]",
+            &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
         );
     }
 }
@@ -361,11 +392,14 @@ fn assert_single_locale_sem001_or_reader001(locale: &str, fault_rel: &str) {
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some(locale), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("SEM001"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::UnknownIdentifier.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
 
-    // SEM001 is the only acceptance path now; the retired reader-locale
+    // E0510 is the only acceptance path now; the retired reader-locale
     // fallback warning is no longer produced (S0-U5).
     let unknown_identifier: Vec<_> = diagnostics
         .iter()
@@ -373,30 +407,33 @@ fn assert_single_locale_sem001_or_reader001(locale: &str, fault_rel: &str) {
         .collect();
     assert!(
         !unknown_identifier.is_empty(),
-        "missing SEM001 unknown_identifier fact for {locale}: {diagnostics:?}"
+        "missing E0510 unknown_identifier fact for {locale}: {diagnostics:?}"
     );
     for diag in unknown_identifier {
         assert!(
             pack.render_diagnostic_text(diag)
-                .expect("SEM001 template should render")
+                .expect("E0510 template should render")
                 .is_some()
         );
         assert_plain_render_contract(
             &render_plain(diag, &pack),
-            "error[SEM001:unknown_identifier]",
+            &format!("error[{}]", DiagnosticId::UnknownIdentifier.code()),
         );
     }
 }
 
 #[test]
 fn package_render_emits_sem001_suggestion_for_vietnamese_name() {
-    // semantic-name-suggestion.fab produces LOCALE002 lexer suggestions plus a
-    // PARSE030 error. The test verifies LOCALE002 spelling suggestions.
+    // semantic-name-suggestion.fab produces W0001 lexer suggestions plus a
+    // parser error. The test verifies W0001 spelling suggestions.
     let fault = locale_fault_path("vi", "faults/semantic-name-suggestion.fab");
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some("vi"), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("LOCALE002"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::LocaleKeywordSuggestion.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
     let reader002: Vec<_> = diagnostics
@@ -405,7 +442,7 @@ fn package_render_emits_sem001_suggestion_for_vietnamese_name() {
         .collect();
     assert!(
         !reader002.is_empty(),
-        "expected LOCALE002 diagnostics: {diagnostics:?}"
+        "expected W0001 diagnostics: {diagnostics:?}"
     );
     assert!(
         diagnostics.iter().any(radix::module::Diagnostic::is_error),
@@ -419,7 +456,7 @@ fn package_render_emits_sem001_suggestion_for_vietnamese_name() {
                 .iter()
                 .any(|arg| arg.name == "suggestion" && arg.value == "bắt_đầu")
         })
-        .expect("LOCALE002 suggestion diagnostic");
+        .expect("W0001 suggestion diagnostic");
     assert!(
         suggestion
             .args
@@ -427,7 +464,10 @@ fn package_render_emits_sem001_suggestion_for_vietnamese_name() {
             .any(|arg| arg.name == "spelling" && arg.value == "bắtđầu")
     );
 
-    assert_plain_render_contract(&render_plain(suggestion, &pack), "warning[LOCALE002");
+    assert_plain_render_contract(
+        &render_plain(suggestion, &pack),
+        &format!("warning[{}]", DiagnosticId::LocaleKeywordSuggestion.code()),
+    );
 }
 
 #[test]
@@ -436,7 +476,10 @@ fn package_render_emits_reader002_accented_keyword_suggestion() {
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some("vi"), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("LOCALE002"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::LocaleKeywordSuggestion.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
     let reader002: Vec<_> = diagnostics
@@ -445,7 +488,7 @@ fn package_render_emits_reader002_accented_keyword_suggestion() {
         .collect();
     assert!(
         !reader002.is_empty(),
-        "expected LOCALE002 diagnostics: {diagnostics:?}"
+        "expected W0001 diagnostics: {diagnostics:?}"
     );
     assert!(
         diagnostics.iter().any(radix::module::Diagnostic::is_error),
@@ -467,7 +510,10 @@ fn package_render_emits_reader002_accented_keyword_suggestion() {
             .any(|arg| arg.name == "suggestion" && arg.value == "hàm")
     );
 
-    assert_plain_render_contract(&render_plain(suggestion, &pack), "warning[LOCALE002]");
+    assert_plain_render_contract(
+        &render_plain(suggestion, &pack),
+        &format!("warning[{}]", DiagnosticId::LocaleKeywordSuggestion.code()),
+    );
 }
 
 #[test]
@@ -476,7 +522,10 @@ fn package_render_emits_reader002_typo_keyword_suggestion() {
     let (config, pack) =
         config_with_locale(Target::HirRust, &fault, Some("vi"), None).expect("reader config");
     let pack = pack.expect("reader pack");
-    assert!(pack.diagnostics.contains_key("LOCALE002"));
+    assert!(
+        pack.diagnostics
+            .contains_key(DiagnosticId::LocaleKeywordSuggestion.code())
+    );
 
     let diagnostics = check_with_faber_seams(&config, &fault);
     let reader002: Vec<_> = diagnostics
@@ -485,7 +534,7 @@ fn package_render_emits_reader002_typo_keyword_suggestion() {
         .collect();
     assert!(
         !reader002.is_empty(),
-        "expected LOCALE002 diagnostics: {diagnostics:?}"
+        "expected W0001 diagnostics: {diagnostics:?}"
     );
     assert!(
         diagnostics.iter().any(radix::module::Diagnostic::is_error),
@@ -507,7 +556,10 @@ fn package_render_emits_reader002_typo_keyword_suggestion() {
             .any(|arg| arg.name == "suggestion" && arg.value == "hàm")
     );
 
-    assert_plain_render_contract(&render_plain(suggestion, &pack), "warning[LOCALE002]");
+    assert_plain_render_contract(
+        &render_plain(suggestion, &pack),
+        &format!("warning[{}]", DiagnosticId::LocaleKeywordSuggestion.code()),
+    );
 }
 
 #[test]
@@ -539,8 +591,11 @@ fn es_reader_locale_sample_exemplar_and_faults_check_and_render() {
     let sem008 = undef_diags
         .iter()
         .find(|d| diagnostic_has_id(d, DiagnosticId::UndefinedName))
-        .expect("expected SEM008 on es undefined-variable fault");
-    assert_plain_render_contract(&render_plain(sem008, &pack), "error[SEM008");
+        .expect("expected E0768 on es undefined-variable fault");
+    assert_plain_render_contract(
+        &render_plain(sem008, &pack),
+        &format!("error[{}]", DiagnosticId::UndefinedName.code()),
+    );
 
     let mismatch = locale_fault_path("es", "faults/type-mismatch.fab");
     let (mismatch_config, _) = config_with_locale(Target::HirRust, &mismatch, Some("es"), None)
@@ -549,8 +604,14 @@ fn es_reader_locale_sample_exemplar_and_faults_check_and_render() {
     let sem010 = mismatch_diags
         .iter()
         .find(|d| diagnostic_has_id(d, DiagnosticId::InitializerAnnotationMismatch))
-        .expect("expected SEM010 on es type-mismatch fault");
-    assert_plain_render_contract(&render_plain(sem010, &pack), "error[SEM010");
+        .expect("expected E0900 on es type-mismatch fault");
+    assert_plain_render_contract(
+        &render_plain(sem010, &pack),
+        &format!(
+            "error[{}]",
+            DiagnosticId::InitializerAnnotationMismatch.code()
+        ),
+    );
 }
 
 #[test]
@@ -634,32 +695,32 @@ fn pt_br_reader_locale_sample_exemplar_and_faults_check_and_render() {
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
-            "error[SEM010",
+            "error[E0900]",
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
-            "error[LEX004",
+            "error[E0080]",
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
     ];
     for (rel, expected_id, expected_header) in fault_expectations {
@@ -760,32 +821,32 @@ fn de_reader_locale_sample_exemplar_and_faults_check_and_render() {
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
-            "error[SEM010",
+            "error[E0900]",
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
-            "error[LEX004",
+            "error[E0080]",
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
     ];
     for (rel, expected_id, expected_header) in fault_expectations {
@@ -886,32 +947,32 @@ fn fr_reader_locale_sample_exemplar_and_faults_check_and_render() {
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
-            "error[SEM010",
+            "error[E0900]",
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
-            "error[LEX004",
+            "error[E0080]",
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
     ];
     for (rel, expected_id, expected_header) in fault_expectations {
@@ -1012,32 +1073,32 @@ fn ru_reader_locale_sample_exemplar_and_faults_check_and_render() {
         (
             "faults/undefined-variable.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
         (
             "faults/type-mismatch.fab",
             DiagnosticId::InitializerAnnotationMismatch,
-            "error[SEM010",
+            "error[E0900]",
         ),
         (
             "faults/non-ascii-number.fab",
             DiagnosticId::UnexpectedCharacter,
-            "error[LEX004",
+            "error[E0080]",
         ),
         (
             "faults/keyword-edit-distance.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/keyword-suggestion.fab",
             DiagnosticId::LocaleKeywordSuggestion,
-            "warning[LOCALE002",
+            "warning[W0001]",
         ),
         (
             "faults/semantic-name-suggestion.fab",
             DiagnosticId::UndefinedName,
-            "error[SEM008",
+            "error[E0768]",
         ),
     ];
     for (rel, expected_id, expected_header) in fault_expectations {
@@ -1101,7 +1162,10 @@ fn corpus_product_deprecated_spellings_balbus_and_hyginus() {
             diag.fixes[0].applicability,
             FixApplicability::MachineApplicable
         );
-        assert_plain_render_contract(&render_plain(diag, &balbus_pack), "info[LOCALE005]");
+        assert_plain_render_contract(
+            &render_plain(diag, &balbus_pack),
+            &format!("info[{}]", DiagnosticId::LocaleSpellingDeprecated.code()),
+        );
     }
 
     // Apply all MachineApplicable edits to the body of main.fab and confirm clean rewrites.

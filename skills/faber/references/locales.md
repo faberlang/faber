@@ -30,7 +30,7 @@ Differences that matter when writing source:
 - Locale sealing covers type names: Latin is a pack like any other, with no
   canonical-Latin fallback. A Latin type word in a non-Latin file (la
   `numerus`, `textus`, `lista`, or `nihil` as a type, in place of `int`,
-  `string`, `list`, `none`) is `PARSE040 wrong_locale_type` (probe: an `en`
+  `string`, `list`, `none`) is `E0438` (probe: an `en`
   file with `let numerus x ← 1`), and the help names the file locale's
   spelling. Use the pack's `[types]` row. User-declared or imported
   names that look like Latin type words are not rejected.
@@ -179,7 +179,7 @@ For ordinary `faber` package selection, the live order is:
 Probe: a package pinned `la` whose `main.fab` declares `locale = "en"` and
 imports a `locale = "la"` sibling checks and runs; `check --locale en` on the
 same package then rejects the sibling's `@ publica` (en `@ public`) with
-`PARSE018:wrong_locale_annotation`.
+`E0355`.
 
 After choosing the id, pack-path resolution checks the applicable manifest
 `pack`, then package-local `locale/<id>.toml`, then the embedded language pack.
@@ -235,7 +235,7 @@ Conversion output declares its target by replacing or inserting the
 frontmatter `locale` key; unrelated frontmatter metadata is retained.
 
 A frontmatter `locale` that is unknown or not a string fails the file with
-`PKG001` (`frontmatter_locale_type` for a non-string); it does not fall back.
+`E0470`; it does not fall back.
 
 Package and format routes have their own selection plumbing. When exact
 precedence matters, inspect these live owners:
@@ -257,7 +257,7 @@ library-member spellings for lexing and semantic resolution.
 The diagnostics locale selects message templates. On `faber`, use
 `--diagnostics-locale <id>` (`check`, `explain`, `emit`); when omitted, the
 code pack's templates render. Probe: `faber check f.fab
---diagnostics-locale zh-Hans` renders `PARSE040` in Chinese for an `en` file.
+--diagnostics-locale zh-Hans` renders `E0438` in Chinese for an `en` file.
 
 `faber explain` also has a reader-surface locale for terms, syntax, search, listing
 and cross-references: `faber explain fn` or `faber explain list` in English;
@@ -360,7 +360,7 @@ Use the registered annotation value from the selected pack. New English device
 source uses the `kernel name(...) { … }` declaration head (la `nucleum`,
 zh-Hans `内核`); the accepted legacy annotation is `@ kernel`. Copying the Latin
 legacy annotation `@ nucleum` into an English file is rejected with
-`PARSE018:wrong_locale_annotation` by the live binary. The same rule applies to
+`E0355` by the live binary. The same rule applies to
 annotation modifiers such as the shared-field surface (`@ shared` in the
 English `commune` exemplar). Resolve the file locale
 before deciding whether an annotation is legal, and do not infer the source
@@ -368,9 +368,9 @@ locale from the diagnostic language.
 
 Recorded probes of the legacy annotation form against the live binary: an `en`
 `@ kernel` is accepted by the parser and the Latin `@ nucleum` is
-`PARSE018:wrong_locale_annotation`; a `zh-Hans`
-`@ nucleum` is the same `PARSE018` and `@ 内核` is accepted; in `la` the English
-`@ kernel` is not a wrong-locale case but `SEM018:annotatio_unknown_contract`
+`E0355`; a `zh-Hans`
+`@ nucleum` is the same `E0355` and `@ 内核` is accepted; in `la` the English
+`@ kernel` is not a wrong-locale case but `E1451`
 (an unregistered annotation name). The shared-field annotation is `@ shared` in
 `en`; every other pack spells it `@ commune`.
 
@@ -378,18 +378,18 @@ Closures have no signature-modifier slot: do not put `kernel` or `nucleum` after
 
 ### `[diagnostics.*]`
 
-Diagnostic tables are keyed by stable codes and optional structured issues:
+Diagnostic tables are keyed by flat `[EWI]nnnn` codes:
 
 ```toml
-[diagnostics.LOCALE004]
-message = "identifier '{identifier}' mixes scripts: {scripts}"
+[diagnostics.W0003]
+message = "identifier `{identifier}` mixes scripts: {scripts}"
 help = "check for look-alike characters from another alphabet; the name is accepted as written"
 ```
 
 Templates render structured compiler facts. They do not change parsing or
 semantics. The locale-specific advisories are warnings, never errors:
-`LOCALE002` (a spelling close to a keyword of the active pack; the name stays
-valid) and `LOCALE004` (an identifier mixing scripts; probe: a Cyrillic `а`
+`W0001` (a spelling close to a keyword of the active pack; the name stays
+valid) and `W0003` (an identifier mixing scripts; probe: a Cyrillic `а`
 inside a Latin name in a `zh-Hans` file).
 
 ### `[llm]`

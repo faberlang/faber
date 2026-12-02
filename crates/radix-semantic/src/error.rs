@@ -63,10 +63,6 @@ impl SemanticError {
     }
 
     /// Construct a semantic diagnostic identified by a central-registry [`DiagnosticId`].
-    ///
-    /// During the Phase 4–5 migration window, attaches the bridged legacy `"issue"`
-    /// argument when present so existing consumers and unit tests observe unchanged
-    /// facts while carrying the typed `diagnostic_id`.
     #[must_use]
     pub fn from_id(id: DiagnosticId, kind: SemanticErrorKind, span: Span) -> Self {
         debug_assert_eq!(
@@ -74,13 +70,9 @@ impl SemanticError {
             id.legacy_identity().code,
             "DiagnosticId::{id:?} legacy code does not match SemanticErrorKind::{kind:?}",
         );
-        let mut args = Vec::new();
-        if let Some(issue) = id.legacy_identity().issue {
-            args.push(DiagnosticArg::new("issue", issue));
-        }
         Self {
             kind,
-            args,
+            args: Vec::new(),
             span,
             diagnostic_id: Some(id),
             fixes: Vec::new(),

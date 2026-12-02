@@ -1954,10 +1954,14 @@ fn convert_to_sparse_ar_stdout_command_exit_status_and_streams() {
                 "{example}: {locale} warnings must not escalate to errors:\n{stderr}"
             );
             if expect_varia_warning {
+                let warn_header = format!(
+                    "warning[{}]",
+                    radix::module::diagnostics::DiagnosticId::WarnUnnecessaryMut013.code()
+                );
                 assert!(
                     // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess stderr contract pins the code.
-                    stderr.contains("WARN013"),
-                    "{example}: {locale} must report WARN013 on stderr:\n{stderr}"
+                    stderr.contains(&warn_header),
+                    "{example}: {locale} must report {warn_header} on stderr:\n{stderr}"
                 );
             }
         }

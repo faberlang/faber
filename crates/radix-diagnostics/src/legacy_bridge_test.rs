@@ -44,15 +44,15 @@ fn lookup_by_legacy_returns_none_for_unknown_pairs() {
 }
 
 #[test]
-fn bridged_constructors_populate_typed_id_and_legacy_wire_identity() {
+fn bridged_constructors_populate_typed_id_and_flat_wire_identity() {
     let diag = Diagnostic::from_id_bridged(DiagnosticId::UnknownIdentifier);
     assert_eq!(diag.diagnostic_id(), Some(DiagnosticId::UnknownIdentifier));
     assert_eq!(diag.severity, Severity::Error);
-    assert_eq!(diag.code, Some("SEM001"));
-    assert_eq!(diag.issue(), Some("unknown_identifier"));
+    assert_eq!(diag.code, Some(DiagnosticId::UnknownIdentifier.code()));
+    assert_eq!(diag.issue(), None);
     assert_eq!(
         diag.display_label().as_deref(),
-        Some("SEM001:unknown_identifier")
+        Some(DiagnosticId::UnknownIdentifier.code())
     );
 
     let advisory = Diagnostic::from_id_bridged(DiagnosticId::LocaleKeywordSuggestion);
@@ -61,9 +61,15 @@ fn bridged_constructors_populate_typed_id_and_legacy_wire_identity() {
         Some(DiagnosticId::LocaleKeywordSuggestion)
     );
     assert_eq!(advisory.severity, Severity::Warning);
-    assert_eq!(advisory.code, Some("LOCALE002"));
+    assert_eq!(
+        advisory.code,
+        Some(DiagnosticId::LocaleKeywordSuggestion.code())
+    );
     assert_eq!(advisory.issue(), None);
-    assert_eq!(advisory.display_label().as_deref(), Some("LOCALE002"));
+    assert_eq!(
+        advisory.display_label().as_deref(),
+        Some(DiagnosticId::LocaleKeywordSuggestion.code())
+    );
 
     let prose = Diagnostic::from_id_bridged_with_message(
         DiagnosticId::CodegenSourceReemissionFailed,
@@ -73,9 +79,15 @@ fn bridged_constructors_populate_typed_id_and_legacy_wire_identity() {
         prose.diagnostic_id(),
         Some(DiagnosticId::CodegenSourceReemissionFailed)
     );
-    assert_eq!(prose.code, Some("CODEGEN001"));
+    assert_eq!(
+        prose.code,
+        Some(DiagnosticId::CodegenSourceReemissionFailed.code())
+    );
     assert_eq!(prose.issue(), None);
-    assert_eq!(prose.display_label().as_deref(), Some("CODEGEN001"));
+    assert_eq!(
+        prose.display_label().as_deref(),
+        Some(DiagnosticId::CodegenSourceReemissionFailed.code())
+    );
 }
 
 #[test]
@@ -86,12 +98,20 @@ fn envelope_diagnostics_refine_id_when_issue_arg_attached() {
         exact.diagnostic_id(),
         Some(DiagnosticId::GoBareConversionInFailableContext)
     );
-    assert_eq!(exact.code, Some("CODEGEN001"));
+    assert_eq!(
+        exact.code,
+        Some(DiagnosticId::GoBareConversionInFailableContext.code())
+    );
+    assert_eq!(exact.issue(), None);
 
     let not_yet = Diagnostic::codegen_error("python gap").with_arg("issue", "ad_not_yet");
     assert_eq!(
         not_yet.diagnostic_id(),
         Some(DiagnosticId::CodegenUnsupportedNotYet)
+    );
+    assert_eq!(
+        not_yet.code,
+        Some(DiagnosticId::CodegenUnsupportedNotYet.code())
     );
     assert_eq!(not_yet.issue(), Some("ad_not_yet"));
 
@@ -101,7 +121,8 @@ fn envelope_diagnostics_refine_id_when_issue_arg_attached() {
     )
     .with_arg("issue", "E_DEVICE_OUT_OF_MEMORY");
     assert_eq!(pkg.diagnostic_id(), Some(DiagnosticId::DeviceOutOfMemory));
-    assert_eq!(pkg.code, Some("PKG001"));
+    assert_eq!(pkg.code, Some(DiagnosticId::DeviceOutOfMemory.code()));
+    assert_eq!(pkg.issue(), None);
 
     let info = Diagnostic::from_id_bridged_with_message(
         DiagnosticId::KernelSerializedOnDevice,
@@ -109,12 +130,13 @@ fn envelope_diagnostics_refine_id_when_issue_arg_attached() {
     )
     .with_arg("issue", "single_lane");
     assert_eq!(info.diagnostic_id(), Some(DiagnosticId::SingleLane));
-    assert_eq!(info.code, Some("INFO001"));
+    assert_eq!(info.code, Some(DiagnosticId::SingleLane.code()));
+    assert_eq!(info.issue(), None);
 
     let io = Diagnostic::error("read failed").with_bridged_id(DiagnosticId::SourceReadFailed);
     assert_eq!(io.diagnostic_id(), Some(DiagnosticId::SourceReadFailed));
-    assert_eq!(io.code, Some("IO001"));
-    assert_eq!(io.issue(), Some("source_read_failed"));
+    assert_eq!(io.code, Some(DiagnosticId::SourceReadFailed.code()));
+    assert_eq!(io.issue(), None);
 }
 
 #[test]

@@ -1079,7 +1079,7 @@ fn reader_locale_missing_package_path_surfaces_missing_path_error() {
     );
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
     assert!(
-        stderr.contains("error[PKG001:package_path_missing]"),
+        stderr.contains("error[E0470]"),
         "expected structured missing path diagnostic, got:\n{stderr}"
     );
     assert!(
@@ -1467,7 +1467,7 @@ fn secretum() → int {
     // namespace_missing_export (SEM004).
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("SEM006.import_module_private"),
+        stderr.contains("error[E0568]"),
         "expected private namespace diagnostic:\n{stderr}"
     );
     assert_no_generated_rust(&package);
@@ -2369,7 +2369,7 @@ fn secretum() → int {
     // alias fails at the import seam (SEM006).
     // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
     assert!(
-        stderr.contains("SEM006.import_module_private"),
+        stderr.contains("error[E0568]"),
         "expected private namespace diagnostic:\n{stderr}"
     );
     assert_no_generated_rust(archive.parent().expect("archive parent"));
@@ -2684,7 +2684,11 @@ fn trap_exit(label: &str, source: &str) -> (Option<i32>, String) {
     // diagnostic line.
     let line = stderr
         .lines()
-        .find(|line| !line.starts_with("info[ENGINE00") && !line.starts_with("engine: "))
+        .find(|line| {
+            !line.starts_with("info[E0051]")
+                && !line.starts_with("info[E0052]")
+                && !line.starts_with("engine: ")
+        })
         .unwrap_or_default()
         .to_owned();
     (status.code(), line)
@@ -3334,9 +3338,9 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
         let (stdout, stderr, status) = run_faber_status(&args);
         assert_eq!(status.code(), Some(69), "{flags:?}: {stdout}\n{stderr}");
         assert!(stdout.is_empty(), "{flags:?}: no test ran: {stdout}");
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
         assert!(
-            stderr.starts_with("error[ENGINE001:refused]")
-                && stderr.contains("--device interpreter"),
+            stderr.starts_with("error[E0051]") && stderr.contains("--device interpreter"),
             "{flags:?}: {stderr}"
         );
     }
@@ -3465,7 +3469,7 @@ fn assert_one_packaged_kernel_fault(stderr: &str, lane_detail: &str) {
     let errors = error_headers(stderr);
     assert_eq!(errors.len(), 1, "one error header:\n{stderr}");
     assert!(
-        errors[0].starts_with("error[PKG001:E_DEVICE_KERNEL_FAULT]"),
+        errors[0].starts_with("error[E0474]"),
         "expected the packaged kernel-fault identity in the header:\n{stderr}"
     );
     assert!(
@@ -3478,11 +3482,11 @@ fn assert_one_packaged_kernel_fault(stderr: &str, lane_detail: &str) {
 
 #[test]
 fn error_headers_include_plain_and_packaged_diagnostics() {
-    let stderr = "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source\nmessage: lane [0, 0, 0]\nerror: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]\n";
+    let stderr = "error[E0474] execution file: source\nmessage: lane [0, 0, 0]\nerror: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]\n";
     assert_eq!(
         error_headers(stderr),
         [
-            "error[PKG001:E_DEVICE_KERNEL_FAULT] execution file: source",
+            "error[E0474] execution file: source",
             "error: E_DEVICE_KERNEL_FAULT: lane [0, 0, 0]",
         ]
     );

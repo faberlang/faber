@@ -54,7 +54,7 @@ fn a_kernel_metal_refuses_at_admission_exits_unavailable() {
         "@ kernel\n@ public { }\nfn precision(tensor<f64, [2]> x) → tensor<f64, [2]> {\n    return x ⊙ x\n}\n\nmain {\n    let list<f64> data ← [1.0, 2.0]\n    let tensor<f64, [2]> t ← data ↦ tensor<f64, [2]>\n    print precision(t)\n}\n",
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNAVAILABLE]") {
+    if has_diagnostic_identity(&stderr, "error[E0477]") {
         assert!(
             !metal_required(),
             "FABER_REQUIRE_METAL is set but no Metal device admitted the run:\n{stderr}"
@@ -63,11 +63,11 @@ fn a_kernel_metal_refuses_at_admission_exits_unavailable() {
         return;
     }
     assert!(
-        has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNSUPPORTED]"),
+        has_diagnostic_identity(&stderr, "error[E0478]"),
         "the admission refusal keeps the unsupported-kernel identity: stderr={stderr:?}"
     );
     assert!(
-        !has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_NONE_ADMITTED]"),
+        !has_diagnostic_identity(&stderr, "error[E0475]"),
         "never no-kernel-admitted for a named width refusal: stderr={stderr:?}"
     );
     assert!(
@@ -111,11 +111,11 @@ fn a_public_kernel_with_no_device_abi_is_an_unsupported_refusal() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "stderr={stderr:?}");
     assert!(
-        has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_UNSUPPORTED]"),
+        has_diagnostic_identity(&stderr, "error[E0478]"),
         "an unsupported-kernel refusal: stderr={stderr:?}"
     );
     assert!(
-        !has_diagnostic_identity(&stderr, "error[PKG001:E_DEVICE_NONE_ADMITTED]"),
+        !has_diagnostic_identity(&stderr, "error[E0475]"),
         "never no-kernel-admitted: stderr={stderr:?}"
     );
     assert_eq!(

@@ -100,11 +100,10 @@ fn cmd_test_source_has_no_cargo_or_rust_executor() {
 
 #[test]
 fn package_analysis_failures_render_file_line_and_message() {
-    use radix::module::diagnostics::{Diagnostic, Span};
+    use radix::module::diagnostics::{Diagnostic, DiagnosticId, Span};
 
     let error = Diagnostic::error("unknown identifier")
-        .with_code("SEM001")
-        .with_arg("issue", "unknown_identifier")
+        .with_id(DiagnosticId::UnknownIdentifier)
         .with_file("src/gradus.fab")
         .with_span(Span::new(42, 50))
         .with_source_line("    nomen missing");
@@ -132,27 +131,26 @@ fn package_analysis_failures_render_file_line_and_message() {
 
 #[test]
 fn package_analysis_repeated_warning_codes_collapse_to_a_count() {
-    use radix::module::diagnostics::{Diagnostic, Span};
+    use radix::module::diagnostics::{Diagnostic, DiagnosticId, Span};
 
     let error = Diagnostic::error("undefined name")
-        .with_code("SEM008")
-        .with_arg("issue", "undefined_name")
+        .with_id(DiagnosticId::UndefinedName)
         .with_file("src/lib.fab")
         .with_span(Span::new(12, 20))
         .with_source_line("    nomen x");
     let unique = Diagnostic::warning("one-off locale hint")
-        .with_code("LOCALE001")
+        .with_id(DiagnosticId::LibraryLocalePackLoadFailed)
         .with_file("src/unique.fab")
         .with_span(Span::new(1, 4));
     let diagnostics = vec![
         Diagnostic::warning("spelling")
-            .with_code("LOCALE002")
+            .with_id(DiagnosticId::LocaleKeywordSuggestion)
             .with_file("src/a.fab"),
         Diagnostic::warning("spelling")
-            .with_code("LOCALE002")
+            .with_id(DiagnosticId::LocaleKeywordSuggestion)
             .with_file("src/b.fab"),
         Diagnostic::warning("spelling")
-            .with_code("LOCALE002")
+            .with_id(DiagnosticId::LocaleKeywordSuggestion)
             .with_file("src/c.fab"),
         unique.clone(),
         error.clone(),
@@ -176,9 +174,11 @@ fn package_analysis_repeated_warning_codes_collapse_to_a_count() {
         "repeated warning codes collapse to a counted summary:\n{rendered}"
     );
     assert_eq!(
-        rendered.matches("LOCALE002").count(),
+        rendered
+            .matches(DiagnosticId::LocaleKeywordSuggestion.code())
+            .count(),
         1,
-        "do not dump every raw LOCALE002 line:\n{rendered}"
+        "do not dump every raw W0001 line:\n{rendered}"
     );
     assert!(
         !rendered.contains("src/a.fab") && !rendered.contains("src/b.fab"),
