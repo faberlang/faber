@@ -669,6 +669,26 @@ impl<'a> DeviceSafeClassifier<'a> {
             )
     }
 
+    /// A hinted f32-to-i64 conversion is checked further by the lane emitter,
+    /// which resolves the hint and refuses unsupported rounding modes.
+    fn is_f32_i64_conversion(&self, call: &MirRuntimeCall) -> bool {
+        let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+            return false;
+        };
+        call.args.len() == 1
+            && conversion.store.is_none()
+            && conversion.recovery_block.is_none()
+            && conversion.params.len() == 1
+            && matches!(
+                self.types().get(conversion.source_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Float, radix_types::NumericWidth::F32)
+            )
+            && matches!(
+                self.types().get(conversion.target_ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64)
+            )
+    }
+
     /// Classify semantic value families before checking their physical layouts. Unresolved types
     /// produce layout gaps; host-only and unhandled aggregate families produce policy gaps.
     /// Lane-local structs use field-wise value checks rather than the parameter memory-layout law.
@@ -1761,6 +1781,7 @@ fn is_admitted_lane_scalar_call(
     classifier.is_plain_scalar_conversion(call)
         || classifier.is_d64_store_conversion(call)
         || classifier.is_d64_int_conversion(call)
+        || classifier.is_f32_i64_conversion(call)
         || classifier.is_scalar_extremum(call)
         || matches!(
             call.intrinsic,
