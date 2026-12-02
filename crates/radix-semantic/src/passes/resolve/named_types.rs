@@ -613,11 +613,24 @@ fn lower_words_or_pages_named_type(
     {
         return Err(TypeLowerError::CountRange { issue, count: *n });
     }
-    Ok(if is_words {
-        types.words(count)
+    if is_words {
+        match radix_types::evaluate_index_dimension(count, types) {
+            Ok(Some(n)) => {
+                let Some(width) = radix_types::BitsWidth::from_word_count(n) else {
+                    return Err(TypeLowerError::CountRange { issue, count: n });
+                };
+                Ok(types.bits(width))
+            }
+            Ok(None) => {
+                let scaled = radix_types::scale_index(types, count, 32)
+                    .map_err(|_| TypeLowerError::CountRange { issue, count: 0 })?;
+                Ok(types.symbolic_bits(scaled))
+            }
+            Err(_) => Err(TypeLowerError::CountRange { issue, count: 0 }),
+        }
     } else {
-        types.pages(count)
-    })
+        Ok(types.pages(count))
+    }
 }
 
 /// Lower fixed-width words/pages sugar spellings (`w1`, `p2`, etc.) if `name_str` matches one.
@@ -630,14 +643,14 @@ fn lower_words_or_pages_sugar_type(
         if let Some(count) = crate::numeric_width::parse_words_sugar_count(name_str) {
             (
                 count,
-                radix_types::numeric_width::MAX_WORDS_COUNT,
+                radix_types::numeric_width::MAX_WORDS_SHORTHAND,
                 "words_count_out_of_range",
                 true,
             )
         } else if let Some(count) = crate::numeric_width::parse_pages_sugar_count(name_str) {
             (
                 count,
-                radix_types::numeric_width::MAX_PAGES_COUNT,
+                radix_types::numeric_width::MAX_PAGES_SHORTHAND,
                 "pages_count_out_of_range",
                 false,
             )
@@ -651,10 +664,12 @@ fn lower_words_or_pages_sugar_type(
     if count == 0 || count > max {
         return Some(Err(TypeLowerError::CountRange { issue, count }));
     }
-    let count = types.intern_index(IndexExpr::Literal(count));
     Some(Ok(if is_words {
-        types.words(count)
+        let width =
+            radix_types::BitsWidth::from_word_count(count).unwrap_or(radix_types::BitsWidth::B32);
+        types.bits(width)
     } else {
+        let count = types.intern_index(IndexExpr::Literal(count));
         types.pages(count)
     }))
 }

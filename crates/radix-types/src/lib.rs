@@ -117,7 +117,8 @@ pub use index::{
     compose_index_affine_constant, compute_cotangent_reduction_axes, divide_index_exact,
     evaluate_index_dimension, i64s_from_literal_index, index_terms_linear_equal,
     parse_explicit_policy, parse_explicit_size, parse_natural_capacity, parse_spelled_shape,
-    spell_explicit_policy, spell_explicit_size, spell_natural_shape, subtract_index_terms,
+    scale_index, spell_explicit_policy, spell_explicit_size, spell_natural_shape,
+    subtract_index_terms,
 };
 /// Timestamp precision helpers re-exported from [`instant_precision`].
 pub use instant_precision::{

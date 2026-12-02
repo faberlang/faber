@@ -35,7 +35,6 @@ use radix_types::{IndexExpr, IndexId, Primitive, RuntimeExtentId, Type};
 enum EmptyOnlyAggregate {
     Tensor,
     SparseTensor,
-    Words,
     Pages,
 }
 
@@ -44,7 +43,6 @@ impl EmptyOnlyAggregate {
         match self {
             Self::Tensor => "tensor aggregate construction supports only vacua in MIR",
             Self::SparseTensor => "sparse tensor aggregate construction supports only vacua in MIR",
-            Self::Words => "words aggregate construction supports only zero-init in MIR",
             Self::Pages => "pages aggregate construction supports only zero-init in MIR",
         }
     }
@@ -53,7 +51,6 @@ impl EmptyOnlyAggregate {
         match self {
             Self::Tensor => "tensor aggregate type is not tensor",
             Self::SparseTensor => "sparse tensor aggregate type is not sparsa",
-            Self::Words => "words aggregate type is not words",
             Self::Pages => "pages aggregate type is not pages",
         }
     }
@@ -62,7 +59,6 @@ impl EmptyOnlyAggregate {
         match self {
             Self::Tensor => matches!(ty, Type::Tensor(_, _)),
             Self::SparseTensor => matches!(ty, Type::Sparse(_, _)),
-            Self::Words => matches!(ty, Type::Words { .. }),
             Self::Pages => matches!(ty, Type::Pages { .. }),
         }
     }
@@ -121,14 +117,6 @@ impl Validator<'_, '_> {
             (MirAggregateKind::SparseTensor, MirAggregateFields::Ordered(items)) => {
                 self.validate_empty_only_aggregate(
                     EmptyOnlyAggregate::SparseTensor,
-                    aggregate.ty,
-                    items,
-                    span,
-                );
-            }
-            (MirAggregateKind::Words, MirAggregateFields::Ordered(items)) => {
-                self.validate_empty_only_aggregate(
-                    EmptyOnlyAggregate::Words,
                     aggregate.ty,
                     items,
                     span,

@@ -628,6 +628,10 @@ fn import_index_expr_basic(source: &TypeTable, target: &mut TypeTable, index: In
             let rhs = import_index_expr_basic(source, target, rhs);
             target.intern_index(IndexExpr::Subtract { lhs, rhs })
         }
+        IndexExpr::Scale { base, factor } => {
+            let base = import_index_expr_basic(source, target, base);
+            target.intern_index(IndexExpr::Scale { base, factor })
+        }
         IndexExpr::Divide { numerator, divisor } => {
             let numerator = import_index_expr_basic(source, target, numerator);
             target.intern_index(IndexExpr::Divide { numerator, divisor })
@@ -811,10 +815,6 @@ pub(crate) fn import_semantic_type_basic(
             target.witness_ranged_int(policy, width, lo, hi)
         }
         Type::Bits(width) => target.bits(width),
-        Type::Words { count } => {
-            let count = import_index_canonical(source, target, count);
-            target.words(count)
-        }
         Type::Pages { count } => {
             let count = import_index_canonical(source, target, count);
             target.pages(count)
@@ -1004,7 +1004,6 @@ impl CallTypeUnifier<'_> {
             (Type::BoundedString { capacity: fc }, Type::BoundedString { capacity: ac })
             | (Type::BoundedAscii { capacity: fc }, Type::BoundedAscii { capacity: ac })
             | (Type::BoundedBytes { capacity: fc }, Type::BoundedBytes { capacity: ac })
-            | (Type::Words { count: fc }, Type::Words { count: ac })
             | (Type::Pages { count: fc }, Type::Pages { count: ac }) => {
                 self.unify_index(*fc, *ac);
             }
@@ -1083,9 +1082,7 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable, require_concrete_sizes:
         | Type::BoundedBytes { capacity } => {
             require_concrete_sizes && index_contains_symbolic(*capacity, types)
         }
-        Type::Words { count: capacity } | Type::Pages { count: capacity } => {
-            index_contains_symbolic(*capacity, types)
-        }
+        Type::Pages { count: capacity } => index_contains_symbolic(*capacity, types),
         Type::SymbolicFloat { sign, exp, mant } => {
             index_contains_symbolic(*sign, types)
                 || index_contains_symbolic(*exp, types)
@@ -1176,7 +1173,9 @@ pub(crate) fn index_contains_symbolic(index: IndexId, types: &TypeTable) -> bool
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
-        IndexExpr::Affine { base, .. } => index_contains_symbolic(*base, types),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_symbolic(*base, types)
+        }
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_contains_symbolic(*lhs, types) || index_contains_symbolic(*rhs, types)
         }

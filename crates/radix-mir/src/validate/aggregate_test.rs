@@ -19,7 +19,6 @@ fn empty_only_aggregates_accept_empty_and_accumulate_item_and_type_errors() {
     let extent = types.intern_index(IndexExpr::Literal(4));
     let tensor_ty = MirType::semantic(types.tensor_with_shape(float, extent));
     let sparse_ty = MirType::semantic(types.sparsa_with_shape(float, extent));
-    let words_ty = MirType::semantic(types.words(extent));
     let pages_ty = MirType::semantic(types.pages(extent));
     let num_ty = MirType::semantic(num);
 
@@ -35,12 +34,6 @@ fn empty_only_aggregates_accept_empty_and_accumulate_item_and_type_errors() {
             sparse_ty,
             "mir_validation_sparse_tensor_aggregate_construction_supports_only_vacua_in_mir",
             "mir_validation_sparse_tensor_aggregate_type_is_not_sparsa",
-        ),
-        (
-            MirAggregateKind::Words,
-            words_ty,
-            "mir_validation_words_aggregate_construction_supports_only_zero_init_in_mir",
-            "mir_validation_words_aggregate_type_is_not_words",
         ),
         (
             MirAggregateKind::Pages,

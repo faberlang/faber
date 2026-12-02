@@ -881,13 +881,6 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, width.mask_i64());
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
-            (MirUnOp::BitNot, Rep::Words) => {
-                let op = self.builder.ins().iconst(types::I32, 3);
-                let result = self
-                    .call_runtime(&abi::WORDS_BITOP, &[op, value, value])?
-                    .ok_or_else(|| Decline::new("words bitnot result"))?;
-                Ok((result, Rep::Words))
-            }
             (MirUnOp::BitNot, Rep::Pages) => {
                 let op = self.builder.ins().iconst(types::I32, 3);
                 let result = self
@@ -1162,9 +1155,6 @@ impl FunctionLower<'_, '_> {
             Rep::Float => self.float_binary(op, a, b, narrow),
             Rep::Bool => self.bool_binary(op, a, b),
             Rep::Text => self.text_binary(op, a, b),
-            Rep::Words => {
-                self.buffer_binary(op, a, b, &abi::WORDS_EQ, &abi::WORDS_BITOP, Rep::Words)
-            }
             Rep::Pages => {
                 self.buffer_binary(op, a, b, &abi::PAGES_EQ, &abi::PAGES_BITOP, Rep::Pages)
             }
@@ -1562,8 +1552,8 @@ impl FunctionLower<'_, '_> {
                 Ok((result, result_rep))
             }
             _ => Err(crate::lower::decline_not_yet!(
-                "words_operation",
-                "words operation"
+                "pages_operation",
+                "pages operation"
             )),
         }
     }

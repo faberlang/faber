@@ -13,6 +13,6 @@ diagnostic = "E1307"
 check_only = true
 
 +++ faber
-fn id<word W = b32>(W x) → W {
+fn id<word W = b16>(W x) → W {
     return x
 }

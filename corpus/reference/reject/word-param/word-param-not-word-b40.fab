@@ -17,6 +17,6 @@ fn id<word W>(W x) → W {
     return x
 }
 
-fn bad(b32 x) → b32 {
+fn bad(bits[40] x) → bits[40] {
     return id(x)
 }

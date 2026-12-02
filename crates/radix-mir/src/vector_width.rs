@@ -34,6 +34,7 @@ pub fn literal_vector_width(index_id: IndexId, types: &TypeTable) -> Option<u8> 
     match types.get_index(index_id) {
         IndexExpr::Literal(_)
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. } => index_literal_u8(index_id, types),

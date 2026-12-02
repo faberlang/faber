@@ -5167,19 +5167,19 @@ help = "adhibe `<via ascendens>` aut `<via descendens>`"
 
 [diagnostics.E1221]
 message = "typus praedefinitus `{rejected}` non est latitudo paginae pro parametro paginae `{param}`"
-help = "adhibe latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae<magnitudo N>`) ut praedefinitam pro parametro generico paginae"
+help = "adhibe latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae[N]`) ut praedefinitam pro parametro generico paginae"
 
 [diagnostics.E1222]
 message = "argumentum typi `{rejected}` non est latitudo paginae pro parametro paginae `{param}`"
-help = "trade latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae<magnitudo N>`) pro hoc parametro generico paginae"
+help = "trade latitudinem memoriae paginis aequatam (`p1`..`p32` vel `paginae[N]`) pro hoc parametro generico paginae"
 
 [diagnostics.E1223]
 message = "paginae arithmeticam non habent"
 help = "extrahe frustum `w32` per `x[i]` aut converte per `↦` prius"
 
 [diagnostics.E1224]
-message = "numerus paginarum {count} extra fines admissos `1..=32` est"
-help = "adhibe numerum paginarum staticum inter 1 et 32 (`p1` usque ad `p32`, aut `paginae<magnitudo N>`)"
+message = "numerus paginarum {count} extra fines admissos est"
+help = "adhibe numerum paginarum staticum in `1..=65535` (`paginae[N]`) aut compendia `p1`..`p32`"
 
 [diagnostics.E1225]
 message = "operandi paginarum eundem numerum habere debent neque cum numeris misceri possunt"
@@ -5507,31 +5507,15 @@ help = "sume fenestram `[lo ‥ hi]` tantum ex valore `{lista}`, `{textus}`, `{a
 
 [diagnostics.E1307]
 message = "typus praedefinitus `{rejected}` non est latitudo verbi pro parametro verbi `{param}`"
-help = "adhibe latitudinem verbis aequatam (`w1`..`w32` vel `verba<magnitudo N>`) ut praedefinitam pro parametro generico verbi"
+help = "adhibe latitudinem bitis per 32 divisibilem (`b32`, `b64`, `w1`..`w32`, `verba[N]`, vel `bits[32 * N]`) ut praedefinitam pro parametro generico verbi"
 
 [diagnostics.E1308]
 message = "argumentum typi `{rejected}` non est latitudo verbi pro parametro verbi `{param}`"
-help = "trade latitudinem verbis aequatam (`w1`..`w32` vel `verba<magnitudo N>`) pro hoc parametro generico verbi"
-
-[diagnostics.E1309]
-message = "verba arithmeticam non habent"
-help = "extrahe tramitem `b32` per `x[i]` aut converte per `↦` prius"
+help = "trade latitudinem bitis per 32 divisibilem (`b32`, `b64`, `w1`..`w32`, `verba[N]`, vel `bits[32 * N]`) pro hoc parametro generico verbi"
 
 [diagnostics.E1310]
-message = "numerus verborum {count} extra fines admissos `1..=32` est"
-help = "adhibe numerum verborum staticum inter 1 et 32 (`w1` usque ad `w32`, aut `verba<magnitudo N>`)"
-
-[diagnostics.E1311]
-message = "operandi verborum eundem numerum habere debent neque cum numeris misceri possunt"
-help = "adhibe duos valores eiusdem latitudinis `wN`; `wN` cum numeris aut aliis latitudinibus non miscetur"
-
-[diagnostics.E1312]
-message = "verba ordinem implicitum totius valoris non habent"
-help = "compara singulos tramites `b32` aut converte explicite prius"
-
-[diagnostics.E1313]
-message = "verba translationem trans verba non habent"
-help = "transmove singulos tramites `b32` per `x[i]` potius"
+message = "numerus verborum {count} extra fines admissos est"
+help = "adhibe numerum verborum staticum in `1..=2047` (`verba[N]`) aut compendia `w1`..`w32`"
 
 [diagnostics.E1314]
 message = "vocatum vocabile non est"
@@ -7528,6 +7512,26 @@ help = "`{captura}` remove et valores captos ut parametra transmitte, aut `{gene
 [diagnostics.E1812]
 message = "vocabile `{generis}` `{fiet}` esse non potest"
 help = "`{fiet}` remove aut `{generis}` ab hoc vocabili remove"
+
+[diagnostics.E1813]
+message = "{verba} parametricum unum numerum intra uncos requirit, {count} accepti"
+help = "scribe `{verba}[N]` cum uno numero statico in `1..=2047`"
+
+[diagnostics.E1814]
+message = "{paginae} parametricum unum numerum intra uncos requirit, {count} accepti"
+help = "scribe `{paginae}[N]` cum uno numero statico in `1..=65535`"
+
+[diagnostics.E1815]
+message = "forma `{form}` cum angulis obsoleta est"
+help = "scribe `{replacement}` cum uncis quadratis"
+
+[diagnostics.E1816]
+message = "numerus `{verba}` parametrici staticus esse debet"
+help = "literali integro, constanti magnitudinis, aut parametro generico magnitudinis utere"
+
+[diagnostics.E1817]
+message = "numerus `{paginae}` parametrici staticus esse debet"
+help = "literali integro, constanti magnitudinis, aut parametro generico magnitudinis utere"
 
 [diagnostics.I0001]
 message = "nucleus `{kernel}` seriatim in machina {device} currit"

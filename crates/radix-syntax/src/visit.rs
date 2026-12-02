@@ -1048,9 +1048,10 @@ pub fn walk_type_expr<V: Visitor>(visitor: &mut V, ty: &TypeExpr) {
                 visitor.visit_type_expr(m);
             }
         }
-        TypeExprKind::ParamInt { width, .. } | TypeExprKind::ParamBits { width } => {
-            walk_figura_expr(visitor, width)
-        }
+        TypeExprKind::ParamInt { width, .. }
+        | TypeExprKind::ParamBits { width }
+        | TypeExprKind::ParamWords { count: width }
+        | TypeExprKind::ParamPages { count: width } => walk_figura_expr(visitor, width),
         TypeExprKind::ParamFloat { sign, exp, mant } => {
             if let Some(sign) = sign {
                 walk_figura_expr(visitor, sign);

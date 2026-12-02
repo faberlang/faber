@@ -82,7 +82,9 @@ macro_rules! define_diagnostic_registry {
 }
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
-pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990", "E1158", "E1296"];
+pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &[
+    "E0990", "E1158", "E1296", "E1309", "E1311", "E1312", "E1313",
+];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
 ///
@@ -1488,11 +1490,7 @@ define_diagnostic_registry! {
     (WindowRequiresList, "E1306", Error),
     (WordParamDefaultNotWord, "E1307", Error),
     (WordParamTypeArgNotWord, "E1308", Error),
-    (WordsArithmeticRefused, "E1309", Error),
     (WordsCountOutOfRange, "E1310", Error),
-    (WordsOperandMismatch, "E1311", Error),
-    (WordsOrderingRefused, "E1312", Error),
-    (WordsShiftRefused, "E1313", Error),
     (SemanticCalleeNotCallable012, "E1314", Error),
     (NamespaceNotCallable, "E1315", Error),
     (TransferSinkRetired, "E1316", Error),
@@ -1992,6 +1990,11 @@ define_diagnostic_registry! {
     (StaticCallForbidden, "E1810", Error),
     (StaticCaptureForbidden, "E1811", Error),
     (StaticAsyncForbidden, "E1812", Error),
+    (ParamWordsArity, "E1813", Error),
+    (ParamPagesArity, "E1814", Error),
+    (WordsPagesAngleSyntaxRetired, "E1815", Error),
+    (ParamWordsExtentNotStatic, "E1816", Error),
+    (ParamPagesExtentNotStatic, "E1817", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

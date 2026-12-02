@@ -801,10 +801,9 @@ fn lookup_method_with_numeric_params(
             radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
                 Type::Primitive(crate::Primitive::Int)
             }
-            radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
-            radix_syntax::NumericParamKind::Word => Type::Words {
-                count: radix_types::IndexId(0),
-            },
+            radix_syntax::NumericParamKind::Bits | radix_syntax::NumericParamKind::Word => {
+                Type::Bits(radix_types::BitsWidth::B64)
+            }
             radix_syntax::NumericParamKind::Page => Type::Pages {
                 count: radix_types::IndexId(0),
             },

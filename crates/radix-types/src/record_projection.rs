@@ -682,7 +682,9 @@ fn shape_is_resolved(shape: IndexId, types: &TypeTable) -> bool {
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. } => true,
-        IndexExpr::Affine { base, .. } => shape_is_resolved(*base, types),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            shape_is_resolved(*base, types)
+        }
         IndexExpr::Divide { numerator, .. } => shape_is_resolved(*numerator, types),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             shape_is_resolved(*lhs, types) && shape_is_resolved(*rhs, types)
@@ -722,7 +724,6 @@ fn scalar_metadata(ty: &Type) -> bool {
         ) | Type::SizedNumeric(_, _)
             | Type::Bits(_)
             | Type::SymbolicBits { .. }
-            | Type::Words { .. }
             | Type::Complex(_)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

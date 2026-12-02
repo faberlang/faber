@@ -1251,11 +1251,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `ty` resolves to a word-aligned width (`w1`..`w32` / `verba<magnitudo N>`) or
-    /// an active rigid `word W` parameter.
+    /// Whether `ty` resolves to a 32-bit-multiple raw-bits width (`W >= 32 && W % 32 == 0`,
+    /// including `b32`, `b64`, `w1`..`w32`, `words[N]`, `bits[32 * N]`) or an active rigid
+    /// `word W` parameter.
     pub(super) fn is_words_type_witness(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Words { .. } => true,
+            Type::Bits(width) => width.is_word_aligned(),
+            Type::SymbolicBits { width } => {
+                radix_types::numeric_width::is_index_multiple_of_32(*width, self.types)
+            }
             Type::Param(symbol) => {
                 self.numeric_param_family(*symbol) == Some(NumericParamKind::Word)
             }
@@ -1263,7 +1267,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `ty` resolves to a page-aligned buffer width (`p1`..`p32` / `paginae<magnitudo N>`)
+    /// Whether `ty` resolves to a page-aligned buffer width (`p1`..`p32` / `pages[N]`)
     /// or an active rigid `page P` parameter.
     pub(super) fn is_pages_type_witness(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
@@ -1275,14 +1279,15 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Whether `ty` resolves to a raw-bits width (`b8`, `b16`, `b32`, `b64`) or an active
-    /// rigid `bits B` parameter. Integers, floats, decimals and every other type return `false`.
+    /// Whether `ty` resolves to a raw-bits width (`b8`..`b512`, `bits[W]`, `w1`..`w32`,
+    /// `words[N]`) or an active rigid `bits B` / `word W` parameter.
     pub(super) fn is_bits_type_witness(&self, ty: TypeId) -> bool {
         match self.types.get(self.resolve_inferred_type(ty)) {
-            Type::Bits(_) => true,
-            Type::Param(symbol) => {
-                self.numeric_param_family(*symbol) == Some(NumericParamKind::Bits)
-            }
+            Type::Bits(_) | Type::SymbolicBits { .. } => true,
+            Type::Param(symbol) => matches!(
+                self.numeric_param_family(*symbol),
+                Some(NumericParamKind::Bits | NumericParamKind::Word)
+            ),
             _ => false,
         }
     }
@@ -1549,10 +1554,6 @@ impl TypeChecker<'_> {
                 let capacity = self.freshen_anonymous_index_holes(capacity, holes);
                 self.types.bounded_octeti(capacity)
             }
-            Type::Words { count } => {
-                let count = self.freshen_anonymous_index_holes(count, holes);
-                self.types.words(count)
-            }
             Type::Pages { count } => {
                 let count = self.freshen_anonymous_index_holes(count, holes);
                 self.types.pages(count)
@@ -1726,6 +1727,11 @@ impl TypeChecker<'_> {
                 let rhs = self.freshen_anonymous_index_holes(rhs, holes);
                 radix_types::subtract_index_terms(self.types, lhs, rhs)
                     .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Subtract { lhs, rhs }))
+            }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.freshen_anonymous_index_holes(base, holes);
+                radix_types::scale_index(self.types, base, factor)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Scale { base, factor }))
             }
             _ => id,
         }
@@ -1967,10 +1973,6 @@ impl TypeChecker<'_> {
             Type::BoundedBytes { capacity } => {
                 let capacity = self.substitute_index_params(capacity, shape_vars.as_deref_mut());
                 self.types.bounded_octeti(capacity)
-            }
-            Type::Words { count } => {
-                let count = self.substitute_index_params(count, shape_vars.as_deref_mut());
-                self.types.words(count)
             }
             Type::Pages { count } => {
                 let count = self.substitute_index_params(count, shape_vars.as_deref_mut());
@@ -2214,6 +2216,11 @@ impl TypeChecker<'_> {
                     self.types
                         .intern_index(IndexExpr::Divide { numerator, divisor })
                 })
+            }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.substitute_index_params(base, Some(shape_vars));
+                radix_types::scale_index(self.types, base, factor)
+                    .unwrap_or_else(|_| self.types.intern_index(IndexExpr::Scale { base, factor }))
             }
             IndexExpr::Add { lhs, rhs } => {
                 let lhs = self.substitute_index_params(lhs, Some(shape_vars));
@@ -3329,7 +3336,9 @@ fn type_mentions_size(
         match types.get_index(id) {
             IndexExpr::Param(name) => *name == sym,
             IndexExpr::Tuple(items) => items.iter().any(|id| index_has(*id, sym, types)),
-            IndexExpr::Affine { base, .. } => index_has(*base, sym, types),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                index_has(*base, sym, types)
+            }
             IndexExpr::Divide { numerator, .. } => index_has(*numerator, sym, types),
             IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                 index_has(*lhs, sym, types) || index_has(*rhs, sym, types)
@@ -3371,7 +3380,6 @@ fn type_mentions_size(
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => has_index(*capacity),
         Type::SymbolicFloat { sign, exp, mant } => {
             has_index(*sign) || has_index(*exp) || has_index(*mant)
@@ -3459,7 +3467,6 @@ fn first_index_arithmetic_error_in_type(
         radix_types::Type::BoundedString { capacity }
         | radix_types::Type::BoundedAscii { capacity }
         | radix_types::Type::BoundedBytes { capacity }
-        | radix_types::Type::Words { count: capacity }
         | radix_types::Type::Pages { count: capacity } => check_index(*capacity, seen_indices),
         radix_types::Type::SymbolicFloat { sign, exp, mant } => check_index(*sign, seen_indices)
             .or_else(|| check_index(*exp, seen_indices))
@@ -3534,6 +3541,7 @@ fn first_index_arithmetic_error_in_index(
             .iter()
             .find_map(|dim| first_index_arithmetic_error_in_index(*dim, types, seen_indices)),
         IndexExpr::Affine { base, .. }
+        | IndexExpr::Scale { base, .. }
         | IndexExpr::Divide {
             numerator: base, ..
         } => radix_types::evaluate_index_dimension(id, types)

@@ -213,10 +213,8 @@ pub(crate) enum Rep {
     Float,
     /// Canonical `i8` zero/one.
     Bool,
-    /// Zero-extended raw pattern in `i64`.
+    /// Zero-extended raw pattern in `i64` (<= 64 bits) or stack-slot pointer (> 64 bits).
     Bits(BitsWidth),
-    /// Arena-allocated multi-word (`w1`–`w32`) handle.
-    Words,
     Pages,
     /// Arena-allocated complex value pair (`complex<T>`, `cf32`, `cf64`).
     Complex,
@@ -277,7 +275,6 @@ impl Rep {
             | Self::WideInt(_)
             | Self::Ins
             | Self::Bits(_)
-            | Self::Words
             | Self::Pages
             | Self::Complex
             | Self::List
@@ -420,7 +417,6 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedString { .. }
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
-        Type::Words { .. } => Ok(Rep::Words),
         Type::Complex(_) => Ok(Rep::Complex),
         Type::Pages { .. } => Ok(Rep::Pages),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
@@ -1439,7 +1435,6 @@ impl FunctionLower<'_, '_> {
                 MirAggregateKind::SparseTensor => {
                     self.construct_sparse_tensor(destination, aggregate)
                 }
-                MirAggregateKind::Words => self.construct_words(destination, aggregate),
                 MirAggregateKind::Pages => self.construct_pages(destination, aggregate),
                 MirAggregateKind::Complex => self.construct_complex(destination, aggregate),
             },
@@ -1493,23 +1488,6 @@ impl FunctionLower<'_, '_> {
         let value = self
             .call_runtime(&abi::COMPLEX_NEW, &[re, im, fmt])?
             .ok_or_else(|| Decline::new("complex new result"))?;
-        let (variable, _) = self.place_slot(destination)?;
-        self.builder.def_var(variable, value);
-        Ok(())
-    }
-
-    fn construct_words(&mut self, destination: &MirPlace, aggregate: &MirAggregate) -> Lowered<()> {
-        let Type::Words { count } = resolve(self.state.input.types, aggregate.ty.semantic_id())
-        else {
-            return Err(Decline::new("words aggregate type"));
-        };
-        let radix_types::IndexExpr::Literal(n) = self.state.input.types.get_index(*count) else {
-            return Err(Decline::new("words aggregate non-literal count"));
-        };
-        let count_val = self.builder.ins().iconst(types::I64, *n as i64);
-        let value = self
-            .call_runtime(&abi::WORDS_ZERO, &[count_val])?
-            .ok_or_else(|| Decline::new("words zero result"))?;
         let (variable, _) = self.place_slot(destination)?;
         self.builder.def_var(variable, value);
         Ok(())

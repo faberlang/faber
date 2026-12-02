@@ -790,7 +790,6 @@ fn type_contains_param(
         | Type::BoundedString { .. }
         | Type::BoundedAscii { .. }
         | Type::BoundedBytes { .. }
-        | Type::Words { .. }
         | Type::Pages { .. }
         | Type::SizedNumeric(_, _)
         | Type::Bits(_)

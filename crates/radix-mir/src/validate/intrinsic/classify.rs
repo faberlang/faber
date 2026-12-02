@@ -141,6 +141,7 @@ impl Validator<'_, '_> {
                 | IndexExpr::Runtime(_)
                 | IndexExpr::LengthRange { .. }
                 | IndexExpr::Affine { .. }
+                | IndexExpr::Scale { .. }
                 | IndexExpr::Divide { .. }
                 | IndexExpr::Add { .. }
                 | IndexExpr::Subtract { .. } => Some(1),
@@ -244,12 +245,7 @@ impl Validator<'_, '_> {
         self.is_numeric_integral_type(ty) || matches!(self.type_kind(ty), Type::Bits(_))
     }
 
-    /// Recognize multi-word `wN` / `words<size N>` types.
-    pub(crate) fn is_words_type(&self, ty: MirType) -> bool {
-        matches!(self.type_kind(ty), Type::Words { .. })
-    }
-
-    /// Recognize 4 KiB page-aligned buffer `pN` / `pages<size N>` types.
+    /// Recognize 4 KiB page-aligned buffer `pN` / `pages[N]` types.
     pub(crate) fn is_pages_type(&self, ty: MirType) -> bool {
         matches!(self.type_kind(ty), Type::Pages { .. })
     }

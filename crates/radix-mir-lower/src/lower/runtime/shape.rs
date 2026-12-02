@@ -287,7 +287,7 @@ impl FunctionBuilder<'_> {
                 divisor,
             }),
             IndexExpr::Divide { .. } => Err("runtime shape division has a zero divisor".to_owned()),
-            IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => {
+            IndexExpr::Scale { .. } | IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => {
                 match radix_types::evaluate_index_dimension(index, self.types) {
                     Ok(Some(value)) => Ok(MirShapeExpr::Literal(value)),
                     _ => Err("runtime shape check does not support symbolic binary arithmetic yet".to_owned()),

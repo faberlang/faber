@@ -126,7 +126,8 @@ pub fn literal_vector_width(index_id: IndexId, types: &TypeTable) -> Option<u8> 
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => index_literal_u8(index_id, types),
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => index_literal_u8(index_id, types),
         IndexExpr::Tuple(dims) if dims.len() == 1 => index_literal_u8(dims[0], types),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
@@ -161,7 +162,7 @@ fn index_literal_u8(index_id: IndexId, types: &TypeTable) -> Option<u8> {
 pub fn is_vector_width_shape(index_id: IndexId, types: &TypeTable) -> bool {
     match types.get_index(index_id) {
         IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Infer(_) => true,
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             radix_types::evaluate_index_dimension(index_id, types).is_ok()
                 && is_static_width_term(*base, types)
         }
@@ -186,7 +187,7 @@ pub fn is_vector_width_shape(index_id: IndexId, types: &TypeTable) -> bool {
 fn is_static_width_term(index_id: IndexId, types: &TypeTable) -> bool {
     match types.get_index(index_id) {
         IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             radix_types::evaluate_index_dimension(index_id, types).is_ok()
                 && is_static_width_term(*base, types)
         }

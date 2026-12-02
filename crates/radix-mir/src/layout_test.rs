@@ -157,7 +157,6 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         Type::SizedNumeric(_, _)
         | Type::ModularWord(_)
         | Type::Bits(_)
-        | Type::Words { .. }
         | Type::RangedInt { .. }
         | Type::WitnessRangedInt { .. }
         | Type::SaturatingWord(_) => Bucket::Physical,
@@ -742,31 +741,12 @@ fn bounded_ascii_and_text_resolve_physical_byte_aggregates_with_length_member() 
 }
 
 #[test]
-fn words_resolves_contiguous_u32_physical_aggregate() {
-    let mut types = TypeTable::new();
-    let count = types.intern_index(IndexExpr::Literal(4));
-    let w4_ty = types.intern(Type::Words { count });
-
-    let table = MirLayoutTable::from_types(&types);
-    let w4_layout = table
-        .layout_for_type(MirType::semantic(w4_ty))
-        .expect("w4 layout fact");
-    assert_eq!(
-        w4_layout.kind,
-        MirLayoutKind::Aggregate(MirAggregateLayout {
-            family: MirAggregateFamily::Words,
-            carrier: MirAggregateCarrier::PhysicalValue,
-            element: Some(MirScalarLayout::U32),
-            capacity: Some(4),
-        })
-    );
-}
-
-#[test]
 fn pages_resolves_opaque_runtime_handle_aggregate() {
     let mut types = TypeTable::new();
     let count = types.intern_index(IndexExpr::Literal(4));
     let p4_ty = types.intern(Type::Pages { count });
+    let count_64 = types.intern_index(IndexExpr::Literal(64));
+    let p64_ty = types.intern(Type::Pages { count: count_64 });
 
     let table = MirLayoutTable::from_types(&types);
     let p4_layout = table
@@ -779,6 +759,18 @@ fn pages_resolves_opaque_runtime_handle_aggregate() {
             carrier: MirAggregateCarrier::OpaqueRuntimeHandle,
             element: None,
             capacity: Some(4),
+        })
+    );
+    let p64_layout = table
+        .layout_for_type(MirType::semantic(p64_ty))
+        .expect("pages[64] layout fact");
+    assert_eq!(
+        p64_layout.kind,
+        MirLayoutKind::Aggregate(MirAggregateLayout {
+            family: MirAggregateFamily::Pages,
+            carrier: MirAggregateCarrier::OpaqueRuntimeHandle,
+            element: None,
+            capacity: Some(64),
         })
     );
 }

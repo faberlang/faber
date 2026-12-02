@@ -252,6 +252,25 @@ unsafe fn header_and_limbs<'a>(handle: *const u8) -> (WideLimbsHeader, &'a [u64]
     (header, limbs)
 }
 
+/// Write a `bits[W]` wide slot (`signed = false, is_bits = true`) into `out`.
+///
+/// # Safety
+///
+/// `out` must point to a writable stack or buffer slot large enough for `wide_slot_words(bits)` `u64`s.
+pub(crate) unsafe fn write_wide_bits_slot(out: *mut u8, bits: u16, limbs: &[u64]) {
+    unsafe { write_wide_slot(out, bits, false, true, limbs) }
+}
+
+/// Read `(bits, limbs)` from an initialized wide-bits slot.
+///
+/// # Safety
+///
+/// `handle` must point to an initialized `WideLimbsHeader` followed by `limb_count` `u64`s.
+pub(crate) unsafe fn read_wide_bits_limbs<'a>(handle: *const u8) -> (u16, &'a [u64]) {
+    let (header, limbs) = unsafe { header_and_limbs(handle) };
+    (header.bits, limbs)
+}
+
 /// Convert a live wide-limbs value to its exact `Magnus` mathematical value (`inf` interop only).
 ///
 /// # Safety

@@ -5300,25 +5300,13 @@ help = "請使用字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）
 message = "型別引數 {rejected} 不是字組參數 {param} 的字組寬度"
 help = "請為此字組泛型參數傳入字組對齊的寬度（w1..w32 或 `{verba}<{magnitudo} N>`）"
 
-[diagnostics.E1309]
-message = "字組不支援算術運算"
-help = "請先以 x[i] 擷取 b32 通道或使用 ↦ 轉換"
 
 [diagnostics.E1310]
 message = "字組數 {count} 超出允許範圍 1..=32"
 help = "請使用 1 到 32 之間的靜態字組數（w1 至 w32，或 `{verba}<{magnitudo} N>`）"
 
-[diagnostics.E1311]
-message = "字組運算元必須具有相同字組數，且不可與數值混用"
-help = "請使用兩個相同 wN 寬度的值；wN 不可與數值或其他寬度混用"
 
-[diagnostics.E1312]
-message = "字組不支援隱含的整體值排序比較"
-help = "請比較個別 b32 通道，或先進行明確轉換"
 
-[diagnostics.E1313]
-message = "字組不支援跨字組移位"
-help = "請改用 x[i] 對個別 b32 通道進行移位"
 
 [diagnostics.E1314]
 message = "被呼叫端不可呼叫"

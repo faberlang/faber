@@ -127,7 +127,6 @@ impl FunctionLower<'_, '_> {
             | Rep::WideInt(_)
             | Rep::Ins
             | Rep::Bits(_)
-            | Rep::Words
             | Rep::Complex
             | Rep::Pages
             | Rep::List
@@ -717,7 +716,6 @@ impl FunctionLower<'_, '_> {
             Rep::WideInt(_) => abi::TAG_WIDE_INT,
             Rep::Ins => abi::TAG_INS,
             Rep::Bits(width) => abi::bits_tag(width),
-            Rep::Words => abi::TAG_WORDS,
             Rep::Pages => abi::TAG_PAGES,
             Rep::Complex => abi::TAG_COMPLEX,
             Rep::List | Rep::Func | Rep::Tuple => abi::TAG_LIST,

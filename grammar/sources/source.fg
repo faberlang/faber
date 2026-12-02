@@ -988,11 +988,11 @@ NEWLINE ::=
 @status capture-pending
 WIDTH_MARKER ::=
 
-# parser type-position identifier w1..w32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers w1/w2 stay unreserved); long form verba<magnitudo N> (en words<size N>); not a lexer token
+# parser type-position identifier w1..w32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers w1/w2 stay unreserved); long form verba[N] (en words[N], 1 <= N <= 2047) unifies identically with bits[32 * N]; not a lexer token
 @status capture-pending
 WORDS_SUGAR ::=
 
-# parser type-position identifier p1..p32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers p1/p2 stay unreserved); long form paginae<magnitudo N> (en pages<size N>); not a lexer token
+# parser type-position identifier p1..p32 (1 <= N <= 32, locale-invariant, type-position only so value identifiers p1/p2 stay unreserved); long form paginae[N] (en pages[N], 1 <= N <= 65535); not a lexer token
 @status capture-pending
 PAGES_SUGAR ::=
 
@@ -1262,10 +1262,11 @@ unsigned_param := 'insignatus' IDENTIFIER generic_type_default?
 # (including the power-of-two shorthands `b8`, `b16`, `b32`, `b64`, `b128`, `b256`, `b512`).
 bits_param     := 'bits' IDENTIFIER generic_type_default?
 # `verbum` (en `word`) is claimed only here before an IDENTIFIER
-# (`<word>` stays a parameter named `word`); a witness is `w1`..`w32` / `verba<magnitudo N>`.
+# (`<word>` stays a parameter named `word`); a witness is any word-aligned `bits`
+# width (`W >= 32` and `W % 32 == 0`, including `b32`..`b512`, `w1`..`w32`, `verba[N]`, `bits[32 * N]`).
 word_param     := 'verbum' IDENTIFIER generic_type_default?
 # `pagina` (en `page`) is claimed only here before an IDENTIFIER
-# (`<page>` stays a parameter named `page`); a witness is `p1`..`p32` / `paginae<magnitudo N>`.
+# (`<page>` stays a parameter named `page`); a witness is `p1`..`p32` / `paginae[N]` (`N ∈ 1..=65535`).
 page_param     := 'pagina' IDENTIFIER generic_type_default?
 size_param     := 'magnitudo' IDENTIFIER generic_size_default?
 # `via` is claimed here only when an IDENTIFIER follows (`<via>` stays an
@@ -1523,13 +1524,15 @@ param_float_type := 'fractus' '[' figura ',' figura (',' figura)? ']'
 # and is refused in kernels and `<decimalis D>` instantiations.
 param_decimal_type := 'decimalis' '[' figura (',' figura)? ']'
 # Parameterized raw bits: `bits[W]` with static `size` extent `W ∈ 1..=65535`.
-# Power-of-two widths have canonical shorthands `b8`..`b512`; bare `bits` without
-# `[W]` is not a concrete type.
+# Power-of-two widths have canonical shorthands `b8`..`b512`, and word-aligned
+# widths unify with `verba[N]` (en `words[N]`, `N ∈ 1..=2047`) and `w1`..`w32`
+# (`verba[N] ≡ bits[32 * N]`); bare `bits` without `[W]` is not a concrete type.
 param_bits_type := 'bits' '[' figura ']'
-# Bounded text and ASCII buffers: `textus[N]` / `textus[_]` (en `string[N]` /
-# `string[_]`) and `ascii[N]` / `ascii[_]`, valid in every type and `↦`
-# conversion position. The head must be the `textus` or `ascii` type name (a
-# keyword-free type spelling, so it is an IDENTIFIER here).
+# Static-extent bracketed type heads (`textus[N]` / `ascii[N]` / `verba[N]` /
+# `paginae[N]`, en `string[N]` / `ascii[N]` / `words[N]` / `pages[N]`), valid
+# in every type and `↦` conversion position. The head is a keyword-free type
+# name (`IDENTIFIER` here). `verba[N]` unifies identically with `bits[32 * N]`
+# (`N ∈ 1..=2047`); `paginae[N]` denotes `N` 4 KiB pages (`N ∈ 1..=65535`).
 bounded_text_type := IDENTIFIER '[' figura ']'
 # `promissum<T ⇥ E>` is the failable promise: the only applied type whose
 # argument list carries an alternate-exit clause. The head must be the

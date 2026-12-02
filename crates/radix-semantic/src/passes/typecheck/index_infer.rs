@@ -499,7 +499,8 @@ impl TypeChecker<'_> {
             | IndexExpr::Affine { .. }
             | IndexExpr::Divide { .. }
             | IndexExpr::Add { .. }
-            | IndexExpr::Subtract { .. } => Some(vec![shape]),
+            | IndexExpr::Subtract { .. }
+            | IndexExpr::Scale { .. } => Some(vec![shape]),
             // A root inference hole has unknown rank. Let ordinary inference
             // bind it; never manufacture a rank from a scalar assumption.
             IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
@@ -544,6 +545,10 @@ impl TypeChecker<'_> {
                 let lhs = self.runtime_substitute_shape_params(lhs);
                 let rhs = self.runtime_substitute_shape_params(rhs);
                 radix_types::subtract_index_terms(self.types, lhs, rhs).unwrap_or(index)
+            }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.runtime_substitute_shape_params(base);
+                radix_types::scale_index(self.types, base, factor).unwrap_or(index)
             }
             _ => index,
         }
@@ -898,7 +903,9 @@ impl TypeChecker<'_> {
             }
             match types.get_index(index) {
                 IndexExpr::Runtime(_) => true,
-                IndexExpr::Affine { base, .. } => visit(*base, types, seen),
+                IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                    visit(*base, types, seen)
+                }
                 IndexExpr::Divide { numerator, .. } => visit(*numerator, types, seen),
                 IndexExpr::Tuple(dims) => dims.iter().any(|dim| visit(*dim, types, seen)),
                 _ => false,
@@ -1029,7 +1036,9 @@ impl TypeChecker<'_> {
                     !binding.mutable && self.is_index_scalar(self.resolve_inferred_type(binding.ty))
                 })
             }
-            IndexExpr::Affine { base, .. } => self.index_has_immutable_scalar_witness(*base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.index_has_immutable_scalar_witness(*base)
+            }
             IndexExpr::Divide { numerator, .. } => {
                 self.index_has_immutable_scalar_witness(*numerator)
             }
@@ -1168,7 +1177,6 @@ impl TypeChecker<'_> {
             Type::BoundedAscii { capacity }
             | Type::BoundedString { capacity }
             | Type::BoundedBytes { capacity }
-            | Type::Words { count: capacity }
             | Type::Pages { count: capacity }
             | Type::BoundedArray { capacity, .. } => *capacity,
             _ => return false,
@@ -1259,7 +1267,6 @@ fn collect_value_parameter_extents(
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => {
             check_index(*capacity, seen_indices, out);
         }
@@ -1349,7 +1356,7 @@ fn collect_value_parameter_extents_in_index(
                 collect_value_parameter_extents_in_index(*dim, types, seen_indices, out);
             }
         }
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             collect_value_parameter_extents_in_index(*base, types, seen_indices, out);
         }
         IndexExpr::Divide { numerator, .. } => {

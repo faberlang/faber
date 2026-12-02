@@ -154,26 +154,14 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             type_word(TypeBindingKind::Collection(CollectionKind::List)),
             format_capacity(*capacity, types, interner, locale_pack)
         ),
-        Type::Words { count } => match types.get_index(*count) {
-            IndexExpr::Literal(n)
-                if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
-            {
-                format!("w{n}")
-            }
-            _ => format!(
-                "{}<{}>",
-                type_word(TypeBindingKind::Words),
-                format_capacity(*count, types, interner, locale_pack)
-            ),
-        },
         Type::Pages { count } => match types.get_index(*count) {
             IndexExpr::Literal(n)
-                if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+                if (1..=radix_types::numeric_width::MAX_PAGES_SHORTHAND).contains(n) =>
             {
                 format!("p{n}")
             }
             _ => format!(
-                "{}<{}>",
+                "{}[{}]",
                 type_word(TypeBindingKind::Pages),
                 format_capacity(*count, types, interner, locale_pack)
             ),
@@ -367,9 +355,15 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
             format!("{head}[{width_s}]")
         }
         Type::SymbolicBits { width } => {
-            let head = type_word(TypeBindingKind::ParamBits);
-            let width_s = format_capacity(*width, types, interner, locale_pack);
-            format!("{head}[{width_s}]")
+            if let IndexExpr::Scale { base, factor: 32 } = types.get_index(*width) {
+                let head = type_word(TypeBindingKind::Words);
+                let count_s = format_capacity(*base, types, interner, locale_pack);
+                format!("{head}[{count_s}]")
+            } else {
+                let head = type_word(TypeBindingKind::ParamBits);
+                let width_s = format_capacity(*width, types, interner, locale_pack);
+                format!("{head}[{width_s}]")
+            }
         }
         Type::SymbolicDecimal { width, scale } => {
             let head = type_word(TypeBindingKind::ParamDecimal);

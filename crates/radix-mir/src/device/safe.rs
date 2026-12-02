@@ -647,7 +647,6 @@ impl<'a> DeviceSafeClassifier<'a> {
             Type::Primitive(Primitive::Int | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::Bits(_)
-                | Type::Words { .. }
                 | Type::Pages { .. }
         )
     }
@@ -703,7 +702,6 @@ impl<'a> DeviceSafeClassifier<'a> {
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
             | Type::Bits(_)
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::Complex(_)
             | Type::Atomic(_)

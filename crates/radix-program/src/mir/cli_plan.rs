@@ -1970,10 +1970,6 @@ pub(super) fn import_semantic_type_with_nominal(
             target.witness_ranged_int(policy, width, lo, hi)
         }
         Type::Bits(width) => target.bits(width),
-        Type::Words { count } => {
-            let count = import_index_expr_with_nominal(source, target, count, nominal);
-            target.words(count)
-        }
         Type::Pages { count } => {
             let count = import_index_expr_with_nominal(source, target, count, nominal);
             target.pages(count)
@@ -2196,6 +2192,10 @@ pub(super) fn import_index_expr_with_nominal(
             let lhs = import_index_expr_with_nominal(source, target, lhs, nominal);
             let rhs = import_index_expr_with_nominal(source, target, rhs, nominal);
             target.intern_index(IndexExpr::Subtract { lhs, rhs })
+        }
+        IndexExpr::Scale { base, factor } => {
+            let base = import_index_expr_with_nominal(source, target, base, nominal);
+            target.intern_index(IndexExpr::Scale { base, factor })
         }
         IndexExpr::Divide { numerator, divisor } => {
             let numerator = import_index_expr_with_nominal(source, target, numerator, nominal);

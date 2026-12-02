@@ -181,7 +181,9 @@ impl IndexInferState {
             IndexExpr::Tuple(dims) => dims
                 .into_iter()
                 .any(|dim| self.contains_unresolved_hole(types, dim)),
-            IndexExpr::Affine { base, .. } => self.contains_unresolved_hole(types, base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.contains_unresolved_hole(types, base)
+            }
             IndexExpr::Divide { numerator, .. } => self.contains_unresolved_hole(types, numerator),
             _ => false,
         }
@@ -247,6 +249,11 @@ impl IndexInferState {
                 divide_index_exact(types, numerator, divisor).unwrap_or_else(|_| {
                     types.intern_index(IndexExpr::Divide { numerator, divisor })
                 })
+            }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.canonicalize(types, base);
+                radix_types::scale_index(types, base, factor)
+                    .unwrap_or_else(|_| types.intern_index(IndexExpr::Scale { base, factor }))
             }
             _ => resolved,
         }
@@ -321,9 +328,11 @@ fn index_arithmetic_error(id: IndexId, types: &TypeTable) -> Option<IndexArithme
         IndexExpr::Tuple(dims) => dims
             .iter()
             .find_map(|dim| index_arithmetic_error(*dim, types)),
-        IndexExpr::Affine { base, .. } => radix_types::evaluate_index_dimension(id, types)
-            .err()
-            .or_else(|| index_arithmetic_error(*base, types)),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            radix_types::evaluate_index_dimension(id, types)
+                .err()
+                .or_else(|| index_arithmetic_error(*base, types))
+        }
         IndexExpr::Divide { numerator, .. } => radix_types::evaluate_index_dimension(id, types)
             .err()
             .or_else(|| index_arithmetic_error(*numerator, types)),

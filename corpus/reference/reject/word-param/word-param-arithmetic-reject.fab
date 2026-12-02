@@ -7,7 +7,7 @@ category = "word-param"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "E1309"
+diagnostic = "E1107"
 
 [case.expect]
 check_only = true

@@ -611,9 +611,7 @@ pub enum InterfaceTypeSnapshot {
     SizedNumeric(Primitive, NumericWidth),
     /// Raw bits at the stated width.
     Bits(radix_types::BitsWidth),
-    /// Multi-word value family (`verba<magnitudo N>` / `w1`–`w32`).
-    Words(InterfaceIndexSnapshot),
-    /// 4 KiB page-aligned buffer family (`paginae<magnitudo N>` / `p1`–`p32`).
+    /// 4 KiB page-aligned buffer family (`paginae[N]` / `p1`–`p32`).
     Pages(InterfaceIndexSnapshot),
     /// Wrapping integer word at the stated width.
     ModularWord(NumericWidth),
@@ -717,6 +715,13 @@ pub enum InterfaceIndexSnapshot {
         numerator: Box<InterfaceIndexSnapshot>,
         /// Strictly positive divisor; zero is rejected during snapshot/import arithmetic checks.
         divisor: u64,
+    },
+    /// Constant scalar multiplication (`32 * N` for symbolic `words[N]`).
+    Scale {
+        /// Scalar dimension multiplied by the constant factor.
+        base: Box<InterfaceIndexSnapshot>,
+        /// Multiplicative factor.
+        factor: u64,
     },
     /// Dimensions in axis order; empty is the rank-zero shape, not an unspecified shape.
     Tuple(Vec<InterfaceIndexSnapshot>),
@@ -1489,9 +1494,6 @@ fn snapshot_interface_type_inner(
             Ok(InterfaceTypeSnapshot::SizedNumeric(*primitive, *width))
         }
         Type::Bits(width) => Ok(InterfaceTypeSnapshot::Bits(*width)),
-        Type::Words { count } => Ok(InterfaceTypeSnapshot::Words(snapshot_interface_index(
-            *count, types, interner,
-        )?)),
         Type::Pages { count } => Ok(InterfaceTypeSnapshot::Pages(snapshot_interface_index(
             *count, types, interner,
         )?)),
@@ -1930,10 +1932,6 @@ fn import_interface_type_inner(
             Ok(types.sized_numeric(*primitive, *width))
         }
         InterfaceTypeSnapshot::Bits(width) => Ok(types.intern(Type::Bits(*width))),
-        InterfaceTypeSnapshot::Words(count) => {
-            let count = import_interface_index(count, types, interner)?;
-            Ok(types.words(count))
-        }
         InterfaceTypeSnapshot::Pages(count) => {
             let count = import_interface_index(count, types, interner)?;
             Ok(types.pages(count))
@@ -2640,6 +2638,14 @@ fn snapshot_interface_index(
                 divisor: *divisor,
             })
         }
+        IndexExpr::Scale { base, factor } => {
+            radix_types::evaluate_index_dimension(index_id, types)
+                .map_err(FileInterfaceError::InvalidIndexArithmetic)?;
+            Ok(InterfaceIndexSnapshot::Scale {
+                base: Box::new(snapshot_interface_index(*base, types, interner)?),
+                factor: *factor,
+            })
+        }
         IndexExpr::Add { .. } | IndexExpr::Subtract { .. } => {
             match radix_types::evaluate_index_dimension(index_id, types)
                 .map_err(FileInterfaceError::InvalidIndexArithmetic)?
@@ -2735,6 +2741,11 @@ fn import_interface_index(
         InterfaceIndexSnapshot::Divide { numerator, divisor } => {
             let numerator = import_interface_index(numerator, types, interner)?;
             radix_types::divide_index_exact(types, numerator, *divisor)
+                .map_err(FileInterfaceError::InvalidIndexArithmetic)
+        }
+        InterfaceIndexSnapshot::Scale { base, factor } => {
+            let base = import_interface_index(base, types, interner)?;
+            radix_types::scale_index(types, base, *factor)
                 .map_err(FileInterfaceError::InvalidIndexArithmetic)
         }
         InterfaceIndexSnapshot::RuntimeTensorParameterAxis { parameter, axis } => Ok(types

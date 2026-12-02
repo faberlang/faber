@@ -289,7 +289,6 @@ pub fn symbolic_int_in_types(
             | Type::BoundedBytes { .. }
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

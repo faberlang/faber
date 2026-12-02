@@ -2993,6 +2993,12 @@ impl TypeFormLevel {
     /// `saturating<int, lo ‥ hi>`). Semantically identical to `i64`; presentation
     /// alone keeps the `int` / `numerus` spelling.
     pub const RANGED_INT_WIDTH: Self = Self(6);
+    /// Short-form word shorthand (`w1`..`w32`). Semantically identical to
+    /// `bits[32 * N]`; presentation alone keeps the `wN` spelling.
+    pub const WORDS_SHORT: Self = Self(7);
+    /// Bracketed multi-word spelling (`words[N]`, la `verba[N]`). Semantically
+    /// identical to `bits[32 * N]`; presentation alone keeps the `words[N]` spelling.
+    pub const WORDS_LONG: Self = Self(8);
 }
 
 /// Written type syntax with access intent and local authored-form metadata.
@@ -3172,6 +3178,16 @@ pub enum TypeExprKind {
         width: Option<Box<ShapeExpr>>,
         /// Decimal scale `S` (`0..=18`, `10^S <= 2^(W - 1) - 1`, or symbolic `size` extent).
         scale: Box<ShapeExpr>,
+    },
+    /// Parameterized multi-word raw bits: `words[N]` (la `verba[N]`), unified with `bits[32 * N]`.
+    ParamWords {
+        /// Static word-count expression (`1..=2047` or symbolic `size` extent).
+        count: Box<ShapeExpr>,
+    },
+    /// Parameterized 4 KiB page-aligned buffer: `pages[N]` (la `paginae[N]`).
+    ParamPages {
+        /// Static page-count expression (`1..=65535` or symbolic `size` extent).
+        count: Box<ShapeExpr>,
     },
 }
 

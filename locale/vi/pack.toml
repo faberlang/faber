@@ -5300,25 +5300,13 @@ help = "dùng độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<
 message = "đối số kiểu {rejected} không phải là độ rộng từ máy cho tham số từ máy {param}"
 help = "truyền độ rộng căn chỉnh theo từ máy (w1..w32 hoặc `{verba}<{magnitudo} N>`) cho tham số tổng quát kiểu từ máy này"
 
-[diagnostics.E1309]
-message = "kiểu từ máy không hỗ trợ phép toán số học"
-help = "trích xuất một làn b32 bằng x[i] hoặc chuyển đổi bằng ↦ trước"
 
 [diagnostics.E1310]
 message = "số lượng từ máy {count} nằm ngoài phạm vi cho phép 1..=32"
 help = "dùng số lượng từ máy tĩnh từ 1 đến 32 (w1 đến w32, hoặc `{verba}<{magnitudo} N>`)"
 
-[diagnostics.E1311]
-message = "các toán hạng từ máy phải có cùng số lượng và không được trộn lẫn với số"
-help = "dùng hai giá trị có cùng độ rộng wN; wN không trộn lẫn được với số hoặc độ rộng khác"
 
-[diagnostics.E1312]
-message = "kiểu từ máy không có thứ tự toàn giá trị ngầm định"
-help = "so sánh từng làn b32 riêng lẻ hoặc chuyển đổi tường minh trước"
 
-[diagnostics.E1313]
-message = "kiểu từ máy không hỗ trợ dịch bit liên từ"
-help = "thay vào đó hãy dịch từng làn b32 riêng lẻ bằng x[i]"
 
 [diagnostics.E1314]
 message = "đích gọi không thể gọi được"

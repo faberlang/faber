@@ -1,19 +1,19 @@
-//! FHIR wire round-trip tests for `Type::Words` (schema 85).
+//! FHIR wire round-trip tests for unified `words[N]` ≡ `bits[32 * N]` and `<word W>` (schema 130).
 
 use crate::artifact::SCHEMA_VERSION;
 use crate::decode::{decode, encode};
 use crate::test_support::stub_artifact;
-use radix_types::{IndexExpr, Type, TypeTable};
+use radix_types::{BitsWidth, IndexExpr, Type, TypeTable};
 
 #[test]
 fn words_type_round_trips_through_fhir() {
-    const { assert!(SCHEMA_VERSION >= 85) };
+    const { assert!(SCHEMA_VERSION >= 130) };
     let mut types = TypeTable::new();
-    let count4 = types.intern_index(IndexExpr::Literal(4));
-    let w4 = types.words(count4);
+    let w4 = types.bits(BitsWidth::from_word_count(4).unwrap());
     let sym = radix_lexer::Symbol(0);
     let param_n = types.intern_index(IndexExpr::Param(sym));
-    let wn = types.words(param_n);
+    let scaled = radix_types::scale_index(&mut types, param_n, 32).unwrap();
+    let wn = types.symbolic_bits(scaled);
 
     let mut artifact = stub_artifact();
     artifact.types = types.snapshot();
@@ -22,9 +22,8 @@ fn words_type_round_trips_through_fhir() {
     assert_eq!(artifact, decoded);
 
     let restored = TypeTable::from_snapshot(decoded.types).expect("restore");
-    assert!(matches!(restored.get(w4), Type::Words { .. }));
-    assert!(matches!(restored.get(wn), Type::Words { .. }));
-    assert_eq!(restored.first_authored_words(), Some(count4));
+    assert_eq!(restored.get(w4), &Type::Bits(BitsWidth::Width(128)));
+    assert!(matches!(restored.get(wn), Type::SymbolicBits { .. }));
 }
 
 #[test]
@@ -34,10 +33,9 @@ fn word_param_constraint_round_trips_through_fhir() {
     use radix_syntax::GenericParamKind;
     use radix_types::{FuncSig, GenericParamDescriptor, GenericParamSort, TypeParamConstraint};
 
-    const { assert!(SCHEMA_VERSION >= 87) };
+    const { assert!(SCHEMA_VERSION >= 130) };
     let mut types = TypeTable::new();
-    let count8 = types.intern_index(IndexExpr::Literal(8));
-    let w8 = types.words(count8);
+    let w8 = types.bits(BitsWidth::from_word_count(8).unwrap());
     let sym = radix_lexer::Symbol(1);
     let param_ty = types.intern(Type::Param(sym));
     let fn_ty = types.function(FuncSig {

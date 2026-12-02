@@ -375,6 +375,31 @@ impl Parser {
             {
                 self.parse_param_decimal(name.span)?
             } else if path.len() == 1
+                && head_kind == Some(BuiltinTypeHead::Words)
+                && self.check(&TokenKind::LBracket)
+            {
+                form = TypeFormLevel::WORDS_LONG;
+                head_out = head_kind;
+                self.parse_param_words(name.span)?
+            } else if path.len() == 1
+                && head_kind == Some(BuiltinTypeHead::Pages)
+                && self.check(&TokenKind::LBracket)
+            {
+                head_out = head_kind;
+                self.parse_param_pages(name.span)?
+            } else if path.len() == 1
+                && matches!(
+                    head_kind,
+                    Some(BuiltinTypeHead::Words | BuiltinTypeHead::Pages)
+                )
+                && self.check(&TokenKind::LtAscii)
+            {
+                let (kind, level, recovered_head) =
+                    self.parse_retired_words_or_pages_angle(name, &authored_word, head_kind)?;
+                form = level;
+                head_out = recovered_head;
+                kind
+            } else if path.len() == 1
                 && matches!(
                     head_kind,
                     Some(BuiltinTypeHead::Primitive(
@@ -404,8 +429,9 @@ impl Parser {
                 head_out = head_kind;
                 self.parse_angle_type_args(name, path, &name_str, head_kind)?
             } else if path.len() == 1 {
-                if radix_types::numeric_width::is_standalone_width_name(&name_str)
-                    || radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some()
+                if radix_types::numeric_width::parse_words_sugar_count(&name_str).is_some() {
+                    form = TypeFormLevel::WORDS_SHORT;
+                } else if radix_types::numeric_width::is_standalone_width_name(&name_str)
                     || radix_types::numeric_width::parse_pages_sugar_count(&name_str).is_some()
                 {
                     form = TypeFormLevel::SHORT;
@@ -878,6 +904,135 @@ impl Parser {
             ret,
             err,
         })
+    }
+
+    /// Parse a single multi-word extent `words[N]` (`verba[N]`); count bounds (`1..=2047`) are checked at lowering.
+    fn parse_param_words(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let count = dims.len();
+        if count == 1
+            && let Some(word_count) = dims.into_iter().next()
+        {
+            return Ok(TypeExprKind::ParamWords {
+                count: Box::new(word_count),
+            });
+        }
+        Err(ParseError::from_id(
+            DiagnosticId::ParamWordsArity,
+            ParseErrorKind::TypeInvalid,
+            span,
+        )
+        .with_arg("count", count.to_string()))
+    }
+
+    /// Parse a single page-buffer extent `pages[N]` (`paginae[N]`); count bounds (`1..=65535`) are checked at lowering.
+    fn parse_param_pages(&mut self, head_span: Span) -> Result<TypeExprKind, ParseError> {
+        let dims = self.parse_shape_dimensions()?;
+        let span = head_span.merge(self.previous_span());
+        let count = dims.len();
+        if count == 1
+            && let Some(page_count) = dims.into_iter().next()
+        {
+            return Ok(TypeExprKind::ParamPages {
+                count: Box::new(page_count),
+            });
+        }
+        Err(ParseError::from_id(
+            DiagnosticId::ParamPagesArity,
+            ParseErrorKind::TypeInvalid,
+            span,
+        )
+        .with_arg("count", count.to_string()))
+    }
+
+    /// Reject the retired angle-bracket spelling `words<size N>` / `pages<size N>`.
+    ///
+    /// Consumes the angle-bracketed argument list cleanly, emits
+    /// [`DiagnosticId::WordsPagesAngleSyntaxRetired`], and recovers as `ParamWords` /
+    /// `ParamPages` when a single extent can be extracted so later phases do not cascade.
+    fn parse_retired_words_or_pages_angle(
+        &mut self,
+        name: Ident,
+        authored_word: &str,
+        head_kind: Option<BuiltinTypeHead>,
+    ) -> Result<(TypeExprKind, TypeFormLevel, Option<BuiltinTypeHead>), ParseError> {
+        self.expect_issue(&TokenKind::LtAscii, DiagnosticId::NumericWrapperStart)?;
+        let mut args = Vec::new();
+        if !self.check(&TokenKind::GtAscii) {
+            loop {
+                args.push(self.parse_type_argument()?);
+                if !self.consume_item_separator(&TokenKind::GtAscii, "type_parameters")? {
+                    break;
+                }
+            }
+        }
+        self.expect_issue(&TokenKind::GtAscii, DiagnosticId::TypeArgumentsEnd)?;
+        let span = name.span.merge(self.previous_span());
+
+        let is_words = head_kind == Some(BuiltinTypeHead::Words);
+        let recovered_shape = match args.as_slice() {
+            [GenericArgExpr::Size(shape)] => Some(shape.clone()),
+            [GenericArgExpr::Name(ident)] => Some(ShapeExpr::Var(ident.clone())),
+            [
+                GenericArgExpr::Type(TypeExpr {
+                    kind: TypeExprKind::Named(ident, nested),
+                    ..
+                }),
+            ] if nested.is_empty() => Some(ShapeExpr::Var(ident.clone())),
+            _ => None,
+        };
+        let rendered_extent = match recovered_shape.as_ref() {
+            Some(ShapeExpr::Literal(n)) => n.to_string(),
+            Some(ShapeExpr::Var(ident)) => self.interner.resolve(ident.name).to_owned(),
+            Some(ShapeExpr::Lift(extent)) => match &**extent {
+                radix_syntax::LiftExtent::Name(ident) => {
+                    self.interner.resolve(ident.name).to_owned()
+                }
+                _ => "N".to_owned(),
+            },
+            _ => "N".to_owned(),
+        };
+        let form = format!("{authored_word}<…>");
+        let replacement = format!("{authored_word}[{rendered_extent}]");
+        let already_reported = self.errors.iter().any(|err| {
+            err.span == span
+                && err.diagnostic_id == Some(DiagnosticId::WordsPagesAngleSyntaxRetired)
+        });
+        if !already_reported {
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::WordsPagesAngleSyntaxRetired,
+                    ParseErrorKind::TypeInvalid,
+                    span,
+                )
+                .with_arg("form", form)
+                .with_arg("replacement", replacement),
+            );
+        }
+        if let Some(shape) = recovered_shape {
+            let kind = if is_words {
+                TypeExprKind::ParamWords {
+                    count: Box::new(shape),
+                }
+            } else {
+                TypeExprKind::ParamPages {
+                    count: Box::new(shape),
+                }
+            };
+            let level = if is_words {
+                TypeFormLevel::WORDS_LONG
+            } else {
+                TypeFormLevel::LONG
+            };
+            Ok((kind, level, head_kind))
+        } else {
+            Ok((
+                TypeExprKind::Named(name, Vec::new()),
+                TypeFormLevel::LONG,
+                head_kind,
+            ))
+        }
     }
 
     /// Parse a single raw-bits width `bits[W]`; width bounds (`1..=64`) are checked at lowering.

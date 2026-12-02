@@ -311,7 +311,11 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     let map_str_int = types.map(str_ty, int_ty);
     let set_str = types.set(str_ty);
     let opt_int = types.option(int_ty);
-    let words_n = types.words(n_param);
+    let words_n_width = types.intern_index(IndexExpr::Scale {
+        base: n_param,
+        factor: 32,
+    });
+    let words_n = types.symbolic_bits(words_n_width);
     let pages_n = types.pages(n_param);
     let instant_ms = types.sized_instans(InstansPrecision::Millis);
     let trap_f32 = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
@@ -354,8 +358,8 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(bool_ty, &en), "bool");
     assert_eq!(fmt(float_ty, &en), "float");
     assert_eq!(fmt(opt_int, &en), "int ∪ none");
-    assert_eq!(fmt(words_n, &en), "words<size N>");
-    assert_eq!(fmt(pages_n, &en), "pages<size N>");
+    assert_eq!(fmt(words_n, &en), "words[size N]");
+    assert_eq!(fmt(pages_n, &en), "pages[size N]");
     assert_eq!(fmt(instant_ms, &en), "instant<ms>");
     assert_eq!(fmt(trap_f32, &en), "trapping<f32>");
     assert_eq!(fmt(wrap_range, &en), "wrapping<u32, 0 … 5>");
@@ -372,8 +376,8 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(bool_ty, &la), "bivalens");
     assert_eq!(fmt(float_ty, &la), "fractus");
     assert_eq!(fmt(opt_int, &la), "numerus ∪ nihil");
-    assert_eq!(fmt(words_n, &la), "verba<magnitudo N>");
-    assert_eq!(fmt(pages_n, &la), "paginae<magnitudo N>");
+    assert_eq!(fmt(words_n, &la), "verba[magnitudo N]");
+    assert_eq!(fmt(pages_n, &la), "paginae[magnitudo N]");
     assert_eq!(fmt(instant_ms, &la), "instans<ms>");
     assert_eq!(fmt(trap_f32, &la), "exactus<f32>");
     assert_eq!(fmt(wrap_range, &la), "modulus<u32, 0 … 5>");
@@ -397,6 +401,10 @@ fn format_faber_type_for_locale_avoids_latin_leaks_in_non_latin_packs() {
     let str_ty = types.primitive(Primitive::String);
     let bool_ty = types.primitive(Primitive::Bool);
     let float_ty = types.primitive(Primitive::Float);
+    let words_n_idx = types.intern_index(IndexExpr::Scale {
+        base: n_param,
+        factor: 32,
+    });
     let samples = [
         types.array(int_ty),
         types.bounded_textus(n64),
@@ -405,7 +413,7 @@ fn format_faber_type_for_locale_avoids_latin_leaks_in_non_latin_packs() {
         bool_ty,
         float_ty,
         types.option(int_ty),
-        types.words(n_param),
+        types.symbolic_bits(words_n_idx),
         types.pages(n_param),
         types.sized_instans(InstansPrecision::Millis),
     ];

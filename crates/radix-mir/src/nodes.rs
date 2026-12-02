@@ -889,7 +889,6 @@ impl MirAggregateKind {
             | Self::Interval { .. }
             | Self::Vector
             | Self::Matrix
-            | Self::Words
             | Self::Pages
             | Self::Complex => None,
         }
@@ -2578,9 +2577,7 @@ pub enum MirAggregateKind {
     Struct(DefId),
     /// Variant-constructor definition, not the parent enum; payload schema comes from the context.
     EnumVariant(DefId),
-    /// Multi-word bit container zero-initialization (`w1`–`w32` / `words<size N>`).
-    Words,
-    /// 4 KiB page-aligned buffer zero-initialization (`p1`–`p32` / `pages<size N>`).
+    /// 4 KiB page-aligned buffer zero-initialization (`p1`–`p32` / `pages[N]`).
     Pages,
     /// Complex value `[re, im]` construction (`complex<T>` / `cf32` / `cf64`).
     Complex,

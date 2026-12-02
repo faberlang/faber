@@ -262,7 +262,6 @@ impl CallTypeUnifier<'_> {
             (Type::BoundedString { capacity: fc }, Type::BoundedString { capacity: ac })
             | (Type::BoundedAscii { capacity: fc }, Type::BoundedAscii { capacity: ac })
             | (Type::BoundedBytes { capacity: fc }, Type::BoundedBytes { capacity: ac })
-            | (Type::Words { count: fc }, Type::Words { count: ac })
             | (Type::Pages { count: fc }, Type::Pages { count: ac }) => {
                 self.unify_index(*fc, *ac);
             }
@@ -336,7 +335,6 @@ fn type_contains_symbolic(ty: TypeId, types: &TypeTable) -> bool {
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_contains_symbolic(*capacity, types),
         Type::WitnessRangedInt { lo, hi, .. } => {
             index_contains_symbolic(*lo, types) || index_contains_symbolic(*hi, types)
@@ -402,7 +400,9 @@ fn index_contains_symbolic(index: IndexId, types: &TypeTable) -> bool {
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => true,
-        IndexExpr::Affine { base, .. } => index_contains_symbolic(*base, types),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_symbolic(*base, types)
+        }
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_contains_symbolic(*lhs, types) || index_contains_symbolic(*rhs, types)
         }

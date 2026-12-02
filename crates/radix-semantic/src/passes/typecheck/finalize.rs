@@ -392,10 +392,6 @@ impl TypeChecker<'_> {
                 let capacity = self.canonicalize_index(capacity);
                 self.types.bounded_octeti(capacity)
             }
-            Type::Words { count } => {
-                let count = self.canonicalize_index(count);
-                self.types.words(count)
-            }
             Type::Pages { count } => {
                 let count = self.canonicalize_index(count);
                 self.types.pages(count)
@@ -638,7 +634,6 @@ impl TypeChecker<'_> {
                 Type::BoundedAscii { .. }
                 | Type::BoundedString { .. }
                 | Type::BoundedBytes { .. }
-                | Type::Words { .. }
                 | Type::Pages { .. }
                 | Type::BoundedArray { .. } => {
                     radix_diagnostics::DiagnosticId::BoundedCapacityUnsolved

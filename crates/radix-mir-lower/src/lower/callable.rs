@@ -943,7 +943,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
         }
         match types.get_index(index) {
             IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => output.push(*binding),
-            IndexExpr::Affine { base, .. } => visit_index(types, *base, seen, output),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => visit_index(types, *base, seen, output),
             IndexExpr::Divide { numerator, .. } => visit_index(types, *numerator, seen, output),
             IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                 visit_index(types, *lhs, seen, output);
@@ -993,7 +993,10 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 visit_type(types, *element, seen_types, seen_indices, output);
                 visit_index(types, *capacity, seen_indices, output);
             }
-            Type::BoundedString { capacity } | Type::BoundedAscii { capacity } | Type::BoundedBytes { capacity } => {
+            Type::BoundedString { capacity }
+            | Type::BoundedAscii { capacity }
+            | Type::BoundedBytes { capacity }
+            | Type::Pages { count: capacity } => {
                 visit_index(types, *capacity, seen_indices, output);
             }
             Type::SymbolicFloat { sign, exp, mant } => {
@@ -1059,8 +1062,6 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
             | Type::TensorEdgePolicy(_)
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
-            | Type::Words { .. }
-            | Type::Pages { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

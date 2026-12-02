@@ -148,7 +148,9 @@ fn definite_extent(checker: &TypeChecker<'_>, extent: IndexId) -> bool {
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. } => true,
-        IndexExpr::Affine { base, .. } => definite_extent(checker, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            definite_extent(checker, *base)
+        }
         IndexExpr::Divide { numerator, divisor } => {
             *divisor != 0 && definite_extent(checker, *numerator)
         }

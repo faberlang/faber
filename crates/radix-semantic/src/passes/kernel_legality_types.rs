@@ -194,7 +194,6 @@ impl Walk<'_> {
             Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::SizedNumeric(..)
             | Type::SymbolicFloat { .. }

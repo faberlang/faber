@@ -1082,19 +1082,19 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
                 .to_owned(),
         ),
         "word_param_type_arg_not_word" => Some(
-            "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
+            "pass a 32-bit-multiple bits width (b32, b64, w1..w32, words[N], or bits[32 * N]) for this word generic parameter"
                 .to_owned(),
         ),
         "word_param_default_not_word" => Some(
-            "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+            "use a 32-bit-multiple bits width (b32, b64, w1..w32, words[N], or bits[32 * N]) as the default for a word generic parameter"
                 .to_owned(),
         ),
         "page_param_type_arg_not_page" => Some(
-            "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+            "pass a page-aligned buffer width (p1..p32 or pages[N]) for this page generic parameter"
                 .to_owned(),
         ),
         "page_param_default_not_page" => Some(
-            "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+            "use a page-aligned buffer width (p1..p32 or pages[N]) as the default for a page generic parameter"
                 .to_owned(),
         ),
         "decimal_param_type_arg_not_decimal" => Some(
@@ -1202,22 +1202,10 @@ fn semantic_invalid_operand_types_help(args: &[DiagnosticArg]) -> Option<String>
             Some("write a literal that fits in the bits width, such as 0xff for a b8".to_owned())
         }
         "words_count_out_of_range" => Some(
-            "use a static word count from 1 to 32 (w1 through w32, or words<size N>)".to_owned(),
-        ),
-        "words_arithmetic_refused" => Some(
-            "words have no arithmetic; extract or convert a lane/scalar with [i] or ↦ first".to_owned(),
-        ),
-        "words_ordering_refused" => Some(
-            "words have no implicit ordering; compare individual b32 lanes or convert explicitly first".to_owned(),
-        ),
-        "words_shift_refused" => Some(
-            "words have no cross-word shift; shift individual b32 lanes with x[i] instead".to_owned(),
-        ),
-        "words_operand_mismatch" => Some(
-            "use two values of the same wN width; a wN does not mix with numbers or other widths".to_owned(),
+            "use a static word count in 1..=2047 (words[N]) or shorthand w1..w32".to_owned(),
         ),
         "pages_count_out_of_range" => Some(
-            "use a static page count from 1 to 32 (p1 through p32, or pages<size N>)".to_owned(),
+            "use a static page count in 1..=65535 (pages[N]) or shorthand p1..p32".to_owned(),
         ),
         "pages_arithmetic_refused" => Some(
             "pages have no arithmetic; extract a w32 block with x[i] or convert with ↦ first".to_owned(),

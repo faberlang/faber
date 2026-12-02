@@ -156,6 +156,9 @@ pub enum IndexExpr {
     /// Difference of two natural-number index terms (`W - S`).
     /// Appended to preserve earlier serialized discriminants.
     Subtract { lhs: IndexId, rhs: IndexId },
+    /// Multiply a natural-number index term by a positive natural constant (`32 * N`).
+    /// Appended to preserve earlier serialized discriminants.
+    Scale { base: IndexId, factor: u64 },
 }
 
 /// Failure while evaluating or constructing natural-number index arithmetic.
@@ -238,6 +241,14 @@ pub fn evaluate_index_dimension(
             };
             lhs.checked_sub(rhs)
                 .ok_or(IndexArithmeticError::Negative)
+                .map(Some)
+        }
+        IndexExpr::Scale { base, factor } => {
+            let Some(base) = evaluate_index_dimension(*base, types)? else {
+                return Ok(None);
+            };
+            base.checked_mul(*factor)
+                .ok_or(IndexArithmeticError::Overflow)
                 .map(Some)
         }
         IndexExpr::Param(_)
@@ -342,10 +353,10 @@ pub fn add_index_terms(
         return Err(IndexArithmeticError::NotScalar);
     }
     if let IndexExpr::Literal(c) = types.get_index(rhs) {
-        return compose_index_affine_constant(types, lhs, i128::from(*c));
+        return add_index_constant(types, lhs, i128::from(*c));
     }
     if let IndexExpr::Literal(c) = types.get_index(lhs) {
-        return compose_index_affine_constant(types, rhs, i128::from(*c));
+        return add_index_constant(types, rhs, i128::from(*c));
     }
     let term = types.intern_index(IndexExpr::Add { lhs, rhs });
     match evaluate_index_dimension(term, types)? {
@@ -374,7 +385,7 @@ pub fn subtract_index_terms(
         return Err(IndexArithmeticError::NotScalar);
     }
     if let IndexExpr::Literal(c) = types.get_index(rhs) {
-        return compose_index_affine_constant(types, lhs, -i128::from(*c));
+        return add_index_constant(types, lhs, -i128::from(*c));
     }
     let term = types.intern_index(IndexExpr::Subtract { lhs, rhs });
     match evaluate_index_dimension(term, types)? {
@@ -468,6 +479,12 @@ fn collect_linear_terms(
             collect_linear_terms(*lhs, sign, types, terms, constant)
                 && collect_linear_terms(*rhs, -sign, types, terms, constant)
         }
+        IndexExpr::Scale { base, factor } => {
+            let Some(scaled) = i128::from(*factor).checked_mul(sign) else {
+                return false;
+            };
+            collect_linear_terms(*base, scaled, types, terms, constant)
+        }
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
         | IndexExpr::Divide { .. }
@@ -476,6 +493,44 @@ fn collect_linear_terms(
             true
         }
         IndexExpr::Tuple(_) | IndexExpr::LengthRange { .. } | IndexExpr::Unspecified => false,
+    }
+}
+
+/// Scale an index term by a positive constant, folding known literals and nested scales.
+///
+/// # Errors
+/// Returns an error for non-scalar terms or overflowing concrete arithmetic.
+pub fn scale_index(
+    types: &mut crate::TypeTable,
+    base: IndexId,
+    factor: u64,
+) -> Result<IndexId, IndexArithmeticError> {
+    if factor == 1 {
+        return Ok(base);
+    }
+    match evaluate_index_dimension(base, types)? {
+        Some(value) => {
+            let scaled = value
+                .checked_mul(factor)
+                .ok_or(IndexArithmeticError::Overflow)?;
+            Ok(types.intern_index(IndexExpr::Literal(scaled)))
+        }
+        None => {
+            if let IndexExpr::Scale {
+                base: inner,
+                factor: inner_factor,
+            } = *types.get_index(base)
+            {
+                let combined = inner_factor
+                    .checked_mul(factor)
+                    .ok_or(IndexArithmeticError::Overflow)?;
+                return Ok(types.intern_index(IndexExpr::Scale {
+                    base: inner,
+                    factor: combined,
+                }));
+            }
+            Ok(types.intern_index(IndexExpr::Scale { base, factor }))
+        }
     }
 }
 
@@ -550,7 +605,8 @@ pub fn i64s_from_literal_index(index_id: IndexId, types: &crate::TypeTable) -> O
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => Some(vec![
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => Some(vec![
             i64::try_from(evaluate_index_dimension(index_id, types).ok()??).ok()?,
         ]),
         IndexExpr::Tuple(dims) => dims
@@ -641,6 +697,7 @@ fn dims_from_shape(shape_id: IndexId, types: &crate::TypeTable) -> Vec<IndexId> 
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Infer(_) => vec![shape_id],
         IndexExpr::Unspecified => vec![],
     }

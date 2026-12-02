@@ -581,7 +581,6 @@ pub(super) fn portable_tensor_edge_type_identity(
         | Type::Range(..)
         // Bits have no tensor-edge provider identity.
         | Type::Bits(_)
-        | Type::Words { .. }
         | Type::Pages { .. }
         | Type::Complex(_)
         | Type::SymbolicFloat { .. }
@@ -643,6 +642,7 @@ fn portable_tensor_edge_shape_identity(types: &TypeTable, shape: IndexId) -> Opt
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }

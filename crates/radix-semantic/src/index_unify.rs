@@ -240,6 +240,36 @@ impl<'a> IndexUnifier<'a> {
                 self.unify_divide_inverse(numerator, divisor, value)?;
                 Ok(a)
             }
+            (
+                IndexExpr::Scale {
+                    base: a_base,
+                    factor: a_factor,
+                },
+                IndexExpr::Scale {
+                    base: b_base,
+                    factor: b_factor,
+                },
+            ) if a_factor == b_factor => {
+                let base = self.unify(a_base, b_base)?;
+                radix_types::scale_index(self.types, base, a_factor)
+                    .map_err(|_| IndexUnifyError::Mismatch)
+            }
+            (IndexExpr::Scale { base, factor }, IndexExpr::Literal(value)) => {
+                if factor == 0 || value % factor != 0 {
+                    return Err(IndexUnifyError::Mismatch);
+                }
+                let expected = self.types.intern_index(IndexExpr::Literal(value / factor));
+                self.unify(base, expected)?;
+                Ok(b)
+            }
+            (IndexExpr::Literal(value), IndexExpr::Scale { base, factor }) => {
+                if factor == 0 || value % factor != 0 {
+                    return Err(IndexUnifyError::Mismatch);
+                }
+                let expected = self.types.intern_index(IndexExpr::Literal(value / factor));
+                self.unify(base, expected)?;
+                Ok(a)
+            }
             (IndexExpr::Tuple(a_dims), IndexExpr::Tuple(b_dims)) => {
                 if a_dims.len() != b_dims.len() {
                     return Err(IndexUnifyError::Mismatch);
@@ -447,7 +477,9 @@ impl<'a> IndexUnifier<'a> {
                 let dims = dims.clone();
                 dims.into_iter().any(|dim| self.occurs_in(var, dim))
             }
-            IndexExpr::Affine { base, .. } => self.occurs_in(var, *base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.occurs_in(var, *base)
+            }
             IndexExpr::Divide { numerator, .. } => self.occurs_in(var, *numerator),
             _ => false,
         };
@@ -464,7 +496,7 @@ fn contains_invalid_arithmetic(id: IndexId, types: &TypeTable) -> bool {
         IndexExpr::Tuple(dims) => dims
             .iter()
             .any(|dim| contains_invalid_arithmetic(*dim, types)),
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             radix_types::evaluate_index_dimension(id, types).is_err()
                 || contains_invalid_arithmetic(*base, types)
         }

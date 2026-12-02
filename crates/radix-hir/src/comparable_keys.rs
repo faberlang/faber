@@ -550,7 +550,6 @@ impl<'a> ComparableParamCollector<'a> {
             | Type::BoundedBytes { .. }
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

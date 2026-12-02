@@ -199,15 +199,20 @@
 # translated packs budget the absent translations.
 # 2026-12-02: retired E1296 (U64SignedArithmeticRequiresConversion, message + help);
 # dropped from all 13 packs (no absent-rows budget changes needed).
+# 2026-12-02: retired E1309, E1311, E1312, E1313 (words_arithmetic_refused,
+# words_operand_mismatch, words_ordering_refused, words_shift_refused) dropped
+# from all 13 packs; +10 each for E1813..E1817 (ParamWordsArity, ParamPagesArity,
+# WordsPagesAngleSyntaxRetired, ParamWordsExtentNotStatic, ParamPagesExtentNotStatic;
+# message + help each) carried by en/la while translated packs budget absent rows.
 [budget]
-ar = 324
-hi = 324
-"th-TH" = 324
-vi = 324
-"zh-Hans" = 324
-"zh-Hant" = 324
-es = 324
-"pt-BR" = 324
-de = 324
-fr = 324
-ru = 324
+ar = 334
+hi = 334
+"th-TH" = 334
+vi = 334
+"zh-Hans" = 334
+"zh-Hant" = 334
+es = 334
+"pt-BR" = 334
+de = 334
+fr = 334
+ru = 334

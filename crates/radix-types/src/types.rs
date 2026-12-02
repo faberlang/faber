@@ -133,11 +133,6 @@ pub struct TypeTable {
     /// Updated on every `intern` that inserts a `ModularWord` when unset. Snapshot
     /// restore recomputes from the types arena so the flag stays consistent.
     first_modular_word: Option<NumericWidth>,
-    /// First interned [`Type::Words`] count, if any.
-    ///
-    /// Updated on every `intern` that inserts a `Words` when unset. Snapshot
-    /// restore recomputes from the types arena so the flag stays consistent.
-    first_authored_words: Option<IndexId>,
     /// First interned [`Type::Pages`] count, if any.
     ///
     /// Updated on every `intern` that inserts a `Pages` when unset. Snapshot
@@ -346,7 +341,6 @@ impl TypeTable {
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
             first_modular_word: None,
-            first_authored_words: None,
             first_authored_pages: None,
             first_authored_non_native_int: None,
             first_wide_int: None,
@@ -460,11 +454,11 @@ impl TypeTable {
             return BitsWidth::from_bits(width);
         }
         let first_wide = self.first_wide_bits?;
-        if first_wide.bits_u16() != 128 {
+        if first_wide.bits_u16() < 128 {
             return Some(first_wide);
         }
         self.types.iter().find_map(|ty| match ty {
-            Type::Bits(width) if width.bits_u16() > 64 && width.bits_u16() != 128 => Some(*width),
+            Type::Bits(width) if width.bits_u16() > 64 && width.bits_u16() < 128 => Some(*width),
             _ => None,
         })
     }
@@ -485,11 +479,6 @@ impl TypeTable {
             && let Type::ModularWord(width) = &ty
         {
             self.first_modular_word = Some(*width);
-        }
-        if self.first_authored_words.is_none()
-            && let Type::Words { count } = &ty
-        {
-            self.first_authored_words = Some(*count);
         }
         if self.first_authored_pages.is_none()
             && let Type::Pages { count } = &ty
@@ -535,14 +524,6 @@ impl TypeTable {
     #[must_use]
     pub fn first_modular_word_width(&self) -> Option<NumericWidth> {
         self.first_modular_word
-    }
-
-    /// Word count of the first interned [`Type::Words`] type, if any.
-    ///
-    /// O(1) probe used by backend rejection (`words_gate`).
-    #[must_use]
-    pub fn first_authored_words(&self) -> Option<IndexId> {
-        self.first_authored_words
     }
 
     /// Page count of the first interned [`Type::Pages`] type, if any.
@@ -691,20 +672,6 @@ impl TypeTable {
         found
     }
 
-    /// Find an already-interned `Type::Words { count }` with literal `count`.
-    #[must_use]
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn find_words_literal(&self, count: u64) -> Option<TypeId> {
-        self.types.iter().enumerate().find_map(|(index, existing)| {
-            matches!(
-                existing,
-                Type::Words { count: c }
-                    if matches!(self.get_index(*c), IndexExpr::Literal(n) if *n == count)
-            )
-            .then_some(TypeId(index as u32))
-        })
-    }
-
     /// The interned type at `id`.
     ///
     /// # Panics
@@ -816,7 +783,6 @@ impl TypeTable {
         }
         let mut intern_map = FxHashMap::default();
         let mut first_modular_word = None;
-        let mut first_authored_words = None;
         let mut first_authored_pages = None;
         let mut first_authored_non_native_int = None;
         let mut first_wide_int = None;
@@ -833,11 +799,6 @@ impl TypeTable {
                 && let Type::ModularWord(width) = ty
             {
                 first_modular_word = Some(*width);
-            }
-            if first_authored_words.is_none()
-                && let Type::Words { count } = ty
-            {
-                first_authored_words = Some(*count);
             }
             if first_authored_pages.is_none()
                 && let Type::Pages { count } = ty
@@ -890,7 +851,6 @@ impl TypeTable {
             assignable_memo: RefCell::new(FxHashMap::default()),
             find_equal_memo: RefCell::new(FxHashMap::default()),
             first_modular_word,
-            first_authored_words,
             first_authored_pages,
             first_authored_non_native_int,
             first_wide_int,
@@ -1011,7 +971,6 @@ impl TypeTable {
                 | Type::BoundedBytes { .. }
                 | Type::SizedNumeric(_, _)
                 | Type::Bits(_)
-                | Type::Words { .. }
                 | Type::Pages { .. }
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
@@ -1760,6 +1719,16 @@ impl TypeTable {
                     rhs: b_rhs,
                 },
             ) => self.index_equals(*a_lhs, *b_lhs) && self.index_equals(*a_rhs, *b_rhs),
+            (
+                IndexExpr::Scale {
+                    base: a_base,
+                    factor: a_factor,
+                },
+                IndexExpr::Scale {
+                    base: b_base,
+                    factor: b_factor,
+                },
+            ) => a_factor == b_factor && self.index_equals(*a_base, *b_base),
             (IndexExpr::Infer(va), IndexExpr::Infer(vb)) => va == vb,
             (IndexExpr::Unspecified, IndexExpr::Unspecified) => true,
             (IndexExpr::Tuple(a_dims), IndexExpr::Tuple(b_dims)) => {
@@ -1969,12 +1938,7 @@ impl TypeTable {
         self.intern(Type::Bits(width))
     }
 
-    /// Allocate a multi-word `verba<magnitudo N>` / `wN` type.
-    pub fn words(&mut self, count: IndexId) -> TypeId {
-        self.intern(Type::Words { count })
-    }
-
-    /// Allocate a 4 KiB page-aligned buffer `paginae<magnitudo N>` / `pN` type.
+    /// Allocate a 4 KiB page-aligned buffer `paginae[N]` / `pN` type.
     pub fn pages(&mut self, count: IndexId) -> TypeId {
         self.intern(Type::Pages { count })
     }
@@ -2433,7 +2397,6 @@ impl TypeTable {
             (Type::BoundedString { capacity: ac }, Type::BoundedString { capacity: bc })
             | (Type::BoundedAscii { capacity: ac }, Type::BoundedAscii { capacity: bc })
             | (Type::BoundedBytes { capacity: ac }, Type::BoundedBytes { capacity: bc })
-            | (Type::Words { count: ac }, Type::Words { count: bc })
             | (Type::Pages { count: ac }, Type::Pages { count: bc }) => self.index_equals(*ac, *bc),
             (Type::PromiseFailable(at, ae), Type::PromiseFailable(bt, be)) => {
                 self.equals(*at, *bt) && self.equals(*ae, *be)
@@ -2966,7 +2929,6 @@ impl TypeTable {
                 Type::BoundedBytes { capacity: from_cap },
                 Type::BoundedBytes { capacity: to_cap },
             )
-            | (Type::Words { count: from_cap }, Type::Words { count: to_cap })
             | (Type::Pages { count: from_cap }, Type::Pages { count: to_cap }) => {
                 self.index_equals(*from_cap, *to_cap)
             }
@@ -3207,17 +3169,11 @@ pub enum Type {
     /// Sized `numerus<W>` or `fractus<W>` primitive.
     SizedNumeric(Primitive, NumericWidth),
 
-    /// Raw bits `b8` / `b16` / `b32` / `b64`: not a number, no widening to or
+    /// Raw bits `b8`..`b512` / `bits[W]` / `w1`..`w32` / `words[N]`: not a number, no widening to or
     /// from any numeric type or other width. Equal only to the same width.
     Bits(BitsWidth),
 
-    /// 32-bit word-aligned multi-word value family (`verba<magnitudo N>`, `w1`..`w32`).
-    /// Value-class (not an aliasing container), backed uniformly by `N` 32-bit words.
-    Words {
-        count: IndexId,
-    },
-
-    /// 4 KiB page-aligned buffer family (`paginae<magnitudo N>`, `p1`..`p32`).
+    /// 4 KiB page-aligned buffer family (`paginae[N]`, `p1`..`p32`).
     /// Buffer-class (aliasing container / bounded buffer), backed by `N` 4 KiB pages
     /// (`32 * N` `w32` blocks / `1024 * N` `b32` words / `4096 * N` bytes).
     Pages {
@@ -3467,7 +3423,7 @@ impl Hash for Type {
                 w.hash(state);
             }
             Self::Bits(w) => w.hash(state),
-            Self::Words { count } | Self::Pages { count } => count.hash(state),
+            Self::Pages { count } => count.hash(state),
             Self::ModularWord(w) | Self::SaturatingWord(w) => w.hash(state),
             Self::RangedInt {
                 policy,
@@ -4652,7 +4608,7 @@ fn index_refs_in_bounds(expr: &IndexExpr, indices_len: usize) -> bool {
     let index_in_bounds = |id: &IndexId| (id.0 as usize) < indices_len;
     match expr {
         IndexExpr::Tuple(dims) => dims.iter().all(index_in_bounds),
-        IndexExpr::Affine { base, .. } => index_in_bounds(base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => index_in_bounds(base),
         IndexExpr::Divide { numerator, .. } => index_in_bounds(numerator),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_in_bounds(lhs) && index_in_bounds(rhs)
@@ -4732,7 +4688,6 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_in_bounds(capacity),
         Type::SymbolicFloat { sign, exp, mant } => {
             index_in_bounds(sign) && index_in_bounds(exp) && index_in_bounds(mant)

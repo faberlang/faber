@@ -5300,25 +5300,13 @@ help = "请使用字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）作为
 message = "类型实参 {rejected} 不是字参数 {param} 的有效字宽度"
 help = "请为此字泛型参数传入字对齐宽度（w1..w32 或 `{verba}<{magnitudo} N>`）"
 
-[diagnostics.E1309]
-message = "字类型不支持算术运算"
-help = "请先通过 x[i] 提取 b32 通道，或使用 ↦ 进行转换"
 
 [diagnostics.E1310]
 message = "字数量 {count} 超出允许范围 1..=32"
 help = "请使用 1 到 32 之间的静态字数量（w1 到 w32，或 `{verba}<{magnitudo} N>`）"
 
-[diagnostics.E1311]
-message = "字操作数必须具有相同的字数，且不能与数值混用"
-help = "请使用两个相同 wN 宽度的值；wN 不能与数值或其他宽度混用"
 
-[diagnostics.E1312]
-message = "字类型不支持隐式整体比较排序"
-help = "请分别比较各个 b32 通道，或先进行显式转换"
 
-[diagnostics.E1313]
-message = "字类型不支持跨字移位"
-help = "请改用 x[i] 对单个 b32 通道执行移位"
 
 [diagnostics.E1314]
 message = "被调用对象不可调用"

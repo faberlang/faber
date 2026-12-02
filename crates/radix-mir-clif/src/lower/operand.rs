@@ -218,23 +218,45 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("pages index representation"));
                 }
                 let index = self.integer_index_for_operand(index, index_val, index_rep)?;
+                let out_slot = self.alloc_wide_stack_slot(1024);
                 current = self
-                    .call_runtime(&abi::PAGES_GET, &[current, index])?
+                    .call_runtime(&abi::PAGES_GET, &[current, index, out_slot])?
                     .ok_or_else(|| Decline::new("pages index result"))?;
-                current_rep = Rep::Words;
+                current_rep = Rep::Bits(radix_types::BitsWidth::Width(1024));
                 continue;
             }
-            if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::Words) =
-                (projection, current_rep)
+            if let (
+                MirProjection::Index(index) | MirProjection::ProvenIndex(index),
+                Rep::Bits(width),
+            ) = (projection, current_rep)
+                && let Some(word_count) = width.word_count()
             {
                 let (index_val, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::Int {
                     return Err(Decline::new("words index representation"));
                 }
                 let index = self.integer_index_for_operand(index, index_val, index_rep)?;
-                current = self
-                    .call_runtime(&abi::WORDS_GET, &[current, index])?
-                    .ok_or_else(|| Decline::new("words index result"))?;
+                if width.is_wide() {
+                    current = self
+                        .call_runtime(&abi::WIDE_BITS_GET_WORD, &[current, index])?
+                        .ok_or_else(|| Decline::new("words index result"))?;
+                } else {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let limit = self.builder.ins().iconst(types::I64, i64::from(word_count));
+                    let neg = self.builder.ins().icmp(IntCC::SignedLessThan, index, zero);
+                    let high =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThanOrEqual, index, limit);
+                    let oob = self.builder.ins().bor(neg, high);
+                    self.trap_if(oob, "words index out of bounds")?;
+                    if word_count == 2 {
+                        let shift = self.builder.ins().ishl_imm_u(index, 5);
+                        let shifted = self.builder.ins().ushr(current, shift);
+                        let mask = self.builder.ins().iconst(types::I64, 0xffff_ffff);
+                        current = self.builder.ins().band(shifted, mask);
+                    }
+                }
                 current_rep = Rep::Bits(radix_types::BitsWidth::B32);
                 continue;
             }

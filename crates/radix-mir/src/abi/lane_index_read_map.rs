@@ -711,6 +711,7 @@ fn tensor_rank(ty: MirType, validation: &MirValidationContext<'_>) -> Option<usi
                     | radix_types::IndexExpr::Runtime(_)
                     | radix_types::IndexExpr::LengthRange { .. }
                     | radix_types::IndexExpr::Affine { .. }
+                    | radix_types::IndexExpr::Scale { .. }
                     | radix_types::IndexExpr::Divide { .. }
                     | radix_types::IndexExpr::Add { .. }
                     | radix_types::IndexExpr::Subtract { .. } => 1,

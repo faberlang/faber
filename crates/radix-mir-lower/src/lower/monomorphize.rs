@@ -539,6 +539,7 @@ impl RuntimeShapeConflictCollector<'_> {
             | IndexExpr::Runtime(_)
             | IndexExpr::LengthRange { .. }
             | IndexExpr::Affine { .. }
+            | IndexExpr::Scale { .. }
             | IndexExpr::Divide { .. }
             | IndexExpr::Add { .. }
             | IndexExpr::Subtract { .. }
@@ -609,7 +610,7 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
             | RuntimeExtentId::CallArgumentFieldAxis { .. }
             | RuntimeExtentId::TensorBindingElementAxis { .. } => false,
         },
-        IndexExpr::Affine { base, .. } => formal_runtime_witness(types, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => formal_runtime_witness(types, *base),
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::LengthRange { .. }
@@ -666,6 +667,7 @@ fn formal_shape_expr(types: &TypeTable, witness: IndexId) -> Option<MirShapeExpr
         | IndexExpr::Param(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
@@ -3931,6 +3933,7 @@ fn direct_runtime_carrier_source(types: &TypeTable, bound: IndexId) -> Option<Ru
         | IndexExpr::Param(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
@@ -4224,6 +4227,9 @@ pub(super) fn resolve_parent_shape_binding(
         IndexExpr::Affine { base, offset } => {
             resolve_affine_parent_shape(types, shape, *base, *offset, parent_shape_bindings)
         }
+        IndexExpr::Scale { base, factor } => {
+            resolve_scale_parent_shape(types, shape, *base, *factor, parent_shape_bindings)
+        }
         IndexExpr::Divide { numerator, divisor } => {
             resolve_divide_parent_shape(types, shape, *numerator, *divisor, parent_shape_bindings)
         }
@@ -4261,6 +4267,35 @@ fn resolve_affine_parent_shape(
             types.get_index(candidate),
             IndexExpr::Affine { base, offset: candidate_offset }
                 if *base == resolved_base && *candidate_offset == offset
+        )
+        .then_some(candidate)
+    })
+}
+
+/// Resolve an `IndexExpr::Scale` node through `parent_shape_bindings` without
+/// interning new index entries.
+fn resolve_scale_parent_shape(
+    types: &TypeTable,
+    shape: IndexId,
+    base: IndexId,
+    factor: u64,
+    parent_shape_bindings: &MirShapeBindings,
+) -> Option<IndexId> {
+    let resolved_base = resolve_parent_shape_binding(types, base, parent_shape_bindings)?;
+    if resolved_base == base {
+        return Some(shape);
+    }
+    if let Some(value) = radix_types::evaluate_index_dimension(resolved_base, types).ok()? {
+        return value
+            .checked_mul(factor)
+            .and_then(|product| find_literal_index(types, product));
+    }
+    (0..types.index_count()).find_map(|index| {
+        let candidate = u32::try_from(index).ok().map(IndexId)?;
+        matches!(
+            types.get_index(candidate),
+            IndexExpr::Scale { base, factor: candidate_factor }
+                if *base == resolved_base && *candidate_factor == factor
         )
         .then_some(candidate)
     })
@@ -4345,6 +4380,7 @@ pub(super) fn literal_size_product(types: &TypeTable, index: IndexId) -> Option<
                 | IndexExpr::Runtime(_)
                 | IndexExpr::LengthRange { .. }
                 | IndexExpr::Affine { .. }
+                | IndexExpr::Scale { .. }
                 | IndexExpr::Divide { .. }
                 | IndexExpr::Add { .. }
                 | IndexExpr::Subtract { .. }
@@ -4356,6 +4392,7 @@ pub(super) fn literal_size_product(types: &TypeTable, index: IndexId) -> Option<
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
@@ -4963,6 +5000,7 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
@@ -4977,6 +5015,7 @@ fn static_axis_extent(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<u6
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
@@ -5110,6 +5149,7 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. } => 1,

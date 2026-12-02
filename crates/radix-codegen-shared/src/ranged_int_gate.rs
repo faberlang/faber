@@ -189,12 +189,11 @@ mod tests;
 /// # Errors
 ///
 /// Returns the first [`CodegenError`] of [`crate::reject_bits_type`],
-/// [`crate::reject_words_type`], [`crate::reject_pages_type`], [`crate::reject_ledger_type`],
+/// [`crate::reject_pages_type`], [`crate::reject_ledger_type`],
 /// [`reject_ranged_int_type`], [`reject_ranged_float_type`] and
 /// [`reject_ranged_list_type`].
 pub fn reject_unlowered_value_types(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
     crate::reject_bits_type(types, target)?;
-    crate::reject_words_type(types, target)?;
     crate::reject_pages_type(types, target)?;
     crate::reject_non_native_int_type(types, target)?;
     crate::reject_complex_type(types, target)?;

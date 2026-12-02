@@ -357,6 +357,10 @@ fn format_figura_at_precedence(
             let (numerator, _) = format_figura_at_precedence(*numerator, types, interner, 2);
             format!("{numerator} / {divisor}")
         }
+        IndexExpr::Scale { base, factor } => {
+            let (base, _) = format_figura_at_precedence(*base, types, interner, 2);
+            format!("{factor} * {base}")
+        }
         IndexExpr::Tuple(dims) if dims.is_empty() => "[]".to_owned(),
         IndexExpr::Tuple(dims) => {
             let parts = dims
@@ -370,7 +374,7 @@ fn format_figura_at_precedence(
     };
     let precedence = match types.get_index(index_id) {
         IndexExpr::Affine { .. } => 1,
-        IndexExpr::Divide { .. } => 2,
+        IndexExpr::Divide { .. } | IndexExpr::Scale { .. } => 2,
         _ => 3,
     };
     if precedence < parent_precedence {

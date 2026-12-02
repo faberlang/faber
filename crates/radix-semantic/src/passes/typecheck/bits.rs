@@ -69,8 +69,12 @@ impl TypeChecker<'_> {
             Type::Bits(width) => Some(BitsKey::Width(*width)),
             Type::SymbolicBits { width } => Some(BitsKey::Symbolic(*width)),
             Type::Param(symbol)
-                if self.numeric_param_family(*symbol)
-                    == Some(radix_syntax::NumericParamKind::Bits) =>
+                if matches!(
+                    self.numeric_param_family(*symbol),
+                    Some(
+                        radix_syntax::NumericParamKind::Bits | radix_syntax::NumericParamKind::Word
+                    )
+                ) =>
             {
                 Some(BitsKey::Param(*symbol))
             }
@@ -423,7 +427,7 @@ impl TypeChecker<'_> {
         };
         match self.types.get(other) {
             Type::Bits(peer) => {
-                if lists && (width.is_non_byte() || peer.is_non_byte()) {
+                if lists && (width.bits_u16() % 8 != 0 || peer.bits_u16() % 8 != 0) {
                     Some(BitsConversionPeer::NonRaw)
                 } else {
                     Some(same(peer.bits()))

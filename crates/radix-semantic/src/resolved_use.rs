@@ -550,7 +550,6 @@ impl UseVisitor<'_> {
             | Type::BoundedString { .. }
             | Type::BoundedAscii { .. }
             | Type::BoundedBytes { .. }
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::TensorEdgePolicy(_)
             // Tuple elements are not expanded by this match. This is a coverage limitation

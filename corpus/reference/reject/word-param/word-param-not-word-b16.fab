@@ -7,12 +7,16 @@ category = "word-param"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "E1312"
+diagnostic = "E1308"
 
 [case.expect]
 check_only = true
 
 +++ faber
-fn bad<word W>(W a, W b) → bool {
-    return a ≺ b
+fn id<word W>(W x) → W {
+    return x
+}
+
+fn bad(b16 x) → b16 {
+    return id(x)
 }

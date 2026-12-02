@@ -90,6 +90,12 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     )
                 })
             }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.runtime_index_value(*base, span)?;
+                base.checked_mul(*factor).ok_or_else(|| {
+                    RunnerError::internal(span, "runtime shape scaled extent overflow")
+                })
+            }
             IndexExpr::Divide { numerator, divisor } => {
                 if *divisor == 0 {
                     return Err(RunnerError::internal(

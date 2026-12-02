@@ -725,7 +725,6 @@ impl<'a> ClifCapability<'a> {
             )
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::Bits(_)
-            | Type::Words { .. }
             | Type::Complex(_)
             | Type::Pages { .. }
             | Type::SizedInstant(_)
@@ -1107,7 +1106,6 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::Interval { .. }
             | MirAggregateKind::Vector
             | MirAggregateKind::Matrix
-            | MirAggregateKind::Words
             | MirAggregateKind::Complex
             | MirAggregateKind::Pages => None,
             // A dense tensor construct carries no elements (the interpreter admits
@@ -1868,7 +1866,7 @@ impl MirVisitor for ClifCapability<'_> {
             && !integer_result
             && !matches!(
                 self.types.get(value.ty.semantic_id()),
-                Type::Bits(_) | Type::Words { .. } | Type::Pages { .. } | Type::Complex(_)
+                Type::Bits(_) | Type::Pages { .. } | Type::Complex(_)
             )
         {
             self.record(gap_not_yet!("bit_operation", "bit operation"));

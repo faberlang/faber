@@ -5471,25 +5471,13 @@ help = "use uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`)
 message = "o argumento de tipo {rejected} não é uma largura de palavra para o parâmetro de palavra {param}"
 help = "passe uma largura alinhada a palavra (w1..w32 ou `{verba}<{magnitudo} N>`) para este parâmetro genérico de palavra"
 
-[diagnostics.E1309]
-message = "palavras não possuem aritmética"
-help = "extraia uma faixa b32 com x[i] ou converta com ↦ primeiro"
 
 [diagnostics.E1310]
 message = "a contagem de palavras {count} está fora do intervalo permitido 1..=32"
 help = "use uma contagem estática de palavras de 1 a 32 (w1 até w32, ou `{verba}<{magnitudo} N>`)"
 
-[diagnostics.E1311]
-message = "operandos de palavra devem ter a mesma contagem e não podem ser misturados com números"
-help = "use dois valores da mesma largura wN; um wN não se mistura com números nem com outras larguras"
 
-[diagnostics.E1312]
-message = "palavras não possuem ordenação implícita de valor inteiro"
-help = "compare faixas b32 individuais ou converta explicitamente primeiro"
 
-[diagnostics.E1313]
-message = "palavras não possuem deslocamento entre palavras"
-help = "desloque faixas b32 individuais com x[i] em vez disso"
 
 [diagnostics.E1314]
 message = "o alvo da chamada não é chamável"

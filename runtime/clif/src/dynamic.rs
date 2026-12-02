@@ -11,7 +11,7 @@ use crate::values::{
     __faber_clif_v1_record_new, __faber_clif_v1_record_set, Present, Record, TAG_BITS, TAG_BOOL,
     TAG_CHAR, TAG_COMPLEX, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS, TAG_INT, TAG_LEDGER, TAG_LIST,
     TAG_MAP, TAG_OPT, TAG_STRUCT, TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_WIDE_BITS,
-    TAG_WIDE_INT, TAG_WORDS, is_float_tag,
+    TAG_WIDE_INT, is_float_tag,
 };
 use crate::wide_limbs::alloc_present_wide;
 use crate::{exact_trap, inf};
@@ -30,7 +30,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
         }
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
         TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
-        | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_WORDS | TAG_COMPLEX => (tag, bits),
+        | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_COMPLEX => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),

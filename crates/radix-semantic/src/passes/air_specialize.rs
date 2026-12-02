@@ -661,10 +661,6 @@ fn numeric_instance_name(
         .iter()
         .filter_map(|binding| match binding.witness {
             GenericWitness::Type(ty) => Some(match types.get(ty) {
-                Type::Words { count } => match types.get_index(*count) {
-                    radix_types::IndexExpr::Literal(n) => format!("w{n}"),
-                    _ => format!("t{}", ty.0),
-                },
                 Type::Pages { count } => match types.get_index(*count) {
                     radix_types::IndexExpr::Literal(n) => format!("p{n}"),
                     _ => format!("t{}", ty.0),
@@ -1106,7 +1102,9 @@ fn index_is_specializable(
         IndexExpr::Tuple(dims) => dims
             .iter()
             .all(|dim| index_is_specializable(*dim, types, seen, false)),
-        IndexExpr::Affine { base, .. } => index_is_specializable(*base, types, seen, false),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_is_specializable(*base, types, seen, false)
+        }
         IndexExpr::Divide { numerator, .. } => {
             index_is_specializable(*numerator, types, seen, false)
         }
@@ -1135,7 +1133,8 @@ fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexI
         IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => {
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => {
             radix_types::evaluate_index_dimension(index, types).is_ok_and(|value| value.is_some())
         }
         IndexExpr::Param(_)
@@ -1206,7 +1205,6 @@ fn contains_unresolved_type(
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => !index_is_specializable(
             *capacity,
             types,
@@ -2330,6 +2328,23 @@ fn substitute_index(
                 Ok(term) => term,
                 Err(_) => types.intern_index(IndexExpr::Divide { numerator, divisor }),
             }
+        }
+        IndexExpr::Add { lhs, rhs } => {
+            let lhs = substitute_index(lhs, index_map, types);
+            let rhs = substitute_index(rhs, index_map, types);
+            radix_types::add_index_terms(types, lhs, rhs)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Add { lhs, rhs }))
+        }
+        IndexExpr::Subtract { lhs, rhs } => {
+            let lhs = substitute_index(lhs, index_map, types);
+            let rhs = substitute_index(rhs, index_map, types);
+            radix_types::subtract_index_terms(types, lhs, rhs)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Subtract { lhs, rhs }))
+        }
+        IndexExpr::Scale { base, factor } => {
+            let base = substitute_index(base, index_map, types);
+            radix_types::scale_index(types, base, factor)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Scale { base, factor }))
         }
         other => types.intern_index(other),
     }

@@ -494,7 +494,6 @@ pub fn generate_from_analyzed_with_host(
     // likewise use the original arena rather than a reachability-filtered type set.
     radix_codegen_shared::reject_hir_errors(analysis.hir())?;
     radix_codegen_shared::reject_bits_type(analysis.types(), target)?;
-    radix_codegen_shared::reject_words_type(analysis.types(), target)?;
     radix_codegen_shared::reject_pages_type(analysis.types(), target)?;
     radix_codegen_shared::reject_non_native_int_type(analysis.types(), target)?;
     radix_codegen_shared::reject_complex_type(analysis.types(), target)?;
@@ -2434,7 +2433,6 @@ pub fn generate_c_cli(
     {
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_bits_type(types, Target::HirC)?;
-        radix_codegen_shared::reject_words_type(types, Target::HirC)?;
         radix_codegen_shared::reject_pages_type(types, Target::HirC)?;
         radix_codegen_shared::reject_non_native_int_type(types, Target::HirC)?;
         radix_codegen_shared::reject_complex_type(types, Target::HirC)?;
@@ -2699,7 +2697,6 @@ pub fn generate_rust_cli(
         let target = Target::HirRust;
         radix_codegen_shared::reject_hir_errors(hir)?;
         radix_codegen_shared::reject_bits_type(types, target)?;
-        radix_codegen_shared::reject_words_type(types, target)?;
         radix_codegen_shared::reject_pages_type(types, target)?;
         radix_codegen_shared::reject_non_native_int_type(types, target)?;
         radix_codegen_shared::reject_complex_type(types, target)?;

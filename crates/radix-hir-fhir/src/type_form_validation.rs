@@ -1763,16 +1763,29 @@ fn validate_type_form(
                         validate_policy_range(form, ty, site, check_symbol)?;
                     }
                 }
-                radix_types::Type::Bits(_)
-                | radix_types::Type::Words { .. }
-                | radix_types::Type::Pages { .. }
+                radix_types::Type::Bits(width) => {
+                    // Bare `bN` uses SHORT (`1`), `bits[W]` uses LONG (`0`), `w1`..`w32` uses
+                    // WORDS_SHORT (`7`), and `words[N]` uses WORDS_LONG (`8`).
+                    let level_ok = matches!(level.0, 0 | 1)
+                        || (level.0 == 7
+                            && width.word_count().is_some_and(|n| (1..=32).contains(&n)))
+                        || (level.0 == 8 && width.is_word_aligned());
+                    if !level_ok || !form.args.is_empty() {
+                        return Err(type_presentation_issue("semantic_level_or_arity", site));
+                    }
+                }
+                radix_types::Type::SymbolicBits { .. } => {
+                    if !matches!(level.0, 0 | 1 | 8) || !form.args.is_empty() {
+                        return Err(type_presentation_issue("semantic_level_or_arity", site));
+                    }
+                }
+                radix_types::Type::Pages { .. }
                 | radix_types::Type::SymbolicFloat { .. }
                 | radix_types::Type::SymbolicSigned { .. }
                 | radix_types::Type::SymbolicUnsigned { .. }
-                | radix_types::Type::SymbolicBits { .. }
                 | radix_types::Type::SymbolicDecimal { .. } => {
-                    // A bare width word (`b8`, `w4`, `p4`) is authored at SHORT level; the
-                    // long form remains legal for a spelled-out head (`words<size N>`, `pages<size N>`).
+                    // A bare width word (`p4`) is authored at SHORT level; the
+                    // long form remains legal for a spelled-out head (`pages[N]`).
                     if !matches!(level.0, 0 | 1) || !form.args.is_empty() {
                         return Err(type_presentation_issue("semantic_level_or_arity", site));
                     }

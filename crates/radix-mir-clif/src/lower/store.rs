@@ -429,6 +429,19 @@ impl FunctionLower<'_, '_> {
                 self.int_carriers.is_wide_slot(Self::base_slot(destination)),
             );
         }
+        if conversion.store.is_none()
+            && conversion.params.is_empty()
+            && let Some(
+                plan @ (super::convert::WordsPlan::ListWordsToB32List(_)
+                | super::convert::WordsPlan::B32ListToListWords(_)),
+            ) = super::convert::words_conversion_plan(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.words_convert(plan, destination, conversion, argument);
+        }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,
             conversion.source_ty.semantic_id(),
@@ -838,6 +851,19 @@ impl FunctionLower<'_, '_> {
         {
             self.builder.def_var(variable, value);
             return Ok(());
+        }
+        if conversion.store.is_none()
+            && conversion.params.is_empty()
+            && let Some(
+                plan @ (super::convert::WordsPlan::ListWordsToB32List(_)
+                | super::convert::WordsPlan::B32ListToListWords(_)),
+            ) = super::convert::words_conversion_plan(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.words_convert(plan, destination, conversion, argument);
         }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,

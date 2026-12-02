@@ -9,7 +9,7 @@
 use super::TypeChecker;
 use radix_hir::{HirBinOp, HirExpression};
 use radix_lexer::{Span, Symbol};
-use radix_types::{IndexExpr, IndexId, Type, TypeId};
+use radix_types::{IndexId, Type, TypeId};
 
 #[derive(Clone, Copy)]
 pub(super) enum PagesKey {
@@ -141,11 +141,7 @@ impl TypeChecker<'_> {
     }
 
     fn is_w32_type(&mut self, ty: TypeId) -> bool {
-        let Some(count) = self.words_count_of(ty) else {
-            return false;
-        };
-        let resolved = self.resolve_index(count);
-        matches!(self.types.get_index(resolved), IndexExpr::Literal(32))
+        self.bits_width_of(ty) == Some(radix_types::BitsWidth::Width(1024))
     }
 
     fn is_unbounded_w32_list(&mut self, ty: TypeId) -> bool {

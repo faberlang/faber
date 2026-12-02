@@ -563,6 +563,10 @@ fn bounded_capacities_emit_canonical_bracket_syntax() {
         base: param_n,
         offset: 1,
     });
+    let words_n = types.intern_index(IndexExpr::Scale {
+        base: param_n,
+        factor: 32,
+    });
 
     let cases = [
         (types.bounded_textus(eight), "textus[8]"),
@@ -591,9 +595,9 @@ fn bounded_capacities_emit_canonical_bracket_syntax() {
         (types.bounded_queue(int_ty, hole), "queue<numerus, [_]>"),
         (types.bounded_stack(int_ty, eight), "stack<numerus, [8]>"),
         (types.bounded_stack(int_ty, hole), "stack<numerus, [_]>"),
-        // words/pages keep legacy `<magnitudo N>` outside #5671.
-        (types.words(param_n), "verba<magnitudo N>"),
-        (types.pages(param_n), "paginae<magnitudo N>"),
+        // words[N] unifies with bits[32 * N] and pages[N] uses bracket syntax.
+        (types.symbolic_bits(words_n), "verba[N]"),
+        (types.pages(param_n), "paginae[N]"),
     ];
 
     let codegen = FaberCodegen::new(&types, &interner);

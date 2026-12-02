@@ -225,7 +225,9 @@ impl BitsWidth {
         fn is_static(index: IndexId, types: &TypeTable) -> bool {
             match types.get_index(index) {
                 IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
-                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                    is_static(*base, types)
+                }
                 IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
                 IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                     is_static(*lhs, types) && is_static(*rhs, types)
@@ -280,6 +282,32 @@ impl BitsWidth {
     #[must_use]
     pub const fn limb_count(self) -> usize {
         wide_limbs::limb_count(self.bits_u16())
+    }
+
+    /// Whether this width is a positive multiple of 32 bits (`W >= 32 && W % 32 == 0`).
+    #[must_use]
+    pub const fn is_word_aligned(self) -> bool {
+        let bits = self.bits_u16();
+        bits >= 32 && bits % 32 == 0
+    }
+
+    /// Number of 32-bit words when this width is a positive multiple of 32 bits (`W / 32`).
+    #[must_use]
+    pub const fn word_count(self) -> Option<u16> {
+        if self.is_word_aligned() {
+            Some(self.bits_u16() / 32)
+        } else {
+            None
+        }
+    }
+
+    /// Construct the canonical raw-bits width for `words` 32-bit words (`1..=2047`).
+    #[must_use]
+    pub const fn from_word_count(words: u64) -> Option<Self> {
+        if words == 0 || words > MAX_WORDS_COUNT {
+            return None;
+        }
+        Self::from_bits((words as u16) * 32)
     }
 
     /// Whether this width is one of the four 64-bit-and-under byte-aligned widths (`8`, `16`, `32`, `64`).
@@ -363,11 +391,54 @@ impl BitsWidth {
     }
 }
 
-/// Maximum static word count for the `w1`..`w32` / `verba<magnitudo N>` family.
-pub const MAX_WORDS_COUNT: u64 = 32;
+/// Maximum shorthand word count (`w1`..`w32`).
+pub const MAX_WORDS_SHORTHAND: u64 = 32;
 
-/// Maximum static page count for the `p1`..`p32` / `paginae<magnitudo N>` family.
-pub const MAX_PAGES_COUNT: u64 = 32;
+/// Maximum static word count for `words[N]` (`32 * 2047 = 65504 <= 65535`).
+pub const MAX_WORDS_COUNT: u64 = (MAX_STATIC_BIT_WIDTH as u64) / 32;
+
+/// Maximum shorthand page count (`p1`..`p32`).
+pub const MAX_PAGES_SHORTHAND: u64 = 32;
+
+/// Maximum static page count for `pages[N]` (`1..=65535`).
+pub const MAX_PAGES_COUNT: u64 = MAX_STATIC_BIT_WIDTH as u64;
+
+/// Whether `index` is built solely from static extent leaves (`Literal`, `Param`, and arithmetic).
+#[must_use]
+pub fn is_static_extent_index(index: IndexId, types: &TypeTable) -> bool {
+    match types.get_index(index) {
+        IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            is_static_extent_index(*base, types)
+        }
+        IndexExpr::Divide { numerator, .. } => is_static_extent_index(*numerator, types),
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            is_static_extent_index(*lhs, types) && is_static_extent_index(*rhs, types)
+        }
+        IndexExpr::Runtime(_)
+        | IndexExpr::Tuple(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => false,
+    }
+}
+
+/// Whether a symbolic or concrete bit-width index is statically known to be a
+/// positive multiple of 32 bits (`32 * N`, e.g. `words[N]`, `words[A + B]`, `bits[64]`).
+#[must_use]
+pub fn is_index_multiple_of_32(index: IndexId, types: &TypeTable) -> bool {
+    match types.get_index(index) {
+        IndexExpr::Literal(n) => *n >= 32 && *n % 32 == 0,
+        IndexExpr::Scale { factor, .. } => *factor >= 32 && *factor % 32 == 0,
+        IndexExpr::Affine { base, offset } => {
+            offset % 32 == 0 && is_index_multiple_of_32(*base, types)
+        }
+        IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
+            is_index_multiple_of_32(*lhs, types) && is_index_multiple_of_32(*rhs, types)
+        }
+        _ => false,
+    }
+}
 
 fn parse_prefixed_sugar_count(name: &str, prefix: char) -> Option<u64> {
     let digits = name.strip_prefix(prefix)?;
@@ -393,7 +464,7 @@ pub fn parse_words_sugar_count(name: &str) -> Option<u64> {
 /// Whether `name` is a valid short-sugar multi-word type marker (`w1`..`w32`).
 #[must_use]
 pub fn is_words_sugar_name(name: &str) -> bool {
-    matches!(parse_words_sugar_count(name), Some(1..=MAX_WORDS_COUNT))
+    matches!(parse_words_sugar_count(name), Some(1..=MAX_WORDS_SHORTHAND))
 }
 
 /// Parse a `pN` type-position page-count marker (`p0`, `p1`..`p32`, `p33`, ...).
@@ -409,7 +480,7 @@ pub fn parse_pages_sugar_count(name: &str) -> Option<u64> {
 /// Whether `name` is a valid short-sugar page-buffer type marker (`p1`..`p32`).
 #[must_use]
 pub fn is_pages_sugar_name(name: &str) -> bool {
-    matches!(parse_pages_sugar_count(name), Some(1..=MAX_PAGES_COUNT))
+    matches!(parse_pages_sugar_count(name), Some(1..=MAX_PAGES_SHORTHAND))
 }
 
 /// Static marker table for signed integer bit widths `0..=63` (`i0`..`i63`).
@@ -575,6 +646,10 @@ pub enum WidthLowerIssue {
     /// Parameterized decimal `decimal[S]` / `decimal[W, S]` violates `W in 2..=64`,
     /// `S >= 0`, or `10^S <= 2^(W - 1) - 1`.
     ParamDecimalInvalidFormat,
+    /// A parameterized multi-word extent (`words[N]`) is not static.
+    ParamWordsExtentNotStatic,
+    /// A parameterized page-buffer extent (`pages[N]`) is not static.
+    ParamPagesExtentNotStatic,
 }
 
 impl WidthLowerIssue {
@@ -646,6 +721,10 @@ impl WidthLowerIssue {
     pub const PARAM_DECIMAL_EXTENT_NOT_STATIC: &str = "param_decimal_extent_not_static";
     /// Diagnostic key for out-of-bounds `(W, S)` in `decimal[S]` / `decimal[W, S]`.
     pub const PARAM_DECIMAL_INVALID_FORMAT: &str = "param_decimal_invalid_format";
+    /// Diagnostic key for a non-static extent inside `words[N]`.
+    pub const PARAM_WORDS_EXTENT_NOT_STATIC: &str = "param_words_extent_not_static";
+    /// Diagnostic key for a non-static extent inside `pages[N]`.
+    pub const PARAM_PAGES_EXTENT_NOT_STATIC: &str = "param_pages_extent_not_static";
     /// A list count written without the `size` marker: a bare number or name
     /// (`list<T, 4>`, retired) or a bare range (`list<T, 1…8>`, which would
     /// bound a value). The count is `list<T, size 4>` or `list<T, size 1…8>`.
@@ -698,6 +777,8 @@ impl WidthLowerIssue {
             Self::BareBitsRequiresWidth => Self::BARE_BITS_REQUIRES_WIDTH,
             Self::ParamDecimalExtentNotStatic => Self::PARAM_DECIMAL_EXTENT_NOT_STATIC,
             Self::ParamDecimalInvalidFormat => Self::PARAM_DECIMAL_INVALID_FORMAT,
+            Self::ParamWordsExtentNotStatic => Self::PARAM_WORDS_EXTENT_NOT_STATIC,
+            Self::ParamPagesExtentNotStatic => Self::PARAM_PAGES_EXTENT_NOT_STATIC,
         }
     }
 }
@@ -714,7 +795,9 @@ impl NumericWidth {
         fn is_static(index: IndexId, types: &TypeTable) -> bool {
             match types.get_index(index) {
                 IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
-                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                    is_static(*base, types)
+                }
                 IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
                 IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                     is_static(*lhs, types) && is_static(*rhs, types)
@@ -862,7 +945,9 @@ impl NumericWidth {
         fn is_static(index: IndexId, types: &TypeTable) -> bool {
             match types.get_index(index) {
                 IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
-                IndexExpr::Affine { base, .. } => is_static(*base, types),
+                IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                    is_static(*base, types)
+                }
                 IndexExpr::Divide { numerator, .. } => is_static(*numerator, types),
                 IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                     is_static(*lhs, types) && is_static(*rhs, types)

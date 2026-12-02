@@ -527,6 +527,8 @@ fn lower_type_expr_with_context(
         TypeExprKind::ParamDecimal { width, scale } => {
             lower_param_decimal_type_expr(width.as_deref(), scale, resolver, types)?
         }
+        TypeExprKind::ParamWords { count } => lower_param_words_type_expr(count, resolver, types)?,
+        TypeExprKind::ParamPages { count } => lower_param_pages_type_expr(count, resolver, types)?,
         TypeExprKind::Atomic(elem) => lower_atomic_type_expr(elem, resolver, interner, types)?,
         TypeExprKind::PromiseFailable(success, alternate) => {
             let success = lower_type_expr(success, resolver, interner, types)?;
@@ -854,7 +856,9 @@ fn reject_unbounded_element(types: &TypeTable, elem_ty: TypeId) -> Result<(), Ty
 fn is_static_param_float_index(types: &TypeTable, id: radix_types::IndexId) -> bool {
     match types.get_index(id) {
         IndexExpr::Literal(_) | IndexExpr::Param(_) => true,
-        IndexExpr::Affine { base, .. } => is_static_param_float_index(types, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            is_static_param_float_index(types, *base)
+        }
         IndexExpr::Divide { numerator, .. } => is_static_param_float_index(types, *numerator),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             is_static_param_float_index(types, *lhs) && is_static_param_float_index(types, *rhs)
@@ -994,6 +998,77 @@ fn lower_param_bits_type_expr(
     match validate_param_bits_indices(width, types).map_err(TypeLowerError::Issue)? {
         Some(ty) => Ok(ty),
         None => Ok(types.symbolic_bits(width)),
+    }
+}
+
+/// Lower `words[N]` (`verba[N]`) into `bits[32 * N]` (concrete or symbolic).
+fn lower_param_words_type_expr(
+    count: &ShapeExpr,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let count =
+        crate::lower_figura_expr(count, resolver, types).map_err(type_lower_error_from_message)?;
+    if !radix_types::numeric_width::is_static_extent_index(count, types) {
+        return Err(TypeLowerError::Issue(
+            WidthLowerIssue::PARAM_WORDS_EXTENT_NOT_STATIC,
+        ));
+    }
+    match radix_types::evaluate_index_dimension(count, types) {
+        Ok(Some(n)) => {
+            let Some(width) = radix_types::BitsWidth::from_word_count(n) else {
+                return Err(TypeLowerError::CountRange {
+                    issue: "words_count_out_of_range",
+                    count: n,
+                });
+            };
+            Ok(types.bits(width))
+        }
+        Ok(None) => {
+            let scaled = radix_types::scale_index(types, count, 32).map_err(|_| {
+                TypeLowerError::CountRange {
+                    issue: "words_count_out_of_range",
+                    count: 0,
+                }
+            })?;
+            Ok(types.symbolic_bits(scaled))
+        }
+        Err(_) => Err(TypeLowerError::CountRange {
+            issue: "words_count_out_of_range",
+            count: 0,
+        }),
+    }
+}
+
+/// Lower `pages[N]` (`paginae[N]`) into `Type::Pages` (`1..=65535` or symbolic).
+fn lower_param_pages_type_expr(
+    count: &ShapeExpr,
+    resolver: &Resolver,
+    types: &mut TypeTable,
+) -> Result<TypeId, TypeLowerError> {
+    let count =
+        crate::lower_figura_expr(count, resolver, types).map_err(type_lower_error_from_message)?;
+    if !radix_types::numeric_width::is_static_extent_index(count, types) {
+        return Err(TypeLowerError::Issue(
+            WidthLowerIssue::PARAM_PAGES_EXTENT_NOT_STATIC,
+        ));
+    }
+    match radix_types::evaluate_index_dimension(count, types) {
+        Ok(Some(n)) => {
+            if n == 0 || n > radix_types::numeric_width::MAX_PAGES_COUNT {
+                return Err(TypeLowerError::CountRange {
+                    issue: "pages_count_out_of_range",
+                    count: n,
+                });
+            }
+            let lit = types.intern_index(IndexExpr::Literal(n));
+            Ok(types.pages(lit))
+        }
+        Ok(None) => Ok(types.pages(count)),
+        Err(_) => Err(TypeLowerError::CountRange {
+            issue: "pages_count_out_of_range",
+            count: 0,
+        }),
     }
 }
 

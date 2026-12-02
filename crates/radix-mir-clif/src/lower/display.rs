@@ -186,7 +186,6 @@ impl FunctionLower<'_, '_> {
                     "unit rendered as text"
                 ));
             }
-            Rep::Words => self.call_runtime(&abi::WORDS_TO_HEX, &[value])?,
             Rep::Complex => self.call_runtime(&abi::COMPLEX_TO_TEXT, &[value])?,
             Rep::Pages => {
                 return Err(crate::lower::decline_not_yet!(
@@ -670,15 +669,6 @@ impl FunctionLower<'_, '_> {
                 ));
             }
             Rep::Unit => return Err(crate::lower::decline_not_yet!("unit_print", "unit print")),
-            Rep::Words => {
-                let text = self
-                    .call_runtime(&abi::WORDS_TO_HEX, &[value])?
-                    .ok_or_else(|| Decline::new("words print text"))?;
-                let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
-                self.builder
-                    .ins()
-                    .call(reference, &[self.abi.arena(), stream, text]);
-            }
             Rep::Complex => {
                 let text = self
                     .call_runtime(&abi::COMPLEX_TO_TEXT, &[value])?

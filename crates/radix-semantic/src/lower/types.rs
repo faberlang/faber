@@ -239,6 +239,8 @@ impl Lowerer<'_> {
             TypeExprKind::ParamDecimal { width, scale } => {
                 self.lower_param_decimal_type(width.as_deref(), scale)
             }
+            TypeExprKind::ParamWords { count } => self.lower_param_words_type(count),
+            TypeExprKind::ParamPages { count } => self.lower_param_pages_type(count),
             TypeExprKind::Atomic(elem) => self.lower_atomic_type(elem),
             TypeExprKind::PromiseFailable(success, alternate) => {
                 let success = self.lower_nested_type(success);
@@ -312,6 +314,96 @@ impl Lowerer<'_> {
             Ok(None) => self.types.symbolic_bits(width),
             Err(issue) => {
                 self.error(sem008_diagnostic_id_from_issue(issue));
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
+    /// Lower a parameterized multi-word type `words[N]` (`verba[N]`) into `bits[32 * N]`.
+    fn lower_param_words_type(&mut self, count: &ShapeExpr) -> TypeId {
+        let count = match self.lower_figura_expr(count) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error_from_message(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        if !radix_types::numeric_width::is_static_extent_index(count, self.types) {
+            self.error(radix_diagnostics::DiagnosticId::ParamWordsExtentNotStatic);
+            return self.types.intern(Type::Error);
+        }
+        match radix_types::evaluate_index_dimension(count, self.types) {
+            Ok(Some(n)) => {
+                let Some(width) = radix_types::BitsWidth::from_word_count(n) else {
+                    self.push_error(
+                        radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                        crate::SemanticErrorKind::OperandTypesInvalid,
+                        vec![DiagnosticArg::new("count", n.to_string())],
+                        self.current_span,
+                    );
+                    return self.types.intern(Type::Error);
+                };
+                self.types.bits(width)
+            }
+            Ok(None) => match radix_types::scale_index(self.types, count, 32) {
+                Ok(scaled) => self.types.symbolic_bits(scaled),
+                Err(_) => {
+                    self.push_error(
+                        radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                        crate::SemanticErrorKind::OperandTypesInvalid,
+                        vec![DiagnosticArg::new("count", "0")],
+                        self.current_span,
+                    );
+                    self.types.intern(Type::Error)
+                }
+            },
+            Err(_) => {
+                self.push_error(
+                    radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                    crate::SemanticErrorKind::OperandTypesInvalid,
+                    vec![DiagnosticArg::new("count", "0")],
+                    self.current_span,
+                );
+                self.types.intern(Type::Error)
+            }
+        }
+    }
+
+    /// Lower a parameterized page-buffer type `pages[N]` (`paginae[N]`).
+    fn lower_param_pages_type(&mut self, count: &ShapeExpr) -> TypeId {
+        let count = match self.lower_figura_expr(count) {
+            Ok(id) => id,
+            Err(msg) => {
+                self.error_from_message(msg);
+                return self.types.intern(Type::Error);
+            }
+        };
+        if !radix_types::numeric_width::is_static_extent_index(count, self.types) {
+            self.error(radix_diagnostics::DiagnosticId::ParamPagesExtentNotStatic);
+            return self.types.intern(Type::Error);
+        }
+        match radix_types::evaluate_index_dimension(count, self.types) {
+            Ok(Some(n)) => {
+                if n == 0 || n > radix_types::numeric_width::MAX_PAGES_COUNT {
+                    self.push_error(
+                        radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
+                        crate::SemanticErrorKind::OperandTypesInvalid,
+                        vec![DiagnosticArg::new("count", n.to_string())],
+                        self.current_span,
+                    );
+                    return self.types.intern(Type::Error);
+                }
+                let lit = self.types.intern_index(IndexExpr::Literal(n));
+                self.types.pages(lit)
+            }
+            Ok(None) => self.types.pages(count),
+            Err(_) => {
+                self.push_error(
+                    radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
+                    crate::SemanticErrorKind::OperandTypesInvalid,
+                    vec![DiagnosticArg::new("count", "0")],
+                    self.current_span,
+                );
                 self.types.intern(Type::Error)
             }
         }
@@ -1517,7 +1609,7 @@ impl Lowerer<'_> {
                 self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
                 return Some(self.types.intern(Type::Error));
             }
-            if word_count == 0 || word_count > radix_types::numeric_width::MAX_WORDS_COUNT {
+            if word_count == 0 || word_count > radix_types::numeric_width::MAX_WORDS_SHORTHAND {
                 self.push_error(
                     radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
                     crate::SemanticErrorKind::OperandTypesInvalid,
@@ -1526,8 +1618,9 @@ impl Lowerer<'_> {
                 );
                 return Some(self.types.intern(Type::Error));
             }
-            let count = self.types.intern_index(IndexExpr::Literal(word_count));
-            return Some(self.types.words(count));
+            let width = radix_types::BitsWidth::from_word_count(word_count)
+                .unwrap_or(radix_types::BitsWidth::B32);
+            return Some(self.types.bits(width));
         }
 
         if let Some(page_count) = crate::numeric_width::parse_pages_sugar_count(name_str) {
@@ -1535,7 +1628,7 @@ impl Lowerer<'_> {
                 self.error(radix_diagnostics::DiagnosticId::SemanticWidthMarkerParams008);
                 return Some(self.types.intern(Type::Error));
             }
-            if page_count == 0 || page_count > radix_types::numeric_width::MAX_PAGES_COUNT {
+            if page_count == 0 || page_count > radix_types::numeric_width::MAX_PAGES_SHORTHAND {
                 self.push_error(
                     radix_diagnostics::DiagnosticId::PagesCountOutOfRange,
                     crate::SemanticErrorKind::OperandTypesInvalid,
@@ -1928,18 +2021,33 @@ impl Lowerer<'_> {
                 let Some(count) = self.lower_generic_index_arg(count_arg) else {
                     return self.types.intern(Type::Error);
                 };
-                if let IndexExpr::Literal(n) = self.types.get_index(count)
-                    && (*n == 0 || *n > radix_types::numeric_width::MAX_WORDS_COUNT)
-                {
-                    self.push_error(
-                        radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
-                        crate::SemanticErrorKind::OperandTypesInvalid,
-                        vec![DiagnosticArg::new("count", n.to_string())],
-                        self.current_span,
-                    );
-                    return self.types.intern(Type::Error);
+                match radix_types::evaluate_index_dimension(count, self.types) {
+                    Ok(Some(n)) => {
+                        let Some(width) = radix_types::BitsWidth::from_word_count(n) else {
+                            self.push_error(
+                                radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                                crate::SemanticErrorKind::OperandTypesInvalid,
+                                vec![DiagnosticArg::new("count", n.to_string())],
+                                self.current_span,
+                            );
+                            return self.types.intern(Type::Error);
+                        };
+                        self.types.bits(width)
+                    }
+                    Ok(None) => match radix_types::scale_index(self.types, count, 32) {
+                        Ok(scaled) => self.types.symbolic_bits(scaled),
+                        Err(_) => self.types.intern(Type::Error),
+                    },
+                    Err(_) => {
+                        self.push_error(
+                            radix_diagnostics::DiagnosticId::WordsCountOutOfRange,
+                            crate::SemanticErrorKind::OperandTypesInvalid,
+                            vec![DiagnosticArg::new("count", "0")],
+                            self.current_span,
+                        );
+                        self.types.intern(Type::Error)
+                    }
                 }
-                self.types.words(count)
             }
             _ => {
                 self.error(radix_diagnostics::DiagnosticId::PrimitiveParams);
@@ -2041,7 +2149,9 @@ fn generic_arg_is_ascii_format_hint(
 fn index_contains_runtime(types: &radix_types::TypeTable, index_id: IndexId) -> bool {
     match types.get_index(index_id) {
         IndexExpr::Runtime(_) => true,
-        IndexExpr::Affine { base, .. } => index_contains_runtime(types, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_runtime(types, *base)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_runtime(types, *numerator),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_contains_runtime(types, *lhs) || index_contains_runtime(types, *rhs)
@@ -2836,6 +2946,8 @@ const fn width_lower_diagnostic_id(
         WidthLowerIssue::BareBitsRequiresWidth => DiagnosticId::BareBitsRequiresWidth,
         WidthLowerIssue::ParamDecimalExtentNotStatic => DiagnosticId::ParamDecimalExtentNotStatic,
         WidthLowerIssue::ParamDecimalInvalidFormat => DiagnosticId::ParamDecimalInvalidFormat,
+        WidthLowerIssue::ParamWordsExtentNotStatic => DiagnosticId::ParamWordsExtentNotStatic,
+        WidthLowerIssue::ParamPagesExtentNotStatic => DiagnosticId::ParamPagesExtentNotStatic,
     }
 }
 

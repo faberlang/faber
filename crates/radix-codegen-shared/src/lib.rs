@@ -74,7 +74,7 @@ pub mod lista_lift_gate;
 pub mod names;
 /// Non-native bit-packed integer width (`u1`–`u63`, `i2`–`i63`) admission checks.
 pub mod non_native_int_gate;
-/// 4 KiB page-aligned buffer (`p1`–`p32` / `paginae<magnitudo N>`) admission checks.
+/// 4 KiB page-aligned buffer (`p1`–`p32` / `pages[N]`) admission checks.
 pub mod pages_gate;
 /// Parameterized fixed-point decimal (`decimal[S]` / `decimal[W, S]`) admission checks.
 pub mod param_decimal_gate;
@@ -97,8 +97,7 @@ pub mod unbounded_gate;
 mod unbounded_range_gate;
 /// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
-/// Multi-word (`w1`–`w32` / `verba<magnitudo N>`) admission checks.
-pub mod words_gate;
+/// Multi-word types now unify with `bits[32 * N]` and share [`bits_gate`].
 /// Target-neutral generated-host emission policy.
 pub use host_emission::{HostEmissionOptions, HostEnvironment};
 /// Target-neutral generated-host worker policy.
@@ -519,8 +518,6 @@ pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
 pub use unbounded_range_gate::reject_unbounded_range_loop;
 /// Recovery-expression checks, owned by [`validation`].
 pub use validation::{find_error_expr_in_program, reject_hir_errors};
-/// Multi-word type admission, owned by [`words_gate`].
-pub use words_gate::reject_words_type;
 
 #[cfg(test)]
 #[path = "not_yet_issue_test.rs"]

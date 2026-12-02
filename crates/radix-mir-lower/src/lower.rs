@@ -3005,7 +3005,9 @@ fn index_contains_extent(
     match types.get_index(index) {
         IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
         IndexExpr::Param(_) => param_is_runtime,
-        IndexExpr::Affine { base, .. } => index_contains_extent(types, *base, param_is_runtime, seen),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_extent(types, *base, param_is_runtime, seen)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_extent(types, *numerator, param_is_runtime, seen),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_contains_extent(types, *lhs, param_is_runtime, seen)
@@ -3645,7 +3647,9 @@ impl<'a> FunctionBuilder<'a> {
     fn index_names_unresolved_size_param(&self, index: IndexId) -> bool {
         match self.types.get_index(index) {
             IndexExpr::Param(_) => true,
-            IndexExpr::Affine { base, .. } => self.index_names_unresolved_size_param(*base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.index_names_unresolved_size_param(*base)
+            }
             IndexExpr::Divide { numerator, .. } => self.index_names_unresolved_size_param(*numerator),
             _ => false,
         }
@@ -3668,7 +3672,7 @@ impl<'a> FunctionBuilder<'a> {
                 .is_some_and(|source| self.body_index_contains_runtime_extent(source, seen, witnessed_size_params)),
             IndexExpr::Param(_) | IndexExpr::Literal(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
             IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
-            IndexExpr::Affine { base, .. } => {
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
                 self.body_index_contains_runtime_extent(*base, seen, witnessed_size_params)
             }
             IndexExpr::Divide { numerator, .. } => {

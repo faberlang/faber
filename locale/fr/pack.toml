@@ -5471,25 +5471,13 @@ help = "utilisez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitu
 message = "l'argument de type {rejected} n'est pas une largeur de mot pour le paramètre de mot {param}"
 help = "passez une largeur alignée sur les mots (w1..w32 ou `{verba}<{magnitudo} N>`) pour ce paramètre générique de mot"
 
-[diagnostics.E1309]
-message = "les mots n'ont pas d'arithmétique"
-help = "extrayez une voie b32 avec x[i] ou convertissez d'abord avec ↦"
 
 [diagnostics.E1310]
 message = "le nombre de mots {count} est en dehors de l'intervalle admis 1..=32"
 help = "utilisez un nombre statique de mots de 1 à 32 (w1 à w32, ou `{verba}<{magnitudo} N>`)"
 
-[diagnostics.E1311]
-message = "les opérandes de type mot doivent avoir le même nombre de mots et ne peuvent pas être mélangés avec des nombres"
-help = "utilisez deux valeurs de la même largeur wN ; un wN ne se mélange ni avec des nombres ni avec d'autres largeurs"
 
-[diagnostics.E1312]
-message = "les mots n'ont pas d'ordre implicite sur la valeur entière"
-help = "comparez les voies b32 individuellement ou convertissez d'abord explicitement"
 
-[diagnostics.E1313]
-message = "les mots n'ont pas de décalage inter-mots"
-help = "décalez plutôt les voies b32 individuellement avec x[i]"
 
 [diagnostics.E1314]
 message = "la cible de l'appel n'est pas appelable"

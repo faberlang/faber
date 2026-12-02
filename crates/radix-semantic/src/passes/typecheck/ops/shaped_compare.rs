@@ -411,7 +411,6 @@ impl TypeChecker<'_> {
             | Type::Stack(_)
             | Type::BoundedStack { .. }
             | Type::Sparse(..)
-            | Type::Words { .. }
             | Type::Pages { .. }
             | Type::Tuple(_)
             | Type::Record(_)

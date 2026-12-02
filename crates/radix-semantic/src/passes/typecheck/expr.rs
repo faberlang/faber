@@ -62,7 +62,8 @@ pub(crate) fn tensor_shape_rank(types: &TypeTable, shape: crate::IndexId) -> Opt
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => Some(1),
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => Some(1),
         IndexExpr::Tuple(dims) => Some(dims.len() as u64),
         IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
     }

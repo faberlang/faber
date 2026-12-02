@@ -656,20 +656,21 @@ fn bounded_view_return_requires_parameter_roots_and_ref_return() {
 /// pair gets its own test. The admit shape mirrors the pages corpus case.
 #[test]
 fn pages_ref_view_return_follows_the_parameter_root_rule() {
-    let direct = "fn id_generic<size N>(ref pages<size N> x) → ref pages<size N> {\n    return x\n}\nmain {}\n";
+    let direct =
+        "fn id_generic<size N>(ref pages[N] x) → ref pages[N] {\n    return x\n}\nmain {}\n";
     let direct_found = error_diagnostics(direct);
     assert!(direct_found.is_empty(), "{direct_found:?}");
     let direct_unmarked =
-        "fn id_generic<size N>(ref pages<size N> x) → pages<size N> {\n    return x\n}\nmain {}\n";
+        "fn id_generic<size N>(ref pages[N] x) → pages[N] {\n    return x\n}\nmain {}\n";
     let direct_unmarked_found = error_diagnostics(direct_unmarked);
     assert!(
         direct_unmarked_found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
         "{direct_unmarked_found:?}"
     );
-    let param = "fn identity(ref pages<size 4> a) → ref pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
+    let param = "fn identity(ref pages[4] a) → ref pages[4] {\n    ref pages[4] b ← a\n    return b\n}\nmain {}\n";
     let param_found = error_diagnostics(param);
     assert!(param_found.is_empty(), "{param_found:?}");
-    let unmarked = "fn identity(ref pages<size 4> a) → pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
+    let unmarked = "fn identity(ref pages[4] a) → pages[4] {\n    ref pages[4] b ← a\n    return b\n}\nmain {}\n";
     let unmarked_found = error_diagnostics(unmarked);
     assert!(
         unmarked_found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),

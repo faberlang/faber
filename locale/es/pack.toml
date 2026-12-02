@@ -5471,25 +5471,13 @@ help = "usa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) com
 message = "el argumento de tipo {rejected} no es un ancho de palabra para el parámetro de palabra {param}"
 help = "pasa un ancho alineado a palabra (w1..w32 o `{verba}<{magnitudo} N>`) para este parámetro genérico de palabra"
 
-[diagnostics.E1309]
-message = "las palabras no tienen aritmética"
-help = "extrae un carril b32 con x[i] o convierte primero con ↦"
 
 [diagnostics.E1310]
 message = "el recuento de palabras {count} está fuera del rango admitido 1..=32"
 help = "usa un recuento de palabras estático de 1 a 32 (de w1 a w32, o `{verba}<{magnitudo} N>`)"
 
-[diagnostics.E1311]
-message = "los operandos de palabra deben tener el mismo recuento y no pueden mezclarse con números"
-help = "usa dos valores del mismo ancho wN; un wN no se mezcla con números ni con otros anchos"
 
-[diagnostics.E1312]
-message = "las palabras no tienen ordenación implícita de valor completo"
-help = "compara carriles b32 individuales o convierte explícitamente primero"
 
-[diagnostics.E1313]
-message = "las palabras no tienen desplazamiento entre palabras"
-help = "desplaza en su lugar carriles b32 individuales con x[i]"
 
 [diagnostics.E1314]
 message = "el destino de la llamada no es invocable"

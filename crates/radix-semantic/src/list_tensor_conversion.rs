@@ -184,7 +184,7 @@ fn valid_declared_dimension(index: IndexId, types: &TypeTable) -> bool {
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. } => true,
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             radix_types::evaluate_index_dimension(index, types).is_ok()
                 && valid_declared_dimension(*base, types)
         }

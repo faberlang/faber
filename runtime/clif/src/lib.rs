@@ -49,11 +49,11 @@ mod wide_limbs_core;
 // declarations: the radix-types parity test includes that file by path (the
 // crate-direction law forbids the reverse cargo edge), and would otherwise
 // drag these host-only bindings along.
+mod bits_words;
 #[cfg(test)]
 mod format_spec_tests;
 mod symbols;
 pub(crate) mod tensor;
-mod words;
 // The exact float-sum accumulator is shared with the compiler's MIR crate:
 // the source is included by path, as the Magnus copy below is, so the
 // archive's tensor sums cannot drift from the interpreter's. The file names
@@ -103,7 +103,7 @@ pub(crate) use crate::values::{
     TAG_BITS, TAG_BOOL, TAG_CHAR, TAG_COMPLEX, TAG_DEC, TAG_FLOAT, TAG_FLOAT32, TAG_INF, TAG_INS,
     TAG_INT, TAG_LEDGER, TAG_LIST, TAG_MAP, TAG_MATCH, TAG_OPT, TAG_REGEX, TAG_STRUCT, TAG_TENSOR,
     TAG_TENSOR_VALUE, TAG_TEXT, TAG_TUPLE, TAG_U64, TAG_UNIT, TAG_WIDE_BITS, TAG_WIDE_INT,
-    TAG_WORDS, is_float_tag, record_text,
+    is_float_tag, record_text,
 };
 
 #[cfg(test)]

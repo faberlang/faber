@@ -3490,7 +3490,6 @@ pub(crate) fn validate_referential_integrity(
             radix_types::Type::BoundedString { capacity }
             | radix_types::Type::BoundedAscii { capacity }
             | radix_types::Type::BoundedBytes { capacity }
-            | radix_types::Type::Words { count: capacity }
             | radix_types::Type::Pages { count: capacity } => {
                 checks.check_index(*capacity)?;
             }
@@ -4064,7 +4063,8 @@ pub(crate) fn validate_referential_integrity(
                     }
                 }
                 radix_types::IndexExpr::Param(symbol) => checks.check_symbol(*symbol)?,
-                radix_types::IndexExpr::Affine { base, .. } => checks.check_index(*base)?,
+                radix_types::IndexExpr::Affine { base, .. }
+                | radix_types::IndexExpr::Scale { base, .. } => checks.check_index(*base)?,
                 radix_types::IndexExpr::Add { lhs, rhs }
                 | radix_types::IndexExpr::Subtract { lhs, rhs } => {
                     checks.check_index(*lhs)?;

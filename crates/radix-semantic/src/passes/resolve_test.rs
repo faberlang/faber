@@ -3366,36 +3366,46 @@ fn named_words_pages_declarations_and_ranges() {
     let source = r#"
 const size COUNT = 4
 type A = w1
-type B = words<size COUNT>
-type Sized<size COUNT> = words<size COUNT>
-type StaticPage = pages<size COUNT>
+type B = words[COUNT]
+type BigWords = words[64]
+type Sized<size COUNT> = words[COUNT]
+type StaticPage = pages[COUNT]
 type C = p32
-type D = pages<size 2>
+type D = pages[2]
+type BigPages = pages[64]
 type Alias<word W = w8> = W
-class Box<word W = words<size 4>> { let W value }
+class Box<word W = words[4]> { let W value }
 interface Contract<word W = w4> { fn get() → W }
 union Choice<page P = p1> { First { P value } }
 schema S { column w4 id
- column pages<size 2> block }
+ column pages[2] block }
 "#;
     let mut fixture = analyze_source_with_config(source, config());
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    for (name, expected, words) in [
-        ("A", 1, true),
-        ("B", 4, true),
-        ("C", 32, false),
-        ("D", 2, false),
-        ("StaticPage", 4, false),
-    ] {
+    for (name, expected_bits) in [("A", 32u32), ("B", 128), ("BigWords", 2048)] {
         let symbol = fixture.interner.intern(name);
         let def = fixture.result.resolver.lookup(symbol).unwrap();
         let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
-        let count = match (fixture.result.types.get(ty), words) {
-            (Type::Words { count }, true) | (Type::Pages { count }, false) => *count,
-            other => panic!("wrong lowered type: {other:?}"),
+        let Type::Bits(width) = fixture.result.types.get(ty) else {
+            panic!(
+                "wrong lowered words type for {name}: {:?}",
+                fixture.result.types.get(ty)
+            );
+        };
+        assert_eq!(width.bits(), expected_bits);
+    }
+    for (name, expected) in [("C", 32u64), ("D", 2), ("StaticPage", 4), ("BigPages", 64)] {
+        let symbol = fixture.interner.intern(name);
+        let def = fixture.result.resolver.lookup(symbol).unwrap();
+        let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
+        let Type::Pages { count } = fixture.result.types.get(ty) else {
+            panic!(
+                "wrong lowered pages type for {name}: {:?}",
+                fixture.result.types.get(ty)
+            );
         };
         assert_eq!(
-            fixture.result.types.get_index(count),
+            fixture.result.types.get_index(*count),
             &radix_types::IndexExpr::Literal(expected)
         );
     }
@@ -3403,11 +3413,18 @@ schema S { column w4 id
     let param = fixture.interner.intern("COUNT");
     let def = fixture.result.resolver.lookup(name).unwrap();
     let ty = fixture.result.resolver.get_symbol(def).unwrap().ty.unwrap();
-    let Type::Words { count } = fixture.result.types.get(ty) else {
-        panic!("not words")
+    let Type::SymbolicBits { width } = fixture.result.types.get(ty) else {
+        panic!("not symbolic bits: {:?}", fixture.result.types.get(ty))
+    };
+    let radix_types::IndexExpr::Scale { base, factor: 32 } = fixture.result.types.get_index(*width)
+    else {
+        panic!(
+            "not 32x scaled width: {:?}",
+            fixture.result.types.get_index(*width)
+        )
     };
     assert_eq!(
-        fixture.result.types.get_index(*count),
+        fixture.result.types.get_index(*base),
         &radix_types::IndexExpr::Param(param)
     );
     for (source, id) in [
@@ -3415,23 +3432,20 @@ schema S { column w4 id
         ("type Bad = w33", DiagnosticId::WordsCountOutOfRange),
         ("type Bad = p0", DiagnosticId::PagesCountOutOfRange),
         (
-            "type Bad = pages<size 33>",
+            "type Bad = pages[65536]",
             DiagnosticId::PagesCountOutOfRange,
         ),
         (
-            "const size COUNT = 33\ntype Bad = words<size COUNT>",
+            "const size COUNT = 2048\ntype Bad = words[COUNT]",
             DiagnosticId::WordsCountOutOfRange,
         ),
-        (
-            "type Bad = words<size 33>",
-            DiagnosticId::WordsCountOutOfRange,
-        ),
+        ("type Bad = words[2048]", DiagnosticId::WordsCountOutOfRange),
         (
             "class Bad<page P = p33> {}",
             DiagnosticId::PagesCountOutOfRange,
         ),
         (
-            "schema Bad { column pages<size 0> x }",
+            "schema Bad { column pages[0] x }",
             DiagnosticId::PagesCountOutOfRange,
         ),
     ] {
@@ -3451,15 +3465,17 @@ fn named_words_pages_latin_declarations() {
     let fixture = crate::test_support::analyze_source_la(
         r#"
 typus A = w32
-typus B = verba<magnitudo 4>
+typus B = verba[4]
+typus BigW = verba[64]
 typus C = p1
-typus D = paginae<magnitudo 2>
+typus D = paginae[2]
+typus BigP = paginae[64]
 typus Alias<verbum W = w8> = W
-genus Box<verbum W = verba<magnitudo 4>> { varia W value }
+genus Box<verbum W = verba[4]> { varia W value }
 implendum Contract<verbum W = w4> { functio get() → W }
 discretio Choice<pagina P = p1> { First { P value } }
 schema S { columna w4 id
- columna paginae<magnitudo 2> block }
+ columna paginae[2] block }
 "#,
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
@@ -3468,17 +3484,14 @@ schema S { columna w4 id
 #[test]
 fn named_words_pages_latin_range_and_parameter_errors() {
     for (source, id) in [
-        (
-            "typus Bad = verba<magnitudo 0>",
-            DiagnosticId::WordsCountOutOfRange,
-        ),
+        ("typus Bad = verba[0]", DiagnosticId::WordsCountOutOfRange),
         ("typus Bad = p33", DiagnosticId::PagesCountOutOfRange),
         (
             "schema S { columna w33 x }",
             DiagnosticId::WordsCountOutOfRange,
         ),
         (
-            "genus Bad<pagina P = paginae<magnitudo 33>> {}",
+            "genus Bad<pagina P = paginae[65536]> {}",
             DiagnosticId::PagesCountOutOfRange,
         ),
     ] {

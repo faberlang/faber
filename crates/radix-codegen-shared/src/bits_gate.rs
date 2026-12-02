@@ -117,7 +117,13 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
             Ok(())
         }
         BitsAdmission::ByteAlignedUpTo128 => {
-            if let Some(width) = types.first_over_128_bits() {
+            // `w32` (`bits[1024]`) is the 128-byte block carrier (`[u32; 32]`) paired with
+            // `faber::Paginae<N>` on `HirRust`; other `> 128`-bit widths stay refused.
+            let pages_present = types.first_authored_pages().is_some();
+            if let Some(width) = types
+                .first_over_128_bits()
+                .filter(|w| !(pages_present && *w == BitsWidth::Width(1024)))
+            {
                 let marker = width.faber_marker();
                 return Err(CodegenError::not_yet(
                     format!(

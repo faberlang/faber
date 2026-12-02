@@ -428,6 +428,8 @@ pub(crate) fn lowering_diagnostic_id(issue: &'static str) -> radix_diagnostics::
             DiagnosticId::ParamDecimalExtentNotStatic
         }
         WidthLowerIssue::PARAM_DECIMAL_INVALID_FORMAT => DiagnosticId::ParamDecimalInvalidFormat,
+        WidthLowerIssue::PARAM_WORDS_EXTENT_NOT_STATIC => DiagnosticId::ParamWordsExtentNotStatic,
+        WidthLowerIssue::PARAM_PAGES_EXTENT_NOT_STATIC => DiagnosticId::ParamPagesExtentNotStatic,
         "policy_hole_in_signature" => DiagnosticId::PolicyHoleInSignature,
         "precision_marker_shape" => DiagnosticId::SemanticPrecisionMarkerShape008,
         "primitive_params" => DiagnosticId::PrimitiveParams,

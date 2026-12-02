@@ -155,9 +155,7 @@ pub enum MirAggregateFamily {
     BoundedAscii,
     /// A bounded `text<N>` text string.
     BoundedString,
-    /// A multi-word bit container (`w1`–`w32` / `words<size N>`).
-    Words,
-    /// A 4 KiB page-aligned buffer (`p1`–`p32` / `pages<size N>`).
+    /// A 4 KiB page-aligned buffer (`p1`–`p32` / `pages[N]`).
     Pages,
     /// A complex value pair (`complex<T>`, `cf32`, `cf64`).
     Complex,
@@ -1000,7 +998,6 @@ fn layout_kind_for_type(
         Type::BoundedAscii { capacity } => {
             bounded_text_layout_kind(MirAggregateFamily::BoundedAscii, types, *capacity)
         }
-        Type::Words { count } => words_layout_kind(types, *count),
         Type::Pages { count } => pages_layout_kind(types, *count),
         Type::Option(_) => LayoutResolution::Resolved(opaque_aggregate(MirAggregateFamily::Option)),
         Type::Struct(_) => {
@@ -1142,36 +1139,19 @@ fn bounded_text_layout_kind(
     }))
 }
 
-/// `wN` / `words<size N>` — `N` contiguous 32-bit words (`1 <= N <= 32`, `4 * N` bytes,
-/// 4-byte aligned). Non-literal capacities stay opaque until monomorphization.
-fn words_layout_kind(types: &TypeTable, count: radix_types::IndexId) -> LayoutResolution {
-    let Some(length) = literal_capacity(types, count) else {
-        return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
-    };
-    if !(1..=32).contains(&length) {
-        return LayoutResolution::MissingFact(
-            format!("words word count {length} is outside 1..=32"),
-            vec![("reason", "words_count_out_of_range".to_owned())],
-        );
-    }
-    LayoutResolution::Resolved(MirLayoutKind::Aggregate(MirAggregateLayout {
-        family: MirAggregateFamily::Words,
-        carrier: MirAggregateCarrier::PhysicalValue,
-        element: Some(MirScalarLayout::U32),
-        capacity: Some(length),
-    }))
-}
-
-/// `pN` / `pages<size N>` — referential / owned 4096-byte aligned buffer of
-/// `4096 * N` bytes (`1 <= N <= 32`, `32 * N` `w32` blocks = `1024 * N` `b32` words).
+/// `pN` / `pages[N]` — referential / owned 4096-byte aligned buffer of
+/// `4096 * N` bytes (`1 <= N <= 65535`, `32 * N` `w32` blocks = `1024 * N` `b32` words).
 /// Non-literal capacities stay opaque until monomorphization.
 fn pages_layout_kind(types: &TypeTable, count: radix_types::IndexId) -> LayoutResolution {
     let Some(length) = literal_capacity(types, count) else {
         return LayoutResolution::Resolved(MirLayoutKind::OpaqueHandle);
     };
-    if !(1..=32).contains(&length) {
+    if !(1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(&length) {
         return LayoutResolution::MissingFact(
-            format!("pages count {length} is outside 1..=32"),
+            format!(
+                "pages count {length} is outside 1..={}",
+                radix_types::numeric_width::MAX_PAGES_COUNT
+            ),
             vec![("reason", "pages_count_out_of_range".to_owned())],
         );
     }
@@ -1520,6 +1500,7 @@ fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
         | IndexExpr::Runtime(_)
         | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. } => 1,

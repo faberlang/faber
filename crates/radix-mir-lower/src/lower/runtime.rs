@@ -137,7 +137,9 @@ pub fn shape_relation_applies_to_return(types: &TypeTable, relation: &ShapeRelat
                 | RuntimeExtentId::ExpressionAxis { expression: source, .. }
                 | RuntimeExtentId::ExpressionFieldAxis { expression: source, .. },
             ) => *source == expression,
-            IndexExpr::Affine { base, .. } => mentions_expression(types, *base, expression),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                mentions_expression(types, *base, expression)
+            }
             IndexExpr::Divide { numerator, .. } => mentions_expression(types, *numerator, expression),
             IndexExpr::Tuple(dimensions) => dimensions
                 .iter()
@@ -154,7 +156,7 @@ pub fn shape_relation_applies_to_return(types: &TypeTable, relation: &ShapeRelat
                 | RuntimeExtentId::ExpressionAxis { .. }
                 | RuntimeExtentId::ExpressionFieldAxis { .. },
             ) => true,
-            IndexExpr::Affine { base, .. } => has_expression_source(types, *base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => has_expression_source(types, *base),
             IndexExpr::Divide { numerator, .. } => has_expression_source(types, *numerator),
             IndexExpr::Tuple(dimensions) => dimensions
                 .iter()
@@ -1461,6 +1463,7 @@ impl FunctionBuilder<'_> {
             | radix_types::IndexExpr::Runtime(_)
             | radix_types::IndexExpr::LengthRange { .. }
             | radix_types::IndexExpr::Affine { .. }
+            | radix_types::IndexExpr::Scale { .. }
             | radix_types::IndexExpr::Divide { .. }
             | radix_types::IndexExpr::Add { .. }
             | radix_types::IndexExpr::Subtract { .. }
@@ -1856,8 +1859,9 @@ impl FunctionBuilder<'_> {
                 radix_syntax::NumericParamKind::Signed | radix_syntax::NumericParamKind::Unsigned => {
                     Type::Primitive(Primitive::Int)
                 }
-                radix_syntax::NumericParamKind::Bits => Type::Bits(radix_types::BitsWidth::B64),
-                radix_syntax::NumericParamKind::Word => Type::Words { count: radix_types::IndexId(0) },
+                radix_syntax::NumericParamKind::Bits | radix_syntax::NumericParamKind::Word => {
+                    Type::Bits(radix_types::BitsWidth::B64)
+                }
                 radix_syntax::NumericParamKind::Page => Type::Pages { count: radix_types::IndexId(0) },
             };
             return radix_intrinsics::lookup_method_for_type(&proxy, method_name, arg_count);

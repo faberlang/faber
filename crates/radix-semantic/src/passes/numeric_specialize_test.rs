@@ -535,8 +535,8 @@ functio caller(w8 a, w2 b) → vacuum {
     assert_eq!(report.instance_defs.len(), 2);
 
     let names = function_names(&hir, &interner);
-    assert!(names.contains(&"id__w8".to_owned()), "names: {names:?}");
-    assert!(names.contains(&"id__w2".to_owned()), "names: {names:?}");
+    assert!(names.contains(&"id__b256".to_owned()), "names: {names:?}");
+    assert!(names.contains(&"id__b64".to_owned()), "names: {names:?}");
     assert!(
         !names.contains(&"id".to_owned()),
         "template should be removed: {names:?}"
@@ -941,16 +941,13 @@ fn aliased_bounded_elements_checked_in_both_directions() {
                 let concrete = if page {
                     Type::Pages { count }
                 } else {
-                    Type::Words { count }
+                    Type::Bits(BitsWidth::B64)
                 };
                 let concrete = types.intern(concrete);
                 let element = match element_width {
                     8 => types.intern(Type::Bits(BitsWidth::B8)),
                     32 => types.intern(Type::Bits(BitsWidth::B32)),
-                    _ => {
-                        let n = types.intern_index(IndexExpr::Literal(32));
-                        types.intern(Type::Words { count: n })
-                    }
+                    _ => types.intern(Type::Bits(BitsWidth::Width(1024))),
                 };
                 let alias = types.intern(Type::Alias(radix_types::DefId(123), element));
                 let alias = types.intern(Type::Alias(radix_types::DefId(124), alias));

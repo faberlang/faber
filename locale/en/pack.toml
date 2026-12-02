@@ -5477,19 +5477,19 @@ help = "use `<via asc>` or `<via desc>`"
 
 [diagnostics.E1221]
 message = "default type {rejected} is not a page width for page parameter {param}"
-help = "use a page-aligned buffer width (p1..p32 or pages<size N>) as the default for a page generic parameter"
+help = "use a page-aligned buffer width (p1..p32 or pages[N]) as the default for a page generic parameter"
 
 [diagnostics.E1222]
 message = "type argument {rejected} is not a page width for page parameter {param}"
-help = "pass a page-aligned buffer width (p1..p32 or pages<size N>) for this page generic parameter"
+help = "pass a page-aligned buffer width (p1..p32 or pages[N]) for this page generic parameter"
 
 [diagnostics.E1223]
 message = "pages have no arithmetic"
 help = "extract a w32 block with x[i] or convert with ↦ first"
 
 [diagnostics.E1224]
-message = "page count {count} is outside the admitted range 1..=32"
-help = "use a static page count from 1 to 32 (p1 through p32, or pages<size N>)"
+message = "page count {count} is outside the admitted range"
+help = "use a static page count in 1..=65535 (pages[N]) or shorthand p1..p32"
 
 [diagnostics.E1225]
 message = "page operands must have the same count and may not mix with numbers"
@@ -5817,31 +5817,15 @@ help = "take a window [lo ‥ hi] only of a {lista}, {textus}, {ascii}, or {list
 
 [diagnostics.E1307]
 message = "default type {rejected} is not a word width for word parameter {param}"
-help = "use a word-aligned width (w1..w32 or words<size N>) as the default for a word generic parameter"
+help = "use a 32-bit-multiple bits width (b32, b64, w1..w32, words[N], or bits[32 * N]) as the default for a word generic parameter"
 
 [diagnostics.E1308]
 message = "type argument {rejected} is not a word width for word parameter {param}"
-help = "pass a word-aligned width (w1..w32 or words<size N>) for this word generic parameter"
-
-[diagnostics.E1309]
-message = "words have no arithmetic"
-help = "extract a b32 lane with x[i] or convert with ↦ first"
+help = "pass a 32-bit-multiple bits width (b32, b64, w1..w32, words[N], or bits[32 * N]) for this word generic parameter"
 
 [diagnostics.E1310]
-message = "word count {count} is outside the admitted range 1..=32"
-help = "use a static word count from 1 to 32 (w1 through w32, or words<size N>)"
-
-[diagnostics.E1311]
-message = "word operands must have the same count and may not mix with numbers"
-help = "use two values of the same wN width; a wN does not mix with numbers or other widths"
-
-[diagnostics.E1312]
-message = "words have no implicit whole-value ordering"
-help = "compare individual b32 lanes or convert explicitly first"
-
-[diagnostics.E1313]
-message = "words have no cross-word shift"
-help = "shift individual b32 lanes with x[i] instead"
+message = "word count {count} is outside the admitted range"
+help = "use a static word count in 1..=2047 (words[N]) or shorthand w1..w32"
 
 [diagnostics.E1314]
 message = "callee is not callable"
@@ -7838,6 +7822,26 @@ help = "remove `{captura}` and pass captured values as parameters, or remove `{g
 [diagnostics.E1812]
 message = "`{generis}` callable cannot be `{fiet}`"
 help = "remove `{fiet}` or remove `{generis}` from this callable"
+
+[diagnostics.E1813]
+message = "parameterized {verba} expects one bracketed word count, got {count}"
+help = "write `{verba}[N]` with one static word count in `1..=2047`"
+
+[diagnostics.E1814]
+message = "parameterized {paginae} expects one bracketed page count, got {count}"
+help = "write `{paginae}[N]` with one static page count in `1..=65535`"
+
+[diagnostics.E1815]
+message = "angle-bracket syntax `{form}` is retired"
+help = "write `{replacement}` with square brackets"
+
+[diagnostics.E1816]
+message = "parameterized {verba} count must be static"
+help = "use an integer literal, a module static size, or an in-scope size generic"
+
+[diagnostics.E1817]
+message = "parameterized {paginae} count must be static"
+help = "use an integer literal, a module static size, or an in-scope size generic"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

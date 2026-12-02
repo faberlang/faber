@@ -93,7 +93,7 @@ fn optional_vector_is_not_an_aliasing_container() {
 fn pages_is_buffer_class_and_words_is_value_class() {
     let mut types = TypeTable::new();
     let count = types.intern_index(IndexExpr::Literal(4));
-    let words = types.words(count);
+    let words = types.bits(crate::BitsWidth::from_word_count(4).unwrap());
     let pages = types.pages(count);
 
     assert!(!types.is_aliasing_container(words));
@@ -133,7 +133,7 @@ fn explicit_value_family_and_options() {
         assert!(types.is_explicit_value_through_option(alias_option));
     }
     let pages = types.pages(n);
-    let words = types.words(n);
+    let words = types.bits(crate::BitsWidth::from_word_count(4).unwrap());
     let list = types.array(int);
     let unbounded_range = types.ranged_array(int, 1, None);
     for ty in [pages, words, list, unbounded_range, int] {

@@ -168,7 +168,8 @@ pub(super) fn glyph_transpose_rank_issue(
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
         IndexExpr::Tuple(dims) => match dims.len() {
             0 | 1 => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
             _ => None,
@@ -1166,13 +1167,18 @@ pub(super) fn classify_static_index_range(
         Type::BoundedArray { capacity, .. }
         | Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
-        | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity } => {
+        | Type::BoundedBytes { capacity } => {
             let capacity = checker.resolve_index(capacity);
             let IndexExpr::Literal(value) = checker.types.get_index(capacity) else {
                 return StaticIndexRange::Unknown;
             };
             vec![*value]
+        }
+        Type::Bits(width) => {
+            let Some(word_count) = width.word_count() else {
+                return StaticIndexRange::Unknown;
+            };
+            vec![u64::from(word_count)]
         }
         Type::Pages { count } => {
             let count = checker.resolve_index(count);
@@ -2570,6 +2576,7 @@ fn static_tensor_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Vec<u6
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => Vec::new(),
     }

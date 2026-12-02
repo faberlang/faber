@@ -64,7 +64,10 @@ pub(super) fn resolve_type_expr(
             resolve_type_expr(resolver, interner, elem, errors);
             resolve_figura_expr(resolver, interner, figura, errors);
         }
-        TypeExprKind::ParamInt { width, .. } | TypeExprKind::ParamBits { width } => {
+        TypeExprKind::ParamInt { width, .. }
+        | TypeExprKind::ParamBits { width }
+        | TypeExprKind::ParamWords { count: width }
+        | TypeExprKind::ParamPages { count: width } => {
             resolve_figura_expr(resolver, interner, width, errors);
         }
         TypeExprKind::ParamFloat { sign, exp, mant } => {

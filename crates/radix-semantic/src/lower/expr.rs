@@ -3291,6 +3291,7 @@ fn lower_call_generic_arg(lowerer: &mut Lowerer<'_>, arg: &GenericArgExpr) -> Ty
                     | crate::IndexExpr::Divide { .. }
                     | crate::IndexExpr::Add { .. }
                     | crate::IndexExpr::Subtract { .. }
+                    | crate::IndexExpr::Scale { .. }
                     | crate::IndexExpr::Infer(_)
                     | crate::IndexExpr::Unspecified
                     | crate::IndexExpr::Tuple(_),
@@ -3738,7 +3739,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
             // `bN` / `wN` / `pN` conversions: the checker refuses the hint by name when
             // the width stays the same.
             | crate::Type::Bits(_)
-            | crate::Type::Words { .. }
+            | crate::Type::SymbolicBits { .. }
             | crate::Type::Pages { .. }
             | crate::Type::Complex(_)
             | crate::Type::Error => return true,
@@ -3763,7 +3764,7 @@ fn via_target_takes_hint(lowerer: &Lowerer<'_>, target: &HirConversionTarget) ->
                 return matches!(
                     lowerer.types.get(*elem),
                     crate::Type::Bits(_)
-                        | crate::Type::Words { .. }
+                        | crate::Type::SymbolicBits { .. }
                         | crate::Type::Complex(_)
                         | crate::Type::Param(_)
                         | crate::Type::SizedNumeric(..)

@@ -444,12 +444,13 @@ impl InstanceConstantStoreChecker<'_> {
         }
     }
 
-    /// Re-check width-dependent `word W` conversions on concrete `wN` instances.
+    /// Re-check width-dependent `word W` bounded-buffer/hex conversions on concrete `bits[32 * N]` instances.
+    ///
+    /// Scalar exact-width bitcasts are checked by `check_bits_conversion_inner`.
     fn check_words_conversion(&mut self, expr: &HirExpression) {
         let HirExpressionKind::Conversion {
             source,
             target: radix_hir::HirConversionTarget::Type(target),
-            params,
             implicit: None,
             ..
         } = &expr.kind
@@ -462,71 +463,24 @@ impl InstanceConstantStoreChecker<'_> {
         let (_, src_peeled) = self.types.peel_access_marker(source_ty);
         let (_, dst_peeled) = self.types.peel_access_marker(*target);
         let src_words = match self.types.get(src_peeled) {
-            Type::Words { count } => Some(*count),
+            Type::Bits(width) => width.word_count().map(u64::from),
             _ => None,
         };
         let dst_words = match self.types.get(dst_peeled) {
-            Type::Words { count } => Some(*count),
+            Type::Bits(width) => width.word_count().map(u64::from),
             _ => None,
         };
         if src_words.is_none() && dst_words.is_none() {
             return;
         }
-        if let (Some(sc), Some(dc)) = (src_words, dst_words) {
-            if !self.types.index_equals(sc, dc) {
-                self.push(
-                    SemanticErrorKind::ConversionInvalid,
-                    ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
-                    expr.span,
-                );
-            } else if !params.is_empty() {
-                self.push(
-                    SemanticErrorKind::ConversionInvalid,
-                    ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
-                    expr.span,
-                );
-            }
+        if src_words.is_some() && dst_words.is_some() {
             return;
         }
-        let Some(count) = src_words.or(dst_words) else {
+        let Some(word_count) = src_words.or(dst_words) else {
             return;
         };
         let from_words = src_words.is_some();
         let peer = if from_words { dst_peeled } else { src_peeled };
-        let lit_count = match self.types.get_index(count) {
-            radix_types::IndexExpr::Literal(n) => Some(*n),
-            _ => None,
-        };
-        if let Some(bits) = fixed_bit_width(self.types, peer) {
-            match (bits, lit_count) {
-                (32, Some(1)) => {
-                    if !params.is_empty() {
-                        self.push(
-                            SemanticErrorKind::ConversionInvalid,
-                            ISSUE_BITS_VIA_CLAUSE_NOT_ALLOWED,
-                            expr.span,
-                        );
-                    }
-                }
-                (64, Some(2)) => {
-                    if params.is_empty() {
-                        self.push(
-                            SemanticErrorKind::ConversionInvalid,
-                            ISSUE_BITS_VIA_CLAUSE_REQUIRED,
-                            expr.span,
-                        );
-                    }
-                }
-                _ => {
-                    self.push(
-                        SemanticErrorKind::ConversionInvalid,
-                        ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
-                        expr.span,
-                    );
-                }
-            }
-            return;
-        }
         match self.types.get(peer) {
             Type::BoundedArray { element, capacity }
                 if matches!(
@@ -534,7 +488,11 @@ impl InstanceConstantStoreChecker<'_> {
                     Type::Bits(radix_types::BitsWidth::B32)
                 ) =>
             {
-                if !self.types.index_equals(count, *capacity) {
+                let cap_lit = match self.types.get_index(*capacity) {
+                    radix_types::IndexExpr::Literal(m) => Some(*m),
+                    _ => None,
+                };
+                if cap_lit != Some(word_count) {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
@@ -547,7 +505,7 @@ impl InstanceConstantStoreChecker<'_> {
                     radix_types::IndexExpr::Literal(m) => Some(*m),
                     _ => None,
                 };
-                if lit_count.and_then(|n| n.checked_mul(4)) != cap_lit {
+                if word_count.checked_mul(4) != cap_lit {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
@@ -565,7 +523,7 @@ impl InstanceConstantStoreChecker<'_> {
                     radix_types::IndexExpr::Literal(m) => Some(*m),
                     _ => None,
                 };
-                if lit_count.and_then(|n| n.checked_mul(4)) != cap_lit {
+                if word_count.checked_mul(4) != cap_lit {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
@@ -578,7 +536,7 @@ impl InstanceConstantStoreChecker<'_> {
                     radix_types::IndexExpr::Literal(m) => Some(*m),
                     _ => None,
                 };
-                if lit_count.and_then(|n| n.checked_mul(8)) != cap_lit {
+                if word_count.checked_mul(8) != cap_lit {
                     self.push(
                         SemanticErrorKind::ConversionInvalid,
                         ISSUE_BITS_CONVERSION_WIDTH_MISMATCH,
@@ -650,14 +608,7 @@ impl InstanceConstantStoreChecker<'_> {
             Type::BoundedBytes { capacity } => (*capacity, 4096u64),
             Type::BoundedArray { element, capacity } => {
                 let scale = match self.types.get(self.types.peel_access_marker(*element).1) {
-                    Type::Words { count: w_count }
-                        if matches!(
-                            self.types.get_index(*w_count),
-                            radix_types::IndexExpr::Literal(32)
-                        ) =>
-                    {
-                        32u64
-                    }
+                    Type::Bits(radix_types::BitsWidth::Width(1024)) => 32u64,
                     Type::Bits(radix_types::BitsWidth::B32) => 1024u64,
                     Type::Bits(radix_types::BitsWidth::B8) => 4096u64,
                     _ => return,

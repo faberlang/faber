@@ -965,9 +965,11 @@ pub struct FunctionProvenanceTableWire {
 /// `Primitive::Decimal`, `Type::SymbolicDecimal`,
 /// `HirTypeParamConstraint::Decimal`, `#5613`), wide static integer/bits widths
 /// up to 65535 (`u16` payloads on `NumericWidth::SignedBits`,
-/// `NumericWidth::UnsignedBits`, `BitsWidth::Width`, `#5622`), and
-/// construction-field `=` marks.
-pub const SCHEMA_VERSION: u32 = 130;
+/// `NumericWidth::UnsignedBits`, `BitsWidth::Width`, `#5622`),
+/// construction-field `=` marks, and unification of `words[N]` with `bits[32 * N]`
+/// (removing `Type::Words`, adding `IndexExpr::Scale` and
+/// `TypeFormLevel::WORDS_SHORT`/`WORDS_LONG`, `#5623`).
+pub const SCHEMA_VERSION: u32 = 131;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

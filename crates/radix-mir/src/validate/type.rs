@@ -528,7 +528,7 @@ impl Validator<'_, '_> {
             Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
-            Type::Words { .. } => {
+            Type::Bits(width) if width.is_word_aligned() => {
                 self.require_numerus_index(index, span, "words lane index is not numerus");
                 self.context
                     .types
@@ -541,7 +541,7 @@ impl Validator<'_, '_> {
                 self.context
                     .types
                     .as_table()
-                    .find_words_literal(32)
+                    .find_equal(&Type::Bits(radix_types::BitsWidth::Width(1024)))
                     .map(MirType::semantic)
             }
             Type::Tuple(_) => self.project_index_tuple(base_ty, index, span),
@@ -785,7 +785,6 @@ impl Validator<'_, '_> {
                         MirAggregateFamily::BoundedArray
                             | MirAggregateFamily::BoundedAscii
                             | MirAggregateFamily::BoundedString
-                            | MirAggregateFamily::Words
                     ) =>
             {
                 if !matches!(
@@ -1027,18 +1026,17 @@ impl Validator<'_, '_> {
             Type::TensorEdgePolicy(_) => {
                 self.error(span, "MIR type is a type-only tensor edge-policy marker");
             }
-            Type::Words { count } => {
-                if let IndexExpr::Literal(n) = self.context.types.get_index(count)
-                    && !(1..=32).contains(n)
-                {
-                    self.error(span, "MIR type `words` count must be between 1 and 32");
-                }
-            }
             Type::Pages { count } => {
                 if let IndexExpr::Literal(n) = self.context.types.get_index(count)
-                    && !(1..=32).contains(n)
+                    && !(1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n)
                 {
-                    self.error(span, "MIR type `pages` count must be between 1 and 32");
+                    self.error(
+                        span,
+                        format!(
+                            "MIR type `pages` count must be between 1 and {}",
+                            radix_types::numeric_width::MAX_PAGES_COUNT
+                        ),
+                    );
                 }
             }
             Type::Array(inner)

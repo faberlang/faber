@@ -5471,25 +5471,13 @@ help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) a
 message = "Typargument {rejected} ist keine Word-Breite für den Word-Parameter {param}"
 help = "eine Word-ausgerichtete Breite (w1..w32 oder `{verba}<{magnitudo} N>`) für diesen generischen Word-Parameter übergeben"
 
-[diagnostics.E1309]
-message = "Words unterstützen keine Arithmetik"
-help = "zuerst eine b32-Lane mit x[i] extrahieren oder mit ↦ konvertieren"
 
 [diagnostics.E1310]
 message = "Word-Anzahl {count} liegt außerhalb des zulässigen Bereichs 1..=32"
 help = "eine statische Word-Anzahl von 1 bis 32 verwenden (w1 bis w32 oder `{verba}<{magnitudo} N>`)"
 
-[diagnostics.E1311]
-message = "Word-Operanden müssen dieselbe Anzahl haben und dürfen nicht mit Zahlen gemischt werden"
-help = "zwei Werte derselben wN-Breite verwenden; ein wN lässt sich nicht mit Zahlen oder anderen Breiten mischen"
 
-[diagnostics.E1312]
-message = "Words haben keine implizite Gesamtwert-Ordnung"
-help = "einzelne b32-Lanes vergleichen oder zuerst explizit konvertieren"
 
-[diagnostics.E1313]
-message = "Words unterstützen keine Word-übergreifende Verschiebung"
-help = "stattdessen einzelne b32-Lanes mit x[i] verschieben"
 
 [diagnostics.E1314]
 message = "Aufrufziel ist nicht aufrufbar"

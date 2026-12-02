@@ -14,7 +14,7 @@ use crate::wide_limbs::{
     __faber_clif_v1_wide_limbs_box, alloc_present_wide, append_to_storage, rebase_wide_ptr,
     try_overwrite_in_place, wide_handle_words,
 };
-use crate::{bits_text, complex, dec, emit, exact_trap, inf, ins, regex_rt, tokens, words};
+use crate::{bits_text, complex, dec, emit, exact_trap, inf, ins, regex_rt, tokens};
 
 pub(crate) const TAG_INT: i32 = 0;
 pub(crate) const TAG_U64: i32 = 24;
@@ -64,7 +64,6 @@ pub(crate) const TAG_TENSOR: i32 = 19;
 /// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
 pub(crate) const TAG_TENSOR_VALUE: i32 = 22;
 pub(crate) const TAG_UNIT: i32 = 20;
-pub(crate) const TAG_WORDS: i32 = 25;
 pub(crate) const TAG_COMPLEX: i32 = 29;
 pub(crate) const TAG_WIDE_INT: i32 = 30;
 pub(crate) const TAG_WIDE_BITS: i32 = 31;
@@ -166,7 +165,6 @@ pub(crate) fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_DEC => unsafe { dec::text(bits as *const u8) },
         TAG_INF => unsafe { inf::text(bits as *const u8) },
         TAG_INS => unsafe { ins::text(bits as *const u8) },
-        TAG_WORDS => unsafe { words::words_text(bits as *const u8) },
         TAG_COMPLEX => unsafe { complex::complex_text(bits as *const u8) },
         TAG_WIDE_INT | TAG_WIDE_BITS => unsafe { crate::wide_limbs::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
@@ -828,7 +826,6 @@ pub(crate) fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         TAG_DEC => unsafe { dec::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_INF => unsafe { inf::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) }.is_eq(),
-        TAG_WORDS => unsafe { words::words_eq(left as *const u8, right as *const u8) },
         TAG_COMPLEX => unsafe { complex::complex_eq(left as *const u8, right as *const u8) },
         TAG_WIDE_INT | TAG_WIDE_BITS => unsafe {
             crate::wide_limbs::equal(left as *const u8, right as *const u8)

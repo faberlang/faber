@@ -3734,7 +3734,8 @@ pub(super) fn tensor_shape_rank_from_index(
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Add { .. }
-        | IndexExpr::Subtract { .. } => Some(1),
+        | IndexExpr::Subtract { .. }
+        | IndexExpr::Scale { .. } => Some(1),
         IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
     }
 }

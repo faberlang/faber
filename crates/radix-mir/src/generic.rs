@@ -355,14 +355,6 @@ fn try_bind_generic_type_witness(
                 && try_bind_index_witness(types, *expected_capacity, *actual_capacity, env.shape)
         }
         (
-            Type::Words {
-                count: expected_count,
-            },
-            Type::Words {
-                count: actual_count,
-            },
-        )
-        | (
             Type::Pages {
                 count: expected_count,
             },
@@ -721,7 +713,9 @@ fn bind_type_param(
 fn index_contains_runtime(types: &TypeTable, index: IndexId) -> bool {
     match types.get_index(index) {
         IndexExpr::Runtime(_) | IndexExpr::Infer(_) => true,
-        IndexExpr::Affine { base, .. } => index_contains_runtime(types, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_runtime(types, *base)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_runtime(types, *numerator),
         IndexExpr::Tuple(items) => items
             .iter()
@@ -775,6 +769,30 @@ fn try_bind_index_witness(
             bind_shape_param(types, *parameter, witness, shape_bindings)
         }
         (
+            IndexExpr::Scale { base, factor },
+            IndexExpr::Scale {
+                base: actual_base,
+                factor: actual_factor,
+            },
+        ) if factor == actual_factor && *factor != 0 => {
+            if let IndexExpr::Param(parameter) = types.get_index(*base) {
+                bind_shape_param(types, *parameter, *actual_base, shape_bindings)
+            } else {
+                try_bind_index_witness(types, *base, *actual_base, shape_bindings)
+            }
+        }
+        (IndexExpr::Scale { base, factor }, IndexExpr::Literal(value))
+            if *factor != 0 && *value % *factor == 0 =>
+        {
+            let IndexExpr::Param(parameter) = types.get_index(*base) else {
+                return false;
+            };
+            let Some(witness) = existing_literal_index(types, *value / *factor) else {
+                return false;
+            };
+            bind_shape_param(types, *parameter, witness, shape_bindings)
+        }
+        (
             IndexExpr::Divide { numerator, divisor },
             IndexExpr::Divide {
                 numerator: actual_numerator,
@@ -808,11 +826,34 @@ fn try_bind_index_witness(
                         try_bind_index_witness(types, *expected_dim, *actual_dim, shape_bindings)
                     })
         }
+        (IndexExpr::Add { .. } | IndexExpr::Subtract { .. }, _) => {
+            match (
+                eval_index_with_bindings(types, expected, shape_bindings),
+                eval_index_with_bindings(types, actual, shape_bindings),
+            ) {
+                (Some(lhs), Some(rhs)) => lhs == rhs,
+                // Multi-parameter additive/subtractive extents (such as `A + B`) cannot be
+                // uniquely inverted from a concrete literal before explicit `<size ...>` args
+                // are bound; match `try_bind_index_literal` and defer concrete checking to
+                // specialization.
+                (None, _) => true,
+                _ => types.index_equals(expected, actual) || index_contains_runtime(types, actual),
+            }
+        }
         _ => {
-            // Structural equality first. A pair whose caller-side axis is
-            // runtime-origin carries its equality in the emitted runtime
+            // Structural equality first, then concrete evaluation under any already-bound
+            // shape parameters (such as `A + B` under `<size 40, size 24>`). A pair whose
+            // caller-side axis is runtime-origin carries its equality in the emitted runtime
             // shape check (store/call obligation), so binding accepts it.
-            types.index_equals(expected, actual) || index_contains_runtime(types, actual)
+            types.index_equals(expected, actual)
+                || index_contains_runtime(types, actual)
+                || matches!(
+                    (
+                        eval_index_with_bindings(types, expected, shape_bindings),
+                        eval_index_with_bindings(types, actual, shape_bindings),
+                    ),
+                    (Some(lhs), Some(rhs)) if lhs == rhs
+                )
         }
     }
 }
@@ -871,6 +912,10 @@ fn eval_index_with_bindings(
             let rhs = eval_index_with_bindings(types, *rhs, shape_bindings)?;
             lhs.checked_sub(rhs)
         }
+        IndexExpr::Scale { base, factor } => {
+            let base = eval_index_with_bindings(types, *base, shape_bindings)?;
+            base.checked_mul(*factor)
+        }
         IndexExpr::Divide { numerator, divisor } if *divisor > 0 => {
             let numerator = eval_index_with_bindings(types, *numerator, shape_bindings)?;
             (numerator % *divisor == 0).then_some(numerator / *divisor)
@@ -897,7 +942,14 @@ fn try_bind_index_literal(
                 true
             }
         }
+        IndexExpr::Scale { base, factor } if *factor > 0 => {
+            if value % *factor != 0 {
+                return false;
+            }
+            try_bind_index_literal(types, *base, value / *factor, shape_bindings)
+        }
         IndexExpr::Affine { .. }
+        | IndexExpr::Scale { .. }
         | IndexExpr::Add { .. }
         | IndexExpr::Subtract { .. }
         | IndexExpr::Divide { .. } => {
@@ -1659,10 +1711,6 @@ fn instantiate_type_id<W: InstantiateWalk>(
             let capacity = types.substitute_index(capacity, env.shape, span)?;
             resolve_type(types, &Type::BoundedBytes { capacity }, span, index)
         }
-        Type::Words { count } => {
-            let count = types.substitute_index(count, env.shape, span)?;
-            resolve_type(types, &Type::Words { count }, span, index)
-        }
         Type::Pages { count } => {
             let count = types.substitute_index(count, env.shape, span)?;
             resolve_type(types, &Type::Pages { count }, span, index)
@@ -1984,6 +2032,35 @@ fn substitute_existing_index_params(
             };
             find_existing_index(types, &candidate, span)
         }
+        IndexExpr::Scale { base, factor } => {
+            let substituted = substitute_existing_index_params(types, base, shape_bindings, span)?;
+            if substituted == base {
+                return Ok(index_id);
+            }
+            let candidate = match radix_types::evaluate_index_dimension(substituted, types) {
+                Ok(Some(value)) => match value.checked_mul(factor) {
+                    Some(product) => IndexExpr::Literal(product),
+                    None => {
+                        return Err(MirGenericError::new(
+                            span,
+                            "invalid scaled shape arithmetic",
+                        ));
+                    }
+                },
+                Err(_) => {
+                    return Err(MirGenericError::new(
+                        span,
+                        "invalid scaled shape arithmetic",
+                    ));
+                }
+                Ok(None) if factor == 1 => return Ok(substituted),
+                Ok(None) => IndexExpr::Scale {
+                    base: substituted,
+                    factor,
+                },
+            };
+            find_existing_index(types, &candidate, span)
+        }
         IndexExpr::Divide { numerator, divisor } => {
             let substituted =
                 substitute_existing_index_params(types, numerator, shape_bindings, span)?;
@@ -2115,6 +2192,16 @@ fn index_expr_matches(types: &TypeTable, id: IndexId, candidate: &IndexExpr) -> 
             },
         ) => a_offset == b_offset && types.index_equals(*a_base, *b_base),
         (
+            IndexExpr::Scale {
+                base: a_base,
+                factor: a_factor,
+            },
+            IndexExpr::Scale {
+                base: b_base,
+                factor: b_factor,
+            },
+        ) => a_factor == b_factor && types.index_equals(*a_base, *b_base),
+        (
             IndexExpr::Divide {
                 numerator: a_numerator,
                 divisor: a_divisor,
@@ -2197,6 +2284,11 @@ pub fn substitute_index_params(
             let base = substitute_index_params(types, base, shape_bindings);
             radix_types::add_index_constant(types, base, offset)
                 .unwrap_or_else(|_| types.intern_index(IndexExpr::Affine { base, offset }))
+        }
+        IndexExpr::Scale { base, factor } => {
+            let base = substitute_index_params(types, base, shape_bindings);
+            radix_types::scale_index(types, base, factor)
+                .unwrap_or_else(|_| types.intern_index(IndexExpr::Scale { base, factor }))
         }
         IndexExpr::Divide { numerator, divisor } => {
             let numerator = substitute_index_params(types, numerator, shape_bindings);
@@ -2358,7 +2450,6 @@ fn type_matches_candidate(types: &TypeTable, id: TypeId, candidate: &Type) -> bo
         (Type::BoundedString { capacity: a }, Type::BoundedString { capacity: b })
         | (Type::BoundedAscii { capacity: a }, Type::BoundedAscii { capacity: b })
         | (Type::BoundedBytes { capacity: a }, Type::BoundedBytes { capacity: b })
-        | (Type::Words { count: a }, Type::Words { count: b })
         | (Type::Pages { count: a }, Type::Pages { count: b }) => types.index_equals(*a, *b),
         (Type::Ref(a_mode, a_ty), Type::Ref(b_mode, b_ty)) => {
             a_mode == b_mode && types.equals(*a_ty, *b_ty)
@@ -2501,7 +2592,6 @@ fn type_contains_param_inner(types: &TypeTable, ty: TypeId, seen: &mut FxHashSet
         Type::BoundedString { capacity }
         | Type::BoundedAscii { capacity }
         | Type::BoundedBytes { capacity }
-        | Type::Words { count: capacity }
         | Type::Pages { count: capacity } => index_contains_param(types, *capacity),
         Type::SymbolicFloat { sign, exp, mant } => {
             index_contains_param(types, *sign)
@@ -2583,7 +2673,9 @@ fn index_contains_param(types: &TypeTable, id: IndexId) -> bool {
     match types.get_index(id) {
         IndexExpr::Param(_) => true,
         IndexExpr::Tuple(dims) => dims.iter().any(|dim| index_contains_param(types, *dim)),
-        IndexExpr::Affine { base, .. } => index_contains_param(types, *base),
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+            index_contains_param(types, *base)
+        }
         IndexExpr::Divide { numerator, .. } => index_contains_param(types, *numerator),
         IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
             index_contains_param(types, *lhs) || index_contains_param(types, *rhs)

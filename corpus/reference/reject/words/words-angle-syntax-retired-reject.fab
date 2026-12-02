@@ -7,12 +7,11 @@ category = "words"
 canonical = false
 locale = "en"
 no_expected = "rejects"
-diagnostic = "E1312"
+diagnostic = "E1815"
 
 [case.expect]
 check_only = true
 
 +++ faber
-fn bad(w4 a, w4 b) → bool {
-    return a ≺ b
+fn bad(words<size 4> x) → void {
 }

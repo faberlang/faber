@@ -202,7 +202,6 @@ impl TypeChecker<'_> {
         operand_ty: TypeId,
     ) -> Option<TypeId> {
         self.bits_negation(operand, Some(operand_ty), None)
-            .or_else(|| self.words_negation(operand_ty, operand.span))
             .or_else(|| self.pages_negation(operand_ty, operand.span))
             .or_else(|| self.complex_negation(operand_ty, operand.span))
     }
@@ -274,9 +273,7 @@ impl TypeChecker<'_> {
     }
 
     fn is_raw_bit_carrier(&self, ty: TypeId) -> bool {
-        self.bits_key_of(ty).is_some()
-            || self.words_key_of(ty).is_some()
-            || self.pages_key_of(ty).is_some()
+        self.bits_key_of(ty).is_some() || self.pages_key_of(ty).is_some()
     }
 
     /// Check binary operands, select an operator result, and adopt a lifted element hint.
@@ -374,8 +371,7 @@ impl TypeChecker<'_> {
         rhs_ty: TypeId,
         span: Span,
     ) -> Option<TypeId> {
-        self.words_binary(op, lhs_ty, rhs_ty, span)
-            .or_else(|| self.pages_binary(op, lhs_ty, rhs_ty, span))
+        self.pages_binary(op, lhs_ty, rhs_ty, span)
             .or_else(|| self.complex_binary(op, lhs_ty, rhs_ty, span))
             .or_else(|| self.bits_binary(op, lhs_ty, rhs_ty, span))
     }

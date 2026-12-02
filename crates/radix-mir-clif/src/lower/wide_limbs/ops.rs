@@ -317,16 +317,41 @@ impl FunctionLower<'_, '_> {
                 self.call_unrooted(&abi::WIDE_BITS_SHIFT, &[out, op_v, lhs, lo, hi, bits_v])?;
                 Ok((out, Rep::Bits(width)))
             }
-            MirBinOp::Eq | MirBinOp::NotEq => {
+            MirBinOp::Eq
+            | MirBinOp::NotEq
+            | MirBinOp::Lt
+            | MirBinOp::LtEq
+            | MirBinOp::Gt
+            | MirBinOp::GtEq => {
                 let b = self.wide_limbs_operand(rhs.0, rhs.1, bits, false, true)?;
                 let order = self
                     .call_unrooted(&abi::WIDE_LIMBS_CMP, &[lhs, b])?
                     .ok_or_else(|| Decline::new("wide bits cmp result"))?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
-                let cc = if op == MirBinOp::Eq {
-                    IntCC::Equal
-                } else {
-                    IntCC::NotEqual
+                let cc = match op {
+                    MirBinOp::Eq => IntCC::Equal,
+                    MirBinOp::NotEq => IntCC::NotEqual,
+                    MirBinOp::Lt => IntCC::SignedLessThan,
+                    MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
+                    MirBinOp::Gt => IntCC::SignedGreaterThan,
+                    MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
+                    MirBinOp::Add
+                    | MirBinOp::Sub
+                    | MirBinOp::Mul
+                    | MirBinOp::Div
+                    | MirBinOp::Mod
+                    | MirBinOp::DivWord(_)
+                    | MirBinOp::ModWord(_)
+                    | MirBinOp::And
+                    | MirBinOp::Or
+                    | MirBinOp::Coalesce
+                    | MirBinOp::BitAnd
+                    | MirBinOp::BitOr
+                    | MirBinOp::BitXor
+                    | MirBinOp::Shl
+                    | MirBinOp::Shr => {
+                        return Err(Decline::new("unexpected wide bits comparison op"));
+                    }
                 };
                 Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
             }
@@ -337,10 +362,6 @@ impl FunctionLower<'_, '_> {
             | MirBinOp::Mod
             | MirBinOp::DivWord(_)
             | MirBinOp::ModWord(_)
-            | MirBinOp::Lt
-            | MirBinOp::Gt
-            | MirBinOp::LtEq
-            | MirBinOp::GtEq
             | MirBinOp::And
             | MirBinOp::Or
             | MirBinOp::Coalesce => Err(Decline::new("unsupported binary op on wide bits")),

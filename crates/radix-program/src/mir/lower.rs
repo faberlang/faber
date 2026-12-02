@@ -1439,6 +1439,16 @@ fn import_shape_size_index(
             );
             target_types.intern_index(IndexExpr::Subtract { lhs, rhs })
         }
+        IndexExpr::Scale { base, factor } => {
+            let base = import_shape_size_index(
+                source_types,
+                target_types,
+                base,
+                param_symbols,
+                record_field_symbols,
+            );
+            target_types.intern_index(IndexExpr::Scale { base, factor })
+        }
         IndexExpr::Divide { numerator, divisor } => {
             let numerator = import_shape_size_index(
                 source_types,
@@ -3442,7 +3452,6 @@ pub(super) fn shift_aggregate_ids(aggregate: &mut MirAggregate, offset: u32) {
         | MirAggregateKind::Vector
         | MirAggregateKind::Matrix
         | MirAggregateKind::SharedCell
-        | MirAggregateKind::Words
         | MirAggregateKind::Pages
         | MirAggregateKind::Complex => {}
     }

@@ -103,21 +103,18 @@ impl Validator<'_, '_> {
                     MirUnOp::BitNot => {
                         if let Some(operand_ty) = operand_ty
                             && !self.is_bitwise_operand_type(operand_ty)
-                            && !self.is_words_type(operand_ty)
                             && !self.is_pages_type(operand_ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise not operand is not numeric integral, bits, words, or pages",
+                                "bitwise not operand is not numeric integral, bits, or pages",
                             );
                         }
-                        if !self.is_bitwise_operand_type(value.ty)
-                            && !self.is_words_type(value.ty)
-                            && !self.is_pages_type(value.ty)
+                        if !self.is_bitwise_operand_type(value.ty) && !self.is_pages_type(value.ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise not result is not numeric integral, bits, words, or pages",
+                                "bitwise not result is not numeric integral, bits, or pages",
                             );
                         }
                     }
@@ -222,22 +219,20 @@ impl Validator<'_, '_> {
                     MirBinOp::BitAnd | MirBinOp::BitOr | MirBinOp::BitXor => {
                         if let Some(ty) = lhs_ty
                             && !self.is_bitwise_operand_type(ty)
-                            && !self.is_words_type(ty)
                             && !self.is_pages_type(ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise lhs is not numeric integral, bits, words, or pages",
+                                "bitwise lhs is not numeric integral, bits, or pages",
                             );
                         }
                         if let Some(ty) = rhs_ty
                             && !self.is_bitwise_operand_type(ty)
-                            && !self.is_words_type(ty)
                             && !self.is_pages_type(ty)
                         {
                             self.error(
                                 value.span,
-                                "bitwise rhs is not numeric integral, bits, words, or pages",
+                                "bitwise rhs is not numeric integral, bits, or pages",
                             );
                         }
                     }
@@ -1523,7 +1518,7 @@ fn formal_axis_of(types: &TypeTable, index: IndexId) -> Option<(u32, u32, bool, 
         IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis { parameter, axis }) => {
             Some((*parameter, *axis, true, false))
         }
-        IndexExpr::Affine { base, .. } => {
+        IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
             let (parameter, axis, element, _) = formal_axis_of(types, *base)?;
             Some((parameter, axis, element, true))
         }
@@ -1542,7 +1537,7 @@ fn index_has_runtime_extent(types: &TypeTable, mut index: IndexId) -> bool {
     for _ in 0..types.index_count() {
         index = match types.get_index(index) {
             IndexExpr::Runtime(_) => return true,
-            IndexExpr::Affine { base, .. } => *base,
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => *base,
             IndexExpr::Divide { numerator, divisor } if *divisor != 0 => *numerator,
             _ => return false,
         };
@@ -1723,6 +1718,10 @@ fn spell_index_at_precedence(
                 std::cmp::Ordering::Equal => base,
             };
             parenthesize_index(text, 1, parent_precedence)
+        }
+        IndexExpr::Scale { base, factor } => {
+            let (base, _) = spell_index_at_precedence(types, *base, depth + 1, 2);
+            parenthesize_index(format!("{base} * {factor}"), 2, parent_precedence)
         }
         IndexExpr::Divide { numerator, divisor } => {
             let (numerator, _) = spell_index_at_precedence(types, *numerator, depth + 1, 2);

@@ -301,10 +301,6 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let items = self.eval_variant_fields(&aggregate.fields, span)?;
                 Ok(Value::EnumVariant(def_id, Rc::new(RefCell::new(items))))
             }
-            MirAggregateKind::Words => Err(RunnerError::internal(
-                span,
-                "words aggregate construction is not supported in MIR interpreter",
-            )),
             MirAggregateKind::Pages => Err(RunnerError::internal(
                 span,
                 "pages aggregate construction is not supported in MIR interpreter",

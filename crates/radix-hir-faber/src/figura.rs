@@ -138,38 +138,6 @@ impl super::FaberCodegen<'_> {
         }
     }
 
-    /// Spell a bounded collection or text capacity with its localized size marker.
-    ///
-    /// The capacity is a scalar maximum length supplied by type emission, not a
-    /// current element count. Inferred counts carry the `size` marker; runtime
-    /// terms reuse `format_figura` to avoid a second lift. Other terms follow the
-    /// marker without additional grouping, unlike the vector-width writer. This
-    /// does not validate scalar shape or capacity bounds, and inherits
-    /// `format_figura`'s deferred-error and arena/acyclicity preconditions. The
-    /// result omits the collection head and its delimiters.
-    ///
-    /// # Panics
-    ///
-    /// Panics on out-of-range visited index IDs or parameter symbols.
-    pub(super) fn list_count_to_faber(
-        &self,
-        capacity: IndexId,
-        surface: &impl KeywordSurface,
-    ) -> String {
-        match self.types.get_index(capacity) {
-            IndexExpr::Infer(_) | IndexExpr::Unspecified => {
-                format!("{} _", surface.keyword(TokenKind::Magnitudo))
-            }
-            // A runtime count already carries its own `size` lift.
-            _ if self.index_has_runtime(capacity) => self.format_figura(capacity, surface),
-            _ => format!(
-                "{} {}",
-                surface.keyword(TokenKind::Magnitudo),
-                self.format_figura_term(capacity, surface)
-            ),
-        }
-    }
-
     /// Test whether any reachable leaf reads a runtime origin.
     ///
     /// This structural test includes tuple dimensions and does not consult the
@@ -179,7 +147,9 @@ impl super::FaberCodegen<'_> {
     fn index_has_runtime(&self, index_id: IndexId) -> bool {
         match self.types.get_index(index_id) {
             IndexExpr::Runtime(_) => true,
-            IndexExpr::Affine { base, .. } => self.index_has_runtime(*base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.index_has_runtime(*base)
+            }
             IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                 self.index_has_runtime(*lhs) || self.index_has_runtime(*rhs)
             }
@@ -257,6 +227,13 @@ impl super::FaberCodegen<'_> {
                     self.format_shape_term_at_precedence(*rhs, surface, 2)
                 ),
                 1,
+            ),
+            IndexExpr::Scale { base, factor } => (
+                format!(
+                    "{} * {factor}",
+                    self.format_shape_term_at_precedence(*base, surface, 2)
+                ),
+                2,
             ),
             IndexExpr::Divide { numerator, divisor } => (
                 format!(

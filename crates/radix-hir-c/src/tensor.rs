@@ -122,6 +122,10 @@ impl Emitter<'_> {
                 let rhs = self.extent_text_at(*rhs, depth + 1)?;
                 Ok(format!("(({lhs}) - ({rhs}))"))
             }
+            IndexExpr::Scale { base, factor } => {
+                let base = self.extent_text_at(*base, depth + 1)?;
+                Ok(format!("(({base}) * INT64_C({factor}))"))
+            }
             IndexExpr::Divide { numerator, divisor } => {
                 if *divisor == 0 {
                     return Err(not_yet("tensor shape division with a zero divisor"));

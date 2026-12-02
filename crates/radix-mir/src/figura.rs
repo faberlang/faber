@@ -105,6 +105,10 @@ fn format_figura_at_precedence(
             };
             parenthesize_figura(text, 1, parent_precedence)
         }
+        IndexExpr::Scale { base, factor } => {
+            let (base, _) = format_figura_at_precedence(*base, types, interner, 2);
+            parenthesize_figura(format!("{base} * {factor}"), 2, parent_precedence)
+        }
         IndexExpr::Divide { numerator, divisor } => {
             let (numerator, _) = format_figura_at_precedence(*numerator, types, interner, 2);
             parenthesize_figura(format!("{numerator} / {divisor}"), 2, parent_precedence)

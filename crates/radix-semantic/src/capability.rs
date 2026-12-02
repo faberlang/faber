@@ -952,7 +952,7 @@ impl<'a> DerivedCapabilityQueries<'a> {
             | IndexExpr::Param(_)
             | IndexExpr::Runtime(_)
             | IndexExpr::LengthRange { .. } => Ok(()),
-            IndexExpr::Affine { base, .. } => {
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
                 if radix_types::evaluate_index_dimension(index_id, self.types).is_err() {
                     return Err(CapabilityReason::UnsupportedRepresentation);
                 }

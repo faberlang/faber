@@ -207,8 +207,6 @@ fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
         "fn f(stack<int, []> s) → int { return 0 }\nmain { print 1 }",
         "fn f(stack<int, [4, 8]> s) → int { return 0 }\nmain { print 1 }",
         "fn f(int n) → void { let string[n] s ← \"a\" ↦ string[n]\n print s }\nmain { print 1 }",
-        "fn f(words<[8]> w) → int { return 0 }\nmain { print 1 }",
-        "fn f(pages<[8]> p) → int { return 0 }\nmain { print 1 }",
     ] {
         refused_any(
             source,
@@ -217,6 +215,12 @@ fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
                 DiagnosticId::ResolveBoundedCapacityNotNatural,
             ],
         );
+    }
+    for source in [
+        "fn f(words<[8]> w) → int { return 0 }\nmain { print 1 }",
+        "fn f(pages<[8]> p) → int { return 0 }\nmain { print 1 }",
+    ] {
+        refused(source, DiagnosticId::WordsPagesAngleSyntaxRetired);
     }
     refused(
         "fn f(vector<f32, []> v) → int { return 0 }\nmain { print 1 }",

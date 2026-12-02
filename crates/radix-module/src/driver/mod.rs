@@ -1034,7 +1034,6 @@ fn generate_output(
     // runner, and Metal; Metal validates each operation and conversion shape
     // in its emitter before producing output.
     radix_codegen_shared::reject_bits_type(&analysis.types, target)?;
-    radix_codegen_shared::reject_words_type(&analysis.types, target)?;
     radix_codegen_shared::reject_pages_type(&analysis.types, target)?;
     radix_codegen_shared::reject_non_native_int_type(&analysis.types, target)?;
     radix_codegen_shared::reject_complex_type(&analysis.types, target)?;

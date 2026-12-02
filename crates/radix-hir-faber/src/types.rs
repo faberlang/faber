@@ -538,28 +538,16 @@ impl super::FaberCodegen<'_> {
                 BitsWidth::B8.faber_marker(),
                 self.bracketed_capacity_to_faber(*capacity, surface)
             ),
-            Type::Words { count } => match self.types.get_index(*count) {
-                IndexExpr::Literal(n)
-                    if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
-                {
-                    format!("w{n}")
-                }
-                _ => format!(
-                    "{}<{}>",
-                    surface.type_surface(TypeBindingKind::Words),
-                    self.list_count_to_faber(*count, surface)
-                ),
-            },
             Type::Pages { count } => match self.types.get_index(*count) {
                 IndexExpr::Literal(n)
-                    if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+                    if (1..=radix_types::numeric_width::MAX_PAGES_SHORTHAND).contains(n) =>
                 {
                     format!("p{n}")
                 }
                 _ => format!(
-                    "{}<{}>",
+                    "{}[{}]",
                     surface.type_surface(TypeBindingKind::Pages),
-                    self.list_count_to_faber(*count, surface)
+                    self.format_figura(*count, surface)
                 ),
             },
             Type::SymbolicFloat { sign, exp, mant } => {
@@ -583,11 +571,18 @@ impl super::FaberCodegen<'_> {
                 let width_s = self.format_figura(*width, surface);
                 format!("{head}[{width_s}]")
             }
-            Type::SymbolicBits { width } => {
-                let head = surface.type_surface(TypeBindingKind::ParamBits);
-                let width_s = self.format_figura(*width, surface);
-                format!("{head}[{width_s}]")
-            }
+            Type::SymbolicBits { width } => match self.types.get_index(*width) {
+                IndexExpr::Scale { base, factor: 32 } => {
+                    let head = surface.type_surface(TypeBindingKind::Words);
+                    let count_s = self.format_figura(*base, surface);
+                    format!("{head}[{count_s}]")
+                }
+                _ => {
+                    let head = surface.type_surface(TypeBindingKind::ParamBits);
+                    let width_s = self.format_figura(*width, surface);
+                    format!("{head}[{width_s}]")
+                }
+            },
             Type::SymbolicDecimal { width, scale } => {
                 let head = surface.type_surface(TypeBindingKind::ParamDecimal);
                 let scale_s = self.format_figura(*scale, surface);
@@ -791,10 +786,78 @@ impl super::FaberCodegen<'_> {
                 self.semantic_inf_word_form_to_faber(form, TypeBindingKind::SaturatingWord, surface)
             }
             6 => self.semantic_ranged_int_width_form_to_faber(form, surface),
+            7 => self.semantic_words_short_form_to_faber(form),
+            8 => self.semantic_words_long_form_to_faber(form, surface),
             _ => Err(malformed_type_form(format!(
                 "authored type form carries unsupported level {}",
                 level.0
             ))),
+        }
+    }
+
+    /// Retain `w1`..`w32` shorthand spelling over a unified word-aligned `bits` witness.
+    fn semantic_words_short_form_to_faber(
+        &self,
+        form: &HirTypeForm,
+    ) -> Result<String, CodegenError> {
+        match self.types.get(form.ty) {
+            Type::Error => Ok("<error>".to_owned()),
+            Type::Bits(width) => {
+                Self::expect_no_form_args(form)?;
+                match width.word_count() {
+                    Some(n)
+                        if (1..=radix_types::numeric_width::MAX_WORDS_SHORTHAND)
+                            .contains(&u64::from(n)) =>
+                    {
+                        Ok(format!("w{n}"))
+                    }
+                    _ => Err(malformed_type_form(
+                        "short words form requires a word count in 1..=32".to_owned(),
+                    )),
+                }
+            }
+            _ => Err(malformed_type_form(
+                "authored WORDS_SHORT level is illegal for this constructor".to_owned(),
+            )),
+        }
+    }
+
+    /// Retain `words[N]` (`verba[N]`) bracket spelling over a unified `bits[32 * N]` witness.
+    fn semantic_words_long_form_to_faber(
+        &self,
+        form: &HirTypeForm,
+        surface: &impl KeywordSurface,
+    ) -> Result<String, CodegenError> {
+        match self.types.get(form.ty) {
+            Type::Error => Ok("<error>".to_owned()),
+            Type::Bits(width) => {
+                Self::expect_no_form_args(form)?;
+                match width.word_count() {
+                    Some(n) => Ok(format!(
+                        "{}[{n}]",
+                        surface.type_surface(TypeBindingKind::Words)
+                    )),
+                    None => Err(malformed_type_form(
+                        "long words form requires a 32-bit-aligned bits witness".to_owned(),
+                    )),
+                }
+            }
+            Type::SymbolicBits { width } => {
+                Self::expect_no_form_args(form)?;
+                match self.types.get_index(*width) {
+                    IndexExpr::Scale { base, factor: 32 } => Ok(format!(
+                        "{}[{}]",
+                        surface.type_surface(TypeBindingKind::Words),
+                        self.format_figura(*base, surface)
+                    )),
+                    _ => Err(malformed_type_form(
+                        "long symbolic words form requires a 32x scaled width".to_owned(),
+                    )),
+                }
+            }
+            _ => Err(malformed_type_form(
+                "authored WORDS_LONG level is illegal for this constructor".to_owned(),
+            )),
         }
     }
 
@@ -1033,26 +1096,12 @@ impl super::FaberCodegen<'_> {
                     )
                 })
             }
-            // Words short sugar (`w1`..`w32`) is bare, locale-neutral.
-            Type::Words { count } => {
-                Self::expect_no_form_args(form)?;
-                match self.types.get_index(*count) {
-                    IndexExpr::Literal(n)
-                        if (1..=radix_types::numeric_width::MAX_WORDS_COUNT).contains(n) =>
-                    {
-                        Ok(format!("w{n}"))
-                    }
-                    _ => Err(malformed_type_form(
-                        "short words form requires a literal count in 1..=32".to_owned(),
-                    )),
-                }
-            }
             // Pages short sugar (`p1`..`p32`) is bare, locale-neutral.
             Type::Pages { count } => {
                 Self::expect_no_form_args(form)?;
                 match self.types.get_index(*count) {
                     IndexExpr::Literal(n)
-                        if (1..=radix_types::numeric_width::MAX_PAGES_COUNT).contains(n) =>
+                        if (1..=radix_types::numeric_width::MAX_PAGES_SHORTHAND).contains(n) =>
                     {
                         Ok(format!("p{n}"))
                     }
@@ -1263,20 +1312,12 @@ impl super::FaberCodegen<'_> {
                     width.bits()
                 ))
             }
-            Type::Words { count } => {
-                Self::expect_no_form_args(form)?;
-                Ok(format!(
-                    "{}<{}>",
-                    surface.type_surface(TypeBindingKind::Words),
-                    self.list_count_to_faber(*count, surface)
-                ))
-            }
             Type::Pages { count } => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(
-                    "{}<{}>",
+                    "{}[{}]",
                     surface.type_surface(TypeBindingKind::Pages),
-                    self.list_count_to_faber(*count, surface)
+                    self.format_figura(*count, surface)
                 ))
             }
             Type::ModularWord(width) => {

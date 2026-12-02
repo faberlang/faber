@@ -1,33 +1,30 @@
-//! Semantic typechecking for the `w1`–`w32` / `verba<magnitudo N>` multi-word family.
+//! Word-aligned raw-bits (`words[N]` ≡ `bits[32 * N]`, `w1`..`w32`, `<word W>`)
+//! buffer and hex conversion helpers during HIR typechecking.
 //!
-//! Covers:
-//! - Admitted whole-value equality (`≡`, `≢`) and word-wise bitwise ops (`∧`, `∨`, `⊻`, `¬`).
-//! - Refused numeric arithmetic (`+`, `-`, `*`, `/`, `%`, `÷`, unary `-`),
-//!   implicit ordering (`≺`, `≼`, `≻`, `≽`), and cross-word shifts (`⇐`, `⇒`).
-//! - Explicit conversions (`↦`) per `#2559` (amended `#2553`).
+//! All operators (equality, ordering, bitwise, masked shifts, arithmetic refusal)
+//! and exact-width scalar bitcasts live in [`super::bits`], since `words[N]`
+//! resolves directly to `bits[32 * N]`. This module owns only the word-aligned
+//! buffer/hex rows (`list<b32>`, `list<b8>`, `ascii[8 * N] via hex`, `string ↦ … via hex`)
+//! and shared page/word count helpers.
 
 use super::TypeChecker;
-use radix_hir::{HirBinOp, HirExpression};
+use radix_hir::HirExpression;
 use radix_lexer::{Span, Symbol};
-use radix_types::{BitsWidth, IndexExpr, IndexId, NumericWidth, Primitive, Type, TypeId};
-
-enum WordsScalarKind {
-    Word32,
-    Word64,
-    Unsupported,
-}
+use radix_types::{BitsWidth, IndexId, Primitive, Type, TypeId};
 
 #[derive(Clone, Copy)]
 pub(super) enum WordsKey {
-    /// A concrete `w1`..`w32` / `verba<magnitudo N>`.
-    Count(IndexId),
+    /// A concrete 32-bit-multiple `bits[32 * N]` with word count `N` (`1..=2047`).
+    Fixed(u64),
+    /// A symbolic `bits[32 * N]` whose bit-width index is a static multiple of 32.
+    Symbolic(IndexId),
     /// A rigid `word W` parameter, whose word count is fixed only per instance.
-    Param(Symbol),
+    Param,
 }
 
 impl TypeChecker<'_> {
-    /// Returns the words pairing key of `ty`, through outer inference, aliases, and access
-    /// markers, including an active `word W` parameter.
+    /// Returns the word-aligned pairing key of `ty`, through outer inference, aliases,
+    /// and access markers, including an active `word W` parameter.
     pub(super) fn words_key_of(&self, ty: TypeId) -> Option<WordsKey> {
         let resolved = self.resolve_inferred_type(ty);
         let (_, peeled) = self.types.peel_access_marker(resolved);
@@ -36,119 +33,17 @@ impl TypeChecker<'_> {
             current = *inner;
         }
         match self.types.get(current) {
-            Type::Words { count } => Some(WordsKey::Count(*count)),
+            Type::Bits(width) => width.word_count().map(|n| WordsKey::Fixed(u64::from(n))),
+            Type::SymbolicBits { width }
+                if radix_types::numeric_width::is_index_multiple_of_32(*width, self.types) =>
+            {
+                Some(WordsKey::Symbolic(*width))
+            }
             Type::Param(symbol)
                 if self.numeric_param_family(*symbol)
                     == Some(radix_syntax::NumericParamKind::Word) =>
             {
-                Some(WordsKey::Param(*symbol))
-            }
-            _ => None,
-        }
-    }
-
-    fn words_keys_equal(&self, a: WordsKey, b: WordsKey) -> bool {
-        match (a, b) {
-            (WordsKey::Count(ca), WordsKey::Count(cb)) => self.types.index_equals(ca, cb),
-            (WordsKey::Param(pa), WordsKey::Param(pb)) => pa == pb,
-            _ => false,
-        }
-    }
-
-    /// Returns the word count `IndexId` if `ty` resolves to `Type::Words`.
-    pub(super) fn words_count_of(&self, ty: TypeId) -> Option<IndexId> {
-        match self.words_key_of(ty) {
-            Some(WordsKey::Count(count)) => Some(count),
-            _ => None,
-        }
-    }
-
-    /// Refuses unary negation `-x` on a `wN` or `word W` operand.
-    pub(super) fn words_negation(&mut self, operand_ty: TypeId, span: Span) -> Option<TypeId> {
-        if self.words_key_of(operand_ty).is_some() {
-            self.invalid_operand_types(
-                radix_diagnostics::DiagnosticId::WordsArithmeticRefused,
-                span,
-            );
-            return Some(self.error_type);
-        }
-        None
-    }
-
-    /// Checks binary operations when either operand is `Type::Words` or `word W`.
-    pub(super) fn words_binary(
-        &mut self,
-        op: HirBinOp,
-        lhs_ty: TypeId,
-        rhs_ty: TypeId,
-        span: Span,
-    ) -> Option<TypeId> {
-        let lhs_key = self.words_key_of(lhs_ty);
-        let rhs_key = self.words_key_of(rhs_ty);
-        if lhs_key.is_none() && rhs_key.is_none() {
-            return None;
-        }
-        let either_error = self.types.equals(lhs_ty, self.error_type)
-            || self.types.equals(rhs_ty, self.error_type);
-        let same_width =
-            matches!((lhs_key, rhs_key), (Some(a), Some(b)) if self.words_keys_equal(a, b));
-
-        match op {
-            HirBinOp::Add
-            | HirBinOp::Sub
-            | HirBinOp::Mul
-            | HirBinOp::Div
-            | HirBinOp::Mod
-            | HirBinOp::TrueDiv => {
-                if !either_error {
-                    self.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::WordsArithmeticRefused,
-                        span,
-                    );
-                }
-                Some(self.error_type)
-            }
-            HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq => {
-                if !either_error {
-                    self.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::WordsOrderingRefused,
-                        span,
-                    );
-                }
-                Some(self.error_type)
-            }
-            HirBinOp::Shl | HirBinOp::Shr => {
-                if !either_error {
-                    self.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::WordsShiftRefused,
-                        span,
-                    );
-                }
-                Some(self.error_type)
-            }
-            HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq => {
-                if !either_error && !same_width {
-                    self.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::WordsOperandMismatch,
-                        span,
-                    );
-                }
-                Some(self.bool_type())
-            }
-            HirBinOp::BitAnd | HirBinOp::BitOr | HirBinOp::BitXor => {
-                if either_error {
-                    return Some(self.error_type);
-                }
-                if !same_width {
-                    self.invalid_operand_types(
-                        radix_diagnostics::DiagnosticId::WordsOperandMismatch,
-                        span,
-                    );
-                    return Some(self.error_type);
-                }
-                let resolved = self.resolve_inferred_type(lhs_ty);
-                let (_, peeled) = self.types.peel_access_marker(resolved);
-                Some(peeled)
+                Some(WordsKey::Param)
             }
             _ => None,
         }
@@ -161,12 +56,11 @@ impl TypeChecker<'_> {
                 .is_some_and(|interner| interner.resolve(params[0]) == "hex")
     }
 
-    fn words_literal_count(&mut self, count: IndexId) -> Option<u64> {
-        let resolved = self.resolve_index(count);
-        match self.types.get_index(resolved) {
-            IndexExpr::Literal(n) => Some(*n),
-            _ => None,
-        }
+    fn index_literal(&mut self, index: IndexId) -> Option<u64> {
+        let resolved = self.resolve_index(index);
+        radix_types::evaluate_index_dimension(resolved, self.types)
+            .ok()
+            .flatten()
     }
 
     pub(super) fn words_scaled_index_matches(
@@ -175,40 +69,35 @@ impl TypeChecker<'_> {
         target_cap: IndexId,
         scale: u64,
     ) -> bool {
-        let Some(n) = self.words_literal_count(count) else {
+        let Some(n) = self.index_literal(count) else {
             return false;
         };
         let Some(expected) = n.checked_mul(scale) else {
             return false;
         };
-        let resolved_cap = self.resolve_index(target_cap);
-        matches!(self.types.get_index(resolved_cap), IndexExpr::Literal(m) if *m == expected)
+        self.index_literal(target_cap) == Some(expected)
     }
 
-    fn classify_words_scalar_peer(&self, ty: TypeId) -> Option<WordsScalarKind> {
-        let resolved = self.resolve_inferred_type(ty);
-        let (_, peeled) = self.types.peel_access_marker(resolved);
-        match self.types.get(peeled) {
-            Type::Bits(BitsWidth::B32) => Some(WordsScalarKind::Word32),
-            Type::Bits(BitsWidth::B64) => Some(WordsScalarKind::Word64),
-            Type::Bits(BitsWidth::B8 | BitsWidth::B16) => Some(WordsScalarKind::Unsupported),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32)
-            | Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => {
-                Some(WordsScalarKind::Word32)
+    fn words_key_scaled_matches(&mut self, key: WordsKey, target_cap: IndexId, scale: u64) -> bool {
+        match key {
+            WordsKey::Fixed(n) => {
+                let Some(expected) = n.checked_mul(scale) else {
+                    return false;
+                };
+                self.index_literal(target_cap) == Some(expected)
             }
-            Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64)
-            | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => {
-                Some(WordsScalarKind::Word64)
+            WordsKey::Symbolic(bit_width) => {
+                // `bit_width` is `32 * N`; check `bit_width * scale == 32 * target_cap`.
+                let Ok(lhs) = radix_types::scale_index(self.types, bit_width, scale) else {
+                    return false;
+                };
+                let resolved_cap = self.resolve_index(target_cap);
+                let Ok(rhs) = radix_types::scale_index(self.types, resolved_cap, 32) else {
+                    return false;
+                };
+                radix_types::index_terms_linear_equal(lhs, rhs, self.types)
             }
-            Type::SizedNumeric(..)
-            | Type::Primitive(Primitive::Int | Primitive::Float)
-            | Type::ModularWord(_)
-            | Type::SaturatingWord(_)
-            | Type::RangedInt { .. }
-            | Type::WitnessRangedInt { .. }
-            | Type::PolicyFloat(..)
-            | Type::RangedFloat { .. } => Some(WordsScalarKind::Unsupported),
-            _ => None,
+            WordsKey::Param => true,
         }
     }
 
@@ -320,9 +209,11 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks explicit conversions (`↦`) involving `Type::Words`, `word W`, or `list<wN>` / `list<W>`.
+    /// Checks word-aligned buffer and hex conversions (`↦`) involving `bits[32 * N]`
+    /// (`words[N]` / `w1`..`w32`) or `word W`.
     ///
-    /// Returns `None` when neither source nor target involves `Type::Words` or `word W`.
+    /// Returns `None` for all scalar bitcasts and ordinary `list<bN>` conversions so
+    /// [`super::bits`] handles them through the unified raw-bits conversion rules.
     pub(super) fn check_words_conversion(
         &mut self,
         source_ty: TypeId,
@@ -344,27 +235,21 @@ impl TypeChecker<'_> {
             return None;
         }
 
-        // 1. wN ↔ wM (including word W)
-        if let (Some(sc), Some(dc)) = (src_words, dst_words) {
-            if let (WordsKey::Count(sc_idx), WordsKey::Count(dc_idx)) = (sc, dc)
-                && !self.types.index_equals(sc_idx, dc_idx)
-            {
-                self.invalid_conversion(
-                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
-                    span,
-                );
-                return Some(self.error_type);
+        // 1. Multi-word list rows: `list<wN>` (N >= 2 or word W) ↔ `list<b32>` (no via),
+        //    and wide/param `list<wN>` (N >= 3 or word W) ↔ `list<b8>` (via le|be).
+        //    Single-word `list<b32>` and 64-bit `list<b64> ↔ list<b8>` stay in `bits.rs`.
+        let src_multi = src_list_words.filter(|k| !matches!(k, WordsKey::Fixed(1)));
+        let dst_multi = dst_list_words.filter(|k| !matches!(k, WordsKey::Fixed(1)));
+        if src_multi.is_some() || dst_multi.is_some() {
+            if src_multi.is_some() && dst_multi.is_some() {
+                return None;
             }
-            if !self.check_words_via_none(params, span) {
-                return Some(self.error_type);
-            }
-            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
-        }
-
-        // 2. list<wN> ↔ list<b32> and list<wN> ↔ list<b8>
-        if src_list_words.is_some() || dst_list_words.is_some() {
-            let from_words_list = src_list_words.is_some();
-            let peer = if from_words_list { target } else { source_ty };
+            let (list_key, from_words_list, peer) = if let Some(k) = src_multi {
+                (k, true, target)
+            } else {
+                (dst_multi?, false, source_ty)
+            };
+            let is_wide_or_param = !matches!(list_key, WordsKey::Fixed(1 | 2));
             if self.is_unbounded_b32_list(peer) {
                 if !self.check_words_via_none(params, span) {
                     return Some(self.error_type);
@@ -374,7 +259,7 @@ impl TypeChecker<'_> {
                     self.finish_words_conversion(source_ty, target, failable, recovery, span),
                 );
             }
-            if self.is_unbounded_b8_list(peer) {
+            if is_wide_or_param && self.is_unbounded_b8_list(peer) {
                 if !self.check_words_via_endian(params, span) {
                     return Some(self.error_type);
                 }
@@ -383,104 +268,23 @@ impl TypeChecker<'_> {
                     self.finish_words_conversion(source_ty, target, failable, recovery, span),
                 );
             }
-            self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
-            return Some(self.error_type);
+            return None;
         }
 
-        // 3. wN ↔ peer
+        // 2. Scalar-to-scalar rows belong to `bits.rs` (including `wN ↔ wM` and `wN ↔ scalar`).
+        if src_words.is_some() && dst_words.is_some() {
+            return None;
+        }
+
         let (key, from_words, peer) = if let Some(sc) = src_words {
             (sc, true, target)
         } else {
             (dst_words?, false, source_ty)
         };
 
-        // 3a. wN ↔ scalar
-        if let Some(scalar) = self.classify_words_scalar_peer(peer) {
-            match (scalar, key) {
-                (WordsScalarKind::Unsupported, _) => {
-                    self.invalid_conversion(
-                        radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
-                        span,
-                    );
-                    return Some(self.error_type);
-                }
-                (WordsScalarKind::Word32, WordsKey::Count(count)) => {
-                    if self.words_literal_count(count) != Some(1) {
-                        self.invalid_conversion(
-                            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
-                            span,
-                        );
-                        return Some(self.error_type);
-                    }
-                    if !self.check_words_via_none(params, span) {
-                        return Some(self.error_type);
-                    }
-                    return Some(
-                        self.finish_words_conversion(source_ty, target, false, recovery, span),
-                    );
-                }
-                (WordsScalarKind::Word32, WordsKey::Param(_)) => {
-                    if !self.check_words_via_none(params, span) {
-                        return Some(self.error_type);
-                    }
-                    return Some(
-                        self.finish_words_conversion(source_ty, target, false, recovery, span),
-                    );
-                }
-                (WordsScalarKind::Word64, WordsKey::Count(count)) => {
-                    if self.words_literal_count(count) != Some(2) {
-                        self.invalid_conversion(
-                            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
-                            span,
-                        );
-                        return Some(self.error_type);
-                    }
-                    if !self.check_words_via_endian(params, span) {
-                        return Some(self.error_type);
-                    }
-                    return Some(
-                        self.finish_words_conversion(source_ty, target, false, recovery, span),
-                    );
-                }
-                (WordsScalarKind::Word64, WordsKey::Param(_)) => {
-                    if !self.check_words_via_endian(params, span) {
-                        return Some(self.error_type);
-                    }
-                    return Some(
-                        self.finish_words_conversion(source_ty, target, false, recovery, span),
-                    );
-                }
-            }
-        }
-        let peer_numeric_resolved = self.numeric_expected_type(self.resolve_inferred_type(peer));
-        if let Type::Param(sym) = self.types.get(peer_numeric_resolved)
-            && let Some(family) = self.numeric_param_family(*sym)
-            && family != radix_syntax::NumericParamKind::Word
-        {
-            if let WordsKey::Count(count) = key
-                && !matches!(self.words_literal_count(count), Some(1 | 2))
-            {
-                self.invalid_conversion(
-                    radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
-                    span,
-                );
-                return Some(self.error_type);
-            }
-            if !params.is_empty() && !self.conversion_is_byte_order_only(params) {
-                self.invalid_conversion(
-                    radix_diagnostics::DiagnosticId::UnsupportedConversion,
-                    span,
-                );
-                return Some(self.error_type);
-            }
-            return Some(self.finish_words_conversion(source_ty, target, false, recovery, span));
-        }
-
-        // 3b. wN ↔ list<b32, size N> and checked wN ↔ list<b32>
+        // 2a. wN ↔ list<b32, [N]> and checked wN ↔ list<b32> (no via)
         if let Some(cap) = self.bounded_b32_list_capacity(peer) {
-            if let WordsKey::Count(count) = key
-                && !self.types.index_equals(count, cap)
-            {
+            if !self.words_key_scaled_matches(key, cap, 1) {
                 self.invalid_conversion(
                     radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
                     span,
@@ -500,11 +304,9 @@ impl TypeChecker<'_> {
             return Some(self.finish_words_conversion(source_ty, target, failable, recovery, span));
         }
 
-        // 3c. wN ↔ list<b8, size 4 * N> and checked wN ↔ list<b8>
+        // 2b. wN ↔ list<b8, [4 * N]> and checked wN ↔ list<b8> (requires via le|be)
         if let Some(cap) = self.bounded_b8_list_capacity(peer) {
-            if let WordsKey::Count(count) = key
-                && !self.words_scaled_index_matches(count, cap, 4)
-            {
+            if !self.words_key_scaled_matches(key, cap, 4) {
                 self.invalid_conversion(
                     radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
                     span,
@@ -524,7 +326,7 @@ impl TypeChecker<'_> {
             return Some(self.finish_words_conversion(source_ty, target, failable, recovery, span));
         }
 
-        // 3d. Hex text: string ↦ wN via hex (failable) and wN ↦ ascii<size 8 * N> via hex
+        // 2c. Hex text: `string ↦ wN via hex` (failable) and `wN ↦ ascii[8 * N] via hex`
         let peer_resolved = self.resolve_inferred_type(peer);
         let (_, peer_peeled) = self.types.peel_access_marker(peer_resolved);
         match self.types.get(peer_peeled).clone() {
@@ -538,9 +340,7 @@ impl TypeChecker<'_> {
                 if !self.check_words_via_hex(params, span) {
                     return Some(self.error_type);
                 }
-                if let WordsKey::Count(count) = key
-                    && !self.words_scaled_index_matches(count, capacity, 8)
-                {
+                if !self.words_key_scaled_matches(key, capacity, 8) {
                     self.invalid_conversion(
                         radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
                         span,
@@ -554,7 +354,7 @@ impl TypeChecker<'_> {
             _ => {}
         }
 
-        self.invalid_conversion(radix_diagnostics::DiagnosticId::UnsupportedConversion, span);
-        Some(self.error_type)
+        // All scalar bitcasts and other rows delegate to `bits.rs` / general conversion dispatch.
+        None
     }
 }

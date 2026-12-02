@@ -775,14 +775,10 @@ impl TypeChecker<'_> {
                 };
                 return self.types.bounded_octeti(capacity);
             }
-            (Type::Words { count: ca }, Type::Words { count: cb }) => {
-                let Ok(count) = super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
-                else {
-                    return self.error_type;
-                };
-                return self.types.words(count);
-            }
             (Type::Pages { count: ca }, Type::Pages { count: cb }) => {
+                if radix_types::index_terms_linear_equal(ca, cb, self.types) {
+                    return self.types.pages(ca);
+                }
                 let Ok(count) = super::tensor_index::unify_tensor_shape_indices(self, ca, cb, span)
                 else {
                     return self.error_type;
@@ -1439,7 +1435,9 @@ impl TypeChecker<'_> {
             IndexExpr::Tuple(dimensions) => dimensions
                 .iter()
                 .any(|dimension| self.index_contains_length_range(*dimension)),
-            IndexExpr::Affine { base, .. } => self.index_contains_length_range(*base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.index_contains_length_range(*base)
+            }
             IndexExpr::Divide { numerator, .. } => self.index_contains_length_range(*numerator),
             IndexExpr::Add { lhs, rhs } | IndexExpr::Subtract { lhs, rhs } => {
                 self.index_contains_length_range(*lhs) || self.index_contains_length_range(*rhs)
@@ -1466,7 +1464,9 @@ impl TypeChecker<'_> {
             IndexExpr::Tuple(dimensions) => dimensions
                 .iter()
                 .any(|dimension| self.index_reads_call_argument_element(*dimension)),
-            IndexExpr::Affine { base, .. } => self.index_reads_call_argument_element(*base),
+            IndexExpr::Affine { base, .. } | IndexExpr::Scale { base, .. } => {
+                self.index_reads_call_argument_element(*base)
+            }
             IndexExpr::Divide { numerator, .. } => {
                 self.index_reads_call_argument_element(*numerator)
             }
