@@ -123,3 +123,100 @@ fn host_silu_uses_one_f64_composition_and_kernel_silu_keeps_f32_operations() {
     );
     assert_eq!(output, MirOperand::Temp(MirTempId(3)));
 }
+
+#[test]
+fn scalar_silu_composes_exp_at_device_width() {
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, width);
+        let input = receiver(float);
+        let mut builder = builder(&types, float, true);
+        let result = builder
+            .lower_scalar_silu(&input, &input)
+            .expect("scalar silu lowers");
+        assert_eq!(result, MirOperand::Temp(MirTempId(3)));
+        let statements = &builder.blocks[0].statements;
+        let x = MirOperand::Place(MirPlace::local(builder.storage.params[0].local));
+        assert_eq!(statements.len(), 4);
+        assert!(matches!(&statements[0].kind,
+            MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Unary { op: MirUnOp::Neg, operand }, .. }, .. } if *operand == x));
+        assert!(matches!(&statements[1].kind,
+            MirStatementKind::RuntimeCall { call, .. } if call.args == [MirOperand::Temp(MirTempId(0))]));
+        assert!(matches!(&statements[2].kind,
+            MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Add, lhs: MirOperand::Constant(MirConstant::Float(one)), rhs }, .. }, .. } if *one == 1.0 && *rhs == MirOperand::Temp(MirTempId(1))));
+        assert!(matches!(&statements[3].kind,
+            MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op: MirBinOp::Div, lhs, rhs }, .. }, .. } if *lhs == x && *rhs == MirOperand::Temp(MirTempId(2))));
+        assert!(
+            builder
+                .temps
+                .iter()
+                .all(|temp| temp.ty == MirType::semantic(float))
+        );
+        assert!(builder.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(
+            &s.kind,
+            MirStatementKind::RuntimeCall { call, .. }
+                if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Exp)))
+        )));
+    }
+}
+
+#[test]
+fn scalar_gelu_composes_tanh_at_device_width() {
+    for width in [NumericWidth::F32, NumericWidth::F64] {
+        let mut types = TypeTable::new();
+        let float = types.sized_numeric(Primitive::Float, width);
+        let input = receiver(float);
+        let mut builder = builder(&types, float, true);
+        let result = builder
+            .lower_scalar_gelu(&input, &input)
+            .expect("scalar gelu lowers");
+        assert_eq!(result, MirOperand::Temp(MirTempId(8)));
+        let statements = &builder.blocks[0].statements;
+        assert_eq!(statements.len(), 9);
+        let binary_ops: Vec<_> = statements
+            .iter()
+            .filter_map(|s| match &s.kind {
+                MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { op, .. }, .. }, .. } => {
+                    Some(*op)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            binary_ops,
+            [
+                MirBinOp::Mul,
+                MirBinOp::Mul,
+                MirBinOp::Mul,
+                MirBinOp::Add,
+                MirBinOp::Mul,
+                MirBinOp::Add,
+                MirBinOp::Mul,
+                MirBinOp::Mul
+            ]
+        );
+        assert!(
+            matches!(&statements[2].kind, MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { lhs: MirOperand::Constant(MirConstant::Float(c)), rhs, .. }, .. }, .. } if *c == 0.044715 && *rhs == MirOperand::Temp(MirTempId(1)))
+        );
+        assert!(
+            matches!(&statements[4].kind, MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { lhs: MirOperand::Constant(MirConstant::Float(c)), rhs, .. }, .. }, .. } if *c == 0.7978845608028654 && *rhs == MirOperand::Temp(MirTempId(3)))
+        );
+        assert!(
+            matches!(&statements[5].kind, MirStatementKind::RuntimeCall { call, .. } if call.args == [MirOperand::Temp(MirTempId(4))])
+        );
+        assert!(
+            matches!(&statements[8].kind, MirStatementKind::Assign { value: MirValue { kind: MirValueKind::Binary { lhs, rhs, .. }, .. }, .. } if *lhs == MirOperand::Temp(MirTempId(7)) && *rhs == MirOperand::Temp(MirTempId(6)))
+        );
+        assert!(
+            builder
+                .temps
+                .iter()
+                .all(|temp| temp.ty == MirType::semantic(float))
+        );
+        assert!(builder.blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(
+            &s.kind,
+            MirStatementKind::RuntimeCall { call, .. }
+                if matches!(call.intrinsic, MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Tanh)))
+        )));
+    }
+}

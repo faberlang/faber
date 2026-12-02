@@ -502,6 +502,69 @@ impl FunctionBuilder<'_> {
         .into()
     }
 
+    /// Compose the tensor GELU approximation over scalar arithmetic, reading x once.
+    /// The composition uses the result width; host f32 work-width handling remains to be added.
+    #[allow(dead_code)] // Reserved until the scalar catalog and all emitters are connected.
+    pub(super) fn lower_scalar_gelu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let ty = self.expr_ty(expr)?;
+        let x = self.lower_expr_value(receiver)?;
+        let x2 = self.binary_temp(MirBinOp::Mul, x.clone(), x.clone(), ty, expr.span);
+        let x3 = self.binary_temp(MirBinOp::Mul, x2, x.clone(), ty, expr.span);
+        let cubic = self.binary_temp(
+            MirBinOp::Mul,
+            MirOperand::Constant(MirConstant::Float(0.044715)),
+            x3,
+            ty,
+            expr.span,
+        );
+        let sum = self.binary_temp(MirBinOp::Add, x.clone(), cubic, ty, expr.span);
+        let inner = self.binary_temp(
+            MirBinOp::Mul,
+            MirOperand::Constant(MirConstant::Float(0.7978845608028654)),
+            sum,
+            ty,
+            expr.span,
+        );
+        let tanh = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Tanh)),
+            vec![inner],
+            ty,
+            expr.span,
+        );
+        let raised = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Constant(MirConstant::Float(1.0)),
+            tanh,
+            ty,
+            expr.span,
+        );
+        let half_x = self.binary_temp(MirBinOp::Mul, MirOperand::Constant(MirConstant::Float(0.5)), x, ty, expr.span);
+        Some(self.binary_temp(MirBinOp::Mul, half_x, raised, ty, expr.span))
+    }
+
+    /// Compose scalar SiLU from scalar arithmetic, evaluating the receiver once.
+    /// The composition uses the result width; host f32 work-width handling remains to be added.
+    #[allow(dead_code)] // Reserved until the scalar catalog and all emitters are connected.
+    pub(super) fn lower_scalar_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        let ty = self.expr_ty(expr)?;
+        let x = self.lower_expr_value(receiver)?;
+        let negated = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: x.clone() }, ty, expr.span);
+        let exponent = self.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Exp)),
+            vec![negated],
+            ty,
+            expr.span,
+        );
+        let denominator = self.binary_temp(
+            MirBinOp::Add,
+            MirOperand::Constant(MirConstant::Float(1.0)),
+            exponent,
+            ty,
+            expr.span,
+        );
+        Some(self.binary_temp(MirBinOp::Div, x, denominator, ty, expr.span))
+    }
+
     /// Compose `x / (1 + exp(-x))` from existing tensor/unary intrinsics, evaluating `x` once.
     pub(super) fn lower_tensor_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let tensor_ty = self.expr_ty(expr)?;
