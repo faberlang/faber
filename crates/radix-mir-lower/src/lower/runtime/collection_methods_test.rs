@@ -220,3 +220,140 @@ fn scalar_gelu_composes_tanh_at_device_width() {
         )));
     }
 }
+
+#[test]
+fn host_scalar_activations_promote_bare_and_trapping_f32_while_keeping_saturating_f32_narrow() {
+    let mut types = TypeTable::new();
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let f64_ty = types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let prim_float = types.primitive(Primitive::Float);
+    let trapping_f32 = types.intern(Type::PolicyFloat(radix_types::FloatPolicy::Trapping, NumericWidth::F32));
+    let saturating_f32 = types.intern(Type::PolicyFloat(radix_types::FloatPolicy::Saturating, NumericWidth::F32));
+
+    // Bare f32 and trapping<f32> (whose SameAsReceiver result is bare f32) both compute in
+    // f64 on host and narrow once to f32.
+    for rec_ty in [f32_ty, trapping_f32] {
+        let rec_expr = receiver(rec_ty);
+        let result_expr = receiver(f32_ty);
+
+        let mut silu_builder = builder(&types, rec_ty, false);
+        let out = silu_builder
+            .lower_scalar_silu(&rec_expr, &result_expr)
+            .expect("host scalar silu lowers");
+        let temps: Vec<_> = silu_builder.temps.iter().map(|t| t.ty).collect();
+        assert_eq!(
+            temps,
+            [
+                MirType::semantic(f64_ty),
+                MirType::semantic(f64_ty),
+                MirType::semantic(f64_ty),
+                MirType::semantic(f64_ty),
+                MirType::semantic(f64_ty),
+                MirType::semantic(f32_ty),
+            ]
+        );
+        assert_eq!(out, MirOperand::Temp(MirTempId(5)));
+        // Input convert must carry receiver's actual type as source_ty.
+        assert!(matches!(
+            &silu_builder.blocks[0].statements[0].kind,
+            MirStatementKind::RuntimeCall { call, .. }
+                if matches!(
+                    &call.intrinsic,
+                    MirIntrinsic::Convert(conv)
+                        if conv.source_ty == MirType::semantic(rec_ty)
+                            && conv.target_ty == MirType::semantic(f64_ty)
+                )
+        ));
+
+        let mut gelu_builder = builder(&types, rec_ty, false);
+        let out = gelu_builder
+            .lower_scalar_gelu(&rec_expr, &result_expr)
+            .expect("host scalar gelu lowers");
+        assert_eq!(gelu_builder.temps.len(), 11);
+        assert!(
+            gelu_builder.temps[..10]
+                .iter()
+                .all(|t| t.ty == MirType::semantic(f64_ty))
+        );
+        assert_eq!(gelu_builder.temps[10].ty, MirType::semantic(f32_ty));
+        assert_eq!(out, MirOperand::Temp(MirTempId(10)));
+    }
+
+    // saturating<f32> keeps its policy cell as result_ty and composes per-step without f64 temps.
+    {
+        let sat_expr = receiver(saturating_f32);
+        let mut silu_builder = builder(&types, saturating_f32, false);
+        let _ = silu_builder
+            .lower_scalar_silu(&sat_expr, &sat_expr)
+            .expect("saturating scalar silu lowers");
+        assert_eq!(silu_builder.temps.len(), 4);
+        assert!(
+            silu_builder
+                .temps
+                .iter()
+                .all(|t| t.ty == MirType::semantic(saturating_f32))
+        );
+
+        let mut gelu_builder = builder(&types, saturating_f32, false);
+        let _ = gelu_builder
+            .lower_scalar_gelu(&sat_expr, &sat_expr)
+            .expect("saturating scalar gelu lowers");
+        assert_eq!(gelu_builder.temps.len(), 9);
+        assert!(
+            gelu_builder
+                .temps
+                .iter()
+                .all(|t| t.ty == MirType::semantic(saturating_f32))
+        );
+    }
+
+    // Primitive::Float and f64 stay direct with no extra conversions.
+    for direct_ty in [prim_float, f64_ty] {
+        let expr = receiver(direct_ty);
+        let mut silu_builder = builder(&types, direct_ty, false);
+        let _ = silu_builder
+            .lower_scalar_silu(&expr, &expr)
+            .expect("direct scalar silu lowers");
+        assert_eq!(silu_builder.temps.len(), 4);
+        assert!(
+            silu_builder
+                .temps
+                .iter()
+                .all(|t| t.ty == MirType::semantic(direct_ty))
+        );
+    }
+}
+
+#[test]
+fn host_activations_fail_closed_when_f64_work_type_is_missing() {
+    // Scalar f32 without interned f64 must fail closed instead of falling back to f32.
+    let mut scalar_types = TypeTable::new();
+    let f32_ty = scalar_types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let input = receiver(f32_ty);
+
+    let mut gelu_host = builder(&scalar_types, f32_ty, false);
+    assert!(
+        gelu_host.lower_scalar_gelu(&input, &input).is_none(),
+        "host scalar gelu must fail closed when f64 is not pre-interned"
+    );
+    let mut silu_host = builder(&scalar_types, f32_ty, false);
+    assert!(
+        silu_host.lower_scalar_silu(&input, &input).is_none(),
+        "host scalar silu must fail closed when f64 is not pre-interned"
+    );
+
+    // Tensor f32 without interned Tensor(f64, shape) must also fail closed (#8140 blocker).
+    let mut tensor_types = TypeTable::new();
+    let f32_el = tensor_types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let _f64_el = tensor_types.sized_numeric(Primitive::Float, NumericWidth::F64);
+    let shape = tensor_types.intern_index(IndexExpr::Literal(4));
+    let tensor_f32 = tensor_types.intern(Type::Tensor(f32_el, shape));
+    let tensor_input = receiver(tensor_f32);
+    let mut tensor_host = builder(&tensor_types, tensor_f32, false);
+    assert!(
+        tensor_host
+            .lower_tensor_silu(&tensor_input, &tensor_input)
+            .is_none(),
+        "host tensor silu must fail closed when f64 tensor work type is not pre-interned"
+    );
+}

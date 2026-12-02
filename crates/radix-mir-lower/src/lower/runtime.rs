@@ -665,14 +665,28 @@ impl FunctionBuilder<'_> {
         if method_name == "sigmoid" && args.is_empty() {
             return self.lower_sigmoid(receiver, expr);
         }
-        if method_name == "silu"
+        if method_name == "gelu"
+            && args.is_empty()
             && let Some(receiver_ty) = receiver.ty
         {
             let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
             if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len())
-                && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Tensor)
+                && matches!(entry.receiver, radix_intrinsics::IntrinsicReceiver::Float)
             {
-                return self.lower_tensor_silu(receiver, expr);
+                return self.lower_scalar_gelu(receiver, expr);
+            }
+        }
+        if method_name == "silu"
+            && args.is_empty()
+            && let Some(receiver_ty) = receiver.ty
+        {
+            let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
+            if let Some(entry) = radix_intrinsics::lookup_method_for_type(payload, &method_name, args.len()) {
+                match entry.receiver {
+                    radix_intrinsics::IntrinsicReceiver::Float => return self.lower_scalar_silu(receiver, expr),
+                    radix_intrinsics::IntrinsicReceiver::Tensor => return self.lower_tensor_silu(receiver, expr),
+                    _ => {}
+                }
             }
         }
 

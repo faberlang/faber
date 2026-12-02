@@ -67,3 +67,33 @@ fn an_integer_receiver_has_no_float_only_math_method() {
         }
     }
 }
+
+#[test]
+fn scalar_activations_accept_floats_and_reject_integers() {
+    for method in ["gelu", "silu"] {
+        for ty in [
+            "f32",
+            "f64",
+            "f16",
+            "bf16",
+            "fractus",
+            "exactus<f32>",
+            "exactus<f64>",
+            "saturatus<f32>",
+            "fractus[5, 2]",
+        ] {
+            accepts(&format!(
+                "functio act({ty} x) → {ty} {{\n    redde x.{method}()\n}}"
+            ));
+        }
+        for ty in ["i32", "u8", "numerus"] {
+            let ids = error_ids(&format!(
+                "functio act({ty} x) → f64 {{\n    redde x.{method}()\n}}"
+            ));
+            assert!(
+                ids.contains(&DiagnosticId::UnknownMethod),
+                "{ty}.{method}: {ids:?}"
+            );
+        }
+    }
+}

@@ -203,6 +203,43 @@ fn typescript_lowers_sigmoid_as_the_stable_tanh_identity() {
     }
 }
 
+#[cfg(feature = "hir-rust")]
+#[test]
+fn rust_lowers_scalar_gelu_and_silu() {
+    for (method, expected_fn) in [("gelu", ".tanh()"), ("silu", ".exp()")] {
+        for ty in ["f32", "f64"] {
+            let result = compile(Target::HirRust, &source(method, ty));
+            let Some(Output::Rust(out)) = result.output else {
+                panic!("rust output for {method}/{ty}: {:?}", result.diagnostics);
+            };
+            assert!(out.code.contains(expected_fn), "{method}/{ty}:\n{}", out.code);
+            assert!(!out.code.contains(&format!(".{method}(")), "{method}/{ty}:\n{}", out.code);
+            if ty == "f32" {
+                assert!(out.code.contains("as f64"), "{method}/f32:\n{}", out.code);
+                assert!(out.code.contains("as f32"), "{method}/f32:\n{}", out.code);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "hir-ts")]
+#[test]
+fn typescript_lowers_scalar_gelu_and_silu() {
+    for (method, expected_fn) in [("gelu", "Math.tanh("), ("silu", "Math.exp(")] {
+        for ty in ["f32", "f64"] {
+            let result = compile(Target::HirTypeScript, &source(method, ty));
+            let Some(Output::TypeScript(out)) = result.output else {
+                panic!("typescript output for {method}/{ty}: {:?}", result.diagnostics);
+            };
+            assert!(out.code.contains(expected_fn), "{method}/{ty}:\n{}", out.code);
+            assert!(!out.code.contains(&format!(".{method}(")), "{method}/{ty}:\n{}", out.code);
+            if ty == "f32" {
+                assert!(out.code.contains("Math.fround("), "{method}/f32:\n{}", out.code);
+            }
+        }
+    }
+}
+
 #[test]
 fn typescript_lowers_lerp_scalar() {
     for (ty, body) in [

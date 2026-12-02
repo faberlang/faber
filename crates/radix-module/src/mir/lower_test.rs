@@ -1940,6 +1940,68 @@ functio silu(tf32[4] input) → tf32[4] {
 }
 
 #[test]
+fn host_scalar_activations_keep_f32_composition_wide_until_result_conversion() {
+    for (method, math_call) in [("gelu", "scalar_math_tanh"), ("silu", "scalar_math_exp")] {
+        let source = format!(
+            r"
+functio act(f32 x) → f32 {{
+    redde x.{method}()
+}}
+"
+        );
+        let unit = analyze(&source);
+        let lowered =
+            lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
+        validate_program(lowered.validated.program(), lowered.validated.validation())
+            .expect("composed scalar activation MIR must validate");
+        let dump = dump_program(lowered.validated.program());
+        assert_eq!(dump.matches("runtime convert runtime ty#").count(), 2, "{method}:\n{dump}");
+        assert!(dump.contains(math_call), "{method}:\n{dump}");
+    }
+
+    // Trapping f32 yields bare f32 and widens to binary64 on host, while saturating f32 stays per-step.
+    let trapping_unit = analyze(
+        r"
+functio trap_act(exactus<f32> x) → exactus<f32> {
+    redde x.gelu()
+}
+",
+    );
+    let trapping_lowered = lower_analyzed_unit(trapping_unit.application_view(), MirLoweringOptions::default())
+        .expect("trapping scalar gelu MIR lowering succeeds");
+    validate_program(trapping_lowered.validated.program(), trapping_lowered.validated.validation())
+        .expect("trapping scalar gelu MIR must validate");
+    let trapping_dump = dump_program(trapping_lowered.validated.program());
+    assert!(
+        trapping_dump.matches("runtime convert runtime ty#").count() >= 2,
+        "{trapping_dump}"
+    );
+
+    let saturating_unit = analyze(
+        r"
+functio sat_act(saturatus<f32> x) → saturatus<f32> {
+    redde x.silu()
+}
+",
+    );
+    let saturating_lowered = lower_analyzed_unit(saturating_unit.application_view(), MirLoweringOptions::default())
+        .expect("saturating scalar silu MIR lowering succeeds");
+    validate_program(
+        saturating_lowered.validated.program(),
+        saturating_lowered.validated.validation(),
+    )
+    .expect("saturating scalar silu MIR must validate");
+    let saturating_dump = dump_program(saturating_lowered.validated.program());
+    assert_eq!(
+        saturating_dump
+            .matches("runtime convert runtime ty#")
+            .count(),
+        0,
+        "saturating f32 composes per-step without binary64 lift:\n{saturating_dump}"
+    );
+}
+
+#[test]
 fn lowers_tensor_silu_to_gi3_composed_elementwise_ops() {
     let source = r"
 @ nucleum

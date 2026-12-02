@@ -556,18 +556,19 @@ pub enum MirRuntimeRecordValue {
     },
 }
 
-/// Pre-intern the f64 tensor work types used to keep host SiLU's composed f32 result single-rounded.
-fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner, types: &mut TypeTable) {
-    struct SiluUse<'a> {
+/// Pre-intern the f64 scalar and tensor work types used to keep composed host GELU/SiLU
+/// results single-rounded.
+fn ensure_activation_f64_work_types(hir: &radix_hir::HirModule, interner: &Interner, types: &mut TypeTable) {
+    struct ActivationUse<'a> {
         interner: &'a Interner,
         found: bool,
     }
 
-    impl HirVisitor for SiluUse<'_> {
+    impl HirVisitor for ActivationUse<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
             if let HirExpressionKind::MethodCall(_, method, _, args, _) = &expr.kind
                 && args.is_empty()
-                && self.interner.resolve(*method) == "silu"
+                && matches!(self.interner.resolve(*method), "gelu" | "silu")
             {
                 self.found = true;
             }
@@ -575,11 +576,12 @@ fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner,
         }
     }
 
-    let mut visitor = SiluUse { interner, found: false };
+    let mut visitor = ActivationUse { interner, found: false };
     visitor.visit_program(hir);
     if !visitor.found {
         return;
     }
+    let double = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     let shapes = types
         .types()
         .iter()
@@ -592,10 +594,6 @@ fn ensure_silu_f64_tensor_types(hir: &radix_hir::HirModule, interner: &Interner,
             _ => None,
         })
         .collect::<Vec<_>>();
-    if shapes.is_empty() {
-        return;
-    }
-    let double = types.sized_numeric(Primitive::Float, NumericWidth::F64);
     for shape in shapes {
         types.intern(Type::Tensor(double, shape));
     }
@@ -637,7 +635,7 @@ pub fn lower_analyzed_unit(
     types.ordering_contract = unit.types.ordering_contract;
     bounded_byte_instantiation::ensure_byte_index_type(&mut types);
     scan::ensure_scan_types(unit.hir, &mut types);
-    ensure_silu_f64_tensor_types(unit.hir, unit.interner, &mut types);
+    ensure_activation_f64_work_types(unit.hir, unit.interner, &mut types);
     ensure_map_iteration_array_types(&mut types);
     ensure_set_transform_snapshot_array_types(&mut types);
     ensure_conversio_vector_matrix_array_types(&mut types);

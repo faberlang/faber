@@ -3002,8 +3002,8 @@ of the same name exactly where that method is legal: `sinon_si x` is `x.sinon_si
 the absolute value `abs`, `sigmoid` and the reciprocal square root `rsqrt`. All
 seventeen are standard math names and canonical catalog keys, untranslated
 across locale packs, as are `sqrt`, `cbrt`, `log10`, `sign`, `floor`, `round`,
-`ceiling`, `truncate`, `power`, `clamp`, `rank`, `norm`, `ldexp`, `fma` and
-`lerp`. `abs` keeps the receiver's meaning: on an
+`ceiling`, `truncate`, `power`, `clamp`, `rank`, `norm`, `ldexp`, `fma`,
+`lerp`, `gelu` and `silu` (`gelu` and `silu` are float/tensor methods, not prefix words). `abs` keeps the receiver's meaning: on an
 integer it is the integer `abs`. A word is
 a prefix only in a unary operand slot, before a token on the same line that
 can only start an operand: a non-keyword name, a number, `(`, a radical or a

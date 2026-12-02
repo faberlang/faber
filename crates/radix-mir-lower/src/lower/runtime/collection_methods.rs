@@ -503,77 +503,135 @@ impl FunctionBuilder<'_> {
     }
 
     /// Compose the tensor GELU approximation over scalar arithmetic, reading x once.
-    /// The composition uses the result width; host f32 work-width handling remains to be added.
-    #[allow(dead_code)] // Reserved until the scalar catalog and all emitters are connected.
+    ///
+    /// On the host, narrow bare/trapping floats compute in binary64 and narrow once into
+    /// the declared result type; device bodies and saturating/ranged cells keep per-step
+    /// operations at `result_ty`.
     pub(super) fn lower_scalar_gelu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        let ty = self.expr_ty(expr)?;
-        let x = self.lower_expr_value(receiver)?;
-        let x2 = self.binary_temp(MirBinOp::Mul, x.clone(), x.clone(), ty, expr.span);
-        let x3 = self.binary_temp(MirBinOp::Mul, x2, x.clone(), ty, expr.span);
+        let result_ty = self.expr_ty(expr)?;
+        let rec_ty = self.expr_ty(receiver)?;
+        let work_ty = self.scalar_activation_work_type(result_ty)?;
+        let input = self.lower_expr_value(receiver)?;
+        let x = if work_ty == result_ty {
+            input
+        } else {
+            self.activation_convert(input, rec_ty, work_ty, expr.span)
+        };
+        let x2 = self.binary_temp(MirBinOp::Mul, x.clone(), x.clone(), work_ty, expr.span);
+        let x3 = self.binary_temp(MirBinOp::Mul, x2, x.clone(), work_ty, expr.span);
         let cubic = self.binary_temp(
             MirBinOp::Mul,
             MirOperand::Constant(MirConstant::Float(0.044715)),
             x3,
-            ty,
+            work_ty,
             expr.span,
         );
-        let sum = self.binary_temp(MirBinOp::Add, x.clone(), cubic, ty, expr.span);
+        let sum = self.binary_temp(MirBinOp::Add, x.clone(), cubic, work_ty, expr.span);
         let inner = self.binary_temp(
             MirBinOp::Mul,
             MirOperand::Constant(MirConstant::Float(0.7978845608028654)),
             sum,
-            ty,
+            work_ty,
             expr.span,
         );
         let tanh = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Tanh)),
             vec![inner],
-            ty,
+            work_ty,
             expr.span,
         );
         let raised = self.binary_temp(
             MirBinOp::Add,
             MirOperand::Constant(MirConstant::Float(1.0)),
             tanh,
-            ty,
+            work_ty,
             expr.span,
         );
-        let half_x = self.binary_temp(MirBinOp::Mul, MirOperand::Constant(MirConstant::Float(0.5)), x, ty, expr.span);
-        Some(self.binary_temp(MirBinOp::Mul, half_x, raised, ty, expr.span))
+        let half_x = self.binary_temp(
+            MirBinOp::Mul,
+            MirOperand::Constant(MirConstant::Float(0.5)),
+            x,
+            work_ty,
+            expr.span,
+        );
+        let result = self.binary_temp(MirBinOp::Mul, half_x, raised, work_ty, expr.span);
+        Some(if work_ty == result_ty {
+            result
+        } else {
+            self.activation_convert(result, work_ty, result_ty, expr.span)
+        })
     }
 
-    /// Compose scalar SiLU from scalar arithmetic, evaluating the receiver once.
-    /// The composition uses the result width; host f32 work-width handling remains to be added.
-    #[allow(dead_code)] // Reserved until the scalar catalog and all emitters are connected.
+    /// Compose scalar SiLU (`x / (1 + exp(-x))`) from scalar arithmetic, evaluating `x` once.
+    ///
+    /// On the host, narrow bare/trapping floats compute in binary64 and narrow once into
+    /// the declared result type; device bodies and saturating/ranged cells keep per-step
+    /// operations at `result_ty`.
     pub(super) fn lower_scalar_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        let ty = self.expr_ty(expr)?;
-        let x = self.lower_expr_value(receiver)?;
-        let negated = self.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: x.clone() }, ty, expr.span);
+        let result_ty = self.expr_ty(expr)?;
+        let rec_ty = self.expr_ty(receiver)?;
+        let work_ty = self.scalar_activation_work_type(result_ty)?;
+        let input = self.lower_expr_value(receiver)?;
+        let x = if work_ty == result_ty {
+            input
+        } else {
+            self.activation_convert(input, rec_ty, work_ty, expr.span)
+        };
+        let negated =
+            self.assign_temp(MirValueKind::Unary { op: MirUnOp::Neg, operand: x.clone() }, work_ty, expr.span);
         let exponent = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Exp)),
             vec![negated],
-            ty,
+            work_ty,
             expr.span,
         );
         let denominator = self.binary_temp(
             MirBinOp::Add,
             MirOperand::Constant(MirConstant::Float(1.0)),
             exponent,
-            ty,
+            work_ty,
             expr.span,
         );
-        Some(self.binary_temp(MirBinOp::Div, x, denominator, ty, expr.span))
+        let result = self.binary_temp(MirBinOp::Div, x, denominator, work_ty, expr.span);
+        Some(if work_ty == result_ty {
+            result
+        } else {
+            self.activation_convert(result, work_ty, result_ty, expr.span)
+        })
+    }
+
+    /// Keep a composed host scalar activation in binary64 until its declared narrow result is stored.
+    ///
+    /// `None` means arena preparation omitted `ensure_activation_f64_work_types`, not that narrow
+    /// intermediates should be emitted. Kernel/device bodies, binary64/unbounded floats, and
+    /// saturating/ranged cells retain `result_ty` directly.
+    fn scalar_activation_work_type(&self, result_ty: MirType) -> Option<MirType> {
+        if self.device.shader_stage.is_some() || self.device.role.is_some() {
+            return Some(result_ty);
+        }
+        if !matches!(
+            self.types.get(result_ty.semantic_id()),
+            Type::SizedNumeric(
+                Primitive::Float,
+                NumericWidth::F16 | NumericWidth::BF16 | NumericWidth::F32 | NumericWidth::FloatBits(_)
+            )
+        ) {
+            return Some(result_ty);
+        }
+        self.types
+            .find_sized_numeric(Primitive::Float, NumericWidth::F64)
+            .map(MirType::semantic)
     }
 
     /// Compose `x / (1 + exp(-x))` from existing tensor/unary intrinsics, evaluating `x` once.
     pub(super) fn lower_tensor_silu(&mut self, receiver: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
         let tensor_ty = self.expr_ty(expr)?;
-        let work_ty = self.tensor_silu_work_type(tensor_ty);
+        let work_ty = self.tensor_silu_work_type(tensor_ty)?;
         let input = self.lower_expr_value(receiver)?;
         let x = if work_ty == tensor_ty {
             input
         } else {
-            self.tensor_silu_convert(input, tensor_ty, work_ty, expr.span)
+            self.activation_convert(input, tensor_ty, work_ty, expr.span)
         };
         let negated = self.runtime_call_value(
             MirIntrinsic::Collection(MirCollectionOp::TensorNeg),
@@ -597,38 +655,38 @@ impl FunctionBuilder<'_> {
         Some(if work_ty == tensor_ty {
             result
         } else {
-            self.tensor_silu_convert(result, work_ty, tensor_ty, expr.span)
+            self.activation_convert(result, work_ty, tensor_ty, expr.span)
         })
     }
 
     /// Keep the composed host activation in binary64 until its declared tensor result is stored.
-    /// Kernel/device bodies retain their per-operation element-width rounding contract.
-    fn tensor_silu_work_type(&self, tensor_ty: MirType) -> MirType {
+    ///
+    /// `None` means arena preparation omitted `ensure_activation_f64_work_types`, not that f32
+    /// intermediates should be emitted. Kernel/device bodies retain their per-operation
+    /// element-width rounding contract.
+    fn tensor_silu_work_type(&self, tensor_ty: MirType) -> Option<MirType> {
         if self.device.shader_stage.is_some() || self.device.role.is_some() {
-            return tensor_ty;
+            return Some(tensor_ty);
         }
         let Type::Tensor(element, shape) = self.types.get(tensor_ty.semantic_id()) else {
-            return tensor_ty;
+            return Some(tensor_ty);
         };
         if !matches!(
             self.types.get(*element),
             Type::SizedNumeric(Primitive::Float, NumericWidth::F32)
         ) {
-            return tensor_ty;
+            return Some(tensor_ty);
         }
-        let Some(double) = self
+        let double = self
             .types
-            .find_equal(&Type::SizedNumeric(Primitive::Float, NumericWidth::F64))
-        else {
-            return tensor_ty;
-        };
+            .find_sized_numeric(Primitive::Float, NumericWidth::F64)?;
         self.types
             .find_equal(&Type::Tensor(double, *shape))
-            .map_or(tensor_ty, MirType::semantic)
+            .map(MirType::semantic)
     }
 
-    /// Convert one SiLU operand between its declared tensor type and the host work type.
-    fn tensor_silu_convert(
+    /// Convert one activation operand between its declared type and the host work type.
+    fn activation_convert(
         &mut self,
         value: MirOperand,
         source_ty: MirType,

@@ -179,6 +179,18 @@ fn float_receiver_prefers_float_only_rounding_rows() {
 
     let absolutum = lookup_method_for_type(receiver, "abs", 0).expect("shared numeric absolutum");
     assert_eq!(absolutum.receiver, IntrinsicReceiver::Numeric);
+
+    let gelu = lookup_method_for_type(receiver, "gelu", 0).expect("fractus gelu");
+    assert_eq!(gelu.receiver, IntrinsicReceiver::Float);
+    assert_eq!(gelu.return_kind, super::IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(gelu.mir_kind, IntrinsicMirKind::CodegenOnly);
+    assert_eq!(mir_collection_op(gelu), None);
+
+    let silu = lookup_method_for_type(receiver, "silu", 0).expect("fractus silu");
+    assert_eq!(silu.receiver, IntrinsicReceiver::Float);
+    assert_eq!(silu.return_kind, super::IntrinsicReturnKind::SameAsReceiver);
+    assert_eq!(silu.mir_kind, IntrinsicMirKind::CodegenOnly);
+    assert_eq!(mir_collection_op(silu), None);
 }
 
 #[test]
@@ -187,6 +199,8 @@ fn integer_receiver_uses_numeric_rows_only() {
     let receiver = types.get(types.primitive(Primitive::Int));
 
     assert!(lookup_method_for_type(receiver, "round", 0).is_none());
+    assert!(lookup_method_for_type(receiver, "gelu", 0).is_none());
+    assert!(lookup_method_for_type(receiver, "silu", 0).is_none());
     assert!(lookup_method(IntrinsicReceiver::Numeric, "abs", 0).is_some());
     assert_eq!(receivers_for_type(receiver), &[IntrinsicReceiver::Numeric]);
 }
