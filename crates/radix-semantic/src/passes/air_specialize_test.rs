@@ -981,3 +981,101 @@ main {
     let route_descending = facts(&interner, clone("route__descendens"));
     assert_eq!(route_descending.ints, vec![2], "descending dispatch arm");
 }
+
+#[test]
+fn operator_policy_specialization_rewrites_reduce_scan_and_sort_heads_and_rejects_mismatches() {
+    use radix_hir::{HirReductionOp, HirSortDirection};
+
+    let pack =
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load en pack");
+    let mut en_config = crate::PassConfig::for_target(Target::MirClif);
+    en_config.locale_pack = Some(pack.clone());
+    let pack = Some(pack);
+
+    let mut fixture = crate::test_support::analyze_source_with_config(
+        r#"
+class Item {
+    let int score
+}
+
+fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    return reduce via Op from x at [r, c] per r let v { return v }
+}
+
+fn sort_by_score<via Dir>(list<Item> items) → list<Item> {
+    return sort via Dir from items let x { return x.score }
+}
+
+@ public
+kernel scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    return scan via Op from xs at [i] order asc thread lane let v { return v }
+}
+
+main {
+    let tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    let list<Item> items ← [Item { score ← 2 }, Item { score ← 1 }]
+    print reduce_rows<via sum>(m)
+    print sort_by_score<via desc>(items)
+    print scan_vals<via sum>(xs)
+}
+"#,
+        en_config,
+    );
+    assert!(
+        fixture.result.is_ok(),
+        "diagnostics: {:?}",
+        fixture.result.diagnostics
+    );
+    let mut hir = fixture.result.hir.take().expect("hir");
+    let mut lanes = fixture.result.radix_lanes.clone();
+    let mut types = fixture.result.types;
+    let mut interner = fixture.interner;
+    let report = specialize_numeric_hosts(&mut hir, &mut lanes, &mut types, &mut interner);
+    let errors = crate::passes::numeric_specialize::validate_specialized_operator_policies(
+        &mut hir,
+        &report,
+        &mut types,
+        &interner,
+        pack.as_ref(),
+    );
+    assert!(
+        errors.is_empty(),
+        "unexpected validation errors: {errors:?}"
+    );
+
+    struct ConcreteHeadChecker {
+        reduce_ops: Vec<HirReductionOp>,
+        scan_ops: Vec<HirReductionOp>,
+        sort_dirs: Vec<HirSortDirection>,
+    }
+    impl radix_hir::visit::HirVisitor for ConcreteHeadChecker {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            match &expr.kind {
+                HirExpressionKind::Reduction { op, .. } => self.reduce_ops.push(*op),
+                HirExpressionKind::Scan { op, .. } => self.scan_ops.push(*op),
+                HirExpressionKind::Sort { direction, .. } => self.sort_dirs.push(*direction),
+                _ => {}
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+
+    let instance_defs: FxHashSet<DefId> = report.instance_defs.iter().map(|(_, id)| *id).collect();
+    let mut checker = ConcreteHeadChecker {
+        reduce_ops: Vec::new(),
+        scan_ops: Vec::new(),
+        sort_dirs: Vec::new(),
+    };
+    for item in &hir.items {
+        if instance_defs.contains(&item.def_id)
+            && let HirItemKind::Function(function) = &item.kind
+        {
+            radix_hir::visit::HirVisitor::visit_function(&mut checker, function);
+        }
+    }
+    assert_eq!(checker.reduce_ops, vec![HirReductionOp::Sum]);
+    assert_eq!(checker.scan_ops, vec![HirReductionOp::Sum]);
+    assert_eq!(checker.sort_dirs, vec![HirSortDirection::Descending]);
+}

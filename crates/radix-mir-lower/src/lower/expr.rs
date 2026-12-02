@@ -795,7 +795,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             && matches!(
                 &lhs.kind,
                 HirExpressionKind::Reduction { filum: true, group: None, op, .. }
-                    if *op != radix_hir::HirReductionOp::First
+                    if !matches!(op, radix_hir::HirReductionOp::First | radix_hir::HirReductionOp::Param(_))
             )
         {
             return self.lower_grid_reduce_coalesce(lhs, rhs, expr, MirFilumForm::Nested);

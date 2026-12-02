@@ -141,3 +141,107 @@ start {
         "expected SEM016 conversio_via_policy_param_mismatch(hint=hex), got {errors:?}"
     );
 }
+
+#[test]
+fn package_operator_policy_valid_and_mismatch_across_air_and_localized_host() {
+    let air_util = r#"@ radix lane "air"
+@ public
+fn find_gt2<via Op>(tensor<f32, [4]> xs) → f32 ∪ none {
+    return reduce via Op from xs let v { return v ≻ 2.0 }
+}
+"#;
+    let air_main_valid = r#"import from "./util" * as utilModule
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print utilModule.find_gt2<via first>(xs) coalesce 0.0
+}
+"#;
+    let air_valid_dir = crate::test_support::test_temp_dir("air-op-policy-valid");
+    let air_valid_entry = write_package(air_valid_dir.as_ref(), air_util, air_main_valid, None);
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &air_valid_entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .unwrap_or_else(|errors| {
+        panic!("package AIR reduction policy `first` must pass, got {errors:?}")
+    });
+
+    let air_main_mismatch = r#"import from "./util" * as utilModule
+
+main {
+    let tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    print utilModule.find_gt2<via asc>(xs) coalesce 0.0
+}
+"#;
+    let air_mismatch_dir = crate::test_support::test_temp_dir("air-op-policy-mismatch");
+    let air_mismatch_entry =
+        write_package(air_mismatch_dir.as_ref(), air_util, air_main_mismatch, None);
+    let errors = with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &air_mismatch_entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .expect_err("package AIR reduction policy mismatch must be rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|diag| diag.issue() == Some("reducta_unknown_operator")),
+        "expected reducta_unknown_operator, got {errors:?}"
+    );
+
+    let de_util = r#"@ öffentlich
+funktion sort_nums<über Dir>(liste<ganzzahl> xs) → liste<ganzzahl> {
+    rückgabe sortiere über Dir aus xs
+}
+"#;
+    let de_main_valid = r#"importiere aus "./util" * als utilModule
+
+start {
+    sei liste<ganzzahl> xs ← [3, 1, 2]
+    drucke utilModule.sort_nums<über absteigend>(xs)
+}
+"#;
+    let de_valid_dir = crate::test_support::test_temp_dir("de-sort-policy-valid");
+    let de_valid_entry = write_package(de_valid_dir.as_ref(), de_util, de_main_valid, Some("de"));
+    with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &de_valid_entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .unwrap_or_else(|errors| {
+        panic!("localized package sort direction `absteigend` must pass, got {errors:?}")
+    });
+
+    let de_main_mismatch = r#"importiere aus "./util" * als utilModule
+
+start {
+    sei liste<ganzzahl> xs ← [3, 1, 2]
+    drucke utilModule.sort_nums<über summe>(xs)
+}
+"#;
+    let de_mismatch_dir = crate::test_support::test_temp_dir("de-sort-policy-mismatch");
+    let de_mismatch_entry = write_package(
+        de_mismatch_dir.as_ref(),
+        de_util,
+        de_main_mismatch,
+        Some("de"),
+    );
+    let errors = with_interpreted_lowered_package_mir(
+        &Config::default(),
+        &de_mismatch_entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .expect_err("localized package sort policy mismatch must be rejected");
+    assert!(
+        errors
+            .iter()
+            .any(|diag| diag.issue() == Some("sort_unknown_direction")),
+        "expected sort_unknown_direction, got {errors:?}"
+    );
+}

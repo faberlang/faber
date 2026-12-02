@@ -660,7 +660,9 @@ such as `scan`'s `order asc|desc` stay literal-only, and unknown or non-policy w
 refused in semantic analysis. Inside a generic template, `reduce via V` and `scan via V` skip operator-specific
 term/result laws until specialization and require a written expected result type (`SEM008 reducta_param_requires_expected_type`
 when absent or inferred); `scan via V` preserves the source tensor's shape, and `sort via Dir` keeps direction-independent
-typing. For unbounded `<via V>` conversion clauses, specialization validates each concrete
+typing. At specialization, each concrete binding resolves in the active reader locale to its reduction operator or sort direction
+and enforces the concrete head's operator, term-type, nullability/identity, and result-type compatibility laws (refusing
+incompatible words or shapes by diagnostic code). For unbounded `<via V>` conversion clauses, specialization validates each concrete
 binding against the conversion rows in the template's own context (`SEM016 conversio_via_policy_param_mismatch`
 on mismatch), and bare deferred conversions inside an inferred error sink or `trap` hole are refused
 (`SEM016 conversio_via_policy_param_inferred_sink`; supply inline `⊥` recovery or an explicit `⇥ E` channel). A float-constrained

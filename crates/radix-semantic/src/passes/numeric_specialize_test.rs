@@ -1385,3 +1385,277 @@ fn conversion_policy_param_corpus_sources_specialize_in_both_locales() {
         }
     }
 }
+
+#[test]
+fn operator_via_policy_param_accepts_valid_and_rejects_incompatible_bindings() {
+    let cases: &[(&str, &str, Option<radix_diagnostics::DiagnosticId>)] = &[
+        // Valid grouped sum + grouped max with coalesce each + forwarded sort + valid scan + range sum.
+        (
+            "valid_forwarded_reduce_sort_scan_range",
+            r#"
+genus Item {
+    sit numerus score
+}
+functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v }
+}
+functio forward_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reduce_rows<via Op>(x)
+}
+functio reduce_rows_fill<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v } vel singula 0.0
+}
+functio reduce_opt<via Op>(tensor<f32, [4]> xs) → f32 ∪ nihil {
+    redde reducta via Op ex xs
+}
+functio reduce_range<via Op>(numerus n) → numerus {
+    redde reducta via Op ex 0 ‥ n sit k { redde k }
+}
+functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
+    redde ordinata via Dir ex items sit x { redde x.score }
+}
+functio forward_sort<via Dir>(lista<Item> items) → lista<Item> {
+    redde sort_by_score<via Dir>(items)
+}
+@ publica
+@ nucleum
+functio scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+@ publica
+@ nucleum
+functio scan_pred_count<via Op>(tensor<f32, [4]> xs) → tensor<i32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v ≻ 0.0 }
+}
+incipit {
+    sit tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    sit lista<Item> items ← [Item { score ← 2 }, Item { score ← 1 }]
+    nota forward_rows<via summa>(m)
+    nota reduce_rows_fill<via maxima>(m)
+    nota reduce_opt<via summa>(xs)
+    nota reduce_range<via summa>(5)
+    nota forward_sort<via ascendens>(items)
+    nota forward_sort<via descendens>(items)
+    nota scan_vals<via summa>(xs)
+    nota scan_vals<via maxima>(xs)
+    nota scan_pred_count<via numeratio>(xs)
+}
+"#,
+            None,
+        ),
+        // Grouped max without `vel singula` on non-optional cells -> E1006.
+        (
+            "grouped_max_without_coalesce_each",
+            r#"
+functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v }
+}
+incipit {
+    sit tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    nota reduce_rows<via maxima>(m)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionGroupCellsMayBeEmpty),
+        ),
+        // Grouped sum with `vel singula` -> E1013 identity not applicable.
+        (
+            "grouped_sum_with_identity",
+            r#"
+functio reduce_rows_fill<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v } vel singula 0.0
+}
+incipit {
+    sit tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    nota reduce_rows_fill<via summa>(m)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionIdentityNotApplicable),
+        ),
+        // Grouped first -> E1010 group op unsupported.
+        (
+            "grouped_first_unsupported",
+            r#"
+functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
+    redde reducta via Op ex x apud [r, c] pro r sit v { redde v }
+}
+incipit {
+    sit tensor<f32, [2, 3]> m ↤ [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+    nota reduce_rows<via prima>(m)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported),
+        ),
+        // Reduction bound to sort direction word -> E1033 unknown reduction operator.
+        (
+            "reduce_bound_to_direction_word",
+            r#"
+functio fold<via Op>(tensor<f32, [4]> xs) → f32 {
+    redde reducta via Op ex xs
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota fold<via ascendens>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionUnknownOperator),
+        ),
+        // Reduction count on bool predicate term expecting bool result -> E0820 TypeMismatch.
+        (
+            "reduce_count_result_type_mismatch",
+            r#"
+functio fold_bool<via Op>(tensor<f32, [4]> xs) → bivalens {
+    redde reducta via Op ex xs sit v { redde v ≻ 0.0 }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, -1.0, 2.0, 3.0]
+    nota fold_bool<via numeratio>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::TypeMismatch),
+        ),
+        // Filtered ungrouped max expecting non-optional -> E1016 nullable result requires coalesce.
+        (
+            "filtered_max_requires_coalesce",
+            r#"
+functio fold_pos<via Op>(tensor<f32, [4]> xs) → f32 {
+    redde reducta via Op ex xs sit v si v ≻ 0.0 { redde v }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota fold_pos<via maxima>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce),
+        ),
+        // Range reduction bound to positional argmax -> E1025.
+        (
+            "range_reduce_positional_rejected",
+            r#"
+functio fold_range<via Op>(numerus n) → numerus {
+    redde reducta via Op ex 0 ‥ n sit k { redde k }
+}
+incipit {
+    nota fold_range<via argmaxima>(5)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionRangeSourcePositional),
+        ),
+        // Bodyless range reduction bound to `omnia` -> E1026 range source requires body.
+        (
+            "range_reduce_bodyless_all_rejected",
+            r#"
+functio fold_range<via Op>(numerus n) → bivalens {
+    redde reducta via Op ex 0 ‥ n
+}
+incipit {
+    nota fold_range<via omnia>(5)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ReductionRangeSourceRequiresBody),
+        ),
+        // Scan bound to positional `prima` -> E1047 scan operator unsupported.
+        (
+            "scan_positional_first_rejected",
+            r#"
+@ publica
+@ nucleum
+functio scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota scan_vals<via prima>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ScanOperatorUnsupported),
+        ),
+        // Exclusive scan bound to `maxima` -> E1043 exclusive extremum unsupported.
+        (
+            "scan_exclusive_max_rejected",
+            r#"
+@ publica
+@ nucleum
+functio scan_excl<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op total exclusive ex xs apud [i] filum lane sit v { redde v }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota scan_excl<via maxima>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ScanExclusiveExtremumUnsupported),
+        ),
+        // Scan bound to `numeratio` on bool term expecting bool tensor -> E0820 TypeMismatch.
+        (
+            "scan_count_result_type_mismatch",
+            r#"
+@ publica
+@ nucleum
+functio scan_pred<via Op>(tensor<f32, [4]> xs) → tensor<bivalens, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v ≻ 0.0 }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota scan_pred<via numeratio>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::TypeMismatch),
+        ),
+        // Scan bound to non-operator word -> E1052 unknown scan operator.
+        (
+            "scan_unknown_word_rejected",
+            r#"
+@ publica
+@ nucleum
+functio scan_vals<via Op>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
+    redde scan via Op ex xs apud [i] filum lane sit v { redde v }
+}
+incipit {
+    sit tensor<f32, [4]> xs ↤ [1.0, 2.0, 3.0, 4.0]
+    nota scan_vals<via ascendens>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::ScanUnknownOperator),
+        ),
+        // Sort bound to reduction operator -> E1066 unknown sort direction.
+        (
+            "sort_bound_to_reduction_word",
+            r#"
+functio sort_nums<via Dir>(lista<numerus> xs) → lista<numerus> {
+    redde ordinata via Dir ex xs
+}
+incipit {
+    sit lista<numerus> xs ← [3, 1, 2]
+    nota sort_nums<via summa>(xs)
+}
+"#,
+            Some(radix_diagnostics::DiagnosticId::SortUnknownDirection),
+        ),
+    ];
+
+    for (label, source, expected_id) in cases {
+        let mut fixture = analyze_source_for_target_la(source, Target::MirClif);
+        assert!(
+            fixture.success(),
+            "{label}: template analysis failed: {:?}",
+            fixture.diagnostics
+        );
+        let result = super::specialize(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+        );
+        if let Some(id) = expected_id {
+            let errors = result.expect_err(label);
+            assert!(
+                errors.iter().any(|err| err.diagnostic_id == Some(*id)),
+                "{label}: expected diagnostic {id:?}, got {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{label}: unexpected error: {result:?}");
+        }
+    }
+}

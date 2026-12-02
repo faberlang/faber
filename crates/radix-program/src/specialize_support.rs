@@ -437,6 +437,15 @@ pub(crate) fn run_numeric_concrete_gates(
             locale_pack,
         ),
     );
+    store_errors.extend(
+        radix_module::semantic::passes::numeric_specialize::validate_specialized_operator_policies(
+            &mut analysis.hir,
+            report,
+            &mut analysis.types,
+            &analysis.interner,
+            locale_pack,
+        ),
+    );
     if !store_errors.is_empty() {
         errors.extend(
             store_errors

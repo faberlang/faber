@@ -144,6 +144,8 @@ pub use method_receiver_mutation::{
 };
 /// Materialize concrete instances of float-generic host functions before qualification.
 pub mod numeric_specialize;
+/// Resolve and validate specialized `<via V>` policy bindings on reduce, scan, and sort heads.
+mod operator_policy_validate;
 /// Materialize lockstep tensor reductions as indexed single-source reductions at qualification.
 pub mod reduction_lockstep_desugar;
 /// Resolve AST names, scopes, transfer placement, and declaration types before lowering.

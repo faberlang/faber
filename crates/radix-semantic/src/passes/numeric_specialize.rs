@@ -13,6 +13,7 @@
 use super::air_specialize::{
     AirSpecializationReport, SpecializationSelector, specialize_requested_with_selector,
 };
+pub use super::operator_policy_validate::validate_specialized_operator_policies;
 use crate::{
     RadixLaneMetadata, Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type,
     TypeParamConstraint, TypeTable,
@@ -179,6 +180,13 @@ pub fn specialize_with_options_and_locale(
     );
     let mut errors = check_instance_constant_stores(hir, &report, types);
     errors.extend(validate_specialized_conversion_policies(
+        hir,
+        &report,
+        types,
+        interner,
+        locale_pack,
+    ));
+    errors.extend(validate_specialized_operator_policies(
         hir,
         &report,
         types,

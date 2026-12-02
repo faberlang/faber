@@ -853,7 +853,7 @@ impl TypeChecker<'_> {
 /// A grouped arg-extremum has one scalar coordinate only when each other source axis is keyed
 /// directly and exactly once. Data keys and groups omitting several source axes cannot establish
 /// which coordinate the result names.
-fn grouped_arg_reduced_axis(
+pub(crate) fn grouped_arg_reduced_axis(
     group: &HirExpression,
     coordinates: &[(DefId, Symbol)],
 ) -> Option<usize> {
@@ -1871,7 +1871,7 @@ fn check_param_reduction_result(
 }
 
 /// Whether a written range's constant bounds prove it yields at least one value.
-fn range_proven_nonempty(source: &HirExpression) -> bool {
+pub(crate) fn range_proven_nonempty(source: &HirExpression) -> bool {
     let HirExpressionKind::Range {
         start,
         end,
@@ -1960,7 +1960,7 @@ fn check_group_keys(
 /// `ty` must already be resolved in `types`; this predicate does not peel aliases, access
 /// markers, or policies and emits no diagnostic. Containers and other numeric families do
 /// not qualify. Shared with scan typing, rather than a general numeric-convertibility test.
-pub(super) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
+pub(crate) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
         Type::Primitive(Primitive::Int | Primitive::Float)

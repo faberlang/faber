@@ -108,7 +108,7 @@ pub(super) const ISSUE_GRADIENT_EXPRESSION_UNSUPPORTED: &str = "gradient_express
 /// # Panics
 ///
 /// Panics if `shape` is outside the supplied index arena.
-pub(super) fn tensor_shape_rank(types: &TypeTable, shape: crate::IndexId) -> Option<u64> {
+pub(crate) fn tensor_shape_rank(types: &TypeTable, shape: crate::IndexId) -> Option<u64> {
     match types.get_index(shape) {
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)

@@ -1172,6 +1172,15 @@ pub fn analyze_with_cli(
                 config.locale_pack.as_ref(),
             ),
         );
+        diagnostics.extend(
+            passes::numeric_specialize::validate_specialized_operator_policies(
+                &mut hir,
+                &air_report,
+                &mut types,
+                interner,
+                config.locale_pack.as_ref(),
+            ),
+        );
     }
 
     // Named unroll + AIR purity: concrete-N `itera ab` → straight line, before

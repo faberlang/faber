@@ -19,10 +19,16 @@
 //! and index references, and available identity space. Missing templates or non-concrete
 //! witnesses are skipped without diagnostics; success of this pass alone does not certify an
 //! executable call. Reports enumerate only instances created in this invocation, and
-//! deduplication is not retained across invocations. There is no file/process I/O or rollback
-//! of mutations. The semantic coordinator runs this on selected MIR-backed routes before
-//! `air_unroll` and `air_purity`, which own concrete control-flow and subset admission. Package
-//! callers must likewise run those gates over newly materialized functions before lowering.
+//! deduplication is not retained across invocations. Reports also record cloned conversion and
+//! operator (`Reduction`/`Scan`/`Sort`) `<via V>` policy slots so post-specialization validators
+//! (`numeric_specialize::validate_specialized_conversion_policies` and
+//! `numeric_specialize::validate_specialized_operator_policies`) resolve concrete words against
+//! the active reader locale pack, rewrite concrete HIR operators/directions, and surface
+//! compatibility diagnostics while this pass stays diagnostic-free and locale-agnostic. There is
+//! no file/process I/O or rollback of mutations. The semantic coordinator runs this on selected
+//! MIR-backed routes before `air_unroll` and `air_purity`, which own concrete control-flow and
+//! subset admission. Package callers must likewise run those gates over newly materialized
+//! functions before lowering.
 
 use crate::{
     GenericWitness, IndexExpr, IndexId, RadixLane, RadixLaneMetadata, ResolvedGenericBinding,

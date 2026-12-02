@@ -503,6 +503,17 @@ fn run_concrete_gates(
     {
         errors.push(Diagnostic::from_semantic_error(&file, "", &error));
     }
+    for error in
+        radix_module::semantic::passes::numeric_specialize::validate_specialized_operator_policies(
+            &mut analysis.hir,
+            report,
+            &mut analysis.types,
+            &analysis.interner,
+            locale_pack,
+        )
+    {
+        errors.push(Diagnostic::from_semantic_error(&file, "", &error));
+    }
     if let Err(instance_errors) = radix_module::semantic::passes::air_unroll::unroll_with_resolver(
         &mut analysis.hir,
         &mut analysis.presentation,

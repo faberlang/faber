@@ -254,3 +254,60 @@ fn forwarded_attention_policy_is_refused_by_name() {
         "unsupported_mir_lowering_forwarded_attention_mask_policy_mask_is_not_specialized_yet_not_yet"
     );
 }
+
+#[test]
+fn parameterized_sort_and_scan_are_refused_by_name() {
+    use super::expr::HirExpressionLoweringVisitor;
+    use radix_hir::{HirBlock, HirId, HirReductionOp, HirScanTotal, HirSortDirection, HirSortSource};
+    use radix_lexer::Symbol;
+
+    let types = TypeTable::new();
+    let span = Span::default();
+    let literal =
+        || HirExpression { id: HirId(1), kind: HirExpressionKind::Literal(HirLiteral::Int(1)), ty: None, span };
+
+    let sort = HirExpression {
+        id: HirId(2),
+        ty: None,
+        span,
+        kind: HirExpressionKind::Sort {
+            direction: HirSortDirection::Param(Symbol(7)),
+            source_mode: HirSortSource::Values,
+            source: Box::new(literal()),
+            binding: None,
+            body: None,
+            mutable: false,
+        },
+    };
+    let mut sort_builder = FunctionBuilder::new(&types);
+    assert!(sort_builder.lower_expr_value(&sort).is_none());
+    assert_eq!(sort_builder.errors.len(), 1);
+    assert_eq!(
+        sort_builder.errors[0].issue,
+        "unsupported_mir_lowering_parameterized_sort_direction_not_yet"
+    );
+
+    let scan = HirExpression {
+        id: HirId(3),
+        ty: None,
+        span,
+        kind: HirExpressionKind::Scan {
+            op: HirReductionOp::Param(Symbol(8)),
+            total: HirScanTotal::Inclusive,
+            source: Box::new(literal()),
+            coordinates: vec![],
+            group: None,
+            group_domain: None,
+            order: HirSortDirection::Ascending,
+            binding: (radix_hir::DefId(0), Symbol(8)),
+            body: HirBlock { statements: vec![], expr: None, span, breakable: None, end: None },
+        },
+    };
+    let mut scan_builder = FunctionBuilder::new(&types);
+    assert!(scan_builder.lower_expr_value(&scan).is_none());
+    assert_eq!(scan_builder.errors.len(), 1);
+    assert_eq!(
+        scan_builder.errors[0].issue,
+        "unsupported_mir_lowering_scan_operator_unsupported_not_yet"
+    );
+}
