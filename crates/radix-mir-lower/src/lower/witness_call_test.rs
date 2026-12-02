@@ -153,6 +153,39 @@ fn deferred_argument_store_carries_value_lo_and_the_sibling_axis_hi() {
 }
 
 #[test]
+fn shadowed_callee_size_uses_the_call_binding() {
+    let span = Span { start: 10, end: 20 };
+    let mut types = TypeTable::new();
+    let source_ty = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let size = types.intern_index(IndexExpr::Param(SIZE));
+    let row = types.witness_ranged_int(radix_types::IntPolicy::Trapping, NumericWidth::I32, zero, size);
+    let sibling = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::CallArgumentAxis { argument: 1, axis: 0 }));
+    types.resolved_generic_calls.push(resolved_call(span, zero));
+    let mut builder = base(&types, MirType::semantic(source_ty));
+    builder.signature.size_params.insert(DefId(99), SIZE);
+    builder.context.shapes_mut().call_size_bindings.insert(
+        radix_hir::HirId(7),
+        vec![RuntimeSizeBinding { parameter: 0, witness: sibling, span }],
+    );
+    let (source, conversion) = expressions(source_ty, row, span);
+    let value = builder
+        .lower_conversio(&source, row, &[], None, Some(store_site()), &conversion)
+        .unwrap();
+    builder.end_witness_call_frame();
+    let mut arguments = vec![value, MirOperand::Constant(MirConstant::Int(0))];
+    builder
+        .emit_call_shape_check(radix_hir::HirId(7), &mut arguments, 0, span)
+        .unwrap();
+    let (shape, _) = runtime_call(&builder, |intrinsic| matches!(intrinsic, MirIntrinsic::TensorShapeSize(_))).unwrap();
+    assert!(matches!(
+        shape.intrinsic,
+        MirIntrinsic::TensorShapeSize(MirShapeExpr::TensorAxis { argument: 1, axis: 0 })
+    ));
+    argument_store(&builder);
+}
+
+#[test]
 fn a_parameter_low_end_also_binds_at_the_call_site() {
     let span = Span { start: 90, end: 100 };
     let mut types = TypeTable::new();

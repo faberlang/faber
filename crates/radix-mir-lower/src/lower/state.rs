@@ -8,9 +8,9 @@
 //! legality without constructing a full compiler pipeline.
 
 use super::{
-    BreakableContext, CarriedReduceContext, DefId, DeviceBlockContext, ElementWriteback, EligibilityScopeContext,
-    FilumCapture, FxHashMap, FxHashSet, HandlerContext, HirId, IndexId, MirBlockId, MirClosureCallee,
-    MirClosureEnvironment, MirDeviceFunctionMetadataMap, MirDeviceRole, MirFunction, MirFunctionId,
+    BreakableContext, CallWitnessSubstitution, CarriedReduceContext, DefId, DeviceBlockContext, ElementWriteback,
+    EligibilityScopeContext, FilumCapture, FxHashMap, FxHashSet, HandlerContext, HirId, IndexId, MirBlockId,
+    MirClosureCallee, MirClosureEnvironment, MirDeviceFunctionMetadataMap, MirDeviceRole, MirFunction, MirFunctionId,
     MirKernelShaderStage, MirLocalDecl, MirLocalId, MirParam, MirPlace, MirTempId, MirType, PendingWitnessArg,
     ReductionFoldContext, ResourceScope, ShapeRelation, Span, Symbol, SyntheticHelperKey, TrapCarrier, TrapContext,
     TypeId, lane_form, place,
@@ -367,6 +367,10 @@ pub(super) struct ControlScopeState {
     pub(super) writebacks: ElementWritebackState<ElementWriteback>,
     pub(super) pattern_binding_mode: PatternBindingMode,
     pub(super) witness_calls: WitnessCallStack<PendingWitnessArg>,
+    /// Identity of the call whose shape check is running, for substituting callee
+    /// generic size terms. Set only for the duration of that check and its
+    /// deferred witness drains; restored to the saved outer value afterwards.
+    pub(super) call_witness_substitution: Option<CallWitnessSubstitution>,
 }
 
 impl ControlScopeState {

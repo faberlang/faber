@@ -29,7 +29,8 @@ use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpression, HirExpressionKind, HirId};
 use radix_mir::visit::MirVisitor;
 use radix_mir::{
-    MirBinOp, MirCollectionOp, MirIntrinsic, MirPlace, MirProjection, MirShapeExpr, MirStatementKind, MirValueKind,
+    MirBinOp, MirCollectionOp, MirIntrinsic, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirShapeExpr,
+    MirStatementKind, MirTempId, MirValueKind,
 };
 
 fn analyze(source: &str) -> AnalyzedModule {
@@ -578,4 +579,129 @@ main {
     let unit = analyze(source);
     lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
         .expect("host ranged apud coordinate tensor indices and grouped reduction keys must lower and validate");
+}
+
+/// The one `Argument`-site store `Convert` in the lowered program, with its destination temp.
+fn argument_store_convert(lowered: &crate::mir::LoweredMirUnit) -> (radix_mir::MirRuntimeCall, MirTempId) {
+    let statements: Vec<_> = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .chain(&lowered.generic_templates)
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .collect();
+    let (call, destination) = statements
+        .iter()
+        .find_map(|statement| {
+            let MirStatementKind::RuntimeCall { call, destination } = &statement.kind else {
+                return None;
+            };
+            let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                return None;
+            };
+            let store = conversion
+                .store
+                .as_ref()
+                .filter(|site| site.kind == radix_hir::HirStoreKind::Argument)?;
+            let destination = match destination {
+                Some(MirPlace { base: MirPlaceBase::Temp(temp), .. }) => Some(temp),
+                _ => None,
+            };
+            Some((call, store, destination))
+        })
+        .map(|(call, _, destination)| (call.clone(), destination.expect("the store Convert writes a temp")))
+        .expect("the argument store Convert is emitted at the call site");
+    (call, *destination)
+}
+
+#[test]
+fn a_generic_caller_binds_the_callee_witness_through_its_own_size_parameter() {
+    let source = r#"
+fn fetch<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A]> table) → i32 {
+    return row
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → i32 {
+    return fetch(1, table)
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    print use_table(table)
+}
+"#;
+    let unit = analyze(source);
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a generic caller lowers the callee witness store through its own size parameter");
+    let (call, _) = argument_store_convert(&lowered);
+    assert_eq!(call.args.len(), 3, "the store Convert carries [value, lo, hi]");
+    assert_eq!(
+        call.args[1],
+        MirOperand::Constant(radix_mir::MirConstant::Int(0)),
+        "lo is the literal start"
+    );
+    // The high end is not a constant: it reads the caller's tensor formal axis 0, the same
+    // witness the checker recorded for `use_table`'s own `N`, instead of refusing the callee's
+    // rigid `Param(A)`.
+    assert_eq!(
+        call.args[0],
+        MirOperand::Constant(radix_mir::MirConstant::Int(1)),
+        "the value stays the raw source"
+    );
+    assert_ne!(
+        call.args[2],
+        MirOperand::Constant(radix_mir::MirConstant::Int(3)),
+        "hi is a run-time extent, not a folded literal"
+    );
+}
+
+#[test]
+fn a_generic_caller_lowers_an_affine_witness_end_through_its_own_size_parameter() {
+    // `saturating<u8, 1 ‥ A - 1>`: the high end is an affine callee generic. The substitution
+    // rebuilds it over the caller's size parameter before the store, so `interior(9, table)`
+    // with `N = 4` clamps to the inclusive `1 ‥ 3` range's top.
+    let source = r#"
+fn interior<size A>(saturating<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) {
+    print interior(9, table)
+}
+
+main {
+    let tensor<f32, [4]> table ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    use_table(table)
+}
+"#;
+    let unit = analyze(source);
+    lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("an affine callee witness end lowers through the caller's own size parameter");
+}
+
+#[test]
+fn a_generic_caller_lowers_an_empty_witness_end_through_its_own_size_parameter() {
+    // `wrapping<u8, 1 ‥ A - 1>` with `A = 1` is empty; every store traps under all policies.
+    // Lowering must still bind both ends through the caller's parameter rather than decline.
+    let source = r#"
+fn ring<size A>(wrapping<u8, 1 ‥ A - 1> value, tensor<f32, [A]> table) → u8 {
+    return value
+}
+
+fn use_table<size N>(tensor<f32, [N]> table) → u8 {
+    return ring(0, table)
+}
+
+main {
+    let tensor<f32, [1]> table ← [1.0] ↦ tensor<f32, [1]>
+    print use_table(table)
+}
+"#;
+    let unit = analyze(source);
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("an empty witness-ended call argument still lowers its checked store");
+    let (call, _) = argument_store_convert(&lowered);
+    assert_eq!(call.args.len(), 3, "the empty range still stores with [value, lo, hi]");
 }

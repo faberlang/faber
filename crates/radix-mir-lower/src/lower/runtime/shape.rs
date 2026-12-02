@@ -42,6 +42,22 @@ impl FunctionBuilder<'_> {
         span: Span,
         callee: Option<DefId>,
     ) -> Option<()> {
+        let substitution = CallWitnessSubstitution { site, callee, span, parameter_offset: callee_parameter_offset };
+        let saved = self.scopes.call_witness_substitution.replace(substitution);
+        let checked = self.emit_checked_call_shape_check(site, arguments, callee_parameter_offset, span, callee);
+        self.scopes.call_witness_substitution = saved;
+        checked
+    }
+
+    /// Relations, size bindings, and the deferred witness drain for one call.
+    fn emit_checked_call_shape_check(
+        &mut self,
+        site: radix_hir::HirId,
+        arguments: &mut [MirOperand],
+        callee_parameter_offset: u32,
+        span: Span,
+        callee: Option<DefId>,
+    ) -> Option<()> {
         let relations = self.context.shapes.calls.get(&site).cloned();
         let bindings = self
             .context
@@ -160,13 +176,24 @@ impl FunctionBuilder<'_> {
         let mut lowered = Vec::with_capacity(retained.len());
         let mut lowered_bindings = Vec::with_capacity(size_bindings.len());
         for binding in size_bindings {
-            let witness = match self.lower_shape_expr(
-                binding.witness,
-                &mut check_arguments,
-                expression_value,
-                boundary,
-                callee_parameter_offset,
-            ) {
+            // Binding witnesses are already expressed in the caller's scope.
+            let result = if boundary == ShapeRelationBoundary::Call && self.scopes.call_witness_substitution.is_some() {
+                self.lower_bound_call_witness(
+                    binding.witness,
+                    &mut check_arguments,
+                    expression_value,
+                    callee_parameter_offset,
+                )
+            } else {
+                self.lower_shape_expr(
+                    binding.witness,
+                    &mut check_arguments,
+                    expression_value,
+                    boundary,
+                    callee_parameter_offset,
+                )
+            };
+            let witness = match result {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors.push(MirError::not_yet(binding.span, message));
@@ -267,6 +294,9 @@ impl FunctionBuilder<'_> {
                 }
             }
             IndexExpr::Param(symbol) => {
+                if let Some(substitution) = self.scopes.call_witness_substitution {
+                    return self.lower_call_scope_size_param(symbol, index, arguments, expression_value, substitution);
+                }
                 if let Some(source) = self.size_param_source(symbol) {
                     return self.lower_shape_expr(
                         source,
@@ -288,15 +318,7 @@ impl FunctionBuilder<'_> {
 
                 // An affine parameter cannot be recovered by simply reading a formal tensor axis.
                 // Keep the placeholder until instantiation substitutes the actual size argument.
-                let operand = MirOperand::Constant(MirConstant::ShapeSize { shape: index, axis: None });
-                let argument = if let Some(position) = arguments.iter().position(|existing| existing == &operand) {
-                    u32::try_from(position).map_err(|_| "runtime shape check has too many operands".to_owned())?
-                } else {
-                    let position = u32::try_from(arguments.len())
-                        .map_err(|_| "runtime shape check has too many operands".to_owned())?;
-                    arguments.push(operand);
-                    position
-                };
+                let argument = self.shape_size_placeholder_argument(index, arguments)?;
                 Ok(MirShapeExpr::ScalarArgument { argument })
             }
             IndexExpr::LengthRange { .. } => Err("bounded shape dimension has no runtime witness".to_owned()),
@@ -305,6 +327,91 @@ impl FunctionBuilder<'_> {
                 Err("runtime shape relation retains an unresolved dimension".to_owned())
             }
         }
+    }
+
+    /// Resolve callee-owned terms first; terms not in the callee row belong to the caller.
+    fn lower_call_scope_size_param(
+        &mut self,
+        symbol: Symbol,
+        index: IndexId,
+        arguments: &mut Vec<MirOperand>,
+        expression_value: Option<&(u32, MirOperand)>,
+        substitution: CallWitnessSubstitution,
+    ) -> Result<MirShapeExpr, String> {
+        let is_callee_param = self
+            .call_resolved_generic_row(substitution.callee, substitution.span)
+            .is_some_and(|row| row.bindings.iter().any(|binding| binding.name == symbol));
+        if is_callee_param {
+            match self.call_witness_for_symbol(
+                symbol,
+                index,
+                substitution.site,
+                substitution.callee,
+                substitution.span,
+            )? {
+                radix_types::GenericWitness::Size(witness) => {
+                    self.lower_bound_call_witness(witness, arguments, expression_value, substitution.parameter_offset)
+                }
+                radix_types::GenericWitness::Type(_) => Err("runtime witness store names a type parameter".to_owned()),
+                radix_types::GenericWitness::Policy(_) => {
+                    Err("runtime witness store names a policy parameter".to_owned())
+                }
+            }
+        } else {
+            self.lower_bound_call_witness(index, arguments, expression_value, substitution.parameter_offset)
+        }
+    }
+
+    /// A call binding is in caller scope. Never substitute its parameters through the callee row
+    /// again, even when caller and callee use the same spelling.
+    pub(super) fn lower_bound_call_witness(
+        &mut self,
+        index: IndexId,
+        arguments: &mut Vec<MirOperand>,
+        expression_value: Option<&(u32, MirOperand)>,
+        offset: u32,
+    ) -> Result<MirShapeExpr, String> {
+        match self.types.get_index(index).clone() {
+            IndexExpr::Affine { base, offset: delta } => Ok(MirShapeExpr::Affine {
+                base: Box::new(self.lower_bound_call_witness(base, arguments, expression_value, offset)?),
+                offset: delta,
+            }),
+            IndexExpr::Divide { numerator, divisor } if divisor != 0 => Ok(MirShapeExpr::Divide {
+                numerator: Box::new(self.lower_bound_call_witness(numerator, arguments, expression_value, offset)?),
+                divisor,
+            }),
+            IndexExpr::Param(_) => {
+                let saved = self.scopes.call_witness_substitution.take();
+                let result = self.lower_shape_expr(
+                    index,
+                    arguments,
+                    expression_value,
+                    ShapeRelationBoundary::FunctionEntry,
+                    offset,
+                );
+                self.scopes.call_witness_substitution = saved;
+                result
+            }
+            _ => self.lower_shape_expr(index, arguments, expression_value, ShapeRelationBoundary::Call, offset),
+        }
+    }
+
+    /// Append the deduplicated `ShapeSize` placeholder operand for a witnessed size term.
+    ///
+    /// Instantiation substitutes the actual size argument for the placeholder.
+    fn shape_size_placeholder_argument(
+        &mut self,
+        index: IndexId,
+        arguments: &mut Vec<MirOperand>,
+    ) -> Result<u32, String> {
+        let operand = MirOperand::Constant(MirConstant::ShapeSize { shape: index, axis: None });
+        if let Some(position) = arguments.iter().position(|existing| existing == &operand) {
+            return u32::try_from(position).map_err(|_| "runtime shape check has too many operands".to_owned());
+        }
+        let position =
+            u32::try_from(arguments.len()).map_err(|_| "runtime shape check has too many operands".to_owned())?;
+        arguments.push(operand);
+        Ok(position)
     }
 
     /// Map call/formal parameter extents to operands before resolving lexical/expression sources.

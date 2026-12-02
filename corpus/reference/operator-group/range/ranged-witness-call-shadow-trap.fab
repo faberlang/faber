@@ -1,0 +1,31 @@
++++ toml
+embed = true
+term = "witness-ended call argument shadow trap"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "type_annotation", "expression"]
+category = "arithmetic"
+canonical = false
+summary = "An out-of-range argument traps at the call and names the parameter."
+syntax = "fetch(3, table)"
+related = ["trapping<W, lo ‥ hi>"]
+locale = "en"
+no_expected = "prints-nothing"
+
+[case.expect]
+exit = 70
+stderr_contains = "3 does not fit in `trapping<i32, witness range>` (argument `row`)"
+
++++ faber
+fn fetch<size N>(trapping<i32, 0 ‥ N> row, tensor<f32, [N]> table) → i32 {
+    return row
+}
+
+fn use_table<size N>(tensor<f32, [N]> other, tensor<f32, [2]> table) → i32 {
+    return fetch(3, table)
+}
+
+main {
+    let tensor<f32, [4]> other ← [1.0, 2.0, 3.0, 4.0] ↦ tensor<f32, [4]>
+    let tensor<f32, [2]> table ← [1.0, 2.0] ↦ tensor<f32, [2]>
+    print use_table(other, table)
+}

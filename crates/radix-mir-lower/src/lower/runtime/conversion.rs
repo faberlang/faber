@@ -606,14 +606,9 @@ impl FunctionBuilder<'_> {
             IndexExpr::Param(symbol) => {
                 let witness = self.call_witness_for_symbol(symbol, index, site_call, callee, span)?;
                 match witness {
-                    radix_types::GenericWitness::Size(witness) => self.lower_call_witness_expr(
-                        witness,
-                        site_call,
-                        callee,
-                        arguments,
-                        callee_parameter_offset,
-                        span,
-                    ),
+                    radix_types::GenericWitness::Size(witness) => {
+                        self.lower_bound_call_witness(witness, arguments, None, callee_parameter_offset)
+                    }
                     radix_types::GenericWitness::Type(_) => {
                         Err("runtime witness store names a type parameter".to_owned())
                     }
@@ -650,7 +645,7 @@ impl FunctionBuilder<'_> {
     }
 
     /// Find the binding recorded for one callee generic size parameter at this call.
-    fn call_witness_for_symbol(
+    pub(super) fn call_witness_for_symbol(
         &self,
         symbol: Symbol,
         index: IndexId,
@@ -685,6 +680,11 @@ impl FunctionBuilder<'_> {
             .ok_or_else(|| "runtime shape relation retains an unbound generic dimension".to_owned())?;
         if let radix_types::GenericWitness::Size(witness) = binding.witness
             && witness == index
+            && !self
+                .signature
+                .size_params
+                .iter()
+                .any(|(_, name)| *name == symbol)
         {
             return Err("runtime shape relation retains an unbound generic dimension".to_owned());
         }

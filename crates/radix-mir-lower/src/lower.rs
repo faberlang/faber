@@ -3458,6 +3458,27 @@ pub(super) struct PendingWitnessArg {
     span: Span,
 }
 
+/// Identity of one call whose shape check and deferred witness stores lower callee generic
+/// size terms in the caller's scope.
+///
+/// A call relation may retain the callee's rigid generic parameter (`Param(A)`) when the
+/// binding is itself the caller's generic parameter (`Param(N)`): neither a run-time witness
+/// nor a literal, so neither `call_size_bindings` nor static substitution resolves it alone.
+/// While this context is active, shape lowering maps such a term through the call's resolved
+/// generic row and lowers every caller-scope size term against formal locals instead of the
+/// call's argument ordinals.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CallWitnessSubstitution {
+    /// Call expression whose shape check is running.
+    site: HirId,
+    /// Resolved callee when the call named a definition directly.
+    callee: Option<DefId>,
+    /// Source span of the call, matching the resolved generic row's span.
+    span: Span,
+    /// Argument ordinals skip an implicit receiver when mapping call terms.
+    parameter_offset: u32,
+}
+
 /// Mutable storage and control-flow construction for one function.
 ///
 /// Typed HIR and context must agree with `types`. `storage.frontier.current() == None` means no
@@ -3612,7 +3633,7 @@ impl<'a> FunctionBuilder<'a> {
         self.scopes.witness_calls.set_argument(ordinal);
     }
 
-    /// Whether `target` has an inclusive end naming a size parameter this body cannot resolve.
+    /// Whether an argument target has an inclusive end requiring call-site substitution.
     fn witness_store_target_needs_call_witness(&self, target: TypeId) -> bool {
         let Some((_, _, lo, hi)) = self.types.witness_ranged_parts(target) else {
             return false;
@@ -3620,14 +3641,10 @@ impl<'a> FunctionBuilder<'a> {
         self.index_names_unresolved_size_param(lo) || self.index_names_unresolved_size_param(hi)
     }
 
-    /// Whether `index` reaches a [`IndexExpr::Param`] outside this body's size parameters.
+    /// Whether `index` reaches a callee size parameter.
     fn index_names_unresolved_size_param(&self, index: IndexId) -> bool {
         match self.types.get_index(index) {
-            IndexExpr::Param(symbol) => !self
-                .signature
-                .size_params
-                .iter()
-                .any(|(_, name)| name == symbol),
+            IndexExpr::Param(_) => true,
             IndexExpr::Affine { base, .. } => self.index_names_unresolved_size_param(*base),
             IndexExpr::Divide { numerator, .. } => self.index_names_unresolved_size_param(*numerator),
             _ => false,
