@@ -53,6 +53,80 @@ fn duplicate_nested_list_copies_inner_storage() {
     }
 }
 
+#[test]
+fn duplicate_scalar_list_and_map_copy_independently_in_two_arena_allocs() {
+    use crate::list::{__faber_clif_v1_list_set, list_ref};
+    use crate::map::__faber_clif_v1_map_set;
+
+    let arena = Arena::new();
+    let arena_ptr = &raw const arena;
+    let list = list_new_from(arena_ptr, &[(TAG_INT, 10), (TAG_INT, 20), (TAG_INT, 30)]);
+    let allocs_before = arena.allocations();
+    let copied_list =
+        unsafe { __faber_clif_v1_duplicate(arena_ptr, TAG_LIST, list as i64) } as *mut List;
+    assert_eq!(
+        arena.allocations() - allocs_before,
+        2,
+        "duplicating a scalar list allocates only the item buffer and List header"
+    );
+    unsafe {
+        __faber_clif_v1_list_set(arena_ptr, copied_list, 1, TAG_INT, 99);
+        assert_eq!(
+            list_ref(list).items.as_slice(),
+            &[(TAG_INT, 10), (TAG_INT, 20), (TAG_INT, 30)]
+        );
+        assert_eq!(
+            list_ref(copied_list).items.as_slice(),
+            &[(TAG_INT, 10), (TAG_INT, 99), (TAG_INT, 30)]
+        );
+    }
+
+    let map = map_new_from_entries(
+        arena_ptr,
+        false,
+        false,
+        &[(TAG_INT, 1, TAG_INT, 100), (TAG_INT, 2, TAG_INT, 200)],
+    );
+    let map_allocs_before = arena.allocations();
+    let copied_map =
+        unsafe { __faber_clif_v1_duplicate(arena_ptr, TAG_MAP, map as i64) } as *mut Map;
+    assert_eq!(
+        arena.allocations() - map_allocs_before,
+        2,
+        "duplicating a scalar map allocates only the entry buffer and Map header"
+    );
+    unsafe {
+        __faber_clif_v1_map_set(arena_ptr, copied_map, TAG_INT, 1, TAG_INT, 999);
+        assert_eq!(
+            (*map).entries.as_slice(),
+            &[(TAG_INT, 1, TAG_INT, 100), (TAG_INT, 2, TAG_INT, 200)]
+        );
+        assert_eq!(
+            (*copied_map).entries.as_slice(),
+            &[(TAG_INT, 1, TAG_INT, 999), (TAG_INT, 2, TAG_INT, 200)]
+        );
+    }
+}
+
+#[test]
+fn duplicate_nested_map_keeps_inner_list_independent() {
+    use crate::list::{__faber_clif_v1_list_push, list_ref};
+
+    let arena = crate::test_arena_ptr();
+    let inner = list_new_from(arena, &[(TAG_INT, 7)]);
+    let map = map_new_from_entries(arena, false, false, &[(TAG_INT, 1, TAG_LIST, inner as i64)]);
+    let copied = unsafe { __faber_clif_v1_duplicate(arena, TAG_MAP, map as i64) } as *mut Map;
+    unsafe {
+        let copied_inner = (*copied).entries.as_slice()[0].3 as *mut List;
+        __faber_clif_v1_list_push(arena, copied_inner, TAG_INT, 8);
+        assert_eq!(list_ref(inner).items.as_slice(), &[(TAG_INT, 7)]);
+        assert_eq!(
+            list_ref(copied_inner).items.as_slice(),
+            &[(TAG_INT, 7), (TAG_INT, 8)]
+        );
+    }
+}
+
 #[repr(C, align(8))]
 struct TestWideSlot<const LIMBS: usize> {
     header: u64,

@@ -42,6 +42,8 @@ pub(crate) const HEADER: usize = size_of::<Chunk>().next_multiple_of(CHUNK_ALIGN
 pub(crate) const CHUNK_ALIGN: usize = 16;
 /// Fresh-chunk capacity (data bytes), the C route's 64 KiB.
 pub(crate) const CHUNK_DATA: usize = 1 << 16;
+/// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
+pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
 
 /// End the run when an allocation cannot be satisfied: the C route's trap
 /// text and the program-logic exit class.
@@ -150,7 +152,13 @@ impl Arena {
             return found;
         }
         let wanted = size.checked_add(align).unwrap_or_else(|| out_of_memory());
-        let capacity = CHUNK_DATA.max(wanted);
+        let base_capacity = unsafe { current.as_ref() }.map_or(CHUNK_DATA, |chunk| {
+            chunk
+                .capacity
+                .saturating_mul(2)
+                .clamp(CHUNK_DATA, CHUNK_DATA_MAX)
+        });
+        let capacity = base_capacity.max(wanted);
         let layout = chunk_layout(capacity).unwrap_or_else(|| out_of_memory());
         // SAFETY: `layout` has non-zero size. The cast is aligned: the
         // allocation is `CHUNK_ALIGN`, above `align_of::<Chunk>()`.

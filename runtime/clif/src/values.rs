@@ -248,66 +248,169 @@ pub(crate) fn record_text(record: &Record) -> String {
     record_text_in(record, false)
 }
 
+/// Tags whose `duplicate` performs a deep copy or arena re-box; every other tag
+/// represents an immediate scalar or an immutable arena value whose bits copy
+/// directly.
+#[inline]
+const fn needs_deep_duplicate(tag: i32) -> bool {
+    matches!(
+        tag,
+        TAG_MAP
+            | TAG_LEDGER
+            | TAG_OPT
+            | TAG_LIST
+            | TAG_TUPLE
+            | TAG_STRUCT
+            | TAG_WIDE_INT
+            | TAG_WIDE_BITS
+    )
+}
+
+#[inline]
+const fn is_wide_tag(tag: i32) -> bool {
+    tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS
+}
+
+/// Deep-duplicate a runtime list or tuple directly into arena storage.
+///
+/// Scalar/immutable-only lists copy their tagged-cell run in one `ArenaBuf::from_slice`
+/// without staging through a heap `Vec` or recursing per element. Nested-container lists
+/// without wide elements likewise write straight into their destination `ArenaBuf`.
+fn duplicate_list(arena: *const Arena, source: &List) -> *mut List {
+    let src = source.items.as_slice();
+    if source.wide_storage.is_empty() && !src.iter().any(|&(tag, _)| needs_deep_duplicate(tag)) {
+        return arena.put(List {
+            items: ArenaBuf::from_slice(arena, src),
+            wide_storage: ArenaBuf::new(),
+        });
+    }
+    if source.wide_storage.is_empty() && !src.iter().any(|&(tag, _)| is_wide_tag(tag)) {
+        let mut items = ArenaBuf::with_capacity(arena, src.len());
+        for &(tag, bits) in src {
+            let copied_bits = if needs_deep_duplicate(tag) {
+                duplicate(arena, tag, bits)
+            } else {
+                bits
+            };
+            items.push(arena, (tag, copied_bits));
+        }
+        return arena.put(List {
+            items,
+            wide_storage: ArenaBuf::new(),
+        });
+    }
+    // `list_new_from` copies wide elements directly into the new list's `wide_storage`.
+    let items: Vec<(i32, i64)> = src
+        .iter()
+        .map(|&(tag, bits)| {
+            if is_wide_tag(tag) || !needs_deep_duplicate(tag) {
+                (tag, bits)
+            } else {
+                (tag, duplicate(arena, tag, bits))
+            }
+        })
+        .collect();
+    list_new_from(arena, &items)
+}
+
+/// Deep-duplicate a runtime map, set, or ledger, copying scalar-only entry slices
+/// straight into the arena without staging a temporary heap `Vec`.
+fn duplicate_map(arena: *const Arena, source: &Map) -> *mut Map {
+    let src = source.entries.as_slice();
+    if source.wide_storage.is_empty()
+        && !src
+            .iter()
+            .any(|&(kt, _, vt, _)| needs_deep_duplicate(kt) || needs_deep_duplicate(vt))
+    {
+        return arena.put(Map {
+            set: source.set,
+            ledger: source.ledger,
+            entries: ArenaBuf::from_slice(arena, src),
+            wide_storage: ArenaBuf::new(),
+            slots: ArenaBuf::new(),
+            index_mask: 0,
+            indexed_len: 0,
+        });
+    }
+    if source.wide_storage.is_empty()
+        && !src
+            .iter()
+            .any(|&(kt, _, vt, _)| is_wide_tag(kt) || is_wide_tag(vt))
+    {
+        let mut entries = ArenaBuf::with_capacity(arena, src.len());
+        for &(kt, kb, vt, vb) in src {
+            let key_bits = if needs_deep_duplicate(kt) {
+                duplicate(arena, kt, kb)
+            } else {
+                kb
+            };
+            let val_bits = if needs_deep_duplicate(vt) {
+                duplicate(arena, vt, vb)
+            } else {
+                vb
+            };
+            entries.push(arena, (kt, key_bits, vt, val_bits));
+        }
+        return arena.put(Map {
+            set: source.set,
+            ledger: source.ledger,
+            entries,
+            wide_storage: ArenaBuf::new(),
+            slots: ArenaBuf::new(),
+            index_mask: 0,
+            indexed_len: 0,
+        });
+    }
+    // `map_new_from_entries` copies wide keys and values directly into the
+    // new container's own `wide_storage`.
+    let entries: Vec<(i32, i64, i32, i64)> = src
+        .iter()
+        .map(|&(kt, kb, vt, vb)| {
+            let key_bits = if is_wide_tag(kt) || !needs_deep_duplicate(kt) {
+                kb
+            } else {
+                duplicate(arena, kt, kb)
+            };
+            let val_bits = if is_wide_tag(vt) || !needs_deep_duplicate(vt) {
+                vb
+            } else {
+                duplicate(arena, vt, vb)
+            };
+            (kt, key_bits, vt, val_bits)
+        })
+        .collect();
+    map_new_from_entries(arena, source.set, source.ledger, &entries)
+}
+
 pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
     match tag {
         TAG_MAP | TAG_LEDGER => {
             let source = unsafe { &*(bits as *const Map) };
-            // `map_new_from_entries` copies wide keys and values directly into the
-            // new container's own `wide_storage`.
-            let entries: Vec<(i32, i64, i32, i64)> = source
-                .entries
-                .as_slice()
-                .iter()
-                .map(|&(kt, kb, vt, vb)| {
-                    let key_bits = if kt == TAG_WIDE_INT || kt == TAG_WIDE_BITS {
-                        kb
-                    } else {
-                        duplicate(arena, kt, kb)
-                    };
-                    let val_bits = if vt == TAG_WIDE_INT || vt == TAG_WIDE_BITS {
-                        vb
-                    } else {
-                        duplicate(arena, vt, vb)
-                    };
-                    (kt, key_bits, vt, val_bits)
-                })
-                .collect();
-            map_new_from_entries(arena, source.set, source.ledger, &entries) as i64
+            duplicate_map(arena, source) as i64
         }
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
-            Some(present) if present.tag == TAG_WIDE_INT || present.tag == TAG_WIDE_BITS => unsafe {
+            Some(present) if is_wide_tag(present.tag) => unsafe {
                 alloc_present_wide(arena, present.tag, present.bits as *const u8, 0) as i64
             },
             Some(present) => arena.put(Present {
                 tag: present.tag,
-                bits: duplicate(arena, present.tag, present.bits),
+                bits: if needs_deep_duplicate(present.tag) {
+                    duplicate(arena, present.tag, present.bits)
+                } else {
+                    present.bits
+                },
             }) as i64,
             None => 0,
         },
         TAG_LIST | TAG_TUPLE => {
             let source = unsafe { list_ref(bits as *const List) };
-            // `list_new_from` copies wide elements directly into the new list's `wide_storage`.
-            let items: Vec<(i32, i64)> = source
-                .items
-                .as_slice()
-                .iter()
-                .map(|&(tag, bits)| {
-                    if tag == TAG_WIDE_INT || tag == TAG_WIDE_BITS {
-                        (tag, bits)
-                    } else {
-                        (tag, duplicate(arena, tag, bits))
-                    }
-                })
-                .collect();
-            list_new_from(arena, &items) as i64
+            duplicate_list(arena, source) as i64
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
             let mut wide_words = 0_usize;
             for field in source.fields.as_slice() {
-                if field.initialized != 0
-                    && (field.tag == TAG_WIDE_INT || field.tag == TAG_WIDE_BITS)
-                {
+                if field.initialized != 0 && is_wide_tag(field.tag) {
                     wide_words += unsafe { wide_handle_words(field.bits as *const u8) };
                 }
             }
@@ -319,24 +422,22 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
             let mut fields: ArenaBuf<FaberClifRecordField> =
                 ArenaBuf::with_capacity(arena, source.fields.len());
             for field in source.fields.as_slice() {
-                let bits = if field.initialized != 0
-                    && (field.tag == TAG_WIDE_INT || field.tag == TAG_WIDE_BITS)
-                {
+                let bits = if field.initialized != 0 && is_wide_tag(field.tag) {
                     let (slot_ptr, rebased) = unsafe {
                         append_to_storage(arena, &mut wide_storage, field.bits as *const u8, 0)
                     };
                     if let Some(rebase) = rebased {
                         for existing in fields.as_mut_slice() {
-                            if existing.initialized != 0
-                                && (existing.tag == TAG_WIDE_INT || existing.tag == TAG_WIDE_BITS)
-                            {
+                            if existing.initialized != 0 && is_wide_tag(existing.tag) {
                                 rebase_wide_ptr(&mut existing.bits, rebase);
                             }
                         }
                     }
                     slot_ptr as i64
-                } else {
+                } else if needs_deep_duplicate(field.tag) {
                     duplicate(arena, field.tag, field.bits)
+                } else {
+                    field.bits
                 };
                 fields.push(
                     arena,

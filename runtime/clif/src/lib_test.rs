@@ -2162,6 +2162,25 @@ fn allocations_span_chunks_and_straddle_chunk_boundaries() {
     }
 }
 
+#[test]
+fn arena_chunks_grow_geometrically_up_to_cap() {
+    use crate::arena::{ArenaPointer, CHUNK_DATA};
+
+    let arena = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
+    let block = vec![0x5Au8; CHUNK_DATA / 2];
+    // 20 blocks = 10 * CHUNK_DATA (640 KiB). Fixed 64 KiB chunks would need 10
+    // chunks; geometric growth (64 + 128 + 256 + 512 = 960 KiB) fits in 4.
+    for _ in 0..20 {
+        let _ = ArenaPointer::put_slice(arena_ptr, &block);
+    }
+    assert!(
+        arena.chunk_count() <= 5,
+        "geometric chunk growth should use far fewer chunks than fixed CHUNK_DATA slabs (got {})",
+        arena.chunk_count()
+    );
+}
+
 // The collect-based clamp-and-index the text helpers shipped with; kept here as
 // the behavioral oracle for the scalar-window helpers below.
 fn reference_text_slice(bytes: &[u8], start: i64, end: i64) -> String {
