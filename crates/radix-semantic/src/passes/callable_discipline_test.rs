@@ -817,3 +817,15 @@ functio c(lib.Pactum p) generis → numerus { redde p.lege() }
         }
     }
 }
+
+#[test]
+fn unlabeled_allocating_chain_is_silent_but_static_caller_is_refused() {
+    let chain = r#"
+functio alloca(numerus n) → textus { redde "n=§"(n) }
+functio media(numerus n) → textus { redde alloca(n) }
+"#;
+    assert_accepts_la(chain);
+    let source =
+        format!("{chain}\nfunctio voca(numerus n) generis → textus {{ redde media(n) }}\n");
+    assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
+}
