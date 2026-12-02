@@ -36,6 +36,18 @@ main {
         print i, j
     }
 
+    print "empty later implied"
+
+    for exclusive 2 with inclusive -1 let i with j {
+        print i, j
+    }
+
+    print "empty third implied"
+
+    for exclusive 3 with exclusive 3 with exclusive 0 let i with j with k {
+        print i, j, k
+    }
+
     print "nonempty aligned still walks"
 
     for exclusive 2 with inclusive 1 let i with j {
@@ -48,6 +60,8 @@ empty implied with exclusive
 empty implied with inclusive
 empty implied with explicit descending
 empty implied with inclusive zero member
+empty later implied
+empty third implied
 nonempty aligned still walks
 0 0
 1 1
