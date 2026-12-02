@@ -218,6 +218,17 @@ pub(crate) fn run_c_failure_status(body: &str) -> (i32, String) {
 
 /// Compile and execute generated C, retaining the process status and streams for assertions.
 pub(crate) fn run_c_output(code: &str) -> std::process::Output {
+    run_c_output_with(code, &[])
+}
+
+/// Compile and execute generated C with extra compiler flags.
+///
+/// `flags` precede the source so a strict `-Werror` build treats the generated
+/// diagnostics the same way the nightly `edge-c` target does.
+///
+/// # Panics
+/// Panics when compilation fails or the executable cannot be spawned.
+pub(crate) fn run_c_output_with(code: &str, flags: &[&str]) -> std::process::Output {
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
     let directory =
         std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));
@@ -230,6 +241,7 @@ pub(crate) fn run_c_output(code: &str) -> std::process::Output {
     let build = Command::new(compiler)
         .arg("-std=gnu11")
         .arg("-pthread")
+        .args(flags)
         .arg("-I")
         .arg(runtime)
         .arg(&source)

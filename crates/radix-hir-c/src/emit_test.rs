@@ -1,6 +1,6 @@
 //! Pinned-output tests for the scalar-and-print subset.
 
-use crate::test_support::{emitted, program, run_c, run_c_code};
+use crate::test_support::{emitted, program, run_c, run_c_code, run_c_output_with};
 
 const C_EDGES: &str = include_str!("../tests/fixtures/run/c_edges.c");
 
@@ -274,5 +274,41 @@ fn text_index_reference_cases_keep_their_stdout_on_c() {
     ] {
         let code = program(name, source);
         assert_eq!(run_c_code(&code), stdout, "{name}");
+    }
+}
+
+/// The edge-c regression compiled the three named cases under `-Werror`: a text
+/// character read routed through the removed `faber_text_at` accessor, so display
+/// cast a `const char *` to `uint32_t` and a default assigned a code point to a
+/// pointer slot. They must now build with warnings fatal and still print the
+/// stdout their headers pin.
+#[test]
+fn text_index_reference_cases_build_under_strict_c() {
+    for (name, source, stdout) in [
+        (
+            "reads-three-ways.fab",
+            include_str!("../../../corpus/reference/existing-home/lista/reads-three-ways.fab"),
+            "20\né\n20\nnone\né\nnone\n20\n0\né\n?\nlist at reported\ntext at reported\n",
+        ),
+        (
+            "reads-three-ways-la.fab",
+            include_str!("../../../corpus/reference/existing-home/lista/reads-three-ways-la.fab"),
+            "20\né\n20\nnihil\né\nnihil\n20\n0\né\n?\nlist at reported\ntext at reported\n",
+        ),
+        (
+            "index-unicode.fab",
+            include_str!("../../../corpus/reference/type/textus/index-unicode.fab"),
+            "G\nü\nß\ne\n",
+        ),
+    ] {
+        let code = program(name, source);
+        assert!(!code.contains("faber_text_at("), "{name}: {code}");
+        let run = run_c_output_with(&code, &["-Werror"]);
+        assert!(
+            run.status.success(),
+            "{name} failed under -Werror: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), stdout, "{name}");
     }
 }

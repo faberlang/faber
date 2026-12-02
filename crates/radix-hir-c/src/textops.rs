@@ -196,18 +196,12 @@ impl Emitter<'_> {
             MirCollectionOp::Index
                 if count == 2 && texts(0, &operands[..1]) && index(&operands[1]) =>
             {
-                if matches!(
-                    entry.return_kind,
-                    IntrinsicReturnKind::OptionString | IntrinsicReturnKind::OptionChar
-                ) {
+                if entry.return_kind == IntrinsicReturnKind::OptionChar {
                     let effect = operands.iter().any(|operand| operand.effect);
                     let mut operands = operands;
                     let prelude = self.sequence(&mut operands)?;
                     let [base, position] = [operands[0].text.clone(), operands[1].text.clone()];
-                    if entry.return_kind == IntrinsicReturnKind::OptionChar {
-                        return Ok(self.text_char_get_read(&prelude, &base, &position, effect));
-                    }
-                    return Ok(self.text_get_read(&prelude, &base, &position, effect));
+                    return Ok(self.text_char_get_read(&prelude, &base, &position, effect));
                 }
                 // The failable read faults the channel with the at-report
                 // payload instead of trapping, exactly as the runner reports.
@@ -271,36 +265,6 @@ impl Emitter<'_> {
             Value::Text,
         )
         .with_effect(true))
-    }
-
-    /// Emit a nontrapping text `get`/`accipe`: invalid code-point positions
-    /// produce the nullable optional representation, while valid positions use
-    /// the same Unicode-aware runtime accessor as bracket reads.
-    ///
-    /// # Errors
-    /// Propagates text-literal and optional-type support errors.
-    fn text_get_read(
-        &mut self,
-        prelude: &str,
-        base: &str,
-        position: &str,
-        effect: bool,
-    ) -> Operand {
-        self.support.need(Helper::TextAlloc);
-        self.need_class(Ty::Opt(Inner::Text));
-        let slot = format!("faber_r{}", self.temps);
-        self.temps += 1;
-        let body = format!(
-            "const char *{slot} = NULL; \\
-            if (({position}) >= 0 && (faber_i128)({position}) < (faber_i128)faber_text_hdr({base})->cps) {{ \\
-                {slot} = faber_text_at(faber_a, {base}, {position}); \\
-            }} {slot};"
-        );
-        Operand::new(
-            format!("(__extension__ ({{ {prelude}{body} }}))"),
-            Value::Opt(Inner::Text),
-        )
-        .with_effect(effect)
     }
 
     /// Emit a nontrapping text `get`/`accipe` returning `char ∪ none`.
