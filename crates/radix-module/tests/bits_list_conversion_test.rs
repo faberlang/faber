@@ -111,3 +111,62 @@ fn corpus_bits_signed_list_case_runs_under_node() {
     let stdout = String::from_utf8(output.stdout).expect("utf8");
     assert_eq!(stdout, pinned_stdout());
 }
+
+/// The regression case end to end under node: the inline `⊥` value for a short
+/// byte window, then the caught failure of the unrecovered conversion.
+#[test]
+#[ignore = "toolchain test: spawns node; run with scripta/toolchain-tests"]
+fn endian_recovery_corpus_case_prints_its_expected_stdout() {
+    let major = node_major().expect("the TypeScript toolchain test requires node");
+    assert!(major >= 24, "node {major} cannot strip types");
+    for (source, expected) in [
+        (
+            include_str!("../../../corpus/reference/conversio/bits/endian-recovery.fab"),
+            "7\ncaught\n",
+        ),
+        (
+            include_str!("../../../corpus/reference/conversio/bits/endian-recovery-scope.fab"),
+            "9\n42\ncaught\n",
+        ),
+    ] {
+        let compiled = radix_module::program::compile_cli_source(
+            "endian-recovery.fab",
+            source,
+            radix_module::codegen::Target::HirTypeScript,
+        );
+        for diagnostic in &compiled.diagnostics {
+            assert!(!diagnostic.is_error(), "case failed to compile: {diagnostic:?}");
+        }
+        let Some(radix_module::Output::TypeScript(output)) = compiled.output else {
+            panic!("no TypeScript output: {:?}", compiled.diagnostics);
+        };
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/typescript")
+            .canonicalize()
+            .expect("the in-tree TypeScript runtime is present");
+        let dir = std::env::temp_dir().join(format!("faber-ts-endian-recovery-{}", std::process::id()));
+        let modules = dir.join("node_modules").join("@faber");
+        std::fs::create_dir_all(&modules).expect("temp dir");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&runtime, modules.join("runtime")).expect("link runtime");
+        let file = dir.join("main.ts");
+        std::fs::write(&file, &output.code).expect("write program");
+        let run = std::process::Command::new("node")
+            .arg(&file)
+            .output()
+            .expect("run node");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            run.status.success(),
+            "node failed: {}\n{}",
+            String::from_utf8_lossy(&run.stderr),
+            output.code
+        );
+        assert_eq!(
+            String::from_utf8(run.stdout).expect("utf8"),
+            expected,
+            "a short byte window takes its `⊥` value and the catch handler runs: {}",
+            output.code
+        );
+    }
+}

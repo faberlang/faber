@@ -1,0 +1,43 @@
++++ toml
+embed = true
+term = "bits-endian-recovery-scope"
+kind = "conversio"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "sit_decl", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "incipit_stmt", "redde_stmt", "fac_stmt", "cape_clause", "conversio_expr", "via_clause", "inline_default", "unary_expr", "expression", "assignment", "primary", "literal", "array_literal", "array_element_list", "array_element", "argument", "call_expr", "call_suffix", "argument_list", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Endian fallback references retain their enclosing scope."
+syntax = "raw ↦ u16 via le [⊥ fallback]"
+related = ["bits", "↦", "via", "⊥", "⇥"]
+locale = "en"
+
++++ faber
+# A runtime endian-width mismatch preserves recovery semantics.
+
+fn decode(list<b8> raw) → u16 ⇥ string {
+    return raw ↦ u16 via le
+}
+
+fn fallback() → u16 {
+    print "unexpected fallback"
+    return 9
+}
+
+main {
+    let list<b8> short ← [52]
+    let u16 b ← 9
+    print short ↦ u16 via be ⊥ b
+    let list<b8> full ← [0, 42]
+    print full ↦ u16 via be ⊥ fallback()
+
+    do {
+        print decode(short)
+    }
+    catch err {
+        print "caught"
+    }
+}
+
++++ text stdout
+9
+42
+caught
