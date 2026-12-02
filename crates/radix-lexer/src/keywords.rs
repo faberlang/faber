@@ -701,11 +701,19 @@ pub enum KeywordId {
     Nomen,
     /// Canonical registry key `radix`.
     Radix,
+    /// Canonical registry key `faber`.
+    Faber,
+    /// Canonical registry key `obsoletum`.
+    Obsoletum,
+    /// Canonical registry key `permitte`.
+    Permitte,
+    /// Canonical registry key `nega`.
+    Nega,
 }
 
 impl KeywordId {
     /// Every canonical keyword identity in [`KEYWORD_SPECS`] declaration order.
-    pub const ALL: [Self; 190] = [
+    pub const ALL: [Self; 194] = [
         Self::Discretio,
         Self::Fixum,
         Self::Functio,
@@ -896,6 +904,10 @@ impl KeywordId {
         Self::Verte,
         Self::Nomen,
         Self::Radix,
+        Self::Faber,
+        Self::Obsoletum,
+        Self::Permitte,
+        Self::Nega,
     ];
 
     /// Return the exact canonical Latin registry key for this keyword identity.
@@ -1092,6 +1104,10 @@ impl KeywordId {
             Self::Verte => "verte",
             Self::Nomen => "nomen",
             Self::Radix => "radix",
+            Self::Faber => "faber",
+            Self::Obsoletum => "obsoletum",
+            Self::Permitte => "permitte",
+            Self::Nega => "nega",
         }
     }
 
@@ -2789,6 +2805,34 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         id: KeywordId::Radix,
         text: "radix",
         token_kind: Some(TokenKind::Radix),
+        scope: KeywordScope::Annotation,
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Faber,
+        text: "faber",
+        token_kind: Some(TokenKind::Faber),
+        scope: KeywordScope::Annotation,
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Obsoletum,
+        text: "obsoletum",
+        token_kind: None,
+        scope: KeywordScope::Annotation,
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Permitte,
+        text: "permitte",
+        token_kind: None,
+        scope: KeywordScope::Annotation,
+        category: KeywordKind::Annotation,
+    },
+    KeywordSpec {
+        id: KeywordId::Nega,
+        text: "nega",
+        token_kind: None,
         scope: KeywordScope::Annotation,
         category: KeywordKind::Annotation,
     },

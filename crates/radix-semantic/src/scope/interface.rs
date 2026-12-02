@@ -351,6 +351,23 @@ impl Resolver {
         let mut interface =
             ImportedFileInterface::new(exports, canonical_exports, strict_members, identity);
         interface.deprecated_exports = deprecated_exports;
+        interface.module_deprecation = ctx.interface.module_deprecation.clone();
+        for (member, dep) in &ctx.interface.deprecated {
+            let sym = ctx.interner.intern(member);
+            interface.api_deprecated_exports.insert(sym, dep.clone());
+            if let Some(&projected) = interface.canonical_exports.get(&sym) {
+                interface
+                    .api_deprecated_exports
+                    .insert(projected, dep.clone());
+            }
+        }
+        for ((owner, member), dep) in &ctx.interface.deprecated_members {
+            let owner_sym = ctx.interner.intern(owner);
+            let member_sym = ctx.interner.intern(member);
+            interface
+                .api_deprecated_members
+                .insert((owner_sym, member_sym), dep.clone());
+        }
         (namespace, interface)
     }
 
@@ -1672,6 +1689,123 @@ impl Resolver {
             .shader_contract_roles
             .get(&binding)
             .map(String::as_str)
+    }
+
+    /// Record declaration deprecation metadata on a selectively imported binding.
+    pub fn bind_selective_api_deprecation(
+        &mut self,
+        binding: DefId,
+        dep: crate::file_interface::InterfaceDeprecation,
+    ) {
+        self.selective_imports.api_deprecations.insert(binding, dep);
+    }
+
+    /// Declaration deprecation metadata of a selectively imported binding, if any.
+    #[must_use]
+    pub fn selective_api_deprecation(
+        &self,
+        binding: DefId,
+    ) -> Option<&crate::file_interface::InterfaceDeprecation> {
+        self.selective_imports.api_deprecations.get(&binding)
+    }
+
+    /// Module-level `@ faber deprecated` attached to an imported namespace's `regio`, if any.
+    #[must_use]
+    pub fn imported_module_deprecation(
+        &self,
+        namespace: LexSymbol,
+    ) -> Option<&crate::file_interface::InterfaceDeprecation> {
+        self.imported_interfaces
+            .file_interfaces
+            .get(&namespace)
+            .and_then(|iface| iface.module_deprecation.as_ref())
+    }
+
+    /// Export-level `@ faber deprecated` metadata for `namespace.member`, if any.
+    #[must_use]
+    pub fn imported_api_deprecation(
+        &self,
+        namespace: LexSymbol,
+        member: LexSymbol,
+    ) -> Option<&crate::file_interface::InterfaceDeprecation> {
+        let iface = self.imported_interfaces.file_interfaces.get(&namespace)?;
+        iface.api_deprecated_exports.get(&member).or_else(|| {
+            iface
+                .canonical_exports
+                .get(&member)
+                .and_then(|primary| iface.api_deprecated_exports.get(primary))
+        })
+    }
+
+    /// Member-level `@ faber deprecated` metadata for an imported nominal `owner_def_id`'s
+    /// `member`, resolved strictly against the imported interface that owns `owner_def_id`.
+    #[must_use]
+    pub fn imported_member_api_deprecation(
+        &self,
+        owner_def_id: DefId,
+        member: LexSymbol,
+    ) -> Option<&crate::file_interface::InterfaceDeprecation> {
+        if let Some((path, export_name)) = self.selective_imports.types.get(&owner_def_id) {
+            let iface = self.imported_interfaces.file_interfaces.get(path)?;
+            let canonical_owner = iface
+                .canonical_exports
+                .get(export_name)
+                .copied()
+                .unwrap_or(*export_name);
+            return iface
+                .api_deprecated_members
+                .get(&(*export_name, member))
+                .or_else(|| iface.api_deprecated_members.get(&(canonical_owner, member)));
+        }
+        for iface in self.imported_interfaces.file_interfaces.values() {
+            for (export_name, export) in &iface.exports {
+                let matches_def = match export {
+                    ImportedFileExport::Struct(strukt) => strukt.def_id == owner_def_id,
+                    ImportedFileExport::Type(ty) => ty.def_id == Some(owner_def_id),
+                    ImportedFileExport::Function(..) => false,
+                };
+                if matches_def {
+                    let canonical_owner = iface
+                        .canonical_exports
+                        .get(export_name)
+                        .copied()
+                        .unwrap_or(*export_name);
+                    return iface
+                        .api_deprecated_members
+                        .get(&(*export_name, member))
+                        .or_else(|| iface.api_deprecated_members.get(&(canonical_owner, member)));
+                }
+            }
+        }
+        None
+    }
+
+    /// Export-level `@ faber deprecated` metadata for an imported nominal `def_id`, if any.
+    #[must_use]
+    pub fn imported_def_api_deprecation(
+        &self,
+        def_id: DefId,
+    ) -> Option<(LexSymbol, &crate::file_interface::InterfaceDeprecation)> {
+        for iface in self.imported_interfaces.file_interfaces.values() {
+            for (export_name, export) in &iface.exports {
+                let matches_def = match export {
+                    ImportedFileExport::Struct(strukt) => strukt.def_id == def_id,
+                    ImportedFileExport::Type(ty) => ty.def_id == Some(def_id),
+                    ImportedFileExport::Function(..) => false,
+                };
+                if matches_def
+                    && let Some(dep) = iface.api_deprecated_exports.get(export_name).or_else(|| {
+                        iface
+                            .canonical_exports
+                            .get(export_name)
+                            .and_then(|primary| iface.api_deprecated_exports.get(primary))
+                    })
+                {
+                    return Some((*export_name, dep));
+                }
+            }
+        }
+        None
     }
 
     /// Record that a selective import binding names an imported type export.

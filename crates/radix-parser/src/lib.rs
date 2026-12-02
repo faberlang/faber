@@ -74,6 +74,9 @@ pub struct ParseResult {
 
     /// Deprecated keyword and type spellings claimed during parsing, in encounter order.
     pub deprecated_spellings: Vec<DeprecatedSpellingUse>,
+
+    /// Byte spans of `@ radix` annotation root names (deprecated alias of `@ faber`), in order.
+    pub deprecated_radix_annotations: Vec<Span>,
 }
 
 impl ParseResult {
@@ -167,6 +170,8 @@ pub struct Parser {
     reader_deprecated_types: HashMap<String, DeprecatedSpellingEntry>,
     /// Deprecated keyword/type spelling uses claimed by committed grammar rules.
     deprecated_spellings: Vec<DeprecatedSpellingUse>,
+    /// Spans of `@ radix` annotation root names encountered during committed parsing.
+    deprecated_radix_annotations: Vec<Span>,
     /// Whether the reader pack explicitly admits canonical Latin type spellings.
     has_latin_fallback: bool,
     /// Reader spelling to canonical key of each math prefix word (`sin x`).
@@ -354,6 +359,7 @@ pub fn parse_with_options(lex_result: LexResult, options: ParseOptions) -> Parse
             errors: lex_errors_to_parse_errors(errors),
             interner,
             deprecated_spellings: Vec::new(),
+            deprecated_radix_annotations: Vec::new(),
         };
     }
 
@@ -497,6 +503,7 @@ impl Parser {
             reader_deprecated_keywords: HashMap::new(),
             reader_deprecated_types: HashMap::new(),
             deprecated_spellings: Vec::new(),
+            deprecated_radix_annotations: Vec::new(),
             has_latin_fallback,
             reader_math_prefix_keys: radix_lexer::MATH_PREFIX_KEYS
                 .iter()
@@ -815,6 +822,7 @@ impl Parser {
             errors: std::mem::take(&mut self.errors),
             interner: std::mem::take(&mut self.interner),
             deprecated_spellings: std::mem::take(&mut self.deprecated_spellings),
+            deprecated_radix_annotations: std::mem::take(&mut self.deprecated_radix_annotations),
         }
     }
 
@@ -846,11 +854,22 @@ impl Parser {
     fn try_parse_region_decl(&mut self) -> Option<RegionDecl> {
         let checkpoint = self.checkpoint();
         let leading_trivia = self.parse_leading_trivia();
+        let annotations = if self.check(&TokenKind::At) {
+            match self.parse_annotations() {
+                Ok(annots) => annots,
+                Err(_) => {
+                    self.restore(checkpoint);
+                    return None;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let Some(name) = self.region_decl_name() else {
             self.restore(checkpoint);
             return None;
         };
-        Some(self.parse_region_decl(leading_trivia, name))
+        Some(self.parse_region_decl(leading_trivia, annotations, name))
     }
 
     /// Consume a module declaration already recognized by `region_decl_name`.
@@ -859,6 +878,7 @@ impl Parser {
     fn parse_region_decl(
         &mut self,
         leading_trivia: Vec<Trivia>,
+        annotations: Vec<radix_syntax::Annotation>,
         name: radix_lexer::Symbol,
     ) -> RegionDecl {
         let start = self.current_span();
@@ -870,6 +890,7 @@ impl Parser {
                 name,
                 span: name_span,
             },
+            annotations,
             span: start.merge(name_span),
             leading_trivia,
         }
@@ -915,12 +936,13 @@ impl Parser {
     ///
     /// This is not a full state snapshot: interning, resource charges, and context flags are
     /// not saved. A speculative caller must manage any context changes it introduces.
-    fn checkpoint(&self) -> (usize, NodeId, usize, usize) {
+    fn checkpoint(&self) -> (usize, NodeId, usize, usize, usize) {
         (
             self.pos,
             self.next_node_id,
             self.errors.len(),
             self.deprecated_spellings.len(),
+            self.deprecated_radix_annotations.len(),
         )
     }
 
@@ -930,11 +952,12 @@ impl Parser {
     /// Conditional records at or beyond the saved ID are dropped, and the trivia cursor is
     /// resynchronized. Interned strings, budget charges/exhaustion, and other context flags
     /// deliberately remain outside this rollback.
-    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize)) {
+    fn restore(&mut self, checkpoint: (usize, NodeId, usize, usize, usize)) {
         self.pos = checkpoint.0;
         self.next_node_id = checkpoint.1;
         self.errors.truncate(checkpoint.2);
         self.deprecated_spellings.truncate(checkpoint.3);
+        self.deprecated_radix_annotations.truncate(checkpoint.4);
         self.conditionals.retain(|&(id, _)| id < checkpoint.1);
         // pos may have moved backward; re-sync the non-trivia cursor.
         self.sync_non_trivia_cursor();

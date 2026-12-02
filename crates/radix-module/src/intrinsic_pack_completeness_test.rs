@@ -98,8 +98,9 @@ const EN_KEPT_IDENTITY: &[&str] = &[
     "lane",
     "scan",
     "bits",
-    // keywords — proper name; the project's own spelling, kept by default.
+    // keywords — proper names; the language and compiler spellings, kept by default.
     "radix",
+    "faber",
     // keywords — conversion policy words (`x ↦ T via Policy`) and their
     // rounding-mode surfaces: settled C/protocol terms of art (#3174).
     "le",

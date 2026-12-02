@@ -334,6 +334,13 @@ fn check_source_deferring_locale(
         }
         diagnostics.push(diag);
     }
+    for span in &parse_result.deprecated_radix_annotations {
+        let diag = crate::diagnostics::Diagnostic::from_deprecated_radix_annotation(name, body, edition, *span);
+        if diag.is_error() {
+            had_retired_spelling_errors = true;
+        }
+        diagnostics.push(diag);
+    }
     let parse_error_spans: Vec<crate::lexer::Span> = parse_result.errors.iter().map(|err| err.span).collect();
     let Some((mut program, mut interner)) = parsed_check_program(parse_result, &mut diagnostics, name) else {
         return CheckDiagnosticsResult { diagnostics, success: false };
@@ -435,14 +442,23 @@ fn check_source_deferring_locale(
         push_permissive_downgrade_diagnostic(&mut diagnostics, name, report.downgraded);
     }
 
+    crate::driver::apply_diagnostic_policy_with_scopes(
+        &mut diagnostics,
+        &locale_config.diagnostic_policy,
+        &semantic_result.scoped_policies,
+    );
+
     CheckDiagnosticsResult {
-        diagnostics,
         // Parse errors and retired-spelling errors are not downgradable, so a
         // recovered parse can never check clean even when recovered items'
         // semantic analysis succeeds.
         success: !had_parse_errors
             && !had_retired_spelling_errors
+            && !diagnostics
+                .iter()
+                .any(crate::diagnostics::Diagnostic::is_error)
             && (semantic_result.success() || (permissive && report.fatal_errors == 0)),
+        diagnostics,
     }
 }
 

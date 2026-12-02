@@ -206,6 +206,9 @@ fn decode_accepts_imported_nominal_def_living_in_type_table() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -274,6 +277,9 @@ fn decode_rejects_imported_method_with_dangling_signature_type() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(

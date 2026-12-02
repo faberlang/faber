@@ -1,0 +1,51 @@
++++ toml
+term = "faber"
+explains = ["faber"]
+kind = "annotation"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "annotation", "faber_annotation", "faber_directive", "faber_deprecated_directive", "faber_diagnostic_directive", "faber_diagnostic_target", "annotation_field_list", "annotation_field", "functio_decl", "return_clause", "type_annotation", "owned_type", "base_type", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "member_suffix", "transfer", "scriptum_expr", "template_argument", "expression", "literal"]
+category = "annotation"
+canonical = true
+summary = "Marks declarations deprecated and configures scoped diagnostic policy under the reserved @ faber annotation root."
+syntax = "@ faber deprecated [since] [note] | @ faber allow/warn/deny(target, ...)"
+related = ["annotation", "nondum"]
+locale = "en"
+
++++ faber
+import from "norma:console"
+# =============================================================================
+# faber — Consolidated compiler directives, deprecation, and scoped policy.
+# =============================================================================
+#
+# What this teaches:
+#   • `@ faber deprecated` marks a declaration deprecated with optional
+#     `since`, `note`, `replace`, and `retired` metadata
+#   • `@ faber allow(...)`, `@ faber warn(...)`, and `@ faber deny(...)`
+#     override diagnostic severity on a module or declaration scope
+#
+# Common mistakes:
+#   • Declaring `@ annotation struct faber` — `faber` is a reserved
+#     compiler-owned annotation family
+#   • Naming an unknown edition in `retired` or an unknown group/code target
+#     in `allow`/`warn`/`deny`
+#
+# See also: annotation, nondum
+# =============================================================================
+
+@ public
+@ faber deprecated { since = "1.28", note = "use current_value", replace = "current_value" }
+fn legacy_value() → int {
+    return 42
+}
+
+@ public
+@ faber allow(deprecated)
+fn read_legacy() → int {
+    return legacy_value()
+}
+
+main {
+    console.out ⇇ "§\n"(read_legacy())
+}
+
++++ text stdout
+42

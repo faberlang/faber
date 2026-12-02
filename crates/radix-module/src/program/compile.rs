@@ -2756,9 +2756,86 @@ fn file_interface_for_program_with_access_markers(
                     .insert(export.name.clone(), role);
             }
         }
+        if let Some(dep) = deprecation_from_annotations(&stmt.annotations, interner) {
+            interface.deprecated.insert(export.name.clone(), dep);
+        }
+        collect_member_deprecations_from_stmt(stmt, &export.name, interner, &mut interface);
         interface.insert(export);
     }
+    if let Some(region) = &program.region {
+        interface.module_deprecation = deprecation_from_annotations(&region.annotations, interner);
+    }
     interface
+}
+
+fn deprecation_from_annotations(
+    annotations: &[Annotation],
+    interner: &crate::lexer::Interner,
+) -> Option<crate::file_interface::InterfaceDeprecation> {
+    annotations.iter().find_map(|annotation| {
+        if let crate::syntax::AnnotationView::Valid(view) = crate::syntax::deprecation_view_strict(annotation) {
+            Some(crate::file_interface::InterfaceDeprecation {
+                since: view.since.map(|sym| interner.resolve(sym).to_owned()),
+                note: view.note.map(|sym| interner.resolve(sym).to_owned()),
+                replace: view.replace.map(|sym| interner.resolve(sym).to_owned()),
+                retired: view.retired.map(|sym| interner.resolve(sym).to_owned()),
+            })
+        } else {
+            None
+        }
+    })
+}
+
+fn collect_member_deprecations_from_stmt(
+    stmt: &Stmt,
+    owner_name: &str,
+    interner: &crate::lexer::Interner,
+    interface: &mut FileInterface,
+) {
+    match &stmt.kind {
+        StmtKind::Class(class) => {
+            for member in &class.members {
+                let Some(dep) = deprecation_from_annotations(&member.annotations, interner) else {
+                    continue;
+                };
+                let member_name = match &member.kind {
+                    ClassMemberKind::Field(field) => interner.resolve(field.name.name),
+                    ClassMemberKind::Method(method) => interner.resolve(method.name.name),
+                };
+                interface
+                    .deprecated_members
+                    .insert((owner_name.to_owned(), member_name.to_owned()), dep);
+            }
+        }
+        StmtKind::Interface(iface) => {
+            for method in &iface.methods {
+                if let Some(dep) = deprecation_from_annotations(&method.annotations, interner) {
+                    interface
+                        .deprecated_members
+                        .insert((owner_name.to_owned(), interner.resolve(method.name.name).to_owned()), dep);
+                }
+            }
+        }
+        StmtKind::Enum(decl) => {
+            for member in &decl.members {
+                if let Some(dep) = deprecation_from_annotations(&member.annotations, interner) {
+                    interface
+                        .deprecated_members
+                        .insert((owner_name.to_owned(), interner.resolve(member.name.name).to_owned()), dep);
+                }
+            }
+        }
+        StmtKind::Union(decl) => {
+            for variant in &decl.variants {
+                if let Some(dep) = deprecation_from_annotations(&variant.annotations, interner) {
+                    interface
+                        .deprecated_members
+                        .insert((owner_name.to_owned(), interner.resolve(variant.name.name).to_owned()), dep);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Project recognized `@ nondum` gates in source order from sugar or braced annotations.

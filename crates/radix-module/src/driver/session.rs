@@ -437,6 +437,23 @@ impl DiagnosticPolicy {
     /// Hard errors (`Severity::Error`) always return `Some(Severity::Error)`.
     #[must_use]
     pub fn resolve_severity(&self, diag: &Diagnostic) -> Option<Severity> {
+        self.resolve_severity_with_scopes(diag, &[])
+    }
+
+    /// Resolve the effective severity of `diag` under this policy refined by lexical
+    /// `@ faber allow/warn/deny(...)` scopes covering `diag.span`.
+    ///
+    /// Matching scopes apply outermost → innermost (largest enclosing byte range first,
+    /// preserving declaration order on ties). Hard errors (`Severity::Error`, including
+    /// `edition >= retired`) are never suppressed or downgraded, and `self.cap` always
+    /// clamps the final non-error result last (so `CapLevel::Allow` on providers cannot
+    /// be overridden by a dependency's `@ faber deny(...)`).
+    #[must_use]
+    pub fn resolve_severity_with_scopes(
+        &self,
+        diag: &Diagnostic,
+        scopes: &[crate::semantic::ScopedPolicyDirective],
+    ) -> Option<Severity> {
         if diag.severity == Severity::Error {
             return Some(Severity::Error);
         }
@@ -468,6 +485,40 @@ impl DiagnosticPolicy {
             };
             if matched {
                 effective = Some(rule.level);
+            }
+        }
+
+        if !scopes.is_empty()
+            && let Some(span) = diag.span
+        {
+            let mut matching_scopes: Vec<(usize, &crate::semantic::ScopedPolicyDirective)> = scopes
+                .iter()
+                .enumerate()
+                .filter(|(_, scope)| scope.scope_span.start <= span.start && span.end <= scope.scope_span.end)
+                .collect();
+            matching_scopes.sort_by(|(idx_a, a), (idx_b, b)| {
+                let len_a = a.scope_span.end.saturating_sub(a.scope_span.start);
+                let len_b = b.scope_span.end.saturating_sub(b.scope_span.start);
+                len_b.cmp(&len_a).then_with(|| idx_a.cmp(idx_b))
+            });
+            for (_, scope) in matching_scopes {
+                let level = match scope.level {
+                    radix_syntax::DiagnosticDirectiveLevel::Allow => DiagnosticLevel::Allow,
+                    radix_syntax::DiagnosticDirectiveLevel::Warn => DiagnosticLevel::Warn,
+                    radix_syntax::DiagnosticDirectiveLevel::Deny => DiagnosticLevel::Deny,
+                };
+                for target in &scope.targets {
+                    let selector = DiagnosticSelector::from_raw(target);
+                    let matched = match &selector {
+                        DiagnosticSelector::Warnings => {
+                            default_severity == Severity::Warning || effective == Some(DiagnosticLevel::Warn)
+                        }
+                        _ => selector.matches(diag, entry),
+                    };
+                    if matched {
+                        effective = Some(level);
+                    }
+                }
             }
         }
 

@@ -172,6 +172,7 @@ fn minimal_test_artifact() -> HirArtifact {
             tuple: "tuple".to_string(),
         },
         conversation_constructor: None,
+        deprecations: Default::default(),
     }
 }
 
@@ -1923,6 +1924,7 @@ fn build_artifact_from_unit(unit: &AnalyzedModule) -> HirArtifact {
         tensor_edge_policies: crate::hir::serialize::from_analyzed(unit, "x", "x").tensor_edge_policies,
         display_tokens: crate::hir::serialize::from_analyzed(unit, "x", "x").display_tokens,
         conversation_constructor: crate::hir::serialize::from_analyzed(unit, "x", "x").conversation_constructor,
+        deprecations: Default::default(),
     }
 }
 

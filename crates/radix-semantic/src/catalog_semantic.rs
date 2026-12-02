@@ -136,6 +136,8 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::RedundantValueEquality,
     WarningKind::IoFormDeprecated,
     WarningKind::DeprecatedSpelling,
+    WarningKind::DeprecatedApiUse,
+    WarningKind::DeprecatedRadixAnnotation,
 ];
 
 /// Performance warnings whose noise is confined to device-intent code.
@@ -2047,6 +2049,10 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
             help: Some("use `≡` / `≢` when both operands already have the same concrete type"),
         },
         WarningKind::DeprecatedSpelling => radix_diagnostics::locale_spelling_deprecated_spec(),
+        WarningKind::DeprecatedApiUse => radix_diagnostics::deprecated_api_use_spec(),
+        WarningKind::DeprecatedRadixAnnotation => {
+            radix_diagnostics::radix_annotation_deprecated_spec()
+        }
     }
 }
 

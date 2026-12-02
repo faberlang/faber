@@ -2386,6 +2386,11 @@ impl Parser {
                 continue;
             }
             let start = self.current_span();
+            let annotations = if self.check(&TokenKind::At) {
+                self.parse_annotations()?
+            } else {
+                Vec::new()
+            };
             let member_name = self.parse_ident()?;
 
             let value = if self.eat(&TokenKind::Eq) {
@@ -2455,6 +2460,7 @@ impl Parser {
             let span = start.merge(self.previous_span());
             members.push(EnumMember {
                 leading_trivia,
+                annotations,
                 name: member_name,
                 value,
                 span,
@@ -2511,26 +2517,65 @@ impl Parser {
                 continue;
             }
 
+            let mut variant_annotations = Vec::new();
             if !parsing_variants {
                 let start = self.current_span();
                 if self.check(&TokenKind::At) {
-                    declaration_region_started = true;
                     let annotations = self.parse_annotations()?;
                     if self.skip_sum_type_function(Some(start))? {
                         continue;
                     }
-                    self.check_kernel_tier_target(&annotations);
-                    let field = self.parse_field_decl(false)?;
-                    shared_fields.push(UnionField {
-                        leading_trivia,
-                        annotations,
-                        field,
-                        span: start.merge(self.previous_span()),
+                    let has_shared = annotations.iter().any(|annotation| {
+                        matches!(
+                            &annotation.kind,
+                            AnnotationKind::Statement(stmt)
+                                if stmt.family == Some(AnnotationFamily::Shared)
+                        )
                     });
-                    continue;
-                }
-
-                if declaration_region_started {
+                    if has_shared || declaration_region_started {
+                        let after_annots = self.checkpoint();
+                        if let Ok(field) = self.parse_field_decl(false) {
+                            declaration_region_started = true;
+                            self.check_kernel_tier_target(&annotations);
+                            shared_fields.push(UnionField {
+                                leading_trivia,
+                                annotations,
+                                field,
+                                span: start.merge(self.previous_span()),
+                            });
+                            continue;
+                        }
+                        if has_shared {
+                            self.restore(after_annots);
+                            self.check_kernel_tier_target(&annotations);
+                            let field = self.parse_field_decl(false)?;
+                            shared_fields.push(UnionField {
+                                leading_trivia,
+                                annotations,
+                                field,
+                                span: start.merge(self.previous_span()),
+                            });
+                            continue;
+                        }
+                        self.restore(after_annots);
+                        variant_annotations = annotations;
+                    } else {
+                        let after_annots = self.checkpoint();
+                        if let Ok(field) = self.parse_field_decl(false) {
+                            declaration_region_started = true;
+                            self.check_kernel_tier_target(&annotations);
+                            shared_fields.push(UnionField {
+                                leading_trivia,
+                                annotations,
+                                field,
+                                span: start.merge(self.previous_span()),
+                            });
+                            continue;
+                        }
+                        self.restore(after_annots);
+                        variant_annotations = annotations;
+                    }
+                } else if declaration_region_started {
                     let checkpoint = self.checkpoint();
                     if let Ok(field) = self.parse_field_decl(false) {
                         shared_fields.push(UnionField {
@@ -2543,6 +2588,8 @@ impl Parser {
                     }
                     self.restore(checkpoint);
                 }
+            } else if self.check(&TokenKind::At) {
+                variant_annotations = self.parse_annotations()?;
             }
 
             parsing_variants = true;
@@ -2579,6 +2626,7 @@ impl Parser {
             let span = start.merge(self.previous_span());
             variants.push(Variant {
                 leading_trivia,
+                annotations: variant_annotations,
                 name: variant_name,
                 fields,
                 span,
@@ -3591,7 +3639,7 @@ impl Parser {
     /// Bare forms needing line termination are checked against raw newlines, not trivia-skipping
     /// peeks. Duplicate kernel markers return errors after the stack is read; other annotation-
     /// family compatibility checks are left to consumers.
-    fn parse_annotations(&mut self) -> Result<Vec<Annotation>, ParseError> {
+    pub(super) fn parse_annotations(&mut self) -> Result<Vec<Annotation>, ParseError> {
         let mut annotations = Vec::new();
 
         while self.check(&TokenKind::At) {
@@ -3644,7 +3692,9 @@ impl Parser {
             | AnnotationKind::Option(_)
             | AnnotationKind::Operand(_)
             | AnnotationKind::RadixTypeDomain(_)
-            | AnnotationKind::RadixLane(_) => false,
+            | AnnotationKind::RadixLane(_)
+            | AnnotationKind::FaberDeprecated(_)
+            | AnnotationKind::FaberDiagnostic(_) => false,
             // Braced `@ nucleum { … }` shares the sugar variant; a nucleum is
             // bare only when the form did not end at `}`.
             AnnotationKind::Kernel(_) => !matches!(
@@ -3849,6 +3899,12 @@ impl Parser {
             }));
         }
 
+        if matches!(annotation_identity, Some(TokenKind::Radix))
+            && !self.deprecated_radix_annotations.contains(&name.span)
+        {
+            self.deprecated_radix_annotations.push(name.span);
+        }
+
         if self.check(&TokenKind::LBrace) {
             return self.parse_braced_annotation(name);
         }
@@ -3858,11 +3914,33 @@ impl Parser {
             Some(TokenKind::Imperium) => return self.parse_command_annotation(),
             Some(TokenKind::Optio) => return self.parse_option_annotation(),
             Some(TokenKind::Operandus) => return self.parse_operand_annotation(),
-            Some(TokenKind::Radix) if self.next_annotation_ident_is(TokenKind::Typus) => {
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_annotation_ident_is(TokenKind::Typus) =>
+            {
                 return self.parse_radix_type_domain_annotation();
             }
-            Some(TokenKind::Radix) if self.next_word_is("lane") => {
+            Some(TokenKind::Faber | TokenKind::Radix) if self.next_word_is("lane") => {
                 return self.parse_radix_lane_annotation();
+            }
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_keyword_id_is(radix_lexer::KeywordId::Obsoletum) =>
+            {
+                return self.parse_faber_deprecated_annotation();
+            }
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_keyword_id_is(radix_lexer::KeywordId::Permitte) =>
+            {
+                return self.parse_faber_diagnostic_annotation(DiagnosticDirectiveLevel::Allow);
+            }
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_keyword_id_is(radix_lexer::KeywordId::Mone) =>
+            {
+                return self.parse_faber_diagnostic_annotation(DiagnosticDirectiveLevel::Warn);
+            }
+            Some(TokenKind::Faber | TokenKind::Radix)
+                if self.next_keyword_id_is(radix_lexer::KeywordId::Nega) =>
+            {
+                return self.parse_faber_diagnostic_annotation(DiagnosticDirectiveLevel::Deny);
             }
             Some(TokenKind::Publica) => {
                 self.expect_annotation_end("unexpected token after @ publica")?;
@@ -3987,7 +4065,7 @@ impl Parser {
                 Some(AnnotationFamily::Option | AnnotationFamily::Operand),
                 Some(AnnotationFieldKey::Type),
             ) | (
-                Some(AnnotationFamily::Radix),
+                Some(AnnotationFamily::Faber | AnnotationFamily::Radix),
                 Some(AnnotationFieldKey::Allowed),
             )
         )
@@ -4152,7 +4230,11 @@ impl Parser {
     fn parse_radix_type_domain_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
         self.expect_annotation_ident(&TokenKind::Typus, "expected 'typus' after @ radix")?;
         let param = self.parse_ident()?;
-        self.expect_annotation_ident(&TokenKind::In, "expected 'in' in @ radix typus domain")?;
+        if self.next_word_is(radix_lexer::KeywordId::In.canonical_key()) {
+            self.advance_non_keyword();
+        } else {
+            self.expect_annotation_ident(&TokenKind::In, "expected 'in' in @ radix typus domain")?;
+        }
 
         let mut allowed = Vec::new();
         while self.is_annotation_type_start() {
@@ -4172,10 +4254,240 @@ impl Parser {
     /// Parse the literal `lane` marker and its value, rejecting extra same-line arguments.
     /// The returned lane symbol is not validated against a supported-lane catalog here.
     fn parse_radix_lane_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
-        self.expect_annotation_word("lane", "expected 'lane' after @ radix")?;
+        self.expect_annotation_word("lane", "expected 'lane' after @ faber")?;
         let lane = self.parse_lane_value()?;
-        self.expect_annotation_end("unexpected token after @ radix lane value")?;
+        self.expect_annotation_end("unexpected token after @ faber lane value")?;
         Ok(AnnotationKind::RadixLane(RadixLaneAnnotation { lane }))
+    }
+
+    /// Return whether the next token claims the given canonical [`radix_lexer::KeywordId`]
+    /// through the active reader-surface gate (including tokenless annotation keywords).
+    fn next_keyword_id_is(&self, expected: radix_lexer::KeywordId) -> bool {
+        match self.peek().kind {
+            TokenKind::Ident(sym) => self.keyword_claim_id(sym) == Some(expected),
+            ref kind => expected.token_kind().as_ref() == Some(kind),
+        }
+    }
+
+    /// Parse `@ faber deprecated` (`la`: `@ faber obsoletum`) in bare, sugar, or braced form.
+    ///
+    /// Forms:
+    /// - `@ faber deprecated`
+    /// - `@ faber deprecated "note"`
+    /// - `@ faber deprecated "since" "note"`
+    /// - `@ faber deprecated { since = "2.1", note = "...", replace = "...", retired = "hyginus" }`
+    ///   (`la`: `ex`, `ratio`, `pro`, `finis`)
+    fn parse_faber_deprecated_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
+        // Consume `deprecated` / `obsoletum`.
+        self.advance();
+
+        let mut dep = FaberDeprecatedAnnotation {
+            braced: false,
+            since: None,
+            note: None,
+            replace: None,
+            retired: None,
+            since_span: None,
+            note_span: None,
+            replace_span: None,
+            retired_span: None,
+            malformed: None,
+        };
+
+        if self.check(&TokenKind::LBrace) {
+            dep.braced = true;
+            self.expect_issue(&TokenKind::LBrace, DiagnosticId::AnnotationFieldsStart)?;
+            let is_latin = self.keyword_surface == KeywordSurfaceMode::RegistryDirect
+                || self
+                    .reader_keyword_surfaces
+                    .get(radix_lexer::KeywordId::Obsoletum.canonical_key())
+                    .map(String::as_str)
+                    == Some(radix_lexer::KeywordId::Obsoletum.canonical_key());
+
+            while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
+                let field_start = self.current_span();
+                let key_token = self.advance_non_keyword();
+                let key_span = key_token.span;
+                let raw_key = match key_token.kind {
+                    TokenKind::Ident(sym) | TokenKind::Underscore(sym) => {
+                        self.interner.resolve(sym).to_owned()
+                    }
+                    TokenKind::Ex => radix_lexer::KeywordId::Ex.canonical_key().to_owned(),
+                    _ => {
+                        return Err(ParseError::from_id(
+                            DiagnosticId::AnnotationFieldName,
+                            ParseErrorKind::Expected,
+                            key_span,
+                        )
+                        .with_arg("expected", "identifier"));
+                    }
+                };
+                self.expect_issue(&TokenKind::Eq, DiagnosticId::AnnotationFieldValueSeparator)?;
+                let value_expr = self.parse_expression()?;
+                let value_span = value_expr.span;
+                let field_span = field_start.merge(value_span);
+
+                let str_val = match &value_expr.kind {
+                    ExprKind::Literal(Literal::String(sym)) => Some(*sym),
+                    _ => None,
+                };
+
+                let slot = if is_latin {
+                    if raw_key == radix_lexer::KeywordId::Ex.canonical_key() {
+                        Some("since")
+                    } else if raw_key == AnnotationFieldKey::Reason.canonical_name() {
+                        Some("note")
+                    } else if raw_key == radix_lexer::KeywordId::Pro.canonical_key() {
+                        Some("replace")
+                    } else if raw_key == radix_lexer::ANNOTATION_FIELD_FINIS {
+                        Some("retired")
+                    } else {
+                        None
+                    }
+                } else {
+                    match raw_key.as_str() {
+                        "since" => Some("since"),
+                        "note" => Some("note"),
+                        "replace" => Some("replace"),
+                        "retired" => Some("retired"),
+                        _ => None,
+                    }
+                };
+
+                match slot {
+                    None => {
+                        if dep.malformed.is_none() {
+                            dep.malformed = Some((
+                                format!("unknown deprecation field '{raw_key}'"),
+                                field_span,
+                            ));
+                        }
+                    }
+                    Some(canonical) => match str_val {
+                        None => {
+                            if dep.malformed.is_none() {
+                                dep.malformed = Some((
+                                    format!(
+                                        "deprecation field '{raw_key}' requires a string literal"
+                                    ),
+                                    value_span,
+                                ));
+                            }
+                        }
+                        Some(sym) => {
+                            let (target_val, target_span) = match canonical {
+                                "since" => (&mut dep.since, &mut dep.since_span),
+                                "note" => (&mut dep.note, &mut dep.note_span),
+                                "replace" => (&mut dep.replace, &mut dep.replace_span),
+                                _ => (&mut dep.retired, &mut dep.retired_span),
+                            };
+                            if target_val.is_some() {
+                                if dep.malformed.is_none() {
+                                    dep.malformed = Some((
+                                        format!("duplicate deprecation field '{raw_key}'"),
+                                        field_span,
+                                    ));
+                                }
+                            } else {
+                                *target_val = Some(sym);
+                                *target_span = Some(value_span);
+                            }
+                        }
+                    },
+                }
+
+                if !self.consume_item_separator(&TokenKind::RBrace, "annotation_fields")? {
+                    break;
+                }
+            }
+            self.expect_issue(&TokenKind::RBrace, DiagnosticId::AnnotationFieldsEnd)?;
+            return Ok(AnnotationKind::FaberDeprecated(dep));
+        }
+
+        // Bare or sugar form: optional 1 string (`note`) or 2 strings (`since`, `note`) on same line.
+        let mut strings: Vec<(radix_lexer::Symbol, Span)> = Vec::new();
+        while !self.is_at_end()
+            && !self.raw_newline_before_next_word()
+            && let TokenKind::String(sym) = self.peek().kind
+        {
+            let span = self.current_span();
+            self.advance_non_keyword();
+            strings.push((sym, span));
+            if strings.len() >= 2 {
+                break;
+            }
+        }
+        match strings.as_slice() {
+            [] => {}
+            [(note, note_span)] => {
+                dep.note = Some(*note);
+                dep.note_span = Some(*note_span);
+            }
+            [(since, since_span), (note, note_span)] => {
+                dep.since = Some(*since);
+                dep.since_span = Some(*since_span);
+                dep.note = Some(*note);
+                dep.note_span = Some(*note_span);
+            }
+            _ => {}
+        }
+        self.expect_annotation_end("unexpected token after @ faber deprecated")?;
+        Ok(AnnotationKind::FaberDeprecated(dep))
+    }
+
+    /// Parse `@ faber allow(...)` / `warn(...)` / `deny(...)` (`la`: `permitte`/`mone`/`nega`).
+    fn parse_faber_diagnostic_annotation(
+        &mut self,
+        level: DiagnosticDirectiveLevel,
+    ) -> Result<AnnotationKind, ParseError> {
+        let directive_span = self.advance().span;
+        self.expect_issue(&TokenKind::LParen, DiagnosticId::AnnotationFieldsStart)?;
+        let mut targets = Vec::new();
+        while !self.check(&TokenKind::RParen) && !self.is_at_end() {
+            let target = match self.peek().kind {
+                TokenKind::String(sym) => {
+                    let span = self.advance_non_keyword().span;
+                    DiagnosticDirectiveTarget {
+                        name: self.interner.resolve(sym).to_owned(),
+                        span,
+                    }
+                }
+                TokenKind::Ident(sym) => {
+                    let start = self.advance_non_keyword().span;
+                    let mut name = self.interner.resolve(sym).to_owned();
+                    let mut span = start;
+                    while self.eat(&TokenKind::Minus) {
+                        if let TokenKind::Ident(seg) = self.peek().kind {
+                            let seg_span = self.advance_non_keyword().span;
+                            name.push('-');
+                            name.push_str(self.interner.resolve(seg));
+                            span = span.merge(seg_span);
+                        } else {
+                            return Err(self
+                                .invalid_annotation_error(DiagnosticId::UnexpectedAnnotationToken)
+                                .with_arg("context", "@ faber"));
+                        }
+                    }
+                    DiagnosticDirectiveTarget { name, span }
+                }
+                _ => {
+                    return Err(self
+                        .invalid_annotation_error(DiagnosticId::UnexpectedAnnotationToken)
+                        .with_arg("context", "@ faber"));
+                }
+            };
+            targets.push(target);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect_issue(&TokenKind::RParen, DiagnosticId::AnnotationFieldsEnd)?;
+        self.expect_annotation_end("unexpected token after @ faber diagnostic directive")?;
+        Ok(AnnotationKind::FaberDiagnostic(FaberDiagnosticAnnotation {
+            level,
+            targets,
+            directive_span,
+        }))
     }
 
     /// Parse kernel annotation sugar or its specialized record form into the same typed marker.

@@ -411,6 +411,14 @@ pub struct ImportedFileInterface {
     /// `@ shader_contract "<role>"` roles of exported functions, keyed by consumer-visible
     /// member spelling (or its canonical projection).
     shader_contract_roles: FxHashMap<LexSymbol, String>,
+    /// Module-level `@ faber deprecated` attached to the imported module's `regio`, if any.
+    module_deprecation: Option<crate::file_interface::InterfaceDeprecation>,
+    /// Exported top-level declarations marked `@ faber deprecated`, keyed by consumer-visible symbol.
+    api_deprecated_exports: FxHashMap<LexSymbol, crate::file_interface::InterfaceDeprecation>,
+    /// Exported type members (fields, methods, variants) marked `@ faber deprecated`,
+    /// keyed by `(owner_type_symbol, member_symbol)`.
+    api_deprecated_members:
+        FxHashMap<(LexSymbol, LexSymbol), crate::file_interface::InterfaceDeprecation>,
 }
 
 impl ImportedFileInterface {
@@ -440,6 +448,9 @@ impl ImportedFileInterface {
             unbound_size_params: FxHashMap::default(),
             word_policy_params: FxHashMap::default(),
             shader_contract_roles: FxHashMap::default(),
+            module_deprecation: None,
+            api_deprecated_exports: FxHashMap::default(),
+            api_deprecated_members: FxHashMap::default(),
         }
     }
 }
@@ -2883,6 +2894,36 @@ impl Resolver {
                 let const_members: FxHashSet<LexSymbol> = iface.const_members.into_iter().collect();
                 let shader_contract_roles: FxHashMap<LexSymbol, String> =
                     iface.shader_contract_roles.into_iter().collect();
+                let module_deprecation = iface
+                    .module_deprecation
+                    .as_ref()
+                    .map(crate::file_interface::InterfaceDeprecation::from_wire);
+                let api_deprecated_exports: FxHashMap<
+                    LexSymbol,
+                    crate::file_interface::InterfaceDeprecation,
+                > = iface
+                    .deprecated
+                    .into_iter()
+                    .map(|(member, wire)| {
+                        (
+                            member,
+                            crate::file_interface::InterfaceDeprecation::from_wire(&wire),
+                        )
+                    })
+                    .collect();
+                let api_deprecated_members: FxHashMap<
+                    (LexSymbol, LexSymbol),
+                    crate::file_interface::InterfaceDeprecation,
+                > = iface
+                    .deprecated_members
+                    .into_iter()
+                    .map(|(key, wire)| {
+                        (
+                            key,
+                            crate::file_interface::InterfaceDeprecation::from_wire(&wire),
+                        )
+                    })
+                    .collect();
                 let canonical_exports: FxHashMap<LexSymbol, LexSymbol> =
                     iface.canonical_exports.into_iter().collect();
                 let identity = iface.identity.map(|identity| {
@@ -3000,6 +3041,9 @@ impl Resolver {
                         unbound_size_params: FxHashMap::default(),
                         word_policy_params: FxHashMap::default(),
                         shader_contract_roles,
+                        module_deprecation,
+                        api_deprecated_exports,
+                        api_deprecated_members,
                         canonical_exports,
                         strict_members: false,
                         identity,
@@ -3321,6 +3365,22 @@ impl Resolver {
                     .map(|(&member, role)| (member, role.clone()))
                     .collect();
                 shader_contract_roles.sort_by_key(|(member, _)| member.0);
+                let module_deprecation = imported
+                    .module_deprecation
+                    .as_ref()
+                    .map(crate::file_interface::InterfaceDeprecation::to_wire);
+                let mut deprecated: Vec<_> = imported
+                    .api_deprecated_exports
+                    .iter()
+                    .map(|(&member, dep)| (member, dep.to_wire()))
+                    .collect();
+                deprecated.sort_by_key(|(member, _)| member.0);
+                let mut deprecated_members: Vec<_> = imported
+                    .api_deprecated_members
+                    .iter()
+                    .map(|(&key, dep)| (key, dep.to_wire()))
+                    .collect();
+                deprecated_members.sort_by_key(|((owner, member), _)| (owner.0, member.0));
                 (
                     ns,
                     FileInterfaceSnapshot {
@@ -3335,6 +3395,9 @@ impl Resolver {
                         air_callables,
                         identity,
                         shader_contract_roles,
+                        module_deprecation,
+                        deprecated,
+                        deprecated_members,
                     },
                 )
             })

@@ -116,7 +116,8 @@ pub use diagnostics::{Diagnostic, DiagnosticConvert, Edition, EditionParseError,
 pub use driver::{
     CapLevel, Config, DeviceMode, DiagnosticLevel, DiagnosticPolicy, DiagnosticRule, DiagnosticSelector,
     HostWorkerCount, ModuleCompileRequest, ProviderDiagnosticSummary, Session, apply_diagnostic_policy,
-    cap_provider_diagnostics, future_incompat_dependency_note, is_known_diagnostic_selector,
+    apply_diagnostic_policy_with_scopes, cap_provider_diagnostics, future_incompat_dependency_note,
+    is_known_diagnostic_selector,
 };
 
 /// Output and diagnostics from one compiler invocation.

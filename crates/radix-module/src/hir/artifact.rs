@@ -523,6 +523,7 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     // Provider imports must use the carried analyses, not fresh disk reads that could silently
     // bind a different provider version than the one checked for this unit.
     unit.provider_units = provider_units;
+    unit.deprecations = artifact.deprecations;
     unit.shape_obligations = map_shape_obligations(artifact.shape_obligations);
     unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
     unit.kernel_requirements.apply_tiers(&kernel_tiers);

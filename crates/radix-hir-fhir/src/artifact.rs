@@ -121,6 +121,15 @@ pub struct FileInterfaceSnapshot {
     /// Empty means no imported shader-contract roles are carried.
     #[serde(default)]
     pub shader_contract_roles: Vec<(Symbol, String)>,
+    /// Module-level deprecation attached to `regio`, if any.
+    #[serde(default)]
+    pub module_deprecation: Option<DeprecationWire>,
+    /// Declaration deprecation metadata keyed by consumer-visible export symbol.
+    #[serde(default)]
+    pub deprecated: Vec<(Symbol, DeprecationWire)>,
+    /// Member deprecation metadata keyed by `(owner_type_symbol, member_symbol)`.
+    #[serde(default)]
+    pub deprecated_members: Vec<((Symbol, Symbol), DeprecationWire)>,
 }
 
 /// Stable library coordinates retained independently of local import spellings.
@@ -247,6 +256,23 @@ pub struct UnavailableWire {
     pub target: Option<String>,
     /// Authored explanation, or `None` when no explanation was supplied.
     pub reason: Option<String>,
+}
+
+/// Persisted `@ faber deprecated` (`la`: `@ faber obsoletum`) metadata for a module, item, or member.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DeprecationWire {
+    /// Optional version introduced (`since` / `ex`).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// Optional human explanation (`note` / `ratio`).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Optional replacement hint (`replace` / `pro`).
+    #[serde(default)]
+    pub replace: Option<String>,
+    /// Optional target retirement edition name (`retired` / `finis`).
+    #[serde(default)]
+    pub retired: Option<String>,
 }
 
 /// One imported export interpreted with the enclosing artifact's type and symbol arenas.
@@ -930,7 +956,7 @@ pub struct FunctionProvenanceTableWire {
 /// loop-head converted-binder presentation witnesses, compile-time
 /// `PolicyDispatch`/`PolicyTest` HIR expression variants, and internal
 /// `HirExpressionKind::ShapedCompare`.
-pub const SCHEMA_VERSION: u32 = 121;
+pub const SCHEMA_VERSION: u32 = 122;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1604,6 +1630,10 @@ pub struct HirArtifact {
     /// Authored `sermo<O, R>` may have a bare struct witness after finalization; recording the
     /// exact constructor lets validation permit its authored arguments only for that carrier.
     pub conversation_constructor: Option<DefId>,
+
+    /// Per-module structured `@ faber deprecated` metadata table.
+    #[serde(default)]
+    pub deprecations: radix_hir::HirDeprecationTable,
 }
 
 #[cfg(test)]

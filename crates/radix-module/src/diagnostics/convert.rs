@@ -212,6 +212,34 @@ pub fn convert_from_deprecated_spelling(
     diag
 }
 
+/// Normalize a deprecated `@ radix` annotation head (`I0010` / `WARN044`) with a
+/// `MachineApplicable` `TextEdit` replacing `radix` → `faber`.
+///
+/// Soft `Severity::Info` in `balbus`; unsuppressible `Severity::Error` in `hyginus`.
+#[must_use]
+pub fn convert_from_deprecated_radix_annotation(
+    file: &str,
+    source: &str,
+    edition: super::Edition,
+    span: crate::lexer::Span,
+) -> Diagnostic {
+    let is_retired = edition >= super::Edition::Hyginus;
+    let mut diag = Diagnostic::from_id_bridged(DiagnosticId::RadixAnnotationDeprecated)
+        .with_phase(DiagnosticPhase::Parse)
+        .with_arg("replacement", "faber")
+        .with_arg("retired", super::Edition::Hyginus.name())
+        .with_source_context(file, source, span)
+        .with_fix(super::DiagnosticFix::single(
+            super::FixApplicability::MachineApplicable,
+            span,
+            "faber".to_owned(),
+        ));
+    if is_retired {
+        diag.severity = Severity::Error;
+    }
+    diag
+}
+
 /// Normalize a parser error using the diagnostic code catalog.
 ///
 /// A retained `PhaseErrorKind::Lex` in `ParseError::error_kind` takes precedence over `err.kind`:
@@ -255,9 +283,14 @@ pub fn convert_from_parse_error(file: &str, source: &str, err: &ParseError) -> D
 #[must_use]
 pub fn convert_from_semantic_error(file: &str, source: &str, err: &SemanticError) -> Diagnostic {
     let is_deprecated_spelling = err.diagnostic_id == Some(DiagnosticId::LocaleSpellingDeprecated);
+    let is_soft_deprecation = is_deprecated_spelling
+        || matches!(
+            err.diagnostic_id,
+            Some(DiagnosticId::DeprecatedApiUse | DiagnosticId::RadixAnnotationDeprecated)
+        );
     let severity = if err.is_error() {
         Severity::Error
-    } else if is_deprecated_spelling {
+    } else if is_soft_deprecation {
         Severity::Info
     } else {
         Severity::Warning
@@ -306,6 +339,14 @@ pub trait DiagnosticConvert {
         use_site: &DeprecatedSpellingUse,
     ) -> Diagnostic;
 
+    /// Produce an `I0010` / `WARN044` diagnostic and fix-it for a deprecated `@ radix` annotation.
+    fn from_deprecated_radix_annotation(
+        file: &str,
+        source: &str,
+        edition: super::Edition,
+        span: crate::lexer::Span,
+    ) -> Diagnostic;
+
     /// Keep variant-spelling candidates or guesses overlapping eligible errors in the same file.
     ///
     /// Preserves order and duplicates; absent spans cannot authorize an edit-distance guess.
@@ -339,6 +380,15 @@ impl DiagnosticConvert for Diagnostic {
         use_site: &DeprecatedSpellingUse,
     ) -> Diagnostic {
         convert_from_deprecated_spelling(file, source, edition, use_site)
+    }
+
+    fn from_deprecated_radix_annotation(
+        file: &str,
+        source: &str,
+        edition: super::Edition,
+        span: crate::lexer::Span,
+    ) -> Diagnostic {
+        convert_from_deprecated_radix_annotation(file, source, edition, span)
     }
 
     fn filter_locale_suggestions(candidates: Vec<Diagnostic>, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {

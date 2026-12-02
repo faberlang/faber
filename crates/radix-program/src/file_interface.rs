@@ -290,8 +290,55 @@ pub fn extract_file_interface_with_identity(
     }
     interface.shader_contract_roles =
         collect_exported_shader_contract_roles(analysis, &public_exports);
+    interface.module_deprecation = analysis.deprecations.module.as_ref().map(|dep| {
+        radix_module::file_interface::InterfaceDeprecation::from_hir(dep, &analysis.interner)
+    });
+    collect_exported_deprecations(analysis, &public_exports, &mut interface);
 
     Ok(interface)
+}
+
+/// Populate `FileInterface::{deprecated, deprecated_members}` from exported HIR items and members.
+fn collect_exported_deprecations(
+    analysis: &AnalyzedModule,
+    public_exports: &BTreeSet<&String>,
+    interface: &mut FileInterface,
+) {
+    use radix_module::file_interface::InterfaceDeprecation;
+    use radix_module::hir::HirItemKind;
+
+    for item in &analysis.hir.items {
+        let item_name = match &item.kind {
+            HirItemKind::Function(f) => analysis.interner.resolve(f.name),
+            HirItemKind::Struct(s) => analysis.interner.resolve(s.name),
+            HirItemKind::Enum(e) => analysis.interner.resolve(e.name),
+            HirItemKind::Interface(i) => analysis.interner.resolve(i.name),
+            HirItemKind::TypeAlias(t) => analysis.interner.resolve(t.name),
+            HirItemKind::Constant(c) => analysis.interner.resolve(c.name),
+            HirItemKind::Schema(s) => analysis.interner.resolve(s.name),
+            HirItemKind::Import(_) => continue,
+        };
+        if !public_exports.contains(&item_name.to_owned()) {
+            continue;
+        }
+        if let Some(dep) = analysis.deprecations.def(item.def_id) {
+            interface.deprecated.insert(
+                item_name.to_owned(),
+                InterfaceDeprecation::from_hir(dep, &analysis.interner),
+            );
+        }
+        for (owner_def, member_sym, dep) in &analysis.deprecations.members {
+            if *owner_def == item.def_id {
+                interface.deprecated_members.insert(
+                    (
+                        item_name.to_owned(),
+                        analysis.interner.resolve(*member_sym).to_owned(),
+                    ),
+                    InterfaceDeprecation::from_hir(dep, &analysis.interner),
+                );
+            }
+        }
+    }
 }
 
 /// Copy `@ shader_contract "<role>"` annotations of selected exported functions.

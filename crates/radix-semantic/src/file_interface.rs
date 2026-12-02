@@ -90,6 +90,13 @@ pub struct FileInterface {
     /// The role string is exporter metadata, not a validated contract signature. Consumers
     /// recognize a call by the imported function's resolved identity and read this role from it.
     pub shader_contract_roles: BTreeMap<String, String>,
+    /// Module-level deprecation attached to `regio`, if any.
+    pub module_deprecation: Option<InterfaceDeprecation>,
+    /// Exported top-level declarations marked `@ faber deprecated`, keyed by export name.
+    pub deprecated: BTreeMap<String, InterfaceDeprecation>,
+    /// Exported type members (fields, methods, enum/union variants) marked `@ faber deprecated`,
+    /// keyed by `(owner_type_name, member_name)`.
+    pub deprecated_members: BTreeMap<(String, String), InterfaceDeprecation>,
 }
 
 impl FileInterface {
@@ -161,6 +168,57 @@ impl InterfaceUnavailable {
         gates
             .iter()
             .find(|gate| gate.target.as_deref().is_none_or(&matches_target))
+    }
+}
+
+/// The `@ faber deprecated` (`la`: `@ faber obsoletum`) metadata of one exported module, item,
+/// or member, carried across package boundaries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InterfaceDeprecation {
+    /// Optional version introduced (`since` / `ex`).
+    pub since: Option<String>,
+    /// Optional human explanation (`note` / `ratio`).
+    pub note: Option<String>,
+    /// Optional replacement hint (`replace` / `pro`).
+    pub replace: Option<String>,
+    /// Optional target retirement edition name (`retired` / `finis`).
+    pub retired: Option<String>,
+}
+
+impl InterfaceDeprecation {
+    /// Resolve a lowered [`radix_hir::HirDeprecation`] into owned strings via its interner.
+    #[must_use]
+    pub fn from_hir(dep: &radix_hir::HirDeprecation, interner: &Interner) -> Self {
+        Self {
+            since: dep.since.map(|sym| interner.resolve(sym).to_owned()),
+            note: dep.note.map(|sym| interner.resolve(sym).to_owned()),
+            replace: dep.replace.map(|sym| interner.resolve(sym).to_owned()),
+            retired: dep.retired.map(|sym| interner.resolve(sym).to_owned()),
+        }
+    }
+
+    /// Convert to the FHIR wire representation.
+    #[cfg(feature = "hir-fhir")]
+    #[must_use]
+    pub fn to_wire(&self) -> radix_hir_fhir::DeprecationWire {
+        radix_hir_fhir::DeprecationWire {
+            since: self.since.clone(),
+            note: self.note.clone(),
+            replace: self.replace.clone(),
+            retired: self.retired.clone(),
+        }
+    }
+
+    /// Reconstruct from the FHIR wire representation.
+    #[cfg(feature = "hir-fhir")]
+    #[must_use]
+    pub fn from_wire(wire: &radix_hir_fhir::DeprecationWire) -> Self {
+        Self {
+            since: wire.since.clone(),
+            note: wire.note.clone(),
+            replace: wire.replace.clone(),
+            retired: wire.retired.clone(),
+        }
     }
 }
 

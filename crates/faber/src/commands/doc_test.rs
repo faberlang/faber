@@ -133,13 +133,107 @@ fn json_shape_is_pinned() {
     assert_eq!(
         json,
         concat!(
-            r#"{"schema_version":1,"files":[{"path":"probe.fab","locale":null,"#,
-            r#""module":{"name":"geo","doc":"Geo."},"#,
+            r#"{"schema_version":2,"files":[{"path":"probe.fab","locale":null,"#,
+            r#""module":{"name":"geo","doc":"Geo.","deprecated":null},"#,
             r#""items":[{"kind":"function","name":"adde","visibility":"publica","#,
             r#""annotations":["@ publica"],"signature":"functio adde(numerus a) → numerus","#,
-            r#""doc":"Adds one.","summary":"Adds one.","members":[]}]}]}"#,
+            r#""doc":"Adds one.","summary":"Adds one.","deprecated":null,"members":[]}]}]}"#,
             "\n"
         )
+    );
+}
+
+#[test]
+fn doc_surfaces_deprecated_module_item_and_members_in_text_and_json() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("legacy.fab");
+    std::fs::write(
+        &path,
+        concat!(
+            "+++\nlocale = \"en\"\n+++\n\n",
+            "# Legacy math module.\n",
+            "@ faber deprecated \"1.28\" \"use math2\"\n",
+            "module legacy\n\n",
+            "# Old sum.\n",
+            "@ public\n",
+            "@ faber deprecated { since = \"1.28\", note = \"use sum_v2\", replace = \"sum_v2\", retired = \"hyginus\" }\n",
+            "fn old_sum(int a, int b) → int {\n",
+            "    return a + b\n",
+            "}\n\n",
+            "@ public\n",
+            "class Point {\n",
+            "    @ public\n",
+            "    @ faber deprecated \"use x_coord\"\n",
+            "    let int x\n",
+            "}\n\n",
+            "@ public\n",
+            "enum Mode {\n",
+            "    @ faber deprecated\n",
+            "    Fast,\n",
+            "    Safe\n",
+            "}\n",
+        ),
+    )
+    .expect("write");
+    let files = super::document_input(&path).expect("doc");
+    assert_eq!(files.len(), 1);
+    let file = &files[0];
+
+    let module = file.module.as_ref().expect("module");
+    assert_eq!(module.doc.as_deref(), Some("Legacy math module."));
+    let mod_dep = module.deprecated.as_ref().expect("module deprecated");
+    assert_eq!(mod_dep.since.as_deref(), Some("1.28"));
+    assert_eq!(mod_dep.note.as_deref(), Some("use math2"));
+
+    let old_sum = item(file, "old_sum");
+    let fn_dep = old_sum.deprecated.as_ref().expect("fn deprecated");
+    assert_eq!(fn_dep.since.as_deref(), Some("1.28"));
+    assert_eq!(fn_dep.note.as_deref(), Some("use sum_v2"));
+    assert_eq!(fn_dep.replace.as_deref(), Some("sum_v2"));
+    assert_eq!(fn_dep.retired.as_deref(), Some("hyginus"));
+
+    let point = item(file, "Point");
+    assert_eq!(point.members.len(), 1);
+    assert_eq!(
+        point.members[0]
+            .deprecated
+            .as_ref()
+            .and_then(|d| d.note.as_deref()),
+        Some("use x_coord")
+    );
+
+    let mode = item(file, "Mode");
+    assert_eq!(mode.members.len(), 2);
+    assert!(mode.members[0].deprecated.is_some());
+    assert!(mode.members[1].deprecated.is_none());
+
+    let text = render_text(&files);
+    assert!(
+        text.contains("[deprecated since 1.28: use math2]"),
+        "expected module deprecation in text:\n{text}"
+    );
+    assert!(
+        text.contains(
+            "[deprecated since 1.28: use sum_v2; replace with sum_v2; retired in hyginus]"
+        ),
+        "expected item deprecation in text:\n{text}"
+    );
+    assert!(
+        text.contains("      [deprecated: use x_coord]"),
+        "expected field deprecation in text:\n{text}"
+    );
+    assert!(
+        text.contains("      [deprecated]\n"),
+        "expected bare variant deprecation in text:\n{text}"
+    );
+
+    let json = render_json(&files).expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+    assert_eq!(parsed["schema_version"], 2);
+    assert_eq!(parsed["files"][0]["module"]["deprecated"]["since"], "1.28");
+    assert_eq!(
+        parsed["files"][0]["items"][0]["deprecated"]["retired"],
+        "hyginus"
     );
 }
 

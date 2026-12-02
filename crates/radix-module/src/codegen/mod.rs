@@ -597,9 +597,15 @@ pub fn generate_from_analyzed_with_host(
             if let Some(lanes) = analysis.radix_lanes() {
                 by_def.extend(lanes.generated_companion_spellings(analysis.interner()));
             }
-            let output = faber::FaberCodegen::new(analysis.types(), analysis.interner())
-                .with_imported_spellings(&imported_spellings.by_type, &by_def, &imported_spellings.by_def_pattern)
-                .generate(analysis.hir(), &presentation, &faber::LocaleKeywordBridge(*surface))?;
+            let mut codegen = faber::FaberCodegen::new(analysis.types(), analysis.interner()).with_imported_spellings(
+                &imported_spellings.by_type,
+                &by_def,
+                &imported_spellings.by_def_pattern,
+            );
+            if let Some(deprecations) = analysis.deprecations() {
+                codegen = codegen.with_deprecations(deprecations);
+            }
+            let output = codegen.generate(analysis.hir(), &presentation, &faber::LocaleKeywordBridge(*surface))?;
             Ok(crate::Output::Faber(crate::FaberOutput { code: output.code }))
         }
         #[cfg(not(feature = "hir-faber"))]

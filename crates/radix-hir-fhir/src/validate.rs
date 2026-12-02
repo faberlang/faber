@@ -2195,6 +2195,51 @@ pub(crate) fn validate_referential_integrity(
         Ok(())
     }
 
+    /// Validate optional deprecation symbols against the artifact's interner.
+    fn validate_deprecation(
+        deprecation: Option<&radix_hir::HirDeprecation>,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        if let Some(dep) = deprecation {
+            if let Some(s) = dep.since {
+                checks.check_symbol(s)?;
+            }
+            if let Some(s) = dep.note {
+                checks.check_symbol(s)?;
+            }
+            if let Some(s) = dep.replace {
+                checks.check_symbol(s)?;
+            }
+            if let Some(s) = dep.retired {
+                checks.check_symbol(s)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate all symbols and definition IDs in a module's deprecation table.
+    fn validate_deprecation_table(
+        table: &radix_hir::HirDeprecationTable,
+        checks: &IntegrityChecks<'_>,
+    ) -> Result<(), HirArtifactError> {
+        validate_deprecation(table.module.as_ref(), checks)?;
+        for policy in &table.module_policies {
+            for target in &policy.targets {
+                checks.check_symbol(*target)?;
+            }
+        }
+        for (def_id, dep) in &table.defs {
+            checks.check_def(*def_id)?;
+            validate_deprecation(Some(dep), checks)?;
+        }
+        for (owner_def, member, dep) in &table.members {
+            checks.check_def(*owner_def)?;
+            checks.check_symbol(*member)?;
+            validate_deprecation(Some(dep), checks)?;
+        }
+        Ok(())
+    }
+
     /// Validate each item's IDs and annotations before its variant-specific payload.
     fn validate_items(
         items: &[radix_hir::HirItem],
@@ -3732,6 +3777,13 @@ pub(crate) fn validate_referential_integrity(
         for member in &iface.const_members {
             checks.check_symbol(*member)?;
         }
+        for (member, _) in &iface.deprecated {
+            checks.check_symbol(*member)?;
+        }
+        for ((owner, member), _) in &iface.deprecated_members {
+            checks.check_symbol(*owner)?;
+            checks.check_symbol(*member)?;
+        }
         for (canonical, projected) in &iface.canonical_exports {
             checks.check_symbol(*canonical)?;
             checks.check_symbol(*projected)?;
@@ -4108,6 +4160,7 @@ pub(crate) fn validate_referential_integrity(
     validate_type_chains(&artifact.types)?;
 
     // The HIR walk checks references, not whether analysis completed successfully.
+    validate_deprecation_table(&artifact.deprecations, &checks)?;
     validate_items(&artifact.hir.items, &checks)?;
     if let Some(ref entry) = artifact.hir.entry {
         validate_block(entry, &checks)?;

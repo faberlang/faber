@@ -114,6 +114,22 @@ pub const DEPRECATION_SPECS: &[DeprecationSpec] = &[
         purged: None,
         migration: None,
     },
+    DeprecationSpec {
+        diagnostic: DiagnosticId::DeprecatedApiUse,
+        category: DeprecationCategory::Api,
+        since: "1.28",
+        retired: None,
+        purged: None,
+        migration: None,
+    },
+    DeprecationSpec {
+        diagnostic: DiagnosticId::RadixAnnotationDeprecated,
+        category: DeprecationCategory::Syntax,
+        since: "1.28",
+        retired: Some(Edition::Hyginus),
+        purged: None,
+        migration: None,
+    },
 ];
 
 /// Look up the static [`DeprecationSpec`] registered for `id`, if any.
@@ -1948,6 +1964,8 @@ define_diagnostic_registry! {
     (AssignmentToSizeParam, "E1789", Error),
     (ModularWordLiteralOutOfRange, "E1790", Error),
     (ReductionParamRequiresExpectedType, "E1791", Error),
+    (FaberDirectiveInvalid, "E1792", Error),
+    (FaberPolicyTargetInvalid, "E1793", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
@@ -1956,6 +1974,8 @@ define_diagnostic_registry! {
     (SingleLane, "I0006", Info),
     (SplitDependsOnShapes, "I0007", Info),
     (LocaleSpellingDeprecated, "I0008", Info),
+    (DeprecatedApiUse, "I0009", Info),
+    (RadixAnnotationDeprecated, "I0010", Info),
     (LocaleKeywordSuggestion, "W0001", Warning),
     (SourceReadsAsOtherLocale, "W0002", Warning),
     (MixedScriptIdentifier, "W0003", Warning),

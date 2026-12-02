@@ -80,10 +80,12 @@ pub struct Program {
 ///
 /// The declared name is the default binding for a path-inferred import of
 /// this file; the comment block directly above it is the module documentation.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct RegionDecl {
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
+    /// Attached module-level annotations (e.g., `@ faber allow(...)`, `@ faber deprecated`).
+    pub annotations: Vec<Annotation>,
     /// Source byte span covering this construct.
     pub span: Span,
 
@@ -794,6 +796,8 @@ pub struct EnumDecl {
 pub struct EnumMember {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
     /// Explicit member value, or `None` when omitted; ordinal assignment is deferred.
@@ -842,6 +846,8 @@ pub struct UnionField {
 pub struct Variant {
     /// Comments and newlines before this construct, in source order; empty when none attach.
     pub leading_trivia: Vec<Trivia>,
+    /// Attached source annotations in order; empty when none were written.
+    pub annotations: Vec<Annotation>,
     /// Declared name, unresolved and scoped by the enclosing declaration.
     pub name: Ident,
     /// Typed payload slots in source order; empty for a payload-free variant.
@@ -3190,8 +3196,12 @@ pub enum AnnotationKind {
     Statement(AnnotationStmt),
     /// `@ radix typus T in textus lista<textus> ...`
     RadixTypeDomain(RadixTypeDomainAnnotation),
-    /// `@ radix lane "air" / "mir" / "hir-direct"`
+    /// `@ faber lane "air" / "mir" / "hir-direct"` (or legacy `@ radix lane`)
     RadixLane(RadixLaneAnnotation),
+    /// `@ faber deprecated ...` (`la`: `@ faber obsoletum ...`)
+    FaberDeprecated(FaberDeprecatedAnnotation),
+    /// `@ faber allow(...)` / `warn(...)` / `deny(...)` (`la`: `permitte`/`mone`/`nega`)
+    FaberDiagnostic(FaberDiagnosticAnnotation),
     /// `@ nucleum` — typed modifier data, not an untyped argument.
     Kernel(KernelAnnotation),
     /// `@ conversio` marker on a standalone function declaration. The ordered
@@ -3265,6 +3275,74 @@ pub struct RadixLaneAnnotation {
     /// String-literal or bare-identifier lane text in the associated interner;
     /// semantic lane validation decides whether it names a supported lane.
     pub lane: Symbol,
+}
+
+/// Scoped diagnostic policy level in `@ faber allow(...)` / `warn(...)` / `deny(...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiagnosticDirectiveLevel {
+    /// Suppress matching soft diagnostics in scope (`en`: `allow`, `la`: `permitte`).
+    Allow,
+    /// Emit matching diagnostics as warnings in scope (`en`: `warn`, `la`: `mone`).
+    Warn,
+    /// Promote matching diagnostics to errors in scope (`en`: `deny`, `la`: `nega`).
+    Deny,
+}
+
+impl DiagnosticDirectiveLevel {
+    /// Canonical English label for diagnostics and roundtrip rendering.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Warn => "warn",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+/// One diagnostic code or named group inside `@ faber allow/warn/deny(...)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticDirectiveTarget {
+    /// Group slug (e.g., `deprecated`, `future-incompat`) or diagnostic code (e.g., `I0009`, `WARN001`).
+    pub name: String,
+    /// Source byte span of this target token(s).
+    pub span: Span,
+}
+
+/// Parsed `@ faber allow/warn/deny(...)` scoped diagnostic directive.
+#[derive(Debug, Clone)]
+pub struct FaberDiagnosticAnnotation {
+    /// Selected policy level (`Allow`, `Warn`, or `Deny`).
+    pub level: DiagnosticDirectiveLevel,
+    /// Diagnostic groups or codes targeted by this directive.
+    pub targets: Vec<DiagnosticDirectiveTarget>,
+    /// Span of the directive word (`allow`/`warn`/`deny` or `permitte`/`mone`/`nega`).
+    pub directive_span: Span,
+}
+
+/// Parsed `@ faber deprecated` (`la`: `@ faber obsoletum`) declaration deprecation metadata.
+#[derive(Debug, Clone)]
+pub struct FaberDeprecatedAnnotation {
+    /// Whether the annotation was written in braced form (`{ ... }`) vs bare/sugar form.
+    pub braced: bool,
+    /// Introduction version (`since` / `ex`).
+    pub since: Option<Symbol>,
+    /// Human explanation (`note` / `ratio`).
+    pub note: Option<Symbol>,
+    /// Suggested replacement (`replace` / `pro`).
+    pub replace: Option<Symbol>,
+    /// Target retirement edition name (`retired` / `finis`).
+    pub retired: Option<Symbol>,
+    /// Source span of `since` / `ex` when present.
+    pub since_span: Option<Span>,
+    /// Source span of `note` / `ratio` when present.
+    pub note_span: Option<Span>,
+    /// Source span of `replace` / `pro` when present.
+    pub replace_span: Option<Span>,
+    /// Source span of `retired` / `finis` when present.
+    pub retired_span: Option<Span>,
+    /// Recorded structural defect (reason text, offending span) for strict semantic validation.
+    pub malformed: Option<(String, Span)>,
 }
 
 /// The selected kernel safety/math permission tier, not a backend support guarantee.

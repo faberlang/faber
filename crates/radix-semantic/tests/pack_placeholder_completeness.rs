@@ -61,6 +61,9 @@ const SUPPLIED: &[(&str, &[&str])] = &[
     ("LOCALE004", &["identifier", "scripts"]),
     // radix-module diagnostics/convert.rs & radix-semantic locale.rs: deprecated spelling diagnostic
     ("LOCALE005", &["kind", "alias", "replacement"]),
+    // radix-semantic: deprecated API use & deprecated @ radix annotation root
+    ("WARN043", &["kind", "name"]),
+    ("WARN044", &["replacement", "retired"]),
     // faber package/device/split_advice.rs: advice_diagnostic passes the
     // kernel name and the advised device on every INFO001 row.
     ("INFO001", &["kernel", "device"]),
@@ -90,6 +93,8 @@ const KNOWN_GAPS: &[(&str, &str)] = &[];
 const ROW_IN_LA_AND_EN_ONLY: &[&str] = &[
     "LOCALE003",
     "LOCALE005",
+    "WARN043",
+    "WARN044",
     "INFO001",
     "ENGINE001",
     "ENGINE002",

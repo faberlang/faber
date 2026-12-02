@@ -91,6 +91,8 @@ pub(crate) mod coverage;
 pub mod decimal_integer_literal;
 /// Enforce binding initialization and write discipline on retained HIR.
 pub mod definite_assignment;
+/// Report consumer use sites of `@ faber deprecated` declarations and members.
+pub mod deprecation_use;
 /// Share device-value and method classification across semantic checks.
 pub mod device_helpers;
 /// Discover and validate device regions and summarize their boundary requirements.

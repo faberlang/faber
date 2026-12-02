@@ -953,6 +953,9 @@ impl super::FaberCodegen<'_> {
             for (idx, variant) in e.variants.iter().enumerate() {
                 self.write_authored_member_blank_line(variant.def_id, idx > 0, writer);
                 self.write_member_trivia(variant.def_id, false, writer);
+                if let Some(deprecation) = self.deprecations.def(variant.def_id) {
+                    self.write_hir_deprecation(deprecation, surface, writer);
+                }
                 writer.write(&self.symbol_to_string(variant.name));
                 if let Some(value) = ordo_members
                     .and_then(|members| members.iter().find(|m| m.def_id == variant.def_id))
@@ -1049,7 +1052,15 @@ impl super::FaberCodegen<'_> {
                 writer.newline();
             }
             for method in &i.methods {
-                self.write_member_trivia(method.def_id, !method.availability.is_empty(), writer);
+                let deprecation = self.deprecations.def(method.def_id);
+                self.write_member_trivia(
+                    method.def_id,
+                    !method.availability.is_empty() || deprecation.is_some(),
+                    writer,
+                );
+                if let Some(deprecation) = deprecation {
+                    self.write_hir_deprecation(deprecation, surface, writer);
+                }
                 for availability in &method.availability {
                     self.write_availability(availability, surface, writer);
                 }

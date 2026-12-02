@@ -46,8 +46,10 @@ pub enum AnnotationFamily {
     Private,
     /// `@ interna` — package-internal visibility tier.
     Internal,
-    /// `@ radix` — compiler directive family (lane, typus domain, contract, backward).
+    /// `@ radix` — legacy compiler directive family (deprecated alias of `@ faber`).
     Radix,
+    /// `@ faber` — reserved language-owned compiler, policy, and deprecation directive family.
+    Faber,
     /// `@ nondum` — availability gate marker.
     Unimplemented,
     /// `@ verte` — target translation/rename directive.
@@ -101,6 +103,7 @@ impl AnnotationFamily {
         Self::Private,
         Self::Internal,
         Self::Radix,
+        Self::Faber,
         Self::Unimplemented,
         Self::Translate,
         Self::Kernel,
@@ -140,6 +143,7 @@ impl AnnotationFamily {
             Self::Private => Some(KeywordId::Privata),
             Self::Internal => Some(KeywordId::Interna),
             Self::Radix => Some(KeywordId::Radix),
+            Self::Faber => Some(KeywordId::Faber),
             Self::Unimplemented => Some(KeywordId::Nondum),
             Self::Translate => Some(KeywordId::Verte),
             Self::Kernel => Some(KeywordId::Nucleum),
@@ -179,6 +183,7 @@ impl AnnotationFamily {
             Self::Private => KeywordId::Privata.canonical_key(),
             Self::Internal => KeywordId::Interna.canonical_key(),
             Self::Radix => KeywordId::Radix.canonical_key(),
+            Self::Faber => KeywordId::Faber.canonical_key(),
             Self::Unimplemented => KeywordId::Nondum.canonical_key(),
             Self::Translate => KeywordId::Verte.canonical_key(),
             Self::Kernel => KeywordId::Nucleum.canonical_key(),
@@ -235,6 +240,7 @@ impl AnnotationFamily {
             KeywordId::Privata => Some(Self::Private),
             KeywordId::Interna => Some(Self::Internal),
             KeywordId::Radix => Some(Self::Radix),
+            KeywordId::Faber => Some(Self::Faber),
             KeywordId::Nondum => Some(Self::Unimplemented),
             KeywordId::Verte => Some(Self::Translate),
             KeywordId::Nucleum => Some(Self::Kernel),
@@ -262,6 +268,12 @@ impl AnnotationFamily {
     #[must_use]
     pub fn at_label(self) -> String {
         format!("@ {}", self.canonical_name())
+    }
+
+    /// Whether this family is the reserved `@ faber` root or its deprecated `@ radix` alias.
+    #[must_use]
+    pub const fn is_faber_or_radix(self) -> bool {
+        matches!(self, Self::Faber | Self::Radix)
     }
 }
 
@@ -304,6 +316,14 @@ pub enum AnnotationFieldKey {
     Route,
     /// `tier` — `@ nucleum` safety tier slot.
     Tier,
+    /// `since` (`la`: `ex`) — `@ faber deprecated` introduction version slot.
+    Since,
+    /// `note` (`la`: `ratio`) — `@ faber deprecated` explanation slot.
+    Note,
+    /// `replace` (`la`: `pro`) — `@ faber deprecated` replacement hint slot.
+    Replace,
+    /// `retired` (`la`: `finis`) — `@ faber deprecated` retirement edition slot.
+    Retired,
 }
 
 impl AnnotationFieldKey {
@@ -327,6 +347,10 @@ impl AnnotationFieldKey {
         Self::Template,
         Self::Route,
         Self::Tier,
+        Self::Since,
+        Self::Note,
+        Self::Replace,
+        Self::Retired,
     ];
 
     /// Backing [`KeywordId`] for keyword-registered field keys, or `None` otherwise.
@@ -350,7 +374,11 @@ impl AnnotationFieldKey {
             | Self::Method
             | Self::Template
             | Self::Route
-            | Self::Tier => None,
+            | Self::Tier
+            | Self::Since
+            | Self::Note
+            | Self::Replace
+            | Self::Retired => None,
         }
     }
 
@@ -376,6 +404,10 @@ impl AnnotationFieldKey {
             Self::Template => ANNOTATION_FIELD_FORMA,
             Self::Route => "route",
             Self::Tier => "tier",
+            Self::Since => "since",
+            Self::Note => "note",
+            Self::Replace => "replace",
+            Self::Retired => "retired",
         }
     }
 
@@ -406,6 +438,10 @@ impl AnnotationFieldKey {
             ANNOTATION_FIELD_FORMA => Some(Self::Template),
             "route" => Some(Self::Route),
             "tier" => Some(Self::Tier),
+            "since" => Some(Self::Since),
+            "note" => Some(Self::Note),
+            "replace" => Some(Self::Replace),
+            "retired" => Some(Self::Retired),
             _ => None,
         }
     }

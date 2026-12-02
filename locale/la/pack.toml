@@ -161,6 +161,10 @@ nondum = "nondum"
 verte = "verte"
 nomen = "nomen"
 radix = "radix"
+faber = "faber"
+obsoletum = "obsoletum"
+permitte = "permitte"
+nega = "nega"
 fiet = "fiet"
 fiunt = "fiunt"
 tacebit = "tacebit"
@@ -7322,6 +7326,14 @@ message = "E1790"
 message = "reductio vel scan cum parametro `via` typum expectatum explicitum requirit"
 help = "scribe typum explicitum in vinculo, parametro, aut typo reditus functionis"
 
+[diagnostics.E1792]
+message = "praeceptum '@ faber' invalidum: {reason}"
+help = "utere praecepto '@ faber' admissibili (`lane`, `backward`, `typus`, `contract`, `permitte`, `mone`, `nega`, vel `obsoletum`)"
+
+[diagnostics.E1793]
+message = "scopus diagnosticus ignotus '{target}' in '@ faber {level}(...)'"
+help = "utere grege diagnostico (`deprecated`, `future-incompat`, `perf`, `style`, `all`) vel codice diagnostico relato"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
@@ -7352,6 +7364,14 @@ help = "Formas exsecutionis elige quae ordini viarum et scripturis eiusdem spati
 [diagnostics.I0008]
 message = "deprecated {kind} spelling '{alias}'; use '{replacement}'{?retired| (retired in edition |)}"
 help = "replace '{alias}' with '{replacement}'"
+
+[diagnostics.I0009]
+message = "usus {kind} obsoleti '{name}'{?since| (ex |)}{?retired| (finis in editione |)}{?note|: |}"
+help = "{?replace|utere '{replace}' pro eo|vita usum '{name}' obsoleti}"
+
+[diagnostics.I0010]
+message = "'@ radix' obsoletum est; utere '@ {replacement}' (finis in editione {retired})"
+help = "substitue '@ radix' per '@ {replacement}'"
 
 [diagnostics.W0001]
 message = "reader locale '{pack}' saw keyword-like spelling '{spelling}'"

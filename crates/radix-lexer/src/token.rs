@@ -362,8 +362,10 @@ pub enum TokenKind {
     Operandus,
     /// Annotation identity `optio` for a command-line option.
     Optio,
-    /// Annotation identity `radix` for entry metadata.
+    /// Annotation identity `radix` for legacy compiler directives (deprecated alias of `faber`).
     Radix,
+    /// Annotation identity `faber` for language-owned compiler, policy, and deprecation directives.
+    Faber,
     /// Annotation-modifier identity `ubique` for a global CLI option or operand.
     Ubique,
     // === Keywords: Boolean/null ===

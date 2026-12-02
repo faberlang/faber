@@ -168,6 +168,8 @@ pub const OUTPUT_STATEMENT_KEYS: [&str; 4] = ["nota", "vide", "mone", "scribe"];
 /// Not a keyword row in [`KEYWORD_SPECS`](crate::keyword_specs), so the Latin Zone
 /// crate owns this spelling for syntax-level annotation key resolution.
 pub const ANNOTATION_FIELD_RATIO: &str = "ratio";
+/// Canonical Latin key for the `@ faber obsoletum` retirement-edition slot (`en`: `retired`).
+pub const ANNOTATION_FIELD_FINIS: &str = "finis";
 
 /// Canonical Latin field key for the `@ verte` template slot.
 ///

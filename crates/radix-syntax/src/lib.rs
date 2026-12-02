@@ -39,10 +39,11 @@ pub use type_heads::SyntaxBuiltinTypeHead;
 /// Structured annotation views and promoted statement-form extraction from
 /// `annotation_promotion.rs`.
 pub use annotation_promotion::{
-    AnnotationView, InvalidAnnotationView, RadixLaneView, RadixTypeView, TranslateView,
-    UnimplementedView, annotation_has_protecta, braced_nondum_view, braced_radix_lane_view,
-    braced_radix_lane_view_strict, braced_radix_typus_view, braced_radix_typus_view_strict,
-    braced_verte_view, nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
+    AnnotationView, DeprecationView, DiagnosticDirectiveView, InvalidAnnotationView, RadixLaneView,
+    RadixTypeView, TranslateView, UnimplementedView, annotation_has_protecta, braced_nondum_view,
+    braced_radix_lane_view, braced_radix_lane_view_strict, braced_radix_typus_view,
+    braced_radix_typus_view_strict, braced_verte_view, deprecation_view_strict,
+    diagnostic_directive_view_strict, nondum_from_stmt, radix_lane_from_stmt, verte_from_stmt,
     verte_rust_methodus,
 };
 /// Source-shaped nodes, syntax identities, and annotation payloads defined in `ast.rs`.

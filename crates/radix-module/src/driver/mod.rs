@@ -135,8 +135,18 @@ const MISSING_SEMANTIC_HIR_MESSAGE: &str = "successful semantic result missing l
 /// `E####` and `edition >= retired` deprecations) are never suppressed or
 /// downgraded. Code, span, fixes, and help text are preserved.
 pub fn apply_diagnostic_policy(diags: &mut Vec<Diagnostic>, policy: &DiagnosticPolicy) {
+    apply_diagnostic_policy_with_scopes(diags, policy, &[]);
+}
+
+/// Apply a tri-state [`DiagnosticPolicy`] refined by scoped `@ faber allow/warn/deny(...)`
+/// directives collected from the module's AST.
+pub fn apply_diagnostic_policy_with_scopes(
+    diags: &mut Vec<Diagnostic>,
+    policy: &DiagnosticPolicy,
+    scopes: &[semantic::ScopedPolicyDirective],
+) {
     diags.retain_mut(|d| {
-        if let Some(severity) = policy.resolve_severity(d) {
+        if let Some(severity) = policy.resolve_severity_with_scopes(d, scopes) {
             d.severity = severity;
             true
         } else {
@@ -463,9 +473,13 @@ pub fn compile(session: &Session, name: &str, source: &str, request: ModuleCompi
 pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: AnalyzedModule) -> CompileResult {
     let mut analysis = analyzed;
 
-    // Apply the session's diagnostic policy before any downstream path assembles
-    // a CompileResult from analysis.diagnostics.
-    apply_diagnostic_policy(&mut analysis.diagnostics, &session.config.diagnostic_policy);
+    // Apply the session's diagnostic policy (refined by source-scoped `@ faber`
+    // directives) before any downstream path assembles a CompileResult.
+    apply_diagnostic_policy_with_scopes(
+        &mut analysis.diagnostics,
+        &session.config.diagnostic_policy,
+        &analysis.scoped_policies,
+    );
     if analysis.diagnostics.iter().any(Diagnostic::is_error) {
         return CompileResult { output: None, diagnostics: analysis.diagnostics };
     }
@@ -2137,6 +2151,12 @@ pub struct AnalyzedModule {
     /// artifact loader restores the serialized authored tokens separately.
     pub display_tokens: crate::runtime_contract::display_tokens::DisplayTokens,
 
+    /// Scoped `@ faber allow/warn/deny(...)` directives collected from the module's AST.
+    pub scoped_policies: Vec<semantic::ScopedPolicyDirective>,
+
+    /// Per-module structured `@ faber deprecated` metadata table.
+    pub deprecations: radix_hir::HirDeprecationTable,
+
     /// Diagnostics retained before codegen; usually warnings or information.
     /// Graphics fact collection or caller mutation can also leave errors here;
     /// `compile_analyzed` refuses any error-bearing carrier before emission.
@@ -2262,6 +2282,8 @@ impl AnalyzedModule {
             graphics_source,
             embedded_inputs: Vec::new(),
             display_tokens: crate::runtime_contract::display_tokens::DisplayTokens::latin(),
+            scoped_policies: Vec::new(),
+            deprecations: radix_hir::HirDeprecationTable::default(),
             diagnostics,
         }
     }
@@ -2351,6 +2373,10 @@ impl CodegenAnalysis for AnalyzedModule {
 
     fn radix_lanes(&self) -> Option<&semantic::RadixLaneMetadata> {
         Some(&self.radix_lanes)
+    }
+
+    fn deprecations(&self) -> Option<&radix_hir::HirDeprecationTable> {
+        Some(&self.deprecations)
     }
 
     fn module_identity(&self) -> Option<&semantic::file_interface::InterfaceLibraryIdentity> {
@@ -3372,6 +3398,9 @@ fn parse_frontend_source_deferring_locale<'a>(
     for dep in &parse_result.deprecated_spellings {
         diagnostics.push(Diagnostic::from_deprecated_spelling(name, body, edition, dep));
     }
+    for span in &parse_result.deprecated_radix_annotations {
+        diagnostics.push(Diagnostic::from_deprecated_radix_annotation(name, body, edition, *span));
+    }
     let had_parse_errors = !parse_result.success();
     let parse_error_spans: Vec<Span> = parse_result.errors.iter().map(|err| err.span).collect();
     let parser::ParseResult { program, interner, .. } = parse_result;
@@ -3959,6 +3988,8 @@ fn analyzed_unit_from_semantic(
         presentation: semantic_result.presentation,
         embedded_inputs: Vec::new(),
         display_tokens,
+        scoped_policies: semantic_result.scoped_policies,
+        deprecations: semantic_result.deprecations,
         diagnostics: std::mem::take(diagnostics),
     })
 }
@@ -4236,3 +4267,7 @@ mod driver_behavior_tests;
 #[cfg(test)]
 #[path = "carried_reduce_refusal_test.rs"]
 mod carried_reduce_refusal_tests;
+
+#[cfg(test)]
+#[path = "faber_annotation_test.rs"]
+mod faber_annotation_tests;

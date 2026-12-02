@@ -26,7 +26,7 @@ use crate::trivia::write_leading_trivia;
 use handroll::FxHashMap;
 use radix_codegen_shared::{CodeWriter, CodegenError};
 use radix_diagnostics::DiagnosticArg;
-use radix_hir::{DefId, HirExpressionKind};
+use radix_hir::{DefId, HirDeprecationTable, HirExpressionKind};
 use radix_hir::{HirItem, HirItemKind, HirModule, HirPresentation, HirTypeSite};
 use radix_lexer::{Interner, Symbol, TokenKind};
 use radix_types::{TypeId, TypeTable};
@@ -75,6 +75,8 @@ pub struct FaberCodegen<'a> {
     pub(crate) runtime_value_names: FxHashMap<DefId, Symbol>,
     /// Render-time interior-mutable state: active function parameter names and first-error latch.
     pub(crate) render_state: RefCell<RenderState>,
+    /// Optional per-module deprecation side table for `regio`, variants, and interface methods.
+    pub(crate) deprecations: HirDeprecationTable,
 }
 
 impl std::fmt::Debug for FaberCodegen<'_> {
@@ -106,7 +108,15 @@ impl<'a> FaberCodegen<'a> {
             module_defs: ModuleDefIndex::default(),
             runtime_value_names: FxHashMap::default(),
             render_state: RefCell::new(RenderState::default()),
+            deprecations: HirDeprecationTable::default(),
         }
+    }
+
+    /// Install per-module deprecation facts (`regio`, enum/union variants, interface methods).
+    #[must_use]
+    pub fn with_deprecations(mut self, deprecations: &HirDeprecationTable) -> Self {
+        self.deprecations = deprecations.clone();
+        self
     }
 
     /// Install the import-contract spellings before [`Self::generate`].
@@ -461,6 +471,12 @@ impl FaberCodegen<'_> {
             .and_then(|anchor| self.presentation.trivia.for_anchor(anchor))
         {
             write_leading_trivia(crate::trivia::at_file_start(trivia), self.interner, writer);
+        }
+        for policy in &self.deprecations.module_policies {
+            self.write_hir_diagnostic_directive(policy, surface, writer);
+        }
+        if let Some(deprecation) = &self.deprecations.module {
+            self.write_hir_deprecation(deprecation, surface, writer);
         }
         writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Regio));
         writer.write(" ");

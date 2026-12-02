@@ -199,6 +199,8 @@ pub(crate) fn annotation_json(annotations: &[crate::syntax::Annotation]) -> Stri
                 crate::syntax::AnnotationKind::Operand(_) => "Operandus",
                 crate::syntax::AnnotationKind::RadixTypeDomain(_) => "RadixTypusDomain",
                 crate::syntax::AnnotationKind::RadixLane(_) => "RadixLane",
+                crate::syntax::AnnotationKind::FaberDeprecated(_) => "FaberDeprecated",
+                crate::syntax::AnnotationKind::FaberDiagnostic(_) => "FaberDiagnostic",
                 crate::syntax::AnnotationKind::Kernel(_) => "Nucleum",
                 crate::syntax::AnnotationKind::Conversion => "Conversio",
                 crate::syntax::AnnotationKind::Route(_) => "Ad",

@@ -934,6 +934,7 @@ fn syntax_visitor_visits_union_field_initializers() {
                 span: Span::new(0, 1),
             }],
             variants: vec![crate::Variant {
+                annotations: vec![],
                 leading_trivia: vec![],
                 name: test_ident(3),
                 fields: vec![crate::VariantField {

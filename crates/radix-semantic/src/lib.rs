@@ -55,6 +55,8 @@ pub mod embed;
 pub mod error;
 /// Compiler contract-marker recognition and field-free EVM profile refusals.
 pub mod evm_contract;
+/// `@ faber` directive validation, scoped diagnostic policies, and deprecation helpers.
+pub mod faber_annotations;
 /// Canonical Faber source spelling for semantic types.
 pub mod format_type;
 /// Function effect, capture, and call-graph facts for analyzed snapshots.
@@ -120,6 +122,11 @@ pub mod cli;
 pub mod coverage;
 /// Portable file export snapshots remapped into each importer's arenas.
 pub mod file_interface;
+pub use faber_annotations::{
+    FaberAnnotationFacts, ScopedPolicyDirective, deprecated_api_use_error,
+    radix_annotation_deprecated_error,
+};
+pub use file_interface::InterfaceDeprecation;
 mod file_interface_default;
 mod file_interface_field_walk;
 /// Residual `faber:` import recognition and fail-closed module resolution.
@@ -418,6 +425,10 @@ pub struct SemanticResult {
     /// original-body proof, including later synthesized callables, are covered
     /// with unproven rows; absence or an unproven row is never positive evidence.
     pub kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport,
+    /// Scoped `@ faber allow/warn/deny(...)` directives collected from the AST.
+    pub scoped_policies: Vec<ScopedPolicyDirective>,
+    /// Per-module structured `@ faber deprecated` metadata table.
+    pub deprecations: radix_hir::HirDeprecationTable,
     /// Structured errors and warnings accumulated in phase execution order,
     /// without global sorting or deduplication. An empty vector means no findings
     /// were appended, not by itself that HIR and required facts are present.
@@ -874,6 +885,9 @@ pub fn analyze_with_cli(
     }
     resolver.canonicalize_direction_descriptors(interner, config.locale_pack.as_ref());
 
+    let faber_annotations =
+        faber_annotations::collect_and_validate(program, interner, &mut diagnostics);
+
     match radix_lane::collect(program, &resolver, interner, &companion_predeclarations) {
         Ok(metadata) => radix_lanes = metadata,
         Err(e) => diagnostics.extend(e),
@@ -906,6 +920,7 @@ pub fn analyze_with_cli(
             annotation_contracts,
             // Region inference has not run at this failure point.
             None,
+            faber_annotations.scoped_policies,
             diagnostics,
         );
     }
@@ -942,6 +957,7 @@ pub fn analyze_with_cli(
             annotation_contracts,
             // Region inference has not run at this failure point.
             None,
+            faber_annotations.scoped_policies,
             diagnostics,
         );
     }
@@ -1005,6 +1021,17 @@ pub fn analyze_with_cli(
         }
     }
     diagnostics.extend(evm_contract::validate_hir(&hir, &types, interner));
+    let deprecations = faber_annotations::build_hir_deprecation_table(program, &hir, interner);
+    diagnostics.extend(passes::deprecation_use::check(
+        &hir,
+        &deprecations,
+        program,
+        &resolver,
+        &types,
+        interner,
+        config.edition,
+        &faber_annotations.deprecated_body_spans,
+    ));
     let refusals = passes::ledger_gate::check(&hir, &types);
     passes::ledger_gate::replace_cascades(&mut diagnostics, refusals);
     diagnostics.extend(passes::callable_purity::check(
@@ -1317,6 +1344,8 @@ pub fn analyze_with_cli(
         tensor_edge_policies,
         kernel_requirements,
         resolver,
+        scoped_policies: faber_annotations.scoped_policies,
+        deprecations,
         diagnostics,
     }
 }
@@ -1371,6 +1400,7 @@ pub(crate) fn early_semantic_result(
     // Region inference runs after typecheck, so every early-failure caller
     // has no region facts to carry and passes `None` here.
     region_facts: Option<crate::passes::borrow_region::RegionFacts>,
+    scoped_policies: Vec<ScopedPolicyDirective>,
     diagnostics: Vec<SemanticError>,
 ) -> SemanticResult {
     SemanticResult {
@@ -1388,6 +1418,8 @@ pub(crate) fn early_semantic_result(
         kernel_eligibility: passes::kernel_eligibility::KernelEligibilityReport::default(),
         gpu_builtins: crate::builtins::gpu::builtin_calls(&resolver),
         resolver,
+        scoped_policies,
+        deprecations: radix_hir::HirDeprecationTable::default(),
         diagnostics,
     }
 }

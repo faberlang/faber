@@ -141,7 +141,7 @@ glyph = "@"
 codepoint = "U+0040"
 unicode_name = "COMMERCIAL AT"
 role = "annotation"
-claiming_slots = ["ad_annotation", "annotation_sugar", "braced_annotation", "nondum_annotation", "nucleum_braced", "nucleum_sugar", "radix_annotation"]
+claiming_slots = ["ad_annotation", "annotation_sugar", "braced_annotation", "faber_annotation", "nondum_annotation", "nucleum_braced", "nucleum_sugar", "radix_annotation"]
 
 [[glyphs]]
 glyph = "¶"
@@ -908,7 +908,11 @@ tree_sitter_missing = []
 # | Kernel | `intutus` | kernel tier after the signature (en `unsafe`); contextual |
 # | Annotation | `nondum` | availability marker `@ nondum` (en `@ unstable`) |
 # | Kernel | `nucleum` | kernel declaration head; legacy annotation also accepted |
-# | Annotation | `radix` | compiler-reserved annotation family |
+# | Annotation | `faber` | language-owned compiler annotation root `@ faber` |
+# | Annotation | `obsoletum` | declaration deprecation directive `@ faber obsoletum` (en `deprecated`) |
+# | Annotation | `permitte` | scoped diagnostic allow directive `@ faber permitte(...)` (en `allow`) |
+# | Annotation | `nega` | scoped diagnostic deny directive `@ faber nega(...)` (en `deny`) |
+# | Annotation | `radix` | deprecated compiler annotation alias (retired in `hyginus`) |
 # | Annotation | `lane` | `@ radix` compiler-lane directive |
 # | Annotation | `contract` | `@ radix` contract-role mark |
 # | Annotation | `backward` | `@ radix` gradient-companion directive |
@@ -1109,7 +1113,7 @@ program       := regio_decl? statement*
 # path segment; leading comment block still attaches forward to whatever
 # follows). Two imports that would default to the same name are a compile
 # error; alias one with `ut`.
-regio_decl    := 'regio' IDENTIFIER
+regio_decl    := annotation* 'regio' IDENTIFIER
 statement     := annotation* statement_core | kernel_decl | ad_handler_decl | nondum_functio_decl
 # An `@ responsum '<route>'` annotation must be followed — directly, or after
 # further stacked annotations — by a `functio`
@@ -1354,7 +1358,7 @@ genus_const_decl := 'fixum' type_annotation IDENTIFIER '=' const_init
 field_decl    := (('sit' | 'varia')? type_annotation IDENTIFIER 'sponte'? ('=' const_init)?) | genus_const_decl
 functio_method_decl   := 'functio' IDENTIFIER generic_params? '(' param_list ')' func_modifier* callable_posture? return_clause? alternate_exit_clause? block_stmt
 
-annotation            := nucleum_annotation | radix_annotation | braced_annotation | annotation_sugar
+annotation            := nucleum_annotation | faber_annotation | radix_annotation | braced_annotation | annotation_sugar
 annotation_name        := ANNOTATION_NAME | 'fragment'
 braced_annotation      := '@' annotation_name '{' annotation_field_list? '}'
 annotation_field_list   := annotation_field (',' annotation_field)*
@@ -1387,6 +1391,17 @@ nucleum_tier           := 'laxus' | 'intutus'
 # claimed spelling, not a locale-translated keyword. Valid only on an
 # `implendum_decl`; the compiler finds the contract by the mark, never by its
 # name. `"ordering"` is the only recognized role today.
+# `@ faber` is the reserved compiler/language control root (operator ruling
+# #7602). Applications cannot declare a user `@ annotatio` named `faber`.
+# Compiler directives (`lane`, `backward`, `contract`, `typus T in ...`),
+# scoped diagnostic policies (`permitte`/`mone`/`nega`, en `allow`/`warn`/`deny`),
+# and declaration deprecations (`obsoletum`, en `deprecated`) live here.
+# `@ radix` is a deprecated alias in `balbus` (`I0010`) and retired in `hyginus`.
+faber_annotation       := '@' 'faber' faber_directive NEWLINE
+faber_directive        := faber_deprecated_directive | faber_diagnostic_directive | radix_directive
+faber_deprecated_directive := 'obsoletum' (STRING STRING? | '{' annotation_field_list? '}')?
+faber_diagnostic_directive := ('permitte' | 'mone' | 'nega') '(' faber_diagnostic_target (',' faber_diagnostic_target)* ')'
+faber_diagnostic_target    := IDENTIFIER ('-' IDENTIFIER)*
 radix_annotation       := '@' 'radix' radix_directive NEWLINE
 radix_directive        := 'lane' STRING | 'backward' STRING | 'contract' STRING | 'typus' IDENTIFIER 'in' concrete_type+
 # `@ responsum '<route>'` (en `@ answer`) registers a top-level `functio` as
@@ -1412,7 +1427,7 @@ implendum_method_decl := annotation* 'functio' IDENTIFIER '(' param_list ')' fun
 typus_decl := 'typus' IDENTIFIER generic_params? '=' type_annotation
 
 ordo_decl   := 'ordo' IDENTIFIER '{' enum_member (',' enum_member)* '}'
-enum_member := IDENTIFIER ('=' ('-'? NUMBER | STRING))?
+enum_member := annotation* IDENTIFIER ('=' ('-'? NUMBER | STRING))?
 
 discretio_decl := 'discretio' IDENTIFIER generic_params? '{' union_fields? variant (',' variant)* '}'
 # Shared fields come first, before every variant. The first shared field must
@@ -1422,7 +1437,7 @@ discretio_decl := 'discretio' IDENTIFIER generic_params? '{' union_fields? varia
 # shared field (`union_variant_redeclares_shared_field`).
 union_fields  := annotation+ field_decl union_member*
 union_member  := annotation* field_decl
-variant       := IDENTIFIER ('{' variant_fields '}')?
+variant       := annotation* IDENTIFIER ('{' variant_fields '}')?
 variant_fields := (type_annotation IDENTIFIER)*
 
 # Experimental (owned by the census-types goal): a relational heading naming

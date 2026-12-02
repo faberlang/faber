@@ -161,6 +161,10 @@ nondum = "unstable"
 verte = "rename"
 nomen = "name"
 radix = "radix"
+faber = "faber"
+obsoletum = "deprecated"
+permitte = "allow"
+nega = "deny"
 brevis = "short"
 descriptio = "description"
 longum = "long"
@@ -7139,6 +7143,14 @@ help = "add an inline `⊥` recovery value or enclose the conversion in an expli
 message = "a reduction or scan with a `via` policy parameter requires an explicit expected result type"
 help = "write an explicit type on the enclosing binding, parameter, or function return signature"
 
+[diagnostics.E1792]
+message = "invalid '@ faber' directive: {reason}"
+help = "use a supported '@ faber' directive (`lane`, `backward`, `type`, `contract`, `allow`, `warn`, `deny`, or `deprecated`)"
+
+[diagnostics.E1793]
+message = "unknown diagnostic target '{target}' in '@ faber {level}(...)'"
+help = "use a diagnostic group (`deprecated`, `future-incompat`, `perf`, `style`, `all`) or a registered diagnostic code"
+
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
@@ -7169,6 +7181,14 @@ help = "Choose run-time shapes that give the lane grid and its writes matching r
 [diagnostics.I0008]
 message = "deprecated {kind} spelling '{alias}'; use '{replacement}'{?retired| (retired in edition |)}"
 help = "replace '{alias}' with '{replacement}'"
+
+[diagnostics.I0009]
+message = "use of deprecated {kind} '{name}'{?since| (since |)}{?retired| (retired in edition |)}{?note|: |}"
+help = "{?replace|use '{replace}' instead|avoid using deprecated '{name}'}"
+
+[diagnostics.I0010]
+message = "'@ radix' is deprecated; use '@ {replacement}' (retired in edition {retired})"
+help = "replace '@ radix' with '@ {replacement}'"
 
 [diagnostics.W0001]
 message = "reader locale '{pack}' saw keyword-like spelling '{spelling}'"

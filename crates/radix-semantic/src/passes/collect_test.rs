@@ -211,12 +211,14 @@ fn collects_enum_variants() {
     let mut interner = Interner::new();
     let enum_name = ident(&mut interner, "Color");
     let red = EnumMember {
+        annotations: Vec::new(),
         leading_trivia: Vec::new(),
         name: ident(&mut interner, "Red"),
         value: None,
         span: Span::default(),
     };
     let green = EnumMember {
+        annotations: Vec::new(),
         leading_trivia: Vec::new(),
         name: ident(&mut interner, "Green"),
         value: None,
@@ -252,12 +254,14 @@ fn collects_union_variants() {
     let mut interner = Interner::new();
     let union_name = ident(&mut interner, "Resultatum");
     let ok = Variant {
+        annotations: Vec::new(),
         leading_trivia: Vec::new(),
         name: ident(&mut interner, "Bene"),
         fields: Vec::new(),
         span: Span::default(),
     };
     let error = Variant {
+        annotations: Vec::new(),
         leading_trivia: Vec::new(),
         name: ident(&mut interner, "Error"),
         fields: Vec::new(),
@@ -305,6 +309,7 @@ fn cross_union_variant_names_do_not_collide() {
         type_params: Vec::new(),
         shared_fields: Vec::new(),
         variants: vec![Variant {
+            annotations: Vec::new(),
             leading_trivia: Vec::new(),
             name: ident(&mut interner, "X"),
             fields: Vec::new(),
@@ -316,6 +321,7 @@ fn cross_union_variant_names_do_not_collide() {
         type_params: Vec::new(),
         shared_fields: Vec::new(),
         variants: vec![Variant {
+            annotations: Vec::new(),
             leading_trivia: Vec::new(),
             name: ident(&mut interner, "X"),
             fields: Vec::new(),
@@ -370,12 +376,14 @@ fn same_union_duplicate_variant_still_fails() {
         shared_fields: Vec::new(),
         variants: vec![
             Variant {
+                annotations: Vec::new(),
                 leading_trivia: Vec::new(),
                 name: ident(&mut interner, "X"),
                 fields: Vec::new(),
                 span: Span::default(),
             },
             Variant {
+                annotations: Vec::new(),
                 leading_trivia: Vec::new(),
                 name: ident(&mut interner, "X"),
                 fields: Vec::new(),

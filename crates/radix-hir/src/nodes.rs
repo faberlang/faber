@@ -1103,6 +1103,110 @@ pub enum HirAvailability {
     },
 }
 
+/// Declaration deprecation metadata lowered from `@ faber deprecated` (`la`: `@ faber obsoletum`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HirDeprecation {
+    /// Optional version introduced (`since` / `ex`).
+    pub since: Option<Symbol>,
+    /// Optional human explanation (`note` / `ratio`).
+    pub note: Option<Symbol>,
+    /// Optional replacement hint (`replace` / `pro`).
+    pub replace: Option<Symbol>,
+    /// Optional target retirement edition name (`retired` / `finis`).
+    pub retired: Option<Symbol>,
+}
+
+/// Severity level for a module-scoped `@ faber allow/warn/deny(...)` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HirDiagnosticLevel {
+    /// `@ faber allow(...)` (`la`: `@ faber permitte(...)`).
+    Allow,
+    /// `@ faber warn(...)` (`la`: `@ faber mone(...)`).
+    Warn,
+    /// `@ faber deny(...)` (`la`: `@ faber nega(...)`).
+    Deny,
+}
+
+/// Module-scoped diagnostic policy directive attached to `regio`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HirDiagnosticDirective {
+    /// Policy level (`allow`, `warn`, `deny`).
+    pub level: HirDiagnosticLevel,
+    /// Target diagnostic codes or group names in authored order.
+    pub targets: Vec<Symbol>,
+}
+
+/// Neutral per-module side table carrying structured `@ faber deprecated` metadata
+/// and module-scoped `@ faber allow/warn/deny(...)` policy directives across semantic
+/// analysis, `FileInterface` extraction, FHIR serialization, and `radix-hir-faber`
+/// source re-emission.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HirDeprecationTable {
+    /// Module-level deprecation attached to `regio`, if any.
+    #[serde(default)]
+    pub module: Option<HirDeprecation>,
+    /// Module-level `@ faber allow/warn/deny(...)` policy directives attached to `regio`.
+    #[serde(default)]
+    pub module_policies: Vec<HirDiagnosticDirective>,
+    /// Declaration-level deprecation rows `(def_id, deprecation)` for top-level items,
+    /// methods, variants, and interface methods.
+    #[serde(default)]
+    pub defs: Vec<(DefId, HirDeprecation)>,
+    /// Member-level deprecation rows `(owner_def_id, member_name, deprecation)` for struct
+    /// fields, struct methods, enum/union variants, and interface methods.
+    #[serde(default)]
+    pub members: Vec<(DefId, Symbol, HirDeprecation)>,
+}
+
+impl HirDeprecationTable {
+    /// Return whether no module, policy, declaration, or member rows are recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.module.is_none()
+            && self.module_policies.is_empty()
+            && self.defs.is_empty()
+            && self.members.is_empty()
+    }
+
+    /// Record or replace declaration-level deprecation metadata for `def_id`.
+    pub fn insert_def(&mut self, def_id: DefId, dep: HirDeprecation) {
+        if let Some((_, existing)) = self.defs.iter_mut().find(|(id, _)| *id == def_id) {
+            *existing = dep;
+        } else {
+            self.defs.push((def_id, dep));
+        }
+    }
+
+    /// Record or replace member-level deprecation metadata for `(owner, member)`.
+    pub fn insert_member(&mut self, owner: DefId, member: Symbol, dep: HirDeprecation) {
+        if let Some((_, _, existing)) = self
+            .members
+            .iter_mut()
+            .find(|(o, m, _)| *o == owner && *m == member)
+        {
+            *existing = dep;
+        } else {
+            self.members.push((owner, member, dep));
+        }
+    }
+
+    /// Look up declaration-level deprecation metadata for `def_id`.
+    #[must_use]
+    pub fn def(&self, def_id: DefId) -> Option<&HirDeprecation> {
+        self.defs
+            .iter()
+            .find_map(|(id, dep)| (*id == def_id).then_some(dep))
+    }
+
+    /// Look up member-level deprecation metadata for `(owner, member)`.
+    #[must_use]
+    pub fn member(&self, owner: DefId, member: Symbol) -> Option<&HirDeprecation> {
+        self.members
+            .iter()
+            .find_map(|(o, m, dep)| (*o == owner && *m == member).then_some(dep))
+    }
+}
+
 /// Source alias from a name to a resolved semantic type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HirTypeAlias {

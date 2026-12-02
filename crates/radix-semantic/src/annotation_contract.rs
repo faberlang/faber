@@ -527,6 +527,17 @@ fn collect_declaration_contract(
         return;
     };
 
+    let class_name = interner.resolve(class.name.name);
+    if is_compiler_owned_family(class_name) {
+        errors.push(
+            invalid_annotation(class.name.span, ISSUE_INVALID_MARKER).with_arg(
+                "detail",
+                format!("reserved compiler annotation family '{class_name}'"),
+            ),
+        );
+        return;
+    }
+
     // An unresolved genus name is not this pass's error: the resolver already
     // reported the unknown name, and duplicating it would only add noise.
     let Some(def_id) = resolver.lookup(class.name.name) else {

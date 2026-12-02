@@ -90,6 +90,24 @@ pub fn locale_spelling_deprecated_spec() -> DiagnosticSpec {
     }
 }
 
+/// Return `WARN043` and help for use of a declaration marked `@ faber deprecated`.
+#[must_use]
+pub fn deprecated_api_use_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "WARN043",
+        help: Some("migrate to the suggested replacement or avoid the deprecated declaration"),
+    }
+}
+
+/// Return `WARN044` and help for use of the deprecated `@ radix` annotation root.
+#[must_use]
+pub fn radix_annotation_deprecated_spec() -> DiagnosticSpec {
+    DiagnosticSpec {
+        code: "WARN044",
+        help: Some("replace '@ radix' with '@ faber'"),
+    }
+}
+
 /// Return the shared package-failure code `PKG001`, with no generic help.
 ///
 /// Package producers distinguish causes with an `issue` argument. The renderer

@@ -89,6 +89,11 @@ pub trait CodegenAnalysis {
         None
     }
 
+    /// Per-module structured `@ faber deprecated` table, when carried.
+    fn deprecations(&self) -> Option<&radix_hir::HirDeprecationTable> {
+        None
+    }
+
     /// Declaring module identity for this unit when analyzed as part of a package.
     fn module_identity(&self) -> Option<&crate::file_interface::InterfaceLibraryIdentity> {
         None

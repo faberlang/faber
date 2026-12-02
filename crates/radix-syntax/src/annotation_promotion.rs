@@ -114,6 +114,85 @@ pub struct TranslateView {
     pub payload_span: radix_lexer::Span,
 }
 
+/// Extracted declaration deprecation metadata from `@ faber deprecated` (`la`: `@ faber obsoletum`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeprecationView {
+    /// Optional version introduced (`since` / `ex`).
+    pub since: Option<Symbol>,
+    /// Optional human explanation (`note` / `ratio`).
+    pub note: Option<Symbol>,
+    /// Optional replacement hint (`replace` / `pro`).
+    pub replace: Option<Symbol>,
+    /// Optional retirement edition name (`retired` / `finis`).
+    pub retired: Option<Symbol>,
+    /// Source span of `retired` / `finis` when present.
+    pub retired_span: Option<radix_lexer::Span>,
+    /// Whole annotation span for fallback diagnostics.
+    pub span: radix_lexer::Span,
+}
+
+/// Extracted scoped diagnostic directive view from `@ faber allow/warn/deny(...)`.
+#[derive(Debug, Clone)]
+pub struct DiagnosticDirectiveView<'a> {
+    /// Selected policy level (`Allow`, `Warn`, or `Deny`).
+    pub level: crate::DiagnosticDirectiveLevel,
+    /// Borrowed target list in source order.
+    pub targets: &'a [crate::DiagnosticDirectiveTarget],
+    /// Directive word span.
+    pub directive_span: radix_lexer::Span,
+}
+
+/// Strict decoder for `@ faber deprecated` (`la`: `@ faber obsoletum`).
+///
+/// Returns `Absent` for any other annotation, `Malformed` when a recognized deprecation
+/// annotation carries invalid keys/values, and `Valid(DeprecationView)` otherwise.
+#[must_use]
+pub fn deprecation_view_strict(annotation: &Annotation) -> AnnotationView<DeprecationView> {
+    let AnnotationKind::FaberDeprecated(dep) = &annotation.kind else {
+        return AnnotationView::Absent;
+    };
+    if let Some((_, span)) = &dep.malformed {
+        return AnnotationView::Malformed(InvalidAnnotationView {
+            annotation: "@ faber deprecated",
+            issue: "invalid_deprecation_payload",
+            span: *span,
+        });
+    }
+    AnnotationView::Valid(DeprecationView {
+        since: dep.since,
+        note: dep.note,
+        replace: dep.replace,
+        retired: dep.retired,
+        retired_span: dep.retired_span,
+        span: annotation.span,
+    })
+}
+
+/// Strict decoder for `@ faber allow/warn/deny(...)` (`la`: `permitte`/`mone`/`nega`).
+///
+/// Returns `Absent` for other annotations, `Malformed` for an empty target list,
+/// and `Valid(DiagnosticDirectiveView)` otherwise.
+#[must_use]
+pub fn diagnostic_directive_view_strict(
+    annotation: &Annotation,
+) -> AnnotationView<DiagnosticDirectiveView<'_>> {
+    let AnnotationKind::FaberDiagnostic(diag) = &annotation.kind else {
+        return AnnotationView::Absent;
+    };
+    if diag.targets.is_empty() {
+        return AnnotationView::Malformed(InvalidAnnotationView {
+            annotation: "@ faber",
+            issue: "empty_diagnostic_targets",
+            span: diag.directive_span,
+        });
+    }
+    AnnotationView::Valid(DiagnosticDirectiveView {
+        level: diag.level,
+        targets: &diag.targets,
+        directive_span: diag.directive_span,
+    })
+}
+
 /// Project the first `target` and `ratio` fields of a braced `nondum` annotation.
 ///
 /// Returns `None` only for a different family. Missing or invalid fields become
@@ -156,7 +235,10 @@ pub fn braced_radix_lane_view(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> Option<RadixLaneView> {
-    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
+    if !braced
+        .family
+        .is_some_and(AnnotationFamily::is_faber_or_radix)
+    {
         return None;
     }
     let lane_field = find_field(braced, AnnotationFieldKey::Lane, interner)?;
@@ -183,7 +265,10 @@ pub fn braced_radix_lane_view_strict(
     braced: &BracedAnnotation,
     interner: &Interner,
 ) -> AnnotationView<RadixLaneView> {
-    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
+    if !braced
+        .family
+        .is_some_and(AnnotationFamily::is_faber_or_radix)
+    {
         return AnnotationView::Absent;
     }
     let Some(lane_field) = find_field(braced, AnnotationFieldKey::Lane, interner) else {
@@ -218,7 +303,10 @@ pub fn braced_radix_typus_view<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> Option<RadixTypeView<'a>> {
-    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
+    if !braced
+        .family
+        .is_some_and(AnnotationFamily::is_faber_or_radix)
+    {
         return None;
     }
     // A lane field claims the directive even when its value is invalid; do not reinterpret it
@@ -258,7 +346,10 @@ pub fn braced_radix_typus_view_strict<'a>(
     braced: &'a BracedAnnotation,
     interner: &Interner,
 ) -> AnnotationView<RadixTypeView<'a>> {
-    if !crate::braced_family_is(braced, interner, AnnotationFamily::Radix) {
+    if !braced
+        .family
+        .is_some_and(AnnotationFamily::is_faber_or_radix)
+    {
         return AnnotationView::Absent;
     }
     // A lane field claims the directive even when its value is invalid; do not reinterpret it
@@ -414,7 +505,7 @@ pub fn nondum_from_stmt(stmt: &AnnotationStmt, _interner: &Interner) -> Option<U
 /// Panics if a symbol inspected through `Interner::resolve` is out of range.
 #[must_use]
 pub fn radix_lane_from_stmt(stmt: &AnnotationStmt, interner: &Interner) -> Option<RadixLaneView> {
-    if stmt.family != Some(AnnotationFamily::Radix) {
+    if !stmt.family.is_some_and(AnnotationFamily::is_faber_or_radix) {
         return None;
     }
     let directive = stmt.args.first()?;

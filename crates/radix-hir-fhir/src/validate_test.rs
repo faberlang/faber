@@ -47,6 +47,9 @@ fn file_interface_identity_rejects_empty_provider_and_module_path() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: Vec::new(),
@@ -1955,6 +1958,9 @@ fn function_export_dangling_generic_param_name_fails_closed() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -2023,6 +2029,9 @@ fn function_export_valid_generic_param_name_loads() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(
@@ -2659,6 +2668,9 @@ fn artifact_with_compiled_device_contract(
         Symbol(0),
         FileInterfaceSnapshot {
             shader_contract_roles: Vec::new(),
+            module_deprecation: None,
+            deprecated: Vec::new(),
+            deprecated_members: Vec::new(),
             identity: None,
             const_members: Vec::new(),
             canonical_exports: Vec::new(),
@@ -3028,6 +3040,9 @@ fn policy_domain_descriptor_symbols_validate_on_decode() {
                     Symbol(0),
                     FileInterfaceSnapshot {
                         shader_contract_roles: Vec::new(),
+                        module_deprecation: None,
+                        deprecated: Vec::new(),
+                        deprecated_members: Vec::new(),
                         eligibility_contracts: Vec::new(),
                         device_contracts: Vec::new(),
                         exports: vec![(Symbol(1), FileExportSnapshot::Function(sig))],
@@ -3095,6 +3110,9 @@ fn policy_domain_method_descriptor_symbols_validate_on_decode() {
             Symbol(0),
             FileInterfaceSnapshot {
                 shader_contract_roles: Vec::new(),
+                module_deprecation: None,
+                deprecated: Vec::new(),
+                deprecated_members: Vec::new(),
                 eligibility_contracts: Vec::new(),
                 device_contracts: Vec::new(),
                 exports: vec![(

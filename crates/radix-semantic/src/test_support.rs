@@ -151,6 +151,7 @@ pub fn analyze_source_with_config(source: &str, config: PassConfig) -> AnalyzedF
                 crate::AnnotationContractMetadata::default(),
                 // Parse failure: region inference never ran.
                 None,
+                Vec::new(),
                 diagnostics,
             ),
             interner: parsed.interner,

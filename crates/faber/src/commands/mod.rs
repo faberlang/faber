@@ -1641,18 +1641,15 @@ fn cmd_check_file(
     let locale_config = match command.edition {
         Some(edition) => locale_config.with_explicit_edition(edition),
         None => locale_config,
-    };
-    let mut result = radix::services::check_diagnostics_for_source_with_config(
+    }
+    .with_diagnostic_policy(command.diagnostic_policy.clone());
+    let result = radix::services::check_diagnostics_for_source_with_config(
         &name,
         &source,
         command.permissive,
         None,
         None,
         &locale_config,
-    );
-    radix::module::driver::apply_diagnostic_policy(
-        &mut result.diagnostics,
-        &command.diagnostic_policy,
     );
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,

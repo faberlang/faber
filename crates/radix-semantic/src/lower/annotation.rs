@@ -218,8 +218,14 @@ impl Lowerer<'_> {
                 self.lower_radix_typus_domain(domain, annotation.span)
             }
             AnnotationKind::RadixLane(lane) => {
-                let radix_sym = self.intern_annotation_family(AnnotationFamily::Radix);
+                let radix_sym = self.intern_annotation_family(AnnotationFamily::Faber);
                 self.lower_radix_lane_fields(radix_sym, lane.lane, annotation.span)
+            }
+            AnnotationKind::FaberDeprecated(dep) => {
+                self.lower_faber_deprecated_annotation(dep, annotation.span)
+            }
+            AnnotationKind::FaberDiagnostic(diag) => {
+                self.lower_faber_diagnostic_annotation(diag, annotation.span)
             }
             AnnotationKind::Kernel(nucleum) => {
                 self.lower_nucleum_annotation(nucleum, annotation.span)
@@ -952,10 +958,96 @@ impl Lowerer<'_> {
         }
 
         HirAnnotation::with_fields(
-            self.intern_annotation_family(AnnotationFamily::Radix),
+            self.intern_annotation_family(AnnotationFamily::Faber),
             fields,
             span,
         )
+    }
+
+    /// Lower `@ faber deprecated` (`la`: `@ faber obsoletum`) into a normalized `HirAnnotation`
+    /// carrying `raw_args = [Ident("obsoletum")]` plus any populated metadata fields.
+    fn lower_faber_deprecated_annotation(
+        &mut self,
+        dep: &radix_syntax::FaberDeprecatedAnnotation,
+        span: Span,
+    ) -> HirAnnotation {
+        let mut fields = Vec::new();
+        if let Some(since) = dep.since {
+            fields.push(HirAnnotationField {
+                name: self.intern_annotation_field(AnnotationFieldKey::Since),
+                value: HirAnnotationValue::String(since),
+                span: dep.since_span.unwrap_or(span),
+            });
+        }
+        if let Some(note) = dep.note {
+            fields.push(HirAnnotationField {
+                name: self.intern_annotation_field(AnnotationFieldKey::Note),
+                value: HirAnnotationValue::String(note),
+                span: dep.note_span.unwrap_or(span),
+            });
+        }
+        if let Some(replace) = dep.replace {
+            fields.push(HirAnnotationField {
+                name: self.intern_annotation_field(AnnotationFieldKey::Replace),
+                value: HirAnnotationValue::String(replace),
+                span: dep.replace_span.unwrap_or(span),
+            });
+        }
+        if let Some(retired) = dep.retired {
+            fields.push(HirAnnotationField {
+                name: self.intern_annotation_field(AnnotationFieldKey::Retired),
+                value: HirAnnotationValue::String(retired),
+                span: dep.retired_span.unwrap_or(span),
+            });
+        }
+        let directive_sym = self
+            .interner
+            .intern(radix_lexer::KeywordId::Obsoletum.canonical_key());
+        HirAnnotation {
+            family: self.intern_annotation_family(AnnotationFamily::Faber),
+            fields,
+            raw_args: vec![radix_lexer::Token::new(
+                radix_lexer::TokenKind::Ident(directive_sym),
+                span,
+            )],
+            brace_authored: dep.braced,
+            contract_id: None,
+            span,
+        }
+    }
+
+    /// Lower `@ faber allow/warn/deny(...)` (`la`: `permitte`/`mone`/`nega`) into a normalized
+    /// `HirAnnotation` carrying `raw_args = [Ident(level_kw), Ident(target0), ...]`.
+    fn lower_faber_diagnostic_annotation(
+        &mut self,
+        diag: &radix_syntax::FaberDiagnosticAnnotation,
+        span: Span,
+    ) -> HirAnnotation {
+        let level_kw = match diag.level {
+            radix_syntax::DiagnosticDirectiveLevel::Allow => radix_lexer::KeywordId::Permitte,
+            radix_syntax::DiagnosticDirectiveLevel::Warn => radix_lexer::KeywordId::Mone,
+            radix_syntax::DiagnosticDirectiveLevel::Deny => radix_lexer::KeywordId::Nega,
+        };
+        let level_sym = self.interner.intern(level_kw.canonical_key());
+        let mut raw_args = vec![radix_lexer::Token::new(
+            radix_lexer::TokenKind::Ident(level_sym),
+            diag.directive_span,
+        )];
+        for target in &diag.targets {
+            let sym = self.interner.intern(&target.name);
+            raw_args.push(radix_lexer::Token::new(
+                radix_lexer::TokenKind::Ident(sym),
+                target.span,
+            ));
+        }
+        HirAnnotation {
+            family: self.intern_annotation_family(AnnotationFamily::Faber),
+            fields: Vec::new(),
+            raw_args,
+            brace_authored: false,
+            contract_id: None,
+            span,
+        }
     }
 
     /// Merge `radix` closed domains into an already lowered callable generic row.
@@ -982,8 +1074,8 @@ impl Lowerer<'_> {
         annotations: &[HirAnnotation],
     ) {
         for annotation in annotations {
-            if AnnotationFamily::from_symbol(annotation.family, self.interner)
-                != Some(AnnotationFamily::Radix)
+            if !AnnotationFamily::from_symbol(annotation.family, self.interner)
+                .is_some_and(AnnotationFamily::is_faber_or_radix)
             {
                 continue;
             }

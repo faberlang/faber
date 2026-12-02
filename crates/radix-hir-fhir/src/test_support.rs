@@ -136,6 +136,7 @@ pub(crate) fn stub_artifact() -> HirArtifact {
             tuple: "tuple".to_string(),
         },
         conversation_constructor: None,
+        deprecations: Default::default(),
     }
 }
 

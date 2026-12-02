@@ -24,6 +24,7 @@ const TRANSLATED_KEPT_IDENTITY: &[&str] = &[
     "cursor",
     "scan",  // English keywords.
     "radix", // The project's own name, kept by default.
+    "faber", // The language's own name, kept by default.
     "ascii",
     "regex",
     "json", // Settled programming terms of art.

@@ -129,7 +129,10 @@ fn role_from_stmt(
     span: Span,
     interner: &Interner,
 ) -> Option<Result<RadixContractRole, SemanticError>> {
-    if stmt.family != Some(radix_syntax::AnnotationFamily::Radix) {
+    if !stmt
+        .family
+        .is_some_and(radix_syntax::AnnotationFamily::is_faber_or_radix)
+    {
         return None;
     }
     let directive = stmt.args.first()?;
@@ -185,8 +188,8 @@ pub fn role_from_hir(
     interner: &Interner,
 ) -> Option<RadixContractRole> {
     annotations.iter().find_map(|annotation| {
-        if radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
-            != Some(radix_syntax::AnnotationFamily::Radix)
+        if !radix_syntax::AnnotationFamily::from_symbol(annotation.family, interner)
+            .is_some_and(radix_syntax::AnnotationFamily::is_faber_or_radix)
         {
             return None;
         }

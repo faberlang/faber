@@ -27,13 +27,14 @@ use radix::module::semantic::passes::visibility_annotation::{
     VisibilityTier, member_visibility, statement_export_tier,
 };
 use radix::module::syntax::{
-    Annotation, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind, Trivia,
+    Annotation, AnnotationView, ClassMemberKind, MemberVisibility, Program, Stmt, StmtKind, Trivia,
+    deprecation_view_strict,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Version of the `faber doc --json` envelope; bump on a key change, not for each source file.
-pub(crate) const DOC_SCHEMA_VERSION: u32 = 1;
+pub(crate) const DOC_SCHEMA_VERSION: u32 = 2;
 
 /// Select the source file or package to document and its output encoding.
 ///
@@ -72,6 +73,19 @@ pub(crate) struct DocFile {
     pub items: Vec<DocItem>,
 }
 
+/// Structured deprecation metadata extracted from `@ faber deprecated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DocDeprecation {
+    /// Version/release when the declaration was deprecated, if given.
+    pub since: Option<String>,
+    /// Human-readable deprecation explanation, if given.
+    pub note: Option<String>,
+    /// Replacement API spelling, if given.
+    pub replace: Option<String>,
+    /// Edition in which the declaration becomes a hard error, if given.
+    pub retired: Option<String>,
+}
+
 /// The file's `regio` name and the comment block directly above it.
 #[derive(Debug, Serialize)]
 pub(crate) struct DocModule {
@@ -79,6 +93,8 @@ pub(crate) struct DocModule {
     pub name: String,
     /// Immediately preceding comment block, or `None` when none attaches.
     pub doc: Option<String>,
+    /// Structured `@ faber deprecated` metadata on the module `regio`, if any.
+    pub deprecated: Option<DocDeprecation>,
 }
 
 /// One supported top-level declaration whose export tier is `publica` or `interna`.
@@ -103,6 +119,8 @@ pub(crate) struct DocItem {
     pub doc: Option<String>,
     /// First sentence of `doc`, or its first line if no sentence end is found; `None` without docs.
     pub summary: Option<String>,
+    /// Structured `@ faber deprecated` metadata on the declaration, if any.
+    pub deprecated: Option<DocDeprecation>,
     /// Included type members, or empty for non-types/no included members. Union shared fields
     /// precede variants; class members, interface methods, and enum members retain parser order.
     pub members: Vec<DocMember>,
@@ -128,6 +146,8 @@ pub(crate) struct DocMember {
     pub doc: Option<String>,
     /// First sentence/line of `doc`, or `None` without attached docs.
     pub summary: Option<String>,
+    /// Structured `@ faber deprecated` metadata on the member, if any.
+    pub deprecated: Option<DocDeprecation>,
 }
 
 /// Versioned envelope; borrowed files avoid copying the entire extraction for serialization.
@@ -358,7 +378,12 @@ pub(crate) fn document_program(
 ) -> DocFile {
     let module = program.region.as_ref().map(|region| DocModule {
         name: interner.resolve(region.name.name).to_owned(),
-        doc: doc_block(&region.leading_trivia, None, interner),
+        doc: doc_block(
+            &region.leading_trivia,
+            first_annotation_start(&region.annotations),
+            interner,
+        ),
+        deprecated: extract_doc_deprecation(&region.annotations, interner),
     });
     let items = program
         .statements
@@ -436,7 +461,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
                         "member",
                         interner.resolve(member.name.name),
                         "publica",
-                        &[],
+                        &member.annotations,
                         &member.leading_trivia,
                         member.span,
                         src,
@@ -473,7 +498,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
                     "variant",
                     interner.resolve(variant.name.name),
                     "publica",
-                    &[],
+                    &variant.annotations,
                     &variant.leading_trivia,
                     variant.span,
                     src,
@@ -509,6 +534,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
         _ => return None,
     };
     let summary = doc.as_deref().map(first_sentence);
+    let deprecated = extract_doc_deprecation(&stmt.annotations, interner);
     Some(DocItem {
         kind,
         name,
@@ -517,6 +543,7 @@ fn document_stmt(stmt: &Stmt, interner: &Interner, body: &str) -> Option<DocItem
         signature: src.collapsed(stmt.span.start, header_end),
         doc,
         summary,
+        deprecated,
         members,
     })
 }
@@ -594,6 +621,7 @@ impl DocMember {
             signature: src.collapsed(start, span.end),
             summary: doc.as_deref().map(first_sentence),
             doc,
+            deprecated: extract_doc_deprecation(annotations, interner),
         }
     }
 }
@@ -711,6 +739,7 @@ pub(crate) fn render_text(files: &[DocFile]) -> String {
         out.push_str(&format!("== {} ==\n", file.path));
         if let Some(module) = &file.module {
             out.push_str(&format!("\n{}\n", module.name));
+            push_deprecation(&mut out, module.deprecated.as_ref(), "    ");
             push_doc(&mut out, module.doc.as_deref(), "    ");
         }
         for item in &file.items {
@@ -721,17 +750,66 @@ pub(crate) fn render_text(files: &[DocFile]) -> String {
             }
             out.push_str(&item.signature);
             out.push('\n');
+            push_deprecation(&mut out, item.deprecated.as_ref(), "    ");
             push_doc(&mut out, item.doc.as_deref(), "    ");
             for member in &item.members {
                 for annotation in &member.annotations {
                     out.push_str(&format!("  {annotation}\n"));
                 }
                 out.push_str(&format!("  {}\n", member.signature));
+                push_deprecation(&mut out, member.deprecated.as_ref(), "      ");
                 push_doc(&mut out, member.doc.as_deref(), "      ");
             }
         }
     }
     out
+}
+
+/// Extract structured [`DocDeprecation`] from `@ faber deprecated`, if present and valid.
+fn extract_doc_deprecation(
+    annotations: &[Annotation],
+    interner: &Interner,
+) -> Option<DocDeprecation> {
+    annotations.iter().find_map(|annotation| {
+        if let AnnotationView::Valid(view) = deprecation_view_strict(annotation) {
+            Some(DocDeprecation {
+                since: view.since.map(|sym| interner.resolve(sym).to_owned()),
+                note: view.note.map(|sym| interner.resolve(sym).to_owned()),
+                replace: view.replace.map(|sym| interner.resolve(sym).to_owned()),
+                retired: view.retired.map(|sym| interner.resolve(sym).to_owned()),
+            })
+        } else {
+            None
+        }
+    })
+}
+
+/// Render a human-readable deprecation banner when `deprecated` is present.
+fn push_deprecation(out: &mut String, deprecated: Option<&DocDeprecation>, indent: &str) {
+    let Some(dep) = deprecated else {
+        return;
+    };
+    out.push_str(indent);
+    out.push_str("[deprecated");
+    if let Some(since) = &dep.since {
+        out.push_str(" since ");
+        out.push_str(since);
+    }
+    let mut details = Vec::new();
+    if let Some(note) = &dep.note {
+        details.push(note.clone());
+    }
+    if let Some(replace) = &dep.replace {
+        details.push(format!("replace with {replace}"));
+    }
+    if let Some(retired) = &dep.retired {
+        details.push(format!("retired in {retired}"));
+    }
+    if !details.is_empty() {
+        out.push_str(": ");
+        out.push_str(&details.join("; "));
+    }
+    out.push_str("]\n");
 }
 
 /// Indent nonempty documentation lines while preserving paragraph breaks without trailing spaces.

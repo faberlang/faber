@@ -373,6 +373,10 @@ pub enum WarningKind {
     RedundantValueEquality,
     /// A deprecated or retired reader-locale spelling (keyword, type, intrinsic, or library member).
     DeprecatedSpelling,
+    /// Use of a declaration marked with `@ faber deprecated` (`@ faber obsoletum`).
+    DeprecatedApiUse,
+    /// Use of the deprecated `@ radix` annotation root instead of `@ faber`.
+    DeprecatedRadixAnnotation,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

@@ -25,8 +25,8 @@ use crate::surface::KeywordSurface;
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirExpression, HirExpressionKind,
-    HirLiteral, HirOwnerRef, HirTypeSite, HirTypeSlot,
+    DefId, HirAnnotation, HirAnnotationField, HirAnnotationValue, HirDeprecation, HirExpression,
+    HirExpressionKind, HirLiteral, HirOwnerRef, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Symbol, Token, TokenKind, lookup_keyword_spec};
 
@@ -164,6 +164,50 @@ impl super::FaberCodegen<'_> {
             return;
         }
 
+        // `@ faber deprecated ...` and `@ faber allow/warn/deny(...)` carry their
+        // directive head in `raw_args[0]` and render with their canonical syntax.
+        if radix_syntax::AnnotationFamily::from_symbol(annotation.family, self.interner)
+            == Some(radix_syntax::AnnotationFamily::Faber)
+            && let Some(first_raw) = annotation.raw_args.first()
+            && let TokenKind::Ident(directive_sym) = first_raw.kind
+        {
+            let directive_id =
+                lookup_keyword_spec(self.interner.resolve(directive_sym)).map(|spec| spec.id);
+            if directive_id == Some(radix_lexer::KeywordId::Obsoletum) {
+                self.write_faber_deprecated_fields(
+                    &annotation.fields,
+                    annotation.brace_authored,
+                    surface,
+                    writer,
+                );
+                return;
+            }
+            if let Some(
+                kw @ (radix_lexer::KeywordId::Permitte
+                | radix_lexer::KeywordId::Mone
+                | radix_lexer::KeywordId::Nega),
+            ) = directive_id
+            {
+                writer.write("@ ");
+                writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Faber));
+                writer.write(" ");
+                writer.write(surface.contextual_keyword(kw));
+                writer.write("(");
+                for (index, token) in annotation.raw_args.iter().skip(1).enumerate() {
+                    if index > 0 {
+                        writer.write(", ");
+                    }
+                    if let TokenKind::Ident(target_sym) = token.kind {
+                        writer.write(self.interner.resolve(target_sym));
+                    } else {
+                        self.write_annotation_token(token, surface, writer);
+                    }
+                }
+                writer.write(")");
+                return;
+            }
+        }
+
         writer.write("@ ");
         writer.write(&self.annotation_surface_spelling(annotation.family, surface));
 
@@ -219,6 +263,198 @@ impl super::FaberCodegen<'_> {
             writer.write(" ");
             self.write_annotation_token(token, surface, writer);
         }
+    }
+
+    /// Emit `@ faber deprecated ...` (la `@ faber obsoletum ...`) from a [`HirDeprecation`].
+    pub(super) fn write_hir_deprecation(
+        &self,
+        deprecation: &HirDeprecation,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let use_latin_keys = surface.contextual_keyword(radix_lexer::KeywordId::Obsoletum)
+            == radix_lexer::KeywordId::Obsoletum.canonical_key();
+        writer.write("@ ");
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Faber));
+        writer.write(" ");
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Obsoletum));
+        let has_braced_only = deprecation.replace.is_some() || deprecation.retired.is_some();
+        if !has_braced_only {
+            if let Some(since) = deprecation.since {
+                writer.write(" ");
+                self.write_text_literal(since, writer);
+            }
+            if let Some(note) = deprecation.note {
+                writer.write(" ");
+                self.write_text_literal(note, writer);
+            }
+            writer.newline();
+            return;
+        }
+        writer.write(" { ");
+        let mut first = true;
+        let mut push_field = |key: &str, value: Symbol| {
+            if !first {
+                writer.write(", ");
+            }
+            first = false;
+            writer.write(key);
+            writer.write(" = ");
+            self.write_text_literal(value, writer);
+        };
+        if let Some(since) = deprecation.since {
+            let key = if use_latin_keys {
+                radix_lexer::KeywordId::Ex.canonical_key()
+            } else {
+                radix_syntax::AnnotationFieldKey::Since.canonical_name()
+            };
+            push_field(key, since);
+        }
+        if let Some(note) = deprecation.note {
+            let key = if use_latin_keys {
+                radix_syntax::AnnotationFieldKey::Reason.canonical_name()
+            } else {
+                radix_syntax::AnnotationFieldKey::Note.canonical_name()
+            };
+            push_field(key, note);
+        }
+        if let Some(replace) = deprecation.replace {
+            let key = if use_latin_keys {
+                radix_lexer::KeywordId::Pro.canonical_key()
+            } else {
+                radix_syntax::AnnotationFieldKey::Replace.canonical_name()
+            };
+            push_field(key, replace);
+        }
+        if let Some(retired) = deprecation.retired {
+            let key = if use_latin_keys {
+                radix_lexer::ANNOTATION_FIELD_FINIS
+            } else {
+                radix_syntax::AnnotationFieldKey::Retired.canonical_name()
+            };
+            push_field(key, retired);
+        }
+        writer.write(" }");
+        writer.newline();
+    }
+
+    /// Emit one module-scoped `@ faber allow/warn/deny(...)` directive with a trailing newline.
+    pub(super) fn write_hir_diagnostic_directive(
+        &self,
+        directive: &radix_hir::HirDiagnosticDirective,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let level_kw = match directive.level {
+            radix_hir::HirDiagnosticLevel::Allow => radix_lexer::KeywordId::Permitte,
+            radix_hir::HirDiagnosticLevel::Warn => radix_lexer::KeywordId::Mone,
+            radix_hir::HirDiagnosticLevel::Deny => radix_lexer::KeywordId::Nega,
+        };
+        writer.write("@ ");
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Faber));
+        writer.write(" ");
+        writer.write(surface.contextual_keyword(level_kw));
+        writer.write("(");
+        for (index, target) in directive.targets.iter().enumerate() {
+            if index > 0 {
+                writer.write(", ");
+            }
+            writer.write(self.interner.resolve(*target));
+        }
+        writer.write(")");
+        writer.newline();
+    }
+
+    fn write_faber_deprecated_fields(
+        &self,
+        fields: &[HirAnnotationField],
+        brace_authored: bool,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        let mut since = None;
+        let mut note = None;
+        let mut replace = None;
+        let mut retired = None;
+        for field in fields {
+            let HirAnnotationValue::String(sym) = field.value else {
+                continue;
+            };
+            match radix_syntax::AnnotationFieldKey::from_symbol(field.name, self.interner) {
+                Some(radix_syntax::AnnotationFieldKey::Since) => since = Some(sym),
+                Some(
+                    radix_syntax::AnnotationFieldKey::Note
+                    | radix_syntax::AnnotationFieldKey::Reason,
+                ) => note = Some(sym),
+                Some(radix_syntax::AnnotationFieldKey::Replace) => replace = Some(sym),
+                Some(radix_syntax::AnnotationFieldKey::Retired) => retired = Some(sym),
+                _ => {}
+            }
+        }
+        let use_latin_keys = surface.contextual_keyword(radix_lexer::KeywordId::Obsoletum)
+            == radix_lexer::KeywordId::Obsoletum.canonical_key();
+        writer.write("@ ");
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Faber));
+        writer.write(" ");
+        writer.write(surface.contextual_keyword(radix_lexer::KeywordId::Obsoletum));
+        if since.is_none() && note.is_none() && replace.is_none() && retired.is_none() {
+            return;
+        }
+        if !brace_authored && replace.is_none() && retired.is_none() {
+            if let Some(since) = since {
+                writer.write(" ");
+                self.write_text_literal(since, writer);
+            }
+            if let Some(note) = note {
+                writer.write(" ");
+                self.write_text_literal(note, writer);
+            }
+            return;
+        }
+        writer.write(" { ");
+        let mut first = true;
+        let mut push_field = |key: &str, value: Symbol| {
+            if !first {
+                writer.write(", ");
+            }
+            first = false;
+            writer.write(key);
+            writer.write(" = ");
+            self.write_text_literal(value, writer);
+        };
+        if let Some(since) = since {
+            let key = if use_latin_keys {
+                radix_lexer::KeywordId::Ex.canonical_key()
+            } else {
+                radix_syntax::AnnotationFieldKey::Since.canonical_name()
+            };
+            push_field(key, since);
+        }
+        if let Some(note) = note {
+            let key = if use_latin_keys {
+                radix_syntax::AnnotationFieldKey::Reason.canonical_name()
+            } else {
+                radix_syntax::AnnotationFieldKey::Note.canonical_name()
+            };
+            push_field(key, note);
+        }
+        if let Some(replace) = replace {
+            let key = if use_latin_keys {
+                radix_lexer::KeywordId::Pro.canonical_key()
+            } else {
+                radix_syntax::AnnotationFieldKey::Replace.canonical_name()
+            };
+            push_field(key, replace);
+        }
+        if let Some(retired) = retired {
+            let key = if use_latin_keys {
+                radix_lexer::ANNOTATION_FIELD_FINIS
+            } else {
+                radix_syntax::AnnotationFieldKey::Retired.canonical_name()
+            };
+            push_field(key, retired);
+        }
+        writer.write(" }");
     }
 
     /// Project a canonical annotation family or field symbol through the active surface.

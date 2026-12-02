@@ -744,6 +744,9 @@ fn resolve_selective_import_member(
             member.name.span,
         ));
     }
+    if resolved && let Some(dep) = resolver.imported_api_deprecation(path, exported).cloned() {
+        resolver.bind_selective_api_deprecation(def_id, dep);
+    }
 }
 
 /// Install a selectively imported function's type, availability gates, and template/AIR flags.

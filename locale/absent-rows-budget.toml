@@ -166,15 +166,18 @@
 # 2026-12-01: +2 each for E1791 (ReductionParamRequiresExpectedType,
 # SEM008.issues.reducta_param_requires_expected_type, message + help);
 # en/la carry it, translated packs budget the absent translation.
+# 2026-12-01: +8 each for I0009 (deprecated API use), I0010 (deprecated @ radix),
+# E1792 (faber_directive_invalid), and E1793 (faber_policy_target_invalid) (message + help each);
+# en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 1134
-hi = 1133
-"th-TH" = 1133
-vi = 1134
-"zh-Hans" = 1139
-"zh-Hant" = 1141
-es = 2662
-"pt-BR" = 2662
-de = 2662
-fr = 2662
-ru = 2662
+ar = 1142
+hi = 1141
+"th-TH" = 1141
+vi = 1142
+"zh-Hans" = 1147
+"zh-Hant" = 1149
+es = 2670
+"pt-BR" = 2670
+de = 2670
+fr = 2670
+ru = 2670

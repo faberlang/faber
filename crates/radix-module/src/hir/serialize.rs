@@ -133,6 +133,7 @@ pub fn from_analyzed(unit: &AnalyzedModule, content_hash: &str, relative_path: &
         // the artifact validator can pair an authored `sermo<O, R>` with the
         // bare carrier witness analysis finalizes it to.
         conversation_constructor: unit.resolver.builtin_sermo_def_id(),
+        deprecations: unit.deprecations.clone(),
     }
 }
 
