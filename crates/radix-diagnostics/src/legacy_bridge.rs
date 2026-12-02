@@ -1201,7 +1201,6 @@ define_legacy_bridge! {
     (GlyphInnerDimMismatch, "SEM011", Some("glyph_inner_dim_mismatch")),
     (GlyphOpNumericElementRequired, "SEM011", Some("glyph_op_numeric_element_required")),
     (GlyphOperandsUnsupported, "SEM011", Some("glyph_operands_unsupported")),
-    (GlyphRoundingTensorUnsupported, "SEM011", Some("glyph_rounding_tensor_unsupported")),
     (GlyphScalarOperand, "SEM011", Some("glyph_scalar_operand")),
     (GlyphStaticShapeRequired, "SEM011", Some("glyph_static_shape_required")),
     (GlyphTransposeOperandsUnsupported, "SEM011", Some("glyph_transpose_operands_unsupported")),

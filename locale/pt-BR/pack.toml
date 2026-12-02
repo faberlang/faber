@@ -4875,10 +4875,6 @@ help = "use tipos de elementos numéricos ({numerus}, {fractus} ou numérico com
 message = "o operador {op} não se aplica a estes tipos de operandos"
 help = "use ⋅ para contrações compatíveis de vetores, matrizes ou tensores; × para vetores de 3 elementos; ⊗ para dois vetores; ou ⊙ para agregados de mesma forma"
 
-[diagnostics.E1158]
-message = "os glifos de arredondamento ainda não se aplicam a valores de tensor"
-help = "arredonde cada elemento com um laço ou um método escalar de arredondamento; a elevação por elemento ainda não está implementada"
-
 [diagnostics.E1159]
 message = "um {kind} {op} recebe dois agregados"
 help = "com um escalar escreva `*` ou `/`"

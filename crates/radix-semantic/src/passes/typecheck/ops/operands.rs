@@ -87,12 +87,29 @@ impl TypeChecker<'_> {
             self.whole_or_literal_family(rhs),
         ) {
             (Some(_), Some(_)) => {
+                // When a rounding expression sits beside a float literal (`⌊t⌉ * 2.0`),
+                // check the float literal first so `ℤ ↪ ℝ` embeds the rounding call into float
+                // rather than defaulting it to `signed` and failing on the float peer.
+                if self.is_rounding_call_expr(lhs)
+                    && numeric_literal_family(rhs) == Some(Primitive::Float)
+                {
+                    let rhs_ty = self.check_expr_with_expected(
+                        rhs,
+                        self.literal_numeric_expected(rhs, expected),
+                    );
+                    let lhs_ty = self.check_legacy_literal_beside_peer(lhs, rhs_ty, expected);
+                    return (lhs_ty, rhs_ty);
+                }
                 let lhs_ty = self
                     .check_expr_with_expected(lhs, self.literal_numeric_expected(lhs, expected));
-                let rhs_expected = self
-                    .literal_numeric_expected_from_peer(rhs, lhs_ty)
-                    .or_else(|| self.literal_numeric_expected(rhs, expected));
-                let rhs_ty = self.check_expr_with_expected(rhs, rhs_expected);
+                let rhs_ty = if self.is_rounding_call_expr(rhs) {
+                    self.check_legacy_literal_beside_peer(rhs, lhs_ty, expected)
+                } else {
+                    let rhs_expected = self
+                        .literal_numeric_expected_from_peer(rhs, lhs_ty)
+                        .or_else(|| self.literal_numeric_expected(rhs, expected));
+                    self.check_expr_with_expected(rhs, rhs_expected)
+                };
                 (lhs_ty, rhs_ty)
             }
             (Some(_), None) => {
@@ -123,7 +140,81 @@ impl TypeChecker<'_> {
         let hint = self
             .literal_numeric_expected_from_peer(literal, peer)
             .or_else(|| self.literal_numeric_expected(literal, expected));
+        let hint = if self.is_rounding_call_expr(literal) {
+            self.shape_rounding_hint_for_receiver(literal, hint)
+        } else {
+            hint
+        };
         self.check_expr_with_expected(literal, hint)
+    }
+
+    /// Adapt a scalar numeric peer hint to match a shaped rounding receiver's outer container
+    /// (`Tensor`/`Vector`/`Matrix`), probing the receiver once (cached in `twin_probed_receiver`)
+    /// so `finish_expr_check`'s `unify_expected` sees a matching container shape.
+    fn shape_rounding_hint_for_receiver(
+        &mut self,
+        expr: &mut HirExpression,
+        hint: Option<TypeId>,
+    ) -> Option<TypeId> {
+        let hint_ty = hint?;
+        let hint_clean = self.numeric_expected_type(self.resolve_inferred_type(hint_ty));
+        if matches!(
+            self.types.get(hint_clean),
+            Type::Tensor(..) | Type::Vector(..) | Type::Matrix(..)
+        ) {
+            return Some(hint_ty);
+        }
+        let recv_ty = self.probe_rounding_receiver_type(expr)?;
+        let recv_resolved = self.resolve_inferred_type(recv_ty);
+        let (_, recv_payload) = self.types.peel_access_marker(recv_resolved);
+        let recv_payload = self.peel_nominal_aliases(recv_payload);
+        let target_elem = |recv_elem: TypeId| {
+            let recv_elem = self.resolve_inferred_type(recv_elem);
+            match self.types.get(hint_clean) {
+                Type::Primitive(Primitive::Float)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. } => recv_elem,
+                _ => hint_clean,
+            }
+        };
+        match self.types.get(recv_payload).clone() {
+            Type::Tensor(elem, shape) => {
+                let elem = target_elem(elem);
+                Some(self.types.intern(Type::Tensor(elem, shape)))
+            }
+            Type::Vector(elem, width) => {
+                let elem = target_elem(elem);
+                Some(self.types.intern(Type::Vector(elem, width)))
+            }
+            Type::Matrix(elem, shape) => {
+                let elem = target_elem(elem);
+                Some(self.types.intern(Type::Matrix(elem, shape)))
+            }
+            _ => Some(hint_ty),
+        }
+    }
+
+    /// Probe the receiver of a rounding call once (caching in `twin_probed_receiver`) to learn
+    /// whether the call is shaped before choosing an expected type.
+    fn probe_rounding_receiver_type(&mut self, expr: &mut HirExpression) -> Option<TypeId> {
+        match &mut expr.kind {
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                self.probe_rounding_receiver_type(inner)
+            }
+            HirExpressionKind::MethodCall(receiver, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && super::super::intrinsics::is_rounding_method_symbol(self, *name) =>
+            {
+                let ty = receiver.ty.unwrap_or_else(|| {
+                    let ty = self.check_expr(receiver);
+                    self.expr_handoff.twin_probed_receiver = Some((receiver.id, ty));
+                    ty
+                });
+                Some(ty)
+            }
+            _ => None,
+        }
     }
 
     /// Check bitwise/shift operands before bit-word and integer-range admission.
@@ -361,9 +452,8 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         if self.is_rounding_call_expr(expr) {
-            return self
-                .numeric_shape(expected)
-                .map(|_| self.numeric_expected_type(expected));
+            let clean = self.numeric_expected_type(expected);
+            return self.rounding_expected_type(clean);
         }
         let family = numeric_literal_family(expr)?;
         self.numeric_shape(expected)
@@ -384,9 +474,8 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let peer = self.resolve_inferred_type(peer);
         if self.is_rounding_call_expr(expr) {
-            return self
-                .numeric_shape(peer)
-                .map(|_| self.numeric_expected_type(peer));
+            let clean = self.numeric_expected_type(peer);
+            return self.rounding_expected_type(clean);
         }
         let family = numeric_literal_family(expr)?;
         self.numeric_shape(peer)
@@ -394,7 +483,36 @@ impl TypeChecker<'_> {
             .map(|_| self.numeric_expected_type(peer))
     }
 
-    /// Whether `expr` is a scalar rounding glyph or method call (including unary `-`).
+    /// Accept a scalar numeric expectation or a shaped container with a numeric element
+    /// as context for an uncommitted whole-number rounding expression.
+    fn rounding_expected_type(&self, clean: TypeId) -> Option<TypeId> {
+        if self.numeric_shape(clean).is_some()
+            || matches!(
+                self.types.get(clean),
+                Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+            )
+        {
+            return Some(clean);
+        }
+        match self.types.get(clean) {
+            Type::Tensor(elem, _) | Type::Vector(elem, _) | Type::Matrix(elem, _) => {
+                let elem_clean = self.numeric_expected_type(self.resolve_inferred_type(*elem));
+                if self.numeric_shape(elem_clean).is_some()
+                    || matches!(
+                        self.types.get(elem_clean),
+                        Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+                    )
+                {
+                    Some(clean)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `expr` is a rounding glyph or method call (scalar or shaped, including unary `-`).
     pub(in crate::passes::typecheck) fn is_rounding_call_expr(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::MethodCall(_, name, type_args, args, _)

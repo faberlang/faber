@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn artifact_version_is_13_for_lane_math() {
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 24);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 25);
     for operation in [
         radix_mir::MirEligibilityScopeOp::Enter,
         radix_mir::MirEligibilityScopeOp::Exit,
@@ -117,7 +117,7 @@ fn device_program_wire_version_is_18_after_count_free_lifetime_break() {
     // gates. Version 18 makes RepeatingStep a unit variant, removing the
     // repetition count from portable program identity; version 19 accompanies
     // the thread-region mode metadata carrier.
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 19);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 20);
 }
 
 #[test]
@@ -128,8 +128,8 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 19);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 24);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 20);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 25);
 }
 
 #[test]

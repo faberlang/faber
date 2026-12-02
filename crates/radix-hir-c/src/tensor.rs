@@ -1191,6 +1191,7 @@ impl Emitter<'_> {
             ));
         };
         let name = self.names.resolve_symbol(method);
+        let name = name.strip_prefix("__faber_glyph_round:").unwrap_or(name);
         if name == "crea" && args.len() == 2 && matches!(receiver.kind, HirExpressionKind::Empty) {
             return self.tensor_construct(receiver, args, elem);
         }
@@ -1424,7 +1425,14 @@ impl Emitter<'_> {
                 if function == radix_types::MirMathFunction::Rsqrt {
                     return Err(not_yet("tensor rsqrt element family"));
                 }
-                let name = crate::float::libm_name(function);
+                if function == radix_types::MirMathFunction::Sign {
+                    return Err(not_yet("tensor signum element family"));
+                }
+                if function == radix_types::MirMathFunction::Round {
+                    return Err(not_yet("tensor round element family"));
+                }
+                let name = crate::float::libm_name(function)
+                    .ok_or_else(|| not_yet("tensor math element family"))?;
                 self.support.need(Helper::TensorMath(elem.family(), name));
                 let release = u8::from(is_fresh_tensor(receiver, self.names, self.types));
                 Ok(Operand::new(

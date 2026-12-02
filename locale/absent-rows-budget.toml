@@ -187,6 +187,8 @@
 # 2026-12-02: +4 each for E1807 (InferredMutPolicyValue, SEM011.inferred_mut_policy_value)
 # and E1808 (UnionMembersDifferOnlyInPolicy, SEM008.union_members_differ_only_in_policy),
 # message + help each; en/la carry them, translated packs budget the absent translation.
+# 2026-12-02: retired E1158 (GlyphRoundingTensorUnsupported, message + help);
+# dropped from all 13 packs (no absent-rows budget changes needed).
 [budget]
 ar = 0
 hi = 0

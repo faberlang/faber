@@ -1794,9 +1794,10 @@ vel_range_tail := ('‥' | '…') unary_expr ('per' unary_expr)?
 unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
 # Paired rounding delimiters: `⌊x⌋` floor (sugar for `.floor()`), `⌈x⌉` ceiling
 # (sugar for `.ceiling()`), `⌊x⌉` nearest with ties to the even neighbour
-# (sugar for `.round()`; `⌊2.5⌉` is 2). `⌈x⌋` parses as nearest and is the
-# named error `PARSE030 ceiling_floor_delimiters`; a tensor operand is the named
-# check error `SEM011 glyph_rounding_tensor_unsupported` until the lift is built.
+# (sugar for `.round()`; `⌊2.5⌉` is 2). On scalar floats these yield uncommitted
+# whole numbers; on float tensors, vectors, and matrices they lift elementwise
+# preserving the float element type. `⌈x⌋` is the named error
+# `PARSE030 ceiling_floor_delimiters`.
 rounding_expr   := '⌊' expression ('⌋' | '⌉') | '⌈' expression '⌉'
 # `∇` is a structural POSTFIX gradient-selection operator, never a prefix unary
 # form. It binds in the expression postfix fold after calls have been formed,

@@ -82,7 +82,7 @@ macro_rules! define_diagnostic_registry {
 }
 
 /// Codes whose diagnostic was removed. Retired codes are never reused.
-pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990"];
+pub const RETIRED_DIAGNOSTIC_CODES: &[&str] = &["E0990", "E1158"];
 
 /// Declarative deprecation schedules anchored to active [`DiagnosticId`] entries.
 ///
@@ -1339,7 +1339,6 @@ define_diagnostic_registry! {
     (GlyphInnerDimMismatch, "E1155", Error),
     (GlyphOpNumericElementRequired, "E1156", Error),
     (GlyphOperandsUnsupported, "E1157", Error),
-    (GlyphRoundingTensorUnsupported, "E1158", Error),
     (GlyphScalarOperand, "E1159", Error),
     (GlyphStaticShapeRequired, "E1160", Error),
     (GlyphTransposeOperandsUnsupported, "E1161", Error),

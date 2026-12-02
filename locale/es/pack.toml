@@ -4875,10 +4875,6 @@ help = "usa tipos de elemento numéricos ({numerus}, {fractus} o numéricos con 
 message = "el operador {op} no aplica a estos tipos de operando"
 help = "usa ⋅ para contracciones compatibles de vectores, matrices o tensores; × para vectores de tamaño 3; ⊗ para dos vectores; o ⊙ para agregados de igual forma"
 
-[diagnostics.E1158]
-message = "los glifos de redondeo aún no aplican a valores de tensor"
-help = "redondea cada elemento con un bucle o un método de redondeo escalar; la elevación por elemento no está implementada"
-
 [diagnostics.E1159]
 message = "la operación {op} de {kind} toma dos agregados"
 help = "con un escalar escribe `*` o `/`"

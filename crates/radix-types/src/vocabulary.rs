@@ -942,6 +942,18 @@ pub enum MirMathFunction {
     /// `+inf`, `rsqrt(x < 0)` is NaN. Appended to preserve the postcard
     /// discriminants of preceding `MirMathFunction` variants in FMIR artifacts.
     Rsqrt,
+    /// `sign`: signum (`-1`, `+1` by sign bit including `-0.0 -> -1.0`, `NaN -> NaN`).
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirMathFunction` variants in FMIR artifacts.
+    Sign,
+    /// `floor`: elementwise largest integer not greater than `x`, kept as float.
+    Floor,
+    /// `ceiling`: elementwise smallest integer not less than `x`, kept as float.
+    Ceiling,
+    /// `round`: elementwise nearest integer, ties to even, kept as float.
+    Round,
+    /// `truncate`: elementwise integer part toward zero, kept as float.
+    Truncate,
 }
 
 impl MirMathFunction {
@@ -950,7 +962,7 @@ impl MirMathFunction {
     /// [`Self::from_latin_name`] searches this list. Keep it exhaustive with the enum;
     /// `radix-intrinsics/src/tensor_math_test.rs` checks it against the separately declared
     /// catalog rows, rather than generating those rows here.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 28] = [
         Self::Abs,
         Self::Sqrt,
         Self::Cbrt,
@@ -974,6 +986,11 @@ impl MirMathFunction {
         Self::Expm1,
         Self::Log1p,
         Self::Rsqrt,
+        Self::Sign,
+        Self::Floor,
+        Self::Ceiling,
+        Self::Round,
+        Self::Truncate,
     ];
 
     /// Lowercase diagnostic/runtime label, not the canonical catalog key.
@@ -1006,6 +1023,11 @@ impl MirMathFunction {
             Self::Expm1 => "expm1",
             Self::Log1p => "log1p",
             Self::Rsqrt => "rsqrt",
+            Self::Sign => "sign",
+            Self::Floor => "floor",
+            Self::Ceiling => "ceiling",
+            Self::Round => "round",
+            Self::Truncate => "truncate",
         }
     }
 
@@ -1038,6 +1060,11 @@ impl MirMathFunction {
             Self::Expm1 => "expm1",
             Self::Log1p => "log1p",
             Self::Rsqrt => "rsqrt",
+            Self::Sign => "sign",
+            Self::Floor => "floor",
+            Self::Ceiling => "ceiling",
+            Self::Round => "round",
+            Self::Truncate => "truncate",
         }
     }
 
@@ -1054,9 +1081,13 @@ impl MirMathFunction {
 
     /// Scalar-float method set for [`MirCollectionOp::ScalarMath`], in catalog order.
     ///
-    /// This is deliberately [`Self::ALL`] minus `Abs`: scalar absolute value uses the
-    /// shared numeric [`MirCollectionOp::Absolute`] operation. The list describes admitted
-    /// catalog rows, not a restriction enforced by constructing an enum payload.
+    /// This is deliberately [`Self::ALL`] minus `Abs` and the five shaped-only
+    /// sign/rounding functions (`Sign`, `Floor`, `Ceiling`, `Round`, `Truncate`):
+    /// scalar absolute value and sign use the shared numeric [`MirCollectionOp::Absolute`] /
+    /// [`MirCollectionOp::Signum`] operations, and scalar rounding uses the uncommitted
+    /// whole-number [`MirCollectionOp::Floor`] / `Ceiling` / `Round` / `Truncate` rows.
+    /// The list describes admitted catalog rows, not a restriction enforced by constructing
+    /// an enum payload.
     pub const SCALAR: [Self; 22] = [
         Self::Sqrt,
         Self::Cbrt,

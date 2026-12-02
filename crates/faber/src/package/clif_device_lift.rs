@@ -269,8 +269,8 @@ pub(super) unsafe extern "C" fn tensor_map(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    if op == 104 {
-        return tensor_convert_integer(arena, handle, kind);
+    if op == 104 || (110..=120).contains(&op) {
+        return tensor_convert_integer_op(arena, handle, op, kind);
     }
     let output_kind = tensor_kind_from_code(arena, kind);
     let source = with_bridge(arena, |state| {
@@ -327,7 +327,7 @@ pub(super) unsafe extern "C" fn tensor_map(
                     (102, Value::Float(value)) => Value::Float(value),
                     (102, Value::Int(value)) => Value::Float(value as f64),
                     (102, Value::UInt(value)) => Value::Float(value as f64),
-                    (op @ 1..=21, Value::Float(value)) => {
+                    (op @ 1..=26, Value::Float(value)) => {
                         let result = match op {
                             1 => value.sqrt(),
                             2 => value.cbrt(),
@@ -349,7 +349,12 @@ pub(super) unsafe extern "C" fn tensor_map(
                             18 => value.exp2(),
                             19 => value.log2(),
                             20 => value.exp_m1(),
-                            _ => value.ln_1p(),
+                            21 => value.ln_1p(),
+                            22 => value.signum(),
+                            23 => value.floor(),
+                            24 => value.ceil(),
+                            25 => value.round_ties_even(),
+                            _ => value.trunc(),
                         };
                         Value::Float(result)
                     }
@@ -665,11 +670,32 @@ fn convert_integer_cell(
     }
 }
 
-/// Explicit elementwise numeric conversion to a trapping fixed-width integer tensor.
-/// Widening, float-to-int truncation, and checked narrowing follow the scalar rules:
-/// non-finite floats and out-of-range cells trap rather than wrapping or saturating.
-fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
-    use radix_types::NumericWidth;
+/// Explicit or rounding-derived elementwise numeric conversion to a fixed-width integer tensor
+/// under trapping, saturating, or wrapping destination policy. Non-finite floats always trap.
+fn tensor_convert_integer_op(arena: &Arena, handle: i64, op: i64, code: i64) -> i64 {
+    use radix_types::{IntPolicy, NumericWidth};
+    #[derive(Copy, Clone)]
+    enum RoundMode {
+        Trunc,
+        Floor,
+        Ceil,
+        HalfEven,
+    }
+    let (policy, mode) = match op {
+        104 => (IntPolicy::Trapping, RoundMode::Trunc),
+        110 => (IntPolicy::Trapping, RoundMode::Floor),
+        111 => (IntPolicy::Trapping, RoundMode::Ceil),
+        112 => (IntPolicy::Trapping, RoundMode::HalfEven),
+        113 => (IntPolicy::Saturating, RoundMode::Trunc),
+        114 => (IntPolicy::Saturating, RoundMode::Floor),
+        115 => (IntPolicy::Saturating, RoundMode::Ceil),
+        116 => (IntPolicy::Saturating, RoundMode::HalfEven),
+        117 => (IntPolicy::Wrapping, RoundMode::Trunc),
+        118 => (IntPolicy::Wrapping, RoundMode::Floor),
+        119 => (IntPolicy::Wrapping, RoundMode::Ceil),
+        120 => (IntPolicy::Wrapping, RoundMode::HalfEven),
+        _ => trap(arena, "integer tensor conversion op"),
+    };
     let width = match code {
         device::TENSOR_KIND_I8 => NumericWidth::I8,
         device::TENSOR_KIND_I16 => NumericWidth::I16,
@@ -695,9 +721,61 @@ fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
     with_bridge(arena, move |state| {
         let converted = values
             .into_iter()
-            .map(|value| {
-                convert_integer_cell(value, width, low, high)
-                    .unwrap_or_else(|message| trap(arena, &message))
+            .map(|value| match value {
+                Value::Float(v) => {
+                    let rounded = match mode {
+                        RoundMode::Trunc => v.trunc(),
+                        RoundMode::Floor => v.floor(),
+                        RoundMode::Ceil => v.ceil(),
+                        RoundMode::HalfEven => v.round_ties_even(),
+                    };
+                    match policy {
+                        IntPolicy::Trapping => {
+                            convert_integer_cell(Value::Float(rounded), width, low, high)
+                                .unwrap_or_else(|message| trap(arena, &message))
+                        }
+                        IntPolicy::Saturating => {
+                            if rounded.is_nan() {
+                                return convert_integer_cell(
+                                    Value::Float(rounded),
+                                    width,
+                                    low,
+                                    high,
+                                )
+                                .unwrap_or_else(|message| trap(arena, &message));
+                            }
+                            #[allow(clippy::cast_possible_truncation)]
+                            let exact = if rounded.is_infinite() {
+                                if rounded.is_sign_negative() {
+                                    low
+                                } else {
+                                    high
+                                }
+                            } else if rounded <= low as f64 {
+                                low
+                            } else if rounded >= high as f64 {
+                                high
+                            } else {
+                                rounded as i128
+                            };
+                            radix_mir_values::value::saturating_word_result(exact, width)
+                        }
+                        IntPolicy::Wrapping => {
+                            if !rounded.is_finite() {
+                                return convert_integer_cell(
+                                    Value::Float(rounded),
+                                    width,
+                                    low,
+                                    high,
+                                )
+                                .unwrap_or_else(|message| trap(arena, &message));
+                            }
+                            radix_mir_values::value::modular_word_float_result(rounded, width)
+                        }
+                    }
+                }
+                other => convert_integer_cell(other, width, low, high)
+                    .unwrap_or_else(|message| trap(arena, &message)),
             })
             .collect::<Vec<_>>();
         match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {

@@ -4704,10 +4704,6 @@ help = "hãy dùng các kiểu phần tử số ({numerus}, {fractus} hoặc ki�
 message = "toán tử {op} không áp dụng cho các kiểu toán hạng này"
 help = "hãy dùng ⋅ cho phép co tương thích giữa vector, ma trận hoặc tensor; × cho vector 3 chiều; ⊗ cho hai vector; hoặc ⊙ cho các kiểu tổng hợp cùng hình dạng"
 
-[diagnostics.E1158]
-message = "các ký hiệu làm tròn chưa áp dụng được cho giá trị tensor"
-help = "hãy làm tròn từng phần tử bằng vòng lặp hoặc phương thức làm tròn vô hướng; phép nâng theo từng phần tử chưa được hỗ trợ"
-
 [diagnostics.E1159]
 message = "phép toán {kind} {op} cần hai kiểu tổng hợp"
 help = "với giá trị vô hướng hãy viết `*` hoặc `/`"

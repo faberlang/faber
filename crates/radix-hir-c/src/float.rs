@@ -71,8 +71,8 @@ pub(crate) fn c_float(value: f32) -> String {
     }
 }
 
-pub(crate) fn libm_name(function: MirMathFunction) -> &'static str {
-    match function {
+pub(crate) fn libm_name(function: MirMathFunction) -> Option<&'static str> {
+    Some(match function {
         MirMathFunction::Abs => "fabs",
         MirMathFunction::Sqrt => "sqrt",
         MirMathFunction::Cbrt => "cbrt",
@@ -95,11 +95,15 @@ pub(crate) fn libm_name(function: MirMathFunction) -> &'static str {
         MirMathFunction::Log2 => "log2",
         MirMathFunction::Expm1 => "expm1",
         MirMathFunction::Log1p => "log1p",
-        // Reciprocal square root has no portable libm entry point; callers
-        // compose `1.0 / sqrt(x)` instead. The bare name must stay a real
-        // function for the exhaustive match and is never emitted alone.
+        // Reciprocal square root is composed as `1.0 / sqrt(x)` in `float_math`.
         MirMathFunction::Rsqrt => "sqrt",
-    }
+        // Sign and mode-independent ties-to-even rounding have no single-argument
+        // portable libm entry point (`nearbyint` depends on the ambient rounding mode).
+        MirMathFunction::Sign | MirMathFunction::Round => return None,
+        MirMathFunction::Floor => "floor",
+        MirMathFunction::Ceiling => "ceil",
+        MirMathFunction::Truncate => "trunc",
+    })
 }
 
 impl Emitter<'_> {
@@ -301,7 +305,7 @@ impl Emitter<'_> {
             IntrinsicMirKind::Collection(MirCollectionOp::Round) => (3, "faber_nearest_i64"),
             IntrinsicMirKind::Collection(MirCollectionOp::Truncate) => (2, "faber_trunc_i64"),
             IntrinsicMirKind::Collection(MirCollectionOp::ScalarMath(function)) => {
-                return Ok(self.float_math(function, &receiver, is32, float_value));
+                return self.float_math(function, &receiver, is32, float_value);
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Approximate) => {
                 return self.float_approx(receiver, args);
@@ -358,9 +362,11 @@ impl Emitter<'_> {
         receiver: &Operand,
         is32: bool,
         float_value: Value,
-    ) -> Operand {
+    ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Float);
-        let base = libm_name(function);
+        let Some(base) = libm_name(function) else {
+            return Err(not_yet("scalar math function"));
+        };
         let call = if is32 {
             format!("{base}f({})", receiver.text)
         } else {
@@ -371,7 +377,7 @@ impl Emitter<'_> {
         } else {
             call
         };
-        Operand::new(call, float_value).with_effect(receiver.effect)
+        Ok(Operand::new(call, float_value).with_effect(receiver.effect))
     }
 
     /// Emit explicit absolute-tolerance comparison, with all three values cast to double.

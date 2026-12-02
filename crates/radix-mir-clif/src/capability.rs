@@ -548,6 +548,7 @@ impl<'a> ClifCapability<'a> {
                                 .is_some()
                             || crate::lower::tensor_integer_conversion(types, source, target)
                                 .is_some()
+                            || crate::lower::is_tensor_float_to_int(types, source, target)
                             || (matches!(types.get(source_type), Type::Tensor(..))
                                 && matches!(
                                     types.get(target_type),
@@ -2210,14 +2211,25 @@ impl MirVisitor for ClifCapability<'_> {
                     )
                     .is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
-                    if conversion.store.is_none() && conversion.params.is_empty()
-                        && (crate::lower::tensor_float_conversion(
+                    if (conversion.params.is_empty()
+                        && crate::lower::tensor_float_conversion(
                             self.types, conversion.source_ty.semantic_id(),
-                            conversion.target_ty.semantic_id()).is_some()
-                            || (conversion.recovery.is_none()
-                                && crate::lower::tensor_integer_conversion(
-                                    self.types, conversion.source_ty.semantic_id(),
-                                    conversion.target_ty.semantic_id()).is_some())))
+                            conversion.target_ty.semantic_id()).is_some())
+                        || (conversion.store.is_none()
+                            && conversion.params.is_empty()
+                            && conversion.recovery.is_none()
+                            && crate::lower::tensor_integer_conversion(
+                                self.types, conversion.source_ty.semantic_id(),
+                                conversion.target_ty.semantic_id()).is_some())
+                        || (conversion.recovery.is_none()
+                            && crate::lower::tensor_float_to_int_conversion(
+                                self.types,
+                                self.interner,
+                                conversion.source_ty.semantic_id(),
+                                conversion.target_ty.semantic_id(),
+                                &conversion.params,
+                            )
+                            .is_some()))
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if crate::lower::tensor_integer_store(self.types, conversion).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)

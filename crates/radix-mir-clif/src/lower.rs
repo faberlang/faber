@@ -77,12 +77,12 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     MemberTest, byte_element, bytes_tensor_conversion, bytes_u64_read,
-    dynamic_collection_conversion, flat_tensor_conversion, is_byte_list, member_tests,
-    numeric_conversion, numeric_tensor_retag, optional_numeric_conversion, sequence_conversion,
-    tensor_array_conversion, tensor_bytes_conversion, tensor_float_conversion,
-    tensor_identity_conversion, tensor_integer_conversion, tensor_integer_store,
-    tensor_representation_conversion, tensor_store_kind_code, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    dynamic_collection_conversion, flat_tensor_conversion, is_byte_list, is_tensor_float_to_int,
+    member_tests, numeric_conversion, numeric_tensor_retag, optional_numeric_conversion,
+    sequence_conversion, tensor_array_conversion, tensor_bytes_conversion, tensor_float_conversion,
+    tensor_float_to_int_conversion, tensor_identity_conversion, tensor_integer_conversion,
+    tensor_integer_store, tensor_representation_conversion, tensor_store_kind_code,
+    u64_to_trapping_int, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -624,12 +624,15 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
         Type::Primitive(Primitive::String) => Some(abi::device::TENSOR_KIND_TEXT),
         // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
         // integer carrier so reductions can widen every term before accumulating.
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16) => {
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::I16)
+        | Type::ModularWord(NumericWidth::I8 | NumericWidth::I16)
+        | Type::SaturatingWord(NumericWidth::I8 | NumericWidth::I16) => {
             Some(abi::device::DENSE_KIND_I64)
         }
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U16) | Type::Bits(BitsWidth::B16) => {
-            Some(abi::device::TENSOR_KIND_U16)
-        }
+        Type::SizedNumeric(Primitive::Int, NumericWidth::U16)
+        | Type::ModularWord(NumericWidth::U16)
+        | Type::SaturatingWord(NumericWidth::U16)
+        | Type::Bits(BitsWidth::B16) => Some(abi::device::TENSOR_KIND_U16),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F16) => {
             Some(abi::device::TENSOR_KIND_F16)
         }

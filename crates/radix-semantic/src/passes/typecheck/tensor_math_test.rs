@@ -197,3 +197,37 @@ fn a_user_function_is_not_lifted_over_a_tensor() {
         "the lifting attempt is one diagnostic, not a cascade: {errors:?}"
     );
 }
+
+#[test]
+fn shaped_rounding_is_uncommitted_whole_number() {
+    // Unconstrained shaped rounding defaults to same-shape signed (ℝ → ℤ).
+    accepts(
+        "functio unconstrained(tensor<f32, [3]> t, vector<f32, magnitudo 3> v, matrix<f32, [2, 2]> m) → vacuum {\n\
+         sit _ yt ← ⌊t⌋\n\
+         sit tensor<numerus, [3]> check_t ← yt\n\
+         sit _ yv ← ⌊v⌋\n\
+         sit vector<numerus, magnitudo 3> check_v ← yv\n\
+         sit _ ym ← ⌊m⌋\n\
+         sit matrix<numerus, [2, 2]> check_m ← ym\n\
+         }",
+    );
+    // Typed integer destinations & store policies materialize directly.
+    accepts(
+        "functio integer_destinations(tensor<f32, [3]> t, vector<f32, magnitudo 3> v, matrix<f32, [2, 2]> m) → vacuum {\n\
+         sit tensor<i32, [3]> ids ← ⌊t⌋\n\
+         sit tensor<saturatus<u8>, [3]> sat ← ⌊t⌋\n\
+         sit tensor<modulus<u8>, [3]> wrap ← ⌊t⌋\n\
+         sit vector<i32, magnitudo 3> iv ← ⌊v⌋\n\
+         sit matrix<i32, [2, 2]> im ← ⌊m⌋\n\
+         }",
+    );
+    // Float destinations and float peers stay float via ℤ ↪ ℝ.
+    accepts(
+        "functio float_peers(tensor<f32, [3]> t, f32 s) → tensor<f32, [3]> {\n\
+         sit tensor<f32, [3]> q ← ⌊t⌋\n\
+         sit tensor<f32, [3]> frac ← t - ⌊t⌋\n\
+         sit tensor<f32, [3]> scaled ← ⌊t / s⌉ * s\n\
+         redde q + frac + scaled\n\
+         }",
+    );
+}

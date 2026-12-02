@@ -77,17 +77,53 @@ impl FunctionLower<'_, '_> {
             };
             return self.tensor_bytes_convert(destination, conversion, argument, plan);
         }
+        if conversion.recovery.is_none()
+            && shape.is_none()
+            && let Some((op, kind)) = super::tensor_float_to_int_conversion(
+                self.state.input.types,
+                Some(self.state.input.interner),
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+                &conversion.params,
+            )
+        {
+            let (handle, _) = self.scalar(argument)?;
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let checked = op == 104
+                && conversion.store.is_none()
+                && self.abi.error_exit().accepts_checked_text_failure();
+            let result = if checked {
+                let result = self
+                    .call_runtime(&abi::device::TENSOR_NARROW_CHECKED, &[handle, kind])?
+                    .ok_or_else(|| Decline::new("tensor narrowing result"))?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+                self.finish_conversion(
+                    result,
+                    Some((failed, Failure::Call(&abi::device::TENSOR_NARROW_FAILURE))),
+                    None,
+                    Rep::Tensor,
+                    None,
+                )?
+            } else {
+                let operation = self.builder.ins().iconst(types::I64, op);
+                self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+                    .ok_or_else(|| Decline::new("tensor narrowing result"))?
+            };
+            return self.finish_collection(destination, (Some(result), Rep::Tensor));
+        }
         if conversion.store.is_none()
             && shape.is_none()
             && (super::tensor_identity_conversion(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
                 conversion.target_ty.semantic_id(),
-            ) || unbounded_numeric_tensor_retag(
-                self.state.input.types,
-                conversion.source_ty.semantic_id(),
-                conversion.target_ty.semantic_id(),
-            ))
+            ) || (conversion.params.is_empty()
+                && unbounded_numeric_tensor_retag(
+                    self.state.input.types,
+                    conversion.source_ty.semantic_id(),
+                    conversion.target_ty.semantic_id(),
+                )))
         {
             let (handle, rep) = self.scalar(argument)?;
             if rep != Rep::Tensor {
@@ -95,8 +131,7 @@ impl FunctionLower<'_, '_> {
             }
             return self.finish_collection(destination, (Some(handle), rep));
         }
-        if conversion.store.is_none()
-            && conversion.params.is_empty()
+        if conversion.params.is_empty()
             && shape.is_none()
             && let Some(kind) = super::tensor_float_conversion(
                 self.state.input.types,

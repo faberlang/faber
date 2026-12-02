@@ -41,6 +41,10 @@ pub(crate) fn rust_name(function: radix_types::MirMathFunction) -> &'static str 
     match function {
         radix_types::MirMathFunction::Expm1 => "exp_m1",
         radix_types::MirMathFunction::Log1p => "ln_1p",
+        radix_types::MirMathFunction::Sign => "signum",
+        radix_types::MirMathFunction::Ceiling => "ceil",
+        radix_types::MirMathFunction::Round => "round_ties_even",
+        radix_types::MirMathFunction::Truncate => "trunc",
         other => other.name(),
     }
 }

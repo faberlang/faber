@@ -4717,10 +4717,6 @@ help = "utere typis elementorum numericis (`{numerus}`, `{fractus}`, aut numeric
 message = "operator `{op}` ad hos typos operandorum non pertinet"
 help = "utere `⋅` pro contractionibus congruentibus vectorum, matricum, aut tensorum; `×` pro vectoribus tridimensionalibus; `⊗` pro duobus vectoribus; aut `⊙` pro aggregatis eiusdem figurae"
 
-[diagnostics.E1158]
-message = "signa rotundandi ad valores tensoris nondum pertinent"
-help = "rotunda quodque elementum per iterationem aut methodum rotundandi scalarem; elevatio per elementum non aedificata est"
-
 [diagnostics.E1159]
 message = "`{op}` pro {kind} duo aggregata accipit"
 help = "cum scalari scribe `*` aut `/`"

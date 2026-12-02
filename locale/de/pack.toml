@@ -4875,10 +4875,6 @@ help = "numerische Elementtypen verwenden ({numerus}, {fractus} oder größenbes
 message = "Operator {op} ist auf diese Operandentypen nicht anwendbar"
 help = "⋅ für kompatible Vektor-, Matrix- oder Tensorkontraktionen, × für 3-Vektoren, ⊗ für zwei Vektoren oder ⊙ für gleich geformte Aggregate verwenden"
 
-[diagnostics.E1158]
-message = "die Rundungssymbole sind auf Tensorwerte noch nicht anwendbar"
-help = "jedes Element mit einer Schleife oder einer skalaren Rundungsmethode runden; das elementweise Lifting ist noch nicht implementiert"
-
 [diagnostics.E1159]
 message = "ein {kind} {op} erwartet zwei Aggregate"
 help = "bei einem Skalar `*` oder `/` schreiben"

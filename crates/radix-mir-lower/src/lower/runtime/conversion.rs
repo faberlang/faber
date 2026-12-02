@@ -83,6 +83,84 @@ impl FunctionBuilder<'_> {
         {
             return self.lower_tensor_to_matrix_conversio(source, target, ty, expr.span);
         }
+        if recovery.is_none() {
+            match (
+                self.normalized_type(source_type_id).clone(),
+                self.normalized_type(target).clone(),
+            ) {
+                (Type::Vector(src_elem, _), Type::Vector(dst_elem, width)) if src_elem != dst_elem => {
+                    if let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) {
+                        let src_val = self.lower_expr_value(source)?;
+                        let src_place = self.value_base_place(src_val, source_ty, source.span);
+                        let src_elem_ty = MirType::semantic(src_elem);
+                        let dst_elem_ty = MirType::semantic(dst_elem);
+                        let mut fields = Vec::with_capacity(usize::from(lanes));
+                        for lane in 0..lanes {
+                            let elem = vector_lane_operand(&src_place, lane);
+                            let converted = self.runtime_call_value(
+                                MirIntrinsic::Convert(MirConversion {
+                                    store: implicit.clone(),
+                                    flavor: MirConversionFlavor::Runtime,
+                                    source_ty: src_elem_ty,
+                                    target_ty: dst_elem_ty,
+                                    params: params.to_vec(),
+                                    recovery: None,
+                                    recovery_block: None,
+                                    struct_defaults: Vec::new(),
+                                }),
+                                vec![elem],
+                                dst_elem_ty,
+                                expr.span,
+                            );
+                            fields.push(MirAggregateItem::Operand(converted));
+                        }
+                        return Some(self.construct_temp(
+                            MirAggregateKind::Vector,
+                            MirAggregateFields::Ordered(fields),
+                            ty,
+                            expr.span,
+                        ));
+                    }
+                }
+                (Type::Matrix(src_elem, _), Type::Matrix(dst_elem, shape)) if src_elem != dst_elem => {
+                    if let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) {
+                        let src_val = self.lower_expr_value(source)?;
+                        let src_place = self.value_base_place(src_val, source_ty, source.span);
+                        let src_elem_ty = MirType::semantic(src_elem);
+                        let dst_elem_ty = MirType::semantic(dst_elem);
+                        let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
+                        for row in 0..rows {
+                            for column in 0..columns {
+                                let elem = matrix_cell_operand(&src_place, row, column);
+                                let converted = self.runtime_call_value(
+                                    MirIntrinsic::Convert(MirConversion {
+                                        store: implicit.clone(),
+                                        flavor: MirConversionFlavor::Runtime,
+                                        source_ty: src_elem_ty,
+                                        target_ty: dst_elem_ty,
+                                        params: params.to_vec(),
+                                        recovery: None,
+                                        recovery_block: None,
+                                        struct_defaults: Vec::new(),
+                                    }),
+                                    vec![elem],
+                                    dst_elem_ty,
+                                    expr.span,
+                                );
+                                fields.push(MirAggregateItem::Operand(converted));
+                            }
+                        }
+                        return Some(self.construct_temp(
+                            MirAggregateKind::Matrix,
+                            MirAggregateFields::Ordered(fields),
+                            ty,
+                            expr.span,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
         if recovery.is_none()
             && matches!(self.normalized_type(target), Type::Vector(_, _))
             && let HirExpressionKind::Array(elements) = &source.kind

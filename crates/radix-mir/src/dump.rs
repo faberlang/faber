@@ -803,6 +803,11 @@ fn tensor_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Expm1 => "tensor_math_expm1",
         MirMathFunction::Log1p => "tensor_math_log1p",
         MirMathFunction::Rsqrt => "tensor_math_rsqrt",
+        MirMathFunction::Sign => "tensor_math_sign",
+        MirMathFunction::Floor => "tensor_math_floor",
+        MirMathFunction::Ceiling => "tensor_math_ceiling",
+        MirMathFunction::Round => "tensor_math_round",
+        MirMathFunction::Truncate => "tensor_math_truncate",
     }
 }
 
@@ -833,6 +838,11 @@ fn scalar_math_dump_name(function: radix_types::MirMathFunction) -> &'static str
         MirMathFunction::Expm1 => "scalar_math_expm1",
         MirMathFunction::Log1p => "scalar_math_log1p",
         MirMathFunction::Rsqrt => "scalar_math_rsqrt",
+        MirMathFunction::Sign => "scalar_math_sign",
+        MirMathFunction::Floor => "scalar_math_floor",
+        MirMathFunction::Ceiling => "scalar_math_ceiling",
+        MirMathFunction::Round => "scalar_math_round",
+        MirMathFunction::Truncate => "scalar_math_truncate",
     }
 }
 

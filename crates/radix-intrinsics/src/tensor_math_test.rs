@@ -9,7 +9,14 @@ fn every_lifted_function_has_one_tensor_row_under_its_latin_name() {
     for function in MirMathFunction::ALL {
         let entry = lookup_method(IntrinsicReceiver::Tensor, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no tensor row for {}", function.latin_name()));
-        assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        let expected_return_kind = match function {
+            MirMathFunction::Floor
+            | MirMathFunction::Ceiling
+            | MirMathFunction::Round
+            | MirMathFunction::Truncate => IntrinsicReturnKind::IntFromFloat,
+            _ => IntrinsicReturnKind::SameAsReceiver,
+        };
+        assert_eq!(entry.return_kind, expected_return_kind);
         assert!(entry.params.is_empty() && entry.generic.is_empty());
         assert_eq!(
             mir_collection_op(entry),
@@ -65,7 +72,14 @@ fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
     for function in MirMathFunction::SCALAR {
         let entry = lookup_method(IntrinsicReceiver::Float, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no fractus row for {}", function.latin_name()));
-        assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        let expected_return_kind = match function {
+            MirMathFunction::Floor
+            | MirMathFunction::Ceiling
+            | MirMathFunction::Round
+            | MirMathFunction::Truncate => IntrinsicReturnKind::IntFromFloat,
+            _ => IntrinsicReturnKind::SameAsReceiver,
+        };
+        assert_eq!(entry.return_kind, expected_return_kind);
         assert!(entry.params.is_empty() && entry.generic.is_empty());
         assert_eq!(
             mir_collection_op(entry),
@@ -90,8 +104,17 @@ fn every_scalar_function_has_one_fractus_row_and_no_integer_row() {
         .count();
     assert_eq!(scalar_rows, MirMathFunction::SCALAR.len());
     assert!(!MirMathFunction::SCALAR.contains(&MirMathFunction::Abs));
+    for shaped_only in [
+        MirMathFunction::Sign,
+        MirMathFunction::Floor,
+        MirMathFunction::Ceiling,
+        MirMathFunction::Round,
+        MirMathFunction::Truncate,
+    ] {
+        assert!(!MirMathFunction::SCALAR.contains(&shaped_only));
+    }
     assert_eq!(
         MirMathFunction::SCALAR.len(),
-        MirMathFunction::ALL.len() - 1
+        MirMathFunction::ALL.len() - 6
     );
 }

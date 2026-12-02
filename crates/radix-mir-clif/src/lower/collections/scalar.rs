@@ -244,6 +244,16 @@ impl FunctionLower<'_, '_> {
                 let one = self.builder.ins().f64const(1.0);
                 self.builder.ins().fdiv(one, root)
             }
+            MirMathFunction::Sign => {
+                let one = self.builder.ins().f64const(1.0);
+                let signed = self.builder.ins().fcopysign(one, number);
+                let nan = self.builder.ins().fcmp(FloatCC::Unordered, number, number);
+                self.builder.ins().select(nan, number, signed)
+            }
+            MirMathFunction::Floor => self.builder.ins().floor(number),
+            MirMathFunction::Ceiling => self.builder.ins().ceil(number),
+            MirMathFunction::Round => self.builder.ins().nearest(number),
+            MirMathFunction::Truncate => self.builder.ins().trunc(number),
             // The direct libm imports drop the arena argument a host
             // runtime call takes; the kernel imports the same names.
             MirMathFunction::Exp => self.call_libm_unary("exp", number)?,

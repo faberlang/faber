@@ -5024,10 +5024,6 @@ help = "use numeric element types ({numerus}, {fractus}, or sized numeric)"
 message = "operator {op} does not apply to these operand types"
 help = "use ⋅ for compatible vector, matrix, or tensor contractions; × for 3-vectors; ⊗ for two vectors; or ⊙ for equal-shaped aggregates"
 
-[diagnostics.E1158]
-message = "the rounding glyphs do not apply to tensor values yet"
-help = "round each element with a loop or a scalar rounding method; the per-element lift is not built"
-
 [diagnostics.E1159]
 message = "a {kind} {op} takes two aggregates"
 help = "with a scalar write `*` or `/`"

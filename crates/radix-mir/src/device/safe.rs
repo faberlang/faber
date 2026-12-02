@@ -1717,7 +1717,12 @@ fn is_admitted_recipe_intrinsic(intrinsic: &MirIntrinsic) -> bool {
                         | MirMathFunction::Rsqrt
                         | MirMathFunction::Exp
                         | MirMathFunction::Sin
-                        | MirMathFunction::Cos,
+                        | MirMathFunction::Cos
+                        | MirMathFunction::Sign
+                        | MirMathFunction::Floor
+                        | MirMathFunction::Ceiling
+                        | MirMathFunction::Round
+                        | MirMathFunction::Truncate,
                 )
                 | MirCollectionOp::TensorLdexp
                 | MirCollectionOp::TensorFma,

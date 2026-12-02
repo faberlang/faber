@@ -1399,6 +1399,25 @@ fn list_to_tensor_recovery_and_handler_do_not_trap() {
 }
 
 #[test]
+fn tensor_math_round_refuses_ambient_rounding_mode() {
+    let result = crate::test_support::compile_c(
+        "tensor_math_round_refusal.fab",
+        &crate::test_support::inline(
+            "main {\n    let tensor<f32, [2]> t ← [2.5, -0.5] ↦ tensor<f32, [2]>\n    let tensor<f32, [2]> r ← ⌊t⌉\n    print r.flatten()\n}",
+        ),
+    );
+    assert!(
+        result.output.is_none(),
+        "shaped round must not emit nearbyint"
+    );
+    assert!(
+        result.diagnostics.iter().any(|d| d.is_error()),
+        "expected shaped round refusal diagnostic, got: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn tensor_math_float_lifts_and_fresh_receiver() {
     let body = "main {\n    let tensor<f32, [2]> t ← [1.0, -1.0] ↦ tensor<f32, [2]>\n    print t.sqrt().flatten()\n    print t.abs().exp().flatten()\n    print t.cos().cos().flatten()\n}";
     assert_eq!(

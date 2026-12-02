@@ -410,6 +410,19 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     let bytes = bytes_of_list(&cell.borrow(), span)?;
                     self.convert_octeti_to_tensor(bytes, target_ty, None, params, recovery, span)
                 }
+                Value::Tensor(cell)
+                    if matches!(target, Type::Tensor(_, _))
+                        && self.tensor_needs_element_conversion(source_ty, target_ty, params) =>
+                {
+                    self.convert_tensor_elements(
+                        &cell,
+                        source_ty,
+                        target_ty,
+                        params,
+                        struct_defaults,
+                        span,
+                    )
+                }
                 value => self.convert_to_eager_sequence(
                     value,
                     source_ty,
@@ -450,6 +463,93 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("runtime conversio to {other:?}"),
             )),
         }
+    }
+
+    /// Whether a dense tensor-to-tensor conversion must convert each element rather than
+    /// preserve the existing cell (for example float-to-integer rounding or float-width cast).
+    fn tensor_needs_element_conversion(
+        &self,
+        source_ty: TypeId,
+        target_ty: TypeId,
+        params: &[Symbol],
+    ) -> bool {
+        let src_resolved =
+            self.resolve_conversion_target(self.types.peel_access_marker(source_ty).1);
+        let (Type::Tensor(src_elem, _), Type::Tensor(dst_elem, _)) =
+            (self.types.get(src_resolved), self.types.get(target_ty))
+        else {
+            return false;
+        };
+        let src_elem = self.resolve_conversion_target(*src_elem);
+        let dst_elem = self.resolve_conversion_target(*dst_elem);
+        if src_elem == dst_elem {
+            return false;
+        }
+        !params.is_empty()
+            || matches!(
+                self.types.get(src_elem),
+                Type::Primitive(Primitive::Float)
+                    | Type::SizedNumeric(Primitive::Float, _)
+                    | Type::PolicyFloat(_, _)
+                    | Type::RangedFloat { .. }
+            )
+    }
+
+    /// Elementwise convert a dense tensor to a new dense tensor with `target_ty`'s element type,
+    /// propagating conversion hints (`floor`/`ceil`/`half_even`/`trunc`) to every cell.
+    fn convert_tensor_elements(
+        &mut self,
+        cell: &Rc<RefCell<crate::value::TensorValue>>,
+        source_ty: TypeId,
+        target_ty: TypeId,
+        params: &[Symbol],
+        struct_defaults: &[MirStructFieldDefaults],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
+        let src_resolved =
+            self.resolve_conversion_target(self.types.peel_access_marker(source_ty).1);
+        let (Type::Tensor(src_elem, _), Type::Tensor(dst_elem, _)) = (
+            self.types.get(src_resolved).clone(),
+            self.types.get(target_ty).clone(),
+        ) else {
+            return Err(RunnerError::internal(
+                span,
+                "tensor element conversion type mismatch",
+            ));
+        };
+        let dst_elem_resolved = self.resolve_conversion_target(dst_elem);
+        let saturating_inf_bounds = match self.types.get(dst_elem_resolved) {
+            Type::SaturatingWord(width) => width.integer_range().map(|(lo, hi)| (*width, lo, hi)),
+            Type::RangedInt {
+                policy: radix_types::IntPolicy::Saturating,
+                width,
+                lo,
+                hi,
+            } => Some((*width, *lo, *hi)),
+            _ => None,
+        };
+        let values = self.tensor_logical_values(cell, span)?;
+        let shape = cell.borrow().shape.clone();
+        let mut converted = Vec::with_capacity(values.len());
+        for item in values {
+            if let (Value::Float(v), Some((width, lo, hi))) = (&item, saturating_inf_bounds)
+                && v.is_infinite()
+            {
+                let bound = if v.is_sign_negative() { lo } else { hi };
+                converted.push(saturating_word_result(bound, width));
+                continue;
+            }
+            converted.push(self.convert_to_target(
+                item,
+                src_elem,
+                dst_elem,
+                params,
+                None,
+                struct_defaults,
+                span,
+            )?);
+        }
+        crate::runtime::tensor_value_typed(self.types, converted, Some(dst_elem), shape, span)
     }
 
     /// Build a literal-shape matrix from a flat list or uniformly nested row lists.

@@ -2388,12 +2388,30 @@ fn optional_of(checker: &mut TypeChecker<'_>, inner: TypeId) -> TypeId {
 /// Shape-changing tensor rows publish fresh holes for `tensor_index` to constrain
 /// after argument checking, not final dimensions. Higher-order mapper/reducer rows
 /// have separate dispatch and return `error_type` if they reach this resolver.
-/// Choose the bare scalar result type for a scalar rounding glyph or method call.
+/// Unwrap a policy/ranged float scalar to its bare float representation.
+fn bare_float_scalar(checker: &mut TypeChecker<'_>, ty: TypeId) -> TypeId {
+    let resolved = checker.resolve_inferred_type(ty);
+    match checker.types.get(resolved) {
+        Type::PolicyFloat(_, width) => {
+            let width = *width;
+            checker.types.sized_numeric(Primitive::Float, width)
+        }
+        Type::RangedFloat { .. } => checker.types.ranged_float_base_existing(resolved),
+        _ => resolved,
+    }
+}
+
+/// Choose the bare result type for a scalar or shaped rounding glyph or method call.
 ///
-/// Unconstrained, `Infer`, and `i64` expectations materialize float receivers as `i64`.
-/// Float or non-`i64` integer expectations preserve the receiver's bare float type (or
-/// `d64` for decimal receivers) so `expr_dispatch` can embed or convert without an
-/// intermediate `i64` detour.
+/// For scalar float receivers, unconstrained, `Infer`, and `i64` expectations materialize
+/// as `i64`; float or non-`i64` integer expectations preserve the receiver's bare float
+/// type (or `d64` for decimal receivers) so `expr_dispatch` can embed or convert without
+/// an intermediate `i64` detour.
+///
+/// For shaped float receivers (`tensor`, `vector`, `matrix`), always return the receiver's
+/// shaped bare-float type so the inner `TensorMath`/`RegisterMath` operation stays
+/// float-to-float; `wrap_rounding_result` then applies uncommitted whole-number
+/// materialization (`ℝ → ℤ` with `ℤ ↪ ℝ`) from the enclosing expectation.
 fn resolve_rounding_return_type(
     checker: &mut TypeChecker<'_>,
     receiver_ty: Option<TypeId>,
@@ -2403,6 +2421,23 @@ fn resolve_rounding_return_type(
         return checker.number_type();
     };
     let recv_resolved = checker.resolve_inferred_type(recv_ty);
+    let (_, recv_payload) = checker.types.peel_access_marker(recv_resolved);
+    let recv_payload = checker.peel_nominal_aliases(recv_payload);
+    match checker.types.get(recv_payload).clone() {
+        Type::Tensor(elem, shape) => {
+            let bare = bare_float_scalar(checker, elem);
+            return checker.types.intern(Type::Tensor(bare, shape));
+        }
+        Type::Vector(elem, width) => {
+            let bare = bare_float_scalar(checker, elem);
+            return checker.types.intern(Type::Vector(bare, width));
+        }
+        Type::Matrix(elem, shape) => {
+            let bare = bare_float_scalar(checker, elem);
+            return checker.types.intern(Type::Matrix(bare, shape));
+        }
+        _ => {}
+    }
     if checker.is_decimal_param_type(recv_resolved)
         || matches!(
             checker.types.get(recv_resolved),
@@ -2422,14 +2457,7 @@ fn resolve_rounding_return_type(
             _ => checker.number_type(),
         };
     }
-    let recv_bare = match checker.types.get(recv_resolved) {
-        Type::PolicyFloat(_, width) => {
-            let width = *width;
-            checker.types.sized_numeric(Primitive::Float, width)
-        }
-        Type::RangedFloat { .. } => checker.types.ranged_float_base_existing(recv_resolved),
-        _ => recv_resolved,
-    };
+    let recv_bare = bare_float_scalar(checker, recv_resolved);
     let Some(exp) = expected_ty else {
         return checker.number_type();
     };

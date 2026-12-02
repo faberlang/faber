@@ -4704,10 +4704,6 @@ help = "संख्यात्मक तत्व प्रकार (`{numeru
 message = "ऑपरेटर `{op}` इन ऑपरेंड प्रकारों पर लागू नहीं होता"
 help = "संगत vector, matrix या tensor संकुचन के लिए `⋅`; 3-vector के लिए `×`; दो vector के लिए `⊗`; या समान आकार वाले समुच्चयों के लिए `⊙` उपयोग करें"
 
-[diagnostics.E1158]
-message = "rounding glyph अभी tensor मानों पर लागू नहीं होते"
-help = "प्रत्येक तत्व को लूप या अदिश rounding विधि से round करें; तत्ववार lift अभी बना नहीं है"
-
 [diagnostics.E1159]
 message = "{kind} `{op}` दो समुच्चय लेता है"
 help = "अदिश के साथ `*` या `/` लिखें"

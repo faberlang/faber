@@ -810,6 +810,12 @@ impl TypeChecker<'_> {
             interner.lookup(hint)
         });
         let ty_res = self.resolve_inferred_type(ty);
+        let (_, ty_payload) = self.types.peel_access_marker(ty_res);
+        if let Some(wrapped) =
+            self.wrap_shaped_rounding_result(expr, ty_res, ty_payload, expected, store, hint_name)
+        {
+            return wrapped;
+        }
         let is_d64 = self.is_decimal_param_type(ty_res)
             || matches!(self.types.get(ty_res), Type::Primitive(Primitive::Decimal))
             || matches!(
@@ -884,5 +890,125 @@ impl TypeChecker<'_> {
         };
         expr.ty = Some(target_ty);
         target_ty
+    }
+
+    /// Materialize an uncommitted whole-number shaped rounding call (`ℝ → ℤ` with `ℤ ↪ ℝ`).
+    ///
+    /// - Unconstrained / `Infer` contexts materialize to same-shape `signed`.
+    /// - Same-family float destinations or float peers stay in float with zero integer
+    ///   detour (wrapping in a float-to-float conversion only when the width/policy differs).
+    /// - Integer destinations materialize directly into the target element width & store policy.
+    fn wrap_shaped_rounding_result(
+        &mut self,
+        expr: &mut HirExpression,
+        ty_res: TypeId,
+        ty_payload: TypeId,
+        expected: Option<TypeId>,
+        store: Option<StoreSite>,
+        hint_name: Option<radix_lexer::Symbol>,
+    ) -> Option<TypeId> {
+        #[derive(Copy, Clone)]
+        enum ShapedKind {
+            Tensor(radix_types::IndexId),
+            Vector(radix_types::IndexId),
+            Matrix(radix_types::IndexId),
+        }
+
+        let (kind, recv_elem) = match self.types.get(ty_payload).clone() {
+            Type::Tensor(elem, shape) => (ShapedKind::Tensor(shape), elem),
+            Type::Vector(elem, width) => (ShapedKind::Vector(width), elem),
+            Type::Matrix(elem, shape) => (ShapedKind::Matrix(shape), elem),
+            _ => return None,
+        };
+        let recv_elem = self.resolve_inferred_type(recv_elem);
+        let target_elem = match expected {
+            None => self.number_type(),
+            Some(exp) => {
+                let exp_clean = self.numeric_expected_type(self.resolve_inferred_type(exp));
+                if matches!(self.types.get(exp_clean), Type::Infer(_)) {
+                    self.number_type()
+                } else {
+                    match (kind, self.types.get(exp_clean).clone()) {
+                        (ShapedKind::Tensor(_), Type::Tensor(e, _))
+                        | (ShapedKind::Vector(_), Type::Vector(e, _))
+                        | (ShapedKind::Matrix(_), Type::Matrix(e, _)) => {
+                            let e_clean = self.numeric_expected_type(self.resolve_inferred_type(e));
+                            if matches!(self.types.get(e_clean), Type::Infer(_)) {
+                                self.number_type()
+                            } else if matches!(
+                                self.types.get(e_clean),
+                                Type::PolicyFloat(_, _) | Type::RangedFloat { .. }
+                            ) || self.numeric_shape(e_clean).is_some()
+                            {
+                                e_clean
+                            } else {
+                                self.number_type()
+                            }
+                        }
+                        // An untyped scalar float peer (e.g. `2.0 * ⌊tf32⌋`) or scalar
+                        // policy/ranged float peer keeps the receiver's own float carrier.
+                        (
+                            _,
+                            Type::Primitive(Primitive::Float)
+                            | Type::PolicyFloat(_, _)
+                            | Type::RangedFloat { .. },
+                        ) => recv_elem,
+                        // Scalar numeric peer propagated from binary arithmetic (e.g.
+                        // `t - ⌊t⌋`, `⌊t / s⌉ * s`, `ids + ⌊t⌋`, `1 + ⌊t⌋`).
+                        _ if self.numeric_shape(exp_clean).is_some() => exp_clean,
+                        _ => self.number_type(),
+                    }
+                }
+            }
+        };
+        if self.types.equals(recv_elem, target_elem) {
+            return Some(ty_res);
+        }
+        let target_ty = match kind {
+            ShapedKind::Tensor(shape) => self.types.intern(Type::Tensor(target_elem, shape)),
+            ShapedKind::Vector(width) => self.types.intern(Type::Vector(target_elem, width)),
+            ShapedKind::Matrix(shape) => self.types.intern(Type::Matrix(target_elem, shape)),
+        };
+        let target_is_int = !matches!(
+            self.types.get(target_elem),
+            Type::Primitive(Primitive::Float | Primitive::Decimal)
+                | Type::SizedNumeric(Primitive::Float, _)
+                | Type::PolicyFloat(_, _)
+                | Type::RangedFloat { .. }
+        ) && !matches!(
+            self.types.get(target_elem),
+            Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()
+        ) && !self.is_float_param_type(target_elem)
+            && !self.is_decimal_param_type(target_elem);
+        let params = if target_is_int {
+            hint_name.into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        let source = HirExpression {
+            id: expr.id,
+            kind: std::mem::replace(&mut expr.kind, HirExpressionKind::Error),
+            ty: Some(ty_res),
+            span: expr.span,
+        };
+        expr.id = self.fresh_hir_id();
+        expr.kind = HirExpressionKind::Conversion {
+            source: Box::new(source),
+            target: radix_hir::HirConversionTarget::Type(target_ty),
+            params,
+            recovery: None,
+            route: None,
+            implicit: Some(store.map_or(
+                radix_hir::HirStoreSite {
+                    kind: radix_hir::HirStoreKind::Element,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                },
+                |s| self.hir_store_site(s),
+            )),
+        };
+        expr.ty = Some(target_ty);
+        Some(target_ty)
     }
 }

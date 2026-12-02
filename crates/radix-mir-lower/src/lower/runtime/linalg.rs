@@ -124,6 +124,9 @@ impl FunctionBuilder<'_> {
         method_name: &str,
         arg_count: usize,
     ) -> Option<MirMathFunction> {
+        let method_name = method_name
+            .strip_prefix("__faber_glyph_round:")
+            .unwrap_or(method_name);
         let payload = self.types.get(self.method_receiver_payload_id(receiver_ty));
         let entry = radix_intrinsics::lookup_method_for_type(payload, method_name, arg_count)?;
         match entry.mir_kind {

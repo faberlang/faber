@@ -2657,6 +2657,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                                 let one = self.builder.ins().f64const(1.0);
                                 self.builder.ins().fdiv(one, root)
                             }
+                            MirMathFunction::Sign => {
+                                let one = self.builder.ins().f64const(1.0);
+                                let signed = self.builder.ins().fcopysign(one, wide);
+                                let nan = self.builder.ins().fcmp(FloatCC::Unordered, wide, wide);
+                                self.builder.ins().select(nan, wide, signed)
+                            }
+                            MirMathFunction::Floor => self.builder.ins().floor(wide),
+                            MirMathFunction::Ceiling => self.builder.ins().ceil(wide),
+                            MirMathFunction::Round => self.builder.ins().nearest(wide),
+                            MirMathFunction::Truncate => self.builder.ins().trunc(wide),
                             MirMathFunction::Cbrt => self.libm_unary(self.libm.cbrt, wide),
                             MirMathFunction::Exp => self.libm_unary(self.libm.exp, wide),
                             MirMathFunction::Ln => self.libm_unary(self.libm.ln, wide),

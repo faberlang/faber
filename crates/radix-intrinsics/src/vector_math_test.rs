@@ -11,7 +11,14 @@ fn every_function_has_one_vector_row_under_its_latin_name() {
     for function in MirMathFunction::ALL {
         let entry = lookup_method(IntrinsicReceiver::Vector, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no vector row for {}", function.latin_name()));
-        assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        let expected_return_kind = match function {
+            MirMathFunction::Floor
+            | MirMathFunction::Ceiling
+            | MirMathFunction::Round
+            | MirMathFunction::Truncate => IntrinsicReturnKind::IntFromFloat,
+            _ => IntrinsicReturnKind::SameAsReceiver,
+        };
+        assert_eq!(entry.return_kind, expected_return_kind);
         assert!(entry.params.is_empty() && entry.generic.is_empty());
         assert_eq!(
             entry.mir_kind,
@@ -27,7 +34,14 @@ fn every_function_has_one_matrix_row_under_its_latin_name() {
     for function in MirMathFunction::ALL {
         let entry = lookup_method(IntrinsicReceiver::Matrix, function.latin_name(), 0)
             .unwrap_or_else(|| panic!("no matrix row for {}", function.latin_name()));
-        assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        let expected_return_kind = match function {
+            MirMathFunction::Floor
+            | MirMathFunction::Ceiling
+            | MirMathFunction::Round
+            | MirMathFunction::Truncate => IntrinsicReturnKind::IntFromFloat,
+            _ => IntrinsicReturnKind::SameAsReceiver,
+        };
+        assert_eq!(entry.return_kind, expected_return_kind);
         assert!(entry.params.is_empty() && entry.generic.is_empty());
         assert_eq!(
             entry.mir_kind,

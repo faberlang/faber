@@ -23,7 +23,6 @@ fn is_glyph_diagnostic(id: Option<DiagnosticId>) -> bool {
                 | DiagnosticId::GlyphInnerDimMismatch
                 | DiagnosticId::GlyphOpNumericElementRequired
                 | DiagnosticId::GlyphOperandsUnsupported
-                | DiagnosticId::GlyphRoundingTensorUnsupported
                 | DiagnosticId::GlyphScalarOperand
                 | DiagnosticId::GlyphStaticShapeRequired
                 | DiagnosticId::GlyphTransposeOperandsUnsupported

@@ -1115,19 +1115,8 @@ impl TypeChecker<'_> {
         }
         let method_name = self.method_display_name(*name);
         let method_name = if method_name.strip_prefix("__faber_glyph_round:").is_some() {
-            // Tensor-shaped rounding is not implemented on this path; reject it explicitly
-            // instead of dispatching the scalar rounding intrinsic on a collection.
-            let resolved = self.resolve_inferred_type(receiver_ty);
-            let (_, payload) = self.types.peel_access_marker(resolved);
-            if matches!(
-                self.types.get(payload),
-                Type::Tensor(..) | Type::Matrix(..) | Type::Vector(..)
-            ) {
-                self.invalid_operand_types("glyph_rounding_tensor_unsupported", receiver.span);
-                return self.error_type;
-            }
             // Keep the `__faber_glyph_round:` prefix on `*name` so downstream MIR/HIR
-            // targets distinguish dying rounding glyphs from failable rounding methods.
+            // targets distinguish rounding glyphs from plain method spellings.
             method_name
         } else if method_name == super::tensor_index::GLYPH_TRANSPOSE_METHOD {
             if !explicit_type_args.is_empty() || !args.is_empty() {

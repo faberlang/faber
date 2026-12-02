@@ -130,6 +130,14 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                         Ok(values) => values,
                         Err(error) => return Some(Err(error)),
                     };
+                    // Float-to-integer tensor conversions (for example uncommitted whole-number
+                    // rounding into a typed integer tensor) need runtime rounding/conversion
+                    // rather than an integer-carrier store check.
+                    if self.integer_slot(element).is_some()
+                        && values.iter().any(|v| matches!(v, Value::Float(_)))
+                    {
+                        return None;
+                    }
                     let shape = cell.borrow().shape.clone();
                     let mapped = values
                         .into_iter()

@@ -4875,10 +4875,6 @@ help = "utilisez des types d'éléments numériques ({numerus}, {fractus} ou num
 message = "l'opérateur {op} ne s'applique pas à ces types d'opérandes"
 help = "utilisez ⋅ pour des contractions compatibles de vecteurs, matrices ou tenseurs ; × pour des vecteurs de dimension 3 ; ⊗ pour deux vecteurs ; ou ⊙ pour des agrégats de même forme"
 
-[diagnostics.E1158]
-message = "les glyphes d'arrondi ne s'appliquent pas encore aux valeurs de tenseur"
-help = "arrondissez chaque élément avec une boucle ou une méthode d'arrondi scalaire ; l'élévation élément par élément n'est pas encore implémentée"
-
 [diagnostics.E1159]
 message = "un {kind} {op} prend deux agrégats"
 help = "avec un scalaire, écrivez `*` ou `/`"

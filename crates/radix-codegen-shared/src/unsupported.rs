@@ -184,6 +184,9 @@ pub fn lifted_tensor_math(
     receiver_ty: Option<radix_types::TypeId>,
     method_name: &str,
 ) -> Option<radix_types::MirMathFunction> {
+    let method_name = method_name
+        .strip_prefix("__faber_glyph_round:")
+        .unwrap_or(method_name);
     let function = radix_types::MirMathFunction::from_latin_name(method_name)?;
     let mut id = receiver_ty?;
     loop {

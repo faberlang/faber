@@ -833,6 +833,73 @@ pub(crate) fn tensor_integer_conversion(
     }
 }
 
+/// Whether `source ↦ target` is a same-shape float-to-integer tensor conversion under
+/// trapping, saturating, or wrapping destination policy.
+pub(crate) fn is_tensor_float_to_int(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    tensor_float_to_int_elements(table, source, target).is_some()
+}
+
+/// Elementwise float-to-integer tensor conversion target metadata (`policy`, `store_kind_code`),
+/// covering trapping, saturating, and wrapping fixed-width integer destinations.
+fn tensor_float_to_int_elements(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<(IntPolicy, i64)> {
+    let (Type::Tensor(from, from_shape), Type::Tensor(to, to_shape)) =
+        (resolve(table, source), resolve(table, target))
+    else {
+        return None;
+    };
+    if !table.index_equals(*from_shape, *to_shape) {
+        return None;
+    }
+    match (num_of(table, *from)?.bare_float(), num_of(table, *to)?) {
+        (Num::Float(NumericWidth::F32 | NumericWidth::F64), Num::Int(to_int)) if !to_int.ranged => {
+            Some((to_int.policy, tensor_store_kind_code(table, *to)?))
+        }
+        _ => None,
+    }
+}
+
+/// Classify a same-shape float-to-integer tensor conversion (with optional rounding hint and
+/// trapping, saturating, or wrapping destination policy) into its `(TENSOR_MAP op, kind)` pair.
+pub(crate) fn tensor_float_to_int_conversion(
+    table: &TypeTable,
+    interner: Option<&radix_lexer::Interner>,
+    source: TypeId,
+    target: TypeId,
+    params: &[radix_lexer::Symbol],
+) -> Option<(i64, i64)> {
+    let (policy, kind) = tensor_float_to_int_elements(table, source, target)?;
+    let rounding = match params {
+        [] => Rounding::Trunc,
+        [hint] => match interner?.resolve(*hint) {
+            "trunc" => Rounding::Trunc,
+            "floor" => Rounding::Floor,
+            "ceil" => Rounding::Ceil,
+            "half_even" => Rounding::HalfEven,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let op = match (policy, rounding) {
+        (IntPolicy::Trap, Rounding::Trunc) => 104,
+        (IntPolicy::Trap, Rounding::Floor) => 110,
+        (IntPolicy::Trap, Rounding::Ceil) => 111,
+        (IntPolicy::Trap, Rounding::HalfEven) => 112,
+        (IntPolicy::Saturate, Rounding::Trunc) => 113,
+        (IntPolicy::Saturate, Rounding::Floor) => 114,
+        (IntPolicy::Saturate, Rounding::Ceil) => 115,
+        (IntPolicy::Saturate, Rounding::HalfEven) => 116,
+        (IntPolicy::Wrap, Rounding::Trunc) => 117,
+        (IntPolicy::Wrap, Rounding::Floor) => 118,
+        (IntPolicy::Wrap, Rounding::Ceil) => 119,
+        (IntPolicy::Wrap, Rounding::HalfEven) => 120,
+    };
+    Some((op, kind))
+}
+
 /// Dense/sparse representation-only conversions share a cell, as on the runner. Different
 /// element carriers are deliberately not admitted by this identity plan.
 pub(crate) fn tensor_identity_conversion(
@@ -948,8 +1015,12 @@ pub(crate) fn tensor_integer_store(
 /// the widened backing every other tensor operation uses.
 pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I8) => Some(abi::device::TENSOR_KIND_I8),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I16) => Some(abi::device::TENSOR_KIND_I16),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I8)
+        | Type::ModularWord(NumericWidth::I8)
+        | Type::SaturatingWord(NumericWidth::I8) => Some(abi::device::TENSOR_KIND_I8),
+        Type::SizedNumeric(Primitive::Int, NumericWidth::I16)
+        | Type::ModularWord(NumericWidth::I16)
+        | Type::SaturatingWord(NumericWidth::I16) => Some(abi::device::TENSOR_KIND_I16),
         _ => super::tensor_kind_code(table, element),
     }
 }
