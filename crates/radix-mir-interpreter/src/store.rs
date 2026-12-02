@@ -446,19 +446,17 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         value: &Value,
         span: Span,
     ) -> Option<Result<Value, RunnerError>> {
-        let (carrier, scale) = crate::decimal::parts(value)?;
-        Some(
-            match crate::decimal::store_carrier_for_width(carrier, scale, width) {
-                Some(stored) => Ok(crate::decimal::stored_value(stored, width)),
-                None => Err(self.store_trap(
-                    site,
-                    crate::decimal::format(carrier, scale),
-                    carrier < 0,
-                    width,
-                    span,
-                )),
-            },
-        )
+        let rendered = crate::decimal::format_value(value)?;
+        Some(match crate::decimal::store_value_for_width(value, width) {
+            Some(stored) => Ok(crate::decimal::stored_value(stored, width)),
+            None => Err(self.store_trap(
+                site,
+                rendered,
+                crate::decimal::is_negative(value),
+                width,
+                span,
+            )),
+        })
     }
 
     /// Policy, width and, for a ranged cell, the inclusive range of an integer slot (`None` range:

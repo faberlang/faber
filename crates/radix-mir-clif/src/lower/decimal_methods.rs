@@ -45,6 +45,9 @@ impl FunctionLower<'_, '_> {
         let result = match op {
             MirCollectionOp::Absolute => self.decimal_absolute(handle)?,
             MirCollectionOp::Signum => self.decimal_signum(handle)?,
+            MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Sqrt) => {
+                self.decimal_sqrt(handle)?
+            }
             MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
                 self.decimal_extremum(op, args, handle)?
             }
@@ -128,6 +131,12 @@ impl FunctionLower<'_, '_> {
         self.decimal_operand(sign, Rep::Int, false)
     }
 
+    /// Emit half-even decimal square root at the operand's own scale via the host runtime.
+    fn decimal_sqrt(&mut self, handle: Value) -> Lowered<Value> {
+        self.call_runtime(&abi::DEC_SQRT, &[handle])?
+            .ok_or_else(|| Decline::new("decimal sqrt result"))
+    }
+
     /// Select one of two exact decimal values for minimum or maximum, choosing `other` on ties.
     ///
     /// `op` must be minimum or maximum; the caller enforces this, since all non-minimum operations
@@ -188,3 +197,7 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("decimal rounding result"))
     }
 }
+
+#[cfg(test)]
+#[path = "decimal_methods_test.rs"]
+mod tests;

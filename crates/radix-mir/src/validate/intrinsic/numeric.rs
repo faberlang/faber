@@ -101,6 +101,7 @@ impl Validator<'_, '_> {
 
     pub(super) fn validate_scalar_math(
         &mut self,
+        function: radix_types::MirMathFunction,
         first_arg_ty: Option<MirType>,
         call: &MirRuntimeCall,
         span: Span,
@@ -108,6 +109,21 @@ impl Validator<'_, '_> {
         let Some(receiver_ty) = first_arg_ty else {
             return;
         };
+        if function == radix_types::MirMathFunction::Sqrt
+            && matches!(
+                self.type_kind(receiver_ty),
+                Type::Primitive(Primitive::Decimal)
+                    | Type::SizedNumeric(Primitive::Int, NumericWidth::D64)
+            )
+        {
+            self.require_exact(
+                call.return_ty,
+                receiver_ty,
+                span,
+                "scalar math result type mismatch",
+            );
+            return;
+        }
         if !self.is_float_type(receiver_ty) {
             self.error(span, "scalar math receiver is not fractus");
             return;

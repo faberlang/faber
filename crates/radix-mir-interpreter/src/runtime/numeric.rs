@@ -79,30 +79,41 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         if self.operand_decimal_width(receiver).is_some() {
             let value = self.eval_operand(receiver, span)?;
-            let Some((s, scale_digits)) = crate::decimal::parts(&value) else {
+            let whole = if let Some((s, scale_digits)) = crate::decimal::parts(&value)
+                && let Some(sc) = crate::decimal::pow10(scale_digits)
+            {
+                match op {
+                    radix_types::MirCollectionOp::Floor => s.div_euclid(sc),
+                    radix_types::MirCollectionOp::Ceiling => (s + sc - 1).div_euclid(sc),
+                    radix_types::MirCollectionOp::Round => {
+                        let q = s / sc;
+                        let r = s % sc;
+                        let abs_r = r.abs();
+                        let half = sc / 2;
+                        if abs_r > half || (abs_r == half && q % 2 != 0) {
+                            q + r.signum()
+                        } else {
+                            q
+                        }
+                    }
+                    radix_types::MirCollectionOp::Truncate => s / sc,
+                    _ => return Err(RunnerError::internal(span, "non-rounding decimal op")),
+                }
+            } else if let Some((wide, scale_digits)) = crate::decimal::wide_parts(&value) {
+                let mode = match op {
+                    radix_types::MirCollectionOp::Floor => 0,
+                    radix_types::MirCollectionOp::Ceiling => 1,
+                    radix_types::MirCollectionOp::Round => 2,
+                    radix_types::MirCollectionOp::Truncate => 3,
+                    _ => return Err(RunnerError::internal(span, "non-rounding decimal op")),
+                };
+                crate::decimal::round_wide_to_i128(&wide, scale_digits, mode)
+                    .ok_or_else(|| RunnerError::internal(span, NUMERUS_OVERFLOW))?
+            } else {
                 return Err(RunnerError::internal(
                     span,
                     "decimal receiver type mismatch",
                 ));
-            };
-            let sc = crate::decimal::pow10(scale_digits)
-                .ok_or_else(|| RunnerError::internal(span, NUMERUS_OVERFLOW))?;
-            let whole = match op {
-                radix_types::MirCollectionOp::Floor => s.div_euclid(sc),
-                radix_types::MirCollectionOp::Ceiling => (s + sc - 1).div_euclid(sc),
-                radix_types::MirCollectionOp::Round => {
-                    let q = s / sc;
-                    let r = s % sc;
-                    let abs_r = r.abs();
-                    let half = sc / 2;
-                    if abs_r > half || (abs_r == half && q % 2 != 0) {
-                        q + r.signum()
-                    } else {
-                        q
-                    }
-                }
-                radix_types::MirCollectionOp::Truncate => s / sc,
-                _ => return Err(RunnerError::internal(span, "non-rounding decimal op")),
             };
             let return_dec_width = match self.types.get(return_ty.semantic_id()) {
                 Type::Primitive(Primitive::Decimal) => Some(NumericWidth::D64),
@@ -156,6 +167,21 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             == Some(NumericWidth::Inf)
         {
             return self.inf_extremum(args, span, take_greater);
+        }
+        if self.resolve_int_width(return_ty).is_decimal() {
+            let [left, right] = args else {
+                return Err(RunnerError::internal(span, "numeric pair arity"));
+            };
+            let left = self.eval_operand(left, span)?;
+            let right = self.eval_operand(right, span)?;
+            let ordering = crate::decimal::compare_values(&left, &right)
+                .ok_or_else(|| RunnerError::internal(span, "decimal extremum type mismatch"))?;
+            let pick_left = if take_greater {
+                ordering.is_gt()
+            } else {
+                ordering.is_lt()
+            };
+            return Ok(if pick_left { left } else { right });
         }
         let [left, right] = args else {
             return Err(RunnerError::internal(span, "numeric pair arity"));

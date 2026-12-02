@@ -35,12 +35,7 @@ pub fn decimal_scale_factor(width: NumericWidth) -> Option<i128> {
 /// This is an arithmetic building block; callers still own domain diagnostics.
 #[must_use]
 pub fn d64_sqrt_carrier(carrier: i64) -> Option<i64> {
-    let scaled = u128::try_from(carrier).ok()? * 100_000_000;
-    let root = scaled.isqrt();
-    // Compare to the exact half-unit midpoint without floating-point rounding.
-    let midpoint = 2 * root + 1;
-    let above_midpoint = 4 * scaled > midpoint * midpoint;
-    Some((root + u128::from(above_midpoint)) as i64)
+    radix_runtime_contract::decimal::sqrt_d64_carrier(carrier)
 }
 
 /// Carrier integer type spelling for a decimal width.
@@ -312,6 +307,16 @@ fn carries_exact_decimal(expr: &HirExpression, types: &TypeTable, interner: &Int
     if let Some((receiver, arg, _)) = decimal_extremum_operands(expr, types, interner) {
         return carries_exact_decimal(receiver, types, interner)
             || carries_exact_decimal(arg, types, interner);
+    }
+    if let HirExpressionKind::MethodCall(receiver, name, _, args, _) = &expr.kind
+        && args.is_empty()
+        && decimal_expr_width(receiver, types).is_some()
+        && matches!(
+            radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(*name)),
+            Some(radix_intrinsics::IntrinsicId::Sqrt)
+        )
+    {
+        return carries_exact_decimal(receiver, types, interner);
     }
     radix_hir::tails::branch_tails(expr)
         .into_iter()

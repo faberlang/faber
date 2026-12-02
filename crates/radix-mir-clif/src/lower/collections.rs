@@ -65,7 +65,8 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::Floor
                 | MirCollectionOp::Ceiling
                 | MirCollectionOp::Round
-                | MirCollectionOp::Truncate,
+                | MirCollectionOp::Truncate
+                | MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Sqrt),
                 Rep::Dec,
             ) => self.collection_decimal(destination, op, args, handle),
             (

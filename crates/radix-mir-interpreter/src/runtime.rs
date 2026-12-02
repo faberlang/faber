@@ -1018,14 +1018,24 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 Ok(Value::Str(text.replace(from.as_str(), to.as_str()).into()))
             }
-            MirCollectionOp::Absolute => self.map_numeric(
-                args,
-                span,
-                return_ty,
-                f64::abs,
-                i128::abs,
-                Some(handroll::Magnus::abs),
-            ),
+            MirCollectionOp::Absolute => {
+                if self.resolve_int_width(return_ty).is_decimal() {
+                    let [receiver] = args else {
+                        return Err(RunnerError::internal(span, "numeric collection arity"));
+                    };
+                    let value = self.eval_operand(receiver, span)?;
+                    super::decimal::abs(&value, span)
+                } else {
+                    self.map_numeric(
+                        args,
+                        span,
+                        return_ty,
+                        f64::abs,
+                        i128::abs,
+                        Some(handroll::Magnus::abs),
+                    )
+                }
+            }
             MirCollectionOp::Signum => {
                 if self.resolve_int_width(return_ty).is_decimal() {
                     let [receiver] = args else {
@@ -2129,6 +2139,7 @@ fn value_needs_tensor_escape_preparation(value: &Value) -> bool {
         | Value::Magnus(_)
         | Value::Float(_)
         | Value::Dec(..)
+        | Value::DecWide(..)
         | Value::Bool(_)
         | Value::Str(_)
         | Value::Ascii(_)
@@ -2522,6 +2533,10 @@ pub(crate) fn format_value(
         (Value::Dec(carrier, scale), FormatSpec::Layout(layout)) => {
             Ok(render_decimal(*carrier, *scale, &layout))
         }
+        (Value::DecWide(carrier, scale), FormatSpec::Layout(layout)) => Ok(render_text(
+            &crate::decimal::format_wide(carrier, *scale),
+            &layout,
+        )),
         (Value::Int(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
         (Value::UInt(v), FormatSpec::Layout(layout)) => Ok(render_integer(i128::from(*v), &layout)),
         // Render arbitrary-precision integer digits without rounding.

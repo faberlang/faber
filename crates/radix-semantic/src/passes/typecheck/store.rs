@@ -1046,6 +1046,13 @@ impl TypeChecker<'_> {
             {
                 self.carries_exact_decimal(receiver) || self.carries_exact_decimal(&args[0].expr)
             }
+            // `sqrt` computes at the receiver's own scale without rounding to scale 8,
+            // so its result remains an unrounded intermediate whenever the receiver is one.
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if args.is_empty() && self.is_sqrt_method(*name) =>
+            {
+                self.carries_exact_decimal(receiver)
+            }
             _ => radix_hir::tails::branch_tails(expr)
                 .into_iter()
                 .any(|tail| self.carries_exact_decimal(tail)),
@@ -1060,6 +1067,16 @@ impl TypeChecker<'_> {
                 Some(
                     radix_intrinsics::IntrinsicId::Minimum | radix_intrinsics::IntrinsicId::Maximum
                 )
+            )
+        })
+    }
+
+    /// Whether `name` is the canonical (post-typecheck) `sqrt` method symbol.
+    fn is_sqrt_method(&self, name: Symbol) -> bool {
+        self.interner.is_some_and(|interner| {
+            matches!(
+                radix_intrinsics::IntrinsicId::from_canonical_key(interner.resolve(name)),
+                Some(radix_intrinsics::IntrinsicId::Sqrt)
             )
         })
     }

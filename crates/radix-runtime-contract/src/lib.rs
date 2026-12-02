@@ -42,6 +42,8 @@ pub const D64_SCALE: i64 = 100_000_000;
 
 /// C-layout ABI shape declarations shared by the Cranelift leaf route.
 pub mod clif_shapes;
+/// Pure decimal carrier square-root math shared by compiler and runtime crates.
+pub mod decimal;
 /// Scalar display rules shared by the interpreter and emitted Rust text.
 pub mod display;
 /// The per-locale words a program prints for booleans, none, and tuples.

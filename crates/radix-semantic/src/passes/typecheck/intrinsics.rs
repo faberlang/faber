@@ -162,9 +162,18 @@ fn receiver_families_for_id(
     payload_ty: TypeId,
     resolved: &Type,
 ) -> &'static [IntrinsicReceiver] {
-    if checker.is_float_param_type(payload_ty)
+    if matches!(
+        resolved,
+        Type::Primitive(Primitive::Decimal)
+            | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::D64)
+    ) {
+        &[
+            IntrinsicReceiver::Decimal,
+            IntrinsicReceiver::Float,
+            IntrinsicReceiver::Numeric,
+        ]
+    } else if checker.is_float_param_type(payload_ty)
         || checker.is_decimal_param_type(payload_ty)
-        || matches!(resolved, Type::Primitive(Primitive::Decimal))
         || matches!(
             resolved,
             Type::SizedNumeric(Primitive::Int, width) if width.is_decimal()

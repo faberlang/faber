@@ -250,6 +250,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
     }
 
     /// Apply host f64 math, rounding to declared width; domain misses yield NaN.
+    /// Decimal `sqrt` routes to exact scaled half-even decimal math instead.
     pub(super) fn scalar_math(
         &mut self,
         function: MirMathFunction,
@@ -260,6 +261,10 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let [receiver] = args else {
             return Err(RunnerError::internal(span, "scalar math arity"));
         };
+        if function == MirMathFunction::Sqrt && self.resolve_int_width(return_ty).is_decimal() {
+            let value = self.eval_operand(receiver, span)?;
+            return crate::decimal::sqrt(&value, span);
+        }
         let number = match self.eval_operand(receiver, span)? {
             Value::Float(number) => number,
             Value::Int(number) => number as f64,

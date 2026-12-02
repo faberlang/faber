@@ -33,6 +33,8 @@ pub const STORED_SCALE: u32 = 8;
 const OVERFLOW: &str = radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
 /// Runtime trap text for zero divisors or unrepresentable division intermediates.
 const DIVISION: &str = trap_text::NUMERUS_DIVISION_FAILED;
+/// Internal error text when a decimal helper receives a non-decimal operand carrier.
+const INVALID_OPERAND: &str = "decimal operand requires scaled numerus";
 
 /// Return the positive `i128` scale factor `10^digits`.
 ///
@@ -45,14 +47,94 @@ pub fn pow10(digits: u32) -> Option<i128> {
 /// Extract decimal carrier and fractional-digit count without normalizing the value.
 ///
 /// `Int` is interpreted at scale eight and `Dec` keeps its own scale. Returns `None` for every
-/// other carrier; the caller must establish decimal semantic type before treating an `Int` this
-/// way. A returned pair represents `carrier * 10^-scale`.
+/// other carrier (including `DecWide`, whose carrier exceeds `i128`); use [`wide_parts`] when
+/// arbitrary-precision intermediates must also be handled. A returned pair represents
+/// `carrier * 10^-scale`.
 pub fn parts(value: &crate::Value) -> Option<(i128, u32)> {
     match value {
         crate::Value::Int(v) => Some((i128::from(*v), STORED_SCALE)),
         crate::Value::Dec(carrier, scale) => Some((*carrier, *scale)),
         _ => None,
     }
+}
+
+/// Extract any decimal carrier (`Int`, `Dec`, or `DecWide`) as an unbounded `Magnus` and scale.
+pub fn wide_parts(value: &crate::Value) -> Option<(handroll::Magnus, u32)> {
+    match value {
+        crate::Value::Int(v) => Some((handroll::Magnus::from_i64(*v), STORED_SCALE)),
+        crate::Value::Dec(carrier, scale) => Some((handroll::Magnus::from_i128(*carrier), *scale)),
+        crate::Value::DecWide(carrier, scale) => Some(((**carrier).clone(), *scale)),
+        _ => None,
+    }
+}
+
+/// Whether a decimal carrier (`Int`, `Dec`, or `DecWide`) is strictly negative.
+#[must_use]
+pub fn is_negative(value: &crate::Value) -> bool {
+    match value {
+        crate::Value::Int(v) => *v < 0,
+        crate::Value::Dec(carrier, _) => *carrier < 0,
+        crate::Value::DecWide(carrier, _) => carrier.is_negative(),
+        _ => false,
+    }
+}
+
+/// Encode an arbitrary-precision `carrier * 10^-scale` without rounding or changing its value.
+///
+/// Strips trailing zeros while `scale > STORED_SCALE`, then returns `Value::Int` or `Value::Dec`
+/// whenever the reduced carrier fits `i128`, retaining `Value::DecWide` only when it exceeds `i128`.
+pub fn canonical_wide(mut carrier: handroll::Magnus, mut scale: u32) -> crate::Value {
+    if carrier.is_zero() {
+        return crate::Value::Int(0);
+    }
+    let ten = handroll::Magnus::from_u64(10);
+    while scale > STORED_SCALE {
+        let Ok((quotient, remainder)) = carrier.div_mod_floor(&ten) else {
+            break;
+        };
+        if !remainder.is_zero() {
+            break;
+        }
+        carrier = quotient;
+        scale -= 1;
+    }
+    if let Some(narrow) = carrier.to_i128() {
+        return canonical(narrow, scale);
+    }
+    crate::Value::DecWide(std::rc::Rc::new(carrier), scale)
+}
+
+fn pow10_wide(digits: u64) -> Option<handroll::Magnus> {
+    handroll::Magnus::from_u64(10)
+        .potentia(&handroll::Magnus::from_u64(digits))
+        .ok()
+}
+
+/// Exact `numerator / denominator` rounded half-even; returns `None` if `denominator == 0`.
+fn round_half_even_wide(
+    numerator: &handroll::Magnus,
+    denominator: &handroll::Magnus,
+) -> Option<handroll::Magnus> {
+    let (floor, rest) = numerator.div_mod_floor(denominator).ok()?;
+    if rest.is_zero() {
+        return Some(floor);
+    }
+    let twice = &rest.abs() + &rest.abs();
+    let one = handroll::Magnus::one();
+    Some(match twice.cmp(&denominator.abs()) {
+        Ordering::Greater => floor + one,
+        Ordering::Equal if floor.is_odd() => floor + one,
+        _ => floor,
+    })
+}
+
+/// `carrier / 10^shift` rounded half-even without allocating huge powers of ten when the result is zero.
+fn round_half_even_pow10_wide(carrier: &handroll::Magnus, shift: u64) -> Option<handroll::Magnus> {
+    let digits_bound = carrier.bit_len() * 30_103 / 100_000 + 1;
+    if carrier.is_zero() || shift > digits_bound {
+        return Some(handroll::Magnus::zero());
+    }
+    round_half_even_wide(carrier, &pow10_wide(shift)?)
 }
 
 /// Encode `carrier * 10^-scale` without rounding or changing its numeric value.
@@ -122,11 +204,11 @@ pub fn binop(
     op: MirBinOp,
     span: Span,
 ) -> Result<crate::Value, RunnerError> {
+    if matches!(left, crate::Value::DecWide(..)) || matches!(right, crate::Value::DecWide(..)) {
+        return binop_wide(left, right, op, span);
+    }
     let (Some(a), Some(b)) = (parts(left), parts(right)) else {
-        return Err(RunnerError::internal(
-            span,
-            "decimal operand requires scaled numerus",
-        ));
+        return Err(RunnerError::internal(span, INVALID_OPERAND));
     };
     let overflow = || RunnerError::internal(span, OVERFLOW);
     let (carrier, scale) = match op {
@@ -174,11 +256,83 @@ pub fn binop(
     Ok(canonical(carrier, scale))
 }
 
+fn binop_wide(
+    left: &crate::Value,
+    right: &crate::Value,
+    op: MirBinOp,
+    span: Span,
+) -> Result<crate::Value, RunnerError> {
+    let (Some((la, ls)), Some((rb, rs))) = (wide_parts(left), wide_parts(right)) else {
+        return Err(RunnerError::internal(span, INVALID_OPERAND));
+    };
+    let overflow = || RunnerError::internal(span, OVERFLOW);
+    let align_wide = || -> Result<(handroll::Magnus, handroll::Magnus, u32), RunnerError> {
+        let scale = ls.max(rs);
+        let x = if la.is_zero() || ls == scale {
+            la.clone()
+        } else {
+            &la * &pow10_wide(u64::from(scale - ls)).ok_or_else(overflow)?
+        };
+        let y = if rb.is_zero() || rs == scale {
+            rb.clone()
+        } else {
+            &rb * &pow10_wide(u64::from(scale - rs)).ok_or_else(overflow)?
+        };
+        Ok((x, y, scale))
+    };
+    let (carrier, scale) = match op {
+        MirBinOp::Add => {
+            let (x, y, scale) = align_wide()?;
+            (x + y, scale)
+        }
+        MirBinOp::Sub => {
+            let (x, y, scale) = align_wide()?;
+            (x - y, scale)
+        }
+        MirBinOp::Mul => (la * rb, ls.checked_add(rs).ok_or_else(overflow)?),
+        MirBinOp::Div => {
+            if rb.is_zero() {
+                return Err(RunnerError::internal(span, DIVISION));
+            }
+            let scale = ls.max(rs);
+            if la.is_zero() {
+                return Ok(canonical(0, scale));
+            }
+            let shift = u64::from(scale - ls) + u64::from(rs);
+            let numerator =
+                &la * &pow10_wide(shift).ok_or_else(|| RunnerError::internal(span, DIVISION))?;
+            let quotient = round_half_even_wide(&numerator, &rb)
+                .ok_or_else(|| RunnerError::internal(span, DIVISION))?;
+            (quotient, scale)
+        }
+        MirBinOp::Mod => {
+            let (x, y, scale) = align_wide()?;
+            if y.is_zero() {
+                return Err(RunnerError::internal(span, DIVISION));
+            }
+            let rest = x
+                .mod_floor(&y)
+                .map_err(|_| RunnerError::internal(span, DIVISION))?;
+            (rest, scale)
+        }
+        _ => {
+            return Err(RunnerError::internal(
+                span,
+                "invalid decimal arithmetic operator",
+            ));
+        }
+    };
+    Ok(canonical_wide(carrier, scale))
+}
+
 /// Negate a decimal carrier exactly and canonicalize its representation.
 ///
 /// # Errors
 /// Returns an internal error for a nondecimal carrier or for negating `i128::MIN`.
 pub fn neg(value: &crate::Value, span: Span) -> Result<crate::Value, RunnerError> {
+    if let crate::Value::DecWide(carrier, scale) = value {
+        return Ok(canonical_wide(-((**carrier).clone()), *scale));
+    }
     let (carrier, scale) =
         parts(value).ok_or_else(|| RunnerError::internal(span, "negation type mismatch"))?;
     let carrier = carrier
@@ -187,17 +341,90 @@ pub fn neg(value: &crate::Value, span: Span) -> Result<crate::Value, RunnerError
     Ok(canonical(carrier, scale))
 }
 
+/// Exact absolute value of a decimal carrier (`Int`, `Dec`, or `DecWide`).
+///
+/// # Errors
+/// Returns an internal error unless `value` is a decimal carrier.
+pub fn abs(value: &crate::Value, span: Span) -> Result<crate::Value, RunnerError> {
+    if let crate::Value::DecWide(carrier, scale) = value {
+        return Ok(canonical_wide(carrier.abs(), *scale));
+    }
+    let (carrier, scale) = parts(value)
+        .ok_or_else(|| RunnerError::internal(span, "decimal receiver type mismatch"))?;
+    if carrier >= 0 {
+        return Ok(canonical(carrier, scale));
+    }
+    match carrier.checked_neg() {
+        Some(positive) => Ok(canonical(positive, scale)),
+        None => Ok(canonical_wide(
+            handroll::Magnus::from_i128(carrier).abs(),
+            scale,
+        )),
+    }
+}
+
 /// The decimal sign of a receiver: `-1`, `0`, or `1` exactly.
 ///
 /// A stored `d64` carrier is scale eight, so the sign must not be returned as a carrier `±1`
 /// (which would mean `±10^-8`); the result is constructed at scale zero and canonicalized.
 ///
 /// # Errors
-/// Returns an internal error unless `value` is an `Int` or `Dec` decimal carrier.
+/// Returns an internal error unless `value` is an `Int`, `Dec`, or `DecWide` decimal carrier.
 pub fn signum(value: &crate::Value, span: Span) -> Result<crate::Value, RunnerError> {
+    if let crate::Value::DecWide(carrier, _) = value {
+        return Ok(canonical(i128::from(carrier.signum()), 0));
+    }
     let (carrier, _scale) = parts(value)
         .ok_or_else(|| RunnerError::internal(span, "decimal receiver type mismatch"))?;
     Ok(canonical(carrier.signum(), 0))
+}
+
+/// Square root of a nonnegative decimal carrier, rounded half-even at the operand's own scale.
+///
+/// Fast-paths `u128` via `radix_runtime_contract::decimal::sqrt_scaled_u128` and falls back to
+/// arbitrary-precision `Magnus` integer square root when `carrier * 10^scale` exceeds `u128` or
+/// when the operand is already `Value::DecWide`. Roots whose reduced carrier exceeds `i128` stay
+/// exact in `Value::DecWide` (matching CLIF's `Num::Big`), so high-scale irrational roots never
+/// overflow the interpreter.
+///
+/// # Errors
+/// Returns an internal error for nondecimal carriers or negative inputs (`SQRT_OF_NEGATIVE_FLOAT`).
+pub fn sqrt(value: &crate::Value, span: Span) -> Result<crate::Value, RunnerError> {
+    if let Some((carrier, scale)) = parts(value) {
+        if carrier < 0 {
+            return Err(RunnerError::internal(
+                span,
+                trap_text::SQRT_OF_NEGATIVE_FLOAT,
+            ));
+        }
+        if carrier == 0 {
+            return Ok(canonical(0, scale));
+        }
+        let magnitude = carrier.unsigned_abs();
+        if let Some(root) = radix_runtime_contract::decimal::sqrt_scaled_u128(magnitude, scale)
+            && let Ok(root_i128) = i128::try_from(root)
+        {
+            return Ok(canonical(root_i128, scale));
+        }
+    }
+    let (carrier, scale) = wide_parts(value)
+        .ok_or_else(|| RunnerError::internal(span, "decimal receiver type mismatch"))?;
+    if carrier.is_negative() {
+        return Err(RunnerError::internal(
+            span,
+            trap_text::SQRT_OF_NEGATIVE_FLOAT,
+        ));
+    }
+    if carrier.is_zero() {
+        return Ok(canonical(0, scale));
+    }
+    let pow10 =
+        pow10_wide(u64::from(scale)).ok_or_else(|| RunnerError::internal(span, OVERFLOW))?;
+    let scaled = carrier * pow10;
+    let root = scaled
+        .isqrt_rounded()
+        .ok_or_else(|| RunnerError::internal(span, trap_text::SQRT_OF_NEGATIVE_FLOAT))?;
+    Ok(canonical_wide(root, scale))
 }
 
 /// Compare two `(carrier, scale)` decimal values without rounding or returning overflow.
@@ -237,6 +464,176 @@ pub fn compare(a: (i128, u32), b: (i128, u32)) -> Ordering {
             }
         }
     }
+}
+
+/// Compare two arbitrary-precision `(carrier, scale)` decimal values exactly.
+#[must_use]
+pub fn compare_wide(a: (&handroll::Magnus, u32), b: (&handroll::Magnus, u32)) -> Ordering {
+    let sign_order = a.0.signum().cmp(&b.0.signum());
+    if sign_order != Ordering::Equal || a.0.is_zero() {
+        return sign_order;
+    }
+    let scale = a.1.max(b.1);
+    let x = if a.1 == scale {
+        a.0.clone()
+    } else if let Some(factor) = pow10_wide(u64::from(scale - a.1)) {
+        a.0 * &factor
+    } else {
+        return if a.0.is_negative() {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+    };
+    let y = if b.1 == scale {
+        b.0.clone()
+    } else if let Some(factor) = pow10_wide(u64::from(scale - b.1)) {
+        b.0 * &factor
+    } else {
+        return if b.0.is_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        };
+    };
+    x.cmp(&y)
+}
+
+/// Compare two decimal runtime values (`Int`, `Dec`, or `DecWide`) exactly.
+#[must_use]
+pub fn compare_values(left: &crate::Value, right: &crate::Value) -> Option<Ordering> {
+    if let (Some(a), Some(b)) = (parts(left), parts(right)) {
+        return Some(compare(a, b));
+    }
+    let (a, sa) = wide_parts(left)?;
+    let (b, sb) = wide_parts(right)?;
+    Some(compare_wide((&a, sa), (&b, sb)))
+}
+
+/// Compare an arbitrary-precision `(carrier, scale)` decimal with an IEEE `f64` by exact cross-product.
+#[must_use]
+pub fn compare_wide_float(carrier: &handroll::Magnus, scale: u32, float: f64) -> Option<Ordering> {
+    if float.is_nan() {
+        return None;
+    }
+    if float == f64::INFINITY {
+        return Some(Ordering::Less);
+    }
+    if float == f64::NEG_INFINITY {
+        return Some(Ordering::Greater);
+    }
+    if float == 0.0 {
+        return Some(carrier.signum().cmp(&0));
+    }
+    if carrier.is_zero() {
+        return Some(if float.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        });
+    }
+    let negative = carrier.is_negative();
+    if negative != float.is_sign_negative() {
+        return Some(if negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
+    }
+    let bits = float.abs().to_bits();
+    let exponent = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let fraction = bits & ((1_u64 << 52) - 1);
+    let (mantissa, exponent) = if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1_u64 << 52), exponent - 1075)
+    };
+    let mut left = carrier.abs();
+    let mut right = handroll::Magnus::from_u64(mantissa) * pow10_wide(u64::from(scale))?;
+    let shift = u64::from(exponent.unsigned_abs());
+    if exponent >= 0 {
+        right = right.shl(shift).ok()?;
+    } else {
+        left = left.shl(shift).ok()?;
+    }
+    let mag_order = left.cmp(&right);
+    Some(if negative {
+        mag_order.reverse()
+    } else {
+        mag_order
+    })
+}
+
+/// Round any decimal runtime value (`Int`, `Dec`, or `DecWide`) half-even into a stored carrier
+/// for decimal `width`, enforcing `width`'s signed two's-complement carrier range.
+#[must_use]
+pub fn store_value_for_width(
+    value: &crate::Value,
+    width: radix_types::NumericWidth,
+) -> Option<i64> {
+    let target_scale = width.decimal_scale().unwrap_or(STORED_SCALE);
+    if let Some((carrier, scale)) = parts(value)
+        && scale <= target_scale.saturating_add(38)
+    {
+        return store_carrier_for_width(carrier, scale, width);
+    }
+    let (carrier, scale) = wide_parts(value)?;
+    let (lo, hi) = width
+        .decimal_carrier_range()
+        .unwrap_or((i128::from(i64::MIN), i128::from(i64::MAX)));
+    let rounded = if scale > target_scale {
+        round_half_even_pow10_wide(&carrier, u64::from(scale - target_scale))?.to_i128()?
+    } else {
+        (&carrier * &pow10_wide(u64::from(target_scale - scale))?).to_i128()?
+    };
+    if !(lo..=hi).contains(&rounded) {
+        return None;
+    }
+    i64::try_from(rounded).ok()
+}
+
+/// Round an arbitrary-precision decimal carrier to a whole `i128` using floor/ceil/half-even/trunc.
+///
+/// `mode`: `0` = floor, `1` = ceiling, `2` = half-even, `3` = truncate.
+#[must_use]
+pub fn round_wide_to_i128(carrier: &handroll::Magnus, scale: u32, mode: u8) -> Option<i128> {
+    if scale == 0 {
+        return carrier.to_i128();
+    }
+    if carrier.is_zero() {
+        return Some(0);
+    }
+    let digits_bound = carrier.bit_len() * 30_103 / 100_000 + 1;
+    if u64::from(scale) > digits_bound {
+        return Some(match mode {
+            0 => i128::from(if carrier.is_negative() { -1_i8 } else { 0_i8 }),
+            1 => i128::from(if carrier.is_negative() { 0_i8 } else { 1_i8 }),
+            _ => 0,
+        });
+    }
+    let divisor = pow10_wide(u64::from(scale))?;
+    let whole = match mode {
+        0 => carrier.div_floor(&divisor).ok()?,
+        1 => {
+            let (floor, rem) = carrier.div_mod_floor(&divisor).ok()?;
+            if rem.is_zero() {
+                floor
+            } else {
+                floor + handroll::Magnus::one()
+            }
+        }
+        2 => round_half_even_wide(carrier, &divisor)?,
+        3 => {
+            let (floor, rem) = carrier.div_mod_floor(&divisor).ok()?;
+            if carrier.is_negative() && !rem.is_zero() {
+                floor + handroll::Magnus::one()
+            } else {
+                floor
+            }
+        }
+        _ => return None,
+    };
+    whole.to_i128()
 }
 
 /// Round `carrier * 10^-scale` half-even into a stored scale-eight `i64` carrier.
@@ -301,6 +698,42 @@ pub fn format(carrier: i128, scale: u32) -> String {
         format!("{sign}{integer}")
     } else {
         format!("{sign}{integer}.{fraction}")
+    }
+}
+
+/// Render an arbitrary-precision decimal in plain notation, matching [`format`].
+#[must_use]
+pub fn format_wide(carrier: &handroll::Magnus, scale: u32) -> String {
+    let negative = carrier.is_negative();
+    let magnitude = carrier.abs().to_string();
+    let digits = scale as usize;
+    let text = if magnitude.len() <= digits {
+        format!(
+            "{:0>width$}{magnitude}",
+            "",
+            width = digits + 1 - magnitude.len()
+        )
+    } else {
+        magnitude
+    };
+    let (integer, fraction) = text.split_at(text.len() - digits);
+    let fraction = fraction.trim_end_matches('0');
+    let sign = if negative { "-" } else { "" };
+    if fraction.is_empty() {
+        format!("{sign}{integer}")
+    } else {
+        format!("{sign}{integer}.{fraction}")
+    }
+}
+
+/// Render any decimal runtime value (`Int`, `Dec`, or `DecWide`) in plain notation.
+#[must_use]
+pub fn format_value(value: &crate::Value) -> Option<String> {
+    match value {
+        crate::Value::Int(v) => Some(format(i128::from(*v), STORED_SCALE)),
+        crate::Value::Dec(carrier, scale) => Some(format(*carrier, *scale)),
+        crate::Value::DecWide(carrier, scale) => Some(format_wide(carrier, *scale)),
+        _ => None,
     }
 }
 

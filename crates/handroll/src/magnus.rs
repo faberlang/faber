@@ -1661,6 +1661,56 @@ impl Magnus {
     pub fn bit_not(&self) -> Magnus {
         self.neg_ref().add_ref(&Magnus::from_parts(true, vec![1]))
     }
+
+    /// Integer square root and remainder `(root, self - root^2)` for a nonnegative integer.
+    ///
+    /// Returns `None` for negative values. For `self >= 0`, `root^2 <= self < (root + 1)^2`
+    /// and `0 <= remainder <= 2 * root`.
+    #[must_use]
+    pub fn isqrt_rem(&self) -> Option<(Magnus, Magnus)> {
+        if self.is_negative() {
+            return None;
+        }
+        if self.is_zero() {
+            return Some((Magnus::zero(), Magnus::zero()));
+        }
+        if let Some(value) = self.to_u128() {
+            let root = value.isqrt();
+            let remainder = value - root * root;
+            return Some((Magnus::from_u128(root), Magnus::from_u128(remainder)));
+        }
+        // Start strictly above floor(sqrt(self)): 2^ceil(bit_len / 2) > sqrt(self),
+        // so Newton iteration descends monotonically and halts at exact floor(sqrt(self)).
+        let shift = self.bit_len().div_ceil(2);
+        let mut guess = Magnus::one().shl(shift).ok()?;
+        loop {
+            let Ok(quotient) = self.div_floor(&guess) else {
+                return None;
+            };
+            let next = (&guess + &quotient).shr(1);
+            if next >= guess {
+                break;
+            }
+            guess = next;
+        }
+        let remainder = self - &(&guess * &guess);
+        Some((guess, remainder))
+    }
+
+    /// Nearest-integer square root of a nonnegative integer.
+    ///
+    /// Returns `None` for negative values. Because `(r + 1/2)^2 = r^2 + r + 1/4` is never an
+    /// integer, no exact half-way tie exists and `remainder > root` is exact for half-even
+    /// rounding as well as nearest rounding.
+    #[must_use]
+    pub fn isqrt_rounded(&self) -> Option<Magnus> {
+        let (root, remainder) = self.isqrt_rem()?;
+        if remainder > root {
+            Some(&root + &Magnus::one())
+        } else {
+            Some(root)
+        }
+    }
 }
 
 // Keep all owned/borrowed operator combinations on the same arithmetic path; borrowing does

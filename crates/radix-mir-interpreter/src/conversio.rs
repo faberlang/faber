@@ -80,7 +80,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             return Ok(value);
         };
         // Rounding here would lose precision before the destination slot applies its policy.
-        if matches!(value, Value::Dec(..)) {
+        if matches!(value, Value::Dec(..) | Value::DecWide(..)) {
             return Ok(value);
         }
         self.convert_to_numerus_from(value, ty, &[], width, None, span)

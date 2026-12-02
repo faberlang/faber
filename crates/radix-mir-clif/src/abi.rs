@@ -1790,6 +1790,12 @@ pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
+/// Half-even square root of a nonnegative decimal at the operand's own scale; traps on negative.
+pub const DEC_SQRT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_sqrt",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Three-way decimal comparison: -1, 0, 1.
 pub const DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_compare",
@@ -4024,6 +4030,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SUM_DEC,
     LIST_SUM_INF,
     DEC_NEG,
+    DEC_SQRT,
     DEC_COMPARE,
     DEC_FLOAT_COMPARE,
     DEC_STORE,

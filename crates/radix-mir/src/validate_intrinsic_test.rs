@@ -1307,6 +1307,50 @@ fn scalar_math_result_must_be_the_receiver_type() {
     );
 }
 
+#[test]
+fn scalar_math_sqrt_admits_only_d64_and_bare_decimal() {
+    let mut types = TypeTable::new();
+    let d64 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::D64));
+    let bare_decimal = MirType::semantic(types.primitive(Primitive::Decimal));
+    let dec32 = MirType::semantic(types.sized_numeric(
+        Primitive::Int,
+        NumericWidth::DecimalBits(radix_types::DecimalFormat::new(32, 2).expect("decimal[32, 2]")),
+    ));
+    let sqrt = MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Sqrt);
+
+    for receiver_ty in [d64, bare_decimal] {
+        let program = unary_scalar_collection_program(&mut types, sqrt, receiver_ty, receiver_ty);
+        let errors = validate(&program, &types);
+        assert!(errors.is_empty(), "{receiver_ty:?}: {errors:?}");
+
+        // Result must match the decimal receiver type.
+        let float_ty = float_mty(&mut types);
+        let mismatched = unary_scalar_collection_program(&mut types, sqrt, receiver_ty, float_ty);
+        assert!(
+            validate(&mismatched, &types)
+                .iter()
+                .any(|e| e.contains("scalar math result type mismatch"))
+        );
+
+        // Other scalar math functions remain float-only on decimal receivers.
+        let exp = MirCollectionOp::ScalarMath(radix_types::MirMathFunction::Exp);
+        let rejected = unary_scalar_collection_program(&mut types, exp, receiver_ty, receiver_ty);
+        assert!(
+            validate(&rejected, &types)
+                .iter()
+                .any(|e| e.contains("scalar math receiver is not fractus"))
+        );
+    }
+
+    // Non-d64 parameterized decimal widths stay refused.
+    let dec32_program = unary_scalar_collection_program(&mut types, sqrt, dec32, dec32);
+    assert!(
+        validate(&dec32_program, &types)
+            .iter()
+            .any(|e| e.contains("scalar math receiver is not fractus"))
+    );
+}
+
 // -----------------------------------------------------------------------
 // GI3-1: TensorCausalMaskedSoftmax MIR validation (the causal masked-row
 // softmax op the CausalMaskedSoftmax recipe resolves from).

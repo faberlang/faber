@@ -3011,10 +3011,13 @@ accepting a scalar broadcast or equal-shaped weight `t` on shaped receivers).
 
 **Radical prefixes (`√` `∛` `∜`):** the radical glyphs are spaced prefix sugar
 and bind like unary `-` / `¬`, so `√ x + 1` is `(√ x) + 1`. `√` is sugar for
-`.sqrt()` exactly where that method is legal (floats and float tensors; an
-integer operand is the `.sqrt()` error), `∛` is the real cube root of the new
-`.cbrt()` (`∛ -8.0` is `-2.0`), and `∜` is `.sqrt().sqrt()` (NaN for negatives,
-as `sqrt`). They are locale-invariant math glyphs with no word twin.
+`.sqrt()` exactly where that method is legal (floats, float tensors, and `d64`
+or bare `decimal`, where it returns the half-even square root at the operand's
+own scale and takes a fatal arithmetic fault on negative inputs; an integer or
+non-`d64` decimal operand is the `.sqrt()` error), `∛` is the real cube root of
+the new `.cbrt()` (`∛ -8.0` is `-2.0`), and `∜` is `.sqrt().sqrt()` (NaN for
+negative floats, fatal fault for negative `d64`). They are locale-invariant
+math glyphs with no word twin.
 
 **Rounding delimiters (`⌊x⌋` `⌈x⌉` `⌊x⌉`):** the paired rounding glyphs are
 infallible sugar for `.floor()`, `.ceiling()` and `.round()` (nearest, ties to

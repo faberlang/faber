@@ -331,7 +331,9 @@ impl Validator<'_, '_> {
             MirCollectionOp::Split => self.validate_text_split(scope, first_arg_ty, call, span),
             MirCollectionOp::Replace => self.validate_text_replace(scope, first_arg_ty, call, span),
             MirCollectionOp::CordCursor => self.validate_cord_cursor(first_arg_ty, call, span),
-            MirCollectionOp::ScalarMath(_) => self.validate_scalar_math(first_arg_ty, call, span),
+            MirCollectionOp::ScalarMath(function) => {
+                self.validate_scalar_math(function, first_arg_ty, call, span);
+            }
             MirCollectionOp::Atan2 => self.validate_binary_float_math(
                 scope,
                 first_arg_ty,

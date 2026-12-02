@@ -113,6 +113,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
             "fractus",
             "0",
         )],
+        IntrinsicReceiver::Decimal => vec![dtype("d64", "d64", "varia d64 r ← 5", "", "", "1", "d64", "0")],
         IntrinsicReceiver::Map => vec![dtype(
             "textus→numerus",
             "tabula<textus, numerus>",

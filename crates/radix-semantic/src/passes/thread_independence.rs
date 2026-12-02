@@ -864,6 +864,7 @@ fn is_pure_value_method(
                     entry.receiver,
                     IntrinsicReceiver::Numeric
                         | IntrinsicReceiver::Float
+                        | IntrinsicReceiver::Decimal
                         | IntrinsicReceiver::Vector
                         | IntrinsicReceiver::Matrix
                         | IntrinsicReceiver::Range

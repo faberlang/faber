@@ -398,3 +398,61 @@ fn dec_store_preserves_destination_arena_ownership_and_rejects_overflow() {
     assert!(unsafe { __faber_clif_v1_dec_store(dest_ptr, overflowed) }.is_null());
     assert_eq!(dest.allocations(), before_overflow);
 }
+
+#[test]
+fn dec_sqrt_rounds_half_even_at_operand_scale_including_high_scales_and_big_values() {
+    let arena = crate::test_arena_ptr();
+    for (carrier, scale, expected) in [
+        (0_i128, 8_u32, "0"),
+        (1, 8, "0.0001"),
+        (2, 8, "0.00014142"),
+        (3, 8, "0.00017321"),
+        (200_000_000, 8, "1.41421356"),
+        (400_000_000, 8, "2"),
+        (40_000_000_000_000_000, 8, "20000"),
+        (i128::from(i64::MAX), 8, "303700.0499976"),
+        (25, 2, "0.5"),
+        (2, 16, "0.0000000141421356"),
+        (20_000_000_000_000_001, 16, "1.4142135623730951"),
+        // High-scale `(3e-8)^6 = 729e-48` -> exact `27e-24`
+        (729, 48, "0.000000000000000000000027"),
+        // Non-perfect square at scale 48 (non-zero trailing digit so canonical keeps scale 48)
+        (
+            731,
+            48,
+            "0.000000000000000000000027037011669191549172774138",
+        ),
+        // High-scale irrational root exceeding i128: (2e-8)^11 = 2048e-88 -> 46-digit Magnus root
+        (
+            2048,
+            88,
+            "0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001",
+        ),
+        // High-scale zero
+        (0, 48, "0"),
+    ] {
+        let handle = make(arena, carrier, scale);
+        // SAFETY: `handle` is live in `arena`.
+        let root = unsafe { __faber_clif_v1_dec_sqrt(arena, handle) };
+        assert_eq!(
+            unsafe { text(root) },
+            expected,
+            "sqrt({carrier} * 10^-{scale})"
+        );
+    }
+
+    // Wide `Num::Big` exact square: `(10^25)^2 = 10^50` at scale 0 -> `10^25`.
+    let big_root = Magnus::from_u64(10)
+        .potentia(&Magnus::from_u64(25))
+        .unwrap();
+    let big_square = &big_root * &big_root;
+    let big_handle = put_big(arena, big_square, 0);
+    // SAFETY: `big_handle` is live in `arena`.
+    let big_result = unsafe { __faber_clif_v1_dec_sqrt(arena, big_handle) };
+    assert_eq!(unsafe { text(big_result) }, "10000000000000000000000000");
+
+    // Negative narrow and wide inputs are rejected by the pure helper (runtime traps).
+    assert!(sqrt_exact_checked(&Num::Small(-1, 8)).is_none());
+    assert!(sqrt_exact_checked(&Num::Small(-729, 48)).is_none());
+    assert!(sqrt_exact_checked(&Num::Big(-big_root, 0)).is_none());
+}

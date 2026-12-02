@@ -122,3 +122,91 @@ fn store_rounds_half_even_and_checks_the_carrier_range() {
         Some(i64::MAX)
     );
 }
+
+#[test]
+fn sqrt_preserves_operand_scale_handles_high_scales_and_rejects_negatives() {
+    let span = Span::default();
+    // Scale-8 carrier vectors matching `d64_sqrt_carrier`.
+    assert_eq!(sqrt(&Value::Int(0), span), Ok(Value::Int(0)));
+    assert_eq!(sqrt(&Value::Int(1), span), Ok(Value::Int(10_000)));
+    assert_eq!(sqrt(&Value::Int(2), span), Ok(Value::Int(14_142)));
+    assert_eq!(sqrt(&Value::Int(3), span), Ok(Value::Int(17_321)));
+    assert_eq!(
+        sqrt(&Value::Int(200_000_000), span),
+        Ok(Value::Int(141_421_356))
+    );
+    assert_eq!(
+        sqrt(&Value::Int(400_000_000), span),
+        Ok(Value::Int(200_000_000))
+    );
+    assert_eq!(
+        sqrt(&Value::Int(i64::MAX), span),
+        Ok(Value::Int(30_370_004_999_760))
+    );
+    // Value 400_000_000 (scale-8 carrier 4e16) -> value 20_000 (scale-8 carrier 2e12).
+    assert_eq!(
+        sqrt(&Value::Dec(40_000_000_000_000_000, 8), span),
+        Ok(Value::Int(2_000_000_000_000))
+    );
+    // Non-8 scales: scale-2 exact square and scale-16 irrational rounding.
+    assert_eq!(sqrt(&Value::Dec(25, 2), span), Ok(Value::Int(50_000_000)));
+    assert_eq!(
+        sqrt(&Value::Dec(20_000_000_000_000_000, 16), span),
+        Ok(Value::Dec(1_414_213_562_373_095, 15))
+    );
+    // High-scale operands where `carrier * 10^scale` overflows `u128`:
+    // `(3e-8)^6 = 729e-48` -> exact root `27e-24`.
+    assert_eq!(sqrt(&Value::Dec(729, 48), span), Ok(Value::Dec(27, 24)));
+    // Non-perfect squares at scale 48 round half-even without overflowing.
+    assert_eq!(
+        sqrt(&Value::Dec(730, 48), span),
+        Ok(Value::Dec(27_018_512_172_212_592_061_746_834, 48))
+    );
+    assert_eq!(
+        sqrt(&Value::Dec(731, 48), span),
+        Ok(Value::Dec(27_037_011_669_191_549_172_774_138, 48))
+    );
+    // Scale 80 exact square: unstripped `27e40` exceeds `i128`, stripped `(27, 40)` fits.
+    assert_eq!(sqrt(&Value::Dec(729, 80), span), Ok(Value::Dec(27, 40)));
+    assert_eq!(sqrt(&Value::Dec(0, 48), span), Ok(Value::Int(0)));
+
+    // High-scale irrational root exceeding i128: (2e-8)^11 = 2048e-88 -> 46-digit DecWide.
+    let wide_root = sqrt(&Value::Dec(2048, 88), span).expect("2048e-88 sqrt preserves DecWide");
+    assert_eq!(
+        format_value(&wide_root).as_deref(),
+        Some(
+            "0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001"
+        )
+    );
+    assert_eq!(
+        store_value_for_width(&wide_root, radix_types::NumericWidth::D64),
+        Some(0)
+    );
+    assert_eq!(
+        compare_values(&wide_root, &Value::Int(0)),
+        Some(Ordering::Greater)
+    );
+    let negated_wide = neg(&wide_root, span).expect("negate DecWide");
+    assert_eq!(abs(&negated_wide, span), Ok(wide_root.clone()));
+    assert_eq!(
+        sqrt(&negated_wide, span)
+            .expect_err("negative DecWide sqrt must fault")
+            .issue,
+        "runner_sqrt_of_negative_float"
+    );
+
+    // Negative inputs take the fatal sqrt fault across both carriers and scales.
+    for negative in [
+        Value::Int(-1),
+        Value::Int(i64::MIN),
+        Value::Dec(-1, 16),
+        Value::Dec(-729, 48),
+    ] {
+        let error = sqrt(&negative, span).expect_err("negative decimal sqrt must fault");
+        assert_eq!(error.issue, "runner_sqrt_of_negative_float");
+    }
+
+    // Non-decimal carriers are rejected cleanly.
+    let error = sqrt(&Value::Float(4.0), span).expect_err("non-decimal receiver");
+    assert_eq!(error.issue, "runner_decimal_receiver_type_mismatch");
+}

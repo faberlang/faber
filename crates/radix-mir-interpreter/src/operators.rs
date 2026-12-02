@@ -33,7 +33,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         let modular = self.modular_word_width(result_ty);
         match op {
-            MirUnOp::Neg if matches!(value, Value::Dec(..)) => decimal::neg(&value, span),
+            MirUnOp::Neg if matches!(value, Value::Dec(..) | Value::DecWide(..)) => {
+                decimal::neg(&value, span)
+            }
             MirUnOp::Neg => {
                 if let Some(width) = modular {
                     modular_word_neg(value, width, span)
@@ -200,6 +202,20 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         }
     }
 
+    /// Arbitrary-precision decimal carrier and scale, covering `Value::DecWide` as well.
+    pub(crate) fn decimal_side_wide(
+        &self,
+        operand: &MirOperand,
+        value: &Value,
+    ) -> Option<(handroll::Magnus, u32)> {
+        match value {
+            Value::DecWide(carrier, scale) => Some(((**carrier).clone(), *scale)),
+            _ => self
+                .decimal_side(operand, value)
+                .map(|(carrier, scale)| (handroll::Magnus::from_i128(carrier), scale)),
+        }
+    }
+
     /// Exact comparison of a decimal with a float, an integer or another
     /// decimal. Two stored carriers compare as plain integers, so
     /// that pair returns `None` and takes the ordinary path.
@@ -222,37 +238,69 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         ) {
             return None;
         }
-        let as_i128 = |value: &Value| match value {
-            Value::Int(v) => Some(i128::from(*v)),
-            Value::UInt(v) => Some(i128::from(*v)),
+        let as_magnus = |value: &Value| match value {
+            Value::Int(v) => Some(handroll::Magnus::from_i64(*v)),
+            Value::UInt(v) => Some(handroll::Magnus::from_u64(*v)),
+            Value::Magnus(big) => Some((**big).clone()),
             _ => None,
         };
-        let (l, r) = (self.decimal_side(lhs, left), self.decimal_side(rhs, right));
-        let ordering = match (l, r) {
-            (Some(a), Some(b)) => {
-                if !matches!(left, Value::Dec(..)) && !matches!(right, Value::Dec(..)) {
-                    return None;
+        let ordering =
+            if matches!(left, Value::DecWide(..)) || matches!(right, Value::DecWide(..)) {
+                match (
+                    self.decimal_side_wide(lhs, left),
+                    self.decimal_side_wide(rhs, right),
+                ) {
+                    (Some((la, ls)), Some((rb, rs))) => {
+                        Some(decimal::compare_wide((&la, ls), (&rb, rs)))
+                    }
+                    (Some((la, ls)), None) => match right {
+                        Value::Float(f) => decimal::compare_wide_float(&la, ls, *f),
+                        other => Some(decimal::compare_wide((&la, ls), (&as_magnus(other)?, 0))),
+                    },
+                    (None, Some((rb, rs))) => match left {
+                        Value::Float(f) => decimal::compare_wide_float(&rb, rs, *f)
+                            .map(std::cmp::Ordering::reverse),
+                        other => Some(decimal::compare_wide((&as_magnus(other)?, 0), (&rb, rs))),
+                    },
+                    (None, None) => return None,
                 }
-                Some(decimal::compare(a, b))
-            }
-            (Some((scaled, scale)), None) => match right {
-                Value::Float(f) => exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f),
-                // Do not round an arbitrary-precision integer through a float for comparison.
-                Value::Magnus(big) => {
-                    Some(inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?).reverse())
+            } else {
+                let as_i128 = |value: &Value| match value {
+                    Value::Int(v) => Some(i128::from(*v)),
+                    Value::UInt(v) => Some(i128::from(*v)),
+                    _ => None,
+                };
+                let (l, r) = (self.decimal_side(lhs, left), self.decimal_side(rhs, right));
+                match (l, r) {
+                    (Some(a), Some(b)) => {
+                        if !matches!(left, Value::Dec(..)) && !matches!(right, Value::Dec(..)) {
+                            return None;
+                        }
+                        Some(decimal::compare(a, b))
+                    }
+                    (Some((scaled, scale)), None) => match right {
+                        Value::Float(f) => {
+                            exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f)
+                        }
+                        // Do not round an arbitrary-precision integer through a float for comparison.
+                        Value::Magnus(big) => Some(
+                            inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?).reverse(),
+                        ),
+                        other => Some(decimal::compare((scaled, scale), (as_i128(other)?, 0))),
+                    },
+                    (None, Some((scaled, scale))) => match left {
+                        Value::Float(f) => {
+                            exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f)
+                                .map(std::cmp::Ordering::reverse)
+                        }
+                        Value::Magnus(big) => {
+                            Some(inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?))
+                        }
+                        other => Some(decimal::compare((as_i128(other)?, 0), (scaled, scale))),
+                    },
+                    (None, None) => return None,
                 }
-                other => Some(decimal::compare((scaled, scale), (as_i128(other)?, 0))),
-            },
-            (None, Some((scaled, scale))) => match left {
-                Value::Float(f) => exact_int::cmp_scaled_float(scaled, decimal::pow10(scale)?, *f)
-                    .map(std::cmp::Ordering::reverse),
-                Value::Magnus(big) => {
-                    Some(inf::cmp_magnus_scaled(big, scaled, decimal::pow10(scale)?))
-                }
-                other => Some(decimal::compare((as_i128(other)?, 0), (scaled, scale))),
-            },
-            (None, None) => return None,
-        };
+            };
         // A NaN float compares unequal to everything and orders nowhere.
         Some(match op {
             MirBinOp::Lt => ordering.is_some_and(std::cmp::Ordering::is_lt),

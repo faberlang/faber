@@ -525,6 +525,10 @@ pub enum Value {
     /// giving `carrier × 10^-scale`. Stored `d64` values use `Int` at scale 8; results
     /// not exactly representable in that form retain this wider intermediate until stored.
     Dec(i128, u32),
+    /// Arbitrary-precision decimal intermediate whose exact carrier exceeds `i128`:
+    /// represents `carrier × 10^-scale`. Producers use [`crate::decimal::canonical_wide`]
+    /// so values fitting `i128` stay `Int` or `Dec`.
+    DecWide(Rc<Magnus>, u32),
     /// Float widened to f64; declared arithmetic and slot widths live outside the carrier.
     Float(f64),
     /// Boolean payload; display spelling comes from the printing function's tokens.
@@ -2772,6 +2776,7 @@ impl Value {
                 .bits
                 .map_or_else(|| v.to_string(), |width| display_bits_magnus(v, width)),
             Value::Dec(carrier, scale) => crate::decimal::format(*carrier, *scale),
+            Value::DecWide(carrier, scale) => crate::decimal::format_wide(carrier, *scale),
             Value::Float(v) => display_float_at_width(*v, float_width),
             Value::Complex(re, im) => {
                 let re_s = display_float_at_width(*re, float_width);

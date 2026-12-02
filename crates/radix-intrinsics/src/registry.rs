@@ -266,6 +266,8 @@ pub enum IntrinsicReceiver {
     Numeric,
     /// Float-specific rounding and scalar math, tried before the shared numeric family.
     Float,
+    /// Decimal-specific scalar math (`d64` and bare `decimal`), tried before shared numeric.
+    Decimal,
     /// Tensor methods whose element/shape legality is established during semantic analysis.
     Tensor,
     /// Fixed-shape, rank-two register values; numeric element and shape rules are separate.
@@ -1537,6 +1539,9 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     // wrappers so a consumer can distinguish scalar evaluation from elementwise lifting.
     // Scalar absolute value already belongs to the shared Numeric family.
     intrinsic!(Float, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
+    // Exact half-even square root at the operand's own scale on `d64` / bare `decimal`;
+    // negative inputs take the fatal arithmetic fault.
+    intrinsic!(Decimal, "sqrt", 0, &[], SameAsReceiver, scalar_math Sqrt),
     intrinsic!(Float, "rsqrt", 0, &[], SameAsReceiver, scalar_math Rsqrt),
     intrinsic!(Float, "cbrt", 0, &[], SameAsReceiver, scalar_math Cbrt),
     intrinsic!(Float, "exp", 0, &[], SameAsReceiver, scalar_math Exp),

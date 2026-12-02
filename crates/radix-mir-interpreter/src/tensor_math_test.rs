@@ -111,3 +111,85 @@ fn integer_elements_are_rejected_by_float_only_functions() {
         );
     }
 }
+
+fn run_scalar_decimal_sqrt(receiver_ty: Type, input: Value) -> Result<Value, RunnerError> {
+    let mut types = TypeTable::new();
+    let ty = types.intern(receiver_ty);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&types);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(0), input);
+    runner.eval_runtime_call(
+        &MirRuntimeCall {
+            intrinsic: MirIntrinsic::Collection(MirCollectionOp::ScalarMath(MirMathFunction::Sqrt)),
+            args: vec![MirOperand::Value(MirValueId(0))],
+            return_ty: MirType::semantic(ty),
+        },
+        Span::default(),
+    )
+}
+
+#[test]
+fn scalar_math_sqrt_dispatches_decimal_receivers_with_high_scale_and_negative_fault() {
+    let d64 = Type::SizedNumeric(Primitive::Int, NumericWidth::D64);
+    let bare_decimal = Type::Primitive(Primitive::Decimal);
+
+    for receiver_ty in [d64.clone(), bare_decimal] {
+        // 2.0 (carrier 200_000_000) -> 1.41421356 (carrier 141_421_356)
+        assert_eq!(
+            run_scalar_decimal_sqrt(receiver_ty.clone(), Value::Int(200_000_000)),
+            Ok(Value::Int(141_421_356))
+        );
+        // 4.0 -> 2.0
+        assert_eq!(
+            run_scalar_decimal_sqrt(receiver_ty.clone(), Value::Int(400_000_000)),
+            Ok(Value::Int(200_000_000))
+        );
+        // High-scale intermediate (3e-8)^6 = 729e-48 -> 27e-24
+        assert_eq!(
+            run_scalar_decimal_sqrt(receiver_ty.clone(), Value::Dec(729, 48)),
+            Ok(Value::Dec(27, 24))
+        );
+        // High-scale non-perfect square 730e-48
+        assert_eq!(
+            run_scalar_decimal_sqrt(receiver_ty.clone(), Value::Dec(730, 48)),
+            Ok(Value::Dec(27_018_512_172_212_592_061_746_834, 48))
+        );
+        // High-scale irrational root exceeding i128: (2e-8)^11 = 2048e-88 -> 46-digit DecWide
+        let wide_root = run_scalar_decimal_sqrt(receiver_ty.clone(), Value::Dec(2048, 88))
+            .expect("2048e-88 sqrt must preserve DecWide");
+        assert_eq!(
+            crate::decimal::format_value(&wide_root).as_deref(),
+            Some(
+                "0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001"
+            )
+        );
+        // Negative decimal takes the fatal sqrt fault
+        let err = run_scalar_decimal_sqrt(receiver_ty, Value::Int(-100_000_000))
+            .expect_err("negative d64 sqrt must fault");
+        assert_eq!(err.issue, "runner_sqrt_of_negative_float");
+    }
+}

@@ -1550,3 +1550,62 @@ fn mul_mag_small_single_and_lopsided_matches_schoolbook() {
         );
     }
 }
+
+#[test]
+fn isqrt_rem_and_rounded_cover_small_u128_and_wide_values() {
+    assert_eq!(m(-1).isqrt_rem(), None);
+    assert_eq!(m(-1).isqrt_rounded(), None);
+    assert_eq!(
+        Magnus::zero().isqrt_rem(),
+        Some((Magnus::zero(), Magnus::zero()))
+    );
+    assert_eq!(Magnus::zero().isqrt_rounded(), Some(Magnus::zero()));
+
+    for n in 0_u128..=200 {
+        let value = Magnus::from_u128(n);
+        let (root, rem) = value.isqrt_rem().unwrap();
+        let expected_root = n.isqrt();
+        let expected_rem = n - expected_root * expected_root;
+        assert_eq!(root, Magnus::from_u128(expected_root));
+        assert_eq!(rem, Magnus::from_u128(expected_rem));
+        let rounded = value.isqrt_rounded().unwrap();
+        let expected_rounded = expected_root + u128::from(expected_rem > expected_root);
+        assert_eq!(rounded, Magnus::from_u128(expected_rounded));
+    }
+
+    // High-scale decimal exact square: 729 * 10^48 -> (27 * 10^24)^2.
+    let pow48 = m(10).potentia(&m(48)).unwrap();
+    let pow24 = m(10).potentia(&m(24)).unwrap();
+    let exact_wide = &m(729) * &pow48;
+    let expected_wide = &m(27) * &pow24;
+    assert_eq!(
+        exact_wide.isqrt_rem(),
+        Some((expected_wide.clone(), Magnus::zero()))
+    );
+    assert_eq!(exact_wide.isqrt_rounded(), Some(expected_wide));
+
+    // Non-perfect square above u128: 730 * 10^48 -> rounds up to 27018512172212592061746834.
+    let non_square = &m(730) * &pow48;
+    let (floor_root, rem) = non_square.isqrt_rem().unwrap();
+    let expected_floor = Magnus::parse_decimal("27018512172212592061746833").unwrap();
+    assert_eq!(floor_root, expected_floor);
+    assert!(rem > floor_root);
+    assert_eq!(
+        non_square.isqrt_rounded(),
+        Some(Magnus::parse_decimal("27018512172212592061746834").unwrap())
+    );
+
+    // Boundary just below and just above a wide square: (root)^2 - 1 and (root)^2 + root + 1.
+    let big_root = Magnus::one().shl(140).unwrap();
+    let big_sq = &big_root * &big_root;
+    assert_eq!(big_sq.isqrt_rounded(), Some(big_root.clone()));
+    assert_eq!((&big_sq - &m(1)).isqrt_rounded(), Some(big_root.clone()));
+    assert_eq!(
+        (&big_sq + &big_root).isqrt_rounded(),
+        Some(big_root.clone())
+    );
+    assert_eq!(
+        (&(&big_sq + &big_root) + &m(1)).isqrt_rounded(),
+        Some(&big_root + &m(1))
+    );
+}

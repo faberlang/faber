@@ -155,6 +155,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             if let Value::Dec(carrier, scale) = value {
                 return Ok(Value::Str(crate::decimal::format(carrier, scale).into()));
             }
+            if let Value::DecWide(carrier, scale) = value {
+                return Ok(Value::Str(
+                    crate::decimal::format_wide(&carrier, scale).into(),
+                ));
+            }
             return match value {
                 Value::Int(value) => Ok(Value::Str(
                     crate::decimal::format(i128::from(value), crate::decimal::STORED_SCALE).into(),
@@ -443,8 +448,8 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // smaller numeric range of any stored decimal.
             Value::Magnus(_) => Err(DecimalTextError::OutOfRange),
             // An exact intermediate or parameterized decimal lands at `target_width`: half-even, range-checked.
-            Value::Dec(carrier, scale) => {
-                crate::decimal::store_carrier_for_width(carrier, scale, target_width)
+            Value::Dec(..) | Value::DecWide(..) => {
+                crate::decimal::store_value_for_width(&value, target_width)
                     .ok_or(DecimalTextError::OutOfRange)
             }
             Value::Float(value) => decimal_text_to_carrier(&value.to_string(), target_width),
@@ -490,15 +495,35 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         mode: RoundingMode,
         span: Span,
     ) -> Result<i128, RunnerError> {
-        if let Value::Dec(carrier, scale) = value {
-            return crate::decimal::pow10(scale)
-                .and_then(|factor| mode.round_quotient(carrier, factor))
-                .ok_or_else(|| {
-                    RunnerError::conversion(
-                        span,
-                        trap_text::conversion_failed("decimal", "numerus"),
+        let rounding_code = match mode {
+            RoundingMode::Floor => 0,
+            RoundingMode::Ceil => 1,
+            RoundingMode::HalfEven => 2,
+            RoundingMode::Trunc => 3,
+        };
+        let rounded_decimal = match &value {
+            Value::Dec(carrier, scale) => {
+                Some(if let Some(factor) = crate::decimal::pow10(*scale) {
+                    mode.round_quotient(*carrier, factor)
+                } else {
+                    crate::decimal::round_wide_to_i128(
+                        &handroll::Magnus::from_i128(*carrier),
+                        *scale,
+                        rounding_code,
                     )
-                });
+                })
+            }
+            Value::DecWide(carrier, scale) => Some(crate::decimal::round_wide_to_i128(
+                carrier,
+                *scale,
+                rounding_code,
+            )),
+            _ => None,
+        };
+        if let Some(rounded) = rounded_decimal {
+            return rounded.ok_or_else(|| {
+                RunnerError::conversion(span, trap_text::conversion_failed("decimal", "numerus"))
+            });
         }
         let (raw, scale) = match value {
             Value::Int(value) => (
@@ -1093,6 +1118,25 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.convert_to_fractus_from(value, source_ty, params, width, recovery, span);
         }
         if let Some(source_width) = decimal_source_width(self.types, source_ty) {
+            if matches!(value, Value::DecWide(..))
+                || matches!(value, Value::Dec(_, scale) if scale > 38)
+            {
+                let rendered = crate::decimal::format_value(&value).ok_or_else(|| {
+                    RunnerError::internal(
+                        span,
+                        format!("unsupported decimal conversion from {value:?}"),
+                    )
+                })?;
+                let parsed = rendered.parse::<f64>().map_err(|_| {
+                    RunnerError::internal(span, "decimal to float conversion failed")
+                })?;
+                let value = if matches!(width, NumericWidth::F64) {
+                    parsed
+                } else {
+                    parsed as f32 as f64
+                };
+                return Ok(Value::Float(value));
+            }
             let (carrier, scale) = match value {
                 Value::Int(value) => {
                     let scale =
@@ -1564,6 +1608,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             | Value::UInt(_)
             | Value::Magnus(_)
             | Value::Dec(..)
+            | Value::DecWide(..)
             | Value::Str(_)
             | Value::Ascii(_)
             | Value::Char(_)
@@ -1641,6 +1686,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // Preserve the exact integer token instead of losing large magnitudes through f64.
             Value::Magnus(v) => v.to_string(),
             Value::Dec(carrier, scale) => crate::decimal::format(*carrier, *scale),
+            Value::DecWide(carrier, scale) => crate::decimal::format_wide(carrier, *scale),
             Value::Float(v) => render_json_fractus(*v),
             Value::Str(v) => render_json_string(v),
             Value::Ascii(b) => {

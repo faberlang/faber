@@ -633,6 +633,49 @@ fn lookup_for_type_prefers_fractus_rows_before_shared_numeric() {
 }
 
 #[test]
+fn decimal_sqrt_is_limited_to_d64_and_bare_decimal() {
+    let d64 = Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::D64);
+    let bare_decimal = Type::Primitive(Primitive::Decimal);
+    let dec32 = Type::SizedNumeric(
+        Primitive::Int,
+        radix_types::NumericWidth::DecimalBits(
+            radix_types::DecimalFormat::new(32, 2).expect("decimal[32, 2]"),
+        ),
+    );
+    let i32_ty = Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I32);
+
+    assert_eq!(
+        receivers_for_type(&d64),
+        &[IntrinsicReceiver::Decimal, IntrinsicReceiver::Numeric]
+    );
+    assert_eq!(
+        receivers_for_type(&bare_decimal),
+        &[IntrinsicReceiver::Decimal, IntrinsicReceiver::Numeric]
+    );
+    assert_eq!(receivers_for_type(&dec32), &[IntrinsicReceiver::Numeric]);
+    assert_eq!(receivers_for_type(&i32_ty), &[IntrinsicReceiver::Numeric]);
+
+    for receiver_ty in [&d64, &bare_decimal] {
+        let entry = lookup_method_for_type(receiver_ty, "sqrt", 0)
+            .expect("d64 and bare decimal resolve sqrt");
+        assert_eq!(entry.receiver, IntrinsicReceiver::Decimal);
+        assert_eq!(entry.return_kind, IntrinsicReturnKind::SameAsReceiver);
+        assert_eq!(
+            mir_collection_op(entry),
+            Some(MirCollectionOp::ScalarMath(MirMathFunction::Sqrt))
+        );
+        // Float-only scalar math stays absent on decimal receivers.
+        assert!(lookup_method_for_type(receiver_ty, "exp", 0).is_none());
+        assert!(lookup_method_for_type(receiver_ty, "sin", 0).is_none());
+        assert!(lookup_method_for_type(receiver_ty, "rsqrt", 0).is_none());
+    }
+
+    assert!(lookup_method_for_type(&dec32, "sqrt", 0).is_none());
+    assert!(lookup_method_for_type(&i32_ty, "sqrt", 0).is_none());
+    assert!(lookup_method(IntrinsicReceiver::Numeric, "sqrt", 0).is_none());
+}
+
+#[test]
 fn mir_classification_accessors_partition_rows() {
     for entry in INTRINSICS {
         let collection = mir_collection_op(entry);

@@ -269,6 +269,10 @@ pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
         }
         Type::Primitive(Primitive::Regex) => &[IntrinsicReceiver::Regex],
         Type::Primitive(Primitive::Match) => &[IntrinsicReceiver::Match],
+        Type::Primitive(Primitive::Decimal)
+        | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::D64) => {
+            &[IntrinsicReceiver::Decimal, IntrinsicReceiver::Numeric]
+        }
         Type::Primitive(Primitive::Int)
         | Type::SizedNumeric(Primitive::Int, _)
         | Type::ModularWord(_)

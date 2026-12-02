@@ -552,3 +552,123 @@ incipit {
         crate::diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
     );
 }
+
+#[test]
+fn decimal_sqrt_end_to_end_interpreter_matches_clif_jit_and_rejects_non_d64() {
+    use crate::mir::lower_analyzed_unit;
+    use crate::program::analyze_prepared_program_name;
+    use radix_mir_values::BufferHost;
+
+    let en_source = r#"+++ toml
+locale = "en"
+
++++ faber
+main {
+    let d64 zero ← 0
+    let d64 two ← 2
+    let d64 four ← 4
+    let d64 large ← 400000000
+    let decimal bare ← 2
+    let d64 tiny ← 0.00000003
+    let d64 sq_root ← (tiny * tiny).sqrt()
+    let bool sixth_matches ← (tiny * tiny * tiny * tiny * tiny * tiny).sqrt() ≡ tiny * tiny * tiny
+    let d64 two_e8 ← 0.00000002
+    let d64 wide_stored ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt()
+    let bool wide_positive ← (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8).sqrt() ≻ zero
+    print zero.sqrt()
+    print four.sqrt()
+    print two.sqrt()
+    print √ two
+    print large.sqrt()
+    print bare.sqrt()
+    print sq_root
+    print sixth_matches
+    print √ (two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8 * two_e8)
+    print wide_stored
+    print wide_positive
+}
+"#;
+    let session = Session::new(Config::default());
+    let analysis =
+        analyze_prepared_program_name(&session, "d64-sqrt-en.fab", en_source).expect("en d64 sqrt must analyze");
+    let lowered = lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
+        .expect("en d64 sqrt must lower and validate");
+    let mut host = BufferHost::default();
+    let outcome =
+        radix_mir_interpreter::run_entry_with_stats(&lowered.validated, &mut host).expect("en d64 sqrt must start");
+    assert!(outcome.result.is_ok(), "en d64 sqrt must run: {:?}", outcome.result);
+    assert_eq!(
+        host.stdout_lines,
+        vec![
+            "0",
+            "2",
+            "1.41421356",
+            "1.41421356",
+            "20000",
+            "1.41421356",
+            "0.00000003",
+            "true",
+            "0.0000000000000000000000000000000000000000004525483399593904156165403917471033851422950001",
+            "0",
+            "true",
+        ]
+    );
+
+    let la_source = r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit d64 duo ← 2
+    sit d64 quattuor ← 4
+    sit decimalis nuda ← 2
+    nota quattuor.sqrt()
+    nota duo.sqrt()
+    nota √ duo
+    nota nuda.sqrt()
+}
+"#;
+    let analysis =
+        analyze_prepared_program_name(&session, "d64-sqrt-la.fab", la_source).expect("la d64 sqrt must analyze");
+    let lowered = lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
+        .expect("la d64 sqrt must lower and validate");
+    let mut host = BufferHost::default();
+    let outcome =
+        radix_mir_interpreter::run_entry_with_stats(&lowered.validated, &mut host).expect("la d64 sqrt must start");
+    assert!(outcome.result.is_ok(), "la d64 sqrt must run: {:?}", outcome.result);
+    assert_eq!(host.stdout_lines, vec!["2", "1.41421356", "1.41421356", "1.41421356"]);
+
+    let negative_source = r#"+++ toml
+locale = "en"
+
++++ faber
+main {
+    let d64 neg ← -1
+    print neg.sqrt()
+}
+"#;
+    let analysis = analyze_prepared_program_name(&session, "d64-sqrt-neg.fab", negative_source)
+        .expect("negative d64 sqrt analyzes");
+    let lowered = lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
+        .expect("negative d64 sqrt lowers");
+    let mut host = BufferHost::default();
+    let outcome =
+        radix_mir_interpreter::run_entry_with_stats(&lowered.validated, &mut host).expect("negative d64 sqrt starts");
+    let errors = outcome.result.expect_err("negative d64 sqrt must trap");
+    assert_eq!(errors[0].issue, "runner_sqrt_of_negative_float");
+    assert_eq!(errors[0].exit_status(), 70);
+
+    for (name, bad_source) in [
+        ("i32-sqrt.fab", "main {\n    let i32 n ← 4\n    print n.sqrt()\n}\n"),
+        (
+            "dec32-sqrt.fab",
+            "main {\n    let decimal[32, 2] p ← 4.00\n    print p.sqrt()\n}\n",
+        ),
+        ("d64-exp.fab", "main {\n    let d64 x ← 2\n    print x.exp()\n}\n"),
+    ] {
+        let Err(diagnostics) = analyze_source(&session, name, bad_source, AnalyzeRequest::default()) else {
+            panic!("{name} must fail with E0547");
+        };
+        crate::test_support::assert_has_error_id(&diagnostics, crate::diagnostics::DiagnosticId::UnknownMethod);
+    }
+}

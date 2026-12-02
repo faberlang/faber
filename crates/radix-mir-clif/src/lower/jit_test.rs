@@ -5651,3 +5651,107 @@ fn inline_record_field_read_and_write_bypass_runtime_calls() {
         "field reads run inline without calling RECORD_GET"
     );
 }
+
+#[test]
+fn decimal_sqrt_jit_value_calls_runtime_and_computes_d64_carrier() {
+    extern "C" fn stub_dec_stored(_arena: *const u8, carrier: i64) -> *const u8 {
+        carrier as usize as *const u8
+    }
+    extern "C" fn stub_dec_sqrt(_arena: *const u8, handle: *const u8) -> *const u8 {
+        let carrier = handle as usize as i64;
+        let root = radix_runtime_contract::decimal::sqrt_d64_carrier(carrier).unwrap_or(0);
+        root as usize as *const u8
+    }
+
+    let mut types = TypeTable::new();
+    let d64 = MirType::semantic(types.sized_numeric(Primitive::Int, NumericWidth::D64));
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![integer_local(0, d64), integer_local(1, d64)],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(200_000_000),
+                                )),
+                                ty: d64,
+                                span: Span::default(),
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(1))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Collection(MirCollectionOp::ScalarMath(
+                                    radix_types::MirMathFunction::Sqrt,
+                                )),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                                return_ty: d64,
+                            },
+                        },
+                        span: Span::default(),
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: d64,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (crate::abi::DEC_STORED.name, stub_dec_stored as *const u8),
+        (crate::abi::DEC_SQRT.name, stub_dec_sqrt as *const u8),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit = lower_program_jit_value(&input, &symbols).expect("d64 sqrt JIT lowers");
+    let mut cell = [0_i64; 2];
+    let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell[1], 141_421_356);
+}

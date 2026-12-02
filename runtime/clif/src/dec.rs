@@ -101,6 +101,13 @@ fn division<T>() -> T {
     exit_contract_trap(Trap::NumerusDivisionByZero, TrapKind::ProgramLogic)
 }
 
+fn sqrt_negative<T>() -> T {
+    exit_trap(
+        radix_runtime_contract::trap::text::SQRT_OF_NEGATIVE_FLOAT,
+        TrapKind::ProgramLogic,
+    )
+}
+
 /// Precomputed `10^0..=10^38` carriers that fit `i128`.
 const POW10: [i128; 39] = {
     let mut table = [1_i128; 39];
@@ -655,6 +662,71 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_neg(
     }
     let value = unsafe { num(value) };
     put_big(arena, -value.carrier(), value.scale())
+}
+
+/// Pure exact half-even square root at the operand's own scale; returns `None` for negative inputs.
+fn sqrt_exact_checked(value: &Num) -> Option<Num> {
+    if value.is_negative() {
+        return None;
+    }
+    let scale = value.scale();
+    if value.is_zero() {
+        return Some(Num::Small(0, scale));
+    }
+    if let Num::Small(carrier, _) = value
+        && let Some(root) =
+            radix_runtime_contract::decimal::sqrt_scaled_u128(carrier.unsigned_abs(), scale)
+        && let Ok(narrow) = i128::try_from(root)
+    {
+        return Some(Num::Small(narrow, scale));
+    }
+    let scaled = value.carrier() * pow10_big(u64::from(scale));
+    let mut root = scaled.isqrt_rounded()?;
+    let mut out_scale = scale;
+    let ten = Magnus::from_u64(10);
+    while out_scale > STORED_SCALE {
+        let Ok((quotient, remainder)) = root.div_mod_floor(&ten) else {
+            return Some(overflow());
+        };
+        if !remainder.is_zero() {
+            break;
+        }
+        root = quotient;
+        out_scale -= 1;
+    }
+    Some(normalize(root, out_scale))
+}
+
+/// Half-even square root of `value` at its own scale; traps on negative inputs.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_sqrt(
+    arena: *const super::Arena,
+    value: *const u8,
+) -> *const u8 {
+    let dec = unsafe { load(value) };
+    if dec.wide.is_null() {
+        if dec.carrier < 0 {
+            sqrt_negative::<()>();
+        }
+        if dec.carrier == 0 {
+            return make(arena, 0, dec.scale);
+        }
+        if let Some(root) =
+            radix_runtime_contract::decimal::sqrt_scaled_u128(dec.carrier.unsigned_abs(), dec.scale)
+            && let Ok(narrow) = i128::try_from(root)
+        {
+            return make(arena, narrow, dec.scale);
+        }
+    }
+    let exact = unsafe { num(value) };
+    match sqrt_exact_checked(&exact) {
+        Some(result) => put(arena, result),
+        None => sqrt_negative(),
+    }
 }
 
 /// Three-way comparison: -1, 0 or 1.

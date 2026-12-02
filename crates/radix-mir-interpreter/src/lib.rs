@@ -3338,6 +3338,15 @@ fn constant_equals_value(constant: &MirConstant, value: &Value, interner: &Inter
             crate::decimal::compare((i128::from(*carrier), u32::from(*scale)), (*rc, *rs))
                 == std::cmp::Ordering::Equal
         }
+        (MirConstant::Decimal { carrier, scale, .. }, Value::DecWide(rc, rs)) => {
+            crate::decimal::compare_wide(
+                (
+                    &handroll::Magnus::from_i128(i128::from(*carrier)),
+                    u32::from(*scale),
+                ),
+                (rc, *rs),
+            ) == std::cmp::Ordering::Equal
+        }
         (MirConstant::Decimal { carrier, scale, .. }, Value::Int(rc)) => {
             crate::decimal::compare(
                 (i128::from(*carrier), u32::from(*scale)),
