@@ -62,6 +62,25 @@ fn direct_bounded_buffer_capture_is_sem067() {
 }
 
 #[test]
+fn bounded_family_parameter_captures_are_refused() {
+    for ty in [
+        "list<int, size 2 ‥ 4>",
+        "string<size 4>",
+        "ascii<size 4>",
+        "queue<int, size 4>",
+        "stack<int, size 4>",
+    ] {
+        let source = format!(
+            "fn inspect({ty} value) {{\n    let () capture → void read ← () capture → void ∴ do {{ print value }}\n    read()\n}}\nmain {{}}\n"
+        );
+        let result = analyze(&source);
+        let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{ty}: {:?}", result.diagnostics);
+        assert_eq!(errors[0].diagnostic_id, Some(CAPTURE), "{ty}");
+    }
+}
+
+#[test]
 fn nested_closure_capture_is_sem067() {
     let errors = capture_errors(
         "main {\n    let list<int, size 4> values ← [1]\n    let () → void outer ← () → void ∴ do {\n        let () → int inner ← () → int ∴ values[0]\n        print inner()\n    }\n    outer()\n}\n",
@@ -1246,6 +1265,13 @@ fn bounded_marked_locals_in_return_branches_in_both_modes() {
 #[test]
 fn bounded_value_reference_exemplars_have_expected_semantics() {
     let cases = [
+        (
+            include_str!(
+                "../../../../corpus/reference/reject/bounded-buffer-closure-capture/queue-parameter-capture-en.fab"
+            ),
+            false,
+            Some(DiagnosticId::BoundedBufferCapture),
+        ),
         (
             include_str!(
                 "../../../../corpus/reference/concept/bounded-value-acquisition/acquisition-en.fab"
