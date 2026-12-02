@@ -660,6 +660,45 @@ const SECTIONED: &str =
     "main {\n    print \"x\"\n}\n+++ text stdin\nin\n+++ text stdout\nx\n+++ text stderr\nerr\n";
 
 #[test]
+fn corpus_device_suite_loads_with_flat_manifests() {
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/device");
+    let loaded = super::load_suite(&suite, "clif-jit")
+        .unwrap_or_else(|error| panic!("device suite: {error}"));
+    let case = loaded
+        .cases
+        .iter()
+        .find(|case| case.id == "c4-gemv-transposed-slab")
+        .expect("transposed slab case is registered");
+    let expect = case.expect.as_ref().expect("stdout oracle");
+    assert_eq!(section_text(expect.stdout.as_ref()), Some("-9.0\n0\n"));
+}
+
+#[test]
+fn corpus_device_manifest_rejects_nested_locale_table() {
+    let nested = "[locale]\nlocale = \"en\"\nversion = 1\ninput = \".\"\n";
+    let error = load(SECTIONED, nested)
+        .err()
+        .expect("nested locale is invalid");
+    assert!(error.contains("locale"), "{error}");
+
+    let flat = "version = 1\ninput = \".\"\n";
+    let (_dir, cases, path, text) = suite_case(SECTIONED, flat);
+    let src = path.parent().unwrap().join("src");
+    fs::create_dir_all(&src).expect("src directory");
+    fs::write(src.join("main.fab"), SECTIONED).expect("package source");
+    parse_case(
+        &text,
+        &path,
+        &cases,
+        "clif-jit",
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        None,
+    )
+    .expect("flat manifest loads");
+}
+
+#[test]
 fn a_section_only_case_is_a_valid_pass_case() {
     let manifest = format!("version = 1\ninput = \"main.fab\"\n{PASS_PIN}");
     let case = load(SECTIONED, &manifest).expect("sections supply the oracle");
