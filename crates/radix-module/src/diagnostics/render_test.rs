@@ -845,8 +845,10 @@ fn every_installed_pack_renders_homoglyph_did_you_mean() {
             .render_diagnostic_text(&diagnostic)
             .unwrap_or_else(|err| panic!("{locale} LEX004 should render: {err:?}"))
             .expect("LEX004 template row");
+        let has_char = rendered.message.contains("`ᵗ`") || rendered.message.contains("'ᵗ'");
+        let has_suggestion = rendered.message.contains("`⊺`") || rendered.message.contains("'⊺'");
         assert!(
-            rendered.message.contains("'ᵗ'") && rendered.message.contains("'⊺'"),
+            has_char && has_suggestion,
             "{locale} LEX004 homoglyph_did_you_mean must name the char and the canonical suggestion: {:?}",
             rendered.message
         );

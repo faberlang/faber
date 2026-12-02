@@ -470,9 +470,11 @@ message = "E0050"
 [diagnostics.E0051]
 message = "recusatur in interprete MIR exsequi: {detail}; `--device interpreter` da ut in interprete exsequatur"
 
+help = "transi `--device interpreter` ut in interprete MIR currat"
 [diagnostics.E0052]
 message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere: {detail}"
 
+help = "transi `--device interpreter` aut machinam nucleorum compilatam elige"
 [diagnostics.E0053]
 message = "Provider analysus pro instantia AIR generica deest"
 help = "Analysis moduli sororis vel bibliothecae connexae per coniunctionem fasciculi praesto serva."
@@ -2121,6 +2123,7 @@ help = "place comments before a statement, declaration, or member; or immediatel
 [diagnostics.E0470]
 message = "pactum non aedificatum"
 
+help = "inspice diagnosticum praecedens constructionis sarcinae et modulum vel manifestum corrige"
 [diagnostics.E0471]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
@@ -7345,6 +7348,7 @@ help = "remove `{captura}` ab hac declaratione"
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
+help = "nulla actio requiritur; machinam parallelam elige aut dependentias seriales remove ut fila simul currant"
 [diagnostics.I0002]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere si fieri potest."

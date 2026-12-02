@@ -278,10 +278,10 @@ fn locale_unknown_diagnostics_render_through_the_en_pack() {
         (
             "../../etc/passwd",
             "invalid_id",
-            "'../../etc/passwd' is not a valid locale identifier",
+            "`../../etc/passwd` is not a valid locale identifier",
         ),
         ("", "invalid_id", "is not a valid locale identifier"),
-        ("zz-nope", "no_root", "'zz-nope' but no language-pack root"),
+        ("zz-nope", "no_root", "`zz-nope` but no language-pack root"),
     ] {
         let source = format!("+++\nlocale = \"{id}\"\n+++\n\nfn salve() {{ }}");
         let mut config = Config::default().with_target(Target::HirRust);

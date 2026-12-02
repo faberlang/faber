@@ -16,13 +16,7 @@
 "E0511.help" = { missing = [], extra = ["suggestion"] }
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -35,9 +29,8 @@
 "E1660.help" = { missing = ["param"], extra = [] }
 "W0024.message" = { missing = [], extra = ["nil"] }
 "W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type", "union"] }
-"W0042.message" = { missing = [], extra = ["union"] }
-"W0044.message" = { missing = [], extra = ["method", "union"] }
+"W0040.message" = { missing = [], extra = ["type"] }
+"W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
 
 [differences.hi]
@@ -53,13 +46,7 @@
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
 "E0895.help" = { missing = ["contract"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -80,9 +67,8 @@
 "E1660.help" = { missing = ["param"], extra = [] }
 "W0024.message" = { missing = [], extra = ["nil"] }
 "W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type", "union"] }
-"W0042.message" = { missing = [], extra = ["union"] }
-"W0044.message" = { missing = [], extra = ["method", "union"] }
+"W0040.message" = { missing = [], extra = ["type"] }
+"W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
 
 [differences.la]
@@ -104,20 +90,7 @@
 "E0511.help" = { missing = [], extra = ["suggestion"] }
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E1058.message" = { missing = ["target", "value"], extra = [] }
-"E1077.message" = { missing = ["formata"], extra = [] }
-"E1078.message" = { missing = ["formata"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1271.message" = { missing = ["formata"], extra = [] }
-"E1272.help" = { missing = ["reshape"], extra = [] }
-"E1272.message" = { missing = ["formata", "reshape"], extra = [] }
-"E1279.help" = { missing = ["disloco"], extra = [] }
-"E1281.message" = { missing = [], extra = ["mean"] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1652.help" = { missing = [], extra = ["captured"] }
 "W0046.message" = { missing = [], extra = ["budget", "function", "score"] }
 
@@ -133,13 +106,7 @@
 "E0511.help" = { missing = [], extra = ["suggestion"] }
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -159,9 +126,8 @@
 "E1660.help" = { missing = ["param"], extra = [] }
 "W0024.message" = { missing = [], extra = ["nil"] }
 "W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type", "union"] }
-"W0042.message" = { missing = [], extra = ["union"] }
-"W0044.message" = { missing = [], extra = ["method", "union"] }
+"W0040.message" = { missing = [], extra = ["type"] }
+"W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
 
 [differences.vi]
@@ -176,13 +142,7 @@
 "E0511.help" = { missing = [], extra = ["suggestion"] }
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -206,13 +166,7 @@
 "E0511.help" = { missing = [], extra = ["suggestion"] }
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -232,9 +186,8 @@
 "E1660.help" = { missing = ["param"], extra = [] }
 "W0024.message" = { missing = [], extra = ["nil"] }
 "W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type", "union"] }
-"W0042.message" = { missing = [], extra = ["union"] }
-"W0044.message" = { missing = [], extra = ["method", "union"] }
+"W0040.message" = { missing = [], extra = ["type"] }
+"W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
 
 [differences."zh-Hant"]
@@ -250,13 +203,7 @@
 "E0807.help" = { missing = ["annotation", "field"], extra = [] }
 "E0893.help" = { missing = ["contract", "method"], extra = [] }
 "E0895.help" = { missing = ["contract"], extra = [] }
-"E1123.help" = { missing = ["densata"], extra = [] }
 "E1249.help" = { missing = ["method"], extra = [] }
-"E1271.help" = { missing = ["formata"], extra = [] }
-"E1421.help" = { missing = ["densata"], extra = [] }
-"E1423.help" = { missing = ["densata", "materialize", "reshape"], extra = [] }
-"E1425.help" = { missing = ["materialize", "reshape"], extra = [] }
-"E1428.help" = { missing = ["accipe"], extra = [] }
 "E1503.help" = { missing = ["binding"], extra = [] }
 "E1503.message" = { missing = ["binding", "method"], extra = [] }
 "E1517.help" = { missing = ["missing"], extra = [] }
@@ -276,7 +223,6 @@
 "E1660.help" = { missing = ["param"], extra = [] }
 "W0024.message" = { missing = [], extra = ["nil"] }
 "W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type", "union"] }
-"W0042.message" = { missing = [], extra = ["union"] }
-"W0044.message" = { missing = [], extra = ["method", "union"] }
+"W0040.message" = { missing = [], extra = ["type"] }
+"W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }

@@ -1027,7 +1027,7 @@ exemplars = ["./exemplars/salve-munde.fab"]
 fn type_arguments_end_message_renders_in_english_and_hindi() {
     let diagnostic = diagnostic_with_code("PARSE001", vec![diagnostic_arg("issue", "type_arguments_end")]);
     for (locale, expected) in [
-        ("en", "expected '>' after type arguments"),
+        ("en", "expected `>` after type arguments"),
         ("hi", "प्रकार तर्कों के बाद '>' अपेक्षित है"),
     ] {
         let rendered = installed_pack(locale)

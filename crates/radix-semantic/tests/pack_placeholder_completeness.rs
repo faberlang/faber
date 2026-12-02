@@ -410,13 +410,13 @@ fn en_declaration_diagnostics_print_en_keywords() {
             .render_diagnostic_text(&diagnostic)
             .unwrap_or_else(|err| panic!("en.{code}: {err}"))
             .unwrap_or_else(|| panic!("en.{code}: no pack row"));
-        let quoted = format!("'{en_keyword}'");
+        let quoted = format!("`{en_keyword}`");
         assert!(
             rendered.message.contains(&quoted),
             "en.{code} message should name {quoted}: {}",
             rendered.message
         );
-        let latin_quoted = format!("'{latin_keyword}'");
+        let latin_quoted = format!("`{latin_keyword}`");
         assert!(
             !rendered.message.contains(&latin_quoted),
             "en.{code} message must not print {latin_quoted}: {}",
@@ -498,14 +498,14 @@ fn declaration_parse_messages_use_the_pack_keyword() {
             .render_diagnostic_text(&diagnostic)
             .expect("renders")
             .expect("pack row");
-        let want = format!("'{}'", spelling(keyword));
+        let want = format!("`{}`", spelling(keyword));
         assert!(
             rendered.message.contains(&want),
             "{code}: {}",
             rendered.message
         );
         assert!(
-            !rendered.message.contains(&format!("'{keyword}'")),
+            !rendered.message.contains(&format!("`{keyword}`")),
             "{code}: {}",
             rendered.message
         );
