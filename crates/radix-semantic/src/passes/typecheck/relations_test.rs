@@ -5,7 +5,7 @@
 //!
 //! E1 (equality-tier-respelling) also pins the scalar equality relation
 //! ladder on this configured (en) surface: relaxed `≅`/`≈` admit mixed-width
-//! numeric pairs; strict `≡` compares bare integer widths by value — see the law block on
+//! numeric pairs; strict `≡` compares integer widths and policies by value — see the law block on
 //! `numeric_value_equality_types`.
 
 use crate::PassConfig;
@@ -122,7 +122,7 @@ main {
 
 // EQUALITY RELATIONS — the scalar equality relation ladder on the configured
 // surface (E1 contract pin): relaxed ≅/≈ admit the mixed-width carrier pairs
-// the widening join accepts; strict ≡ admits bare integer pairs but not cross-family pairs.
+// the widening join accepts; strict ≡ admits integer value pairs but not integer/decimal pairs.
 
 // IMPORTED CONTRACTS — a struct exported with its `implet` contracts is
 // assignable to the imported contract slot it names, and only to those.

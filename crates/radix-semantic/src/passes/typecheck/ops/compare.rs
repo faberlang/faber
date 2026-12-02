@@ -114,20 +114,17 @@ impl TypeChecker<'_> {
         (is_word(lf) && !lc && other_ok(rf, rc)) || (is_word(rf) && !rc && other_ok(lf, lc))
     }
 
-    // The Rust equality emitter already joins bare integer widths, but does not
-    // yet join policy or ranged cells. Keep those pairs behind the old gate.
-    fn bare_integer_equality_side(&self, ty: TypeId) -> bool {
-        let (marker, ty) = self
-            .types
-            .peel_access_marker(self.resolve_inferred_type(ty));
-        if marker.is_some() {
-            return false;
-        }
-        match self.types.get(ty) {
-            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
-            Type::SizedNumeric(Primitive::Int, width) => !width.is_decimal(),
-            _ => false,
-        }
+    // Integer values compare independently of their store policy or range.
+    fn integer_value_pair(&self, lhs: TypeId, rhs: TypeId) -> bool {
+        [lhs, rhs].into_iter().all(|ty| {
+            let (marker, ty) = self
+                .types
+                .peel_access_marker(self.resolve_inferred_type(ty));
+            marker.is_none()
+                && self
+                    .numeric_shape(ty)
+                    .is_some_and(|shape| shape.prim == Primitive::Int && !shape.is_decimal())
+        })
     }
 
     fn word_or_plain_int_side(
@@ -479,7 +476,7 @@ impl TypeChecker<'_> {
     /// Check exact equality and identity operands with expression-sensitive exceptions.
     ///
     /// Bit-word and eligible tensor comparisons run first. Scalar `nihil`, numeric
-    /// constant, bare integer, policy-float literal, and supported word-pair exceptions bypass the
+    /// constant, integer-value, policy-float literal, and supported word-pair exceptions bypass the
     /// exact-type gate; remaining pairs compare their adjusted field/value carriers.
     /// Returns `bivalens` after scalar diagnostics rather than poisoning the enclosing
     /// condition. Delegated aggregate handlers may return their own recovery type.
@@ -519,8 +516,7 @@ impl TypeChecker<'_> {
             || self.policy_float_constant_comparison(lhs, lhs_ty, rhs, rhs_ty)
             || self.word_pair(lhs, rhs)
             || (!matches!(op, HirBinOp::Is | HirBinOp::IsNot)
-                && self.bare_integer_equality_side(lhs_ty)
-                && self.bare_integer_equality_side(rhs_ty)))
+                && self.integer_value_pair(lhs_ty, rhs_ty)))
         {
             self.exact_equality_types_for_operands(lhs, lhs_ty, rhs, rhs_ty, lhs.span);
             if !matches!(op, HirBinOp::Is | HirBinOp::IsNot) {

@@ -153,3 +153,30 @@ fn equality_comparability_rejects_deep_aliased_field() {
         radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
 }
+
+#[test]
+fn exact_integer_equality_accepts_policies_and_ranges_but_not_other_families() {
+    for source in [
+        "functio eq(saturatus<u8> a, modulus<u8> b) → bivalens { redde a ≡ b }",
+        "functio eq(modulus<u8> a, saturatus<u16> b) → bivalens { redde a ≢ b }",
+        "functio eq(saturatus<u8, 0 ‥ 200> a, u8 b) → bivalens { redde a ≡ b }",
+    ] {
+        assert_accepts_la(source);
+    }
+    for (source, id) in [
+        (
+            "functio eq(numerus a, d64 b) → bivalens { redde a ≡ b }",
+            radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
+        ),
+        (
+            "functio eq(b8 a, u8 b) → bivalens { redde a ≡ b }",
+            radix_diagnostics::DiagnosticId::BitsOperandMismatch,
+        ),
+        (
+            "functio eq(copy numerus a, numerus b) → bivalens { redde a ≡ b }",
+            radix_diagnostics::DiagnosticId::ScalarAccessMarker,
+        ),
+    ] {
+        assert_rejects_with_id_la(source, id);
+    }
+}

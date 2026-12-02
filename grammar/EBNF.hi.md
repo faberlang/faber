@@ -2459,14 +2459,13 @@ any integer type.
 **Comparisons are exact across families.** `≺ ≻ ≼ ≽ ≅ ≇` accept operands from
 different number families with no `↦` and compare the true mathematical values
 (`i64 ≺ f64` is exact even above 2⁵³; NaN compares false). `≈`/`≉` compute in
-the float operand's width. `≡`/`≢` stay structural and exact-type, so
+the float operand's width. `≡`/`≢` are structural and exact-type except for integer values, so
 `1 ≡ 1.0` is rejected. For same-typed classes (`वर्ग`) and unions
 (`विभेद`), structural equality compares every field recursively; union
 values must also have the same variant. The rule requires every field and
 payload to support `≡`, and a non-comparable field is refused with a diagnostic
-naming it (refusal is partial). (Ruling 51, 2026-10-27, ruled and not yet built: between
-integers of any width and policy `≡`/`≢` compare by exact value, as `≺` does;
-across number families they are unchanged.) A comparison stores nothing, so the family-crossing rule
+naming it (refusal is partial). Between integers of any width and policy `≡`/`≢` compare by exact value, as `≺` does;
+across number families they are unchanged. A comparison stores nothing, so the family-crossing rule
 does not reach it.
 
 **Whole-aggregate square comparisons.** The square lattice glyphs `⊏` (`U+228F`),
@@ -2550,8 +2549,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   may (the MIR runner has a configurable bit-length ceiling).
 - **Comparison and keys.** `≺ ≻ ≼ ≽ ≅ ≇` compare exact mathematical values
   against any integer width, `d64` or float (±∞ order beyond every integer);
-  `≡ ≢` stay exact-type (`inf ≡ i64` is rejected; superseded for integers by
-  ruling 51, ruled and not yet built: they compare by exact value). An `inf` value is hashable
+  `≡ ≢` compare integer values exactly across widths and policies, including `inf ≡ i64`. An `inf` value is hashable
   and totally ordered, so it is a valid `tabula` key and `copia` element.
 - **Stores.** A store into an `inf` slot is total and emits no check. A store
   from an `inf` value into a bounded trapping slot is an implicit checked
