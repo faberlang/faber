@@ -283,13 +283,17 @@ incipit {
 #[test]
 fn variant_field_equals_survives_implicit_store() {
     let source = r"discretio Forma {
-    Plena { u8 res }
+    Plena {
+        u8 res
+        u8 alia
+    }
 }
 incipit {
     sit numerus n ← 200
-    sit Forma v ← finge Plena { res = n }
+    sit Forma v ← finge Plena { res = n, alia ← n }
 }
 ";
     let emitted = roundtrip(source, false);
     assert!(emitted.contains("res = n"), "{emitted}");
+    assert!(emitted.contains("alia ← n"), "{emitted}");
 }
