@@ -3194,6 +3194,11 @@ impl TypeChecker<'_> {
                         continue;
                     };
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
+                    let site = if self.field_equals.contains(&value.id) {
+                        site.compile_time()
+                    } else {
+                        site
+                    };
                     let value_ty = self.check_store_expr(value, field_ty, site);
                     self.reject_explicit_named_construction_field(
                         value,

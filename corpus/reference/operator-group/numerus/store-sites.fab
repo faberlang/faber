@@ -20,7 +20,8 @@ locale = "en"
 #   • A declaration, argument, return, genus field and list element each apply
 #     their destination policy once: saturation clamps to 255 and wrapping
 #     reduces modulo 256.
-#   • `250 + 10` remains 260 as an expression; it is not clamped or wrapped
+#   • Runtime values in `=` fields apply the destination policy; a constant fact
+#     must fit. `250 + 10` remains 260 as an expression; it is not clamped or wrapped
 #     between operations.
 #
 # See also: numerus, saturating, wrapping
@@ -49,7 +50,8 @@ main {
     print wrap_at_return()
     print clamp_at_argument(250 + 10)
     print clamp_at_argument(5)
-    let Gauge gauge ← Gauge { level = 250 + 10, tag = 250 + 10 }
+    let int v ← 250 + 10
+    let Gauge gauge ← Gauge { level = v, tag = v }
     print gauge
     let list<saturating<u8>> levels ← [250 + 10, 5 - 10]
     print levels

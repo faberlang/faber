@@ -91,6 +91,8 @@ impl ExprWitnessFlags {
     pub(crate) const INFERRED_CONSTRUCTOR: Self = Self(1 << 7);
     /// Conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
     pub(crate) const FIELD_CONVERSION_ASSIGN: Self = Self(1 << 8);
+    /// Construction field authored with `=`.
+    pub(crate) const FIELD_EQUALS: Self = Self(1 << 9);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -272,6 +274,7 @@ impl PresentationIndex {
                 HirExprMark::InferredConstructor(id) => {
                     (id, ExprWitnessFlags::INFERRED_CONSTRUCTOR)
                 }
+                HirExprMark::FieldEquals(id) => (id, ExprWitnessFlags::FIELD_EQUALS),
                 HirExprMark::FieldConversionAssign(id) => {
                     (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }

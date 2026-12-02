@@ -538,6 +538,7 @@ impl TypeChecker<'_> {
 
         for (argument, (arg, param)) in args.iter_mut().zip(sig.params.iter()).enumerate() {
             let arg_lifted = self.with_shape_argument(crate::ordinal_u32(argument), |tc| {
+                // Positional and colon-labeled call arguments are policy stores.
                 let site = argument_site(arg.name).optional_slot(param.sponte);
                 let errors_before = tc.errors.len();
                 if markers {
@@ -2318,11 +2319,13 @@ impl TypeChecker<'_> {
                 continue;
             };
             if let Some(field_ty) = field_types.get(index).copied() {
-                let arg_ty = self.check_store_expr(
-                    &mut arg.expr,
-                    field_ty,
-                    StoreSite::new(HirStoreKind::Field).named(name),
-                );
+                let site = StoreSite::new(HirStoreKind::Field).named(name);
+                let site = if self.field_equals.contains(&arg.expr.id) {
+                    site.compile_time()
+                } else {
+                    site
+                };
+                let arg_ty = self.check_store_expr(&mut arg.expr, field_ty, site);
                 self.reject_explicit_named_construction_field(
                     &arg.expr,
                     arg_ty,
@@ -2340,6 +2343,7 @@ impl TypeChecker<'_> {
     }
 
     /// Check positional variant constructor arguments in declared field order.
+    /// Positional arguments are policy stores, not authored `=` facts.
     fn check_positional_variant_args(&mut self, args: &mut [HirCallArg], field_types: &[TypeId]) {
         for (arg, field_ty) in args.iter_mut().zip(field_types.iter()) {
             let arg_ty = self.check_store_expr(

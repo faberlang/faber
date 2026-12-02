@@ -2250,19 +2250,15 @@ modular arithmetic there, where no one can observe the difference (raw bits
 `b8`..`b64` are not numbers and act at their width); the operand of `⇒`, `/`, `%`
 and a comparison is read, so it is exact. Ported hash and crypto code keeps its
 results by storing into a `wrapping<W>` slot before dividing, shifting right or
-comparing. Within one policy
-family a store into a narrower width applies the slot's policy
-(`wrapping<u32>` into `wrapping<u8>` reduces); crossing policy families needs
-`↦` (superseded 2026-10-27 by ruling 51, ruled and not yet built: a value read
-from any cell is a number and the destination's policy applies to the exact
-value whatever the source's policy; until it is built the compiler still
-refuses a store from another policy). A constant stored with `←` follows the slot's policy
+comparing. A store into a narrower width applies the slot's policy
+(`wrapping<u32>` into `wrapping<u8>` reduces). A value read from any cell is a
+number; the destination's policy applies to the exact value whatever the source's
+policy, without requiring `↦`. A constant stored with `←` follows the slot's policy
 (`saturating<u8> w ← 300` is 255, `wrapping<u8> w ← -1` is 255, and a trapping
 slot's certain trap is a compile error); a constant in an `=` position
 (a `คงที่ T X = e` constant at module level, in a block or as a `ชนิด` member, field
 default, enum member) must fit `W` whatever the policy; a construction field
-written with `=` is the same fact (ruling 51, not yet built for named constants
-and construction fields). Under ruling 51 a compile-time-known value (a literal,
+written with `=` is the same fact. Under ruling 51 a compile-time-known value (a literal,
 a named constant or an expression made only of those) is checked
 at the store at compile time: a misfit into a trapping cell is a compile error and
 a `โมดูลัส<W>` or `saturatus<W>` cell applies its policy.
@@ -2330,14 +2326,11 @@ parser continues to accept the earlier tight spelling.
   arithmetic. Only a store into a ranged cell (declaration, assignment, argument,
   return, field, element, `↑` `↓`) applies the policy once; storing a value of
   another range is a store. A constant stored with `←` follows the policy, and a
-  trapping cell's certain trap is a compile error. The policy families do not
-  mix implicitly: a plain integer reaches a `saturating` or `wrapping` ranged
-  cell through `↦`, which reduces or clamps and cannot fail for a nonempty range;
-  an empty witness intersection can fail at a store, exactly as for the unranged
-  words; `↦` into a `trapping` ranged cell is a checked narrowing and is failable.
-  (Superseded 2026-10-27 by ruling 51, ruled and not yet built: a value
-  of any policy stores into a ranged cell and the destination range applies, so
-  `↦` is not needed there, though it stays legal.)
+  trapping cell's certain trap is a compile error. A value of any integer policy
+  stores into a ranged cell and the destination range applies; `↦` is not needed,
+  though it stays legal. An empty witness intersection can fail at a store, exactly
+  as for the unranged words; `↦` into a `trapping` ranged cell is a checked
+  narrowing and is failable.
 - **Where it is built.** The MIR runner and the Rust target apply a range;
   the Faber source emitter keeps the authored form (`faber format` prints a
   range half-open); every other target and every kernel refuse the type by name
@@ -2554,11 +2547,9 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
 - **Stores.** A store into an `inf` slot is total and emits no check. A store
   from an `inf` value into a bounded trapping slot is an implicit checked
   narrowing: it traps (`implicit_store_out_of_range`, never `⇥`), unless a
-  constant is proven to fit. `inf` is in the trapping family, so a store into a
-  `wrapping<W>` or `saturating<W>` slot needs `↦`, which reduces or clamps the
-  exact value and cannot fail (superseded 2026-10-27 by ruling 51, ruled and not
-  yet built: an `inf` value is a number and a `wrapping<W>` or `saturating<W>`
-  slot reduces or clamps it with no `↦`; `↦` stays legal). `saturating<u64> hi; hi ↑` at the bound still
+  constant is proven to fit. A `wrapping<W>` or `saturating<W>` slot reduces or
+  clamps an `inf` value without requiring `↦`; `↦` stays legal.
+  `saturating<u64> hi; hi ↑` at the bound still
   traps; the clamp is written `((hi ↦ inf) + 1) ↦ saturating<u64>`.
 - **Conversion `↦`.** Any bounded integer, including a word, converts to `inf`
   and never fails. `inf ↦` a trapping width is a magnitude-checked narrowing and

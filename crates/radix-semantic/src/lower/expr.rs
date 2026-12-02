@@ -2487,7 +2487,15 @@ impl Lowerer<'_> {
                     field.span,
                 ))
             }
-            Some(value) => Some(lower_expr(self, value)),
+            Some(value) => {
+                let expr = lower_expr(self, value);
+                if field.op == Some(radix_syntax::FieldInitOp::LegacyEq) {
+                    self.presentation
+                        .exprs
+                        .mark(expr.id, radix_hir::HirExprMarkKind::FieldEquals);
+                }
+                Some(expr)
+            }
             None => match &field.key {
                 radix_syntax::ObjectKey::Ident(ident) => Some(HirExpression {
                     id: self.next_hir_id(),
@@ -2599,6 +2607,11 @@ impl Lowerer<'_> {
                 } else {
                     lower_expr(self, &field.value)
                 };
+                if field.op == radix_syntax::FieldInitOp::LegacyEq {
+                    self.presentation
+                        .exprs
+                        .mark(expr.id, radix_hir::HirExprMarkKind::FieldEquals);
+                }
                 HirCallArg {
                     name: Some(field.name.name),
                     spread: false,

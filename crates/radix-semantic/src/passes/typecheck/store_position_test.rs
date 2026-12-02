@@ -1130,3 +1130,66 @@ fn f64_value_stored_in_f32_gets_implicit_conversion() {
     )));
     assert_rejected("incipit {\n sit fractus y ← 2.5\n sit i32 x ← y\n nota x\n}\n");
 }
+
+#[test]
+fn construction_equals_requires_constants_to_fit_but_arrow_uses_policy() {
+    let prefix = "genus Arca {\n    sit saturatus<u8> a\n}\n";
+    let fact = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 250 + 10 }}\n}}\n");
+    assert_id(
+        &fact,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+    let arrow = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a ← 250 + 10 }}\n}}\n");
+    assert!(kinds(&arrow).contains(&HirStoreKind::Field));
+    let fits = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 250 }}\n}}\n");
+    assert!(kinds(&fits).is_empty());
+}
+
+#[test]
+fn variant_equals_requires_fit_but_arrow_uses_policy() {
+    let prefix = "discretio Forma {\n    Plena { saturatus<u8> res }\n}\n";
+    let fact = format!("{prefix}incipit {{\nsit Forma f ← finge Plena {{ res = 300 }}\n}}\n");
+    assert_id(
+        &fact,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+    let arrow = format!("{prefix}incipit {{\nsit Forma f ← finge Plena {{ res ← 300 }}\n}}\n");
+    assert!(kinds(&arrow).contains(&HirStoreKind::Field));
+}
+
+#[test]
+fn record_equals_requires_fit_and_arrow_uses_policy() {
+    let fact = "main {\n let record<x: saturating<u8>> r ← { x = 300 }\n print r\n}\n";
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let result = test_support::analyze_source_with_config(fact, config);
+    assert!(
+        result.diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::StoreConstantOutOfRange)),
+        "{:?}",
+        result.diagnostics
+    );
+    let arrow = "main {\n let record<x: saturating<u8>> r ← { x ← 300 }\n print r\n}\n";
+    assert!(kinds_en(arrow).contains(&HirStoreKind::Field));
+}
+
+#[test]
+fn positional_arguments_remain_policy_stores() {
+    let source =
+        "functio f(saturatus<u8> x) → saturatus<u8> { redde x }\nincipit {\n nota f(300)\n}\n";
+    assert_eq!(kinds(source), vec![HirStoreKind::Argument]);
+}
+
+#[test]
+fn wrapping_construction_fact_checks_named_constant() {
+    let source = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
+    assert_id(
+        source,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+    let arrow = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a ← N }\n}\n";
+    assert!(kinds(arrow).contains(&HirStoreKind::Field));
+}

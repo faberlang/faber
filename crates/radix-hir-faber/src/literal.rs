@@ -152,7 +152,7 @@ impl super::FaberCodegen<'_> {
     }
 
     /// Emit the separator and value of one runtime construction field
-    /// (`← value` or `↤ source [via hint] [⊥ recovery]`).
+    /// (`= value`, `← value` or `↤ source [via hint] [⊥ recovery]`).
     pub(super) fn write_runtime_field_value(
         &self,
         value: &HirExpression,
@@ -180,7 +180,25 @@ impl super::FaberCodegen<'_> {
             }
             return;
         }
-        writer.write(" ← ");
+        // Implicit stores wrap the authored value in a fresh HIR id.
+        let mut authored = value;
+        while let HirExpressionKind::Conversion {
+            source,
+            implicit: Some(_),
+            ..
+        } = &authored.kind
+        {
+            authored = source;
+        }
+        if self
+            .presentation
+            .expr_surface
+            .has_flag(authored.id, ExprWitnessFlags::FIELD_EQUALS)
+        {
+            writer.write(" = ");
+        } else {
+            writer.write(" ← ");
+        }
         self.write_expr(value, names, surface, writer);
     }
 

@@ -212,6 +212,7 @@ impl TypeChecker<'_> {
                         );
                         continue;
                     };
+                    // Float components round at the store, including fields spelled `=`.
                     let site = StoreSite::new(HirStoreKind::Field).named(*name);
                     let value_ty = self.check_store_expr(value, component, site);
                     self.unify_carrier_assign(

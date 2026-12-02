@@ -435,6 +435,8 @@ pub enum HirExprMarkKind {
     InferredConstructor,
     /// Authored conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
     FieldConversionAssign,
+    /// Authored construction fact (`field = expr`).
+    FieldEquals,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -461,6 +463,8 @@ pub enum HirExprMark {
     InferredConstructor(HirId),
     /// Authored conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
     FieldConversionAssign(HirId),
+    /// Authored construction fact (`field = expr`).
+    FieldEquals(HirId),
 }
 
 impl HirExprMark {
@@ -477,6 +481,7 @@ impl HirExprMark {
             HirExprMarkKind::EmptyDense => Self::EmptyDense(id),
             HirExprMarkKind::InferredConstructor => Self::InferredConstructor(id),
             HirExprMarkKind::FieldConversionAssign => Self::FieldConversionAssign(id),
+            HirExprMarkKind::FieldEquals => Self::FieldEquals(id),
         }
     }
 
@@ -492,7 +497,8 @@ impl HirExprMark {
             | Self::NumericTwin(id)
             | Self::EmptyDense(id)
             | Self::InferredConstructor(id)
-            | Self::FieldConversionAssign(id) => id,
+            | Self::FieldConversionAssign(id)
+            | Self::FieldEquals(id) => id,
         }
     }
 
@@ -509,6 +515,7 @@ impl HirExprMark {
             Self::EmptyDense(_) => HirExprMarkKind::EmptyDense,
             Self::InferredConstructor(_) => HirExprMarkKind::InferredConstructor,
             Self::FieldConversionAssign(_) => HirExprMarkKind::FieldConversionAssign,
+            Self::FieldEquals(_) => HirExprMarkKind::FieldEquals,
         }
     }
 }

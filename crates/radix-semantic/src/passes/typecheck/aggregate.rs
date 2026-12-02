@@ -142,6 +142,11 @@ impl TypeChecker<'_> {
                     let site = StoreSite::new(HirStoreKind::Field)
                         .named(*name)
                         .optional_slot(field_info.optional);
+                    let site = if self.field_equals.contains(&value.id) {
+                        site.compile_time()
+                    } else {
+                        site
+                    };
                     let value_ty = self.check_store_expr(value, field_info.ty, site);
                     self.reject_explicit_named_construction_field(
                         value,

@@ -263,3 +263,33 @@ fn roundtrips_range_inclusion_glyphs_and_methods_in_english() {
         "range inclusion roundtrip must be idempotent"
     );
 }
+
+#[test]
+fn construction_field_equals_survives_implicit_store_and_arrow_stays_arrow() {
+    let source = r"genus Arca {
+    sit u8 a
+    sit u8 b
+}
+incipit {
+    sit numerus n ← 200
+    sit Arca v ← Arca { a = n, b ← n }
+}
+";
+    let emitted = roundtrip(source, false);
+    assert!(emitted.contains("a = n"), "{emitted}");
+    assert!(emitted.contains("b ← n"), "{emitted}");
+}
+
+#[test]
+fn variant_field_equals_survives_implicit_store() {
+    let source = r"discretio Forma {
+    Plena { u8 res }
+}
+incipit {
+    sit numerus n ← 200
+    sit Forma v ← finge Plena { res = n }
+}
+";
+    let emitted = roundtrip(source, false);
+    assert!(emitted.contains("res = n"), "{emitted}");
+}

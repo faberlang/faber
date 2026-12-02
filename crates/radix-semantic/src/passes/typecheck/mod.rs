@@ -672,6 +672,8 @@ pub(crate) struct TypeChecker<'a> {
     /// (`field ↤ expr [via ...] [⊥ ...]`), whose target type is filled from the
     /// destination field slot.
     pub(super) field_conversion_assigns: FxHashSet<HirId>,
+    /// Construction values authored as facts with `=`.
+    pub(super) field_equals: FxHashSet<HirId>,
     /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
@@ -1033,6 +1035,11 @@ pub(crate) fn typecheck_with_config(
                 .exprs
                 .ids_with_mark(radix_hir::HirExprMarkKind::FieldConversionAssign),
         );
+        checker.field_equals.extend(
+            presentation
+                .exprs
+                .ids_with_mark(radix_hir::HirExprMarkKind::FieldEquals),
+        );
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1164,6 +1171,7 @@ impl<'a> TypeChecker<'a> {
             glyph_ids: FxHashSet::default(),
             coalesce_each_ids: FxHashSet::default(),
             field_conversion_assigns: FxHashSet::default(),
+            field_equals: FxHashSet::default(),
             static_size_values: FxHashMap::default(),
             const_int_values: FxHashMap::default(),
             module_const_ints: FxHashSet::default(),
