@@ -7,7 +7,8 @@
 //! aliases that argument's storage like a `←` bind of the place.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 const PRELUDE: &str = r"fn mut_read(mut tf32[2, 2] a, tf32[2, 2] b) → void {
     a ⇇ b
@@ -85,21 +86,21 @@ main {{
     )
 }
 
-fn errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
+fn errors(body: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(&program(body))
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
-fn assert_rejects(body: &str, expected: &str) {
+fn assert_rejects(body: &str, expected: DiagnosticId) {
     let found = errors(body);
     assert!(
-        found.iter().any(|(_, issue)| issue == expected),
-        "expected issue {expected:?}, got: {found:?}"
+        found.iter().any(|(_, id)| *id == Some(expected)),
+        "expected {expected:?}, got: {found:?}"
     );
 }
 
@@ -109,15 +110,21 @@ fn assert_rejects(body: &str, expected: &str) {
 
 #[test]
 fn direct_spelling_of_the_same_overlap_is_rejected() {
-    assert_rejects("    mut_read(mut g, g)", "use_while_mutably_borrowed");
-    assert_rejects("    mut_mut(mut g, mut g)", "mutable_borrow_conflict");
+    assert_rejects(
+        "    mut_read(mut g, g)",
+        DiagnosticId::UseWhileMutablyBorrowed,
+    );
+    assert_rejects(
+        "    mut_mut(mut g, mut g)",
+        DiagnosticId::MutableBorrowConflict,
+    );
 }
 
 #[test]
 fn mut_then_aliased_read_argument_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_read(mut g, alias)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -125,7 +132,7 @@ fn mut_then_aliased_read_argument_is_rejected() {
 fn aliased_mut_then_read_argument_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_read(mut alias, g)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -133,7 +140,7 @@ fn aliased_mut_then_read_argument_is_rejected() {
 fn mut_then_aliased_ref_argument_is_a_shared_borrow_conflict() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_ref(mut g, alias)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -141,7 +148,7 @@ fn mut_then_aliased_ref_argument_is_a_shared_borrow_conflict() {
 fn aliased_mut_then_ref_argument_is_a_shared_borrow_conflict() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_ref(mut alias, g)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -149,11 +156,11 @@ fn aliased_mut_then_ref_argument_is_a_shared_borrow_conflict() {
 fn two_mut_arguments_through_an_alias_are_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_mut(mut g, mut alias)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_mut(mut alias, mut g)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -161,7 +168,7 @@ fn two_mut_arguments_through_an_alias_are_rejected() {
 fn two_aliases_of_one_tensor_overlap() {
     assert_rejects(
         "    mut tf32[2, 2] left ← g\n    mut tf32[2, 2] right ← g\n    mut_mut(mut left, mut right)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -169,11 +176,11 @@ fn two_aliases_of_one_tensor_overlap() {
 fn alias_of_an_alias_overlaps_transitively() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut tf32[2, 2] again ← alias\n    mut_mut(mut g, mut again)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut tf32[2, 2] again ← alias\n    mut_read(mut again, g)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -181,7 +188,7 @@ fn alias_of_an_alias_overlaps_transitively() {
 fn view_of_an_alias_passed_with_the_original_mut_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_read(mut g, alias.transpose())",
-        "tensor_view_read_only",
+        DiagnosticId::TensorViewReadOnly,
     );
 }
 
@@ -189,7 +196,7 @@ fn view_of_an_alias_passed_with_the_original_mut_is_rejected() {
 fn view_of_the_original_passed_with_an_aliased_mut_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut_read(mut alias, g.transpose())",
-        "tensor_view_read_only",
+        DiagnosticId::TensorViewReadOnly,
     );
 }
 
@@ -197,7 +204,7 @@ fn view_of_the_original_passed_with_an_aliased_mut_is_rejected() {
 fn stored_view_passed_with_an_alias_of_its_origin_mut_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    let tf32[2, 2] v ← g.transpose()\n    mut_read(mut alias, v)",
-        "tensor_view_read_only",
+        DiagnosticId::TensorViewReadOnly,
     );
 }
 
@@ -217,9 +224,13 @@ fn aliased_ref_arguments_stay_legal() {
 fn own_bind_does_not_alias() {
     let found = errors("    let tf32[2, 2] taken ← own g\n    mut_mut(mut g, mut taken)");
     assert!(
-        !found.iter().any(|(_, issue)| matches!(
-            issue.as_str(),
-            "mutable_borrow_conflict" | "shared_borrow_conflict" | "use_while_mutably_borrowed"
+        !found.iter().any(|(_, id)| matches!(
+            id,
+            Some(
+                DiagnosticId::MutableBorrowConflict
+                    | DiagnosticId::SharedBorrowConflict
+                    | DiagnosticId::UseWhileMutablyBorrowed
+            )
         )),
         "{found:?}"
     );
@@ -233,7 +244,7 @@ fn own_bind_does_not_alias() {
 fn source_rebind_keeps_the_other_aliases_of_the_old_storage() {
     assert_rejects(
         "    mut tf32[2, 2] left ← g\n    mut tf32[2, 2] right ← g\n    g ← fresh\n    mut_mut(mut left, mut right)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -241,7 +252,7 @@ fn source_rebind_keeps_the_other_aliases_of_the_old_storage() {
 fn conditional_alias_rebind_keeps_the_may_alias() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    if true {\n        alias ← fresh\n    }\n    mut_read(mut g, alias)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -249,7 +260,7 @@ fn conditional_alias_rebind_keeps_the_may_alias() {
 fn conditional_source_rebind_keeps_the_may_alias() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    if true {\n        g ← fresh\n    }\n    mut_read(mut g, alias)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -261,11 +272,11 @@ fn conditional_source_rebind_keeps_the_may_alias() {
 fn call_result_aliases_the_returned_argument() {
     assert_rejects(
         "    mut tf32[2, 2] viaid ← id(g)\n    mut_ref(mut g, viaid)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
     assert_rejects(
         "    mut tf32[2, 2] viaid ← id(g)\n    mut_read(mut viaid, g)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -273,7 +284,7 @@ fn call_result_aliases_the_returned_argument() {
 fn call_result_alias_chains_through_a_bind_alias() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut tf32[2, 2] viaid ← id(alias)\n    mut_ref(mut g, viaid)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -292,7 +303,7 @@ fn returned_list_alias_is_limited_to_the_parameter_that_is_returned() {
 fn returned_list_still_conflicts_with_its_actual_source() {
     assert_rejects(
         "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -311,7 +322,7 @@ fn fresh_vector_result_does_not_borrow_its_ref_list_argument() {
 fn vector_result_returning_its_ref_list_argument_still_aliases_it() {
     assert_rejects(
         "    mut list<f32> vector ← [1.0]\n    let list<f32> alias ← cg_alias_vector(vector)\n    mut_ref_list(mut vector, alias)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -323,12 +334,12 @@ fn returned_list_tracks_a_rebound_parameter_source() {
     assert!(
         !original_source
             .iter()
-            .any(|(_, issue)| issue == "use_while_mutably_borrowed"),
+            .any(|(_, id)| *id == Some(DiagnosticId::UseWhileMutablyBorrowed)),
         "a rebind to the second parameter must detach the first source: {original_source:?}"
     );
     assert_rejects(
         "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_rebound(xs, ys)\n    mut_list_read(mut ys, result)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -340,15 +351,15 @@ fn returned_list_tracks_a_rebound_parameter_source() {
 fn container_element_aliases_the_listed_place() {
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_read(mut g, xs[0])",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_read(mut xs[0], g)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -356,11 +367,11 @@ fn container_element_aliases_the_listed_place() {
 fn bound_container_element_aliases_the_listed_place() {
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    let tf32[2, 2] e ← xs[0]\n    mut_ref(mut g, e)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut tf32[2, 2] e ← xs[0]\n    mut_ref(mut g, e)",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -368,11 +379,11 @@ fn bound_container_element_aliases_the_listed_place() {
 fn container_element_read_method_aliases_the_listed_place() {
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_ref(mut g, xs.at(0))",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_read(mut g, xs.at(0))",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -386,10 +397,10 @@ fn bound_container_element_read_read_stays_legal() {
 
 #[test]
 fn container_element_matches_the_direct_spelling() {
-    assert_rejects("    mut_ref(mut g, g)", "shared_borrow_conflict");
+    assert_rejects("    mut_ref(mut g, g)", DiagnosticId::SharedBorrowConflict);
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -397,7 +408,7 @@ fn container_element_matches_the_direct_spelling() {
 fn container_element_of_any_index_may_alias_any_listed_place() {
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [fresh, g]\n    mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -405,7 +416,7 @@ fn container_element_of_any_index_may_alias_any_listed_place() {
 fn container_element_chains_through_a_bind_alias() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    mut list<tf32[2, 2]> xs ← [alias]\n    mut_ref(mut g, xs[0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -413,7 +424,7 @@ fn container_element_chains_through_a_bind_alias() {
 fn nested_container_element_aliases_the_listed_place() {
     assert_rejects(
         "    mut list<list<tf32[2, 2]>> xs ← [[g]]\n    mut_ref(mut g, xs[0][0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -421,7 +432,7 @@ fn nested_container_element_aliases_the_listed_place() {
 fn container_element_survives_a_bind_of_the_container() {
     assert_rejects(
         "    mut list<tf32[2, 2]> xs ← [g]\n    mut list<tf32[2, 2]> ys ← xs\n    mut_ref(mut g, ys[0])",
-        "shared_borrow_conflict",
+        DiagnosticId::SharedBorrowConflict,
     );
 }
 
@@ -464,13 +475,13 @@ main {{
     )
 }
 
-fn method_errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
+fn method_errors(body: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(&method_program(body))
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
@@ -658,13 +669,13 @@ main {{
     )
 }
 
-fn imported_errors(source: &str) -> Vec<(SemanticErrorKind, String)> {
+fn imported_errors(source: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_imported_en(source)
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
@@ -672,11 +683,11 @@ fn imported_errors(source: &str) -> Vec<(SemanticErrorKind, String)> {
 fn imported_method_same_storage_overlap_is_rejected() {
     let found = imported_errors(&imported_program("    m.read(mut xs, xs)"));
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict
-                && issue == "use_while_mutably_borrowed"
-        ),
-        "expected SEM052 use_while_mutably_borrowed, got: {found:?}"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::UseWhileMutablyBorrowed)
+        }),
+        "expected SEM052 UseWhileMutablyBorrowed, got: {found:?}"
     );
 }
 
@@ -686,11 +697,11 @@ fn imported_method_alias_spelled_overlap_is_rejected() {
         "    mut list<int> alias ← xs\n    m.read(mut xs, alias)",
     ));
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict
-                && issue == "use_while_mutably_borrowed"
-        ),
-        "expected SEM052 use_while_mutably_borrowed, got: {found:?}"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::UseWhileMutablyBorrowed)
+        }),
+        "expected SEM052 UseWhileMutablyBorrowed, got: {found:?}"
     );
 }
 
@@ -700,11 +711,11 @@ fn imported_alias_method_same_storage_overlap_is_rejected() {
         "    let library.MutatorAlias ma ← library.Mutator {}\n    ma.read(mut xs, xs)",
     ));
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict
-                && issue == "use_while_mutably_borrowed"
-        ),
-        "expected SEM052 use_while_mutably_borrowed, got: {found:?}"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::UseWhileMutablyBorrowed)
+        }),
+        "expected SEM052 UseWhileMutablyBorrowed, got: {found:?}"
     );
 }
 
@@ -714,11 +725,11 @@ fn imported_alias_contract_method_same_storage_overlap_is_rejected() {
         "    let library.MutatorContractAlias ma ← m\n    ma.read(mut xs, xs)",
     ));
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict
-                && issue == "use_while_mutably_borrowed"
-        ),
-        "expected SEM052 use_while_mutably_borrowed, got: {found:?}"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::UseWhileMutablyBorrowed)
+        }),
+        "expected SEM052 UseWhileMutablyBorrowed, got: {found:?}"
     );
 }
 
@@ -728,11 +739,11 @@ fn imported_contract_receiver_overlap_is_rejected() {
         "    let library.MutatorContract c ← m\n    c.read(mut xs, xs)",
     ));
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict
-                && issue == "use_while_mutably_borrowed"
-        ),
-        "expected SEM052 use_while_mutably_borrowed, got: {found:?}"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::UseWhileMutablyBorrowed)
+        }),
+        "expected SEM052 UseWhileMutablyBorrowed, got: {found:?}"
     );
 }
 
@@ -790,21 +801,21 @@ main {{
     )
 }
 
-fn pair_errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
+fn pair_errors(body: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(&pair_program(body))
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
-fn pair_rejects(body: &str, expected: &str) {
+fn pair_rejects(body: &str, expected: DiagnosticId) {
     let found = pair_errors(body);
     assert!(
-        found.iter().any(|(_, issue)| issue == expected),
-        "expected issue {expected:?}, got: {found:?}"
+        found.iter().any(|(_, id)| *id == Some(expected)),
+        "expected {expected:?}, got: {found:?}"
     );
 }
 
@@ -814,7 +825,7 @@ fn sibling_field_arguments_borrow_independent_field_paths() {
     assert!(
         !found
             .iter()
-            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+            .any(|(_, id)| *id == Some(DiagnosticId::MutableBorrowConflict)),
         "{found:?}"
     );
 }
@@ -823,7 +834,7 @@ fn sibling_field_arguments_borrow_independent_field_paths() {
 fn the_same_field_argument_twice_is_rejected() {
     pair_rejects(
         "    mut Pair p ← Pair { a = t, b = u }\n    f(mut p.a, mut p.a)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -831,17 +842,17 @@ fn the_same_field_argument_twice_is_rejected() {
 fn a_read_whole_record_argument_conflicts_with_a_mut_field_argument() {
     pair_rejects(
         "    mut Pair p ← Pair { a = t, b = u }\n    h(p, mut p.a)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
 /// `g(mut q, t)` also reports `call_marker_missing` (`t` lacks the marker its
-/// `mut` parameter declares); the assertion stays on code + issue.
+/// `mut` parameter declares); the assertion stays on code + diagnostic id.
 #[test]
 fn a_mut_record_argument_conflicts_with_a_tensor_held_in_its_fields() {
     pair_rejects(
         "    mut Pair q ← Pair { a = t, b = u }\n    g(mut q, t)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -867,10 +878,11 @@ fn local_bindings_of_same_record_field_are_rejected() {
         "    mut Pair p ← Pair { a = t, b = u }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.a\n    f(mut pa, mut pb)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::MutableBorrowConflict)
         }),
-        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
+        "expected MutableBorrowConflict/MutableBorrowConflict, got: {found:?}"
     );
 }
 
@@ -880,10 +892,11 @@ fn local_binding_of_record_field_conflicts_with_mut_whole_record() {
         "    mut Pair p ← Pair { a = t, b = u }\n    let tf32[2, 2] a ← p.a\n    f_whole(a, mut p)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::MutableBorrowConflict)
         }),
-        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
+        "expected MutableBorrowConflict/MutableBorrowConflict, got: {found:?}"
     );
 }
 
@@ -895,7 +908,7 @@ fn region_borrowed_local_bindings_of_distinct_fields_are_accepted() {
     assert!(
         !found
             .iter()
-            .any(|(_, issue)| issue == "mutable_borrow_conflict"),
+            .any(|(_, id)| *id == Some(DiagnosticId::MutableBorrowConflict)),
         "{found:?}"
     );
 }
@@ -906,10 +919,11 @@ fn region_borrowed_local_bindings_of_same_field_are_rejected() {
         "    mut Pair p ← Pair { a = t, b = u }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.a\n    pa ⇇ pb",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::MutableBorrowConflict)
         }),
-        "expected MutableBorrowConflict/mutable_borrow_conflict, got: {found:?}"
+        "expected MutableBorrowConflict/MutableBorrowConflict, got: {found:?}"
     );
 }
 
@@ -917,7 +931,7 @@ fn region_borrowed_local_bindings_of_same_field_are_rejected() {
 fn sibling_field_arguments_sharing_storage_are_rejected() {
     pair_rejects(
         "    mut Pair p ← Pair { a = t, b = t }\n    f(mut p.a, mut p.b)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -925,7 +939,7 @@ fn sibling_field_arguments_sharing_storage_are_rejected() {
 fn local_bindings_of_shared_storage_record_fields_are_rejected() {
     pair_rejects(
         "    mut Pair p ← Pair { a = t, b = t }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    f(mut pa, mut pb)",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -933,6 +947,6 @@ fn local_bindings_of_shared_storage_record_fields_are_rejected() {
 fn region_borrowed_local_bindings_of_shared_storage_fields_are_rejected() {
     pair_rejects(
         "    mut Pair p ← Pair { a = t, b = t }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.b\n    pa ⇇ pb",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }

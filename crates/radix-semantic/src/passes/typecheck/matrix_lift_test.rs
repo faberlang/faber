@@ -9,8 +9,9 @@
 //! (operator ruling 2026-10-15, need; width applies only at the
 //! store).
 
+use crate::SemanticErrorKind;
 use crate::test_support::analyze_source_la;
-use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 
 const M: &str = "matrix<f32, [2, 3]>";
 
@@ -23,14 +24,7 @@ fn accepts(source: &str) {
     );
 }
 
-fn issue_of(err: &SemanticError) -> Option<&str> {
-    err.args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
+fn rejects(source: &str, kind: SemanticErrorKind, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -40,8 +34,8 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && err.kind == kind && issue_of(err) == Some(issue)),
-        "expected {kind:?} issue `{issue}`, got: {:?}\n{source}",
+            .any(|err| err.is_error() && err.kind == kind && err.diagnostic_id == Some(expected)),
+        "expected {kind:?} `{expected:?}`, got: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -85,7 +79,7 @@ fn the_shape_is_kept_and_a_wrong_result_shape_is_rejected() {
     rejects(
         &function(&format!("{M} a, f32 s"), "matrix<f32, [3, 2]>", "a * s"),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
     );
 }
 
@@ -99,7 +93,7 @@ fn a_float_lane_joins_as_scalars_do() {
     rejects(
         &function(&format!("{M} a, f64 s"), M, "a * s"),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
     );
 }
 
@@ -137,7 +131,7 @@ fn a_family_crossing_needs_an_explicit_conversion() {
     rejects(
         &function(&format!("{M} a, i32 s"), M, "a * s"),
         SemanticErrorKind::OperandTypesInvalid,
-        "numeric_family_crossing_requires_conversio",
+        DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
 }
 
@@ -146,7 +140,7 @@ fn a_non_numeric_peer_is_rejected() {
     rejects(
         &function(&format!("{M} a, textus s"), M, "a * s"),
         SemanticErrorKind::OperandTypesInvalid,
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -155,7 +149,7 @@ fn matrix_times_matrix_points_at_the_glyphs() {
     rejects(
         &function(&format!("{M} a, {M} b"), M, "a * b"),
         SemanticErrorKind::OperandTypesInvalid,
-        "matrix_multiply_requires_glyph",
+        DiagnosticId::MatrixMultiplyRequiresGlyph,
     );
 }
 
@@ -163,21 +157,21 @@ fn matrix_times_matrix_points_at_the_glyphs() {
 /// and the scalar rule, naming the aggregate.
 #[test]
 fn matrix_by_matrix_division_and_remainder_point_at_the_alternatives() {
-    for (op, issue) in [
-        ("/", "elementwise_division_requires_glyph"),
-        ("%", "elementwise_remainder_requires_scalar"),
+    for (op, expected) in [
+        ("/", DiagnosticId::ElementwiseDivisionRequiresGlyph),
+        ("%", DiagnosticId::ElementwiseRemainderRequiresScalar),
     ] {
         let source = function(&format!("{M} a, {M} b"), M, &format!("a {op} b"));
         let result = analyze_source_la(&source);
         assert!(
             result.diagnostics.iter().any(|err| err.is_error()
                 && err.kind == SemanticErrorKind::OperandTypesInvalid
-                && issue_of(err) == Some(issue)
+                && err.diagnostic_id == Some(expected)
                 && err
                     .args
                     .iter()
                     .any(|arg| arg.name == "kind" && arg.value == "matrix")),
-            "{issue}: {:?}",
+            "{expected:?}: {:?}",
             result.diagnostics
         );
     }
@@ -201,7 +195,7 @@ fn true_division_and_the_extrema_pair_matrices_of_one_shape_only() {
                 &format!("a {op} b"),
             ),
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index",
+            DiagnosticId::IncompatibleTensorIndex,
         );
     }
 }
@@ -219,7 +213,7 @@ fn the_extrema_lift_over_a_matrix() {
                 &format!("a {op} v"),
             ),
             SemanticErrorKind::OperandTypesInvalid,
-            "argument_type_mismatch",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
         );
     }
 }
@@ -235,7 +229,7 @@ fn approximate_equality_over_a_matrix_pair_returns_bool_and_rejects_scalar() {
         rejects(
             &function(&format!("{M} a, f32 b"), "bivalens", &format!("a {op} b")),
             SemanticErrorKind::OperandTypesInvalid,
-            "aggregate_equality_scalar_operand",
+            DiagnosticId::AggregateEqualityScalarOperand,
         );
     }
 }

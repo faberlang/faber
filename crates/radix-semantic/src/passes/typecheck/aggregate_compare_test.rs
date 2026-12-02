@@ -8,7 +8,8 @@
 //! Every rejection is pinned by kind (SEM code), `issue` and args.
 
 use crate::test_support::analyze_source_la;
-use crate::{SemanticError, SemanticErrorKind, Type};
+use crate::{SemanticErrorKind, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 use radix_types::{NumericWidth, Primitive, TypeId};
@@ -26,15 +27,8 @@ fn accepts(source: &str) {
     );
 }
 
-fn issue_of(err: &SemanticError) -> Option<&str> {
-    err.args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-/// Reject with an error of `kind` carrying `issue` and every `(name, value)` in `args`.
-fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &str)]) {
+/// Reject with an error of `kind` carrying `id` and every `(name, value)` in `args`.
+fn rejects(source: &str, kind: SemanticErrorKind, id: DiagnosticId, args: &[(&str, &str)]) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -43,7 +37,7 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &s
     let found = result.diagnostics.iter().any(|err| {
         err.is_error()
             && err.kind == kind
-            && issue_of(err) == Some(issue)
+            && err.diagnostic_id == Some(id)
             && args.iter().all(|(name, value)| {
                 err.args
                     .iter()
@@ -52,7 +46,7 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &s
     });
     assert!(
         found,
-        "expected {kind:?} issue `{issue}` args {args:?}, got: {:?}\n{source}",
+        "expected {kind:?} {id:?} args {args:?}, got: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -128,7 +122,7 @@ fn tensor_equality_is_one_boolean() {
             "a ≡ b",
         ),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
     // It is a truth value, so it may stand as a condition.
@@ -142,7 +136,7 @@ fn tensor_equality_needs_identical_element_types() {
     rejects(
         &function("tensor<u8, [2]> a, tensor<u16, [2]> b", "bivalens", "a ≡ b"),
         SemanticErrorKind::TypeMismatch,
-        "equality_exact_types_required",
+        DiagnosticId::EqualityExactTypesRequired,
         &[],
     );
 }
@@ -154,13 +148,13 @@ fn a_scalar_is_never_equal_to_an_aggregate() {
             rejects(
                 &function(&format!("{ty} a"), "bivalens", &format!("a {op} 2.0")),
                 SemanticErrorKind::OperandTypesInvalid,
-                "aggregate_equality_scalar_operand",
+                DiagnosticId::AggregateEqualityScalarOperand,
                 &[("kind", kind)],
             );
             rejects(
                 &function(&format!("{ty} a"), "bivalens", &format!("2.0 {op} a")),
                 SemanticErrorKind::OperandTypesInvalid,
-                "aggregate_equality_scalar_operand",
+                DiagnosticId::AggregateEqualityScalarOperand,
                 &[("kind", kind)],
             );
         }
@@ -168,13 +162,13 @@ fn a_scalar_is_never_equal_to_an_aggregate() {
     rejects(
         &function("tensor<i32, [2]> a", "bivalens", "a ≡ 2"),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_scalar_operand",
+        DiagnosticId::AggregateEqualityScalarOperand,
         &[("kind", "tensor")],
     );
     rejects(
         &function("tensor<bivalens, [2]> a", "bivalens", "a ≡ verum"),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_scalar_operand",
+        DiagnosticId::AggregateEqualityScalarOperand,
         &[("kind", "tensor")],
     );
 }
@@ -193,7 +187,7 @@ fn a_shape_that_is_part_of_the_type_must_agree() {
             "a ≡ b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_shape_mismatch",
+        DiagnosticId::AggregateEqualityShapeMismatch,
         &[("kind", "tensor")],
     );
     // A different rank is a different type as well.
@@ -204,7 +198,7 @@ fn a_shape_that_is_part_of_the_type_must_agree() {
             "a ≢ b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_shape_mismatch",
+        DiagnosticId::AggregateEqualityShapeMismatch,
         &[("kind", "tensor")],
     );
     rejects(
@@ -214,7 +208,7 @@ fn a_shape_that_is_part_of_the_type_must_agree() {
             "a ≡ b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_shape_mismatch",
+        DiagnosticId::AggregateEqualityShapeMismatch,
         &[("kind", "vector")],
     );
     rejects(
@@ -224,7 +218,7 @@ fn a_shape_that_is_part_of_the_type_must_agree() {
             "a ≡ b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "aggregate_equality_shape_mismatch",
+        DiagnosticId::AggregateEqualityShapeMismatch,
         &[("kind", "matrix")],
     );
 }
@@ -239,7 +233,7 @@ fn the_shape_mismatch_names_both_types() {
     let error = result
         .diagnostics
         .iter()
-        .find(|err| issue_of(err) == Some("aggregate_equality_shape_mismatch"))
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::AggregateEqualityShapeMismatch))
         .expect("shape mismatch diagnostic");
     let arg = |name: &str| {
         error
@@ -333,7 +327,7 @@ fn a_register_comparison_is_never_a_scalar() {
     rejects(
         &function(&format!("{V} a, {V} b"), "bivalens", "a ≺ b"),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
     rejects(
@@ -343,7 +337,7 @@ fn a_register_comparison_is_never_a_scalar() {
             "a.eq(b)",
         ),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
 }
@@ -381,7 +375,7 @@ fn register_comparisons_need_the_same_shape_and_numeric_operands() {
             "a ≺ b",
         ),
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
@@ -391,7 +385,7 @@ fn register_comparisons_need_the_same_shape_and_numeric_operands() {
             "a ≼ b",
         ),
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
@@ -401,7 +395,7 @@ fn register_comparisons_need_the_same_shape_and_numeric_operands() {
             "a ≺ s",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
         &[],
     );
 }
@@ -417,7 +411,7 @@ fn approximate_comparison_over_a_register_returns_bool_for_pairs_and_rejects_sca
         rejects(
             &function(&format!("{M} a"), "bivalens", &format!("a {op} 1.0")),
             SemanticErrorKind::OperandTypesInvalid,
-            "aggregate_equality_scalar_operand",
+            DiagnosticId::AggregateEqualityScalarOperand,
             &[("kind", "matrix")],
         );
     }
@@ -529,13 +523,13 @@ fn logic_over_registers_needs_bool_elements_and_one_shape() {
             "a et b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "boolean_operands_required",
+        DiagnosticId::SemanticBooleanOperandsRequired011,
         &[],
     );
     rejects(
         &function(&format!("{V} a"), "vector<bivalens, magnitudo 3>", "non a"),
         SemanticErrorKind::OperandTypesInvalid,
-        "boolean_operand_required",
+        DiagnosticId::SemanticBooleanOperandRequired011,
         &[],
     );
     rejects(
@@ -545,7 +539,7 @@ fn logic_over_registers_needs_bool_elements_and_one_shape() {
             "a et b",
         ),
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -563,13 +557,13 @@ functio j(matrix<f32, [2, 2]> a) → matrix<f32, [2, 2]> { redde (a ≻ 0.0) ✓
     rejects(
         "functio f(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → vector<f32, magnitudo 3> { redde (a ≻ a) ✓ a ✗ b }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
         "functio f(vector<f32, magnitudo 3> a, tensor<f32, [3]> b) → vector<f32, magnitudo 3> { redde (a ≻ a) ✓ a ✗ b }",
         SemanticErrorKind::OperandTypesInvalid,
-        "common_type_mismatch",
+        DiagnosticId::CommonTypeMismatchOperand,
         &[],
     );
 }
@@ -586,7 +580,7 @@ fn a_bool_aggregate_is_not_a_truth_value() {
         rejects(
             &format!("functio lifted({ty} m) {{\n    si m {{ nota \"yes\" }}\n}}"),
             SemanticErrorKind::OperandTypesInvalid,
-            "aggregate_mask_not_truth_value",
+            DiagnosticId::AggregateMaskNotTruthValue,
             &[("kind", kind)],
         );
     }
@@ -594,7 +588,7 @@ fn a_bool_aggregate_is_not_a_truth_value() {
     rejects(
         "functio lifted(tensor<f32, [2]> m) {\n    si m { nota \"yes\" }\n}",
         SemanticErrorKind::OperandTypesInvalid,
-        "condition_must_be_bivalens",
+        DiagnosticId::ConditionMustBeBool,
         &[],
     );
 }
@@ -608,7 +602,7 @@ fn list_equality_against_a_scalar_names_the_per_element_glyph() {
             rejects(
                 &function(&format!("{ty} a"), "bivalens", &format!("a {op} 2")),
                 SemanticErrorKind::OperandTypesInvalid,
-                "aggregate_equality_scalar_operand",
+                DiagnosticId::AggregateEqualityScalarOperand,
                 &[("kind", "list")],
             );
         }
@@ -627,7 +621,7 @@ fn a_bool_list_is_not_a_truth_value() {
         rejects(
             &format!("functio lifted({ty} m) {{\n    si m {{ nota \"yes\" }}\n}}"),
             SemanticErrorKind::OperandTypesInvalid,
-            "aggregate_mask_not_truth_value",
+            DiagnosticId::AggregateMaskNotTruthValue,
             &[("kind", "list")],
         );
     }
@@ -646,13 +640,13 @@ fn hadamard_glyphs_with_a_scalar_operand_name_the_scalar_forms() {
             rejects(
                 &function(&format!("{ty} a"), ty, &format!("a {op} 2.0")),
                 SemanticErrorKind::OperandTypesInvalid,
-                "glyph_scalar_operand",
+                DiagnosticId::GlyphScalarOperand,
                 &[("kind", kind), ("op", op)],
             );
             rejects(
                 &function(&format!("{ty} a, f32 s"), ty, &format!("s {op} a")),
                 SemanticErrorKind::OperandTypesInvalid,
-                "glyph_scalar_operand",
+                DiagnosticId::GlyphScalarOperand,
                 &[("kind", kind), ("op", op)],
             );
         }
@@ -686,7 +680,7 @@ fn approximate_comparison_over_lists_fails_closed_at_check_time() {
             rejects(
                 &function("lista<f32> a, lista<f32> b", "bivalens", &body),
                 SemanticErrorKind::OperandTypesInvalid,
-                "tensor_approx_comparison_deferred",
+                DiagnosticId::TensorApproxComparisonDeferred,
                 &[("op", op), ("kind", "list")],
             );
         }
@@ -697,7 +691,7 @@ fn approximate_comparison_over_lists_fails_closed_at_check_time() {
                 &format!("a {op} b"),
             ),
             SemanticErrorKind::OperandTypesInvalid,
-            "tensor_approx_comparison_deferred",
+            DiagnosticId::TensorApproxComparisonDeferred,
             &[("op", op), ("kind", "list")],
         );
     }
@@ -708,7 +702,7 @@ fn approximate_comparison_deferral_names_its_aggregate_kind() {
     rejects(
         &function("lista<f32> a, lista<f32> b", "bivalens", "a ≈ b"),
         SemanticErrorKind::OperandTypesInvalid,
-        "tensor_approx_comparison_deferred",
+        DiagnosticId::TensorApproxComparisonDeferred,
         &[("op", "≈"), ("kind", "list")],
     );
     accepts(&function(&format!("{V} a, {V} b"), "bivalens", "a ≈ b"));

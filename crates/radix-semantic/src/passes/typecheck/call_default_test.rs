@@ -45,20 +45,20 @@ fn call_default_on_method_call_checks() {
 
 #[test]
 fn call_default_type_must_match_the_success_type() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{FAILABLE}incipit {{\n    sit _ n ← f(1) ⊥ \"zero\"\n    nota n\n}}\n"),
-        "call_default_type_mismatch",
+        radix_diagnostics::DiagnosticId::CallDefaultTypeMismatch,
     );
 }
 
 #[test]
 fn call_default_on_an_infallible_call_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio g() → numerus {\n    redde 1\n}\n\n",
             "incipit {\n    sit _ n ← g() ⊥ 0\n    nota n\n}\n",
         ),
-        "call_default_on_infallible_call",
+        radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall,
     );
 }
 
@@ -66,9 +66,9 @@ fn call_default_on_an_infallible_call_is_rejected() {
 fn call_default_does_not_contain_a_failable_default() {
     // The default is evaluated outside the boundary: a failable call there
     // still needs its own handler.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{FAILABLE}functio g() → numerus {{\n    redde f(1) ⊥ f(2)\n}}\n"),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -76,21 +76,21 @@ fn call_default_does_not_contain_a_failable_default() {
 
 #[test]
 fn fallback_on_a_failable_call_is_rejected_toward_the_call_default() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{FAILABLE}functio g() → numerus ⇥ textus {{\n    redde f(1) vel 0\n}}\n"),
-        "coalesce_on_failable_call",
+        radix_diagnostics::DiagnosticId::CoalesceOnFailableCall,
     );
 }
 
 #[test]
 fn fallback_on_a_failable_tensor_get_is_rejected_even_in_main() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio idx() → numerus {\n    redde 2\n}\n\n",
             "incipit {\n    varia tensor<f32, [4]> t ← vacua\n    sit numerus i ← idx()\n",
             "    nota t.accipe([i]) vel 0.0\n}\n",
         ),
-        "coalesce_on_failable_call",
+        radix_diagnostics::DiagnosticId::CoalesceOnFailableCall,
     );
 }
 
@@ -113,7 +113,7 @@ fn fallback_on_an_infallible_or_optional_call_is_unchanged() {
 fn directional_view_method_rejects_a_written_argument() {
     // `fini` takes no arguments: the argument is still typechecked, then the
     // shared arity rejection yields the error type.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "@ ad 'x:y'\n",
             "functio f(textus n) → numerus { redde 1 }\n\n",
@@ -123,6 +123,6 @@ fn directional_view_method_rejects_a_written_argument() {
             "    nota t.fini(1)\n",
             "}\n",
         ),
-        "method_accepts_no_arguments",
+        radix_diagnostics::DiagnosticId::MethodAcceptsNoArguments,
     );
 }

@@ -10,19 +10,20 @@
 //! typecheck with SEM065 before the borrow pass runs.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
-const SECOND: &str = "immutable_second_assignment";
-const METHOD: &str = "imperativus_operator_method_requires_varia_receiver";
-const SHARE: &str = "const_shared_into_var";
+const SECOND: DiagnosticId = DiagnosticId::ImmutableSecondAssignment;
+const METHOD: DiagnosticId = DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver;
+const SHARE: DiagnosticId = DiagnosticId::ConstSharedIntoVar;
 
 fn assert_rejects_share(source: &str) {
     let result = analyze_en(source);
     assert!(
         result.diagnostics.iter().any(|d| d.is_error()
             && d.kind == SemanticErrorKind::ConstSharedIntoVar
-            && issue(d) == Some(SHARE)),
-        "expected SEM065 {SHARE}, got: {:?}",
+            && d.diagnostic_id == Some(SHARE)),
+        "expected SEM065 {SHARE:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -48,13 +49,13 @@ fn assert_accepts(source: &str) {
     );
 }
 
-fn assert_rejects(source: &str, expected: &str) {
+fn assert_rejects(source: &str, expected: DiagnosticId) {
     let result = analyze_en(source);
     assert!(
         result.diagnostics.iter().any(|d| d.is_error()
             && d.kind == SemanticErrorKind::ImmutableAssignment
-            && issue(d) == Some(expected)),
-        "expected SEM020 {expected}, got: {:?}",
+            && d.diagnostic_id == Some(expected)),
+        "expected SEM020 {expected:?}, got: {:?}",
         result.diagnostics
     );
 }

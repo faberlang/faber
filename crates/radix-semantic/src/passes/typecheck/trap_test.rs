@@ -62,7 +62,8 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     );
     assert!(
         result.diagnostics.iter().any(|diag| !diag.is_error()
-            && test_support::issue(diag) == Some("union_hole_solved_monomorphically")),
+            && (diag).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnionHoleSolvedMonomorphically017)),
         "the ∪ annotation solved to the one tagged result type: {:?}",
         result.diagnostics
     );
@@ -110,7 +111,7 @@ fn trap_supports_explicit_trapped_annotation() {
 fn trap_explicit_union_annotation_mismatches_the_tagged_result() {
     // The retired form spelled its annotation `T ∪ E`; the tagged result is
     // not that union, so the ordinary initializer check reports the mismatch.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
@@ -118,7 +119,7 @@ fn trap_explicit_union_annotation_mismatches_the_tagged_result() {
             "    nota r\n",
             "}\n",
         ),
-        "initializer_annotation_mismatch",
+        radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
     );
 }
 
@@ -139,7 +140,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
     ));
     // And the witness is real: a text-only member access inside the
     // `returned` arm is a typed error, not an open hole.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "incipit {\n",
@@ -150,7 +151,7 @@ fn trap_variant_arms_bind_the_applied_payload_witnesses() {
             "    }\n",
             "}\n",
         ),
-        "unknown_method",
+        radix_diagnostics::DiagnosticId::UnknownMethod,
     );
 }
 
@@ -223,12 +224,12 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
 fn bare_failable_call_still_requires_one_of_three_answers() {
     // Absent all three answers (⇥ declaration, fac/cape handler, capta
     // trap), a bare failable call in a non-⇥ function still fails SEM011.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n    f()\n}\n",
         ),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -236,7 +237,7 @@ fn bare_failable_call_still_requires_one_of_three_answers() {
 fn trap_does_not_leak_past_its_boundary() {
     // A failable call after the trap body (outside the boundary) still
     // rejects: the sink is restored, not widened.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
             "functio g() → vacuum {\n",
@@ -245,7 +246,7 @@ fn trap_does_not_leak_past_its_boundary() {
             "    f()\n",
             "}\n",
         ),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -297,7 +298,8 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     );
     assert!(
         result.diagnostics.iter().any(|diag| !diag.is_error()
-            && test_support::issue(diag) == Some("trap_error_channel_empty")),
+            && (diag).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnTrapErrorChannelEmpty036)),
         "expected the empty-channel warning for the infallible trap body, got: {:?}",
         result.diagnostics
     );

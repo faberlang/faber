@@ -3,7 +3,7 @@
 //! argument-type errors, not broadcasts. Both members are float-only, so an
 //! integer element emits the tensor math float issue like the unary lifts.
 
-use radix_diagnostics::SemanticErrorKind;
+use radix_diagnostics::{DiagnosticId, SemanticErrorKind};
 
 fn accepts(source: &str) {
     let result = crate::test_support::analyze_source_la(source);
@@ -14,14 +14,14 @@ fn accepts(source: &str) {
     );
 }
 
-/// Every error diagnostic as `(kind, issue)`, the diagnostic identity a test
-/// may assert; the message text is not part of it.
-fn identities_of(source: &str) -> Vec<(SemanticErrorKind, Option<String>)> {
+/// Every error diagnostic as `(kind, diagnostic_id)`, the diagnostic identity a
+/// test may assert; the message text is not part of it.
+fn identities_of(source: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind, d.issue().map(str::to_owned)))
+        .map(|d| (d.kind, d.diagnostic_id))
         .collect()
 }
 
@@ -47,9 +47,9 @@ fn unequal_shape_argument_is_rejected() {
         assert!(
             identities
                 .iter()
-                .any(|(kind, issue)| *kind == SemanticErrorKind::TypeMismatch
-                    && issue.as_deref() == Some("argument_type_mismatch")),
-            "expected `TypeMismatch`/`argument_type_mismatch` for an unequal-shape {name} argument: {identities:?}"
+                .any(|(kind, id)| *kind == SemanticErrorKind::TypeMismatch
+                    && *id == Some(DiagnosticId::SemanticArgumentTypeMismatch)),
+            "expected `TypeMismatch`/`SemanticArgumentTypeMismatch` for an unequal-shape {name} argument: {identities:?}"
         );
     }
 }
@@ -64,9 +64,9 @@ fn scalar_argument_is_rejected() {
         assert!(
             identities
                 .iter()
-                .any(|(kind, issue)| *kind == SemanticErrorKind::TypeMismatch
-                    && issue.as_deref() == Some("argument_type_mismatch")),
-            "expected `TypeMismatch`/`argument_type_mismatch` for a scalar {name} argument: {identities:?}"
+                .any(|(kind, id)| *kind == SemanticErrorKind::TypeMismatch
+                    && *id == Some(DiagnosticId::SemanticArgumentTypeMismatch)),
+            "expected `TypeMismatch`/`SemanticArgumentTypeMismatch` for a scalar {name} argument: {identities:?}"
         );
     }
 }
@@ -81,8 +81,8 @@ fn integer_elements_emit_the_tensor_math_float_issue() {
         assert!(
             identities
                 .iter()
-                .any(|(_, issue)| issue.as_deref() == Some("tensor_math_float_element_required")),
-            "expected `tensor_math_float_element_required` for an integer {name} element: {identities:?}"
+                .any(|(_, id)| *id == Some(DiagnosticId::TensorMathFloatElementRequired)),
+            "expected `TensorMathFloatElementRequired` for an integer {name} element: {identities:?}"
         );
     }
 }

@@ -8,12 +8,11 @@
 
 use crate::test_support::{
     AnalyzedFixture, analyze_source_la, analyze_source_with_config_la, assert_accepts_la,
-    assert_rejects_with_issue_la,
+    assert_rejects_with_id_la,
 };
 use radix_target::Target;
 use std::fmt::Write;
 
-const ISSUE: &str = "filum_independence_unproven";
 const GRID: &str = "tensor<f32, [4]>";
 
 fn accepted(source: &str) {
@@ -36,14 +35,14 @@ fn rejected_with_inferred_helpers(source: &str, reason: &str) {
     let result = inferred_helpers(source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some(ISSUE)),
+        errors.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "missing independence rejection: {errors:?}"
     );
     assert!(
         errors.iter().any(|diagnostic| {
-            diagnostic.issue() == Some(ISSUE)
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                 && diagnostic
                     .args
                     .iter()
@@ -58,7 +57,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -190,13 +192,22 @@ functio both(varia tensor<f32, [4]> left, varia tensor<f32, [4]> right, i32 at) 
     let result = analyze_source_la(&kernel(both, "both(varia out, varia out, i)"));
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors.iter().any(|d| d
-            .issue()
-            .is_some_and(|issue| issue.contains("borrow_conflict"))),
+        errors.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(
+                    radix_diagnostics::DiagnosticId::MutableBorrowConflict
+                        | radix_diagnostics::DiagnosticId::SharedBorrowConflict
+                )
+            )
+        }),
         "{errors:?}"
     );
     assert!(
-        errors.iter().all(|d| d.issue() != Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "borrow owns the overlap: {errors:?}"
     );
 }
@@ -268,9 +279,9 @@ functio copy(tensor<f32, [4]> to, tensor<f32, [4]> from, i32 at) → vacuum {
     to[at] ← from[at + 1]
 }
 ";
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &kernel(copy, "copy(out, src, i)"),
-        "assign_to_nonmut_tensor_param",
+        radix_diagnostics::DiagnosticId::AssignToNonmutTensorParam,
     );
 }
 
@@ -485,7 +496,7 @@ functio swap(varia tensor<f32, [4]> target, de tensor<f32, [4]> other) → vacuu
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
         errors.iter().any(|d| {
-            d.issue() == Some(ISSUE)
+            d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                 && d.args
                     .iter()
                     .any(|arg| arg.name == "reason" && arg.value == "outer_local_mutation")
@@ -554,12 +565,11 @@ functio k(varia tensor<f32, [32]> xs) → f32 {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors
-            .iter()
-            .any(|d| d.issue() == Some("reducta_body_effect")
-                && d.args
-                    .iter()
-                    .any(|arg| arg.name == "reason" && arg.value == "captured_mut_host")),
+        errors.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ReductionBodyEffect)
+            && d.args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == "captured_mut_host")),
         "{errors:?}"
     );
 }
@@ -582,7 +592,7 @@ functio k(tensor<f32, [32]> xs) → f32 {
     assert!(
         errors
             .iter()
-            .any(|d| d.issue() == Some("reducta_body_effect")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionBodyEffect)),
         "{errors:?}"
     );
 }
@@ -760,9 +770,9 @@ fn failable_helper_is_admitted_in_a_lane_body() {
 fn failable_helper_without_a_failing_caller_stays_a_named_error() {
     // The failure has no handler in the lane body and the kernel cannot
     // propagate it: it must not disappear.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &kernel(FAILABLE, "out[i] ← h(value)"),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 

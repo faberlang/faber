@@ -14,7 +14,7 @@
 //!   error).
 
 use crate::test_support::{
-    analyze_source_for_target_la, analyze_source_la, assert_rejects_with_issue_la,
+    analyze_source_for_target_la, analyze_source_la, assert_rejects_with_id_la,
 };
 use radix_hir::{
     HirConst, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirStatic, HirUnOp,
@@ -146,7 +146,10 @@ fn shifts_fold_as_pure_math() {
     let (big, _) = static_const("fixum numerus S = 5 ⇒ 200\n", "S");
     assert_eq!(int_value(&big.value), 0);
     // 2^64 is a constant in an `=` position: refused at the store.
-    assert_rejects_with_issue_la("fixum u64 S = 1 ⇐ 64\n", "store_constant_out_of_range");
+    assert_rejects_with_id_la(
+        "fixum u64 S = 1 ⇐ 64\n",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
 }
 
 #[test]
@@ -381,7 +384,8 @@ fn imported_constant_folded_in_initializer_uses_the_import() {
         !fixture
             .diagnostics
             .iter()
-            .any(|err| crate::test_support::issue(err) == Some("unused_import")),
+            .any(|err| (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnusedImport002)),
         "diagnostics: {:?}",
         fixture.diagnostics
     );
@@ -396,7 +400,8 @@ fn imported_constant_without_folded_value_stays_not_constant() {
     assert!(!fixture.is_ok());
     assert!(
         fixture.diagnostics.iter().any(|err| err.is_error()
-            && crate::test_support::issue(err) == Some("constant_initializer_not_constant")),
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ConstantInitializerNotConstant)),
         "diagnostics: {:?}",
         fixture.diagnostics
     );
@@ -411,7 +416,8 @@ fn imported_function_call_stays_not_constant() {
     assert!(!fixture.is_ok());
     assert!(
         fixture.diagnostics.iter().any(|err| err.is_error()
-            && crate::test_support::issue(err) == Some("constant_initializer_not_constant")),
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ConstantInitializerNotConstant)),
         "diagnostics: {:?}",
         fixture.diagnostics
     );
@@ -495,13 +501,13 @@ fn const_set_from_const_list_ref_is_admitted() {
 
 #[test]
 fn const_set_with_non_constant_element_is_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio f() → textus { redde \"a\" }\nfixum copia<textus> NOMINA = [f()] ↦ copia<textus>\n",
-        "constant_initializer_not_constant",
+        radix_diagnostics::DiagnosticId::ConstantInitializerNotConstant,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio f() → textus { redde \"a\" }\nfixum copia<textus> NOMINA = [f()]\n",
-        "constant_initializer_not_constant",
+        radix_diagnostics::DiagnosticId::ConstantInitializerNotConstant,
     );
 }
 
@@ -542,9 +548,9 @@ fn const_saturating_and_wrapping_integer_fold_at_compile_time() {
     assert_eq!(int_value(&ranged_sat.value), 200);
     let (ranged_wrap, _) = static_const("fixum modulus<u8, 10 ‥ 20> K = 25\n", "K");
     assert_eq!(int_value(&ranged_wrap.value), 15);
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum capiens<u8, 10 … 200> K = 250\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
 
@@ -572,18 +578,21 @@ fn const_float_store_policy_clamps_saturating_and_rejects_nan_and_trapping_overf
     );
 
     // NaN on saturating float and out-of-range/non-finite on trapping float error at compile time.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum saturatus<f32> K = nonnumerus\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum saturatus<f32, 0.0 … 1.0> K = nonnumerus\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
-    assert_rejects_with_issue_la("fixum capiens<f32> K = ∞\n", "store_constant_out_of_range");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
+        "fixum capiens<f32> K = ∞\n",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
+    assert_rejects_with_id_la(
         "fixum capiens<f32, 0.0 … 1.0> K = 2.5\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
 
@@ -661,18 +670,18 @@ genus C {
     );
 
     // Constant-derived NaN on saturating float field defaults fails at compile time with E1069.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum f32 Z = 0.0\ngenus Bad { sit saturatus<f32> v = Z / Z }\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum fractus Z = 0.0\ngenus Bad { sit saturatus<f64, 0.0 … 1.0> v = Z / Z }\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     // Non-literal out-of-range trapping integer field default fails at compile time with E1069.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "fixum numerus X = 300\ngenus Bad { sit u8 v = X }\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     // HirFaber still diagnoses constant-derived NaN even while preserving authored HIR.
     let faber_nan = analyze_source_for_target_la(
@@ -680,10 +689,11 @@ genus C {
         Target::HirFaber,
     );
     assert!(
-        faber_nan.diagnostics.iter().any(|d| d
-            .args
+        faber_nan
+            .diagnostics
             .iter()
-            .any(|a| a.name == "issue" && a.value == "store_constant_out_of_range")),
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::StoreConstantOutOfRange)),
         "HirFaber must still reject constant-derived NaN field defaults: {:?}",
         faber_nan.diagnostics
     );

@@ -3,7 +3,7 @@
 //! function's signature (`⇥ E` makes `↦ B` failable, usable with `⊥` or
 //! propagation). Typecheck records the function on the `Conversion` node.
 
-use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_id_la};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirConversionRoute, HirExpression, HirExpressionKind};
 
@@ -70,10 +70,8 @@ fn conversion_function_used_through_arrow_is_not_unused() {
     ));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|diag| issue(diag) == Some("unused_function")),
+        !result.diagnostics.iter().any(|diag| (diag).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)),
         "{:?}",
         result.diagnostics
     );
@@ -83,10 +81,8 @@ fn conversion_function_used_through_arrow_is_not_unused() {
 fn unused_private_conversion_still_warns() {
     let result = analyze_source_la(TEMPERATURES);
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| issue(diag) == Some("unused_function")),
+        result.diagnostics.iter().any(|diag| (diag).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)),
         "an unreachable private conversion should retain WARN003: {:?}",
         result.diagnostics
     );
@@ -113,11 +109,11 @@ fn failable_pair_without_default_or_channel_is_rejected() {
     // D17.8: one rule for every failable `↦`, so the issue is
     // `failable_conversion_requires_handler`; `incipit` (main) is exempt, so
     // the site lives in a helper.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             "{FAILABLE}functio lege(Mensura m) → Positiva {{\n    redde m ↦ Positiva\n}}\nincipit {{ nota 1 }}"
         ),
-        "failable_conversio_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -130,7 +126,7 @@ fn failable_pair_in_main_is_exempt() {
 
 #[test]
 fn registered_pairs_never_chain() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             "{TEMPERATURES}genus Kelvin {{ varia fractus gradus }}
 @ conversio
@@ -140,6 +136,6 @@ incipit {{
     nota k.gradus
 }}"
         ),
-        "unsupported_conversio",
+        radix_diagnostics::DiagnosticId::UnsupportedConversion,
     );
 }

@@ -4,13 +4,14 @@
 //! another width, and out-of-range literals are named errors.
 
 use crate::test_support;
+use radix_diagnostics::DiagnosticId;
 
 fn accepts(source: &str) {
     test_support::assert_accepts_la(source);
 }
 
-fn rejects(source: &str, issue: &str) {
-    test_support::assert_rejects_with_issue_la(source, issue);
+fn rejects(source: &str, id: DiagnosticId) {
+    test_support::assert_rejects_with_id_la(source, id);
 }
 
 fn rejects_any(source: &str) {
@@ -33,12 +34,12 @@ fn bits_arithmetic_is_refused() {
     for op in ["+", "-", "*", "/", "%", "÷"] {
         rejects(
             &format!("functio f(b8 a, b8 b) → b8 {{ redde a {op} b }}"),
-            "bits_arithmetic_refused",
+            DiagnosticId::BitsArithmeticRefused,
         );
     }
     rejects(
         "functio f(b8 a) → b8 { redde a + 1 }",
-        "bits_arithmetic_refused",
+        DiagnosticId::BitsArithmeticRefused,
     );
 }
 
@@ -64,22 +65,13 @@ fn refused_bits_literal_reports_once_without_cascade() {
         "incipit { sit b16 x ← 0x1ffff }",
         "incipit { sit b8 x ← -1 }",
     ] {
-        let issues: Vec<String> = test_support::analyze_source_la(source)
+        let ids: Vec<DiagnosticId> = test_support::analyze_source_la(source)
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(|d| {
-                d.args
-                    .iter()
-                    .find(|arg| arg.name == "issue")
-                    .map(|arg| arg.value.clone())
-            })
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert_eq!(
-            issues,
-            vec!["bits_literal_out_of_range".to_string()],
-            "{source:?}"
-        );
+        assert_eq!(ids, vec![DiagnosticId::BitsLiteralOutOfRange], "{source:?}");
     }
 }
 
@@ -92,19 +84,14 @@ fn coalesce_fallback_literal_takes_the_bits_option_width() {
     // The refused literal still takes the option's cell type, so it has no
     // fallback mismatch cascade.
     let source = "functio f(b8 ∪ nihil x) → b8 { redde x vel 0x1ff }";
-    rejects(source, "bits_literal_out_of_range");
-    let issues: Vec<String> = test_support::analyze_source_la(source)
+    rejects(source, DiagnosticId::BitsLiteralOutOfRange);
+    let ids: Vec<DiagnosticId> = test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter_map(|d| {
-            d.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|d| d.diagnostic_id)
         .collect();
-    assert_eq!(issues, vec!["bits_literal_out_of_range".to_string()]);
+    assert_eq!(ids, vec![DiagnosticId::BitsLiteralOutOfRange]);
 }
 
 #[test]

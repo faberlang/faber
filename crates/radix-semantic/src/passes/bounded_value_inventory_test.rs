@@ -18,18 +18,19 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 use crate::PassConfig;
 use crate::locale::LocalePack;
-use crate::test_support::{analyze_source_with_config, issue};
+use crate::test_support::analyze_source_with_config;
 
-/// The three SEM067 acquisition refusals: unmarked named-place bind or store,
+/// The three bounded-buffer acquisition refusals: unmarked named-place bind or store,
 /// the construction-field/field-store site, and the closure capture.
-const ACQUISITION_ISSUES: [&str; 3] = [
-    "explicit_value_needs_marker",
-    "bounded_buffer_named_place",
-    "bounded_buffer_capture",
+const ACQUISITION_IDS: [DiagnosticId; 3] = [
+    DiagnosticId::ExplicitValueNeedsMarker,
+    DiagnosticId::BoundedBufferNamedPlace,
+    DiagnosticId::BoundedBufferCapture,
 ];
 
 /// Text that can introduce a bounded buffer: the sized cord spellings, or a
@@ -110,8 +111,9 @@ fn unanalyzed_report(analyzed: &crate::test_support::AnalyzedFixture) -> Option<
             .iter()
             .filter(|diagnostic| diagnostic.is_error())
             .map(|diagnostic| {
-                issue(diagnostic)
-                    .map(str::to_owned)
+                diagnostic
+                    .diagnostic_id
+                    .map(|id| id.code().to_owned())
                     .unwrap_or_else(|| format!("{:?}", diagnostic.kind))
             })
             .collect(),
@@ -226,17 +228,22 @@ fn corpus_and_norma_surface_has_no_unmarked_bounded_acquisition() {
                 // have raised what it declares, and everything else is a
                 // module member (unresolvable single-file) or a reported
                 // unreachable accept surface.
-                if declared.iter().any(|entry| entry.starts_with("SEM067:")) {
+                if declared
+                    .iter()
+                    .filter_map(|entry| DiagnosticId::from_code(entry))
+                    .any(|id| ACQUISITION_IDS.contains(&id))
+                {
                     panic!(
-                        "{label} declares SEM067 rejects but never reached semantic analysis: {report:?}"
+                        "{label} declares bounded-acquisition rejects but never reached semantic analysis: {report:?}"
                     );
                 }
-                let declared_issues: Vec<&str> = declared
+                let declared_codes: Vec<&str> = declared
                     .iter()
-                    .filter_map(|entry| entry.split(':').nth(1))
+                    .map(String::as_str)
+                    .filter(|entry| DiagnosticId::from_code(entry).is_some())
                     .collect();
-                if !declared_issues.is_empty() {
-                    for want in declared_issues {
+                if !declared_codes.is_empty() {
+                    for want in declared_codes {
                         assert!(
                             report.iter().any(|raised| raised == want),
                             "{label} declares {want} but stopped before semantic analysis with {report:?}"
@@ -254,12 +261,15 @@ fn corpus_and_norma_surface_has_no_unmarked_bounded_acquisition() {
                 .diagnostics
                 .iter()
                 .filter(|diagnostic| diagnostic.is_error())
-                .filter_map(|diagnostic| issue(diagnostic))
-                .filter(|issue| ACQUISITION_ISSUES.contains(issue))
+                .filter_map(|diagnostic| diagnostic.diagnostic_id)
+                .filter(|id| ACQUISITION_IDS.contains(id))
+                .map(DiagnosticId::code)
                 .collect();
             let wanted: Vec<&str> = declared
                 .iter()
-                .filter_map(|entry| entry.strip_prefix("SEM067:"))
+                .filter_map(|entry| DiagnosticId::from_code(entry))
+                .filter(|id| ACQUISITION_IDS.contains(id))
+                .map(DiagnosticId::code)
                 .collect();
             if wanted.is_empty() {
                 assert!(
@@ -269,7 +279,7 @@ fn corpus_and_norma_surface_has_no_unmarked_bounded_acquisition() {
             } else {
                 assert!(
                     acquisition_sets_match(&found, &wanted),
-                    "{label} declares SEM067 rejects {wanted:?} but analysis raised exactly {found:?}"
+                    "{label} declares bounded-acquisition rejects {wanted:?} but analysis raised exactly {found:?}"
                 );
                 declared_sem067_files += 1;
             }

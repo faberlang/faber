@@ -1,23 +1,13 @@
 //! Explicit type arguments at function and method call sites.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn rejects_with_args(source: &str, args: &[DiagnosticArg]) {
-    let result = compile(source);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result.diagnostics.iter().any(|diag| diag.args == args),
-        "expected diagnostic with args {args:?}, got: {:?}",
-        result.diagnostics
-    );
+fn rejects_with_id_and_args(source: &str, expected: DiagnosticId, args: &[DiagnosticArg]) {
+    crate::test_support::assert_rejects_with_id_and_args_la(source, expected, args);
 }
 
 #[test]
@@ -70,7 +60,7 @@ incipit {
 
 #[test]
 fn constrained_generic_call_hole_rejects_after_solve() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"@ radix typus T in textus lista<textus> lista<b8>
 functio load<T>(T value) → T {
     redde value
@@ -80,8 +70,8 @@ incipit {
     sit numerus n ← load<_>(1)
     nota n
 }",
+        DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("issue", "generic_type_arg_domain"),
             DiagnosticArg::new("rejected", "numerus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
@@ -134,7 +124,7 @@ incipit {
 
 #[test]
 fn constrained_generic_call_rejects_unsupported_explicit_type_arg() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"@ radix typus T in textus lista<textus> lista<b8>
 functio load<T>(T value) → T {
     redde value
@@ -144,8 +134,8 @@ incipit {
     sit numerus n ← load<numerus>(1)
     nota n
 }",
+        DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("issue", "generic_type_arg_domain"),
             DiagnosticArg::new("rejected", "numerus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
@@ -155,7 +145,7 @@ incipit {
 
 #[test]
 fn constrained_generic_call_rejects_unsupported_inferred_type_arg() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"@ radix typus T in textus lista<textus> lista<b8>
 functio load<T>(T value) → T {
     redde value
@@ -165,8 +155,8 @@ incipit {
     sit numerus n ← load(1)
     nota n
 }",
+        DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("issue", "generic_type_arg_domain"),
             DiagnosticArg::new("rejected", "numerus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
@@ -176,7 +166,7 @@ incipit {
 
 #[test]
 fn braced_radix_typus_rejects_empty_allowed_domain_even_when_unused() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r#"@ radix { param = T }
 functio load<T>(T value) → T {
     redde value
@@ -185,8 +175,8 @@ functio load<T>(T value) → T {
 incipit {
     nota "unused"
 }"#,
+        DiagnosticId::SemanticEmptyRadixTypeDomain,
         &[
-            DiagnosticArg::new("issue", "empty_radix_typus_domain"),
             DiagnosticArg::new("annotation", "@ radix typus"),
             DiagnosticArg::new(
                 "radix_typus_braced",
@@ -198,7 +188,7 @@ incipit {
 
 #[test]
 fn explicit_generic_call_rejects_unknown_callee() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r#"functio box(ignotum v) → ignotum {
     redde v
 }
@@ -207,24 +197,26 @@ incipit {
     sit ignotum callee ← box(1)
     callee<textus>("a")
 }"#,
-        &[DiagnosticArg::new("issue", "dynamic_callee_type_args")],
+        DiagnosticId::DynamicCalleeTypeArgs,
+        &[],
     );
 }
 
 #[test]
 fn explicit_generic_call_rejects_inferred_callee() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"incipit {
     varia _ callee
     callee<textus>(1)
 }",
-        &[DiagnosticArg::new("issue", "inferred_callee_type_args")],
+        DiagnosticId::InferredCalleeTypeArgs,
+        &[],
     );
 }
 
 #[test]
 fn explicit_generic_call_rejects_unknown_receiver_method() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"functio box(ignotum v) → ignotum {
     redde v
 }
@@ -233,60 +225,56 @@ incipit {
     sit ignotum receiver ← box(1)
     receiver.meth<textus>()
 }",
-        &[DiagnosticArg::new(
-            "issue",
-            "dynamic_receiver_method_type_args",
-        )],
+        DiagnosticId::DynamicReceiverMethodTypeArgs,
+        &[],
     );
 }
 
 #[test]
 fn explicit_generic_call_rejects_inferred_receiver_method() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"incipit {
     varia _ receiver
     receiver.meth<textus>()
 }",
-        &[DiagnosticArg::new("issue", "method_call_type_args")],
+        DiagnosticId::MethodCallTypeArgs,
+        &[],
     );
 }
 
 #[test]
 fn explicit_generic_call_rejects_intrinsic_method_type_args() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"incipit {
     sit lista<numerus> xs ← [1, 2, 3]
     sit _ n ← xs.longitudo<textus>()
 }",
-        &[DiagnosticArg::new("issue", "intrinsic_method_type_args")],
+        DiagnosticId::IntrinsicMethodTypeArgs,
+        &[],
     );
 }
 
 #[test]
 fn stream_input_rejects_more_than_one_payload_type_arg() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
     sit _ frames ← s.tuus<textus, numerus>()
 }"#,
-        &[
-            DiagnosticArg::new("issue", "sermo_view_payload_type_arg_count"),
-            DiagnosticArg::new("method", "sermo.tuus"),
-        ],
+        DiagnosticId::StreamViewPayloadTypeArgCount,
+        &[DiagnosticArg::new("method", "sermo.tuus")],
     );
 }
 
 #[test]
 fn stream_output_rejects_more_than_one_payload_type_arg() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
     sit _ sink ← s.meus<textus, numerus>()
 }"#,
-        &[
-            DiagnosticArg::new("issue", "sermo_view_payload_type_arg_count"),
-            DiagnosticArg::new("method", "sermo.meus"),
-        ],
+        DiagnosticId::StreamViewPayloadTypeArgCount,
+        &[DiagnosticArg::new("method", "sermo.meus")],
     );
 }
 
@@ -527,10 +515,8 @@ functio _bad(tensor<f32, [4, 8]> a, tensor<f32, [2, 2]> b) → tensor<f32, [4, 8
         unit.diagnostics
     );
     assert!(
-        unit.diagnostics.iter().any(|diag| diag
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "argument_type_mismatch")),
+        unit.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)),
         "expected argument_type_mismatch, got: {:?}",
         unit.diagnostics
     );
@@ -553,10 +539,8 @@ functio _probe(tensor<f32, [4, 8]> a, tensor<f32, [4, 8]> b) → tensor<f32, [4,
         unit.diagnostics
     );
     assert!(
-        unit.diagnostics.iter().any(|diag| diag
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "namespace_missing_export")),
+        unit.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::NamespaceMissingExport)),
         "expected namespace_missing_export, got: {:?}",
         unit.diagnostics
     );
@@ -574,10 +558,8 @@ incipit {
 }"#,
     );
     assert!(
-        unit.diagnostics.iter().any(|diag| diag
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")),
+        unit.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::NamespaceNotCallable)),
         "a namespace assigned into a local must stay non-callable, got: {:?}",
         unit.diagnostics
     );
@@ -615,7 +597,7 @@ fn unknown_value_receiver_method_keeps_dynamic_route() {
     // Ordinary unknown callees stay on their existing diagnostics: an
     // ignotum-typed VALUE receiver (not an import namespace) keeps the
     // documented escape, including its explicit-type-args rejection.
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"functio box(ignotum v) → ignotum {
     redde v
 }
@@ -624,10 +606,8 @@ incipit {
     sit ignotum receiver ← box(1)
     receiver.meth<textus>()
 }",
-        &[DiagnosticArg::new(
-            "issue",
-            "dynamic_receiver_method_type_args",
-        )],
+        DiagnosticId::DynamicReceiverMethodTypeArgs,
+        &[],
     );
 }
 
@@ -639,7 +619,10 @@ fn spread_argument_diagnostic_is_reported_once() {
         compile(source)
             .diagnostics
             .iter()
-            .filter(|diag| diag.issue() == Some("string_operands_required"))
+            .filter(|diag| {
+                diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::SemanticStringOperandsRequired011)
+            })
             .count()
     };
     let spread = count(
@@ -675,17 +658,15 @@ incipit {
 
 #[test]
 fn return_only_size_parameter_reports_its_name() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"functio make<magnitudo N>() → tensor<f32, N> {
     redde vacua
 }
 incipit {
     make()
 }",
-        &[
-            DiagnosticArg::new("issue", "cannot_infer_size_param"),
-            DiagnosticArg::new("param", "N"),
-        ],
+        DiagnosticId::CannotInferSizeParam,
+        &[DiagnosticArg::new("param", "N")],
     );
     crate::test_support::analyze_ok_la(
         r"functio make<magnitudo N>() → tensor<f32, N> {
@@ -706,28 +687,24 @@ incipit {
     make()
 }";
     for param in ["Rows", "Cols"] {
-        rejects_with_args(
+        rejects_with_id_and_args(
             source,
-            &[
-                DiagnosticArg::new("issue", "cannot_infer_size_param"),
-                DiagnosticArg::new("param", param),
-            ],
+            DiagnosticId::CannotInferSizeParam,
+            &[DiagnosticArg::new("param", param)],
         );
     }
 }
 
 #[test]
 fn size_mentioned_in_parameter_keeps_shape_diagnostic_when_unbound() {
-    rejects_with_args(
+    rejects_with_id_and_args(
         r"functio take<magnitudo N>(tensor<f32, [N]> x) → numerus {
     redde 1
 }
 incipit {
     take(1)
 }",
-        &[
-            DiagnosticArg::new("issue", "cannot_infer_tensor_shape"),
-            DiagnosticArg::new("param", "N"),
-        ],
+        DiagnosticId::CannotInferTensorShape,
+        &[DiagnosticArg::new("param", "N")],
     );
 }

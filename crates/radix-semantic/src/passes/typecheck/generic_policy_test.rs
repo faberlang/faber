@@ -1,5 +1,6 @@
 //! Semantic checking for `<via V>` compile-time policy generic parameters and call arguments.
 
+use radix_diagnostics::DiagnosticId;
 use radix_types::{GenericBindingSource, GenericPolicyArg, GenericWitness};
 
 use crate::test_support::AnalyzedFixture;
@@ -12,18 +13,19 @@ fn accepts(fixture: &AnalyzedFixture) {
     );
 }
 
-fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
+fn rejects_with_id(fixture: &AnalyzedFixture, expected: DiagnosticId) {
     assert!(
         fixture.is_err(),
-        "expected failure with {issue:?}, got diagnostics: {:?}",
+        "expected failure with {expected:?}, got diagnostics: {:?}",
         fixture.result.diagnostics
     );
     assert!(
-        fixture.result.diagnostics.iter().any(|diag| diag
-            .args
+        fixture
+            .result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         fixture.result.diagnostics
     );
 }
@@ -60,9 +62,12 @@ incipit {
 
 #[test]
 fn scoped_policy_reports_invalid_members_without_the_unsupported_refusal() {
-    for (domain, issue) in [
-        ("[par, impar, par] = par", "policy_domain_duplicate_member"),
-        ("[par, impar] = alia", "policy_arg_outside_domain"),
+    for (domain, expected) in [
+        (
+            "[par, impar, par] = par",
+            DiagnosticId::PolicyDomainDuplicateMember,
+        ),
+        ("[par, impar] = alia", DiagnosticId::PolicyArgOutsideDomain),
     ] {
         let source = format!(
             "functio tag<via V ∈ {domain}>(numerus x) → numerus {{ redde x }}\nincipit {{ }}"
@@ -71,20 +76,19 @@ fn scoped_policy_reports_invalid_members_without_the_unsupported_refusal() {
         assert!(
             fixture.result.diagnostics.iter().any(|diag| {
                 diag.kind == crate::SemanticErrorKind::OperandTypesInvalid
-                    && diag
-                        .args
-                        .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == issue)
+                    && diag.diagnostic_id == Some(expected)
             }),
-            "expected SEM011:{issue}, got {:?}",
+            "expected SEM011:{expected:?}, got {:?}",
             fixture.result.diagnostics
         );
-        rejects_with_issue(&fixture, issue);
-        assert!(!fixture.result.diagnostics.iter().any(|diag| {
-            diag.args
+        rejects_with_id(&fixture, expected);
+        assert!(
+            !fixture
+                .result
+                .diagnostics
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "generic_policy_domain_unsupported")
-        }));
+                .any(|diag| diag.kind == crate::SemanticErrorKind::LoweringError)
+        );
     }
 
     let fixture = crate::test_support::analyze_source_la(
@@ -101,10 +105,8 @@ fn named_policy_domain_rejects_default_outside_enum() {
     assert!(
         fixture.result.diagnostics.iter().any(|diag| {
             diag.kind == crate::SemanticErrorKind::OperandTypesInvalid
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "policy_arg_outside_domain")
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain)
         }),
         "expected SEM011:policy_arg_outside_domain, got {:?}",
         fixture.result.diagnostics
@@ -116,12 +118,12 @@ fn rejects_a_named_domain_that_is_not_an_enum() {
     let missing = crate::test_support::analyze_source_la(
         "functio tag<via V ∈ Strategy>(numerus x) → numerus { redde x }\nincipit { }",
     );
-    rejects_with_issue(&missing, "unknown_type");
+    rejects_with_id(&missing, DiagnosticId::UnknownType);
 
     let non_enum = crate::test_support::analyze_source_la(
         "typus Strategy = numerus\nfunctio tag<via V ∈ Strategy>(numerus x) → numerus { redde x }\nincipit { }",
     );
-    rejects_with_issue(&non_enum, "unknown_type");
+    rejects_with_id(&non_enum, DiagnosticId::UnknownType);
 }
 
 #[test]
@@ -216,7 +218,7 @@ incipit {
     sit numerus y ← tag(7)
 }",
     );
-    rejects_with_issue(&fixture, "generic_policy_arg_invalid");
+    rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgInvalid);
 }
 
 #[test]
@@ -297,7 +299,7 @@ incipit {
     sit numerus y ← tag<via nonexistent>(7)
 }",
     );
-    rejects_with_issue(&nonexistent, "generic_policy_arg_invalid");
+    rejects_with_id(&nonexistent, DiagnosticId::GenericPolicyArgInvalid);
 
     // `max` is English; Latin requires `maxima`.
     let foreign_locale = crate::test_support::analyze_source_la(
@@ -309,7 +311,7 @@ incipit {
     sit numerus y ← tag<via max>(7)
 }",
     );
-    rejects_with_issue(&foreign_locale, "generic_policy_arg_invalid");
+    rejects_with_id(&foreign_locale, DiagnosticId::GenericPolicyArgInvalid);
 }
 
 #[test]
@@ -361,7 +363,7 @@ incipit {
     sit numerus y ← tag(7)
 }",
     );
-    rejects_with_issue(&fixture, "generic_policy_arg_required");
+    rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgRequired);
 }
 
 #[test]
@@ -375,7 +377,7 @@ functio outer<via V>(numerus x) → numerus {
     redde inner<V>(x)
 }",
     );
-    rejects_with_issue(&fixture, "via_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::ViaMarkerRequired);
 }
 
 #[test]
@@ -389,7 +391,7 @@ incipit {
     sit numerus y ← id<numerus, via summa>(7)
 }",
     );
-    rejects_with_issue(&fixture, "via_marker_unexpected");
+    rejects_with_id(&fixture, DiagnosticId::ViaMarkerUnexpected);
 }
 
 #[test]
@@ -403,7 +405,7 @@ functio outer<T>(T x) → numerus {
     redde inner<via T>(1)
 }",
     );
-    rejects_with_issue(&type_as_policy, "generic_type_arg_sort");
+    rejects_with_id(&type_as_policy, DiagnosticId::GenericTypeArgSort);
 
     let size_as_policy = crate::test_support::analyze_source_la(
         r"functio inner<via W>(numerus x) → numerus {
@@ -414,7 +416,7 @@ functio outer<magnitudo N>(numerus x) → numerus {
     redde inner<via N>(x)
 }",
     );
-    rejects_with_issue(&size_as_policy, "generic_type_arg_sort");
+    rejects_with_id(&size_as_policy, DiagnosticId::GenericTypeArgSort);
 
     let type_param_to_policy_only = crate::test_support::analyze_source_la(
         r"functio inner<via W>(numerus x) → numerus {
@@ -425,7 +427,7 @@ functio outer<T>(T x) → numerus {
     redde inner<T>(1)
 }",
     );
-    rejects_with_issue(&type_param_to_policy_only, "generic_type_arg_sort");
+    rejects_with_id(&type_param_to_policy_only, DiagnosticId::GenericTypeArgSort);
 
     let concrete_type_to_policy_only = crate::test_support::analyze_source_la(
         r"functio inner<via W>(numerus x) → numerus {
@@ -436,9 +438,9 @@ incipit {
     sit numerus y ← inner<numerus>(1)
 }",
     );
-    rejects_with_issue(
+    rejects_with_id(
         &concrete_type_to_policy_only,
-        "callee_type_args_unsupported",
+        DiagnosticId::CalleeTypeArgsUnsupported,
     );
 }
 
@@ -449,7 +451,7 @@ fn rejects_policy_arg_in_builtin_type_position() {
     sit lista<via summa> xs ← vacua
 }",
     );
-    rejects_with_issue(&fixture, "generic_policy_argument_in_type_position");
+    rejects_with_id(&fixture, DiagnosticId::GenericPolicyArgumentInTypePosition);
 }
 
 #[test]
@@ -463,7 +465,7 @@ incipit {
     sit Capsa<via nonexistent> c ← Capsa<via nonexistent> { x = 1 }
 }",
     );
-    rejects_with_issue(&bogus_la, "generic_policy_arg_invalid");
+    rejects_with_id(&bogus_la, DiagnosticId::GenericPolicyArgInvalid);
 
     let foreign_en_in_la = crate::test_support::analyze_source_la(
         r"genus Capsa<via V> {
@@ -474,7 +476,7 @@ functio f(Capsa<via sum> c) → numerus {
     redde c.x
 }",
     );
-    rejects_with_issue(&foreign_en_in_la, "generic_policy_arg_invalid");
+    rejects_with_id(&foreign_en_in_la, DiagnosticId::GenericPolicyArgInvalid);
 
     let enum_payload_bogus = crate::test_support::analyze_source_la(
         r"genus Capsa<via V> {
@@ -485,7 +487,7 @@ discretio Res {
     Item { Capsa<via nonexistent> capsa }
 }",
     );
-    rejects_with_issue(&enum_payload_bogus, "generic_policy_arg_invalid");
+    rejects_with_id(&enum_payload_bogus, DiagnosticId::GenericPolicyArgInvalid);
 
     let interface_method_foreign = crate::test_support::analyze_source_la(
         r"genus Capsa<via V> {
@@ -496,7 +498,10 @@ implendum Porta {
     functio sume(Capsa<via sum> c) → Capsa<via summa>
 }",
     );
-    rejects_with_issue(&interface_method_foreign, "generic_policy_arg_invalid");
+    rejects_with_id(
+        &interface_method_foreign,
+        DiagnosticId::GenericPolicyArgInvalid,
+    );
 }
 
 #[test]
@@ -538,7 +543,7 @@ fn tensor_policy_forwarding_requires_subset_at_definition() {
             "functio f<via P{domain}>(tensor<f32, [4]> x, tensor<f32, [1, 4, 3]> table) → tensor<f32, [4]> {{ redde {call} }}\nincipit {{ }}"
         );
         let fixture = crate::test_support::analyze_source_la(&source);
-        rejects_with_issue(&fixture, "policy_domain_not_subset");
+        rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
     }
 }
 
@@ -581,21 +586,21 @@ incipit { }",
 incipit { }",
     ] {
         let fixture = crate::test_support::analyze_source_la(source);
-        rejects_with_issue(&fixture, "policy_domain_not_subset");
+        rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
     }
 }
 
 #[test]
 fn scoped_policy_call_membership_and_forwarding() {
     let declaration = "functio inner<via W ∈ [par, impar]>(numerus x) → numerus { redde x }\n";
-    for (call, issue) in [
+    for (call, expected) in [
         (
             "incipit { sit numerus y ← inner<via summa>(1) }",
-            Some("policy_arg_outside_domain"),
+            Some(DiagnosticId::PolicyArgOutsideDomain),
         ),
         (
             "incipit { sit numerus y ← inner<via alia>(1) }",
-            Some("policy_arg_outside_domain"),
+            Some(DiagnosticId::PolicyArgOutsideDomain),
         ),
         ("incipit { sit numerus y ← inner<via par>(1) }", None),
         (
@@ -604,17 +609,17 @@ fn scoped_policy_call_membership_and_forwarding() {
         ),
         (
             "functio outer<via V ∈ [par, impar, alia]>(numerus x) → numerus { redde inner<via V>(x) }",
-            Some("policy_domain_not_subset"),
+            Some(DiagnosticId::PolicyDomainNotSubset),
         ),
         (
             "functio outer<via V>(numerus x) → numerus { redde inner<via V>(x) }",
-            Some("policy_domain_not_subset"),
+            Some(DiagnosticId::PolicyDomainNotSubset),
         ),
     ] {
         let source = format!("{declaration}{call}\n");
         let fixture = crate::test_support::analyze_source_la(&source);
-        if let Some(issue) = issue {
-            rejects_with_issue(&fixture, issue);
+        if let Some(expected) = expected {
+            rejects_with_id(&fixture, expected);
         } else {
             accepts(&fixture);
         }
@@ -628,7 +633,7 @@ fn scoped_policy_subset_is_directional_and_scope_is_restored() {
 functio wide<via V ∈ [par, impar]>(numerus x) → numerus { redde narrow<via V>(x) }
 incipit { }",
     );
-    rejects_with_issue(&fixture, "policy_domain_not_subset");
+    rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
 
     let fixture = crate::test_support::analyze_source_la(
         r"functio inner<via W ∈ [par, impar]>(numerus x) → numerus { redde x }
@@ -636,7 +641,7 @@ functio first<via V ∈ [par]>(numerus x) → numerus { redde inner<via V>(x) }
 functio second<via V>(numerus x) → numerus { redde inner<via V>(x) }
 incipit { }",
     );
-    rejects_with_issue(&fixture, "policy_domain_not_subset");
+    rejects_with_id(&fixture, DiagnosticId::PolicyDomainNotSubset);
 }
 
 #[test]
@@ -649,7 +654,8 @@ fn bare_policy_hole_in_applied_type_requires_via() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_requires_via")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)
             }),
             "expected SEM008:policy_hole_requires_via, got {:?}",
             fixture.result.diagnostics
@@ -660,13 +666,9 @@ fn bare_policy_hole_in_applied_type_requires_via() {
         "genus Capsa<T, via V> { varia T x }\nincipit { sit Capsa<_, via summa> c ← Capsa<numerus, via summa> { x = 1 }\nnota c.x }",
     );
     accepts(&type_hole);
-    assert!(
-        !type_hole
-            .result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| { diagnostic.issue() == Some("policy_hole_requires_via") })
-    );
+    assert!(!type_hole.result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)
+    }));
 
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(
@@ -681,7 +683,8 @@ fn bare_policy_hole_in_applied_type_requires_via() {
         .iter()
         .find(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_requires_via")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)
         })
         .expect("English policy-hole diagnostic");
     assert_eq!(
@@ -701,7 +704,8 @@ fn bare_policy_hole_in_call_requires_via() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_requires_via")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)
             }),
             "expected policy hole diagnostic, got {:?}",
             fixture.result.diagnostics
@@ -719,7 +723,8 @@ fn bare_policy_hole_in_call_requires_via() {
     assert!(
         english.result.diagnostics.iter().any(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_requires_via")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)
         }),
         "English diagnostic: {:?}",
         english.result.diagnostics
@@ -733,7 +738,8 @@ fn bare_policy_hole_in_call_requires_via() {
             .result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("policy_hole_requires_via")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::PolicyHoleRequiresVia)),
         "type hole must not be treated as a policy hole: {:?}",
         fixture.result.diagnostics
     );
@@ -747,7 +753,8 @@ fn via_infer_hole_in_signature_is_refused() {
     assert!(
         fixture.result.diagnostics.iter().any(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_in_signature")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleInSignature)
         }),
         "expected SEM008:policy_hole_in_signature, got {:?}",
         fixture.result.diagnostics
@@ -768,7 +775,8 @@ fn via_infer_hole_unsolved_is_refused() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_unsolved")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)
             }),
             "expected SEM008:policy_hole_unsolved for {source}, got {:?}",
             fixture.result.diagnostics
@@ -792,16 +800,16 @@ fn via_infer_hole_unsolved_is_refused_in_english_locale() {
         );
         let fixture = crate::test_support::analyze_source_with_config(source, config);
         let expected = if source.contains("use_box") {
-            "policy_hole_in_signature"
+            DiagnosticId::PolicyHoleInSignature
         } else {
-            "policy_hole_unsolved"
+            DiagnosticId::PolicyHoleUnsolved
         };
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some(expected)
+                    && diagnostic.diagnostic_id == Some(expected)
             }),
-            "expected SEM008:{expected} for {source}, got {:?}",
+            "expected SEM008:{expected:?} for {source}, got {:?}",
             fixture.result.diagnostics
         );
     }
@@ -817,7 +825,8 @@ fn via_infer_function_type_slots_are_signature_positions() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_in_signature")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleInSignature)
             }),
             "expected signature refusal for {source}, got {:?}",
             fixture.result.diagnostics
@@ -847,7 +856,8 @@ fn via_infer_function_type_alias_slots_are_signature_positions() {
             .iter()
             .find(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_in_signature")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleInSignature)
             })
             .unwrap_or_else(|| panic!("resolve diagnostics: {errors:?}"));
         assert_eq!(
@@ -858,14 +868,16 @@ fn via_infer_function_type_alias_slots_are_signature_positions() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_in_signature")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleInSignature)
             }),
             "expected signature refusal for {source}, got {:?}",
             fixture.result.diagnostics
         );
         assert!(
             !fixture.result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.issue() == Some("generic_size_argument_in_type_position")
+                diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition)
             }),
             "unexpected size diagnostic for {source}: {:?}",
             fixture.result.diagnostics
@@ -898,14 +910,16 @@ fn via_infer_function_type_alias_english_signature_is_refused() {
     assert!(
         fixture.result.diagnostics.iter().any(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_in_signature")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleInSignature)
         }),
         "{:?}",
         fixture.result.diagnostics
     );
     assert!(
         !fixture.result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.issue() == Some("generic_size_argument_in_type_position")
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::GenericSizeArgumentInTypePosition)
         }),
         "{:?}",
         fixture.result.diagnostics
@@ -922,16 +936,13 @@ fn via_infer_call_checks_arguments_before_refusal() {
             .result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("policy_hole_unsolved")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)),
         "{:?}",
         fixture.result.diagnostics
     );
     assert!(
-        fixture
-            .result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("argument_type_mismatch")),
+        fixture.result.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)),
         "argument was not checked: {:?}",
         fixture.result.diagnostics
     );
@@ -1139,7 +1150,8 @@ incipit {
         .iter()
         .find(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_conflict")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleConflict)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -1164,7 +1176,7 @@ incipit {
             .result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("policy_hole_unsolved")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)),
         "conflict must not also emit policy_hole_unsolved: {:?}",
         fixture.result.diagnostics
     );
@@ -1180,7 +1192,8 @@ fn via_infer_unsolved_never_falls_back_to_default_policy() {
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
                 crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                    && diagnostic.issue() == Some("policy_hole_unsolved")
+                    && diagnostic.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)
             }),
             "expected SEM008:policy_hole_unsolved for {source}, got {:?}",
             fixture.result.diagnostics
@@ -1204,7 +1217,7 @@ incipit {
     sit numerus y ← narrow<via _>(c)
 }",
     );
-    rejects_with_issue(&outside, "policy_arg_outside_domain");
+    rejects_with_id(&outside, DiagnosticId::PolicyArgOutsideDomain);
 
     let not_subset = crate::test_support::analyze_source_la(
         r"genus Capsa<via V> {
@@ -1221,7 +1234,7 @@ functio wide<via W>(Capsa<via W> c) → numerus {
 
 incipit { }",
     );
-    rejects_with_issue(&not_subset, "policy_domain_not_subset");
+    rejects_with_id(&not_subset, DiagnosticId::PolicyDomainNotSubset);
 
     let subset_ok = crate::test_support::analyze_source_la(
         r"genus Capsa<via V> {
@@ -1327,61 +1340,61 @@ incipit {
 
 #[test]
 fn list_sort_direction_policy_rejects_invalid_foreign_wide_and_retired_keyed() {
-    for (source, expected_issue) in [
+    for (source, expected_id) in [
         (
             "main { mut list<int> xs ← [1, 2]\n xs.sort<via full>() }",
-            "ordina_policy_invalid",
+            DiagnosticId::OrdinaPolicyInvalid,
         ),
         (
             "main { let list<int> xs ← [1, 2]\n let list<int> ys ← xs.sorted<via bogus>() }",
-            "ordina_policy_invalid",
+            DiagnosticId::OrdinaPolicyInvalid,
         ),
         (
             "main { mut list<int> xs ← [1, 2]\n xs.sort<via descendens>() }",
-            "ordina_policy_invalid",
+            DiagnosticId::OrdinaPolicyInvalid,
         ),
         (
             "main { mut list<int> xs ← [1, 2]\n xs.sort<via asc, via desc>() }",
-            "wrong_number_of_type_arguments",
+            DiagnosticId::WrongNumberOfTypeArguments,
         ),
         (
             "main { mut list<int> xs ← [1, 2]\n xs.sort<via _>() }",
-            "policy_hole_unsolved",
+            DiagnosticId::PolicyHoleUnsolved,
         ),
         (
             "main { mut list<int> xs ← [1, 2]\n xs.sort<_>() }",
-            "policy_hole_requires_via",
+            DiagnosticId::PolicyHoleRequiresVia,
         ),
         (
             "fn f<via Dir>(mut list<int> xs) { xs.sort<via Dir>() }\nmain {}",
-            "policy_domain_not_subset",
+            DiagnosticId::PolicyDomainNotSubset,
         ),
         (
             "fn f<via Dir ∈ [asc, full]>(mut list<int> xs) { xs.sort<via Dir>() }\nmain {}",
-            "policy_domain_not_subset",
+            DiagnosticId::PolicyDomainNotSubset,
         ),
         (
             "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via desc>(Item x ∴ x.key) }",
-            "sorted_key_retired",
+            DiagnosticId::SortedKeyRetired,
         ),
         (
             "class Item { mut int key }\nmain { let list<Item> xs ← [Item { key = 1 }]\n let list<Item> ys ← xs.sorted<via full>(Item x ∴ x.key) }",
-            "ordina_policy_invalid",
+            DiagnosticId::OrdinaPolicyInvalid,
         ),
     ] {
         let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
-        rejects_with_issue(&fixture, expected_issue);
+        rejects_with_id(&fixture, expected_id);
     }
 
     let la_foreign = crate::test_support::analyze_source_la(
         "incipit { varia lista<numerus> xs ← [1, 2]\n xs.ordina<via desc>() }",
     );
-    rejects_with_issue(&la_foreign, "ordina_policy_invalid");
+    rejects_with_id(&la_foreign, DiagnosticId::OrdinaPolicyInvalid);
 
     let la_retired = crate::test_support::analyze_source_la(
         "genus Item { varia numerus clavis }\nincipit { sit lista<Item> xs ← [Item { clavis = 1 }]\n sit lista<Item> ys ← xs.ordinata<via descendens>(Item x ∴ x.clavis) }",
     );
-    rejects_with_issue(&la_retired, "sorted_key_retired");
+    rejects_with_id(&la_retired, DiagnosticId::SortedKeyRetired);
 }
 
 #[test]
@@ -1455,7 +1468,8 @@ functio partial<via P ∈ [a, b, c]>(numerus x) → numerus {
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
-            crate::semantic_spec(d.kind).code == "SEM040" && d.issue() == Some("missing_cases")
+            crate::semantic_spec(d.kind).code == "SEM040"
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MissingCases)
         }),
         "expected SEM040:missing_cases at definition time, got {:?}",
         fixture.result.diagnostics
@@ -1477,7 +1491,7 @@ functio bad_arm<via P ∈ [a, b]>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_arg_outside_domain")
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain)
         }),
         "expected SEM011:policy_arg_outside_domain for foreign arm, got {:?}",
         fixture.result.diagnostics
@@ -1492,7 +1506,7 @@ functio bad_eq<via P ∈ [a, b]>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_arg_outside_domain")
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain)
         }),
         "expected SEM011:policy_arg_outside_domain for foreign ≡ comparand, got {:?}",
         fixture.result.diagnostics
@@ -1508,7 +1522,7 @@ functio bad_neq<via P ∈ [a, b]>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_arg_outside_domain")
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain)
         }),
         "expected SEM011:policy_arg_outside_domain for foreign ≢ comparand, got {:?}",
         fixture.result.diagnostics
@@ -1529,7 +1543,8 @@ functio unbounded_match<via P>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_dispatch_requires_domain")
+                && d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyDispatchRequiresDomain)
         }),
         "expected SEM011:policy_dispatch_requires_domain, got {:?}",
         fixture.result.diagnostics
@@ -1544,7 +1559,8 @@ functio unbounded_test<via P>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_dispatch_requires_domain")
+                && d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyDispatchRequiresDomain)
         }),
         "expected SEM011:policy_dispatch_requires_domain, got {:?}",
         fixture.result.diagnostics
@@ -1569,7 +1585,8 @@ functio qualified<via P ∈ Modus>(numerus x) → numerus {
     assert!(
         fixture.result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM011"
-                && d.issue() == Some("policy_dispatch_pattern_invalid")
+                && d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyDispatchPatternInvalid)
         }),
         "expected SEM011:policy_dispatch_pattern_invalid for qualified arm, got {:?}",
         fixture.result.diagnostics
@@ -1587,7 +1604,7 @@ functio value_use<via P ∈ [a, b]>() → numerus {
             .result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("name_not_value")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NameNotValue)),
         "expected value-position refusal SEM001:name_not_value, got {:?}",
         fixture.result.diagnostics
     );
@@ -1694,7 +1711,8 @@ main {
     assert!(
         fixture.result.diagnostics.iter().any(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "SEM008"
-                && diagnostic.issue() == Some("policy_hole_unsolved")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)
         }),
         "expected SEM008:policy_hole_unsolved, got {:?}",
         fixture.result.diagnostics
@@ -1704,9 +1722,9 @@ main {
 
 #[test]
 fn via_infer_nested_call_holes_enforce_domains_after_solving() {
-    for (outer_policy, expected_issue) in [
-        ("wrong", "policy_arg_outside_domain"),
-        ("sum", "policy_arg_outside_domain"),
+    for (outer_policy, expected_id) in [
+        ("wrong", DiagnosticId::PolicyArgOutsideDomain),
+        ("sum", DiagnosticId::PolicyArgOutsideDomain),
     ] {
         let source = format!(
             r"class Box<via V> {{
@@ -1726,13 +1744,14 @@ main {{
 }}"
         );
         let fixture = crate::test_support::analyze_source_with_config(&source, en_pass_config());
-        rejects_with_issue(&fixture, expected_issue);
+        rejects_with_id(&fixture, expected_id);
         assert!(
             !fixture
                 .result
                 .diagnostics
                 .iter()
-                .any(|d| d.issue() == Some("policy_hole_unsolved")),
+                .any(|d| d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::PolicyHoleUnsolved)),
             "solved domain violation for {outer_policy} must not report policy_hole_unsolved: {:?}",
             fixture.result.diagnostics
         );
@@ -1784,7 +1803,7 @@ fn outer<via W>(int x) → Box<via W> {
 main { }",
         en_pass_config(),
     );
-    rejects_with_issue(&not_subset, "policy_domain_not_subset");
+    rejects_with_id(&not_subset, DiagnosticId::PolicyDomainNotSubset);
     no_unresolved_policy_witness(&not_subset);
 }
 
@@ -1827,7 +1846,7 @@ incipit {
     );
     accepts(&la_ok);
 
-    for (source, expected_issue) in [
+    for (source, expected_id) in [
         (
             r#"
 class Ordered<K, V, via Dir ∈ [asc, desc] = asc> {
@@ -1838,7 +1857,7 @@ main {
     let int ? ← m.index.length()
 }
 "#,
-            "policy_arg_outside_domain",
+            DiagnosticId::PolicyArgOutsideDomain,
         ),
         (
             r#"
@@ -1850,11 +1869,11 @@ main {
     let int ? ← m.index.length()
 }
 "#,
-            "generic_policy_arg_invalid",
+            DiagnosticId::GenericPolicyArgInvalid,
         ),
     ] {
         let fixture = crate::test_support::analyze_source_with_config(source, en_pass_config());
-        rejects_with_issue(&fixture, expected_issue);
+        rejects_with_id(&fixture, expected_id);
     }
 
     let la_foreign = crate::test_support::analyze_source_la(
@@ -1868,5 +1887,5 @@ incipit {
 }
 "#,
     );
-    rejects_with_issue(&la_foreign, "policy_arg_outside_domain");
+    rejects_with_id(&la_foreign, DiagnosticId::PolicyArgOutsideDomain);
 }

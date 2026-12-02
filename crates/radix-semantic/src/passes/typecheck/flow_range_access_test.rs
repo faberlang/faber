@@ -10,11 +10,9 @@
 
 use crate::locale::LocalePack;
 use crate::test_support::{
-    analyze_source_la, analyze_source_with_config, assert_rejects_with_issue_la,
+    analyze_source_la, analyze_source_with_config, assert_rejects_with_id_la,
 };
 use radix_target::Target;
-
-const NEEDS_HANDLER: &str = "failable_call_requires_handler";
 
 fn en_pack() -> LocalePack {
     LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -40,7 +38,10 @@ fn final_at_needs_handler_in_en(source: &str) {
         errors[0].kind,
         crate::SemanticErrorKind::OperandTypesInvalid
     );
-    assert_eq!(errors[0].issue(), Some(NEEDS_HANDLER));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::FailableCallRequiresHandler)
+    );
     assert_eq!(
         usize::try_from(errors[0].span.start).expect("span offset fits"),
         source.rfind("xs.at(i)").expect("final read")
@@ -53,7 +54,10 @@ fn accepted(source: &str) {
 }
 
 fn rejected(source: &str) {
-    assert_rejects_with_issue_la(source, NEEDS_HANDLER);
+    assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
+    );
 }
 
 /// A function over `params` whose body is `body`, returning the counter `n`.

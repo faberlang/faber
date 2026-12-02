@@ -691,7 +691,10 @@ fn over_budget_function_warns_with_identity() {
     let finding = find_complexity_warning(&findings);
     assert!(args_have_no_legacy_message(&finding.args));
     assert!(!finding.is_error(), "warn-only");
-    assert_eq!(finding.issue(), Some("complexity_budget_exceeded"));
+    assert_eq!(
+        finding.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ComplexityBudgetExceeded)
+    );
     assert_eq!(arg(finding, "function"), "solve");
     assert_eq!(arg(finding, "score"), "3");
     assert_eq!(arg(finding, "budget"), "2");
@@ -792,7 +795,10 @@ fn kernel_score_three_warns_with_kernel_arg() {
 
     let finding = find_complexity_warning(&findings);
     assert!(!finding.is_error(), "advisory: warn-only, never admission");
-    assert_eq!(finding.issue(), Some("complexity_budget_exceeded"));
+    assert_eq!(
+        finding.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ComplexityBudgetExceeded)
+    );
     assert_eq!(arg(finding, "function"), "dense");
     assert_eq!(arg(finding, "score"), "3");
     assert_eq!(

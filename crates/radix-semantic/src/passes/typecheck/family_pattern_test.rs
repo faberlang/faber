@@ -1,18 +1,20 @@
 //! Closed-set resolution and narrowing for record/tensor family patterns.
 
+use radix_diagnostics::DiagnosticId;
+
 use crate::{SemanticError, SemanticErrorKind, test_support};
 
-fn family_issue(source: &str, issue: &str) -> SemanticError {
+fn family_diagnostic(source: &str, expected: DiagnosticId) -> SemanticError {
     let fixture = test_support::analyze_source_la(source);
     fixture
         .diagnostics
         .iter()
         .find(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::TypeMismatch
-                && test_support::issue(diagnostic) == Some(issue)
+                && test_support::has_id(diagnostic, expected)
         })
         .cloned()
-        .unwrap_or_else(|| panic!("expected SEM010.{issue}: {:?}", fixture.diagnostics))
+        .unwrap_or_else(|| panic!("expected SEM010 {expected:?}: {:?}", fixture.diagnostics))
 }
 
 #[test]
@@ -43,14 +45,14 @@ fn tensor_family_binds_the_single_matching_tensor_member() {
 
 #[test]
 fn family_with_no_closed_set_member_reports_structured_closed_set_diagnostic() {
-    let error = family_issue(
+    let error = family_diagnostic(
         r"functio probe(numerus ∪ tensor<f32, [2]> input) → vacuum {
     discerne input {
         casu ratio ut r { tacet }
         casu _ { tacet }
     }
 }",
-        "discerne_pattern_not_in_closed_set",
+        DiagnosticId::MatchPatternNotInClosedSet,
     );
     assert_eq!(
         crate::catalog_semantic::semantic_spec(error.kind).code,
@@ -67,14 +69,14 @@ fn family_with_no_closed_set_member_reports_structured_closed_set_diagnostic() {
 
 #[test]
 fn family_with_several_closed_set_members_reports_ambiguity() {
-    let error = family_issue(
+    let error = family_diagnostic(
         r"functio probe(ratio<x: numerus> ∪ ratio<y: numerus> input) → vacuum {
     discerne input {
         casu ratio ut r { tacet }
         casu _ { tacet }
     }
 }",
-        "discerne_family_pattern_ambiguous",
+        DiagnosticId::MatchFamilyPatternAmbiguous,
     );
     assert_eq!(
         crate::catalog_semantic::semantic_spec(error.kind).code,
@@ -103,7 +105,8 @@ fn mutable_family_pattern_remains_refused() {
         fixture.diagnostics.iter().any(|diagnostic| {
             diagnostic.is_error()
                 && crate::catalog_semantic::semantic_spec(diagnostic.kind).code == "SEM008"
-                && test_support::issue(diagnostic) == Some("mutable_pattern_binding")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::MutablePatternBinding)
         }),
         "expected mutable family binding refusal: {:?}",
         fixture.diagnostics

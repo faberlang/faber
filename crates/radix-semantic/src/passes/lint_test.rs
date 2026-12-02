@@ -10,6 +10,7 @@ use crate::test_support::analyze_source_la;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
 use crate::{Primitive, SemanticError, TypeId};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{
     HirBinOp, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirImport, HirImportItem,
     HirItem, HirItemKind, HirLiteral, HirLocal, HirModule, HirObjectField, HirObjectKey,
@@ -39,17 +40,11 @@ fn path_expr(def_id: radix_hir::DefId) -> HirExpression {
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
-    issue: &str,
+    id: DiagnosticId,
 ) -> &'a SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(id))
         .expect("structured lint diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -71,7 +66,8 @@ fn positional_name_holes_are_not_bindings_or_unused_warnings() {
     assert!(
         result.diagnostics.iter().all(|diagnostic| {
             !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable)
-                && diagnostic.issue() == Some("unused_variable"))
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnUnusedVariable001))
         }),
         "name holes must not warn as unused: {:?}",
         result.diagnostics
@@ -92,7 +88,8 @@ fn awaited_name_hole_is_not_an_unused_binding() {
     assert!(
         result.diagnostics.iter().all(|diagnostic| {
             !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable)
-                && diagnostic.issue() == Some("unused_variable"))
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnUnusedVariable001))
         }),
         "the awaited name hole must not warn as unused: {:?}",
         result.diagnostics
@@ -157,7 +154,7 @@ fn warns_on_unused_local() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::UnusedVariable),
-        "unused_variable",
+        DiagnosticId::WarnUnusedVariable001,
     );
 }
 
@@ -570,7 +567,7 @@ fn warns_on_unreachable_code() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::UnreachableCode),
-        "unreachable_code",
+        DiagnosticId::WarnUnreachableCode004,
     );
 }
 
@@ -714,7 +711,7 @@ fn warns_on_shadowed_variable() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ShadowedVariable,
-        "shadowed_variable",
+        DiagnosticId::ShadowedVariable,
     );
 }
 
@@ -953,7 +950,7 @@ fn warns_on_explicit_unknown_annotation() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::ExplicitIgnotumAnnotation),
-        "explicit_ignotum_annotation",
+        DiagnosticId::WarnExplicitUnknownAnnotation010,
     );
 }
 
@@ -1026,9 +1023,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| !diag.is_error() && diag.issue() == Some("unnecessary_varia")),
+        !diagnostics.iter().any(|diag| !diag.is_error()
+            && diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnnecessaryMut013)),
         "conversio-assign should mark the target place mutated: {diagnostics:?}"
     );
 }
@@ -1051,9 +1047,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| !diag.is_error() && diag.issue() == Some("unnecessary_varia")),
+        !diagnostics.iter().any(|diag| !diag.is_error()
+            && diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnnecessaryMut013)),
         "mutating method call should mark the receiver mutated: {diagnostics:?}"
     );
 }
@@ -1067,7 +1062,8 @@ fn public_function_is_not_unused_function() {
         !result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("unused_function")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)),
         "a public function is an exported use: {:?}",
         result.diagnostics
     );
@@ -1080,7 +1076,8 @@ fn plain_unused_function_still_warns() {
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("unused_function")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)),
         "a private unused function should still warn: {:?}",
         result.diagnostics
     );
@@ -1092,7 +1089,11 @@ fn unnecessary_mutable_count(source: &str) -> usize {
     crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
-        .filter(|diag| !diag.is_error() && diag.issue() == Some("unnecessary_varia"))
+        .filter(|diag| {
+            !diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnUnnecessaryMut013)
+        })
         .count()
 }
 
@@ -1159,7 +1160,11 @@ fn en_unnecessary_mutable_count(source: &str) -> usize {
     result
         .diagnostics
         .iter()
-        .filter(|diag| !diag.is_error() && diag.issue() == Some("unnecessary_varia"))
+        .filter(|diag| {
+            !diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnUnnecessaryMut013)
+        })
         .count()
 }
 
@@ -1370,7 +1375,9 @@ incipit {
     let diagnostics = result.diagnostics.clone();
     let warning = diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some("prefer_string_template"))
+        .find(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnPreferStringTemplate018)
+        })
         .unwrap_or_else(|| panic!("expected PreferStringTemplate warning, got: {diagnostics:?}"));
     assert_eq!(crate::semantic_spec(warning.kind).code, "WARN018");
     let suggestion = warning
@@ -1398,9 +1405,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("prefer_string_template")),
+        !diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnPreferStringTemplate018)),
         "two-operand concat must not warn (threshold B): {diagnostics:?}"
     );
 }
@@ -1420,9 +1426,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("prefer_string_template")),
+        !diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnPreferStringTemplate018)),
         "pure-variable chains must not warn (threshold B): {diagnostics:?}"
     );
 }
@@ -1480,7 +1485,7 @@ fn warns_on_chain_with_ascii_literal_and_folds_text_into_suggestion() {
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::PreferStringTemplate),
-        "prefer_string_template",
+        DiagnosticId::WarnPreferStringTemplate018,
     );
     let suggestion = err
         .args
@@ -1510,7 +1515,9 @@ incipit {
     let diagnostics = result.diagnostics.clone();
     let warning = diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some("prefer_guillemet_for_quote"))
+        .find(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::PreferGuillemetForQuote)
+        })
         .unwrap_or_else(|| panic!("expected PreferGuillemetQuote warning, got: {diagnostics:?}"));
     assert_eq!(crate::semantic_spec(warning.kind).code, "WARN034");
 }
@@ -1526,9 +1533,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("prefer_guillemet_for_quote")),
+        !diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::PreferGuillemetForQuote)),
         "guillemet text needs no escape and must not warn: {diagnostics:?}"
     );
 }
@@ -1545,9 +1551,8 @@ incipit {
     );
     let diagnostics = result.diagnostics.clone();
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("prefer_guillemet_for_quote")),
+        !diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::PreferGuillemetForQuote)),
         "plain text and escaped backslashes must not warn: {diagnostics:?}"
     );
 }
@@ -1589,7 +1594,8 @@ fn assert_builtin_word_warning(result: &crate::test_support::AnalyzedFixture, wo
         .iter()
         .find(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code == "WARN021"
-                && diagnostic.issue() == Some("builtin_word_shadowed")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -1645,7 +1651,8 @@ fn math_builtin_word_warning_names_the_reader_spelling() {
     assert!(
         en.diagnostics.iter().all(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code != "SEM001"
-                || diagnostic.issue() != Some("math_word_shadowed")
+                || diagnostic.diagnostic_id
+                    != Some(radix_diagnostics::DiagnosticId::MathWordShadowed)
         }),
         "operand use must not be refused in en: {:?}",
         en.diagnostics
@@ -1657,7 +1664,8 @@ fn math_builtin_word_warning_names_the_reader_spelling() {
     assert!(
         la.diagnostics.iter().all(|diagnostic| {
             crate::semantic_spec(diagnostic.kind).code != "SEM001"
-                || diagnostic.issue() != Some("math_word_shadowed")
+                || diagnostic.diagnostic_id
+                    != Some(radix_diagnostics::DiagnosticId::MathWordShadowed)
         }),
         "operand use must not be refused in la: {:?}",
         la.diagnostics
@@ -1676,7 +1684,10 @@ fn output_builtin_word_shadowing_warns() {
         let warning = result
             .diagnostics
             .iter()
-            .find(|diagnostic| diagnostic.issue() == Some("builtin_word_shadowed"))
+            .find(|diagnostic| {
+                diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::BuiltinWordShadowed)
+            })
             .unwrap();
         assert!(
             warning
@@ -1704,7 +1715,9 @@ incipit { nota output }"#,
     let unused: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|err| crate::test_support::issue(err) == Some("unused_import"))
+        .filter(|err| {
+            (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnusedImport002)
+        })
         .collect();
     assert_eq!(
         unused.len(),
@@ -2011,7 +2024,7 @@ incipit {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::Warning(WarningKind::UnusedImport)
-                && err.issue() == Some("unused_import")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnusedImport002)
         })
         .collect();
     assert_eq!(
@@ -2070,7 +2083,7 @@ functio dead_plain() → numerus {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::Warning(WarningKind::UnusedFunction)
-                && err.issue() == Some("unused_function")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)
         })
         .collect();
     assert_eq!(
@@ -2103,7 +2116,7 @@ functio fake_stage() → numerus {
     assert!(
         result.diagnostics.iter().any(|err| {
             err.kind == SemanticErrorKind::Warning(WarningKind::UnusedFunction)
-                && err.issue() == Some("unused_function")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)
         }),
         "a local annotation class shadowing a bound contract name must not silence unused_function: {:?}",
         result.diagnostics
@@ -2111,7 +2124,7 @@ functio fake_stage() → numerus {
     assert!(
         result.diagnostics.iter().any(|err| {
             err.kind == SemanticErrorKind::Warning(WarningKind::UnusedImport)
-                && err.issue() == Some("unused_import")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WarnUnusedImport002)
         }),
         "unused imported module must still warn when local shadow resolves the annotation: {:?}",
         result.diagnostics

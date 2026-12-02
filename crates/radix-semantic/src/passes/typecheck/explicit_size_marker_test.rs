@@ -4,6 +4,7 @@
 //! parameter, an unmarked argument the next type parameter. The marker is
 //! required, the way `axis` is, and a whole shape is one size argument.
 
+use radix_diagnostics::DiagnosticId;
 use radix_types::{
     GenericBindingSource, GenericWitness, IndexExpr, Primitive, ResolvedGenericBinding,
 };
@@ -31,18 +32,19 @@ fn accepts(fixture: &AnalyzedFixture) {
     );
 }
 
-fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
+fn rejects_with_id(fixture: &AnalyzedFixture, expected: DiagnosticId) {
     assert!(
         fixture.is_err(),
         "expected failure, got: {:?}",
         fixture.result.diagnostics
     );
     assert!(
-        fixture.result.diagnostics.iter().any(|diag| diag
-            .args
+        fixture
+            .result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         fixture.result.diagnostics
     );
 }
@@ -206,7 +208,7 @@ fn a_shape_that_conflicts_with_the_store_is_an_incompatible_tensor_index() {
     sit tensor<numerus, [5]> t ← shaped<numerus, magnitudo [4]>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "incompatible_tensor_index");
+    rejects_with_id(&fixture, DiagnosticId::IncompatibleTensorIndex);
 }
 
 #[test]
@@ -217,7 +219,7 @@ fn a_scalar_size_that_conflicts_with_the_store_is_the_same_error() {
     sit tensor<numerus, [5]> t ← mk<numerus, magnitudo 4>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "incompatible_tensor_index");
+    rejects_with_id(&fixture, DiagnosticId::IncompatibleTensorIndex);
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn a_bare_natural_in_the_list_requires_the_marker() {
     sit tensor<numerus, [4]> t ← mk<numerus, 4>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "size_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
 }
 
 #[test]
@@ -239,7 +241,7 @@ fn a_bare_shape_in_the_list_requires_the_marker() {
     sit tensor<numerus, [4]> t ← shaped<numerus, [4]>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "size_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
 }
 
 #[test]
@@ -249,7 +251,7 @@ fn a_bare_size_param_name_forwarded_requires_the_marker() {
     redde mk<numerus, D>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "size_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
 }
 
 #[test]
@@ -278,7 +280,7 @@ incipit {
         "diagnostics: {:?}",
         fixture.result.diagnostics
     );
-    rejects_with_issue(&fixture, "size_marker_unexpected");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerUnexpected);
 }
 
 #[test]
@@ -289,7 +291,7 @@ fn more_marked_sizes_than_size_params_is_an_arity_error() {
     sit tensor<numerus, [4]> t ← mk<numerus, magnitudo 4, magnitudo 4>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "wrong_number_of_type_arguments");
+    rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
 }
 
 #[test]
@@ -301,7 +303,7 @@ fn a_run_time_dimension_inside_an_explicit_shape_is_refused_by_name() {
     sit _ t ← shaped<numerus, magnitudo [n]>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "size_shape_dimension_unsupported");
+    rejects_with_id(&fixture, DiagnosticId::SizeShapeDimensionUnsupported);
 }
 
 #[test]
@@ -312,7 +314,7 @@ fn a_hole_inside_an_explicit_shape_is_refused_by_name() {
     sit _ t ← shaped<numerus, magnitudo [_]>(xs)
 }",
     );
-    rejects_with_issue(&fixture, "size_shape_dimension_unsupported");
+    rejects_with_id(&fixture, DiagnosticId::SizeShapeDimensionUnsupported);
 }
 
 #[test]

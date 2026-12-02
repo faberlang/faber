@@ -13,7 +13,8 @@
 
 use super::comptime::evaluation_order;
 use crate::SemanticError;
-use crate::test_support::{analyze_source_la, issue};
+use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -23,12 +24,12 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
 }
 
 /// The single error diagnostic carrying `expected`.
-fn rejection(source: &str, expected: &str) -> SemanticError {
+fn rejection(source: &str, expected: DiagnosticId) -> SemanticError {
     let result = analyze_source_la(source);
     result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && issue(err) == Some(expected))
+        .find(|err| err.is_error() && err.diagnostic_id == Some(expected))
         .cloned()
         .unwrap_or_else(|| panic!("expected {expected:?}, got: {:?}", result.diagnostics))
 }
@@ -38,7 +39,7 @@ fn direct_ad_is_forbidden() {
     let err = rejection(
         "fixum textus T = praefixum {\n    \
          sit textus t ← ad 'runtime:echo' (\"salve\") ↦ textus\n    redde t\n}\n",
-        "praefixum_forbidden",
+        DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("ad"));
     assert_eq!(arg(&err, "chain"), Some("T"));
@@ -51,7 +52,7 @@ fn transitive_ad_names_the_call_chain() {
          sit textus t ← ad 'runtime:echo' (\"salve\") ↦ textus\n    redde t\n}\n\
          functio media() → textus {\n    redde ima()\n}\n\
          fixum textus T = praefixum {\n    redde media()\n}\n",
-        "praefixum_forbidden",
+        DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("ad"));
     assert_eq!(arg(&err, "chain"), Some("T → media → ima"));
@@ -62,7 +63,7 @@ fn async_callee_is_forbidden() {
     let err = rejection(
         "functio lente() fiet → numerus {\n    redde 1\n}\n\
          fixum numerus N = praefixum {\n    sit _ f ← lente()\n    redde 1\n}\n",
-        "praefixum_forbidden",
+        DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("async"));
 }
@@ -71,7 +72,7 @@ fn async_callee_is_forbidden() {
 fn output_is_forbidden() {
     let err = rejection(
         "fixum numerus N = praefixum {\n    nota \"x\"\n    redde 1\n}\n",
-        "praefixum_forbidden",
+        DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("scribe"));
 }

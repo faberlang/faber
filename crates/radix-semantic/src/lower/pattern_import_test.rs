@@ -119,9 +119,8 @@ functio area(geo.Circle ∪ nihil u) → numerus {
 }"#,
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|err| err.is_error() && crate::test_support::issue(err) == Some("unknown_variant")),
+        diagnostics.iter().any(|err| err.is_error()
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)),
         "expected unknown_variant, got: {diagnostics:?}"
     );
 }

@@ -206,7 +206,15 @@ functio construct() → token.TokenKind {
     let diagnostics = analyze_consumer_diagnostics(source);
     assert!(
         diagnostics.iter().any(|d| {
-            d.is_error() && matches!(d.issue(), Some("unknown_variant" | "unknown_finge_variant"))
+            d.is_error()
+                && matches!(
+                    d.diagnostic_id,
+                    Some(
+                        radix_diagnostics::DiagnosticId::UnknownVariant
+                            | radix_diagnostics::DiagnosticId::LowerUnknownVariant
+                            | radix_diagnostics::DiagnosticId::UnknownVariantVariant
+                    )
+                )
         }),
         "expected an unknown-variant error for a missing imported variant, got: {diagnostics:?}"
     );
@@ -432,9 +440,8 @@ functio construct() → alpha.A {
 }"#;
     let diagnostics = two_import_diagnostics(source);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("variant_ambiguous")),
+        diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::VariantAmbiguous)),
         "expected an explicit variant_ambiguous for bare X with two defining unions, got: {diagnostics:?}"
     );
 }
@@ -462,10 +469,15 @@ incipit {
 }"#;
     let diagnostics = two_import_diagnostics(source);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error()
-                && matches!(d.issue(), Some("unknown_variant" | "name_not_variant"))),
+        diagnostics.iter().any(|d| d.is_error()
+            && matches!(
+                d.diagnostic_id,
+                Some(
+                    radix_diagnostics::DiagnosticId::UnknownVariant
+                        | radix_diagnostics::DiagnosticId::LowerUnknownVariant
+                        | radix_diagnostics::DiagnosticId::NameNotVariant
+                )
+            )),
         "expected a fail-closed unknown-variant error for alpha.A.Missing, got: {diagnostics:?}"
     );
 }

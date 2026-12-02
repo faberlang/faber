@@ -5,8 +5,6 @@ use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 use crate::{PassConfig, SemanticError, SemanticErrorKind, WarningKind};
 use radix_target::Target;
 
-const ISSUE: &str = "narrowing_annotation_guard";
-
 fn analyze_en(source: &str) -> AnalyzedFixture {
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(
@@ -22,7 +20,9 @@ fn warning_rows(source: &str) -> Vec<SemanticError> {
     fixture
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(ISSUE))
+        .filter(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NarrowingAnnotationGuard)
+        })
         .cloned()
         .collect()
 }

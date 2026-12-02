@@ -5,6 +5,7 @@
 
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 use crate::{PassConfig, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::HirStatementKind;
 use radix_target::Target;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type};
@@ -18,15 +19,15 @@ fn analyze(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
+fn rejects(source: &str, kind: SemanticErrorKind, expected: DiagnosticId) {
     let result = analyze(source);
     assert!(!result.is_ok(), "unexpected acceptance:\n{source}");
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && err.kind == kind && err.issue() == Some(issue)),
-        "expected {kind:?}.{issue}, got {:?}\n{source}",
+            .any(|err| err.is_error() && err.kind == kind && err.diagnostic_id == Some(expected)),
+        "expected {kind:?}.{expected:?}, got {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -45,7 +46,7 @@ fn rejects_tensor_multiply(left: &str, right: &str) {
     rejects(
         &tensor_pair(left, right, "*"),
         SemanticErrorKind::OperandTypesInvalid,
-        "tensor_multiply_requires_glyph",
+        DiagnosticId::TensorMultiplyRequiresGlyph,
     );
 }
 
@@ -158,7 +159,7 @@ fn tensor_plus_rejects_rank_extension() {
                 rejects(
                     &tensor_pair(lhs, rhs, op),
                     SemanticErrorKind::TypeMismatch,
-                    "incompatible_tensor_index",
+                    DiagnosticId::IncompatibleTensorIndex,
                 );
             }
         }
@@ -177,7 +178,7 @@ fn tensor_minus_rejects_size_one_stretch() {
                 rejects(
                     &tensor_pair(lhs, rhs, op),
                     SemanticErrorKind::TypeMismatch,
-                    "incompatible_tensor_index",
+                    DiagnosticId::IncompatibleTensorIndex,
                 );
             }
         }
@@ -192,7 +193,7 @@ fn hadamard_rejects_unequal_shapes() {
                 rejects(
                     &tensor_pair(lhs, rhs, op),
                     SemanticErrorKind::OperandTypesInvalid,
-                    "glyph_hadamard_shapes_mismatch",
+                    DiagnosticId::GlyphHadamardShapesMismatch,
                 );
             }
         }

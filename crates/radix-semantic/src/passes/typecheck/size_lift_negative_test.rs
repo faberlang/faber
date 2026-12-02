@@ -49,12 +49,9 @@ fn negative_constant_size_arg_is_a_compile_error_at_the_call() {
             .get(&HirId(7))
             .is_none()
     );
-    assert!(
-        checker
-            .errors
-            .iter()
-            .any(|error| { error.issue() == Some(ISSUE_SIZE_LIFT_NEGATIVE) })
-    );
+    assert!(checker.errors.iter().any(|error| {
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SizeLiftNegativeOperand)
+    }));
 }
 
 #[test]

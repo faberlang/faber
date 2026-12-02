@@ -1,5 +1,7 @@
 //! Shifted tensor optionality and limes policy admission.
 
+use radix_diagnostics::DiagnosticId;
+
 fn analyze_english(source: &str) -> crate::test_support::AnalyzedFixture {
     let pack =
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -18,15 +20,15 @@ fn accepts(source: &str) {
     );
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
+fn rejects_with_id(source: &str, id: DiagnosticId) {
     let result = analyze_english(source);
     assert!(!result.is_ok(), "expected source to fail typechecking");
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.is_error() && diagnostic.issue() == Some(issue)),
-        "expected `{issue}`, got {:?}",
+            .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id)),
+        "expected `{id:?}`, got {:?}",
         result.diagnostics
     );
 }
@@ -37,12 +39,12 @@ fn tensor_seed() -> &'static str {
 
 #[test]
 fn shifted_view_into_a_plain_tensor_initializer_is_rejected() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "main {{\n{}\nlet tf32[3] s ← base.shift([1])\n }}",
             tensor_seed()
         ),
-        "tensor_edge_view_requires_resolution",
+        DiagnosticId::TensorEdgeViewRequiresResolution,
     );
 }
 
@@ -64,19 +66,19 @@ fn shifted_optional_view_resolves_after_a_local_binding_or_coalesce() {
 
 #[test]
 fn shifted_optional_view_cannot_be_re_shifted_or_flattened_before_resolution() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "main {{\n{}\nlet tf32[3] twice ← base.shift([1]).shift([1])\n}}",
             tensor_seed()
         ),
-        "tensor_shift_nullable_source_unsupported",
+        DiagnosticId::TensorShiftNullableSourceUnsupported,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "main {{\n{}\nlet _ pending ← base.shift([1])\nlet _ flat ← pending.flatten()\n}}",
             tensor_seed()
         ),
-        "tensor_edge_view_requires_resolution",
+        DiagnosticId::TensorEdgeViewRequiresResolution,
     );
 }
 
@@ -94,12 +96,12 @@ fn english_rejects_the_retired_limes_spelling() {
 
 #[test]
 fn limes_requires_a_shifted_view() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "main {{\n{}\nlet tf32[3] invalid ← base.edge<clamp>()\n}}",
             tensor_seed()
         ),
-        "tensor_limes_requires_shifted_view",
+        DiagnosticId::TensorLimesRequiresShiftedView,
     );
 }
 
@@ -110,11 +112,11 @@ fn custom_limes_policy_requires_plain_instance_callbacks() {
         tensor_seed()
     ));
 
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "class InvalidPolicy {{ fn remap(vector<int, size 1> coord) → int {{ return 0 }} }}\nmain {{\n{}\nlet tf32[3] invalid ← base.shift([1]).edge<InvalidPolicy>()\n}}",
             tensor_seed()
         ),
-        "tensor_limes_policy_invalid",
+        DiagnosticId::TensorLimesPolicyInvalid,
     );
 }

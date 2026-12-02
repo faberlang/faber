@@ -5,8 +5,9 @@
 //! fn-type params), and the marked type carries the mode. Parameter prefixes
 //! are retired at the parser boundary.
 
-use crate::test_support::{analyze_ok_la, analyze_source_la, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la};
 use crate::{SemanticMutability, Type};
+use radix_diagnostics::DiagnosticId;
 
 /// Pull the first `Clausura` from the implicit entry block of the fixture.
 fn first_clausura_params(hir: &radix_hir::HirModule) -> &Vec<radix_hir::HirParam> {
@@ -159,7 +160,8 @@ fn scalar_own_and_copy_parameter_markers_remain_rejected() {
             result
                 .diagnostics
                 .iter()
-                .any(|err| err.is_error() && issue(err) == Some(crate::ISSUE_SCALAR_ACCESS_MARKER)),
+                .any(|err| err.is_error()
+                    && err.diagnostic_id == Some(DiagnosticId::ScalarAccessMarker)),
             "scalar {marker} marker must reject, got {:?}",
             result.diagnostics
         );

@@ -4,11 +4,9 @@
 //! `mut`/`own`, and genus-field transitivity. Unmarked code stays on the
 //! MU-1 baseline tests.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
-use crate::{
-    ISSUE_ASSIGN_THROUGH_REF, ISSUE_MUTATING_RECEIVER_THROUGH_REF,
-    ISSUE_REF_TO_MUT_OR_OWN_POSITION, SemanticMutability, Type,
-};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
+use crate::{SemanticMutability, Type};
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn ref_list_read_methods_are_legal() {
@@ -24,14 +22,14 @@ incipit {
 
 #[test]
 fn ref_list_mutating_receiver_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 incipit {
     sit de lista<numerus> xs ← [1, 2, 3]
     xs.appende(4)
 }
 ",
-        ISSUE_MUTATING_RECEIVER_THROUGH_REF,
+        DiagnosticId::MutatingReceiverThroughRef,
     );
 }
 
@@ -49,14 +47,14 @@ incipit {
 
 #[test]
 fn projection_assignment_through_ref_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 incipit {
     sit de lista<numerus> xs ← [1, 2, 3]
     xs[0] ← 9
 }
 ",
-        ISSUE_ASSIGN_THROUGH_REF,
+        DiagnosticId::AssignThroughRef,
     );
 }
 
@@ -74,7 +72,7 @@ incipit {
 
 #[test]
 fn ref_to_mut_position_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 functio poke(varia lista<numerus> xs) → vacuum {
     xs.appende(4)
@@ -84,13 +82,13 @@ incipit {
     poke(varia a)
 }
 ",
-        ISSUE_REF_TO_MUT_OR_OWN_POSITION,
+        DiagnosticId::RefToMutOrOwnPosition,
     );
 }
 
 #[test]
 fn ref_to_own_position_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 functio take(own lista<numerus> xs) → vacuum {
     nota xs.longitudo()
@@ -100,7 +98,7 @@ incipit {
     take(own a)
 }
 ",
-        ISSUE_REF_TO_MUT_OR_OWN_POSITION,
+        DiagnosticId::RefToMutOrOwnPosition,
     );
 }
 
@@ -161,7 +159,7 @@ fn field_expr_ty(expr: &radix_hir::HirExpression) -> Option<crate::TypeId> {
 
 #[test]
 fn record_field_mutating_receiver_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 genus Persona {
     varia lista<numerus> amici
@@ -171,13 +169,13 @@ incipit {
     p.amici.appende(3)
 }
 ",
-        ISSUE_MUTATING_RECEIVER_THROUGH_REF,
+        DiagnosticId::MutatingReceiverThroughRef,
     );
 }
 
 #[test]
 fn record_field_projection_assignment_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 genus Persona {
     varia lista<numerus> amici
@@ -187,7 +185,7 @@ incipit {
     p.amici[0] ← 9
 }
 ",
-        ISSUE_ASSIGN_THROUGH_REF,
+        DiagnosticId::AssignThroughRef,
     );
 }
 
@@ -199,13 +197,13 @@ fn ref_param_field_write_has_no_reference_parameter_report() {
     assert!(
         errors
             .iter()
-            .any(|e| crate::test_support::issue(e) == Some(ISSUE_ASSIGN_THROUGH_REF)),
+            .any(|e| e.diagnostic_id == Some(DiagnosticId::AssignThroughRef)),
         "{errors:?}"
     );
     assert!(
         errors
             .iter()
-            .all(|e| crate::test_support::issue(e) != Some("assign_to_de_parameter")),
+            .all(|e| e.diagnostic_id != Some(DiagnosticId::AssignToFromParameter)),
         "one fault, one report: {errors:?}"
     );
 }
@@ -217,8 +215,8 @@ fn ref_param_field_write_reports_exactly_one_diagnostic() {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "one fault, one report: {errors:?}");
     assert_eq!(
-        crate::test_support::issue(errors[0]),
-        Some(ISSUE_ASSIGN_THROUGH_REF),
+        errors[0].diagnostic_id,
+        Some(DiagnosticId::AssignThroughRef),
         "{errors:?}"
     );
 }
@@ -230,8 +228,8 @@ fn ref_param_index_write_reports_exactly_one_diagnostic() {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "one fault, one report: {errors:?}");
     assert_eq!(
-        crate::test_support::issue(errors[0]),
-        Some(ISSUE_ASSIGN_THROUGH_REF),
+        errors[0].diagnostic_id,
+        Some(DiagnosticId::AssignThroughRef),
         "{errors:?}"
     );
 }

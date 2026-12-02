@@ -18,8 +18,8 @@
 use super::comptime::{PraefixumSiteKind, evaluation_order, sites};
 
 use crate::SemanticError;
-
-use crate::test_support::{analyze_source_la, issue};
+use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -28,12 +28,12 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
         .map(|arg| arg.value.as_str())
 }
 
-fn rejection(source: &str, expected: &str) -> SemanticError {
+fn rejection(source: &str, expected: DiagnosticId) -> SemanticError {
     let result = analyze_source_la(source);
     result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && issue(err) == Some(expected))
+        .find(|err| err.is_error() && err.diagnostic_id == Some(expected))
         .cloned()
         .unwrap_or_else(|| panic!("expected {expected:?}, got: {:?}", result.diagnostics))
 }
@@ -42,7 +42,7 @@ fn rejection(source: &str, expected: &str) -> SemanticError {
 fn reading_a_parameter_is_a_capture() {
     let err = rejection(
         "functio f(numerus p) → numerus {\n    fixum numerus c = praefixum {\n        redde p\n    }\n    redde c\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("c"));
     assert_eq!(arg(&err, "captured"), Some("p"));
@@ -52,7 +52,7 @@ fn reading_a_parameter_is_a_capture() {
 fn reading_a_runtime_local_is_a_capture() {
     let err = rejection(
         "incipit {\n    varia numerus v ← 4\n    fixum numerus c = praefixum {\n        redde v\n    }\n    nota c\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("v"));
 }
@@ -61,7 +61,7 @@ fn reading_a_runtime_local_is_a_capture() {
 fn reading_an_earlier_compile_time_local_is_a_capture() {
     let err = rejection(
         "incipit {\n    fixum numerus a = 3\n    fixum numerus c = praefixum {\n        redde a + 1\n    }\n    nota c\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("a"));
 }
@@ -70,7 +70,7 @@ fn reading_an_earlier_compile_time_local_is_a_capture() {
 fn reading_the_receiver_is_a_capture() {
     let err = rejection(
         "genus Cista {\n    varia numerus n\n    functio ter() → numerus {\n        fixum numerus c = praefixum {\n            redde ego.n\n        }\n        redde c\n    }\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("c"));
     assert_eq!(arg(&err, "captured"), Some("ego"));
@@ -80,7 +80,7 @@ fn reading_the_receiver_is_a_capture() {
 fn a_parameter_is_named_before_the_receiver() {
     let err = rejection(
         "genus Cista {\n    varia numerus n\n    functio ter(numerus p) → numerus {\n        fixum numerus c = praefixum {\n            redde ego.n + p\n        }\n        redde c\n    }\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "captured"), Some("p"));
 }
@@ -89,7 +89,7 @@ fn a_parameter_is_named_before_the_receiver() {
 fn a_nested_site_may_not_read_the_enclosing_body() {
     let err = rejection(
         "incipit {\n    fixum numerus c = praefixum {\n        fixum numerus a = 3\n        fixum numerus d = praefixum {\n            redde a\n        }\n        redde d\n    }\n    nota c\n}\n",
-        "praefixum_captures_local",
+        DiagnosticId::ComptimeCapturesLocal,
     );
     assert_eq!(arg(&err, "name"), Some("d"));
     assert_eq!(arg(&err, "captured"), Some("a"));
@@ -99,7 +99,7 @@ fn a_nested_site_may_not_read_the_enclosing_body() {
 fn a_type_parameter_of_a_function_is_rejected() {
     let err = rejection(
         "functio g<T>(T x) → numerus {\n    fixum numerus n = praefixum {\n        varia lista<T> ys ← vacua\n        redde 1\n    }\n    redde n\n}\n",
-        "praefixum_type_parameter",
+        DiagnosticId::ComptimeTypeParameter,
     );
     assert_eq!(arg(&err, "name"), Some("n"));
     assert_eq!(arg(&err, "param"), Some("T"));
@@ -109,7 +109,7 @@ fn a_type_parameter_of_a_function_is_rejected() {
 fn a_generic_record_field_default_may_not_depend_on_its_parameter() {
     let err = rejection(
         "genus Cista<T> {\n    sit lista<T> cellae = praefixum {\n        varia lista<T> r ← vacua\n        redde r\n    }\n}\n",
-        "praefixum_type_parameter",
+        DiagnosticId::ComptimeTypeParameter,
     );
     assert_eq!(arg(&err, "name"), Some("cellae"));
     assert_eq!(arg(&err, "param"), Some("T"));
@@ -119,7 +119,7 @@ fn a_generic_record_field_default_may_not_depend_on_its_parameter() {
 fn a_local_body_may_not_open_ad() {
     let err = rejection(
         "incipit {\n    fixum textus t = praefixum {\n        sit textus r ← ad 'runtime:echo' (\"salve\") ↦ textus\n        redde r\n    }\n    nota t\n}\n",
-        "praefixum_forbidden",
+        DiagnosticId::ComptimeForbidden,
     );
     assert_eq!(arg(&err, "effect"), Some("ad"));
     assert_eq!(arg(&err, "chain"), Some("t"));

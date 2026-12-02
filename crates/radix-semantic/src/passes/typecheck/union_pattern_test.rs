@@ -136,9 +136,8 @@ functio kind_name(token.TokenKind k) → textus {
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("unknown_variant")),
+        diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)),
         "expected unknown_variant for a missing imported variant, got: {diagnostics:?}"
     );
 }
@@ -158,9 +157,9 @@ functio kind_name(token.TokenKind k) → textus {
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some("variant_pattern_arity_mismatch")),
+        diagnostics.iter().any(|d| d.is_error()
+            && d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::VariantPatternArityMismatch)),
         "expected payload arity mismatch for an unbound payload arm, got: {diagnostics:?}"
     );
 }
@@ -304,7 +303,7 @@ incipit {
     assert!(
         diagnostics.iter().any(|d| d.is_error()
             && crate::semantic_spec(d.kind).code == "SEM001"
-            && d.issue() == Some("unknown_variant")),
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)),
         "expected resolve-stage unknown_variant (SEM001) for an elige casu with a non-namespace prefix, got: {diagnostics:?}"
     );
 }

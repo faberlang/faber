@@ -3,7 +3,7 @@
 //! It needs at most 8 fractional digits and must lie in the `d64` range; a
 //! typed integer or float operand beside `d64` still needs `↦`.
 
-use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 
 const D: &str = "d64";
 
@@ -56,42 +56,42 @@ fn constant_joins_in_comparisons() {
 
 #[test]
 fn constant_beside_d64_is_checked_for_fraction_digits() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &body("redde d + 0.123456789"),
-        "decimal_literal_out_of_range",
+        radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &body("redde d * 0.123456789"),
-        "decimal_literal_out_of_range",
+        radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &compare("redde d ≅ 0.123456789"),
-        "decimal_literal_out_of_range",
+        radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
     );
 }
 
 #[test]
 fn constant_beside_d64_is_checked_for_range() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &body("redde d + 92233720369"),
-        "decimal_literal_out_of_range",
+        radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("incipit {{ sit {D} e ← 92233720369 }}"),
-        "decimal_literal_out_of_range",
+        radix_diagnostics::DiagnosticId::DecimalLiteralOutOfRange,
     );
     assert_accepts_la(&format!("incipit {{ sit {D} e ← 92233720368 }}"));
 }
 
 #[test]
 fn typed_operands_beside_d64_still_need_conversion() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("functio f({D} d, numerus n) → {D} {{ redde d + n }}"),
-        "numeric_family_crossing_requires_conversio",
+        radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("functio f({D} d, fractus x) → {D} {{ redde d + x }}"),
-        "numeric_family_crossing_requires_conversio",
+        radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
 }
 

@@ -4,8 +4,8 @@
 
 use crate::Type;
 use crate::locale::LocalePack;
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
-use radix_diagnostics::Diagnostic;
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 use radix_target::Target;
 
 #[test]
@@ -40,10 +40,8 @@ fn numeric_list_multiplication_is_broadcast_not_repetition() {
 
 #[test]
 fn numeric_list_operator_law_is_localized_in_en_and_la() {
-    let diagnostic = Diagnostic::error("SEM011")
-        .with_code("SEM011")
-        .with_arg("issue", "numeric_lista_operator_law")
-        .with_arg("operator", "+");
+    let diagnostic =
+        Diagnostic::from_id_bridged(DiagnosticId::NumericListOperatorLaw).with_arg("operator", "+");
     for (locale, expected) in [
         (
             "en",
@@ -77,37 +75,35 @@ fn numeric_list_operator_law_uses_rust_semantic_pipeline() {
 
 #[test]
 fn list_arithmetic_diagnostics_are_localized_in_en_and_la() {
-    let cases: [(&str, Vec<(&str, &str)>, &str, &str); 4] = [
+    let cases: [(DiagnosticId, Vec<(&str, &str)>, &str, &str); 4] = [
         (
-            "lista_multiply_requires_glyph",
+            DiagnosticId::ListMultiplyRequiresGlyph,
             vec![],
             "list `*` list is unsupported; use ⊙ (elementwise)",
             "lista `*` lista non licet; utere ⊙ (elementwise)",
         ),
         (
-            "lista_divide_requires_glyph",
+            DiagnosticId::ListDivideRequiresGlyph,
             vec![],
             "list `/` list is unsupported; use ⊘ (elementwise, like `/`) or ÷ (elementwise true division)",
             "lista `/` lista non licet; utere ⊘ (elementwise, ut `/`) aut ÷ (divisio vera per elementa)",
         ),
         (
-            "lista_scalar_required",
+            DiagnosticId::ListScalarRequired,
             vec![("operator", "%")],
             "list `%` list is unsupported; `%` takes a scalar on one side",
             "lista `%` lista non licet; `%` scalare ex una parte requirit",
         ),
         (
-            "lista_capacity_mismatch",
+            DiagnosticId::ListCapacityMismatch,
             vec![("operator", "+"), ("lhs", "4"), ("rhs", "8")],
             "list `+` needs equal capacities; found capacity 4 and capacity 8",
             "lista `+` capacitates pares requirit; inventae sunt capacitas 4 et capacitas 8",
         ),
     ];
-    for (issue, args, en, la) in cases {
+    for (id, args, en, la) in cases {
         for (locale, expected) in [("en", en), ("la", la)] {
-            let mut diagnostic = Diagnostic::error("SEM011")
-                .with_code("SEM011")
-                .with_arg("issue", issue);
+            let mut diagnostic = Diagnostic::from_id_bridged(id);
             for (name, value) in &args {
                 diagnostic = diagnostic.with_arg(name, *value);
             }
@@ -117,16 +113,14 @@ fn list_arithmetic_diagnostics_are_localized_in_en_and_la() {
                 .render_diagnostic_text(&diagnostic)
                 .expect("diagnostic template")
                 .expect("SEM011 row");
-            assert_eq!(rendered.message, expected, "{issue} in {locale}");
+            assert_eq!(rendered.message, expected, "{id:?} in {locale}");
         }
     }
 }
 
 #[test]
 fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
-    let diagnostic = Diagnostic::error("SEM011")
-        .with_code("SEM011")
-        .with_arg("issue", "lista_bits_whole_equality_only");
+    let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::ListBitsWholeEqualityOnly);
     for locale in ["en", "la"] {
         let path = crate::locale::workspace_locale_pack_path(locale);
         let pack = LocalePack::from_toml_path(path).expect("locale pack");
@@ -151,22 +145,20 @@ fn list_bits_whole_equality_only_is_localized_in_en_and_la() {
 #[test]
 fn approx_over_non_numeric_lists_is_a_named_check_error() {
     for (element, glyph) in [("textus", "≈"), ("bivalens", "≉"), ("lista<numerus>", "≈")] {
-        assert_rejects_with_issue_la(
+        assert_rejects_with_id_la(
             &format!(
                 r"functio near(lista<{element}> a, lista<{element}> b) → bivalens {{
     redde a {glyph} b
 }}"
             ),
-            "approx_requires_numeric_operands",
+            radix_diagnostics::DiagnosticId::ApproxRequiresNumericOperands,
         );
     }
 }
 
 #[test]
 fn approx_requires_numeric_operands_is_localized_in_every_pack() {
-    let diagnostic = Diagnostic::error("SEM011")
-        .with_code("SEM011")
-        .with_arg("issue", "approx_requires_numeric_operands")
+    let diagnostic = Diagnostic::from_id_bridged(DiagnosticId::ApproxRequiresNumericOperands)
         .with_arg("op", "≈")
         .with_arg("kind", "list");
     for locale in ["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"] {
@@ -192,24 +184,25 @@ fn numeric_list_comparison_capacity_mismatch_adds_no_scalar_operand_diagnostic()
     redde a {glyph} b
 }}"
         );
-        let issues: Vec<String> = crate::test_support::analyze_and_get_diagnostics_la(&source)
+        let ids: Vec<DiagnosticId> = crate::test_support::analyze_and_get_diagnostics_la(&source)
             .iter()
             .filter(|err| err.is_error())
-            .filter_map(|err| crate::test_support::issue(err).map(str::to_owned))
+            .filter_map(|err| err.diagnostic_id)
             .collect();
         assert_eq!(
-            issues
-                .iter()
-                .filter(|issue| *issue == "lista_capacity_mismatch")
+            ids.iter()
+                .filter(|id| **id == DiagnosticId::ListCapacityMismatch)
                 .count(),
             1,
-            "`{glyph}` over mismatched capacities: {issues:?}"
+            "`{glyph}` over mismatched capacities: {ids:?}"
         );
         assert!(
-            !issues
-                .iter()
-                .any(|issue| issue == "numeric_operands_required"),
-            "`{glyph}` over mismatched capacities fell through to the scalar path: {issues:?}"
+            !ids.iter().any(|id| matches!(
+                id,
+                DiagnosticId::SemanticNumericOperandsRequired
+                    | DiagnosticId::SemanticNumericOperandsRequired011
+            )),
+            "`{glyph}` over mismatched capacities fell through to the scalar path: {ids:?}"
         );
     }
 }

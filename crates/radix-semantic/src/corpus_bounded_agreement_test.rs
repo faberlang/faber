@@ -10,13 +10,16 @@
 //! bounded exemplars must parse and lower successfully.
 
 use crate::locale::{LocalePack, workspace_locale_pack_path};
-use crate::test_support::{analyze_source_with_config, issue};
+use crate::test_support::analyze_source_with_config;
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const NAMED_PLACE: &str = "bounded_buffer_named_place";
-const CAPTURE: &str = "bounded_buffer_capture";
+const BOUNDED_IDS: [DiagnosticId; 2] = [
+    DiagnosticId::BoundedBufferNamedPlace,
+    DiagnosticId::BoundedBufferCapture,
+];
 
 fn bounded_config(locale_id: &str) -> crate::PassConfig {
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -64,8 +67,8 @@ fn header_scalar(toml: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Every `code:issue` identity the case header demands.
-fn expected_identities(toml: &str) -> Vec<String> {
+/// Every flat `[EWI]nnnn` diagnostic code the case header demands.
+fn expected_identities(toml: &str) -> Vec<DiagnosticId> {
     let mut identities = Vec::new();
     for line in toml.lines() {
         let line = line.trim();
@@ -82,10 +85,8 @@ fn expected_identities(toml: &str) -> Vec<String> {
                     .trim_start_matches('[')
                     .trim_end_matches(']')
                     .trim_matches('"');
-                if let Some((code, _)) = part.split_once(':') {
-                    if code.starts_with("SEM") {
-                        identities.push(part.to_string());
-                    }
+                if let Some(id) = DiagnosticId::from_code(part) {
+                    identities.push(id);
                 }
             }
         }
@@ -111,20 +112,15 @@ fn collect_cases(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn produced_bounded_identities(fixture: &crate::test_support::AnalyzedFixture) -> Vec<String> {
+fn produced_bounded_identities(
+    fixture: &crate::test_support::AnalyzedFixture,
+) -> Vec<DiagnosticId> {
     fixture
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .filter_map(|diagnostic| {
-            let issue_name = issue(diagnostic)?;
-            (issue_name == NAMED_PLACE || issue_name == CAPTURE).then(|| {
-                format!(
-                    "{}:{issue_name}",
-                    crate::semantic_spec(diagnostic.kind).code
-                )
-            })
-        })
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
+        .filter(|id| BOUNDED_IDS.contains(id))
         .collect()
 }
 
@@ -136,7 +132,7 @@ fn is_bounded_exemplar(path: &Path, toml: &str) -> bool {
             .starts_with("bounded-")
     }) || expected_identities(toml)
         .iter()
-        .any(|identity| identity.ends_with(NAMED_PLACE) || identity.ends_with(CAPTURE))
+        .any(|id| BOUNDED_IDS.contains(id))
 }
 
 fn bounded_lowering_failure(
@@ -160,11 +156,11 @@ fn bounded_exemplar_parse_failure_is_not_skipped() {
         &fixture
     ));
     let other = Path::new("reject/other/broken.fab");
-    assert!(bounded_lowering_failure(
-        other,
-        "diagnostic = \"SEM067:bounded_buffer_capture\"",
-        &fixture
-    ));
+    let capture_header = format!(
+        "diagnostic = \"{}\"",
+        DiagnosticId::BoundedBufferCapture.code()
+    );
+    assert!(bounded_lowering_failure(other, &capture_header, &fixture));
     assert!(!bounded_lowering_failure(
         other,
         "kind = \"reject\"",
@@ -214,16 +210,22 @@ fn corpus_reference_bounded_exemplars_agree_with_semantic_analysis() {
         if kind == "reject" {
             let wanted = expected_identities(&toml)
                 .into_iter()
-                .filter(|identity| identity.ends_with(NAMED_PLACE) || identity.ends_with(CAPTURE))
+                .filter(|id| BOUNDED_IDS.contains(id))
                 .collect::<Vec<_>>();
-            for identity in &wanted {
-                if !produced.contains(identity) {
-                    violations.push(format!("{rel}: bounded refusal {identity} missing"));
+            for id in &wanted {
+                if !produced.contains(id) {
+                    violations.push(format!(
+                        "{rel}: bounded refusal {id:?} ({}) missing",
+                        id.code()
+                    ));
                 }
             }
-            for identity in &produced {
-                if !wanted.contains(identity) {
-                    violations.push(format!("{rel}: unexpected bounded refusal {identity}"));
+            for id in &produced {
+                if !wanted.contains(id) {
+                    violations.push(format!(
+                        "{rel}: unexpected bounded refusal {id:?} ({})",
+                        id.code()
+                    ));
                 }
             }
         } else if !produced.is_empty() {

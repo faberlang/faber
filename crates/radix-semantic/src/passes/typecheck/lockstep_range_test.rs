@@ -1,4 +1,5 @@
 use super::*;
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirId, HirRangeKind, HirUnOp};
 use radix_target::Target;
 
@@ -36,7 +37,7 @@ fn range(
 }
 #[test]
 fn range_lockstep_length_evidence_and_binder_types() {
-    for (left, right, issue) in [
+    for (left, right, expected_id) in [
         (
             range(integer(4), true, HirRangeKind::Exclusive, None),
             range(integer(3), false, HirRangeKind::Inclusive, None),
@@ -52,7 +53,7 @@ fn range_lockstep_length_evidence_and_binder_types() {
         (
             range(integer(3), true, HirRangeKind::Exclusive, None),
             range(integer(2), false, HirRangeKind::Exclusive, None),
-            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH),
+            Some(DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
         (
             range(integer(0), true, HirRangeKind::Inclusive, None),
@@ -108,8 +109,12 @@ fn range_lockstep_length_evidence_and_binder_types() {
             Span::default(),
         );
         assert_eq!(
-            checker.errors.iter().map(|e| e.issue()).collect::<Vec<_>>(),
-            issue.into_iter().map(Some).collect::<Vec<_>>(),
+            checker
+                .errors
+                .iter()
+                .map(|e| e.diagnostic_id)
+                .collect::<Vec<_>>(),
+            expected_id.into_iter().map(Some).collect::<Vec<_>>(),
             "{:?}",
             checker.errors
         );
@@ -146,7 +151,7 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
         checker
             .errors
             .iter()
-            .any(|error| error.issue() == Some(ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)),
+            .any(|error| error.diagnostic_id == Some(DiagnosticId::ForLoopLockstepLengthMismatch)),
         "{:?}",
         checker.errors
     );
@@ -154,10 +159,10 @@ fn mixed_range_and_list_keeps_length_diagnostic() {
 
 #[test]
 fn interval_valued_collection_lockstep_remains_refused() {
-    crate::test_support::assert_rejects_with_issue_la(
+    crate::test_support::assert_rejects_with_id_la(
         "incipit { sit intervallum<numerus> r ← 0 ‥ 3
  itera ex r cum r sit a cum b { } }",
-        "itera_source_not_iterable",
+        radix_diagnostics::DiagnosticId::ForLoopSourceNotIterable,
     );
 }
 
@@ -233,25 +238,24 @@ fn invalid_range_lockstep_sources_are_checked_without_spurious_length_errors() {
         Span::default(),
     );
     assert!(
-        checker
-            .errors
-            .iter()
-            .any(|e| e.issue() == Some("range_step_must_be_numeric")),
+        checker.errors.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011)),
         "{:?}",
         checker.errors
     );
     assert!(
-        checker
-            .errors
-            .iter()
-            .any(|e| e.issue() == Some("intervallum_bound_required")),
+        checker.errors.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired011)),
         "{:?}",
         checker.errors
     );
     assert!(
         !checker.errors.iter().any(|e| matches!(
-            e.issue(),
-            Some(ISSUE_ITERA_LOCKSTEP_LENGTH_UNPROVEN | ISSUE_ITERA_LOCKSTEP_LENGTH_MISMATCH)
+            e.diagnostic_id,
+            Some(
+                DiagnosticId::ForLoopLockstepLengthUnproven
+                    | DiagnosticId::ForLoopLockstepLengthMismatch
+            )
         )),
         "{:?}",
         checker.errors

@@ -72,7 +72,8 @@ main {
         .iter()
         .find(|diagnostic| {
             diagnostic.is_error()
-                && diagnostic.issue() == Some("runtime_extent_fixed_call_unsupported")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::RuntimeExtentFixedCallUnsupported)
         })
         .expect("the checker should explain the unsupported runtime-to-fixed call");
     let help = crate::catalog_semantic::semantic_help(diagnostic.kind, &diagnostic.args)
@@ -323,10 +324,7 @@ fn concrete_inexact_generic_division_rejects_instead_of_becoming_runtime_relatio
     );
     assert!(checker.shape_obligations.calls.is_empty());
     assert!(checker.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "incompatible_tensor_index")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)
     }));
 }
 
@@ -453,7 +451,9 @@ main {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.is_error() && diagnostic.issue() == Some("annotation_extent_bare_value_name")
+            diagnostic.is_error()
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::AnnotationExtentBareValueName)
         }),
         "diagnostics: {:?}",
         result.diagnostics
@@ -478,10 +478,7 @@ fn whole_shape_hole_does_not_infer_an_unknown_rank_at_a_call() {
             .is_err()
     );
     assert!(checker.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "cannot_infer_tensor_shape")
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CannotInferTensorShape)
     }));
     assert!(checker.shape_obligations.calls.is_empty());
 }

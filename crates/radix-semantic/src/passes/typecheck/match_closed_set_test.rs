@@ -5,10 +5,7 @@
 //! scrutinee's closed set is `discerne_pattern_not_in_closed_set`.
 
 use crate::test_support;
-
-const ISSUE: &str = "discerne_pattern_not_in_closed_set";
-const LITERAL_ISSUE: &str = "discerne_literal_arm_not_in_closed_set";
-const SUBJECT_ISSUE: &str = "discerne_subject_not_in_closed_set";
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn rejection_names_pattern_and_scrutinee_types() {
@@ -22,7 +19,9 @@ fn rejection_names_pattern_and_scrutinee_types() {
     );
     let error = diagnostics
         .iter()
-        .find(|err| test_support::semantic_error_has_issue(err, ISSUE))
+        .find(|err| {
+            test_support::semantic_error_has_id(err, DiagnosticId::MatchPatternNotInClosedSet)
+        })
         .expect("closed-set rejection");
     let names: Vec<&str> = error.args.iter().map(|arg| arg.name).collect();
     assert!(names.contains(&"pattern"), "args: {:?}", error.args);
@@ -31,9 +30,7 @@ fn rejection_names_pattern_and_scrutinee_types() {
 
 #[test]
 fn literal_arm_refusal_row_carries_a_hint_in_en_and_la() {
-    // The hint is the issue's own locale row, keyed by the issue slug. The
-    // test pins that both reader packs ship the row and that the row has a
-    // hint; the hint's prose is the pack's contract, not asserted here.
+    let code = DiagnosticId::MatchLiteralArmNotInClosedSet.code();
     for id in ["en", "la"] {
         let pack = crate::locale::LocalePack::from_toml_path(format!(
             "{}/../../locale/{id}/pack.toml",
@@ -42,12 +39,11 @@ fn literal_arm_refusal_row_carries_a_hint_in_en_and_la() {
         .unwrap_or_else(|err| panic!("load reader pack `{id}`: {err:?}"));
         let row = pack
             .diagnostics
-            .get("SEM010")
-            .and_then(|code| code.issues.get(LITERAL_ISSUE))
-            .unwrap_or_else(|| panic!("{id}: missing SEM010.{LITERAL_ISSUE} row"));
+            .get(code)
+            .unwrap_or_else(|| panic!("{id}: missing {code} row"));
         row.help
             .as_ref()
-            .unwrap_or_else(|| panic!("{id}: SEM010.{LITERAL_ISSUE} row has no hint"));
+            .unwrap_or_else(|| panic!("{id}: {code} row has no hint"));
     }
 }
 
@@ -64,7 +60,9 @@ functio probe(Forma a, numerus n) → vacuum {
     );
     let error = diagnostics
         .iter()
-        .find(|err| test_support::semantic_error_has_issue(err, SUBJECT_ISSUE))
+        .find(|err| {
+            test_support::semantic_error_has_id(err, DiagnosticId::MatchSubjectNotInClosedSet)
+        })
         .expect("multi-subject closed-set rejection");
     let position = error.args.iter().find(|arg| arg.name == "position");
     assert_eq!(position.map(|arg| arg.value.as_str()), Some("2"));
@@ -82,7 +80,10 @@ fn single_subject_numeric_match_with_a_catchall_is_not_a_subject_refusal() {
     assert!(
         !diagnostics
             .iter()
-            .any(|err| test_support::semantic_error_has_issue(err, SUBJECT_ISSUE)),
+            .any(|err| test_support::semantic_error_has_id(
+                err,
+                DiagnosticId::MatchSubjectNotInClosedSet
+            )),
         "{diagnostics:?}"
     );
 }

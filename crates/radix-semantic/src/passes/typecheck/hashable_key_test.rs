@@ -2,17 +2,19 @@
 //! (any width), no mutable collections; `iuncta`, `genus` and `discretio`
 //! keys are hashable when every part is. Rejected at the declaring type.
 //!
-//! Assertions are structured (`code` + `issue`), never rendered prose.
+//! Assertions are structured (`code` + `DiagnosticId`), never rendered prose.
+
+use radix_diagnostics::DiagnosticId;
 
 use crate::test_support;
 
-fn assert_rejects(source: &str, issue: &str) {
+fn assert_rejects(source: &str, expected: DiagnosticId) {
     let result = test_support::analyze_source_la(source);
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && err.issue() == Some(issue))
-        .unwrap_or_else(|| panic!("missing {issue} in {:?}", result.diagnostics));
+        .find(|err| err.is_error() && err.diagnostic_id == Some(expected))
+        .unwrap_or_else(|| panic!("missing {expected:?} in {:?}", result.diagnostics));
     assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
 }
 
@@ -24,7 +26,7 @@ incipit {
     varia tabula<f64, numerus> m ← vacua
     nota m.longitudo()
 }",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }
 
@@ -35,7 +37,7 @@ fn unsized_float_map_key_rejects_in_parameter() {
 functio probe(tabula<fractus, numerus> m) → numerus {
     redde m.longitudo()
 }",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }
 
@@ -46,7 +48,7 @@ fn list_map_key_rejects() {
 functio probe(tabula<lista<numerus>, numerus> m) → numerus {
     redde m.longitudo()
 }",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }
 
@@ -57,7 +59,7 @@ fn float_set_element_rejects() {
 functio probe(copia<f32> s) → numerus {
     redde s.longitudo()
 }",
-        "copia_element_not_hashable",
+        DiagnosticId::CopiaElementNotHashable,
     );
 }
 
@@ -68,7 +70,7 @@ fn tuple_key_with_float_part_rejects() {
 functio probe(tabula<iuncta<textus, f64>, numerus> m) → numerus {
     redde m.longitudo()
 }",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }
 
@@ -83,7 +85,7 @@ genus Punctum {
 functio probe(tabula<Punctum, numerus> m) → numerus {
     redde m.longitudo()
 }",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }
 
@@ -95,6 +97,6 @@ genus Index {
     sit tabula<f64, textus> by_weight
 }
 ",
-        "tabula_key_not_hashable",
+        DiagnosticId::MapKeyNotHashable,
     );
 }

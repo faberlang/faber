@@ -8,9 +8,10 @@
 //! bare source without the en-locale lex pack.
 
 use crate::{SemanticErrorKind, WarningKind};
+use radix_diagnostics::DiagnosticId;
 
 struct Findings {
-    errors: Vec<String>,
+    errors: Vec<Option<DiagnosticId>>,
     unused_mut_params: usize,
 }
 
@@ -26,12 +27,7 @@ fn analyze(body: &str) -> Findings {
         .diagnostics
         .iter()
         .filter(|err| err.is_error())
-        .map(|err| {
-            err.args
-                .iter()
-                .find(|a| a.name == "issue")
-                .map_or_else(|| format!("{:?}", err.kind), |a| a.value.clone())
-        })
+        .map(|err| err.diagnostic_id)
         .collect();
     let unused_mut_params = result
         .diagnostics
@@ -52,7 +48,9 @@ fn analyze(body: &str) -> Findings {
 fn assert_alias_write_rejected(body: &str) {
     let found = analyze(body);
     assert!(
-        found.errors.iter().any(|i| i == "assign_to_de_parameter"),
+        found
+            .errors
+            .contains(&Some(DiagnosticId::AssignToFromParameter)),
         "{:?}",
         found.errors
     );

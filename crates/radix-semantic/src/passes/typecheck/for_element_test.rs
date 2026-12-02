@@ -50,7 +50,7 @@ functio f() → vacuum {
         matches!(source_ty, radix_types::Type::Enum(_)),
         "binder source dispatch type is the enum itself, got {source_ty:?}"
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "ordo Color { rubrum, viridis, caeruleum }
 functio f() → vacuum {
     itera ex Color sit c {
@@ -58,6 +58,6 @@ functio f() → vacuum {
         nota x
     }
 }",
-        "initializer_annotation_mismatch",
+        radix_diagnostics::DiagnosticId::InitializerAnnotationMismatch,
     );
 }

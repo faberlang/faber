@@ -68,9 +68,8 @@ fn english_spelling_is_a_constant_too() {
         en_config(),
     );
     assert!(
-        bad.diagnostics
-            .iter()
-            .any(|err| err.issue() == Some("constant_initializer_not_constant")),
+        bad.diagnostics.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ConstantInitializerNotConstant)),
         "diagnostics: {:?}",
         bad.diagnostics
     );

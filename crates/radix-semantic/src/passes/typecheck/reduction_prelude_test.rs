@@ -103,11 +103,10 @@ fn has_error(checker: &TypeChecker<'_>) -> bool {
     checker.errors.iter().any(|error| error.is_error())
 }
 
-fn has_issue(checker: &TypeChecker<'_>, issue: &str) -> bool {
-    checker
-        .errors
-        .iter()
-        .any(|error| error.kind == SemanticErrorKind::TypeMismatch && error.issue() == Some(issue))
+fn has_id(checker: &TypeChecker<'_>, id: radix_diagnostics::DiagnosticId) -> bool {
+    checker.errors.iter().any(|error| {
+        error.kind == SemanticErrorKind::TypeMismatch && error.diagnostic_id == Some(id)
+    })
 }
 
 fn has_undefined(checker: &TypeChecker<'_>) -> bool {
@@ -294,7 +293,10 @@ fn shaped_prelude_requires_the_authored_final_binder() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_authored_final_binder"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresAuthoredFinalBinder,
+        ),
         "{:?}",
         checker.errors
     );
@@ -317,7 +319,10 @@ fn shaped_prelude_rejects_uninitialized_and_non_local_statements() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresInitializedLocal,
+        ),
         "{:?}",
         checker.errors
     );
@@ -341,7 +346,10 @@ fn shaped_prelude_rejects_uninitialized_and_non_local_statements() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresInitializedLocal,
+        ),
         "{:?}",
         checker.errors
     );
@@ -400,7 +408,10 @@ fn shaped_prelude_requires_a_raw_binder_distinct_from_the_authored_one() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_raw_binder"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresRawBinder,
+        ),
         "{:?}",
         checker.errors
     );
@@ -418,7 +429,10 @@ fn shaped_prelude_requires_a_raw_binder_distinct_from_the_authored_one() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_raw_binder_aliases_authored"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRawBinderAliasesAuthored,
+        ),
         "{:?}",
         checker.errors
     );
@@ -439,7 +453,10 @@ fn shaped_prelude_requires_both_authored_binder_and_body() {
         None,
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_term"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresTerm,
+        ),
         "{:?}",
         checker.errors
     );
@@ -451,7 +468,10 @@ fn shaped_prelude_requires_both_authored_binder_and_body() {
     let mut prelude = vec![prelude_local(20, MID, path(21, RAW))];
     run_shaped(&mut checker, &mut prelude, Some((RAW, NAME)), None, None);
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_term"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresTerm,
+        ),
         "{:?}",
         checker.errors
     );
@@ -549,7 +569,10 @@ fn range_prelude_without_a_term_is_refused() {
         None,
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_term"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresTerm,
+        ),
         "{:?}",
         checker.errors
     );
@@ -592,7 +615,10 @@ fn range_prelude_requires_the_authored_final_binder() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_authored_final_binder"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresAuthoredFinalBinder,
+        ),
         "{:?}",
         checker.errors
     );
@@ -616,7 +642,10 @@ fn range_prelude_rejects_uninitialized_and_non_local_statements() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresInitializedLocal,
+        ),
         "{:?}",
         checker.errors
     );
@@ -641,7 +670,10 @@ fn range_prelude_rejects_uninitialized_and_non_local_statements() {
         Some(term_body(path(30, BINDER))),
     );
     assert!(
-        has_issue(&checker, "reducta_prelude_requires_initialized_local"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionPreludeRequiresInitializedLocal,
+        ),
         "{:?}",
         checker.errors
     );
@@ -691,7 +723,10 @@ fn carried_source_shaped_typecheck_building_block() {
     let mut walk = expr(6, HirExpressionKind::Block(term_body(value)));
     check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
     assert!(
-        has_issue(&checker, "reducta_carry_term_type_mismatch"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionCarryTermTypeMismatch,
+        ),
         "{:?}",
         checker.errors
     );
@@ -706,7 +741,8 @@ fn carried_source_shaped_typecheck_building_block() {
         checker
             .errors
             .iter()
-            .filter(|e| e.issue() == Some("reducta_carry_term_type_mismatch"))
+            .filter(|e| e.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ReductionCarryTermTypeMismatch))
             .count(),
         1
     );
@@ -726,7 +762,10 @@ fn carried_source_shaped_typecheck_building_block() {
     );
     check_carried_reduction_expr(&mut checker, &mut init, (BINDER, NAME), &mut walk, span());
     assert!(
-        has_issue(&checker, "reducta_body_forbids_rumpe"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
+        ),
         "{:?}",
         checker.errors
     );
@@ -791,21 +830,21 @@ fn carried_body_exit_laws_building_block() {
         )),
     );
     check_carried_body_laws(&mut checker, &walk);
-    for issue in [
-        "reducta_stop_in_closure",
-        "reducta_body_forbids_rumpe",
-        "reducta_carry_bare_return",
-        "reducta_body_forbids_cede",
-        "reducta_body_forbids_cape",
+    for id in [
+        radix_diagnostics::DiagnosticId::ReductionStopInClosure,
+        radix_diagnostics::DiagnosticId::ReductionBodyForbidsBreak,
+        radix_diagnostics::DiagnosticId::ReductionCarryBareReturn,
+        radix_diagnostics::DiagnosticId::ReductionBodyForbidsYield,
+        radix_diagnostics::DiagnosticId::ReductionBodyForbidsCatch,
     ] {
         assert_eq!(
             checker
                 .errors
                 .iter()
-                .filter(|e| e.issue() == Some(issue))
+                .filter(|e| e.diagnostic_id == Some(id))
                 .count(),
             1,
-            "{issue}: {:?}",
+            "{id:?}: {:?}",
             checker.errors
         );
     }
@@ -895,7 +934,10 @@ fn carried_dispatch_checks_next_and_siste() {
     );
     checker.check_expr(&mut reduction);
     assert!(
-        has_issue(&checker, "reducta_carry_next_type"),
+        has_id(
+            &checker,
+            radix_diagnostics::DiagnosticId::ReductionCarryNextType,
+        ),
         "{:?}",
         checker.errors
     );

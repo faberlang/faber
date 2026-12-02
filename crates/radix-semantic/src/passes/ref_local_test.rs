@@ -6,7 +6,8 @@
 //! is legal, a write through it is one `assign_to_de_parameter` diagnostic.
 //! Tests assert issue slugs only.
 
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 fn analyze_en(source: &str) -> AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -19,18 +20,18 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
 
 const CELL: &str = "class Cell {\n    mut int value\n}\n";
 
-fn error_issues(source: &str) -> Vec<String> {
+fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
     analyze_en(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| issue(d).unwrap_or("<no issue>").to_owned())
+        .map(|d| d.diagnostic_id)
         .collect()
 }
 
 #[test]
 fn ref_local_accepts_repointing() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{CELL}fn f(ref Cell a, ref Cell b) → int {{\n    ref Cell cur ← a\n    cur ← b\n    return cur.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -38,15 +39,15 @@ fn ref_local_accepts_repointing() {
 
 #[test]
 fn write_through_a_ref_local_is_one_diagnostic() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{CELL}main {{\n    mut Cell c ← Cell {{ value = 1 }}\n    ref Cell cur ← c\n    cur.value ← 5\n    print c.value\n}}\n"
     ));
-    assert_eq!(errors, ["assign_through_ref"], "{errors:?}");
+    assert_eq!(errors, [Some(DiagnosticId::AssignThroughRef)], "{errors:?}");
 }
 
 #[test]
 fn bare_parameter_may_be_repointed() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{CELL}fn f(Cell a, Cell b) → int {{\n    a ← b\n    return a.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -54,10 +55,14 @@ fn bare_parameter_may_be_repointed() {
 
 #[test]
 fn write_through_a_bare_parameter_is_one_diagnostic() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{CELL}fn f(Cell a) → void {{\n    a.value ← 5\n}}\nmain {{}}\n"
     ));
-    assert_eq!(errors, ["assign_to_de_parameter"], "{errors:?}");
+    assert_eq!(
+        errors,
+        [Some(DiagnosticId::AssignToFromParameter)],
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -69,7 +74,7 @@ fn a_ref_local_that_is_never_repointed_is_not_an_unneeded_mut() {
         !fixture
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("unnecessary_varia")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013)),
         "{:?}",
         fixture.diagnostics
     );
@@ -81,7 +86,7 @@ const NODE: &str = "class Node {\n    mut int value\n    mut Node next optional\
 
 #[test]
 fn ref_over_an_optional_reference_type_is_legal() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    cur ← head.next\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -89,7 +94,7 @@ fn ref_over_an_optional_reference_type_is_legal() {
 
 #[test]
 fn mut_over_an_optional_reference_type_is_legal() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}main {{\n    mut Node n ← Node {{ value = 1 }}\n    mut Node ∪ none cur ← n\n    cur ← null\n}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -99,7 +104,7 @@ fn mut_over_an_optional_reference_type_is_legal() {
 fn a_while_test_narrows_an_optional_ref_cursor_to_its_core() {
     // The motivating walk: reads inside the narrowed body need no `?.`, and
     // the re-point after them stays legal.
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    while cur not is none {{\n        if cur.next is none {{\n            return cur.value\n        }}\n        cur ← cur.next\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -110,7 +115,7 @@ fn a_read_after_the_repoint_leaves_the_narrowed_state() {
     // After `cur ← cur.next` the name is the full optional again, so a member
     // read without a new test needs the chain (SEM004), exactly like the
     // pre-Option-A loop-entry policy.
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}fn last(Node head) → int {{\n    ref Node ∪ none cur ← head\n    while cur not is none {{\n        cur ← cur.next\n        if cur is none {{\n            return 0\n        }}\n        return cur.value\n    }}\n    return head.value\n}}\nmain {{}}\n"
     ));
     assert!(errors.is_empty(), "{errors:?}");
@@ -118,21 +123,21 @@ fn a_read_after_the_repoint_leaves_the_narrowed_state() {
 
 #[test]
 fn an_unnarrowed_optional_cursor_read_requires_the_chain() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}fn f(Node head) → int {{\n    ref Node ∪ none cur ← head.next\n    return cur.value\n}}\nmain {{}}\n"
     ));
     assert!(
         errors
             .iter()
-            .any(|e| e == "optional_receiver_requires_chain"),
+            .any(|e| *e == Some(DiagnosticId::OptionalReceiverRequiresChain)),
         "{errors:?}"
     );
 }
 
 #[test]
 fn write_through_an_optional_ref_cursor_is_one_diagnostic() {
-    let errors = error_issues(&format!(
+    let errors = error_ids(&format!(
         "{NODE}fn bump(Node head) → void {{\n    ref Node ∪ none cur ← head\n    while cur not is none {{\n        cur.value ← 99\n        cur ← cur.next\n    }}\n}}\nmain {{}}\n"
     ));
-    assert_eq!(errors, ["assign_through_ref"], "{errors:?}");
+    assert_eq!(errors, [Some(DiagnosticId::AssignThroughRef)], "{errors:?}");
 }

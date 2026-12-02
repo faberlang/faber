@@ -20,7 +20,7 @@ fn alias_over_a_binding_pattern_naming_a_non_member_is_rejected() {
     let diag = result
         .diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some("discerne_arm_not_member"))
+        .find(|diag| diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MatchArmNotMember))
         .unwrap_or_else(|| panic!("diagnostic not found: {:?}", result.diagnostics));
     assert!(diag.args.contains(&DiagnosticArg::new("name", "x")));
 }

@@ -7,15 +7,16 @@
 
 use crate::test_support::analyze_source_la;
 
-use crate::{SemanticError, SemanticErrorKind};
+use crate::SemanticErrorKind;
+use radix_diagnostics::DiagnosticId;
 
-const FAMILY_CROSSING: &str = "numeric_family_crossing_requires_conversio";
+const FAMILY_CROSSING: DiagnosticId = DiagnosticId::NumericFamilyCrossingRequiresConversion;
 
-const NUMERIC_ELEMENT_REQUIRED: &str = "tensor_arithmetic_numeric_element_required";
+const NUMERIC_ELEMENT_REQUIRED: DiagnosticId = DiagnosticId::TensorArithmeticNumericElementRequired;
 
-const EXACT_EQUALITY: &str = "equality_exact_types_required";
+const EXACT_EQUALITY: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
 
-const BOOLEAN_OPERANDS_REQUIRED: &str = "boolean_operands_required";
+const BOOLEAN_OPERANDS_REQUIRED: DiagnosticId = DiagnosticId::SemanticBooleanOperandsRequired011;
 
 fn accepts(source: &str) {
     let result = analyze_source_la(source);
@@ -26,15 +27,8 @@ fn accepts(source: &str) {
     );
 }
 
-fn issue_of(err: &SemanticError) -> Option<&str> {
-    err.args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-/// Reject with an error of `kind` carrying `issue` and every `(name, value)` in `args`.
-fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &str)]) {
+/// Reject with an error of `kind` carrying `id` and every `(name, value)` in `args`.
+fn rejects(source: &str, kind: SemanticErrorKind, id: DiagnosticId, args: &[(&str, &str)]) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -43,7 +37,7 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &s
     let found = result.diagnostics.iter().any(|err| {
         err.is_error()
             && err.kind == kind
-            && issue_of(err) == Some(issue)
+            && err.diagnostic_id == Some(id)
             && args.iter().all(|(name, value)| {
                 err.args
                     .iter()
@@ -52,13 +46,13 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str, args: &[(&str, &s
     });
     assert!(
         found,
-        "expected {kind:?} issue `{issue}` args {args:?}, got: {:?}\n{source}",
+        "expected {kind:?} {id:?} args {args:?}, got: {:?}\n{source}",
         result.diagnostics
     );
 }
 
-fn operands_invalid(source: &str, issue: &str) {
-    rejects(source, SemanticErrorKind::OperandTypesInvalid, issue, &[]);
+fn operands_invalid(source: &str, id: DiagnosticId) {
+    rejects(source, SemanticErrorKind::OperandTypesInvalid, id, &[]);
 }
 
 // --- arithmetic against a scalar -------------------------------------------
@@ -69,18 +63,18 @@ fn operands_invalid(source: &str, issue: &str) {
 fn tensor_times_tensor_rejects_with_the_rule_alternatives() {
     operands_invalid(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a * b }",
-        "tensor_multiply_requires_glyph",
+        DiagnosticId::TensorMultiplyRequiresGlyph,
     );
-    for (op, issue) in [
-        ("/", "elementwise_division_requires_glyph"),
-        ("%", "elementwise_remainder_requires_scalar"),
+    for (op, id) in [
+        ("/", DiagnosticId::ElementwiseDivisionRequiresGlyph),
+        ("%", DiagnosticId::ElementwiseRemainderRequiresScalar),
     ] {
         rejects(
             &format!(
                 "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> {{ redde a {op} b }}"
             ),
             SemanticErrorKind::OperandTypesInvalid,
-            issue,
+            id,
             &[("kind", "tensor")],
         );
     }
@@ -102,7 +96,7 @@ fn family_crossing_needs_a_conversion() {
 fn u64_with_a_signed_element_has_no_lossless_join() {
     operands_invalid(
         "functio f(tensor<u64, [2]> a, tensor<i64, [2]> b) → tensor<i64, [2]> { redde a + b }",
-        "u64_signed_arithmetic_requires_conversion",
+        DiagnosticId::U64SignedArithmeticRequiresConversion,
     );
 }
 
@@ -114,7 +108,7 @@ fn non_numeric_elements_do_not_lift() {
     );
     operands_invalid(
         "functio f(tensor<bivalens, [2]> a) → tensor<bivalens, [2]> { redde -a }",
-        "tensor_arithmetic_numeric_element_required",
+        NUMERIC_ELEMENT_REQUIRED,
     );
 }
 
@@ -123,7 +117,7 @@ fn runtime_suffix_bias_plain_addition_typechecks_but_other_shapes_stay_rejected(
     rejects(
         "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias) → tensor<f32, [B, D]> { redde x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     accepts(
@@ -138,7 +132,7 @@ fn runtime_suffix_bias_plain_addition_typechecks_but_other_shapes_stay_rejected(
                 "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias) → tensor<f32, [B, D]> {{ redde {expression} }}"
             ),
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index",
+            DiagnosticId::IncompatibleTensorIndex,
             &[],
         );
         rejects(
@@ -146,38 +140,38 @@ fn runtime_suffix_bias_plain_addition_typechecks_but_other_shapes_stay_rejected(
                 "nucleum f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [D]> bias, in tensor<f32, [B, D]> o) {{ o ⇇ {expression} }}"
             ),
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index",
+            DiagnosticId::IncompatibleTensorIndex,
             &[],
         );
     }
     rejects(
         "nucleum f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [B]> bias, in tensor<f32, [B, D]> o) { o ⇇ x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
         "nucleum f<magnitudo D>(tensor<f32, [D, D]> x, tensor<f32, [D]> bias, in tensor<f32, [D, D]> o) { o ⇇ x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
         "functio f(tensor<f32, [2, 3]> x, tensor<f32, [3]> bias) → tensor<f32, [2, 3]> { redde x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
         "functio f<magnitudo B, magnitudo D>(tensor<f32, [B, D]> x, tensor<f32, [B]> bias) → tensor<f32, [B, D]> { redde x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
     rejects(
         "functio f<magnitudo D>(tensor<f32, [D, D]> x, tensor<f32, [D]> bias) → tensor<f32, [D, D]> { redde x + bias }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -194,7 +188,7 @@ fn same_shape_is_required_between_tensors() {
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<f32, [2, 2]> { redde a ÷ b }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -220,13 +214,13 @@ functio l(tensor<u8, [2]> a, i16 s) → tensor<f32, [2]> { redde a ÷ s }",
     rejects(
         "functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<u8, [2]> { redde a ÷ b }",
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
     rejects(
         "functio f(tensor<i32, [2]> a, tensor<i32, [2]> b) → tensor<f32, [2]> { redde a ÷ b }",
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
 }
@@ -244,7 +238,7 @@ functio i(tensor<u8, [2]> a, tensor<u16, [2]> b) → tensor<u16, [2]> { redde a 
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<f32, [2, 2]> { redde a ⊔ b }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -286,7 +280,7 @@ fn comparisons_produce_a_boolean_tensor() {
     rejects(
         "functio f(tensor<f32, [2]> a, tensor<f32, [2]> b) → bivalens { redde a ≻ b }",
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
         &[],
     );
 }
@@ -322,7 +316,7 @@ fn comparison_shapes_must_match() {
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<bivalens, [2, 2]> { redde a ≻ b }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -344,7 +338,7 @@ functio j(tensor<f32, [2]> a, tensor<f32, [2]> b) → tensor<bivalens, [2]> { re
     );
     operands_invalid(
         "functio f(tensor<f32, [2]> a) → tensor<bivalens, [2]> { redde non a }",
-        "boolean_operand_required",
+        DiagnosticId::SemanticBooleanOperandRequired011,
     );
 }
 
@@ -353,13 +347,13 @@ fn select_needs_a_boolean_mask_and_same_shape_branches() {
     rejects(
         "functio f(tensor<f32, [2]> a) → tensor<f32, [2]> { redde a ✓ a ✗ a }",
         SemanticErrorKind::OperandTypesInvalid,
-        "condition_must_be_bivalens",
+        DiagnosticId::ConditionMustBeBool,
         &[],
     );
     rejects(
         "functio f(tensor<f32, [2, 2]> a, tensor<f32, [3, 2]> b) → tensor<f32, [2, 2]> { redde (a ≻ a) ✓ a ✗ b }",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
         &[],
     );
 }
@@ -372,7 +366,7 @@ fn plain_vel_on_a_tensor_is_an_error() {
     rejects(
         "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel 0 }",
         SemanticErrorKind::TypeMismatch,
-        "tensor_coalesce_requires_each",
+        DiagnosticId::TensorCoalesceRequiresEach,
         &[],
     );
 }
@@ -390,7 +384,7 @@ fn vel_singula_on_a_tensor_with_non_nullable_elements_is_an_error() {
     rejects(
         "functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a vel singula 0.0 }",
         SemanticErrorKind::TypeMismatch,
-        "tensor_coalesce_element_nullable_required",
+        DiagnosticId::TensorCoalesceElementNullableRequired,
         &[],
     );
 }
@@ -400,7 +394,7 @@ fn vel_singula_needs_a_tensor() {
     rejects(
         "functio f(f32 ∪ nihil a) → f32 { redde a vel singula 0.0 }",
         SemanticErrorKind::TypeMismatch,
-        "coalesce_each_requires_tensor",
+        DiagnosticId::CoalesceEachRequiresTensor,
         &[],
     );
 }
@@ -410,7 +404,7 @@ fn fallback_type_must_match_the_element() {
     rejects(
         "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel singula \"x\" }",
         SemanticErrorKind::TypeMismatch,
-        "coalesce_fallback_type_mismatch",
+        DiagnosticId::CoalesceFallbackTypeMismatch,
         &[],
     );
 }
@@ -433,7 +427,7 @@ fn implicit_tensor_store_narrows_the_element_like_scalars() {
     rejects(
         "functio h(tensor<f32, [4]> n) → tensor<i16, [4]> { redde n }",
         SemanticErrorKind::TypeMismatch,
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
         &[],
     );
 }

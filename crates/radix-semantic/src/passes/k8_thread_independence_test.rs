@@ -5,11 +5,10 @@
 
 use crate::test_support::{analyze_source_for_target_la, analyze_source_la};
 
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::HirVisitorMut;
 use radix_hir::{HirExpression, HirExpressionKind};
 use radix_target::Target;
-
-const ISSUE: &str = "filum_independence_unproven";
 
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
@@ -21,7 +20,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -47,7 +49,8 @@ fn rejected_any_with_reason(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().any(|error| error.issue() == Some(ISSUE)
+        errors.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
             && error
                 .args
                 .iter()
@@ -56,15 +59,15 @@ fn rejected_any_with_reason(source: &str, reason: &str) {
     );
 }
 
-fn rejected_issue(source: &str, expected_issue: &str) {
+fn rejected_id(source: &str, expected_id: DiagnosticId) {
     let result = analyze_source_la(source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "program unexpectedly accepted");
     assert!(
         errors
             .iter()
-            .any(|error| error.issue() == Some(expected_issue)),
-        "missing issue {expected_issue}: {errors:?}"
+            .any(|error| error.diagnostic_id == Some(expected_id)),
+        "missing diagnostic {expected_id:?}: {errors:?}"
     );
 }
 
@@ -133,7 +136,8 @@ fn unknown_write_address_is_pinned_for_defensive_hir() {
         Target::HirRust,
     );
     assert!(
-        findings.iter().any(|finding| finding.issue() == Some(ISSUE)
+        findings.iter().any(|finding| finding.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
             && finding
                 .args
                 .iter()
@@ -242,7 +246,8 @@ functio view_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
         view_result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("tensor_view_read_only")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::TensorViewReadOnly)),
         "the current view API refuses mutation: {:?}",
         view_result.diagnostics
     );
@@ -250,7 +255,8 @@ functio view_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
         !view_result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some(ISSUE)),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "physical transpose coordinates satisfy the same permutation proof as the direct store: {:?}",
         view_result.diagnostics
     );
@@ -261,13 +267,13 @@ functio direct_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
     itera ex src apud [i, p] filum lane sit v { o[[p, i]] ← v }
 }",
     );
-    rejected_issue(
+    rejected_id(
         r"@ nucleum
 functio slice_store<magnitudo N, magnitudo P>(tensor<i32, [N, P]> src,
         varia tensor<i32, [P + 1, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit v { o.sectio(1, P + 1)[[p, i]] ← v }
 }",
-        "tensor_view_read_only",
+        DiagnosticId::TensorViewReadOnly,
     );
     rejected_any_with_reason(
         r"@ nucleum
@@ -741,9 +747,8 @@ fn group_outer_lane_inner_composes_coordinates_but_nested_group_is_refused() {
         Target::HirRust,
     );
     assert!(
-        findings
-            .iter()
-            .any(|finding| finding.issue() == Some("filum_group_nested")),
+        findings.iter().any(|finding| finding.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneGroupNested)),
         "{findings:?}"
     );
 }

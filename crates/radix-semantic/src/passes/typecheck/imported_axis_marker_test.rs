@@ -9,6 +9,8 @@
 
 use std::collections::BTreeMap;
 
+use radix_diagnostics::DiagnosticId;
+
 use crate::Primitive;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
@@ -17,20 +19,20 @@ use crate::file_interface::{
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support::{self, AnalyzedFixture};
 
-const ISSUE: &str = "axis_marker_required";
+const EXPECTED_ID: DiagnosticId = DiagnosticId::AxisMarkerRequired;
 
-fn error_issues(unit: &AnalyzedFixture) -> Vec<Option<&str>> {
+fn error_ids(unit: &AnalyzedFixture) -> Vec<Option<DiagnosticId>> {
     unit.diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .map(test_support::issue)
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
-fn has_issue(unit: &AnalyzedFixture, expected: &str) -> bool {
-    unit.diagnostics.iter().any(|diagnostic| {
-        diagnostic.is_error() && test_support::issue(diagnostic) == Some(expected)
-    })
+fn has_diagnostic_id(unit: &AnalyzedFixture, expected: DiagnosticId) -> bool {
+    unit.diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.is_error() && test_support::has_id(diagnostic, expected))
 }
 
 /// One `axis numerus` parameter.
@@ -113,7 +115,7 @@ fn local_axis_parameter_requires_the_marker() {
 incipit {\n    sit numerus x ← rows(1)\n}",
     );
     assert!(
-        has_issue(&unit, ISSUE),
+        has_diagnostic_id(&unit, EXPECTED_ID),
         "diagnostics: {:?}",
         unit.diagnostics
     );
@@ -126,7 +128,7 @@ fn local_instance_method_axis_parameter_requires_the_marker() {
 functio use(Row r) → numerus { redde r.rows(1) }",
     );
     assert!(
-        has_issue(&unit, ISSUE),
+        has_diagnostic_id(&unit, EXPECTED_ID),
         "diagnostics: {:?}",
         unit.diagnostics
     );
@@ -144,9 +146,9 @@ incipit {
 }"#,
     );
     assert!(
-        has_issue(&unit, ISSUE),
+        has_diagnostic_id(&unit, EXPECTED_ID),
         "an imported axis parameter must echo `axis` like the local form, got: {:?}",
-        error_issues(&unit)
+        error_ids(&unit)
     );
 }
 
@@ -176,8 +178,8 @@ functio use(lib.Row r) → numerus {
 }"#,
     );
     assert!(
-        has_issue(&unit, ISSUE),
+        has_diagnostic_id(&unit, EXPECTED_ID),
         "an imported method axis parameter must echo `axis` like the local form, got: {:?}",
-        error_issues(&unit)
+        error_ids(&unit)
     );
 }

@@ -5,26 +5,27 @@
 //! Latin fixtures use the test parser's explicit Latin surface.
 
 use crate::test_support::{analyze_source_for_target_la, analyze_source_la};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-const BREAK: &str = "break_in_thread_body";
-const RETURN: &str = "return_in_thread_body";
+const BREAK: DiagnosticId = DiagnosticId::BreakInThreadBody;
+const RETURN: DiagnosticId = DiagnosticId::ReturnInThreadBody;
 
-fn issues(source: &str) -> Vec<String> {
+fn diagnostic_ids(source: &str) -> Vec<DiagnosticId> {
     analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter_map(|d| d.issue().map(str::to_owned))
+        .filter_map(|d| d.diagnostic_id)
         .collect()
 }
 
-fn refused(source: &str, issue: &str) {
-    let found = issues(source);
+fn refused(source: &str, expected: DiagnosticId) {
+    let found = diagnostic_ids(source);
     assert!(!found.is_empty(), "unexpectedly accepted");
     assert!(
-        found.iter().all(|found| found == issue),
-        "expected only {issue}, got {found:?}"
+        found.iter().all(|found| *found == expected),
+        "expected only {expected:?}, got {found:?}"
     );
 }
 
@@ -60,11 +61,11 @@ fn return_from_the_function_inside_the_thread_loop_is_refused() {
 
 #[test]
 fn both_refusals_are_reported_with_their_own_names() {
-    let found = issues(&lane(
+    let found = diagnostic_ids(&lane(
         "si value ≻ 1.0 { rumpe }\n si value ≻ 2.0 { redde }\n out[i] ← value",
     ));
-    assert!(found.iter().any(|found| found == BREAK), "{found:?}");
-    assert!(found.iter().any(|found| found == RETURN), "{found:?}");
+    assert!(found.contains(&BREAK), "{found:?}");
+    assert!(found.contains(&RETURN), "{found:?}");
 }
 
 #[test]
@@ -152,26 +153,24 @@ functio k(in tensor<f32, [2, 2]> out, de tensor<f32, [2]> rows, de tensor<f32, [
 fn thread_return_outside_a_lane_is_refused_by_issue_code() {
     refused(
         "functio f() → vacuum { redde filum }",
-        "return_thread_outside_lane",
+        DiagnosticId::ReturnThreadOutsideLane,
     );
 }
 
 #[test]
 fn thread_return_with_a_value_is_refused_by_issue_code() {
-    refused(&lane("redde filum 1"), "return_thread_with_value");
+    refused(&lane("redde filum 1"), DiagnosticId::ReturnThreadWithValue);
 }
 
 #[test]
 fn thread_return_in_a_nested_closure_body_is_refused_by_issue_code() {
     // The independence proof also declines the closure on its own account;
     // the placement refusal must be among the reasons.
-    let found = issues(&lane(
+    let found = diagnostic_ids(&lane(
         "sit (f32) → vacuum f ← clausura f32 x → vacuum { redde filum }",
     ));
     assert!(
-        found
-            .iter()
-            .any(|found| found == "return_thread_in_nested_body"),
+        found.contains(&DiagnosticId::ReturnThreadInNestedBody),
         "{found:?}"
     );
 }
@@ -183,7 +182,7 @@ fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
     sit (f32) → vacuum g ← clausura f32 x → vacuum { redde filum }
 }
 ",
-        "return_thread_outside_lane",
+        DiagnosticId::ReturnThreadOutsideLane,
     );
 }
 
@@ -193,7 +192,7 @@ fn thread_return_at_any_depth_of_its_lane_is_refused_by_name_while_lowering_is_p
     assert!(result.diagnostics.iter().any(|diagnostic| {
         diagnostic.is_error()
             && diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-            && diagnostic.issue() == Some("return_thread_lowering_pending")
+            && diagnostic.diagnostic_id == Some(DiagnosticId::ReturnThreadLoweringPending)
     }));
 }
 
@@ -209,7 +208,8 @@ fn invalid_thread_return_placement_stays_refused_for_faber_reemission() {
         analyze_source_for_target_la("functio f() → vacuum { redde filum }", Target::HirFaber);
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.is_error() && diagnostic.issue() == Some("return_thread_outside_lane")
+            diagnostic.is_error()
+                && diagnostic.diagnostic_id == Some(DiagnosticId::ReturnThreadOutsideLane)
         }),
         "{:?}",
         result.diagnostics
@@ -220,17 +220,17 @@ fn invalid_thread_return_placement_stays_refused_for_faber_reemission() {
 fn return_inside_a_closure_in_the_lane_is_not_a_thread_return() {
     // The independence proof declines closures in a thread body on its own
     // account; the refusal under test must not be among the reasons.
-    let found = issues(&lane(
+    let found = diagnostic_ids(&lane(
         "sit (f32) → f32 twice ← f32 x ∴ x * 2.0\n out[i] ← twice(value)",
     ));
     assert!(
-        found
-            .iter()
-            .any(|found| found == "filum_independence_unproven"),
+        found.contains(&DiagnosticId::LaneIndependenceUnproven),
         "{found:?}"
     );
     assert!(
-        !found.iter().any(|found| found == RETURN || found == BREAK),
+        !found
+            .iter()
+            .any(|found| *found == RETURN || *found == BREAK),
         "{found:?}"
     );
 }

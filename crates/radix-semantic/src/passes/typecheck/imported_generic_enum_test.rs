@@ -55,11 +55,13 @@ fn analyze_consumer(source: &str) -> crate::test_support::AnalyzedFixture {
     )
 }
 
-fn error_issues(unit: &crate::test_support::AnalyzedFixture) -> Vec<Option<&str>> {
+fn error_ids(
+    unit: &crate::test_support::AnalyzedFixture,
+) -> Vec<Option<radix_diagnostics::DiagnosticId>> {
     unit.diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .map(crate::test_support::issue)
+        .map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -74,10 +76,10 @@ functio facere() → lib.Cista<numerus> {
     redde finge lib.Plena { res = 1 } ∷ lib.Cista<numerus>
 }"#,
     );
-    let issues = error_issues(&unit);
+    let ids = error_ids(&unit);
     assert!(
-        issues.is_empty(),
-        "an applied imported generic variant must construct, got: {issues:?}"
+        ids.is_empty(),
+        "an applied imported generic variant must construct, got: {ids:?}"
     );
 }
 
@@ -91,9 +93,11 @@ functio facere() → lib.Cista<numerus> {
     redde finge lib.Plena { res = "x" } ∷ lib.Cista<numerus>
 }"#,
     );
-    let issues = error_issues(&unit);
+    let ids = error_ids(&unit);
     assert!(
-        issues.contains(&Some("argument_type_mismatch")),
-        "a mismatched payload witness must be refused at the field, got: {issues:?}"
+        ids.contains(&Some(
+            radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch
+        )),
+        "a mismatched payload witness must be refused at the field, got: {ids:?}"
     );
 }

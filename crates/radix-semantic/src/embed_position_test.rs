@@ -13,8 +13,9 @@
 //! - no `Insere` node survives analysis.
 
 use crate::embed::{InsereFiles, InsereRejection, InsereSource};
-use crate::test_support::{analyze_source_with_config_la, issue};
+use crate::test_support::analyze_source_with_config_la;
 use crate::{PassConfig, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 use radix_target::Target;
@@ -31,11 +32,11 @@ fn text_config() -> PassConfig {
     config_with("n.txt", InsereSource::Bytes(b"salve".to_vec()))
 }
 
-fn rejects_with(source: &str, config: PassConfig, expected: &str) {
+fn rejects_with(source: &str, config: PassConfig, expected: DiagnosticId) {
     let fixture = analyze_source_with_config_la(source, config);
     assert!(
         fixture.diagnostics.iter().any(|err| {
-            err.kind == SemanticErrorKind::InsereInvalid && issue(err) == Some(expected)
+            err.kind == SemanticErrorKind::InsereInvalid && err.diagnostic_id == Some(expected)
         }),
         "expected SEM061 {expected:?}, got: {:?}",
         fixture.diagnostics
@@ -133,7 +134,7 @@ fn embed_in_a_hole_slot_requires_a_type() {
     rejects_with(
         "fixum _ S = insere \"n.txt\"\n",
         text_config(),
-        "insere_type_required",
+        DiagnosticId::EmbedTypeRequired,
     );
 }
 
@@ -148,7 +149,10 @@ fn embed_into_a_non_file_slot_is_one_error() {
         .collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].kind, SemanticErrorKind::InsereInvalid);
-    assert_eq!(issue(errors[0]), Some("insere_type_invalid"));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(DiagnosticId::EmbedTypeInvalid)
+    );
 }
 
 #[test]
@@ -159,7 +163,7 @@ fn embed_outside_a_constant_initializer_is_rejected() {
         "sit textus x ← insere \"n.txt\"",
     ] {
         let source = format!("incipit {{\n    {body}\n}}\n");
-        rejects_with(&source, text_config(), "insere_outside_constant");
+        rejects_with(&source, text_config(), DiagnosticId::EmbedOutsideConstant);
     }
 }
 
@@ -174,7 +178,7 @@ fn prefix_default_of_an_instance_field_is_checked_for_purity() {
     assert!(
         fixture.diagnostics.iter().any(|err| {
             err.kind == SemanticErrorKind::PraefixumInvalid
-                && issue(err) == Some("praefixum_forbidden")
+                && err.diagnostic_id == Some(DiagnosticId::ComptimeForbidden)
         }),
         "{:?}",
         fixture.diagnostics
@@ -187,6 +191,6 @@ fn block_level_embed_rejections_surface_their_issue() {
     rejects_with(
         "functio f() → textus {\n    fixum textus x = insere \"p.txt\"\n    redde x\n}\n",
         config,
-        "insere_file_missing",
+        DiagnosticId::EmbedFileMissing,
     );
 }

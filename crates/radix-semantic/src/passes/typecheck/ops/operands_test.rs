@@ -4,7 +4,7 @@ use super::{
     is_numeric_literal, literal_joins_shape, numeric_literal_family, static_float_literal_value,
 };
 use crate::passes::typecheck::ops::{IntFamily, NumericShape};
-use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 use crate::{NumericWidth, Primitive};
 use radix_hir::{HirExpression, HirExpressionKind, HirId, HirLiteral, HirUnOp};
 use radix_lexer::{Span, Symbol};
@@ -79,8 +79,8 @@ fn decimal_shape_accepts_float_text_literals_but_not_binary_float_literals() {
 fn bitwise_operand_shaping_checks_same_width_and_shift_counts() {
     assert_accepts_la("functio mask(u32 a) → u32 { redde a ∧ 255 }");
     assert_accepts_la("functio sh(u32 a) → u32 { redde a ⇐ 4 }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio bad(u32 a, f32 b) → u32 { redde a ∧ b }",
-        "integer_operands_required",
+        radix_diagnostics::DiagnosticId::SemanticIntegerOperandsRequired011,
     );
 }

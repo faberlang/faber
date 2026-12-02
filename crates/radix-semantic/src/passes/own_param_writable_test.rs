@@ -6,8 +6,9 @@
 //! store) is accepted on an `own` and on a `copy` parameter and still rejected
 //! on an unmarked and on a `ref` parameter. Tests assert issue slugs only.
 
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 use crate::{SemanticErrorKind, WarningKind};
+use radix_diagnostics::DiagnosticId;
 
 fn analyze_en(source: &str) -> AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -45,12 +46,12 @@ fn form(marker: &str, form: &str) -> String {
 
 const FORMS: [&str; 5] = ["method", "class_method", "field", "reassign", "element"];
 
-fn errors(source: &str) -> Vec<String> {
+fn errors(source: &str) -> Vec<Option<DiagnosticId>> {
     analyze_en(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| issue(d).unwrap_or("<no issue>").to_owned())
+        .map(|d| d.diagnostic_id)
         .collect()
 }
 
@@ -126,7 +127,7 @@ fn warns_unused_own(source: &str) -> bool {
         matches!(
             d.kind,
             SemanticErrorKind::Warning(WarningKind::UnusedMoveParam)
-        ) && issue(d) == Some("unused_own_parameter")
+        ) && d.diagnostic_id == Some(DiagnosticId::UnusedOwnParameter)
     })
 }
 

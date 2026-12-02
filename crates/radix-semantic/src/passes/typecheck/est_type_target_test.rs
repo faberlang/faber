@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use radix_diagnostics::DiagnosticId;
+
 use crate::Primitive;
 use crate::file_interface::{
     FileExport, FileExportKind, FileInterface, InterfaceLibraryIdentity, InterfaceStructExport,
@@ -15,7 +17,7 @@ use crate::file_interface::{
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support;
 
-const ISSUE: &str = "est_value_rhs";
+const EXPECTED_ID: DiagnosticId = DiagnosticId::IsValueRhs;
 
 fn record(name: &str) -> FileExport {
     FileExport {
@@ -78,18 +80,18 @@ fn analyze(source: &str) -> test_support::AnalyzedFixture {
     )
 }
 
-fn has_issue(result: &test_support::AnalyzedFixture, issue: &str) -> bool {
+fn has_diagnostic_id(result: &test_support::AnalyzedFixture, expected: DiagnosticId) -> bool {
     result
         .diagnostics
         .iter()
-        .any(|err| err.is_error() && test_support::issue(err) == Some(issue))
+        .any(|err| err.is_error() && test_support::has_id(err, expected))
 }
 
 fn assert_is_value_rhs(source: &str) {
     let result = analyze(source);
     assert!(
-        has_issue(&result, ISSUE),
-        "expected {ISSUE}, got: {:?}",
+        has_diagnostic_id(&result, EXPECTED_ID),
+        "expected {EXPECTED_ID:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -295,7 +297,7 @@ incipit {
 }"#,
     );
     assert!(
-        has_issue(&result, "name_not_value"),
+        has_diagnostic_id(&result, DiagnosticId::NameNotValue),
         "{:?}",
         result.diagnostics
     );

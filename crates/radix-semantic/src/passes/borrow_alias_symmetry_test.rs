@@ -7,7 +7,8 @@
 //! stay legal.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 /// The fixtures are written in the English surface.
 fn analyze_en(source: &str) -> AnalyzedFixture {
@@ -19,22 +20,22 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn errors(source: &str) -> Vec<(SemanticErrorKind, String)> {
+fn errors(source: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(source)
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
-fn assert_rejects(source: &str, expected: &str) {
+fn assert_rejects(source: &str, expected: DiagnosticId) {
     let found = errors(source);
     assert!(
-        found.iter().any(
-            |(kind, issue)| *kind == SemanticErrorKind::MutableBorrowConflict && issue == expected
-        ),
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict && *id == Some(expected)
+        }),
         "expected {expected:?}, got: {found:?}"
     );
 }
@@ -54,7 +55,7 @@ fn deep_mut_local_then_shallow_mut_local_is_rejected() {
     print x.length()
     print y.length()
 }",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -69,7 +70,7 @@ fn shallow_mut_local_then_deep_mut_local_is_rejected() {
     print x.length()
     print y.length()
 }",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -87,7 +88,7 @@ fn read_of_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
     print a.length()
     print x.length()
 }",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -101,7 +102,7 @@ fn read_of_a_deep_alias_while_the_source_is_mutably_borrowed_is_rejected() {
     print b.length()
     print x.length()
 }",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -115,7 +116,7 @@ fn write_to_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
     a.append(4)
     print x.length()
 }",
-        "write_while_borrowed",
+        DiagnosticId::WriteWhileBorrowed,
     );
 }
 

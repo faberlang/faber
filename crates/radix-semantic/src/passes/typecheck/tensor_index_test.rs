@@ -4,19 +4,8 @@
 //! shape inference (`structa` / `crea`), elementwise arithmetic, broadcast
 //! unification, reductions (`summa` / `media`), and matrix multiplication.
 
-fn rejects_with_issue(source: &str, issue: &str) {
-    let result = crate::test_support::analyze_source_la(source);
-    assert!(
-        !result.is_ok(),
-        "expected typecheck failure, but source was accepted"
-    );
-    let diagnostics = result.diagnostics.clone();
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error() && d.issue() == Some(issue)),
-        "expected a diagnostic with issue `{issue}`, got: {diagnostics:?}"
-    );
+fn rejects_with_id(source: &str, id: radix_diagnostics::DiagnosticId) {
+    crate::test_support::assert_rejects_with_id_la(source, id);
 }
 
 fn has_static_two_by_two_shape(
@@ -224,14 +213,14 @@ main {
 #[test]
 fn vector_constant_lane_index_rejects_provable_oob_and_negative() {
     for index in ["3", "-1"] {
-        rejects_with_issue(
+        rejects_with_id(
             &format!(
                 r"incipit {{
   sit vector<f32, magnitudo 3> v ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
   nota v[{index}]
 }}"
             ),
-            "index_provably_out_of_bounds",
+            radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
         );
     }
 }

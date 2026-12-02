@@ -1,12 +1,12 @@
 //! Typecheck acceptance and rejection probes for scalar `textus`/`ascii` ordering (Seam B-lite).
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
+fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
     assert!(
         !result.is_ok(),
         "expected failure, got: {:?}",
@@ -16,8 +16,9 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.args == vec![DiagnosticArg::new("issue", issue)]),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got: {:?}",
+        id.code(),
         result.diagnostics
     );
 }
@@ -26,9 +27,9 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
 
 #[test]
 fn text_to_integer_relational_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si \"abc\" ≽ 1 { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -37,7 +38,7 @@ fn slice_binding_mixed_ascii_order_rejects() {
     // WHY: `s.sectio(0, 1)` types as a whole `textus` cord, and the runner has
     // no `textus`/`ascii` comparison row; the mixed pair is refused here rather
     // than passing the checker and aborting at run.
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             r#"
 incipit {
@@ -47,15 +48,15 @@ incipit {
 }
 "#,
         ),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
 #[test]
 fn string_literal_vs_ascii_literal_order_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si \"a\" ≺ 'b' { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -63,7 +64,7 @@ fn string_literal_vs_ascii_literal_order_rejects() {
 fn unary_text_predicate_closure_scalar_order_rejects_without_interval_context() {
     // WHY: scalar closure marking is limited to retenta/expurgata interval helpers
     // (DEFER-047), not every `(textus) → bivalens` parameter.
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             r#"
 functio keep(textus s, (textus) → bivalens pred) → textus {
@@ -75,7 +76,7 @@ incipit {
 }
 "#,
         ),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -92,10 +93,7 @@ incipit {
 }
 "#,
     );
-    rejects_with_issue(&result, "interval_bound_single_scalar");
-    assert!(result.diagnostics.iter().any(|diag| {
-        diag.args == vec![DiagnosticArg::new("issue", "interval_bound_single_scalar")]
-    }));
+    rejects_with_id(&result, DiagnosticId::IntervalBoundSingleScalar);
 }
 
 // English-canonical chorda names (keep_if/keep_between/drop_if/drop_between)
@@ -103,7 +101,7 @@ incipit {
 
 #[test]
 fn en_interval_helper_rejects_multi_scalar_bounds() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             r#"
 functio keep_between(textus s, textus infimum sponte, textus supremum sponte) → textus {
@@ -115,7 +113,7 @@ incipit {
 }
 "#,
         ),
-        "interval_bound_single_scalar",
+        DiagnosticId::IntervalBoundSingleScalar,
     );
 }
 
@@ -132,10 +130,11 @@ functio go(ascii<magnitudo 8> bound) {
 }
 "#,
     );
-    rejects_with_issue(&result, "bounded_ascii_requires_explicit_text_conversion");
-    assert!(result.diagnostics.iter().any(|diag| {
-        diag.args == vec![DiagnosticArg::new("issue", "interval_bound_single_scalar")]
-    }));
+    rejects_with_id(
+        &result,
+        DiagnosticId::BoundedAsciiRequiresExplicitTextConversion,
+    );
+    rejects_with_id(&result, DiagnosticId::IntervalBoundSingleScalar);
 }
 
 #[test]
@@ -143,7 +142,7 @@ fn en_predicate_helper_closure_mixed_ascii_order_rejects() {
     // WHY: the predicate parameter is marked single-scalar text for the checker,
     // but the helper passes it a one-scalar `textus` slice, and the runner has
     // no `textus`/`ascii` ordering row.
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             r#"
 functio keep_if(textus s, (textus) → bivalens pred) → textus {
@@ -155,7 +154,7 @@ incipit {
 }
 "#,
         ),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -165,9 +164,9 @@ incipit {
 
 #[test]
 fn char_to_multi_char_string_relational_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si 'a' ≽ \"hello\" { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -176,24 +175,24 @@ fn char_to_single_char_string_order_rejects() {
     // FLIPPED (F9): `'a'` is `BoundedAscii{1}` and `"x"` is a whole `textus`
     // cord; the runner has no `textus`/`ascii` ordering row, so the mixed pair
     // is refused at check instead of aborting at run.
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si 'a' ≽ \"x\" { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
 #[test]
 fn integer_to_char_relational_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si 1 ≽ 'a' { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
 #[test]
 fn char_to_integer_relational_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile("incipit { si 'a' ≽ 1 { nota \"bad\" } }"),
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }

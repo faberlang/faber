@@ -7,8 +7,6 @@
 
 use crate::test_support::analyze_source_la;
 
-const ISSUE: &str = "filum_independence_unproven";
-
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -19,7 +17,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(

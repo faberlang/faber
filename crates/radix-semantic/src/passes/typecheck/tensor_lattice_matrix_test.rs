@@ -5,23 +5,25 @@
 //! disallowed conversions produce `tensor_element_mismatch`.
 
 use crate::tensor_element_lattice;
+use radix_diagnostics::DiagnosticId;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
+fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
     assert!(
         !result.is_ok(),
         "expected failure, got: {:?}",
         result.diagnostics
     );
     assert!(
-        result.diagnostics.iter().any(|diag| diag
-            .args
+        result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got: {:?}",
+        id.code(),
         result.diagnostics
     );
 }
@@ -38,7 +40,7 @@ fn tensor_element_width_lattice_matrix_typecheck() {
             if tensor_element_lattice::conversion_allowed(&mut types, from, to) {
                 assert!(result.is_ok(), "{case}: {:?}", result.diagnostics);
             } else {
-                rejects_with_issue(&result, "tensor_element_mismatch");
+                rejects_with_id(&result, DiagnosticId::TensorElementMismatch);
             }
         }
     }

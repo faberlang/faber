@@ -4,6 +4,7 @@
 //! contracts without depending on codegen emission.
 
 use crate::passes::typecheck::test_support;
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn regex_literal_pattern_has_no_length_cap() {
@@ -17,9 +18,9 @@ fn regex_literal_pattern_has_no_length_cap() {
 #[test]
 fn numeric_truthiness_conversion_rejects_recovery_slot() {
     for source in ["0 ↦ bivalens ⊥ verum", "0.0 ↦ bivalens ⊥ verum"] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("incipit {{ sit _ b ← {source} }}"),
-            "bivalens_recovery_unsupported",
+            radix_diagnostics::DiagnosticId::BoolRecoveryUnsupported,
         );
     }
 }
@@ -34,7 +35,7 @@ fn text_truthiness_conversion_accepts_recovery_slot() {
 
 enum MatrixExpect {
     Accepts,
-    RejectsIssue(&'static str),
+    RejectsId(DiagnosticId),
 }
 
 struct ConversionMatrixCase {
@@ -118,22 +119,22 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         ConversionMatrixCase {
             name: "numerus_to_octeti",
             source: "incipit { sit _ b ← 42 ↦ lista<b8> }",
-            expect: MatrixExpect::RejectsIssue("numeric_to_octeti_unspecified"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::NumericToBytesUnspecified),
         },
         ConversionMatrixCase {
             name: "octeti_to_numerus",
             source: "incipit { sit _ n ← |00| ↦ numerus }",
-            expect: MatrixExpect::RejectsIssue("octeti_to_numerus_unspecified"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::BytesToIntUnspecified),
         },
         ConversionMatrixCase {
             name: "octeti_to_bivalens",
             source: "incipit { sit _ b ← |00| ↦ bivalens }",
-            expect: MatrixExpect::RejectsIssue("octeti_to_bivalens_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::BytesToBoolUnsupported),
         },
         ConversionMatrixCase {
             name: "non_text_to_regex",
             source: "incipit { sit _ r ← 42 ↦ regex }",
-            expect: MatrixExpect::RejectsIssue("regex_operand_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::RegexOperandUnsupported),
         },
         ConversionMatrixCase {
             name: "instans_widen_to_millis",
@@ -213,37 +214,37 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         ConversionMatrixCase {
             name: "valor_verte_numerus",
             source: r"incipit { sit valor v ← 42 sit numerus n ← v ∷ numerus }",
-            expect: MatrixExpect::RejectsIssue("valor_verte_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ValorVerteUnsupported),
         },
         ConversionMatrixCase {
             name: "valor_verte_tabula",
             source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit _ m ← v ∷ tabula<textus, numerus> }"#,
-            expect: MatrixExpect::RejectsIssue("valor_verte_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ValorVerteUnsupported),
         },
         ConversionMatrixCase {
             name: "valor_to_cursor",
             source: r"incipit { sit valor v ← [1] sit _ c ← v ↦ cursor<numerus> }",
-            expect: MatrixExpect::RejectsIssue("valor_to_cursor_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ValorToCursorBoundary),
         },
         ConversionMatrixCase {
             name: "valor_to_promissum",
             source: r"incipit { sit valor v ← 1 sit _ p ← v ↦ promissum<numerus> }",
-            expect: MatrixExpect::RejectsIssue("valor_to_promissum_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ValorToPromiseBoundary),
         },
         ConversionMatrixCase {
             name: "valor_to_regex",
             source: r#"incipit { sit valor v ← "x" sit _ r ← v ↦ regex }"#,
-            expect: MatrixExpect::RejectsIssue("valor_to_regex_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ValorToRegexUnsupported),
         },
         ConversionMatrixCase {
             name: "promissum_to_valor",
             source: r"functio box(promissum<numerus> p) → valor { redde p ↦ valor }",
-            expect: MatrixExpect::RejectsIssue("promissum_to_valor_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::PromiseToValorBoundary),
         },
         ConversionMatrixCase {
             name: "cursor_to_valor",
             source: r"functio box(cursor<numerus> c) → valor { redde c ↦ valor }",
-            expect: MatrixExpect::RejectsIssue("cursor_to_valor_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::CursorToValorBoundary),
         },
     ]
 }
@@ -256,14 +257,14 @@ fn primitive_conversion_matrix_typecheck() {
             MatrixExpect::Accepts => {
                 assert!(result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
             }
-            MatrixExpect::RejectsIssue(issue) => {
+            MatrixExpect::RejectsId(id) => {
                 assert!(!result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
                 assert!(
                     result
                         .diagnostics
                         .iter()
-                        .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-                    "{}: expected diagnostic issue {issue:?}, got: {:?}",
+                        .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+                    "{}: expected diagnostic {id:?}, got: {:?}",
                     case.name,
                     result.diagnostics
                 );
@@ -329,12 +330,12 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
         CollectionMatrixCase {
             name: "lista_to_tabula",
             source: "incipit { sit _ m ← [1] ↦ tabula<textus, numerus> }",
-            expect: MatrixExpect::RejectsIssue("lista_to_tabula_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ListToMapUnsupported),
         },
         CollectionMatrixCase {
             name: "sync_to_promissum",
             source: "incipit { sit _ p ← 1 ↦ promissum<numerus> }",
-            expect: MatrixExpect::RejectsIssue("promissum_target_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::PromiseTargetBoundary),
         },
         CollectionMatrixCase {
             name: "promissum_to_sync",
@@ -342,12 +343,12 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
   sit _ n ← p ↦ numerus
   redde n
 }",
-            expect: MatrixExpect::RejectsIssue("promissum_source_boundary"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::PromiseSourceBoundary),
         },
         CollectionMatrixCase {
             name: "copia_to_tabula",
             source: "incipit {\n  sit copia<numerus> s ← [1] ↦ copia<numerus>\n  sit _ m ← s ↦ tabula<textus, numerus>\n}",
-            expect: MatrixExpect::RejectsIssue("cross_collection_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
         CollectionMatrixCase {
             name: "tabula_to_copia",
@@ -355,12 +356,12 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
   sit tabula<textus, numerus> m ← { "a": 1 }
   sit _ s ← m ↦ copia<numerus>
 }"#,
-            expect: MatrixExpect::RejectsIssue("cross_collection_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
         CollectionMatrixCase {
             name: "tensor_to_copia",
             source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ s ← t ↦ copia<numerus>\n}",
-            expect: MatrixExpect::RejectsIssue("cross_collection_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
     ]
 }
@@ -397,17 +398,17 @@ fn tensor_conversion_matrix_cases() -> &'static [TensorMatrixCase] {
         TensorMatrixCase {
             name: "tensor_sized_to_scalar_rejects",
             source: "incipit {\n  sit tensor<i32, []> t ← vacua\n  sit _ n ← t ↦ i32\n}",
-            expect: MatrixExpect::RejectsIssue("tensor_to_scalar_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::TensorToScalarUnsupported),
         },
         TensorMatrixCase {
             name: "tensor_to_scalar",
             source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ n ← t ↦ numerus\n}",
-            expect: MatrixExpect::RejectsIssue("tensor_to_scalar_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::TensorToScalarUnsupported),
         },
         TensorMatrixCase {
             name: "scalar_to_tensor",
             source: "incipit { sit _ t ← 1 ↦ tensor<numerus, []> }",
-            expect: MatrixExpect::RejectsIssue("scalar_to_tensor_unsupported"),
+            expect: MatrixExpect::RejectsId(DiagnosticId::ScalarToTensorUnsupported),
         },
     ]
 }
@@ -420,14 +421,14 @@ fn tensor_conversion_matrix_typecheck() {
             MatrixExpect::Accepts => {
                 assert!(result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
             }
-            MatrixExpect::RejectsIssue(issue) => {
+            MatrixExpect::RejectsId(id) => {
                 assert!(!result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
                 assert!(
                     result
                         .diagnostics
                         .iter()
-                        .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-                    "{}: expected diagnostic issue {issue:?}, got: {:?}",
+                        .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+                    "{}: expected diagnostic {id:?}, got: {:?}",
                     case.name,
                     result.diagnostics
                 );
@@ -444,14 +445,14 @@ fn collection_conversion_matrix_typecheck() {
             MatrixExpect::Accepts => {
                 assert!(result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
             }
-            MatrixExpect::RejectsIssue(issue) => {
+            MatrixExpect::RejectsId(id) => {
                 assert!(!result.is_ok(), "{}: {:?}", case.name, result.diagnostics);
                 assert!(
                     result
                         .diagnostics
                         .iter()
-                        .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-                    "{}: expected diagnostic issue {issue:?}, got: {:?}",
+                        .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+                    "{}: expected diagnostic {id:?}, got: {:?}",
                     case.name,
                     result.diagnostics
                 );
@@ -479,7 +480,10 @@ fn conversion_registry_duplicate_conflict_reports_dual_spans() {
             second_span: Span::new(40, 44),
         },
     );
-    assert_eq!(error.issue(), Some("conversio_registry_duplicate_pair"));
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ConversionRegistryDuplicatePair)
+    );
     assert_eq!(error.span, Span::new(4, 44));
     assert!(error.args.iter().any(|arg| arg.name == "first_span"));
     assert!(error.args.iter().any(|arg| arg.name == "second_span"));
@@ -498,7 +502,10 @@ fn conversion_registry_builtin_shadow_conflict_reports_dual_spans() {
             user_span: Span::new(50, 54),
         },
     );
-    assert_eq!(error.issue(), Some("conversio_registry_builtin_shadow"));
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ConversionRegistryBuiltinShadow)
+    );
     assert_eq!(error.span, Span::new(0, 54));
     assert!(error.args.iter().any(|arg| arg.name == "first_span"));
     assert!(error.args.iter().any(|arg| arg.name == "second_span"));
@@ -626,11 +633,11 @@ fn bool_literal_expr(id: u32, value: bool) -> HirExpression {
     }
 }
 
-fn has_issue(checker: &TypeChecker<'_>, issue: &str) -> bool {
+fn has_id(checker: &TypeChecker<'_>, id: DiagnosticId) -> bool {
     checker
         .errors
         .iter()
-        .any(|diag| diag.is_error() && diag.issue() == Some(issue))
+        .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id))
 }
 
 #[test]
@@ -694,7 +701,10 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped conversion-absent diagnostic");
     assert!(
         err.args
@@ -731,7 +741,10 @@ fn failable_call_propagation_requires_direct_row_only() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped conversion-absent diagnostic");
     assert!(
         err.args
@@ -799,12 +812,12 @@ fn local_handler_mismatch_keeps_handler_issue_not_registry_seam() {
     let admitted = checker.reject_failable_call(&call_sig, crate::test_support::test_span());
     assert!(!admitted);
     assert_eq!(checker.expr_handoff.pending_conversion, None);
-    assert!(has_issue(
+    assert!(has_id(
         &checker,
-        "failable_call_handler_error_type_mismatch"
+        DiagnosticId::FailableCallHandlerErrorTypeMismatch
     ));
     assert!(
-        !has_issue(&checker, "failable_call_conversion_absent"),
+        !has_id(&checker, DiagnosticId::FailableCallConversionAbsent),
         "the local sink must not consult the failable-call seam"
     );
 }
@@ -837,9 +850,9 @@ fn raise_throw_never_consults_registry_seam() {
     };
     let result = checker.check_expr(&mut throw_expr);
     assert_eq!(result, checker.vacuum_type());
-    assert!(has_issue(&checker, "iace_value_type_mismatch"));
+    assert!(has_id(&checker, DiagnosticId::ThrowValueTypeMismatch));
     assert!(
-        !has_issue(&checker, "failable_call_conversion_absent"),
+        !has_id(&checker, DiagnosticId::FailableCallConversionAbsent),
         "iace must not use the failable-call seam: {:?}",
         checker.errors
     );
@@ -876,7 +889,10 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped conversion-absent diagnostic");
     assert!(
         err.args
@@ -973,9 +989,12 @@ fn inline_recovery_stays_target_typed() {
         &mut None,
         crate::test_support::test_span(),
     );
-    assert!(has_issue(&checker, "conversio_recovery_type_mismatch"));
+    assert!(has_id(
+        &checker,
+        DiagnosticId::ConversionRecoveryTypeMismatch
+    ));
     assert!(
-        !has_issue(&checker, "failable_call_conversion_absent"),
+        !has_id(&checker, DiagnosticId::FailableCallConversionAbsent),
         "recovery stays on the conversion seam: {:?}",
         checker.errors
     );
@@ -1059,7 +1078,10 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped conversion-absent diagnostic");
     assert!(
         err.args
@@ -1079,7 +1101,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
 
 #[test]
 fn cast_ascription_rejects_unrelated_record_pair() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         r"
 genus P { varia numerus x }
 
@@ -1089,8 +1111,8 @@ functio probe(P p) → Q {
     redde p ∷ Q
 }
 ",
+        radix_diagnostics::DiagnosticId::NominalAscriptionNotProvable,
         &[
-            radix_diagnostics::DiagnosticArg::new("issue", "nominal_ascription_not_provable"),
             radix_diagnostics::DiagnosticArg::new("found", "P"),
             radix_diagnostics::DiagnosticArg::new("expected", "Q"),
         ],
@@ -1118,9 +1140,9 @@ functio probe(P p) → Q {
 #[test]
 fn policy_word_conversion_rejects_recovery_slot() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("incipit {{ sit numerus x ← 300\nsit _ b ← x ↦ {target} ⊥ 0 }}"),
-            "word_conversio_recovery_unsupported",
+            radix_diagnostics::DiagnosticId::WordConversionRecoveryUnsupported,
         );
     }
 }
@@ -1128,15 +1150,27 @@ fn policy_word_conversion_rejects_recovery_slot() {
 #[test]
 fn policy_word_conversion_rejects_float_and_text_sources() {
     // Need: a float source names its rounding; text stays unsupported.
-    for (source, target, issue) in [
-        ("1.5", "modulus<u8>", "float_to_integer_requires_rounding"),
-        ("1.5", "saturatus<u8>", "float_to_integer_requires_rounding"),
-        ("\"7\"", "modulus<u8>", "unsupported_conversio"),
-        ("\"7\"", "saturatus<u8>", "unsupported_conversio"),
+    for (source, target, id) in [
+        (
+            "1.5",
+            "modulus<u8>",
+            DiagnosticId::FloatToIntegerRequiresRounding,
+        ),
+        (
+            "1.5",
+            "saturatus<u8>",
+            DiagnosticId::FloatToIntegerRequiresRounding,
+        ),
+        ("\"7\"", "modulus<u8>", DiagnosticId::UnsupportedConversion),
+        (
+            "\"7\"",
+            "saturatus<u8>",
+            DiagnosticId::UnsupportedConversion,
+        ),
     ] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("incipit {{ sit _ b ← {source} ↦ {target} }}"),
-            issue,
+            id,
         );
     }
 }
@@ -1178,7 +1212,10 @@ fn empty_list_conversion_to_value_requires_element_annotation() {
     let errors: Vec<_> = analyzed
         .diagnostics
         .iter()
-        .filter(|error| error.issue() == Some("cannot_infer_empty_list_element_type"))
+        .filter(|error| {
+            error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::CannotInferEmptyListElementType)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", analyzed.diagnostics);
     assert_eq!(
@@ -1197,26 +1234,32 @@ fn empty_list_conversion_to_value_requires_element_annotation() {
 
 #[test]
 fn matrix_conversion_firewall_distinguishes_shape_mismatch() {
-    for (target, issue) in [
+    for (target, id) in [
         (
             "matrix<i32, [2, 2]>",
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
-        ("matrix<i32, [3, 2]>", "matrix_conversion_shape_mismatch"),
+        (
+            "matrix<i32, [3, 2]>",
+            DiagnosticId::MatrixConversionShapeMismatch,
+        ),
         (
             "matrix<f32, [2, 2]>",
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
-        ("matrix<f32, [2, 3]>", "matrix_conversion_shape_mismatch"),
+        (
+            "matrix<f32, [2, 3]>",
+            DiagnosticId::MatrixConversionShapeMismatch,
+        ),
     ] {
         let source =
             format!("functio convert(matrix<i32, [2, 2]> a) → {target} {{ redde a ↦ {target} }}");
-        test_support::assert_rejects_with_issue_la(&source, issue);
+        test_support::assert_rejects_with_id_la(&source, id);
         let assignment = format!(
             "functio assign(matrix<i32, [2, 2]> a, {target} b) {{ varia {target} x ← b
  x ↤ a }}"
         );
-        test_support::assert_rejects_with_issue_la(&assignment, issue);
+        test_support::assert_rejects_with_id_la(&assignment, id);
     }
 }
 
@@ -1227,18 +1270,18 @@ fn matrix_conversion_firewall_mismatch_never_suggests_shaped_arrow() {
         "functio assign(matrix<i32, [2, 2]> a, matrix<f32, [3, 2]> b) { varia matrix<f32, [3, 2]> x ← b\n x ↤ a }",
     ] {
         let result = test_support::analyze_source_la(source);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
         assert!(
-            issues.contains(&"matrix_conversion_shape_mismatch"),
-            "{issues:?}"
+            ids.contains(&DiagnosticId::MatrixConversionShapeMismatch),
+            "{ids:?}"
         );
         assert!(
-            !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-            "{issues:?}"
+            !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+            "{ids:?}"
         );
     }
 }
@@ -1251,28 +1294,28 @@ fn matrix_conversion_firewall_english_corpus_sources() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-same-shape-assignment-en-rejects/main.fab"
             )),
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
         (
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-shape-mismatch-expression-en-rejects/main.fab"
             )),
-            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
         ),
         (
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-same-shape-en-rejects/main.fab"
             )),
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
         (
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-shape-mismatch-en-rejects/main.fab"
             )),
-            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
         ),
     ];
     for (fixture, expected) in cases {
@@ -1289,14 +1332,14 @@ fn matrix_conversion_firewall_english_corpus_sources() {
             result
                 .diagnostics
                 .iter()
-                .any(|d| d.is_error() && test_support::issue(d) == Some(expected)),
-            "expected {expected}: {:?}",
+                .any(|d| d.is_error() && d.diagnostic_id == Some(expected)),
+            "expected {expected:?}: {:?}",
             result.diagnostics
         );
-        if expected == "matrix_conversion_shape_mismatch" {
+        if expected == DiagnosticId::MatrixConversionShapeMismatch {
             assert!(
                 !result.diagnostics.iter().any(|d| {
-                    test_support::issue(d) == Some("matrix_conversion_requires_shaped_arrow")
+                    d.diagnostic_id == Some(DiagnosticId::MatrixConversionRequiresShapedArrow)
                 }),
                 "mismatched shapes must not suggest shaped arrows: {:?}",
                 result.diagnostics
@@ -1307,19 +1350,22 @@ fn matrix_conversion_firewall_english_corpus_sources() {
 
 #[test]
 fn matrix_conversion_firewall_symbolic_shape_and_family_crossing() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert<magnitudo R, magnitudo C>(matrix<i32, [R, C]> a) → matrix<f32, [R, C]> { redde a ↦ matrix<f32, [R, C]> }",
-        "matrix_conversion_requires_shaped_arrow",
+        radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert<magnitudo R, magnitudo C>(matrix<i32, [R, 2]> a) → matrix<f32, [C, 2]> { redde a ↦ matrix<f32, [C, 2]> }",
-        "unsupported_conversio",
+        radix_diagnostics::DiagnosticId::UnsupportedConversion,
     );
     for source in [
         "functio convert<magnitudo R>(matrix<i32, [R, 2]> a) → matrix<f32, [R, 3]> { redde a ↦ matrix<f32, [R, 3]> }",
         "functio assign<magnitudo R>(matrix<i32, [2, R]> a, matrix<f32, [3, R]> b) { varia matrix<f32, [3, R]> x ← b\n x ↤ a }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "matrix_conversion_shape_mismatch");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::MatrixConversionShapeMismatch,
+        );
     }
     test_support::assert_accepts_la(
         "functio convert(tensor<f32, [2, 2]> a) → matrix<f32, [2, 2]> { redde a ↦ matrix<f32, [2, 2]> }",
@@ -1333,20 +1379,23 @@ fn matrix_conversion_firewall_unknown_shapes_do_not_suggest_shaped_arrow() {
         "functio assign<magnitudo R, magnitudo C>(matrix<i32, [R, 2]> a, matrix<f32, [C, 2]> b) { varia matrix<f32, [C, 2]> x ← b\n x ↤ a }",
     ] {
         let result = test_support::analyze_source_la(source);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert!(issues.contains(&"unsupported_conversio"), "{issues:?}");
         assert!(
-            !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-            "{issues:?}"
+            ids.contains(&DiagnosticId::UnsupportedConversion),
+            "{ids:?}"
         );
         assert!(
-            !issues.contains(&"matrix_conversion_shape_mismatch"),
-            "{issues:?}"
+            !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+            "{ids:?}"
+        );
+        assert!(
+            !ids.contains(&DiagnosticId::MatrixConversionShapeMismatch),
+            "{ids:?}"
         );
     }
 }
@@ -1365,20 +1414,23 @@ fn matrix_conversion_firewall_english_unknown_shapes_do_not_suggest_shaped_arrow
             .expect("English locale pack"),
         );
         let result = test_support::analyze_source_with_config(source, config);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert!(issues.contains(&"unsupported_conversio"), "{issues:?}");
         assert!(
-            !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-            "{issues:?}"
+            ids.contains(&DiagnosticId::UnsupportedConversion),
+            "{ids:?}"
         );
         assert!(
-            !issues.contains(&"matrix_conversion_shape_mismatch"),
-            "{issues:?}"
+            !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+            "{ids:?}"
+        );
+        assert!(
+            !ids.contains(&DiagnosticId::MatrixConversionShapeMismatch),
+            "{ids:?}"
         );
     }
 }
@@ -1410,28 +1462,28 @@ fn matrix_conversion_firewall_divided_affine_axis_mismatch() {
                 .expect("locale pack"),
             );
             let result = test_support::analyze_source_with_config(source, config);
-            let issues: Vec<_> = result
+            let ids: Vec<_> = result
                 .diagnostics
                 .iter()
-                .filter_map(test_support::issue)
+                .filter_map(|d| d.diagnostic_id)
                 .collect();
             assert!(
-                issues.contains(&"matrix_conversion_shape_mismatch"),
-                "{locale}: {issues:?}"
+                ids.contains(&DiagnosticId::MatrixConversionShapeMismatch),
+                "{locale}: {ids:?}"
             );
             assert!(
-                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-                "{locale}: {issues:?}"
+                !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+                "{locale}: {ids:?}"
             );
         }
     }
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert<magnitudo R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 3) / 3, 2]> { redde a ↦ matrix<f32, [(R + 3) / 3, 2]> }",
-        "unsupported_conversio",
+        radix_diagnostics::DiagnosticId::UnsupportedConversion,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert<magnitudo R>(matrix<i32, [(R + 1) / 2, 2]> a) → matrix<f32, [(R + 1) / 2, 2]> { redde a ↦ matrix<f32, [(R + 1) / 2, 2]> }",
-        "matrix_conversion_requires_shaped_arrow",
+        radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow,
     );
 }
 
@@ -1441,33 +1493,36 @@ fn matrix_conversion_firewall_affine_axis_mismatch() {
         "functio convert<magnitudo R>(matrix<i32, [R, 2]> a) → matrix<f32, [R + 1, 2]> { redde a ↦ matrix<f32, [R + 1, 2]> }",
         "functio assign<magnitudo R>(matrix<i32, [2, R + 1]> a, matrix<f32, [2, R]> b) { varia matrix<f32, [2, R]> x ← b\n x ↤ a }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "matrix_conversion_shape_mismatch");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::MatrixConversionShapeMismatch,
+        );
     }
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert<magnitudo R>(matrix<i32, [R + 1, 2]> a) → matrix<f32, [R + 1, 2]> { redde a ↦ matrix<f32, [R + 1, 2]> }",
-        "matrix_conversion_requires_shaped_arrow",
+        radix_diagnostics::DiagnosticId::MatrixConversionRequiresShapedArrow,
     );
 }
 
 #[test]
 fn conversio_ascii_pack_literal_capacity_and_recovery() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit { sit _ x ← 255 ↦ ascii<magnitudo 1> via hex }",
-        "ascii_pack_width_overflow",
+        radix_diagnostics::DiagnosticId::AsciiPackWidthOverflow,
     );
     test_support::assert_accepts_la("incipit { sit _ x ← 255 ↦ ascii<magnitudo 2> via hex }");
     test_support::assert_accepts_la("incipit { sit _ x ← 255 ↦ ascii<magnitudo 1> via hex ⊥ 'x' }");
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit { sit _ x ← -1 ↦ ascii<magnitudo 2> via hex }",
-        "ascii_pack_negative_source",
+        radix_diagnostics::DiagnosticId::AsciiPackNegativeSource,
     );
 }
 
 #[test]
 fn conversio_assign_ascii_pack_literal_capacity_and_recovery() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit { varia ascii<magnitudo 1> x ← 'x'\n x ↤ 255 via hex }",
-        "ascii_pack_width_overflow",
+        radix_diagnostics::DiagnosticId::AsciiPackWidthOverflow,
     );
     test_support::assert_accepts_la(
         "incipit { varia ascii<magnitudo 2> x ← 'xx'\n x ↤ 255 via hex }",
@@ -1475,9 +1530,9 @@ fn conversio_assign_ascii_pack_literal_capacity_and_recovery() {
     test_support::assert_accepts_la(
         "incipit { varia ascii<magnitudo 1> x ← 'x'\n x ↤ 255 via hex ⊥ 'x' }",
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit { varia ascii<magnitudo 2> x ← 'xx'\n x ↤ -1 via hex }",
-        "ascii_pack_negative_source",
+        radix_diagnostics::DiagnosticId::AsciiPackNegativeSource,
     );
 }
 
@@ -1570,59 +1625,62 @@ fn conversio_ascii_format_policy_radix_selects_first_recognized_word() {
 #[test]
 fn conversio_code_point_pair_and_failure_channel() {
     test_support::assert_accepts_la("functio f(littera c) → u32 { redde c ↦ u32 via code }");
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(littera c) → i64 { redde c ↦ i64 via code }",
-        "code_hint_pair_mismatch",
+        radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(numerus n) → littera ⇥ numerus { redde n ↦ littera via code }",
-        "conversio_failure_channel_textus_required",
+        radix_diagnostics::DiagnosticId::ConversionFailureChannelStringRequired,
     );
     test_support::assert_accepts_la(
         "functio f(numerus n) → littera { redde n ↦ littera via code ⊥ '?' }",
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(textus s) → littera { redde s ↦ littera via code ⊥ '?' }",
-        "code_hint_pair_mismatch",
+        radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_accepts_la(
         "functio f(numerus n) → littera ⇥ textus { redde n ↦ littera via code }",
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(numerus n) ⇥ numerus { varia littera c ← '?'\n c ↤ n via code }",
-        "conversio_failure_channel_textus_required",
+        radix_diagnostics::DiagnosticId::ConversionFailureChannelStringRequired,
     );
     test_support::assert_accepts_la(
         "functio f(numerus n) { varia littera c ← '?'\n c ↤ n via code ⊥ '?' }",
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(littera c) { varia i64 n ← 0\n n ↤ c via code }",
-        "code_hint_pair_mismatch",
+        radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
 }
 
 #[test]
 fn matrix_conversion_firewall_applied_aliases_preserve_shape_guidance() {
-    for (target, issue) in [
-        ("Matrix<2, 2>", "matrix_conversion_requires_shaped_arrow"),
-        ("Matrix<2, 3>", "matrix_conversion_shape_mismatch"),
+    for (target, id) in [
+        (
+            "Matrix<2, 2>",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
+        ),
+        ("Matrix<2, 3>", DiagnosticId::MatrixConversionShapeMismatch),
     ] {
         let source = format!(
             "typus Matrix<magnitudo R, magnitudo C> = matrix<f32, [R, C]>\n\
              functio convert(Matrix<2, 2> a) → {target} {{ redde a ↦ {target} }}"
         );
         let result = test_support::analyze_source_la(&source);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert!(issues.contains(&issue), "{issues:?}");
-        if issue == "matrix_conversion_shape_mismatch" {
+        assert!(ids.contains(&id), "{ids:?}");
+        if id == DiagnosticId::MatrixConversionShapeMismatch {
             assert!(
-                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-                "{issues:?}"
+                !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+                "{ids:?}"
             );
         }
     }
@@ -1637,7 +1695,7 @@ fn matrix_conversion_firewall_alias_corpus_sources() {
                 "/../../corpus/behavior/matrix-conversio/matrix-alias-equal-en-rejects/main.fab"
             )),
             "en",
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
         (
             include_str!(concat!(
@@ -1645,7 +1703,7 @@ fn matrix_conversion_firewall_alias_corpus_sources() {
                 "/../../corpus/behavior/matrix-conversio/matrix-alias-mismatch-la-rejects/main.fab"
             )),
             "la",
-            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
         ),
     ];
     for (fixture, locale, expected) in cases {
@@ -1658,17 +1716,17 @@ fn matrix_conversion_firewall_alias_corpus_sources() {
             .expect("locale pack"),
         );
         let result = test_support::analyze_source_with_config(source, config);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert!(issues.contains(&expected), "{issues:?}");
-        if expected == "matrix_conversion_shape_mismatch" {
+        assert!(ids.contains(&expected), "{ids:?}");
+        if expected == DiagnosticId::MatrixConversionShapeMismatch {
             assert!(
-                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-                "{issues:?}"
+                !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+                "{ids:?}"
             );
         }
     }
@@ -1714,7 +1772,7 @@ fn matrix_conversion_firewall_typed_declarations() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-declaration-equal-la-rejects/main.fab"
             )),
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
         (
             "la",
@@ -1722,7 +1780,7 @@ fn matrix_conversion_firewall_typed_declarations() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-declaration-mismatch-la-rejects/main.fab"
             )),
-            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
         ),
         (
             "en",
@@ -1730,7 +1788,7 @@ fn matrix_conversion_firewall_typed_declarations() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-declaration-equal-en-rejects/main.fab"
             )),
-            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
         ),
         (
             "en",
@@ -1738,7 +1796,7 @@ fn matrix_conversion_firewall_typed_declarations() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../corpus/behavior/matrix-conversio/matrix-declaration-mismatch-en-rejects/main.fab"
             )),
-            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
         ),
     ];
     for (locale, fixture, expected) in cases {
@@ -1751,17 +1809,17 @@ fn matrix_conversion_firewall_typed_declarations() {
             .expect("locale pack"),
         );
         let result = test_support::analyze_source_with_config(source, config);
-        let issues: Vec<_> = result
+        let ids: Vec<_> = result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .filter_map(test_support::issue)
+            .filter_map(|d| d.diagnostic_id)
             .collect();
-        assert!(issues.contains(&expected), "{locale}: {issues:?}");
-        if expected == "matrix_conversion_shape_mismatch" {
+        assert!(ids.contains(&expected), "{locale}: {ids:?}");
+        if expected == DiagnosticId::MatrixConversionShapeMismatch {
             assert!(
-                !issues.contains(&"matrix_conversion_requires_shaped_arrow"),
-                "{locale}: {issues:?}"
+                !ids.contains(&DiagnosticId::MatrixConversionRequiresShapedArrow),
+                "{locale}: {ids:?}"
             );
         }
     }
@@ -1778,9 +1836,9 @@ fn shaped_conversion_scalar_legality_baseline() {
     ] {
         test_support::assert_accepts_la(source);
     }
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio convert(f32 x) → i32 { redde x ↦ i32 via trunc }",
-        "failable_conversio_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -1802,9 +1860,9 @@ fn flat_literal_adopting_element_converts_to_rank_two_tensor() {
 #[test]
 fn flat_literal_non_adopting_cells_still_refuse() {
     for target_rank in ["tensor<f32, [2]>", "tensor<f32, [2, 2]>"] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("incipit {{ sit {target_rank} p ← [\"quattro\"] ↦ {target_rank} }}"),
-            "lista_to_tensor_element_mismatch",
+            radix_diagnostics::DiagnosticId::ListToTensorElementMismatch,
         );
     }
 }
@@ -1813,22 +1871,22 @@ fn flat_literal_non_adopting_cells_still_refuse() {
 /// a named float list does not adopt a narrower element through `↦ tensor`.
 #[test]
 fn named_float_list_to_narrower_tensor_refuses() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit {\n  sit lista<fractus> xs ← [1.0, 2.0, 3.0, 4.0]\n  sit _ t ← xs ↦ tensor<f32, [2, 2]>\n}",
-        "lista_to_tensor_element_mismatch",
+        radix_diagnostics::DiagnosticId::ListToTensorElementMismatch,
     );
 }
 
 #[test]
 fn integer_conversion_facts_preserve_signed_width_boundaries() {
     test_support::assert_accepts_la("functio widen(u8 x) → u16 { redde x ∷ u16 }");
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio narrow(u16 x) → u8 { redde x ∷ u8 }",
-        "numeric_ascription_requires_conversion",
+        radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio narrow(u64 x) → i64 { redde x ∷ i64 }",
-        "numeric_ascription_requires_conversion",
+        radix_diagnostics::DiagnosticId::NumericAscriptionRequiresConversion,
     );
 }
 
@@ -1848,7 +1906,10 @@ fn verte_integer_literal_rejects_aggregate_targets() {
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{source}: {errors:?}");
         assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM011");
-        assert_eq!(errors[0].issue(), Some("verte_source_not_constructor"));
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::VerteSourceNotConstructor)
+        );
     }
     test_support::assert_accepts_la("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }");
 }

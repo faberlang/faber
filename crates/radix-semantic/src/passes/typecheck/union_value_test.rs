@@ -214,9 +214,16 @@ incipit {
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| { d.is_error() && matches!(d.issue(), Some("unknown_variant")) }),
+        diagnostics.iter().any(|d| {
+            d.is_error()
+                && matches!(
+                    d.diagnostic_id,
+                    Some(
+                        radix_diagnostics::DiagnosticId::UnknownVariant
+                            | radix_diagnostics::DiagnosticId::LowerUnknownVariant
+                    )
+                )
+        }),
         "expected an unknown-variant error for a missing imported variant value, got: {diagnostics:?}"
     );
 }

@@ -15,22 +15,17 @@ use super::{Resolver, TypeTable, resolve};
 use crate::passes::collect;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{Primitive, SemanticErrorKind, SymbolKind, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_parser::parse;
 
 fn expect_structured_error<'a>(
     errors: &'a [crate::SemanticError],
     kind: SemanticErrorKind,
-    issue: &str,
+    id: DiagnosticId,
 ) -> &'a crate::SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(id))
         .expect("structured resolve diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -42,12 +37,12 @@ fn expect_structured_error<'a>(
 fn expect_diagnostic<'a>(
     diagnostics: &'a [crate::SemanticError],
     code: &str,
-    label: &str,
+    id: DiagnosticId,
 ) -> &'a crate::SemanticError {
     let diag = diagnostics
         .iter()
-        .find(|d| crate::semantic_spec(d.kind).code == code && d.issue() == Some(label))
-        .unwrap_or_else(|| panic!("diagnostic {code}.{label} not found"));
+        .find(|d| crate::semantic_spec(d.kind).code == code && d.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("diagnostic {code}.{id:?} not found"));
     assert!(
         args_have_no_legacy_message(&diag.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -55,17 +50,20 @@ fn expect_diagnostic<'a>(
     diag
 }
 
-fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::SemanticError> {
+fn compile_and_expect(source: &str, code: &str, id: DiagnosticId) -> Vec<crate::SemanticError> {
     let result = crate::test_support::analyze_source_la(source);
     if code.starts_with("PARSE") {
         assert!(
-            result.diagnostics.iter().any(|d| d.issue() == Some(label)),
-            "parse diagnostic {code}.{label} not found: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "parse diagnostic {code}.{id:?} not found: {:?}",
             result.diagnostics
         );
         return result.diagnostics.clone();
     }
-    expect_diagnostic(&result.diagnostics, code, label);
+    expect_diagnostic(&result.diagnostics, code, id);
     result.diagnostics.clone()
 }
 
@@ -277,12 +275,12 @@ fn duplicate_visible_name_raises_schema_duplicate_visible() {
             columna bivalens nomen
         }",
         "SEM005",
-        "schema_duplicate_visible",
+        DiagnosticId::SchemaDuplicateVisible,
     );
     assert_eq!(
         result
             .iter()
-            .filter(|d| d.issue() == Some("schema_duplicate_visible"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::SchemaDuplicateVisible))
             .count(),
         1,
         "exactly one duplicate-visible issue expected"
@@ -299,12 +297,12 @@ fn duplicate_source_name_raises_schema_duplicate_source() {
             columna textus plenum
         }",
         "SEM005",
-        "schema_duplicate_source",
+        DiagnosticId::SchemaDuplicateSource,
     );
     assert_eq!(
         result
             .iter()
-            .filter(|d| d.issue() == Some("schema_duplicate_source"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::SchemaDuplicateSource))
             .count(),
         1,
         "exactly one duplicate-source issue expected"
@@ -319,13 +317,13 @@ fn unknown_column_type_raises_schema_unknown_type() {
             columna IgnotaRes nomen
         }",
         "SEM002",
-        "schema_unknown_type",
+        DiagnosticId::SchemaUnknownType,
     );
     let diag = result
         .iter()
-        .find(|d| d.issue() == Some("schema_unknown_type"))
+        .find(|d| d.diagnostic_id == Some(DiagnosticId::SchemaUnknownType))
         .expect("schema_unknown_type diagnostic");
-    assert_eq!(diag.issue(), Some("schema_unknown_type"));
+    assert_eq!(diag.diagnostic_id, Some(DiagnosticId::SchemaUnknownType));
 }
 
 #[test]
@@ -344,12 +342,12 @@ fn rejections_raise_semantically_with_structured_issues() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        "schema_duplicate_source",
+        DiagnosticId::SchemaDuplicateSource,
     );
     expect_structured_error(
         &errors,
         SemanticErrorKind::TypeUndefined,
-        "schema_unknown_type",
+        DiagnosticId::SchemaUnknownType,
     );
 }
 
@@ -365,12 +363,12 @@ fn nested_schema_column_raises_schema_nested_column() {
             columna A interior
         }",
         "SEM008",
-        "schema_nested_column",
+        DiagnosticId::SchemaNestedColumn,
     );
     assert_eq!(
         result
             .iter()
-            .filter(|d| d.issue() == Some("schema_nested_column"))
+            .filter(|d| d.diagnostic_id == Some(DiagnosticId::SchemaNestedColumn))
             .count(),
         1,
         "exactly one nested-column issue expected"
@@ -388,7 +386,7 @@ fn method_member_raises_pinned_schema_method_key() {
             functio f() → vacuum {}
         }",
         "PARSE010",
-        "schema_method",
+        DiagnosticId::SchemaMethod,
     );
 }
 
@@ -396,7 +394,11 @@ fn method_member_raises_pinned_schema_method_key() {
 fn inheritance_syntax_raises_pinned_schema_inheritance_key() {
     // `sub`/`implet` inheritance syntax on a schema is rejected at parse time
     // with the pinned `schema_inheritance` issue identity.
-    compile_and_expect("schema S sub T { }", "PARSE010", "schema_inheritance");
+    compile_and_expect(
+        "schema S sub T { }",
+        "PARSE010",
+        DiagnosticId::SchemaInheritance,
+    );
 }
 
 // =============================================================================
@@ -420,7 +422,11 @@ fn bare_series_keyword_anchors_unregressed() {
         "bare series must stay unregressed, got {hard:?}"
     );
 
-    compile_and_expect("typus Bad = series<numerus>", "SEM008", "series_params");
+    compile_and_expect(
+        "typus Bad = series<numerus>",
+        "SEM008",
+        DiagnosticId::SeriesParams,
+    );
 }
 
 #[test]

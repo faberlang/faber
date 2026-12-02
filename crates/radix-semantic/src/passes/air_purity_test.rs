@@ -6,6 +6,7 @@
 
 use crate::test_support::args_have_no_legacy_message;
 use crate::{PassConfig, SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn analyze(source: &str) -> Vec<crate::SemanticError> {
@@ -47,12 +48,14 @@ fn assert_no_typecheck_error(diagnostics: &[SemanticError]) {
 /// (`immutable_second_assignment`). Neither can skip the AIR passes.
 fn is_post_air_only(err: &SemanticError) -> bool {
     matches!(
-        (err.kind, err.issue()),
-        (SemanticErrorKind::ModeMismatch, Some("tensor_view_escape"))
-            | (
-                SemanticErrorKind::ImmutableAssignment,
-                Some("immutable_second_assignment")
-            )
+        (err.kind, err.diagnostic_id),
+        (
+            SemanticErrorKind::ModeMismatch,
+            Some(DiagnosticId::TensorViewEscape)
+        ) | (
+            SemanticErrorKind::ImmutableAssignment,
+            Some(DiagnosticId::ImmutableSecondAssignment)
+        )
     )
 }
 
@@ -65,13 +68,14 @@ fn air_errors(source: &str) -> Vec<crate::SemanticError> {
         .collect()
 }
 
-fn expect_air_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a SemanticError {
+fn expect_air_diagnostic<'a>(
+    errors: &'a [SemanticError],
+    expected: DiagnosticId,
+) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
+            err.diagnostic_id == Some(expected)
                 && err
                     .args
                     .iter()
@@ -97,11 +101,11 @@ functio combine(lista<fractus> x) → lista<fractus> {
 }
 "#;
     let errors = analyze(source);
-    assert!(errors.iter().any(|err| {
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")
-    }));
+    assert!(
+        errors.iter().any(|err| {
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownMethod)
+        })
+    );
     assert!(
         !errors
             .iter()
@@ -121,11 +125,11 @@ functio combine(fractus x) → fractus {
 }
 "#;
     let errors = analyze(source);
-    assert!(errors.iter().any(|err| {
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")
-    }));
+    assert!(
+        errors.iter().any(|err| {
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownMethod)
+        })
+    );
     assert!(
         !errors
             .iter()
@@ -145,7 +149,7 @@ functio loss(tensor<f32, [8]> a) → f32 {
 }
 "#,
     );
-    expect_air_issue(&errors, "reducta_expression_unsupported");
+    expect_air_diagnostic(&errors, DiagnosticId::ReductionExpressionUnsupported);
 }
 
 #[test]
@@ -161,8 +165,8 @@ functio loss(numerus x) → numerus {
 "#,
     );
 
-    expect_air_issue(&errors, "mutable_varia");
-    expect_air_issue(&errors, "assignment_mutation");
+    expect_air_diagnostic(&errors, DiagnosticId::MutableMut);
+    expect_air_diagnostic(&errors, DiagnosticId::AssignmentMutation);
 }
 
 #[test]
@@ -179,7 +183,7 @@ functio send() → sermo {
 "#,
     );
 
-    expect_air_issue(&errors, "expression_ad");
+    expect_air_diagnostic(&errors, DiagnosticId::ExpressionAd);
 }
 
 #[test]
@@ -197,8 +201,8 @@ functio fail(bivalens bad) → numerus ⇥ textus {
 "#,
     );
 
-    expect_air_issue(&errors, "iace");
-    expect_air_issue(&errors, "mori");
+    expect_air_diagnostic(&errors, DiagnosticId::Throw);
+    expect_air_diagnostic(&errors, DiagnosticId::Panic);
 }
 
 #[test]
@@ -270,7 +274,7 @@ functio loss(tf32[2, 2] x) → fractus {
 "#,
     );
 
-    expect_air_issue(&errors, "non_air_call");
+    expect_air_diagnostic(&errors, DiagnosticId::NotAirCall);
 }
 
 #[test]
@@ -288,7 +292,7 @@ functio loss(tf32[2, 2] x) → tf32[2, 2] {
 "#,
     );
 
-    expect_air_issue(&errors, "non_air_call");
+    expect_air_diagnostic(&errors, DiagnosticId::NotAirCall);
 }
 
 #[test]
@@ -437,7 +441,7 @@ functio loss(numerus x) → numerus {
 "#,
     );
 
-    expect_air_issue(&errors, "non_air_call");
+    expect_air_diagnostic(&errors, DiagnosticId::NotAirCall);
 }
 
 // ---------------------------------------------------------------------------
@@ -493,7 +497,7 @@ functio forward(tf32[2, 2] x) → tf32[2, 2] {
 "#,
     );
 
-    expect_air_issue(&errors, "kernel_device_function");
+    expect_air_diagnostic(&errors, DiagnosticId::KernelDeviceFunction);
 }
 
 #[test]
@@ -511,8 +515,8 @@ functio loss(numerus x) → numerus ⇥ textus {
 "#,
     );
 
-    expect_air_issue(&errors, "mutable_varia");
-    expect_air_issue(&errors, "assignment_mutation");
+    expect_air_diagnostic(&errors, DiagnosticId::MutableMut);
+    expect_air_diagnostic(&errors, DiagnosticId::AssignmentMutation);
 }
 
 // ---------------------------------------------------------------------------
@@ -761,7 +765,7 @@ functio d(bivalens bad) → numerus {
 }
 "#,
     );
-    expect_air_issue(&handled, "recovery_type_mismatch");
+    expect_air_diagnostic(&handled, DiagnosticId::RecoveryTypeMismatch);
 
     // Per-arm form: the then arm completes with a number value, so the
     // recovery arm must resolve to the same value type.
@@ -777,7 +781,7 @@ functio e(bivalens bad) → numerus {
 }
 "#,
     );
-    expect_air_issue(&then_catch, "recovery_type_mismatch");
+    expect_air_diagnostic(&then_catch, DiagnosticId::RecoveryTypeMismatch);
 }
 
 #[test]
@@ -799,7 +803,7 @@ functio f(bivalens bad) → numerus ⇥ textus {
 "#,
     );
 
-    expect_air_issue(&errors, "rethrow_in_recovery");
+    expect_air_diagnostic(&errors, DiagnosticId::RethrowInRecovery);
 }
 
 #[test]
@@ -819,7 +823,7 @@ functio d(numerus n) → numerus {
 }
 "#,
     );
-    expect_air_issue(&dum, "dum_loop");
+    expect_air_diagnostic(&dum, DiagnosticId::WhileLoop);
 
     let itera = air_errors(
         r#"
@@ -833,7 +837,7 @@ functio e(numerus n) → numerus {
 }
 "#,
     );
-    expect_air_issue(&itera, "itera_loop");
+    expect_air_diagnostic(&itera, DiagnosticId::ForLoopLoop);
 }
 
 #[test]
@@ -847,7 +851,7 @@ functio f(numerus x) → numerus ⇥ textus {
 }
 "#,
     );
-    expect_air_issue(&iace, "iace");
+    expect_air_diagnostic(&iace, DiagnosticId::Throw);
 
     let conversio = air_errors(
         r#"
@@ -858,7 +862,7 @@ functio g() → numerus {
 }
 "#,
     );
-    expect_air_issue(&conversio, "runtime_conversion");
+    expect_air_diagnostic(&conversio, DiagnosticId::RuntimeConversion);
 
     let optional = air_errors(
         r#"
@@ -869,7 +873,7 @@ functio h() → numerus ∪ nihil {
 }
 "#,
     );
-    expect_air_issue(&optional, "optional_null_chain");
+    expect_air_diagnostic(&optional, DiagnosticId::OptionalNullChain);
 }
 
 #[test]
@@ -895,7 +899,7 @@ functio loop_with_handler() → f32 {
 "#,
     );
 
-    let err = expect_air_issue(&errors, "itera_loop");
+    let err = expect_air_diagnostic(&errors, DiagnosticId::ForLoopLoop);
     assert!(
         err.args
             .iter()
@@ -922,7 +926,7 @@ functio loss(tf32[2, 2] x) → numerus {
 "#,
     );
 
-    let err = expect_air_issue(&errors, "method_call");
+    let err = expect_air_diagnostic(&errors, DiagnosticId::MethodCall);
     assert!(
         err.args
             .iter()
@@ -960,19 +964,15 @@ functio in_region(textus s, bivalens bad) → numerus {
 "#,
     );
 
-    expect_air_issue(&errors, "runtime_conversion");
+    expect_air_diagnostic(&errors, DiagnosticId::RuntimeConversion);
     for cause in [
-        "recoverable_handler",
-        "conditional_recovery",
-        "recovery_type_mismatch",
-        "rethrow_in_recovery",
+        DiagnosticId::RecoverableHandler,
+        DiagnosticId::RecoveryTypeMismatch,
+        DiagnosticId::RethrowInRecovery,
     ] {
         assert!(
-            !errors.iter().any(|err| err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == cause)),
-            "handler cause {cause} must stay distinct from the conversion decline: {errors:?}"
+            !errors.iter().any(|err| err.diagnostic_id == Some(cause)),
+            "handler cause {cause:?} must stay distinct from the conversion decline: {errors:?}"
         );
     }
 }
@@ -994,7 +994,13 @@ functio grid(numerus m, numerus n) → numerus {
     assert!(
         !diagnostics
             .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+            .any(|error| error.kind == SemanticErrorKind::LoweringError),
+        "nested clauses must reach AIR checks without lowering refusal: {diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error.kind == SemanticErrorKind::AirPurityViolation),
         "nested clauses must reach AIR checks: {diagnostics:?}"
     );
 }
@@ -1048,13 +1054,12 @@ functio sum(numerus a, numerus b) → numerus {
 }
 "#,
     );
-    expect_air_issue(&errors, "air_store_not_proven");
-    expect_air_issue(&errors, "air_integer_range_unproven");
+    expect_air_diagnostic(&errors, DiagnosticId::AirStoreNotProven);
+    expect_air_diagnostic(&errors, DiagnosticId::AirIntegerRangeUnproven);
     assert!(
-        !errors.iter().any(|err| err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "runtime_conversion")),
+        !errors.iter().any(
+            |err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RuntimeConversion)
+        ),
         "an implicit store is not a runtime_conversion decline: {errors:?}"
     );
 }
@@ -1069,17 +1074,13 @@ functio narrow(i16 a, i16 b) → u8 {
 }
 "#,
     );
-    expect_air_issue(&errors, "air_store_not_proven");
+    expect_air_diagnostic(&errors, DiagnosticId::AirStoreNotProven);
 }
 
 // air2: range facts that hold on every path prove bounded index arithmetic.
 
-fn has_air_issue(errors: &[crate::SemanticError], issue: &str) -> bool {
-    errors.iter().any(|err| {
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_air_diagnostic(errors: &[crate::SemanticError], expected: DiagnosticId) -> bool {
+    errors.iter().any(|err| err.diagnostic_id == Some(expected))
 }
 
 #[test]
@@ -1100,12 +1101,15 @@ functio pick(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> ⇥ textus {
 }
 "#,
     );
-    for issue in [
-        "air_integer_range_unproven",
-        "air_store_not_proven",
-        "itera_loop",
+    for expected in [
+        DiagnosticId::AirIntegerRangeUnproven,
+        DiagnosticId::AirStoreNotProven,
+        DiagnosticId::ForLoopLoop,
     ] {
-        assert!(!has_air_issue(&errors, issue), "{issue}: {errors:?}");
+        assert!(
+            !has_air_diagnostic(&errors, expected),
+            "{expected:?}: {errors:?}"
+        );
     }
 }
 
@@ -1120,7 +1124,7 @@ functio pick(numerus a, numerus b) → numerus {
 }
 "#,
     );
-    expect_air_issue(&errors, "air_integer_range_unproven");
+    expect_air_diagnostic(&errors, DiagnosticId::AirIntegerRangeUnproven);
 }
 
 #[test]
@@ -1139,8 +1143,8 @@ functio pick(numerus n, numerus m) → numerus {
 "#,
     );
     assert!(
-        has_air_issue(&errors, "air_integer_range_unproven")
-            || has_air_issue(&errors, "itera_loop"),
+        has_air_diagnostic(&errors, DiagnosticId::AirIntegerRangeUnproven)
+            || has_air_diagnostic(&errors, DiagnosticId::ForLoopLoop),
         "{errors:?}"
     );
 }
@@ -1165,8 +1169,8 @@ functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
     );
     // The unproven store inside the loop body makes the unroll decline it.
     assert!(
-        has_air_issue(&errors, "itera_loop")
-            || has_air_issue(&errors, "air_integer_range_unproven"),
+        has_air_diagnostic(&errors, DiagnosticId::ForLoopLoop)
+            || has_air_diagnostic(&errors, DiagnosticId::AirIntegerRangeUnproven),
         "{errors:?}"
     );
 }
@@ -1220,7 +1224,7 @@ functio total(tf32[4] x) → fractus {
 }
 "#,
     );
-    expect_air_issue(&errors, "reducta_expression_unsupported");
+    expect_air_diagnostic(&errors, DiagnosticId::ReductionExpressionUnsupported);
 }
 
 fn imported_air_test_interface(mark_air: bool) -> crate::file_interface::FileInterface {
@@ -1357,11 +1361,12 @@ functio loss(fractus a) → fractus {
 "#,
         false,
     );
-    expect_air_issue(&errors, "non_air_call");
+    expect_air_diagnostic(&errors, DiagnosticId::NotAirCall);
     let non_air_count = errors
         .iter()
         .filter(|err| {
-            err.kind == SemanticErrorKind::AirPurityViolation && err.issue() == Some("non_air_call")
+            err.kind == SemanticErrorKind::AirPurityViolation
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NotAirCall)
         })
         .count();
     assert_eq!(non_air_count, 2, "expected both calls rejected: {errors:?}");

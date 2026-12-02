@@ -27,7 +27,7 @@
 
 use std::collections::BTreeMap;
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_hir::HirStatementKind;
 use radix_lexer::Span;
 use radix_parser::parse;
@@ -188,15 +188,24 @@ pub fn entry_local_tys(result: &AnalyzedFixture) -> Vec<TypeId> {
         .collect()
 }
 
-/// Borrow the first named `issue` argument, or return `None` when absent.
-/// No diagnostic-kind or severity check is performed. If an issue argument repeats, only
-/// its first value is observed; later duplicates cannot satisfy an issue assertion.
+/// Whether `err` carries the central-registry [`DiagnosticId`].
 #[must_use]
-pub fn issue(err: &SemanticError) -> Option<&str> {
+pub fn has_id(err: &SemanticError, id: DiagnosticId) -> bool {
+    err.diagnostic_id == Some(id)
+}
+
+/// Whether `err` has an argument with the exact name and value.
+#[must_use]
+pub fn has_arg(err: &SemanticError, name: &str, value: &str) -> bool {
     err.args
         .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
+        .any(|arg| arg.name == name && arg.value == value)
+}
+
+/// Check that `err` carries `expected` and has no `legacy_message` argument.
+#[must_use]
+pub fn semantic_error_has_id(err: &SemanticError, expected: DiagnosticId) -> bool {
+    args_have_no_legacy_message(&err.args) && err.diagnostic_id == Some(expected)
 }
 
 /// Whether `args` contain no argument named `legacy_message`; empty arguments pass.
@@ -204,15 +213,6 @@ pub fn issue(err: &SemanticError) -> Option<&str> {
 #[must_use]
 pub fn args_have_no_legacy_message(args: &[DiagnosticArg]) -> bool {
     !args.iter().any(|arg| arg.name == "legacy_message")
-}
-
-/// Check that the first `issue` equals `expected` and no `legacy_message` argument exists.
-/// Does not require error severity, a particular diagnostic code, or an exact argument list.
-/// The rejection assertions below check severity themselves and do not invoke this stricter
-/// legacy-message guard.
-#[must_use]
-pub fn semantic_error_has_issue(err: &SemanticError, expected: &str) -> bool {
-    args_have_no_legacy_message(&err.args) && issue(err) == Some(expected)
 }
 
 /// Return the default zero-width byte span for a fixture without a meaningful source site.
@@ -332,12 +332,11 @@ pub fn assert_accepts_for_target_la(source: &str, target: Target) {
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
-/// Assert `la` analysis fails for `target` with an error diagnostic carrying `issue`.
+/// Assert `la` analysis fails for `target` with an error diagnostic carrying `expected`.
 ///
 /// # Panics
-/// Panics unless Latin analysis fails and an error has the requested first `issue`.
-/// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
-pub fn assert_rejects_with_issue_for_target_la(source: &str, target: Target, expected: &str) {
+/// Panics unless Latin analysis fails and an error carries `expected`.
+pub fn assert_rejects_with_id_for_target_la(source: &str, target: Target, expected: DiagnosticId) {
     let result = analyze_source_for_target_la(source, target);
     assert!(
         !result.is_ok(),
@@ -348,18 +347,18 @@ pub fn assert_rejects_with_issue_for_target_la(source: &str, target: Target, exp
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?} ({}), got: {:?}",
+        expected.code(),
         result.diagnostics
     );
 }
 
-/// Assert `la` analysis fails with an error diagnostic carrying `issue`.
+/// Assert `la` analysis fails with an error diagnostic carrying `expected`.
 ///
 /// # Panics
-/// Panics unless Latin analysis fails and an error has the requested first `issue`.
-/// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
-pub fn assert_rejects_with_issue_la(source: &str, expected: &str) {
+/// Panics unless Latin analysis fails and an error carries `expected`.
+pub fn assert_rejects_with_id_la(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -370,20 +369,22 @@ pub fn assert_rejects_with_issue_la(source: &str, expected: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?} ({}), got: {:?}",
+        expected.code(),
         result.diagnostics
     );
 }
 
-/// Assert `la` analysis fails with an error diagnostic whose args equal `args`.
-///
-/// As in `assert_rejects_with_args`, this does not compare diagnostic kind or code.
+/// Assert `la` analysis fails with an error diagnostic carrying `expected` and matching non-`issue` `args`.
 ///
 /// # Panics
-/// Panics unless Latin analysis fails and an error has exactly `args`, including order and values.
-/// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
-pub fn assert_rejects_with_args_la(source: &str, args: &[DiagnosticArg]) {
+/// Panics unless Latin analysis fails and an error carries `expected` and non-`issue` args equal to `args`.
+pub fn assert_rejects_with_id_and_args_la(
+    source: &str,
+    expected: DiagnosticId,
+    args: &[DiagnosticArg],
+) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -391,30 +392,41 @@ pub fn assert_rejects_with_args_la(source: &str, args: &[DiagnosticArg]) {
         result.diagnostics
     );
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error() && err.args == args),
-        "expected diagnostic with args {args:?}, got: {:?}",
+        result.diagnostics.iter().any(|err| {
+            err.is_error()
+                && err.diagnostic_id == Some(expected)
+                && err
+                    .args
+                    .iter()
+                    .filter(|arg| arg.name != "issue")
+                    .eq(args.iter())
+        }),
+        "expected diagnostic {expected:?} ({}) with args {args:?}, got: {:?}",
+        expected.code(),
         result.diagnostics
     );
 }
 
-/// Assert `la` analysis emits a warning carrying `issue`.
+/// Assert `la` analysis emits a warning carrying `expected`.
 ///
 /// # Panics
-/// Panics unless a Latin-analysis warning has the requested first `issue`; errors may coexist.
-/// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
-pub fn assert_warns_with_issue_la(source: &str, expected: &str) {
+/// Panics unless a Latin-analysis warning carries `expected`; errors may coexist.
+pub fn assert_warns_with_id_la(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|err| !err.is_error() && issue(err) == Some(expected)),
-        "expected warning with issue {expected:?}, got: {:?}",
+            .any(|err| !err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected warning {expected:?} ({}), got: {:?}",
+        expected.code(),
         result.diagnostics
     );
+}
+
+/// `la` analysis-path alias of [`assert_rejects_with_id_la`].
+pub fn assert_analysis_rejects_with_id_la(source: &str, expected: DiagnosticId) {
+    assert_rejects_with_id_la(source, expected);
 }
 
 /// `la` analysis-path alias of [`assert_accepts_la`].
@@ -424,15 +436,6 @@ pub fn assert_warns_with_issue_la(source: &str, expected: &str) {
 /// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
 pub fn assert_analysis_accepts_la(source: &str) {
     assert_accepts_la(source);
-}
-
-/// `la` analysis-path alias of [`assert_rejects_with_issue_la`].
-///
-/// # Panics
-/// Panics under the same conditions as `assert_rejects_with_issue_la`.
-/// Latin wrappers can also panic on pack loading; parser invariant failures propagate.
-pub fn assert_analysis_rejects_with_issue_la(source: &str, expected: &str) {
-    assert_rejects_with_issue_la(source, expected);
 }
 
 /// Return Latin-analysis diagnostics in pipeline order, including warnings.

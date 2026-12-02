@@ -8,7 +8,8 @@
 //! Distinct storage (`ws.a` / `ws.b`) keeps sibling fields disjoint.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 const PRELUDE: &str = r#"
 class Pair {
@@ -83,18 +84,13 @@ main {{
     )
 }
 
-fn errors(functions: &str, body: &str) -> Vec<(SemanticErrorKind, String)> {
+fn errors(functions: &str, body: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(&program(functions, body))
         .result
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .map(|diagnostic| {
-            (
-                diagnostic.kind.clone(),
-                issue(diagnostic).unwrap_or_default().to_string(),
-            )
-        })
+        .map(|diagnostic| (diagnostic.kind.clone(), diagnostic.diagnostic_id))
         .collect()
 }
 
@@ -106,20 +102,22 @@ fn assert_accepts(functions: &str, body: &str) {
 fn assert_rejects_borrow(functions: &str, body: &str) {
     let found = errors(functions, body);
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::MutableBorrowConflict)
         }),
-        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
+        "expected SEM052 MutableBorrowConflict, got: {found:?}"
     );
 }
 
 fn assert_rejects_kernel(functions: &str, body: &str) {
     let found = errors(functions, body);
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected SEM057 kernel_argument_overlap, got: {found:?}"
+        "expected SEM057 KernelArgumentOverlap, got: {found:?}"
     );
 }
 
@@ -219,10 +217,11 @@ fn shared_literal_siblings_collide_through_region_borrows() {
         "    mut Pair p ← Pair { a = t, b = t }\n    mut mut tf32[2, 2] pa ← p.a\n    mut mut tf32[2, 2] pb ← p.b\n    pa ⇇ pb",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::MutableBorrowConflict && issue == "mutable_borrow_conflict"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::MutableBorrowConflict
+                && *id == Some(DiagnosticId::MutableBorrowConflict)
         }),
-        "expected SEM052 mutable_borrow_conflict, got: {found:?}"
+        "expected SEM052 MutableBorrowConflict, got: {found:?}"
     );
 }
 

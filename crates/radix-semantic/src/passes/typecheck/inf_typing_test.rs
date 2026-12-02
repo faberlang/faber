@@ -7,6 +7,7 @@
 
 use super::test_support::{self, entry_local_tys};
 use crate::types::{Primitive, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_types::NumericWidth::{self, I64, Inf, U64};
@@ -35,8 +36,8 @@ fn is_f64(decls: &str, expr: &str) -> bool {
     matches!(result.types.get(ty), Type::Primitive(Primitive::Float))
 }
 
-fn assert_rejects(source: &str, issue: &str) {
-    test_support::assert_rejects_with_issue_la(source, issue);
+fn assert_rejects(source: &str, expected: DiagnosticId) {
+    test_support::assert_rejects_with_id_la(source, expected);
 }
 
 fn in_function(decls: &str, body: &str) -> String {
@@ -76,12 +77,12 @@ fn a_literal_beyond_u64_is_out_of_range_everywhere_else() {
     for slot in ["_ ", "numerus ", "u64 ", "i64 ", "u8 "] {
         assert_rejects(
             &format!("incipit {{\nsit {slot}x ← {TWO_TO_64}\nnota x\n}}\n"),
-            "numerus_literal_out_of_range",
+            DiagnosticId::IntLiteralOutOfRange,
         );
     }
     assert_rejects(
         &format!("incipit {{\nnota {TWO_TO_64}\n}}\n"),
-        "numerus_literal_out_of_range",
+        DiagnosticId::IntLiteralOutOfRange,
     );
 }
 
@@ -89,11 +90,11 @@ fn a_literal_beyond_u64_is_out_of_range_everywhere_else() {
 fn a_constant_expression_beyond_every_64_bit_type_is_out_of_range_unless_an_inf_takes_it() {
     assert_rejects(
         "incipit {\nnota 2 ⇐ 200\n}\n",
-        "numerus_literal_out_of_range",
+        DiagnosticId::IntLiteralOutOfRange,
     );
     assert_rejects(
         &format!("incipit {{\nsit _ x ← {TWO_TO_64} + 1\nnota x\n}}\n"),
-        "numerus_literal_out_of_range",
+        DiagnosticId::IntLiteralOutOfRange,
     );
     test_support::assert_accepts_la("incipit {\nsit inf x ← 2 ⇐ 200\nnota x\n}\n");
     test_support::assert_accepts_la(&format!(
@@ -109,7 +110,7 @@ fn a_constant_expression_beyond_every_64_bit_type_is_out_of_range_unless_an_inf_
 fn a_constant_beyond_u64_beside_a_bounded_operand_is_out_of_range() {
     assert_rejects(
         &format!("incipit {{\nsit u8 b ← 1\nnota b + {TWO_TO_64}\n}}\n"),
-        "numerus_literal_out_of_range",
+        DiagnosticId::IntLiteralOutOfRange,
     );
 }
 
@@ -128,7 +129,7 @@ fn a_big_literal_in_a_float_slot_follows_the_float_constant_rule() {
     ));
     assert_rejects(
         "incipit {\nsit f32 f ← 10000000000000000000000000000000000000000\nnota f\n}\n",
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
     );
 }
 
@@ -233,7 +234,7 @@ fn a_bounded_operand_expression_keeps_the_64_bit_cap() {
 fn u64_with_a_signed_operand_is_still_an_error_with_both_fixes() {
     assert_rejects(
         "functio f(u64 a, i8 b) → numerus { sit _ r ← a + b\nredde 0 }\n",
-        "u64_signed_arithmetic_requires_conversion",
+        DiagnosticId::U64SignedArithmeticRequiresConversion,
     );
     // `a ↦ inf` is the lossless fix the ruling names.
     test_support::assert_accepts_la(
@@ -296,7 +297,7 @@ fn inf_compares_by_value_against_every_numeric_family() {
 fn inf_equality_stays_exact_type() {
     assert_rejects(
         "functio f(inf a, u64 b) → bivalens { redde a ≡ b }\n",
-        "equality_exact_types_required",
+        DiagnosticId::EqualityExactTypesRequired,
     );
     test_support::assert_accepts_la("functio f(inf a, inf b) → bivalens { redde a ≡ b }\n");
     // An untyped constant compares by value.
@@ -362,7 +363,7 @@ fn a_constant_into_a_word_slot_beyond_u64_follows_the_slot_policy() {
 fn a_constant_expression_beyond_a_bounded_trapping_slot_is_a_compile_error() {
     assert_rejects(
         "incipit {\nsit u8 x ← 2 ⇐ 200\nnota x\n}\n",
-        "store_constant_out_of_range",
+        DiagnosticId::StoreConstantOutOfRange,
     );
 }
 
@@ -386,7 +387,7 @@ fn inf_into_a_bounded_trapping_integer_is_failable() {
     for target in ["u8", "i64", "u64", "numerus"] {
         assert_rejects(
             &conversion("inf a", target, &format!("a ↦ {target}")),
-            "failable_conversio_requires_handler",
+            DiagnosticId::FailableConversionRequiresHandler,
         );
         test_support::assert_accepts_la(&conversion("inf a", target, &format!("a ↦ {target} ⊥ 0")));
     }
@@ -411,14 +412,14 @@ fn inf_into_a_float_never_fails() {
 fn a_float_into_inf_fails_only_at_nan_and_infinity() {
     assert_rejects(
         &conversion("fractus a", "inf", "a ↦ inf via trunc"),
-        "failable_conversio_requires_handler",
+        DiagnosticId::FailableConversionRequiresHandler,
     );
     test_support::assert_accepts_la(&conversion("fractus a", "inf", "a ↦ inf via trunc ⊥ 0"));
     // A finite constant is proven.
     test_support::assert_accepts_la(&conversion("numerus a", "inf", "3.5 ↦ inf via trunc"));
     assert_rejects(
         &conversion("numerus a", "inf", "∞ ↦ inf via trunc"),
-        "failable_conversio_requires_handler",
+        DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -427,7 +428,7 @@ fn d64_into_inf_never_fails_and_inf_into_d64_is_checked() {
     test_support::assert_accepts_la(&conversion("d64 a", "inf", "a ↦ inf via half_even"));
     assert_rejects(
         &conversion("inf a", "d64", "a ↦ d64"),
-        "failable_conversio_requires_handler",
+        DiagnosticId::FailableConversionRequiresHandler,
     );
     test_support::assert_accepts_la(&conversion("inf a", "d64", "a ↦ d64 ⊥ 0"));
     test_support::assert_accepts_la(&conversion("numerus a", "d64", "5 ↦ d64"));
@@ -437,7 +438,7 @@ fn d64_into_inf_never_fails_and_inf_into_d64_is_checked() {
 fn text_into_inf_is_failable_and_inf_into_text_is_total() {
     assert_rejects(
         &conversion("textus a", "inf", "a ↦ inf"),
-        "failable_conversio_requires_handler",
+        DiagnosticId::FailableConversionRequiresHandler,
     );
     test_support::assert_accepts_la(&conversion("textus a", "inf", "a ↦ inf ⊥ 0"));
     test_support::assert_accepts_la(&conversion("inf a", "textus", "a ↦ textus"));
@@ -460,16 +461,16 @@ fn inf_converts_to_and_from_bytes_through_an_endian_hint() {
     // Without an endian hint there is no meaning, exactly as for every width.
     assert_rejects(
         &conversion("inf a", "lista<b8>", "a ↦ lista<b8>"),
-        "numeric_to_octeti_unspecified",
+        DiagnosticId::NumericToBytesUnspecified,
     );
     assert_rejects(
         &conversion("lista<b8> a", "inf", "a ↦ inf"),
-        "octeti_to_numerus_unspecified",
+        DiagnosticId::BytesToIntUnspecified,
     );
     // A bounded width still has no byte encoding.
     assert_rejects(
         &conversion("u32 a", "lista<b8>", "a ↦ lista<b8> via be"),
-        "numeric_to_octeti_unspecified",
+        DiagnosticId::NumericToBytesUnspecified,
     );
 }
 
@@ -483,11 +484,11 @@ fn inf_and_value_convert_both_ways() {
 fn inf_has_no_bits_view() {
     assert_rejects(
         &conversion("inf a", "b32", "a ↦ b32"),
-        "bits_conversion_width_mismatch",
+        DiagnosticId::BitsConversionWidthMismatch,
     );
     assert_rejects(
         &conversion("b64 a", "inf", "a ↦ inf"),
-        "bits_conversion_width_mismatch",
+        DiagnosticId::BitsConversionWidthMismatch,
     );
 }
 
@@ -498,7 +499,7 @@ fn a_fact_ascription_widens_into_inf_and_holds_any_constant() {
     test_support::assert_accepts_la(&conversion("numerus a", "inf", "5 ∷ inf"));
     assert_rejects(
         &conversion("inf a", "u64", "a ∷ u64"),
-        "numeric_ascription_requires_conversion",
+        DiagnosticId::NumericAscriptionRequiresConversion,
     );
 }
 
@@ -507,7 +508,7 @@ fn a_conversion_into_a_float_of_a_constant_beyond_its_range_is_a_compile_error()
     // Ruling 20 for constants of any size: 10^40 is beyond f32, exact in f64.
     assert_rejects(
         "incipit {\nsit f32 f ← 10000000000000000000000000000000000000000 ↦ f32\nnota f\n}\n",
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
     );
 }
 
@@ -519,11 +520,11 @@ fn a_conversion_into_a_float_of_a_constant_beyond_its_range_is_a_compile_error()
 fn shift_and_potentia_counts_follow_the_existing_negative_rules_on_inf() {
     assert_rejects(
         &in_function("inf a", "sit _ r ← a ⇐ -1"),
-        "shift_count_negative",
+        DiagnosticId::ShiftCountNegative,
     );
     assert_rejects(
         &in_function("inf a", "sit _ r ← a.power(-1)"),
-        "power_exponent_negative",
+        DiagnosticId::PowerExponentNegative,
     );
 }
 

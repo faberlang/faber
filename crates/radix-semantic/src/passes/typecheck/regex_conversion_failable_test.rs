@@ -23,7 +23,11 @@ fn assert_unhandled(source: &str, expected_source: &str) {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .find(|err| {
+            err.is_error()
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler)
+        })
         .unwrap_or_else(|| panic!("expected {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(err.kind, crate::SemanticErrorKind::OperandTypesInvalid); // SEM011
     assert_eq!(arg(err, "source"), Some(expected_source));

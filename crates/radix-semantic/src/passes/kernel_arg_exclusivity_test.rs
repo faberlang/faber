@@ -9,7 +9,8 @@
 //! kernel) calls keep their call-scoped borrow behavior.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 const PRELUDE: &str = r"@ kernel
 @ public
@@ -128,13 +129,13 @@ main {{
     )
 }
 
-fn errors(body: &str) -> Vec<(SemanticErrorKind, String)> {
+fn errors(body: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(&program(body))
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
@@ -143,29 +144,30 @@ fn assert_accepts(body: &str) {
     assert!(found.is_empty(), "expected no error, got: {found:?}");
 }
 
-fn assert_rejects(body: &str, expected: &str) {
+fn assert_rejects(body: &str, expected: DiagnosticId) {
     let found = errors(body);
     assert!(
-        found.iter().any(|(_, issue)| issue == expected),
-        "expected issue {expected:?}, got: {found:?}"
+        found.iter().any(|(_, id)| *id == Some(expected)),
+        "expected {expected:?}, got: {found:?}"
     );
 }
 
 fn assert_rejects_overlap(body: &str) {
     let found = errors(body);
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+        "expected ModeMismatch/KernelArgumentOverlap, got: {found:?}"
     );
 }
 
-fn assert_lacks(body: &str, unwanted: &str) {
+fn assert_lacks(body: &str, unwanted: DiagnosticId) {
     let found = errors(body);
     assert!(
-        !found.iter().any(|(_, issue)| issue == unwanted),
-        "did not expect issue {unwanted:?}, got: {found:?}"
+        !found.iter().any(|(_, id)| *id == Some(unwanted)),
+        "did not expect {unwanted:?}, got: {found:?}"
     );
 }
 
@@ -175,19 +177,25 @@ fn assert_lacks(body: &str, unwanted: &str) {
 
 #[test]
 fn writable_after_the_same_tensor_is_rejected() {
-    assert_rejects("    k_read_write(mut g, g)", "kernel_argument_overlap");
+    assert_rejects(
+        "    k_read_write(mut g, g)",
+        DiagnosticId::KernelArgumentOverlap,
+    );
 }
 
 #[test]
 fn writable_before_the_same_tensor_is_rejected() {
-    assert_rejects("    k_write_read(g, mut g)", "kernel_argument_overlap");
+    assert_rejects(
+        "    k_write_read(g, mut g)",
+        DiagnosticId::KernelArgumentOverlap,
+    );
 }
 
 #[test]
 fn writable_after_an_alias_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    k_read_write(mut g, alias)",
-        "kernel_argument_overlap",
+        DiagnosticId::KernelArgumentOverlap,
     );
 }
 
@@ -195,7 +203,7 @@ fn writable_after_an_alias_is_rejected() {
 fn writable_before_an_alias_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    k_write_read(alias, mut g)",
-        "kernel_argument_overlap",
+        DiagnosticId::KernelArgumentOverlap,
     );
 }
 
@@ -205,7 +213,7 @@ fn two_writable_arguments_through_an_alias_are_rejected_once() {
     assert_eq!(
         found
             .iter()
-            .filter(|(_, issue)| issue == "kernel_argument_overlap")
+            .filter(|(_, id)| *id == Some(DiagnosticId::KernelArgumentOverlap))
             .count(),
         1,
         "one diagnostic for one overlapping pair, got: {found:?}"
@@ -216,7 +224,7 @@ fn two_writable_arguments_through_an_alias_are_rejected_once() {
 fn own_argument_overlapping_an_alias_is_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    k_own_read(own g, alias)",
-        "kernel_argument_overlap",
+        DiagnosticId::KernelArgumentOverlap,
     );
 }
 
@@ -224,7 +232,7 @@ fn own_argument_overlapping_an_alias_is_rejected() {
 fn two_own_arguments_sharing_storage_are_rejected() {
     assert_rejects(
         "    mut tf32[2, 2] alias ← g\n    k_two_own(own g, own alias)",
-        "kernel_argument_overlap",
+        DiagnosticId::KernelArgumentOverlap,
     );
 }
 
@@ -236,12 +244,12 @@ fn a_view_of_the_writable_argument_keeps_its_own_diagnostic() {
     assert!(
         found
             .iter()
-            .any(|(_, issue)| issue == "tensor_view_read_only"),
+            .any(|(_, id)| *id == Some(DiagnosticId::TensorViewReadOnly)),
         "{found:?}"
     );
     assert_lacks(
         "    k_read_write(mut g, g.transpose())",
-        "kernel_argument_overlap",
+        DiagnosticId::KernelArgumentOverlap,
     );
 }
 
@@ -262,7 +270,7 @@ fn ordinary_calls_keep_their_call_scoped_borrow_behavior() {
     // Writable-first keeps its borrow conflict on both kinds of call.
     assert_rejects(
         "    host_read_write(mut g, g)",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
@@ -283,10 +291,11 @@ fn local_bindings_of_same_record_field_are_rejected_in_kernel_call() {
         "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.a\n    add_two(fresh, mut pa, mut pb)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+        "expected ModeMismatch/KernelArgumentOverlap, got: {found:?}"
     );
 }
 
@@ -296,10 +305,11 @@ fn local_binding_of_record_field_overlaps_whole_record_in_kernel_call() {
         "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    let tf32[2, 2] a ← p.a\n    k_write_read(a, mut p.a)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+        "expected ModeMismatch/KernelArgumentOverlap, got: {found:?}"
     );
 }
 
@@ -309,10 +319,11 @@ fn call_result_record_field_bindings_stay_conservative_in_kernel_call() {
         "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← mk_pair(g, other)\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← p.b\n    add_two(fresh, mut pa, mut pb)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+        "expected ModeMismatch/KernelArgumentOverlap, got: {found:?}"
     );
 }
 
@@ -322,10 +333,11 @@ fn shared_storage_record_field_bindings_stay_conservative_in_kernel_call() {
         "    mut tf32[2, 2] other ← flat ↦ tf32[2, 2]\n    mut Pair p ← Pair { a = g, b = other }\n    mut Pair q ← p\n    mut tf32[2, 2] pa ← p.a\n    mut tf32[2, 2] pb ← q.b\n    add_two(fresh, mut pa, mut pb)",
     );
     assert!(
-        found.iter().any(|(kind, issue)| {
-            *kind == SemanticErrorKind::ModeMismatch && issue == "kernel_argument_overlap"
+        found.iter().any(|(kind, id)| {
+            *kind == SemanticErrorKind::ModeMismatch
+                && *id == Some(DiagnosticId::KernelArgumentOverlap)
         }),
-        "expected ModeMismatch/kernel_argument_overlap, got: {found:?}"
+        "expected ModeMismatch/KernelArgumentOverlap, got: {found:?}"
     );
 }
 
@@ -447,7 +459,7 @@ main {{
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect();
     assert!(found.is_empty(), "expected no error, got: {found:?}");
 }

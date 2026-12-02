@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 
 use crate::test_support;
 
@@ -85,10 +85,10 @@ fn function(circulus: &str, quadratum: &str) -> String {
 
 #[test]
 fn union_write_with_differing_member_visibility_is_rejected() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &function("@ interna\n    ", ""),
+        radix_diagnostics::DiagnosticId::UnionMemberVisibilityDiffers,
         &[
-            DiagnosticArg::new("issue", "union_member_visibility_differs"),
             DiagnosticArg::new("member", "nomen"),
             DiagnosticArg::new(
                 "detail",
@@ -259,15 +259,15 @@ fn analyze_importer(body: &str, same_package: bool) -> test_support::AnalyzedFix
     )
 }
 
-fn has_error_issue_with_args(
+fn has_error_id_with_args(
     result: &test_support::AnalyzedFixture,
-    issue: &str,
+    expected: DiagnosticId,
     member: &str,
     owner: &str,
 ) -> bool {
     result.diagnostics.iter().any(|err| {
         err.is_error()
-            && test_support::issue(err) == Some(issue)
+            && test_support::has_id(err, expected)
             && err
                 .args
                 .iter()
@@ -286,7 +286,7 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&read, "member_private_read", "secretum", "Arca"),
+        has_error_id_with_args(&read, DiagnosticId::MemberPrivateRead, "secretum", "Arca"),
         "{:?}",
         read.diagnostics
     );
@@ -296,7 +296,7 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&write, "member_private_write", "secretum", "Arca"),
+        has_error_id_with_args(&write, DiagnosticId::MemberPrivateWrite, "secretum", "Arca"),
         "{:?}",
         write.diagnostics
     );
@@ -306,7 +306,7 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&call, "member_private_call", "occulta", "Arca"),
+        has_error_id_with_args(&call, DiagnosticId::MemberPrivateCall, "occulta", "Arca"),
         "{:?}",
         call.diagnostics
     );
@@ -316,7 +316,12 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&construct, "member_private_construct", "secretum", "Arca"),
+        has_error_id_with_args(
+            &construct,
+            DiagnosticId::MemberPrivateConstruct,
+            "secretum",
+            "Arca"
+        ),
         "{:?}",
         construct.diagnostics
     );
@@ -326,7 +331,12 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&from_update, "member_private_construct", "secretum", "Arca"),
+        has_error_id_with_args(
+            &from_update,
+            DiagnosticId::MemberPrivateConstruct,
+            "secretum",
+            "Arca"
+        ),
         "{:?}",
         from_update.diagnostics
     );
@@ -336,7 +346,12 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
         true,
     );
     assert!(
-        has_error_issue_with_args(&from_empty, "member_private_construct", "secretum", "Arca"),
+        has_error_id_with_args(
+            &from_empty,
+            DiagnosticId::MemberPrivateConstruct,
+            "secretum",
+            "Arca"
+        ),
         "{:?}",
         from_empty.diagnostics
     );
@@ -349,7 +364,12 @@ fn imported_private_field_in_record_conversion_is_rejected() {
         true,
     );
     assert!(
-        has_error_issue_with_args(&to_genus, "member_private_construct", "secretum", "Arca"),
+        has_error_id_with_args(
+            &to_genus,
+            DiagnosticId::MemberPrivateConstruct,
+            "secretum",
+            "Arca"
+        ),
         "{:?}",
         to_genus.diagnostics
     );
@@ -359,7 +379,12 @@ fn imported_private_field_in_record_conversion_is_rejected() {
         true,
     );
     assert!(
-        has_error_issue_with_args(&to_record, "member_private_read", "secretum", "Arca"),
+        has_error_id_with_args(
+            &to_record,
+            DiagnosticId::MemberPrivateRead,
+            "secretum",
+            "Arca"
+        ),
         "{:?}",
         to_record.diagnostics
     );
@@ -381,7 +406,12 @@ fn imported_internal_members_and_construction_are_rejected_across_packages() {
         false,
     );
     assert!(
-        has_error_issue_with_args(&read, "member_interna_read", "domesticum", "Domestica"),
+        has_error_id_with_args(
+            &read,
+            DiagnosticId::MemberInternalRead,
+            "domesticum",
+            "Domestica"
+        ),
         "{:?}",
         read.diagnostics
     );
@@ -391,7 +421,12 @@ fn imported_internal_members_and_construction_are_rejected_across_packages() {
         false,
     );
     assert!(
-        has_error_issue_with_args(&write, "member_interna_write", "domesticum", "Domestica"),
+        has_error_id_with_args(
+            &write,
+            DiagnosticId::MemberInternalWrite,
+            "domesticum",
+            "Domestica"
+        ),
         "{:?}",
         write.diagnostics
     );
@@ -401,7 +436,12 @@ fn imported_internal_members_and_construction_are_rejected_across_packages() {
         false,
     );
     assert!(
-        has_error_issue_with_args(&call, "member_interna_call", "domestica", "Domestica"),
+        has_error_id_with_args(
+            &call,
+            DiagnosticId::MemberInternalCall,
+            "domestica",
+            "Domestica"
+        ),
         "{:?}",
         call.diagnostics
     );
@@ -411,9 +451,9 @@ fn imported_internal_members_and_construction_are_rejected_across_packages() {
         false,
     );
     assert!(
-        has_error_issue_with_args(
+        has_error_id_with_args(
             &construct,
-            "member_interna_construct",
+            DiagnosticId::MemberInternalConstruct,
             "domesticum",
             "Domestica"
         ),
@@ -426,9 +466,9 @@ fn imported_internal_members_and_construction_are_rejected_across_packages() {
         false,
     );
     assert!(
-        has_error_issue_with_args(
+        has_error_id_with_args(
             &from_update,
-            "member_interna_construct",
+            DiagnosticId::MemberInternalConstruct,
             "domesticum",
             "Domestica"
         ),
@@ -447,7 +487,12 @@ fn private_const_member_does_not_block_external_construction() {
 
     let const_read = analyze_importer("    nota arcae.Aperta.CLAVIS", true);
     assert!(
-        has_error_issue_with_args(&const_read, "member_private_read", "CLAVIS", "Aperta"),
+        has_error_id_with_args(
+            &const_read,
+            DiagnosticId::MemberPrivateRead,
+            "CLAVIS",
+            "Aperta"
+        ),
         "{:?}",
         const_read.diagnostics
     );

@@ -9,7 +9,8 @@
 //! Fixtures are written in the English surface.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 /// The fixtures are written in the English surface.
 fn analyze_en(source: &str) -> AnalyzedFixture {
@@ -21,14 +22,14 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
+fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: DiagnosticId) {
     let result = analyze_en(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.kind == kind && issue(d) == Some(expected)),
-        "expected {kind:?} issue {expected:?}, got: {:?}",
+            .any(|d| d.is_error() && d.kind == kind && d.diagnostic_id == Some(expected)),
+        "expected {kind:?} {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -46,6 +47,6 @@ fn sink_method_rejects_a_wider_item() {
     assert_rejects(
         "main {\n    mut list<string> xs ← []\n    xs.sink(1)\n}",
         SemanticErrorKind::TypeMismatch,
-        "argument_type_mismatch",
+        DiagnosticId::SemanticArgumentTypeMismatch,
     );
 }

@@ -18,7 +18,8 @@ fn copy_nonduplicable_args(source: &str) -> Vec<Vec<(String, String)>> {
         .filter(|err| {
             err.is_error()
                 && matches!(err.kind, SemanticErrorKind::CopyNonduplicable)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::CopyNonduplicableMember)
         })
         .map(|err| {
             err.args

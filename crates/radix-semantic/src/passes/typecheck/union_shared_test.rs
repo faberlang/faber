@@ -160,7 +160,7 @@ incipit {
 
 #[test]
 fn construction_requires_shared_fields() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             r"{SHAPE_ERROR}
 incipit {{
@@ -169,13 +169,13 @@ incipit {{
 }}
 "
         ),
-        "wrong_number_of_arguments",
+        radix_diagnostics::DiagnosticId::WrongNumberOfArguments,
     );
 }
 
 #[test]
 fn shared_field_assignment_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             r#"{SHAPE_ERROR}
 incipit {{
@@ -184,7 +184,7 @@ incipit {{
 }}
 "#
         ),
-        "assignment_to_commune_field",
+        radix_diagnostics::DiagnosticId::AssignmentToCommuneField,
     );
 }
 
@@ -214,10 +214,8 @@ functio boom() → shape.ShapeError {
 "#;
     let diagnostics = analyze_consumer(source).diagnostics.clone();
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.is_error()
-                && crate::test_support::issue(d) == Some("wrong_number_of_arguments")),
+        diagnostics.iter().any(|d| d.is_error()
+            && (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongNumberOfArguments)),
         "expected missing commune field to reject imported construction, got: {diagnostics:?}"
     );
 }

@@ -5,8 +5,6 @@ use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 use crate::{PassConfig, SemanticError, SemanticErrorKind, WarningKind};
 use radix_target::Target;
 
-const ISSUE: &str = "batch_host_sync";
-
 const KERNELS: &str = r"
 @ public
 kernel fill(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → void {
@@ -54,7 +52,10 @@ fn assert_fires(source: &str) {
     let warnings = warning_rows(source);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     let warning = &warnings[0];
-    assert_eq!(warning.issue(), Some(ISSUE));
+    assert_eq!(
+        warning.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::WarnBatchHostSync038)
+    );
     assert_eq!(arg(warning, "tensor"), Some("out"));
     assert_eq!(arg(warning, "kernel"), Some("fill"));
 }
@@ -205,10 +206,8 @@ fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → f32 {{
         fixture.diagnostics
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("nucleum_region_device_read_not_built")),
+        fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::KernelRegionDeviceReadNotBuilt)),
         "{:?}",
         fixture.diagnostics
     );

@@ -1,6 +1,7 @@
 //! Generic forwarding and concrete discharge for `limes<P>` obligations.
 
 use crate::ResolvedTensorEdgePolicy;
+use radix_diagnostics::DiagnosticId;
 use radix_types::BuiltinTensorEdgePolicy;
 
 fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
@@ -12,19 +13,19 @@ fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_with_config(source, config)
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
+fn rejects_with_id(source: &str, id: DiagnosticId) {
     let result = analyze(source);
     assert!(
         !result.is_ok(),
-        "expected `{issue}` failure, got {:?}",
+        "expected `{id:?}` failure, got {:?}",
         result.diagnostics
     );
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.is_error() && diagnostic.issue() == Some(issue)),
-        "expected `{issue}`, got {:?}",
+            .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(id)),
+        "expected `{id:?}`, got {:?}",
         result.diagnostics
     );
 }
@@ -113,45 +114,45 @@ fn forwarded_custom_policy_retains_checked_callback_identities() {
 
 #[test]
 fn forwarded_policy_rejects_a_concrete_class_with_an_invalid_callback() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "class InvalidPolicy {{\n    fn remap(vector<int, size 1> coord) → int {{ return 0 }}\n}}\nfn forward<P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<InvalidPolicy>(base)\n}}",
             tensor_seed()
         ),
-        "tensor_limes_policy_invalid",
+        DiagnosticId::TensorLimesPolicyInvalid,
     );
 }
 
 #[test]
 fn forwarded_policy_rejects_a_class_with_runtime_state() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "class StatefulPolicy {{\n    mut int state\n    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}\n}}\nfn forward<P>(tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← forward<StatefulPolicy>(base)\n}}",
             tensor_seed()
         ),
-        "tensor_limes_policy_invalid",
+        DiagnosticId::TensorLimesPolicyInvalid,
     );
 }
 
 #[test]
 fn forwarded_builtin_marker_cannot_bind_a_runtime_parameter() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "fn stored<P>(P value, tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← stored<wrap>(base, base)\n}}",
             tensor_seed()
         ),
-        "tensor_edge_policy_marker_not_runtime_value",
+        DiagnosticId::TensorEdgePolicyMarkerNotRuntimeValueOperand,
     );
 }
 
 #[test]
 fn custom_policy_parameter_cannot_carry_a_runtime_value() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "class ZeroGhost {{\n    fn remap(vector<int, size 1> coord) → vector<int, size 1> {{ return coord }}\n}}\nfn stored<P>(P value, tf32[3] base) → tf32[3] {{\n    return base.shift([1]).edge<P>()\n}}\nmain {{\n{}\nlet tf32[3] mapped ← stored<ZeroGhost>(ZeroGhost {{}}, base)\n}}",
             tensor_seed()
         ),
-        "tensor_limes_policy_invalid",
+        DiagnosticId::TensorLimesPolicyInvalid,
     );
 }
 

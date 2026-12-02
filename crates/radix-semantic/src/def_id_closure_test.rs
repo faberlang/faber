@@ -22,7 +22,10 @@ fn gaps_name_missing_defs_in_id_order() {
 fn diagnostic_names_the_missing_def() {
     let diag = missing_emit_def_diagnostic(DefId(4127), Some("Cognita"), "render.fab");
     assert_eq!(diag.code, Some(DEF_ID_CLOSURE_CODE));
-    assert_eq!(diag.issue(), Some(DEF_ID_CLOSURE_ISSUE));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::EmitDefTableMissing)
+    );
     assert_eq!(diag.file, "render.fab");
     assert!(
         diag.args
@@ -48,7 +51,10 @@ fn check_reports_only_the_missing_side() {
     );
     assert_eq!(diags.len(), 1);
     assert_eq!(diags[0].code, Some(DEF_ID_CLOSURE_CODE));
-    assert_eq!(diags[0].issue(), Some(DEF_ID_CLOSURE_ISSUE));
+    assert_eq!(
+        diags[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::EmitDefTableMissing)
+    );
     assert!(
         diags[0]
             .args

@@ -40,17 +40,17 @@ fn with_conversion(function: &str) -> String {
 
 #[test]
 fn get_in_a_typed_error_function_without_a_conversion_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &without_conversion(&read("redde t.accipe([i])")),
-        "failable_call_conversion_absent",
+        radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
     );
 }
 
 #[test]
 fn put_in_a_typed_error_function_without_a_conversion_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &without_conversion(&store("t.ponde([i], 2.0)")),
-        "failable_call_conversion_absent",
+        radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
     );
 }
 
@@ -96,9 +96,9 @@ fn get_catch_at_the_spot_checks_without_a_conversion() {
 
 #[test]
 fn get_runtime_index_outside_main_without_a_handler_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("functio lege(numerus i) → fractus {{\n    {TENSOR}    redde t.accipe([i])\n}}\n"),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -107,16 +107,16 @@ fn get_literal_in_range_needs_no_handler_and_rejects_a_default() {
     let _ = test_support::analyze_ok_la(&format!(
         "functio lege() → fractus {{\n    {TENSOR}    redde t.accipe([3])\n}}\n"
     ));
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("functio lege() → fractus {{\n    {TENSOR}    redde t.accipe([3]) ⊥ 0.0\n}}\n"),
-        "call_default_on_infallible_call",
+        radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall,
     );
 }
 
 #[test]
 fn get_literal_out_of_range_is_rejected_once_at_compile_time() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("functio lege() → fractus {{\n    {TENSOR}    redde t.accipe([4])\n}}\n"),
-        "index_provably_out_of_bounds",
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
     );
 }

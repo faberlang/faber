@@ -41,34 +41,28 @@ fn constant_field_is_set_by_construction() {
 
 #[test]
 fn constant_field_reassignment_is_rejected() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &point(&format!("incipit {{\n    {NEW}\n    p.x ← 5\n}}")),
-        &[
-            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
-            DiagnosticArg::new("field", "x"),
-        ],
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
+        &[DiagnosticArg::new("field", "x")],
     );
 }
 
 #[test]
 fn place_write_through_constant_field_is_rejected_like_the_binding_form() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &point(&format!("incipit {{\n    {NEW}\n    p.xs[0] ← 5\n}}")),
-        &[
-            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
-            DiagnosticArg::new("field", "xs"),
-        ],
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
+        &[DiagnosticArg::new("field", "xs")],
     );
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         concat!(
             "genus Intus {\n    varia numerus y\n}\n\n",
             "genus Foris {\n    sit Intus intus\n}\n\n",
             "incipit {\n    varia Foris f ← Foris { intus = Intus { y = 1 } }\n    f.intus.y ← 2\n}",
         ),
-        &[
-            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
-            DiagnosticArg::new("field", "intus"),
-        ],
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
+        &[DiagnosticArg::new("field", "intus")],
     );
 }
 
@@ -102,10 +96,10 @@ fn union_write_with_every_member_mutable_is_accepted() {
 
 #[test]
 fn union_write_names_the_member_that_is_not_mutable() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &function("varia ", "sit "),
+        radix_diagnostics::DiagnosticId::UnionMemberNotMut,
         &[
-            DiagnosticArg::new("issue", "union_member_not_varia"),
             DiagnosticArg::new("member", "nomen"),
             DiagnosticArg::new("members", "Quadratum"),
         ],
@@ -166,11 +160,9 @@ fn analyze_importer(body: &str) -> crate::test_support::AnalyzedFixture {
 fn imported_constant_field_reassignment_is_rejected() {
     let result = analyze_importer("    p.y ← 3\n    p.x ← 3");
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error()
-                && test_support::issue(err) == Some("assignment_to_fixum_field")),
+        result.diagnostics.iter().any(|err| err.is_error()
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::AssignmentToConstField)),
         "{:?}",
         result.diagnostics
     );
@@ -192,23 +184,19 @@ functio bump(in numerus n) → vacuum {
     n ← 9
 }
 ";
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &format!(
             "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.x)\n}}"
         ),
-        &[
-            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
-            DiagnosticArg::new("field", "x"),
-        ],
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
+        &[DiagnosticArg::new("field", "x")],
     );
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &format!(
             "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.xs[0])\n}}"
         ),
-        &[
-            DiagnosticArg::new("issue", "assignment_to_fixum_field"),
-            DiagnosticArg::new("field", "xs"),
-        ],
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
+        &[DiagnosticArg::new("field", "xs")],
     );
     test_support::assert_accepts_la(&format!(
         "{decls}incipit {{\n    varia Cap c ← Cap {{ x = 1, y = 2, xs = [3], ys = [4] }}\n    bump(in c.y)\n    bump(in c.ys[0])\n}}"
@@ -233,24 +221,22 @@ functio pair(varia Cap c, in numerus n) → vacuum {
 ";
     // A literal-initialized field aliases nothing, but two mutable arguments
     // naming that one field still overlap on the record and stay rejected.
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &format!(
             "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    duo(in c.y, in c.y)\n}}"
         ),
-        &[
-            DiagnosticArg::new("issue", "mutable_borrow_conflict"),
-            DiagnosticArg::new("name", "c"),
-        ],
+        radix_diagnostics::DiagnosticId::MutableBorrowConflict,
+        &[DiagnosticArg::new("name", "c")],
     );
     test_support::assert_accepts_la(&format!(
         "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    duo(in c.y, in c.w)\n}}"
     ));
     // Borrowing the whole record and a field initialized by a literal still
     // overlaps.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "{decls}incipit {{\n    varia Cap c ← Cap {{ y = 2, w = 3 }}\n    pair(varia c, in c.y)\n}}"
         ),
-        "mutable_borrow_conflict",
+        radix_diagnostics::DiagnosticId::MutableBorrowConflict,
     );
 }

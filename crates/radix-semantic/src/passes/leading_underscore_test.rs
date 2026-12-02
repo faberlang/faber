@@ -3,9 +3,9 @@
 //! Each declaration kind warns once, at the declared identifier; uses of the
 //! name do not warn again; a bare `_` never warns.
 
-use crate::test_support::analyze_source_la;
+use crate::test_support::{analyze_source_la, has_arg};
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn underscore_findings(source: &str) -> Vec<SemanticError> {
     analyze_source_la(source)
@@ -25,13 +25,16 @@ fn assert_single(source: &str, name: &str, kind: &str) {
         "leading `_` is a warning, not an error"
     );
     assert_eq!(crate::semantic_spec(finding.kind).code, "WARN030");
-    assert_eq!(
-        finding.args,
-        vec![
-            DiagnosticArg::new("issue", "leading_underscore"),
-            DiagnosticArg::new("name", name),
-            DiagnosticArg::new("kind", kind),
-        ]
+    assert_eq!(finding.diagnostic_id, Some(DiagnosticId::LeadingUnderscore));
+    assert!(
+        has_arg(finding, "name", name),
+        "expected name={name} in {:?}",
+        finding.args
+    );
+    assert!(
+        has_arg(finding, "kind", kind),
+        "expected kind={kind} in {:?}",
+        finding.args
     );
 }
 

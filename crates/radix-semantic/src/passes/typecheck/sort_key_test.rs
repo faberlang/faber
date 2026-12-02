@@ -1,7 +1,7 @@
 //! Typecheck probes for the `ordina` key selector (D1.7) and the retired keyed
 //! `ordinata(key)` copy form.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -11,7 +11,7 @@ fn accepts(result: &crate::SemanticResult) {
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
-fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
+fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
     assert!(
         !result.is_ok(),
         "expected failure, got: {:?}",
@@ -21,8 +21,9 @@ fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.args == vec![DiagnosticArg::new("issue", issue)]),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?} ({}), got: {:?}",
+        id.code(),
         result.diagnostics
     );
 }
@@ -44,21 +45,21 @@ fn with_persona(body: &str) -> String {
 
 #[test]
 fn ordering_text_key_is_retired_by_name() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(&with_persona(
             "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.nomen)\n    nota o.longitudo()",
         )),
-        "sorted_key_retired",
+        DiagnosticId::SortedKeyRetired,
     );
 }
 
 #[test]
 fn ordering_numeric_key_is_retired_by_name() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(&with_persona(
             "    sit lista<Persona> o ← ps.ordinata(Persona p ∴ p.aetas)\n    nota o.longitudo()",
         )),
-        "sorted_key_retired",
+        DiagnosticId::SortedKeyRetired,
     );
 }
 
@@ -84,39 +85,39 @@ fn sort_key_sorts_mutable_receiver_in_place() {
 
 #[test]
 fn sort_record_key_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(&with_persona(
             "    varia lista<Persona> m ← copy ps\n    m.ordina(Persona p ∴ p)\n    nota m.longitudo()",
         )),
-        "ordina_key_not_ordered",
+        DiagnosticId::OrdinaKeyNotOrdered,
     );
 }
 
 #[test]
 fn nested_list_sort_and_sorted_without_key_are_refused_by_name() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             "incipit {\n    varia lista<lista<numerus>> xss ← [[2, 1], [1]]\n    xss.ordina()\n}\n",
         ),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             "incipit {\n    sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n    sit lista<lista<numerus>> o ← xss.ordinata()\n    nota o.longitudo()\n}\n",
         ),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &compile(&with_persona(
             "    varia lista<Persona> m ← copy ps\n    m.ordina()",
         )),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &compile(&with_persona(
             "    sit lista<Persona> o ← ps.ordinata()\n    nota o.longitudo()",
         )),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
 }
 
@@ -139,16 +140,16 @@ fn generic_type_param_list_sort_and_sorted_accept_while_nested_param_rejects() {
     accepts(&compile(
         "functio sort_generic<K>(varia lista<K> xs) → lista<K> {\n    xs.ordina()\n    redde xs.ordinata()\n}\n",
     ));
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             "functio sort_nested_generic<K>(varia lista<lista<K>> xss) → vacuum {\n    xss.ordina()\n}\n",
         ),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             "functio sorted_nested_generic<K>(lista<lista<K>> xss) → lista<lista<K>> {\n    redde xss.ordinata()\n}\n",
         ),
-        "sort_source_unordered",
+        DiagnosticId::SortSourceUnordered,
     );
 }

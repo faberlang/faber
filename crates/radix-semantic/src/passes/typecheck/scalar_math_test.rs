@@ -5,6 +5,7 @@
 //! `cos`, `tan`) are float-only rows, so an integer receiver has no
 //! such method.
 
+use radix_diagnostics::DiagnosticId;
 use radix_types::MirMathFunction;
 
 fn accepts(source: &str) {
@@ -16,17 +17,12 @@ fn accepts(source: &str) {
     );
 }
 
-fn error_issues(source: &str) -> Vec<String> {
+fn error_ids(source: &str) -> Vec<DiagnosticId> {
     crate::test_support::analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter_map(|d| {
-            d.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|d| d.diagnostic_id)
         .collect()
 }
 
@@ -48,10 +44,10 @@ fn the_result_is_the_receiver_width_never_narrowed() {
     // without an explicit conversion. (An f32 result widens to f64 losslessly.)
     for function in MirMathFunction::SCALAR {
         let name = function.latin_name();
-        let issues = error_issues(&format!(
+        let ids = error_ids(&format!(
             "functio narrow(f64 x) → f32 {{\n    redde x.{name}()\n}}"
         ));
-        assert!(!issues.is_empty(), "{name}: an f64 result is not an f32");
+        assert!(!ids.is_empty(), "{name}: an f64 result is not an f32");
         accepts(&format!(
             "functio widen(f32 x) → f64 {{\n    redde x.{name}()\n}}"
         ));
@@ -63,12 +59,12 @@ fn an_integer_receiver_has_no_float_only_math_method() {
     for function in MirMathFunction::SCALAR {
         let name = function.latin_name();
         for ty in ["i32", "u8", "numerus"] {
-            let issues = error_issues(&format!(
+            let ids = error_ids(&format!(
                 "functio lifted({ty} x) → f64 {{\n    redde x.{name}()\n}}"
             ));
             assert!(
-                issues.iter().any(|issue| issue == "unknown_method"),
-                "{ty}.{name}: {issues:?}"
+                ids.contains(&DiagnosticId::UnknownMethod),
+                "{ty}.{name}: {ids:?}"
             );
         }
     }

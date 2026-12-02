@@ -1,19 +1,20 @@
-//! Table guard: the EVM profile's not-yet refusal names its gap through the
-//! `_not_yet` suffix, while the unsupported-profile refusal keeps its own issue.
+//! Table guard: the EVM profile's not-yet refusal carries a `NotYet`
+//! diagnostic identity, while unsupported-profile refusals keep their own IDs.
 
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::Span;
 
 use super::{error, not_yet};
 
 #[test]
-fn evm_profile_not_yet_issue_carries_the_not_yet_suffix() {
+fn evm_profile_not_yet_diagnostic_carries_the_not_yet_suffix() {
     let span = Span::default();
     for (refusal, suffixed) in [
         (not_yet(span, "fields"), true),
         (
             error(
                 span,
-                radix_diagnostics::DiagnosticId::EvmContractUnsupported,
+                DiagnosticId::EvmContractUnsupported,
                 "multiple_contracts",
             ),
             false,
@@ -21,19 +22,19 @@ fn evm_profile_not_yet_issue_carries_the_not_yet_suffix() {
         (
             error(
                 span,
-                radix_diagnostics::DiagnosticId::ContractAnnotationInvalid,
+                DiagnosticId::ContractAnnotationInvalid,
                 "class_required",
             ),
             false,
         ),
     ] {
-        let issue = refusal
-            .issue()
-            .expect("every profile refusal names its issue");
-        assert_eq!(issue.ends_with("_not_yet"), suffixed, "{issue}");
+        let id = refusal
+            .diagnostic_id
+            .expect("every profile refusal carries a diagnostic id");
+        assert_eq!(id.name().ends_with("NotYet"), suffixed, "{id:?}");
     }
     assert_eq!(
-        not_yet(span, "fields").issue(),
-        Some("evm_contract_unsupported_not_yet")
+        not_yet(span, "fields").diagnostic_id,
+        Some(DiagnosticId::EvmContractUnsupportedNotYet)
     );
 }

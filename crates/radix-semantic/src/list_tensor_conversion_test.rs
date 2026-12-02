@@ -362,10 +362,8 @@ fn list_tensor_conversion_unresolved_source_ascription_keeps_the_element_carrier
     assert_ne!(mismatched, source);
     let refused = crate::test_support::analyze_source_la(&mismatched);
     assert!(
-        refused
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("lista_to_tensor_element_mismatch")),
+        refused.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ListToTensorElementMismatch)),
         "{:?}",
         refused.diagnostics
     );

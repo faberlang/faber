@@ -215,7 +215,8 @@ fn imported_struct_that_does_not_name_the_contract_stays_rejected() {
     let result = analyze_shape_consumer(false);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
-            && crate::test_support::issue(err) == Some("argument_type_mismatch")),
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)),
         "{:?}",
         result.diagnostics
     );

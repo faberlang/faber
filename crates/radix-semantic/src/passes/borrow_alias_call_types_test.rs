@@ -6,7 +6,8 @@
 //! produces; `copy`/`own` binds and read/read calls stay legal.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 /// One aliasing carrier: its type spelling, its declarations, and how a
 /// parameter body touches the value.
@@ -89,13 +90,13 @@ main {{
     )
 }
 
-fn errors_of(source: &str) -> Vec<(SemanticErrorKind, String)> {
+fn errors_of(source: &str) -> Vec<(SemanticErrorKind, Option<DiagnosticId>)> {
     analyze_en(source)
         .result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| (d.kind.clone(), issue(d).unwrap_or_default().to_string()))
+        .map(|d| (d.kind.clone(), d.diagnostic_id))
         .collect()
 }
 
@@ -108,11 +109,11 @@ fn assert_accepts_la(carrier: &Carrier, body: &str) {
     );
 }
 
-fn assert_rejects(carrier: &Carrier, body: &str, expected: &str) {
+fn assert_rejects(carrier: &Carrier, body: &str, expected: DiagnosticId) {
     let found = errors_of(&program(carrier, body));
     assert!(
-        found.iter().any(|(_, issue)| issue == expected),
-        "{}: expected issue {expected:?} for `{body}`, got: {found:?}",
+        found.iter().any(|(_, id)| *id == Some(expected)),
+        "{}: expected {expected:?} for `{body}`, got: {found:?}",
         carrier.ty
     );
 }
@@ -130,8 +131,16 @@ const ALL: [&Carrier; 3] = [&LIST, &MAP, &GENUS];
 #[test]
 fn direct_spelling_is_rejected() {
     for c in ALL {
-        assert_rejects(c, "    mut_read(mut g, g)", "use_while_mutably_borrowed");
-        assert_rejects(c, "    mut_mut(mut g, mut g)", "mutable_borrow_conflict");
+        assert_rejects(
+            c,
+            "    mut_read(mut g, g)",
+            DiagnosticId::UseWhileMutablyBorrowed,
+        );
+        assert_rejects(
+            c,
+            "    mut_mut(mut g, mut g)",
+            DiagnosticId::MutableBorrowConflict,
+        );
     }
 }
 
@@ -139,7 +148,7 @@ fn direct_spelling_is_rejected() {
 fn mut_then_aliased_read_argument_is_rejected() {
     for c in ALL {
         let body = bind(c, "alias", "g") + "    mut_read(mut g, alias)";
-        assert_rejects(c, &body, "use_while_mutably_borrowed");
+        assert_rejects(c, &body, DiagnosticId::UseWhileMutablyBorrowed);
     }
 }
 
@@ -147,7 +156,7 @@ fn mut_then_aliased_read_argument_is_rejected() {
 fn aliased_mut_then_read_argument_is_rejected() {
     for c in ALL {
         let body = bind(c, "alias", "g") + "    mut_read(mut alias, g)";
-        assert_rejects(c, &body, "use_while_mutably_borrowed");
+        assert_rejects(c, &body, DiagnosticId::UseWhileMutablyBorrowed);
     }
 }
 
@@ -155,9 +164,9 @@ fn aliased_mut_then_read_argument_is_rejected() {
 fn mut_and_ref_arguments_through_an_alias_are_shared_borrow_conflicts() {
     for c in ALL {
         let body = bind(c, "alias", "g") + "    mut_ref(mut g, alias)";
-        assert_rejects(c, &body, "shared_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::SharedBorrowConflict);
         let body = bind(c, "alias", "g") + "    mut_ref(mut alias, g)";
-        assert_rejects(c, &body, "shared_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::SharedBorrowConflict);
     }
 }
 
@@ -165,9 +174,9 @@ fn mut_and_ref_arguments_through_an_alias_are_shared_borrow_conflicts() {
 fn two_mut_arguments_through_an_alias_are_rejected() {
     for c in ALL {
         let body = bind(c, "alias", "g") + "    mut_mut(mut g, mut alias)";
-        assert_rejects(c, &body, "mutable_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::MutableBorrowConflict);
         let body = bind(c, "alias", "g") + "    mut_mut(mut alias, mut g)";
-        assert_rejects(c, &body, "mutable_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::MutableBorrowConflict);
     }
 }
 
@@ -176,7 +185,7 @@ fn two_aliases_of_one_value_overlap() {
     for c in ALL {
         let body =
             bind(c, "left", "g") + &bind(c, "right", "g") + "    mut_mut(mut left, mut right)";
-        assert_rejects(c, &body, "mutable_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::MutableBorrowConflict);
     }
 }
 
@@ -185,10 +194,10 @@ fn alias_of_an_alias_overlaps_transitively() {
     for c in ALL {
         let body =
             bind(c, "alias", "g") + &bind(c, "again", "alias") + "    mut_mut(mut g, mut again)";
-        assert_rejects(c, &body, "mutable_borrow_conflict");
+        assert_rejects(c, &body, DiagnosticId::MutableBorrowConflict);
         let body =
             bind(c, "alias", "g") + &bind(c, "again", "alias") + "    mut_read(mut again, g)";
-        assert_rejects(c, &body, "use_while_mutably_borrowed");
+        assert_rejects(c, &body, DiagnosticId::UseWhileMutablyBorrowed);
     }
 }
 
@@ -225,9 +234,13 @@ fn own_bind_does_not_alias() {
         );
         let found = errors_of(&program(c, &body));
         assert!(
-            !found.iter().any(|(_, issue)| matches!(
-                issue.as_str(),
-                "mutable_borrow_conflict" | "shared_borrow_conflict" | "use_while_mutably_borrowed"
+            !found.iter().any(|(_, id)| matches!(
+                id,
+                Some(
+                    DiagnosticId::MutableBorrowConflict
+                        | DiagnosticId::SharedBorrowConflict
+                        | DiagnosticId::UseWhileMutablyBorrowed
+                )
             )),
             "{}: {found:?}",
             c.ty

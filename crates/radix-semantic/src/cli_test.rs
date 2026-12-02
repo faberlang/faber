@@ -1,7 +1,7 @@
 //! Mounted command modules report each CLI validation error once.
 
 use super::{CliAnalysis, analyze_mounted_module};
-use crate::test_support::issue;
+use radix_diagnostics::DiagnosticId;
 use radix_parser::parse;
 
 fn analyze_mounted(source: &str, prefix: &[&str]) -> CliAnalysis {
@@ -19,11 +19,11 @@ fn analyze_mounted(source: &str, prefix: &[&str]) -> CliAnalysis {
     )
 }
 
-fn issues(analysis: &CliAnalysis) -> Vec<&str> {
+fn diagnostic_ids(analysis: &CliAnalysis) -> Vec<DiagnosticId> {
     analysis
         .errors
         .iter()
-        .filter_map(|err| issue(err))
+        .filter_map(|err| err.diagnostic_id)
         .collect()
 }
 
@@ -39,11 +39,11 @@ functio jobs() argumenta args {}
         &["tool"],
     );
 
-    let found = issues(&analysis);
+    let found = diagnostic_ids(&analysis);
     assert_eq!(
         found
             .iter()
-            .filter(|name| **name == "duplicate_short_flag")
+            .filter(|id| **id == DiagnosticId::DuplicateShortFlag)
             .count(),
         1,
         "{found:?}"
@@ -62,11 +62,11 @@ functio jobs() argumenta args {}
         &["tool"],
     );
 
-    let found = issues(&analysis);
+    let found = diagnostic_ids(&analysis);
     assert_eq!(
         found
             .iter()
-            .filter(|name| **name == "duplicate_binding")
+            .filter(|id| **id == DiagnosticId::DuplicateBinding)
             .count(),
         1,
         "{found:?}"
@@ -85,9 +85,9 @@ functio jobs() argumenta args {}
     );
 
     assert!(
-        issues(&analysis).contains(&"invalid_command_alias"),
+        diagnostic_ids(&analysis).contains(&DiagnosticId::InvalidCommandAlias),
         "{:?}",
-        issues(&analysis)
+        diagnostic_ids(&analysis)
     );
 }
 
@@ -123,8 +123,11 @@ functio jobs() argumenta args {}
         &["tool"],
     );
 
-    let found = issues(&analysis);
-    assert!(found.contains(&"unsupported_type_shape"), "{found:?}");
+    let found = diagnostic_ids(&analysis);
+    assert!(
+        found.contains(&DiagnosticId::UnsupportedTypeShape),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -138,6 +141,9 @@ functio jobs() argumenta args {}
         &["tool"],
     );
 
-    let found = issues(&analysis);
-    assert!(found.contains(&"unsupported_type_shape"), "{found:?}");
+    let found = diagnostic_ids(&analysis);
+    assert!(
+        found.contains(&DiagnosticId::UnsupportedTypeShape),
+        "{found:?}"
+    );
 }

@@ -3,13 +3,11 @@
 //! Bind-site transfers, source-dead SEM050, and the D-6 own-bind rejection
 //! enumeration. Unmarked code stays on the MU-1 baseline tests.
 
-use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
-use crate::{
-    ISSUE_FIELD_INTO_OWN, ISSUE_INDEX_INTO_OWN, ISSUE_MUT_INTO_OWN, ISSUE_REF_INTO_OWN,
-    ISSUE_SHARED_INTO_OWN, ISSUE_UNMARKED_INTO_OWN, SUGGESTION_COPY,
-};
+use crate::SUGGESTION_COPY;
+use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_id_la};
+use radix_diagnostics::DiagnosticId;
 
-fn assert_own_bind_rejects(source: &str, expected: &str) {
+fn assert_own_bind_rejects(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -19,8 +17,13 @@ fn assert_own_bind_rejects(source: &str, expected: &str) {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && issue(err) == Some(expected))
-        .unwrap_or_else(|| panic!("expected issue {expected:?}, got: {:?}", result.diagnostics));
+        .find(|err| err.is_error() && err.diagnostic_id == Some(expected))
+        .unwrap_or_else(|| {
+            panic!(
+                "expected diagnostic {expected:?}, got: {:?}",
+                result.diagnostics
+            )
+        });
     assert!(
         err.args
             .iter()
@@ -79,7 +82,7 @@ incipit {
     nota b.longitudo()
 }
 ",
-        ISSUE_UNMARKED_INTO_OWN,
+        DiagnosticId::UnmarkedIntoOwn,
     );
 }
 
@@ -92,7 +95,7 @@ incipit {
     sit lista<numerus> b ← own a
 }
 ",
-        ISSUE_REF_INTO_OWN,
+        DiagnosticId::RefIntoOwn,
     );
 }
 
@@ -105,13 +108,13 @@ incipit {
     sit lista<numerus> b ← own a
 }
 ",
-        ISSUE_MUT_INTO_OWN,
+        DiagnosticId::MutIntoOwn,
     );
 }
 
 #[test]
 fn mut_view_into_own_param_rejects() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 functio take(own lista<numerus> xs) → vacuum {
     nota xs.longitudo()
@@ -122,7 +125,7 @@ incipit {
     take(b)
 }
 ",
-        ISSUE_MUT_INTO_OWN,
+        DiagnosticId::MutIntoOwn,
     );
 }
 
@@ -138,7 +141,7 @@ incipit {
     sit lista<numerus> b ← own p.amici
 }
 ",
-        ISSUE_FIELD_INTO_OWN,
+        DiagnosticId::FieldIntoOwn,
     );
 }
 
@@ -151,7 +154,7 @@ incipit {
     sit lista<numerus> b ← own xs[0]
 }
 ",
-        ISSUE_INDEX_INTO_OWN,
+        DiagnosticId::IndexIntoOwn,
     );
 }
 
@@ -165,7 +168,7 @@ incipit {
     sit lista<numerus> c ← own verum ✓ a ✗ b
 }
 ",
-        ISSUE_SHARED_INTO_OWN,
+        DiagnosticId::SharedIntoOwn,
     );
 }
 

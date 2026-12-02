@@ -8,9 +8,8 @@
 //! the method body unchanged. A call the analysis cannot bind to one body, or
 //! whose arguments may overlap, keeps a named decline.
 
-use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_id_la};
 
-const ISSUE: &str = "filum_independence_unproven";
 const GRID: &str = "tensor<f32, [4]>";
 
 fn accepted(source: &str) {
@@ -30,7 +29,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -410,9 +412,9 @@ fn overlapping_mut_arguments_of_a_method_call_are_a_borrow_error() {
     let result = analyze_source_la(&kernel(OVER_OUT, "s.both(varia out, varia out, i)"));
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors
-            .iter()
-            .any(|d| d.issue() == Some("mutable_borrow_conflict")),
+        errors.iter().any(
+            |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MutableBorrowConflict)
+        ),
         "{errors:?}"
     );
     assert!(
@@ -433,9 +435,9 @@ fn overlapping_mut_arguments_through_the_receiver_are_declined_by_the_pass() {
     let result = analyze_source_la(&source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors
-            .iter()
-            .any(|d| d.issue() == Some("mutable_borrow_conflict")),
+        errors.iter().any(
+            |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MutableBorrowConflict)
+        ),
         "{errors:?}"
     );
     assert!(
@@ -481,13 +483,22 @@ functio both(varia tensor<f32, [4]> left, varia tensor<f32, [4]> right, i32 at) 
     ));
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(
-        errors.iter().any(|d| d
-            .issue()
-            .is_some_and(|issue| issue.contains("borrow_conflict"))),
+        errors.iter().any(|d| {
+            matches!(
+                d.diagnostic_id,
+                Some(
+                    radix_diagnostics::DiagnosticId::MutableBorrowConflict
+                        | radix_diagnostics::DiagnosticId::SharedBorrowConflict
+                )
+            )
+        }),
         "{errors:?}"
     );
     assert!(
-        errors.iter().all(|d| d.issue() != Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "{errors:?}"
     );
 }
@@ -628,7 +639,7 @@ functio k(tensor<f32, [4]> xs) → f32 {{
 
 #[test]
 fn reduction_term_calling_a_host_function_is_still_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             r"{STENCIL}
 functio host(f32 x) → f32 {{ redde x }}
@@ -638,13 +649,13 @@ functio k(tensor<f32, [4]> xs) → f32 {{
 }}
 "
         ),
-        "reducta_body_context",
+        radix_diagnostics::DiagnosticId::ReductionBodyContext,
     );
 }
 
 #[test]
 fn reduction_term_calling_a_host_method_is_still_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             r"{STENCIL}
 @ nucleum
@@ -654,7 +665,7 @@ functio k(tensor<f32, [4]> xs) → f32 {{
 }}
 "
         ),
-        "reducta_body_context",
+        radix_diagnostics::DiagnosticId::ReductionBodyContext,
     );
 }
 
@@ -676,7 +687,7 @@ functio k(tensor<f32, [4]> xs) → f32 {{
     assert!(
         errors
             .iter()
-            .any(|d| d.issue() == Some("reducta_body_effect")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionBodyEffect)),
         "{errors:?}"
     );
 }
@@ -696,7 +707,7 @@ functio k(tensor<f32, [4]> xs) → f32 {{
     assert!(
         errors
             .iter()
-            .any(|d| d.issue() == Some("reducta_body_effect")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionBodyEffect)),
         "{errors:?}"
     );
 }

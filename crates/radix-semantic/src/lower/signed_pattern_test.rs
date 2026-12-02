@@ -8,7 +8,7 @@
 //! constant cannot reach a pattern because `elige` accepts only literals and
 //! variants, and `discerne` treats a bare name as a binding.
 
-use crate::test_support::{analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la, assert_accepts_la, assert_rejects_with_id_la};
 use radix_hir::{HirExpressionKind, HirLiteral, HirPattern, HirStatementKind};
 
 /// First-arm head patterns of the first `discerne`/`elige` in the entry block.
@@ -90,44 +90,44 @@ fn elige_parenthesized_variants_lower_as_comma_patterns() {
 
 #[test]
 fn elige_parenthesized_non_variant_still_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus n ← 1 elige 1 { casu (n) { tacet } } }",
-        "elige_case_value_shape",
+        radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
 
 #[test]
 fn elige_parenthesized_field_is_not_a_variant_pattern() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "discretio C { a } genus P { varia numerus a } incipit { sit P p ← P { a = 1 } elige 1 { casu (p.a) { tacet } } }",
-        "elige_case_value_shape",
+        radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
 
 #[test]
 fn elige_parenthesized_effectful_member_is_not_a_variant_pattern() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "discretio C { a } genus P { varia numerus a } functio fac() → P { redde P { a = 1 } } incipit { elige 1 { casu (fac().a) { tacet } } }",
-        "elige_case_value_shape",
+        radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
     );
 }
 
 #[test]
 fn match_parenthesized_nan_still_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { elige 1.0 { casu (nonnumerus) { tacet } } }",
-        "nan_pattern",
+        radix_diagnostics::DiagnosticId::NanPattern,
     );
 }
 
 #[test]
 fn match_parenthesized_shadowed_keyword_is_not_literal_pattern() {
     for candidate in ["(nonnumerus)", "(-nonnumerus)"] {
-        assert_rejects_with_issue_la(
+        assert_rejects_with_id_la(
             &format!(
                 "incipit {{ sit fractus nonnumerus ← 1.0 elige 1.0 {{ casu {candidate} {{ tacet }} }} }}"
             ),
-            "elige_case_value_shape",
+            radix_diagnostics::DiagnosticId::SwitchCaseValueShape,
         );
     }
 }

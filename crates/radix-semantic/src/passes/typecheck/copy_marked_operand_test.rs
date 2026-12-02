@@ -10,9 +10,32 @@
 
 use crate::SemanticErrorKind;
 use crate::test_support;
+use radix_diagnostics::DiagnosticId;
+
+fn is_glyph_diagnostic(id: Option<DiagnosticId>) -> bool {
+    matches!(
+        id,
+        Some(
+            DiagnosticId::GlyphCrossWidthMismatch
+                | DiagnosticId::GlyphCrossWidthThreeRequired
+                | DiagnosticId::GlyphElementTypeMismatch
+                | DiagnosticId::GlyphHadamardShapesMismatch
+                | DiagnosticId::GlyphInnerDimMismatch
+                | DiagnosticId::GlyphOpNumericElementRequired
+                | DiagnosticId::GlyphOperandsUnsupported
+                | DiagnosticId::GlyphRoundingTensorUnsupported
+                | DiagnosticId::GlyphScalarOperand
+                | DiagnosticId::GlyphStaticShapeRequired
+                | DiagnosticId::GlyphTransposeOperandsUnsupported
+                | DiagnosticId::GlyphTransposeRank1NoRowColumnDistinction
+                | DiagnosticId::GlyphTransposeStaticRankRequired
+                | DiagnosticId::GlyphTransposeSuffixTakesNoArguments
+        )
+    )
+}
 
 /// No diagnostic may be the glyph operand rejection itself: kind
-/// `OperandTypesInvalid` (SEM011) or any `glyph_*` issue.
+/// `OperandTypesInvalid` (SEM011) or any `Glyph*` diagnostic.
 fn assert_no_glyph_operand_rejection(source: &str) {
     let result = test_support::analyze_source_la(source);
     let rejected = result
@@ -21,9 +44,9 @@ fn assert_no_glyph_operand_rejection(source: &str) {
         .find(|err| {
             err.is_error()
                 && (matches!(err.kind, SemanticErrorKind::OperandTypesInvalid)
-                    || test_support::issue(err).is_some_and(|issue| issue.starts_with("glyph_")))
+                    || is_glyph_diagnostic(err.diagnostic_id))
         })
-        .map(|err| (err.kind, test_support::issue(err)));
+        .map(|err| (err.kind, err.diagnostic_id));
     assert!(
         rejected.is_none(),
         "expected no glyph operand rejection, got {rejected:?} in {:?}",

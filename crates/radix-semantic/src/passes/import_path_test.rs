@@ -7,6 +7,7 @@
 use super::import_path::validate_import_paths;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_parser;
 use radix_parser::ParseErrorKind;
 use std::collections::BTreeMap;
@@ -36,18 +37,11 @@ fn make_templates() -> BTreeMap<String, String> {
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
-    expected_args: &[(&str, &str)],
+    expected: DiagnosticId,
 ) -> &'a SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && expected_args.iter().all(|(name, value)| {
-                    err.args
-                        .iter()
-                        .any(|arg| arg.name == *name && arg.value == *value)
-                })
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(expected))
         .expect("structured semantic diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -94,7 +88,7 @@ fn reject_starting_dot_dot() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_parent_traversal")],
+        DiagnosticId::ImportParentTraversal,
     );
 }
 
@@ -105,7 +99,7 @@ fn reject_mid_dot_dot() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_parent_traversal")],
+        DiagnosticId::ImportParentTraversal,
     );
 }
 
@@ -116,7 +110,7 @@ fn reject_ending_dot_dot() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_parent_traversal")],
+        DiagnosticId::ImportParentTraversal,
     );
 }
 
@@ -127,7 +121,7 @@ fn reject_bare_dot_dot() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_parent_traversal")],
+        DiagnosticId::ImportParentTraversal,
     );
 }
 
@@ -140,7 +134,7 @@ fn reject_unix_absolute_path() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_absolute_path")],
+        DiagnosticId::ImportAbsolutePath,
     );
 }
 
@@ -151,7 +145,7 @@ fn reject_windows_absolute_path() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_absolute_path")],
+        DiagnosticId::ImportAbsolutePath,
     );
 }
 
@@ -164,7 +158,7 @@ fn reject_https_scheme() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_scheme")],
+        DiagnosticId::ImportUnknownScheme,
     );
 }
 
@@ -175,7 +169,7 @@ fn reject_unknown_scheme() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_scheme")],
+        DiagnosticId::ImportUnknownScheme,
     );
 }
 
@@ -186,7 +180,7 @@ fn reject_bare_name_without_prefix() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_scheme")],
+        DiagnosticId::ImportUnknownScheme,
     );
 }
 
@@ -200,7 +194,7 @@ fn reject_ssrc_in_script_mode() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_template")],
+        DiagnosticId::ImportUnknownTemplate,
     );
 }
 
@@ -212,7 +206,7 @@ fn reject_section_in_script_mode() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_template")],
+        DiagnosticId::ImportUnknownTemplate,
     );
 }
 
@@ -226,7 +220,7 @@ fn reject_unknown_template_name() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_template")],
+        DiagnosticId::ImportUnknownTemplate,
     );
 }
 
@@ -238,7 +232,7 @@ fn reject_bare_glyph() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_bare_glyph")],
+        DiagnosticId::ImportBareGlyph,
     );
 }
 
@@ -250,7 +244,7 @@ fn reject_bare_glyph_no_slash() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_bare_glyph")],
+        DiagnosticId::ImportBareGlyph,
     );
 }
 
@@ -262,7 +256,7 @@ fn reject_multiple_holes() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_multiple_holes")],
+        DiagnosticId::ImportMultipleHoles,
     );
 }
 
@@ -274,7 +268,7 @@ fn reject_positional_hole() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_positional_hole")],
+        DiagnosticId::ImportPositionalHole,
     );
 }
 
@@ -286,7 +280,7 @@ fn reject_positional_hole_1() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_positional_hole")],
+        DiagnosticId::ImportPositionalHole,
     );
 }
 
@@ -305,17 +299,17 @@ importa ex "https://evil.com/pkg" c
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_parent_traversal")],
+        DiagnosticId::ImportParentTraversal,
     );
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_absolute_path")],
+        DiagnosticId::ImportAbsolutePath,
     );
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "import_unknown_scheme")],
+        DiagnosticId::ImportUnknownScheme,
     );
 }
 
@@ -343,10 +337,8 @@ fn reject_empty_import_path() {
             .errors
             .iter()
             .any(|error| error.kind == ParseErrorKind::ImportInvalid
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "import_name_inference_failed")),
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ImportNameInferenceFailed)),
         "empty import path should be rejected before semantic import-path validation: {:?}",
         parse.errors
     );

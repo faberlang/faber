@@ -6,8 +6,9 @@
 //! finalized HIR carries the bare `sermo` carrier every backend matches.
 
 use crate::test_support::{
-    analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la, entry_local_tys,
+    analyze_source_la, assert_accepts_la, assert_rejects_with_id_la, entry_local_tys,
 };
+use radix_diagnostics::DiagnosticId;
 use radix_types::Type;
 
 /// `saluta(textus) → numerus`: O = text, R = number.
@@ -28,8 +29,8 @@ fn accepts(handlers: &str, body: &str) {
     assert_accepts_la(&program(handlers, body));
 }
 
-fn rejects(handlers: &str, body: &str, issue: &str) {
-    assert_rejects_with_issue_la(&program(handlers, body), issue);
+fn rejects(handlers: &str, body: &str, id: DiagnosticId) {
+    assert_rejects_with_id_la(&program(handlers, body), id);
 }
 
 // ---- call-site typing and inference ----
@@ -61,7 +62,7 @@ fn stream_handler_failure_channel_remains_text_in_catch() {
     rejects(
         FAILING_HANDLER,
         "fac {\n    sit numerus b ← ad 'm:fail' (4) ↦ numerus\n    nota b\n} cape err { sit numerus message ← err\n nota message }",
-        "initializer_annotation_mismatch",
+        DiagnosticId::InitializerAnnotationMismatch,
     );
 }
 
@@ -78,7 +79,7 @@ fn materialize_to_other_type_is_a_reply_mismatch() {
     rejects(
         TEXT_TO_NUM,
         "sit textus t ← ad 'x:y' (\"a\") ↦ textus\nnota t",
-        "sermo_reply_type_mismatch",
+        DiagnosticId::StreamReplyTypeMismatch,
     );
 }
 
@@ -87,7 +88,7 @@ fn inferred_local_carries_route_types() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit textus t ← s ↦ textus\nnota t",
-        "sermo_reply_type_mismatch",
+        DiagnosticId::StreamReplyTypeMismatch,
     );
     accepts(
         TEXT_TO_NUM,
@@ -100,7 +101,7 @@ fn opener_must_match_handler_parameter() {
     rejects(
         TEXT_TO_NUM,
         "sit numerus n ← ad 'x:y' (5) ↦ numerus\nnota n",
-        "ad_route_opener_type_mismatch",
+        DiagnosticId::AdRouteOpenerTypeMismatch,
     );
 }
 
@@ -109,7 +110,7 @@ fn missing_opener_is_rejected_when_handler_takes_one() {
     rejects(
         TEXT_TO_NUM,
         "sit numerus n ← ad 'x:y' ↦ numerus\nnota n",
-        "ad_route_opener_missing",
+        DiagnosticId::AdRouteOpenerMissing,
     );
 }
 
@@ -118,7 +119,7 @@ fn opener_is_rejected_when_handler_takes_none() {
     rejects(
         NO_OPENER,
         "sit textus t ← ad 'x:z' (\"a\") ↦ textus\nnota t",
-        "ad_route_opener_unexpected",
+        DiagnosticId::AdRouteOpenerUnexpected,
     );
     accepts(NO_OPENER, "sit textus t ← ad 'x:z' ↦ textus\nnota t");
 }
@@ -132,7 +133,7 @@ fn cursor_handler_materializes_as_list_of_reply() {
     rejects(
         CURSOR,
         "sit lista<textus> xs ← ad 'x:c' (\"a\") ↦ lista<textus>\nnota xs",
-        "sermo_reply_type_mismatch",
+        DiagnosticId::StreamReplyTypeMismatch,
     );
 }
 
@@ -142,7 +143,7 @@ fn unit_handler_materializes_as_unit() {
     rejects(
         VACUUM,
         "sit textus t ← ad 'x:v' (\"a\") ↦ textus\nnota t",
-        "sermo_reply_type_mismatch",
+        DiagnosticId::StreamReplyTypeMismatch,
     );
 }
 
@@ -153,7 +154,7 @@ fn input_type_must_match_reply() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ t ← s.tuus<textus>()\nnota t.fini()",
-        "sermo_view_type_mismatch",
+        DiagnosticId::StreamViewTypeMismatch,
     );
     accepts(
         TEXT_TO_NUM,
@@ -170,7 +171,7 @@ fn omitted_input_type_is_inferred_from_reply() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ t ← s.tuus()\nsit scrinium<textus> ∪ nihil f ← t.accipe()\nnota f",
-        "initializer_annotation_mismatch",
+        DiagnosticId::InitializerAnnotationMismatch,
     );
 }
 
@@ -179,7 +180,7 @@ fn output_type_must_match_opener() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nnota s.meus<numerus>().fini()",
-        "sermo_view_type_mismatch",
+        DiagnosticId::StreamViewTypeMismatch,
     );
 }
 
@@ -196,7 +197,7 @@ fn input_flush_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit tuus<numerus> t ← s.tuus<numerus>()\nt.flush()",
-        "unknown_method",
+        DiagnosticId::UnknownMethod,
     );
 }
 
@@ -213,12 +214,12 @@ fn output_send_toward_a_faber_handler_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\ns.meus<textus>().sink(\"b\")",
-        "answer_handler_send_closed",
+        DiagnosticId::AnswerHandlerSendClosed,
     );
     rejects(
         TEXT_TO_NUM,
         "sit _ s ← ad 'x:y' (\"a\")\nsit _ m ← s.meus<textus>()\nm.sink(\"b\")",
-        "answer_handler_send_closed",
+        DiagnosticId::AnswerHandlerSendClosed,
     );
 }
 
@@ -245,7 +246,7 @@ fn written_typed_form_disagreeing_with_the_route_is_rejected() {
     rejects(
         TEXT_TO_NUM,
         "sit sermo<textus, textus> s ← ad 'x:y' (\"a\")\nnota s ↦ textus",
-        "sermo_type_arguments_mismatch",
+        DiagnosticId::StreamTypeArgumentsMismatch,
     );
 }
 
@@ -254,7 +255,7 @@ fn bare_stream_does_not_assign_to_a_typed_form() {
     rejects(
         "",
         "sit sermo<textus, textus> s ← ad 'runtime:echo' (\"a\")\nnota s ↦ textus",
-        "sermo_typed_from_untyped",
+        DiagnosticId::StreamTypedFromUntyped,
     );
 }
 
@@ -263,7 +264,7 @@ fn written_stream_takes_zero_or_two_type_arguments() {
     rejects(
         "",
         "sit sermo<textus> s ← ad 'runtime:echo' (\"a\")\nnota s ↦ textus",
-        "sermo_arity",
+        DiagnosticId::StreamArity,
     );
 }
 

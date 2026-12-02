@@ -17,6 +17,7 @@ use crate::locale::LocalePack;
 use crate::passes::visibility_annotation::VisibilityTier;
 use crate::test_support::{self, AnalyzedFixture, analyze_source_with_config};
 use crate::{Primitive, SemanticError};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 /// Kernels a region may call, plus the host helper it may not.
@@ -61,11 +62,11 @@ fn analyze_for_target(source: &str, target: Target) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn issues(unit: &AnalyzedFixture) -> Vec<&str> {
+fn diagnostic_ids(unit: &AnalyzedFixture) -> Vec<DiagnosticId> {
     unit.diagnostics
         .iter()
         .filter(|err| err.is_error())
-        .filter_map(|err| test_support::issue(err))
+        .filter_map(|err| err.diagnostic_id)
         .collect()
 }
 
@@ -76,10 +77,10 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
         .map(|arg| arg.value.as_str())
 }
 
-fn assert_region_rejects(body: &str, expected: &str) {
+fn assert_region_rejects(body: &str, expected: DiagnosticId) {
     let unit = analyze(&region_program(body));
     assert!(
-        issues(&unit).contains(&expected),
+        diagnostic_ids(&unit).contains(&expected),
         "expected {expected:?}, got: {:?}",
         unit.diagnostics
     );
@@ -149,7 +150,7 @@ fn a_do_device_while_tail_keeps_host_control() {
         "    do device {\n        bump(z, mut t, 1)\n    } while t[[0]] ≺ 3.0",
     ));
     assert!(
-        !issues(&unit).contains(&"nucleum_region_device_read_not_built"),
+        !diagnostic_ids(&unit).contains(&DiagnosticId::KernelRegionDeviceReadNotBuilt),
         "the tail condition is host control, got: {:?}",
         unit.diagnostics
     );
@@ -163,7 +164,7 @@ fn a_do_device_while_tail_keeps_host_control() {
 fn a_nested_region_is_refused() {
     assert_region_rejects(
         "    do device {\n        do device {\n            bump(z, mut t, 1)\n        }\n    }",
-        "fac_machina_nested",
+        DiagnosticId::DoDeviceNested,
     );
 }
 
@@ -171,7 +172,7 @@ fn a_nested_region_is_refused() {
 fn a_handler_inside_a_region_is_refused() {
     assert_region_rejects(
         "    do device {\n        do {\n            bump(z, mut t, 1)\n        } catch e {\n            print \"x\"\n        }\n    }",
-        "nucleum_recovery",
+        DiagnosticId::KernelRecovery,
     );
 }
 
@@ -179,7 +180,7 @@ fn a_handler_inside_a_region_is_refused() {
 fn break_crossing_out_of_a_region_is_refused() {
     assert_region_rejects(
         "    for range 0‥3 let j {\n        do device {\n            bump(z, mut t, 1)\n            if j ≡ 1 then break\n        }\n    }",
-        "nucleum_block_exit_crosses_boundary",
+        DiagnosticId::KernelBlockExitCrossesBoundary,
     );
 }
 
@@ -190,7 +191,7 @@ fn return_out_of_a_region_is_refused() {
          let tensor<f32, [N]> z ← tf32[N] {{}}\n    do device {{\n        bump(z, mut t, 1)\n        return 1\n    }}\n    return 0\n}}\n"
     ));
     assert!(
-        issues(&unit).contains(&"nucleum_block_exit_crosses_boundary"),
+        diagnostic_ids(&unit).contains(&DiagnosticId::KernelBlockExitCrossesBoundary),
         "got: {:?}",
         unit.diagnostics
     );
@@ -200,7 +201,7 @@ fn return_out_of_a_region_is_refused() {
 fn a_direct_lane_loop_is_refused() {
     assert_region_rejects(
         "    do device {\n        for from z at [i] thread lane let v {\n            t[[i]] ← v\n        }\n    }",
-        "nucleum_region_lane_loop_not_built",
+        DiagnosticId::KernelRegionLaneLoopNotBuilt,
     );
 }
 
@@ -212,7 +213,7 @@ fn a_carried_reduction_is_refused_by_name_in_a_region() {
         "    do device {\n        let int total ← reduce from [1, 2, 3] carry 0 as acc let v {\n            return acc + v\n        }\n    }",
     ));
     let diagnostic = unit.diagnostics.iter().find(|err| {
-        err.issue() == Some("nucleum_region_lane_loop_not_built")
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelRegionLaneLoopNotBuilt)
             && arg(err, "construct") == Some("reducta")
     });
     assert!(
@@ -226,7 +227,7 @@ fn a_carried_reduction_is_refused_by_name_in_a_region() {
 fn a_tensor_allocation_is_refused() {
     assert_region_rejects(
         "    do device {\n        let tensor<f32, [N]> w ← tf32[N] {}\n        bump(w, mut t, 1)\n    }",
-        "nucleum_region_alloc_not_built",
+        DiagnosticId::KernelRegionAllocNotBuilt,
     );
 }
 
@@ -234,7 +235,7 @@ fn a_tensor_allocation_is_refused() {
 fn a_condition_on_a_device_read_is_refused() {
     assert_region_rejects(
         "    do device {\n        bump(z, mut t, 1)\n        if t[[0]] ≻ 0.5 then bump(z, mut t, 2)\n    }",
-        "nucleum_region_device_read_not_built",
+        DiagnosticId::KernelRegionDeviceReadNotBuilt,
     );
 }
 
@@ -248,12 +249,12 @@ fn a_data_dependent_while_is_target_specific() {
 
     let gpu = analyze_for_target(&source, Target::MirWgsl);
     assert!(
-        issues(&gpu).contains(&"nucleum_loop_control_not_built"),
+        diagnostic_ids(&gpu).contains(&DiagnosticId::KernelLoopControlNotBuilt),
         "expected target-specific loop-control refusal, got: {:?}",
         gpu.diagnostics
     );
     assert!(
-        !issues(&gpu).contains(&"nucleum_region_device_read_not_built"),
+        !diagnostic_ids(&gpu).contains(&DiagnosticId::KernelRegionDeviceReadNotBuilt),
         "loop control must not use the generic device-read refusal: {:?}",
         gpu.diagnostics
     );
@@ -293,7 +294,8 @@ fn write_scalar(mut int value) → void {
         );
         let unit = analyze_for_target(&source, Target::MirStepper);
         let diagnostic = unit.diagnostics.iter().find(|err| {
-            err.issue() == Some("nucleum_region_device_read_not_built")
+            err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::KernelRegionDeviceReadNotBuilt)
                 && arg(err, "construct") == Some(construct)
         });
         assert!(
@@ -331,7 +333,7 @@ main {
         .diagnostics
         .iter()
         .find(|err| {
-            err.issue() == Some("nucleum_loop_control_not_built")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelLoopControlNotBuilt)
                 && arg(err, "construct") == Some("condition")
         })
         .unwrap_or_else(|| {
@@ -347,7 +349,7 @@ main {
 fn a_device_read_as_a_kernel_scalar_argument_is_refused() {
     assert_region_rejects(
         "    do device {\n        bump(z, mut t, (⌊t[[0]]⌋ ↦ i32))\n    }",
-        "nucleum_region_device_read_not_built",
+        DiagnosticId::KernelRegionDeviceReadNotBuilt,
     );
 }
 
@@ -355,7 +357,7 @@ fn a_device_read_as_a_kernel_scalar_argument_is_refused() {
 fn a_host_effect_in_a_region_is_refused() {
     assert_region_rejects(
         "    do device {\n        print \"x\"\n        bump(z, mut t, 1)\n    }",
-        "nucleum_host_effect",
+        DiagnosticId::KernelHostEffect,
     );
 }
 
@@ -363,7 +365,7 @@ fn a_host_effect_in_a_region_is_refused() {
 fn a_host_function_call_in_a_region_is_refused() {
     assert_region_rejects(
         "    do device {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }",
-        "nucleum_host_call",
+        DiagnosticId::KernelHostCall,
     );
 }
 
@@ -378,7 +380,7 @@ fn an_all_block_is_not_a_region() {
         "    do all {\n        let int q ← host_helper(3)\n        bump(z, mut t, 1)\n    }\n    catch e {\n        print \"x\"\n    }",
     ));
     assert!(
-        !issues(&unit).contains(&"nucleum_host_call"),
+        !diagnostic_ids(&unit).contains(&DiagnosticId::KernelHostCall),
         "`do all` must not be checked as a device region, got: {:?}",
         unit.diagnostics
     );
@@ -450,7 +452,7 @@ fn analyze_imported(body: &str) -> AnalyzedFixture {
 fn an_imported_public_kernel_is_admitted_in_a_region() {
     let unit = analyze_imported("    fac machina {\n        lib.kern(1)\n    }");
     assert!(
-        !issues(&unit).contains(&"nucleum_host_call"),
+        !diagnostic_ids(&unit).contains(&DiagnosticId::KernelHostCall),
         "an imported `@ nucleum` callee is a kernel, got: {:?}",
         unit.diagnostics
     );
@@ -462,7 +464,7 @@ fn an_imported_host_function_is_refused_in_a_region() {
     let err = unit
         .diagnostics
         .iter()
-        .find(|err| err.issue() == Some("nucleum_host_call"))
+        .find(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelHostCall))
         .unwrap_or_else(|| panic!("missing nucleum_host_call in {:?}", unit.diagnostics));
     assert_eq!(arg(err, "callee"), Some("lib.plain"));
     assert_eq!(arg(err, "reason"), Some("not_a_kernel"));

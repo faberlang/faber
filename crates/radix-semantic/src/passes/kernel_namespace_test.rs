@@ -5,6 +5,7 @@
 use super::kernel_namespace::validate_kernel_imports;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_parser;
 
 fn parse_program(source: &str) -> (radix_syntax::Program, radix_lexer::Interner) {
@@ -25,12 +26,14 @@ fn analyze_imports(source: &str) -> Vec<SemanticError> {
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
+    id: DiagnosticId,
     expected_args: &[(&str, &str)],
 ) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
             err.kind == kind
+                && err.diagnostic_id == Some(id)
                 && expected_args.iter().all(|(name, value)| {
                     err.args
                         .iter()
@@ -60,7 +63,8 @@ importa ex "faber:aleator" aleator
         expect_structured_error(
             &errors,
             SemanticErrorKind::ImportAbsent,
-            &[("issue", "kernel_unknown_module"), ("module", module)],
+            DiagnosticId::SemanticKernelUnknownModule,
+            &[("module", module)],
         );
     }
 }
@@ -81,7 +85,8 @@ fn kernel_glob_import_rejects_re_export() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "kernel_glob_reexport"), ("path", "faber:*")],
+        DiagnosticId::KernelGlobReexport,
+        &[("path", "faber:*")],
     );
 }
 
@@ -92,7 +97,8 @@ fn unknown_kernel_import_emits_kernel_diagnostic() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
-        &[("issue", "kernel_unknown_module"), ("module", "nihil")],
+        DiagnosticId::SemanticKernelUnknownModule,
+        &[("module", "nihil")],
     );
 }
 
@@ -103,8 +109,8 @@ fn nested_faber_path_is_invalid() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImportAbsent,
+        DiagnosticId::KernelInvalidPath,
         &[
-            ("issue", "kernel_invalid_path"),
             ("path", "faber:hal/solum"),
             (
                 "reason",

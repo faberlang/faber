@@ -8,6 +8,7 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn en_config() -> PassConfig {
@@ -29,7 +30,7 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     result
 }
 
-fn assert_en_rejects_with_issue(source: &str, expected: &str) {
+fn assert_en_rejects_with_id(source: &str, expected: DiagnosticId) {
     let result = analyze_source_with_config(source, en_config());
     assert!(
         !result.is_ok(),
@@ -40,8 +41,8 @@ fn assert_en_rejects_with_issue(source: &str, expected: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && crate::test_support::issue(err) == Some(expected)),
-        "expected diagnostic issue {expected:?}, got: {:?}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -163,39 +164,42 @@ class Doc implements _ {
 
 #[test]
 fn r2_primitive_intersection_is_rejected_in_alias() {
-    assert_en_rejects_with_issue("type Bad = int ∩ float", "intersection_primitive_operand");
+    assert_en_rejects_with_id(
+        "type Bad = int ∩ float",
+        DiagnosticId::IntersectionPrimitiveOperand,
+    );
 }
 
 #[test]
 fn r2_primitive_intersection_is_rejected_in_annotation() {
-    assert_en_rejects_with_issue(
+    assert_en_rejects_with_id(
         "fn probe(int ∩ float both) → int {
     return 0
 }
 ",
-        "intersection_primitive_operand",
+        DiagnosticId::IntersectionPrimitiveOperand,
     );
 }
 
 #[test]
 fn g_return_hole_is_rejected() {
-    assert_en_rejects_with_issue(
+    assert_en_rejects_with_id(
         "fn probe() → _ {
     return 5
 }
 ",
-        "signature_position_hole",
+        DiagnosticId::SignaturePositionHole,
     );
 }
 
 #[test]
 fn g_error_channel_hole_is_rejected() {
-    assert_en_rejects_with_issue(
+    assert_en_rejects_with_id(
         "fn probe() → string ⇥ _ {
     return \"x\"
 }
 ",
-        "signature_position_hole",
+        DiagnosticId::SignaturePositionHole,
     );
 }
 
@@ -335,7 +339,9 @@ fn analyze_lib_consumer(source: &str) -> AnalyzedFixture {
 
 fn has_arity_mismatch(unit: &AnalyzedFixture) -> bool {
     unit.diagnostics.iter().any(|err| {
-        err.is_error() && crate::test_support::issue(err) == Some("generic_argument_arity_mismatch")
+        err.is_error()
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::GenericArgumentArityMismatch)
     })
 }
 

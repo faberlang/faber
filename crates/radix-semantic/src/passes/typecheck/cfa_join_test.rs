@@ -47,7 +47,10 @@ fn branch_specific_facts_drop_at_a_normal_join() {
          }}",
         decls = nominal_union(),
     );
-    test_support::assert_rejects_with_issue_la(&source, "union_member_not_common");
+    test_support::assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
+    );
 }
 
 #[test]

@@ -2,15 +2,12 @@
 //! bit reinterpretation of the bytes. Assertions are on code, issue, and
 //! args; never on message text.
 
-use crate::test_support::{
-    self, analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la,
-};
+use crate::test_support::{analyze_source_la, assert_accepts_la, assert_rejects_with_id_la};
 use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 
-const UNSPECIFIED: &str = "list_b8_to_tensor_unspecified";
-const ELEMENT: &str = "list_b8_to_tensor_element_unsupported";
-const LENGTH: &str = "list_b8_to_tensor_length_mismatch";
-const RECORD_BIG_ENDIAN: &str = "list_b8_to_tensor_record_big_endian";
+const UNSPECIFIED: DiagnosticId = DiagnosticId::ListB8ToTensorUnspecified;
+const LENGTH: DiagnosticId = DiagnosticId::ListB8ToTensorLengthMismatch;
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -19,24 +16,24 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
         .map(|arg| arg.value.as_str())
 }
 
-fn error_with_issue(source: &str, issue: &str) -> SemanticError {
+fn error_with_id(source: &str, id: DiagnosticId) -> SemanticError {
     let result = analyze_source_la(source);
     result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(issue))
-        .unwrap_or_else(|| panic!("expected {issue}, got {:?}", result.diagnostics))
+        .find(|err| err.is_error() && err.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("expected {id:?}, got {:?}", result.diagnostics))
         .clone()
 }
 
-fn assert_no_issue(source: &str, unexpected: &str) {
+fn assert_no_id(source: &str, unexpected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|err| test_support::issue(err) == Some(unexpected)),
-        "unexpected issue {unexpected:?}: {:?}",
+            .any(|err| err.diagnostic_id == Some(unexpected)),
+        "unexpected diagnostic {unexpected:?}: {:?}",
         result.diagnostics
     );
 }
@@ -80,7 +77,7 @@ fn every_element_width_is_accepted_with_a_matching_literal() {
 #[test]
 fn runtime_length_source_is_accepted_without_a_static_check() {
     assert_accepts_la("incipit { sit _ t ← |00 01 02 03|[0‥4] ↦ tensor<f32, [1]> via le }");
-    assert_no_issue(
+    assert_no_id(
         "functio w(lista<b8> b) → tensor<f32, [4]> ⇥ textus { redde b ↦ tensor<f32, [4]> via le }",
         LENGTH,
     );
@@ -88,11 +85,11 @@ fn runtime_length_source_is_accepted_without_a_static_check() {
 
 #[test]
 fn non_literal_extents_are_not_rejected_here() {
-    assert_no_issue(
+    assert_no_id(
         "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via le }",
         UNSPECIFIED,
     );
-    assert_no_issue(
+    assert_no_id(
         "functio w(lista<b8> b, magnitudo N) → tensor<f32, [N]> ⇥ textus { redde b ↦ tensor<f32, [N]> via le }",
         LENGTH,
     );
@@ -118,7 +115,7 @@ fn handlers_cover_the_failable_conversion() {
 
 #[test]
 fn missing_hint_is_unspecified() {
-    let err = error_with_issue(
+    let err = error_with_id(
         "incipit { sit _ t ← |00 01 02 03| ↦ tensor<f32, [1]> }",
         UNSPECIFIED,
     );
@@ -138,7 +135,10 @@ fn one_byte_elements_take_an_optional_byte_order_clause() {
 #[test]
 fn hex_hint_is_unspecified() {
     for hint in ["hex"] {
-        assert_rejects_with_issue_la(&read("f32", "[1]", hint), UNSPECIFIED);
+        assert_rejects_with_id_la(
+            &read("f32", "[1]", hint),
+            radix_diagnostics::DiagnosticId::ListB8ToTensorUnspecified,
+        );
     }
 }
 
@@ -146,14 +146,20 @@ fn hex_hint_is_unspecified() {
 fn code_hint_is_rejected_by_the_character_code_gate() {
     // `code` is claimed first by the littera row check, which names every
     // non-code-point pair `code_hint_pair_mismatch`.
-    assert_rejects_with_issue_la(&read("f32", "[1]", "code"), "code_hint_pair_mismatch");
+    assert_rejects_with_id_la(
+        &read("f32", "[1]", "code"),
+        radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
+    );
 }
 
 #[test]
 fn misspelled_endian_hint_is_rejected_as_an_unknown_hint() {
     // The lowering hint gate names it before typecheck sees the pair, as for
     // every other conversion row; the checker never admits the pair.
-    assert_rejects_with_issue_la(&read("f32", "[1]", "LE"), "conversio_via_unknown_hint");
+    assert_rejects_with_id_la(
+        &read("f32", "[1]", "LE"),
+        radix_diagnostics::DiagnosticId::ConversionViaUnknownHint,
+    );
 }
 
 // --- rejected: element ----------------------------------------------------
@@ -161,7 +167,10 @@ fn misspelled_endian_hint_is_rejected_as_an_unknown_hint() {
 #[test]
 fn half_float_elements_are_unsupported() {
     for element in ["f16", "bf16"] {
-        assert_rejects_with_issue_la(&read(element, "[2]", "le"), ELEMENT);
+        assert_rejects_with_id_la(
+            &read(element, "[2]", "le"),
+            radix_diagnostics::DiagnosticId::ListB8ToTensorElementUnsupported,
+        );
     }
 }
 
@@ -169,7 +178,7 @@ fn half_float_elements_are_unsupported() {
 
 #[test]
 fn static_literal_length_mismatch_carries_expected_and_actual() {
-    let err = error_with_issue(&read("f32", "[2]", "le"), LENGTH);
+    let err = error_with_id(&read("f32", "[2]", "le"), LENGTH);
     assert_eq!(err.kind, SemanticErrorKind::ConversionInvalid);
     assert_eq!(arg(&err, "expected"), Some("8"));
     assert_eq!(arg(&err, "actual"), Some("4"));
@@ -177,14 +186,14 @@ fn static_literal_length_mismatch_carries_expected_and_actual() {
 
 #[test]
 fn static_length_mismatch_multiplies_every_extent() {
-    let err = error_with_issue(&read("i16", "[2, 3]", "be"), LENGTH);
+    let err = error_with_id(&read("i16", "[2, 3]", "be"), LENGTH);
     assert_eq!(arg(&err, "expected"), Some("12"));
     assert_eq!(arg(&err, "actual"), Some("4"));
 }
 
 #[test]
 fn static_window_length_mismatch_is_rejected() {
-    let err = error_with_issue(
+    let err = error_with_id(
         "incipit { sit _ t ← |00 01 02 03 04 05 06 07|[0‥8] ↦ tensor<f32, [1]> via le }",
         LENGTH,
     );
@@ -198,16 +207,16 @@ fn static_window_length_mismatch_is_rejected() {
 
 #[test]
 fn tensor_target_takes_a_via_hint() {
-    assert_no_issue(
+    assert_no_id(
         "functio w(lista<b8> b) → tensor<f32, [2]> ⇥ textus { redde b ↦ tensor<f32, [2]> via le }",
-        "conversio_via_target_takes_no_hint",
+        DiagnosticId::ConversionViaTargetTakesNoHint,
     );
 }
 
 // --- inverse: tensor ↦ bytes via be|le -----------------------------------
 
-const TENSOR_UNSPECIFIED: &str = "tensor_to_list_b8_unspecified";
-const TENSOR_ELEMENT: &str = "tensor_to_list_b8_element_unsupported";
+const TENSOR_UNSPECIFIED: DiagnosticId = DiagnosticId::TensorToListB8Unspecified;
+const TENSOR_ELEMENT: DiagnosticId = DiagnosticId::TensorToListB8ElementUnsupported;
 
 #[test]
 fn tensor_to_bytes_is_accepted_for_every_element_and_order_and_is_infallible() {
@@ -247,7 +256,7 @@ fn tensor_to_bytes_without_a_hint_is_unspecified_even_for_one_byte_elements() {
     // without one; every wider element still is.
     assert_accepts_la("functio w(tensor<u8, [2]> t) → lista<b8> { redde t ↦ lista<b8> }");
     for element in ["i16", "u32", "f32", "f64"] {
-        let err = error_with_issue(
+        let err = error_with_id(
             &format!("functio w(tensor<{element}, [2]> t) → lista<b8> {{ redde t ↦ lista<b8> }}"),
             TENSOR_UNSPECIFIED,
         );
@@ -257,7 +266,7 @@ fn tensor_to_bytes_without_a_hint_is_unspecified_even_for_one_byte_elements() {
 
 #[test]
 fn tensor_to_bytes_with_an_unsupported_element_is_declined_by_name() {
-    let err = error_with_issue(
+    let err = error_with_id(
         "functio w(tensor<f16, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
         TENSOR_ELEMENT,
     );
@@ -296,9 +305,12 @@ fn record_element_gets_no_static_length_check() {
 
 #[test]
 fn record_element_requires_the_little_endian_clause() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{RECORD}incipit {{ sit _ t ← |00 01 02 03| ↦ tensor<Tabula, [1]> }}"),
-        UNSPECIFIED,
+        radix_diagnostics::DiagnosticId::ListB8ToTensorUnspecified,
     );
-    assert_rejects_with_issue_la(&record_read("[4]", "be"), RECORD_BIG_ENDIAN);
+    assert_rejects_with_id_la(
+        &record_read("[4]", "be"),
+        radix_diagnostics::DiagnosticId::ListB8ToTensorRecordBigEndian,
+    );
 }

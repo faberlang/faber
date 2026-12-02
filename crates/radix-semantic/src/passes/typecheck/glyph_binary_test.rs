@@ -4,7 +4,7 @@
 //! structured `issue` + `op` pair and never silently passes as scalar
 //! arithmetic.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 
 fn accepts(source: &str) {
     let result = crate::test_support::analyze_source_la(source);
@@ -15,20 +15,19 @@ fn accepts(source: &str) {
     );
 }
 
-fn rejects_with_issue(source: &str, issue: &str, op: &str) {
+fn rejects_with_id(source: &str, expected: DiagnosticId, op: &str) {
     let result = crate::test_support::analyze_source_la(source);
     assert!(
         !result.is_ok(),
         "expected typecheck failure, but source was accepted"
     );
     let diagnostics = result.diagnostics.clone();
-    let issue_arg = DiagnosticArg::new("issue", issue);
     let op_arg = DiagnosticArg::new("op", op);
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.is_error() && d.args.contains(&issue_arg) && d.args.contains(&op_arg)),
-        "expected a diagnostic with issue `{issue}` and op `{op}`, got: {diagnostics:?}"
+            .any(|d| d.is_error() && d.diagnostic_id == Some(expected) && d.args.contains(&op_arg)),
+        "expected a diagnostic {expected:?} with op `{op}`, got: {diagnostics:?}"
     );
 }
 
@@ -47,103 +46,103 @@ fn glyph_dot_generic_matrix_matmul_returns_parametric_matrix() {
 
 #[test]
 fn glyph_dot_generic_matrix_matmul_inner_dim_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio multiply<magnitudo R, magnitudo K, magnitudo C>(matrix<f32, [R, K]> a, matrix<f32, [C, C]> b) → matrix<f32, [R, C]> {
     redde a ⋅ b
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_generic_vs_concrete_matrix_matmul_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio multiply<magnitudo R, magnitudo C>(matrix<f32, [R, 3]> a, matrix<f32, [4, C]> b) → matrix<f32, [R, C]> {
     redde a ⋅ b
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_vector_width_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio dot(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → f32 {
     redde a ⋅ b
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_concrete_vector_width_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"incipit {
     sit vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit vf32[4] b ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, magnitudo 4>
     sit f32 d ← a ⋅ b
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_matmul_inner_dim_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio product(matrix<f32, [2, 3]> a, matrix<f32, [4, 2]> b) → matrix<f32, [2, 2]> {
     redde a ⋅ b
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_matvec_width_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio apply(matrix<f32, [2, 3]> m, vector<f32, magnitudo 4> v) → vector<f32, magnitudo 2> {
     redde m ⋅ v
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_scalar_operands_do_not_silently_pass() {
-    rejects_with_issue(
+    rejects_with_id(
         r"incipit {
   sit numerus a ← 1
   sit numerus b ← 2
   sit _ c ← a ⋅ b
 }",
-        "glyph_operands_unsupported",
+        DiagnosticId::GlyphOperandsUnsupported,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_non_numeric_element_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio dot(vector<textus, magnitudo 3> a, vector<textus, magnitudo 3> b) → textus {
     redde a ⋅ b
 }",
-        "glyph_op_numeric_element_required",
+        DiagnosticId::GlyphOpNumericElementRequired,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_dot_element_type_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio dot(vector<f32, magnitudo 3> a, vector<f64, magnitudo 3> b) → f64 {
     redde a ⋅ b
 }",
-        "glyph_element_type_mismatch",
+        DiagnosticId::GlyphElementTypeMismatch,
         "⋅",
     );
 }
@@ -152,33 +151,33 @@ fn glyph_dot_element_type_mismatch_rejects() {
 
 #[test]
 fn glyph_cross_non_width_three_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio cross(vector<f32, magnitudo 4> a, vector<f32, magnitudo 4> b) → vector<f32, magnitudo 4> {
     redde a × b
 }",
-        "glyph_cross_width_three_required",
+        DiagnosticId::GlyphCrossWidthThreeRequired,
         "×",
     );
 }
 
 #[test]
 fn glyph_cross_width_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio cross(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → vector<f32, magnitudo 4> {
     redde a × b
 }",
-        "glyph_cross_width_mismatch",
+        DiagnosticId::GlyphCrossWidthMismatch,
         "×",
     );
 }
 
 #[test]
 fn glyph_cross_matrix_operands_reject() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio cross(matrix<f32, [3, 3]> a, matrix<f32, [3, 3]> b) → matrix<f32, [3, 3]> {
     redde a × b
 }",
-        "glyph_operands_unsupported",
+        DiagnosticId::GlyphOperandsUnsupported,
         "×",
     );
 }
@@ -187,11 +186,11 @@ fn glyph_cross_matrix_operands_reject() {
 
 #[test]
 fn glyph_tensor_product_kronecker_on_matrices_deferred() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio kronecker(matrix<f32, [2, 2]> a, matrix<f32, [2, 2]> b) → matrix<f32, [4, 4]> {
     redde a ⊗ b
 }",
-        "glyph_operands_unsupported",
+        DiagnosticId::GlyphOperandsUnsupported,
         "⊗",
     );
 }
@@ -200,22 +199,22 @@ fn glyph_tensor_product_kronecker_on_matrices_deferred() {
 
 #[test]
 fn glyph_hadamard_vector_width_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio elementwise(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → vector<f32, magnitudo 4> {
     redde a ⊙ b
 }",
-        "glyph_hadamard_shapes_mismatch",
+        DiagnosticId::GlyphHadamardShapesMismatch,
         "⊙",
     );
 }
 
 #[test]
 fn glyph_hadamard_matrix_shape_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio elementwise(matrix<f32, [2, 3]> a, matrix<f32, [2, 4]> b) → matrix<f32, [2, 4]> {
     redde a ⊙ b
 }",
-        "glyph_hadamard_shapes_mismatch",
+        DiagnosticId::GlyphHadamardShapesMismatch,
         "⊙",
     );
 }
@@ -224,11 +223,11 @@ fn glyph_hadamard_matrix_shape_mismatch_rejects() {
 
 #[test]
 fn glyph_hadamard_divide_vector_shape_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio elementwise(vector<f32, magnitudo 3> a, vector<f32, magnitudo 4> b) → vector<f32, magnitudo 4> {
     redde a ⊘ b
 }",
-        "glyph_hadamard_shapes_mismatch",
+        DiagnosticId::GlyphHadamardShapesMismatch,
         "⊘",
     );
 }
@@ -281,22 +280,22 @@ functio flip(matrix<f32, [2, 3]> grid) → matrix<f32, [3, 2]> {
 
 #[test]
 fn glyph_dot_tensor_f32_bf16_stays_fail_closed() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio apply(tensor<f32, [2, 3]> weights, tensor<bf16, [3]> input) → tensor<f32, [2]> {
     redde weights ⋅ input
 }",
-        "glyph_element_type_mismatch",
+        DiagnosticId::GlyphElementTypeMismatch,
         "⋅",
     );
 }
 
 #[test]
 fn glyph_hadamard_symbolic_shape_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"functio mask<magnitudo B, magnitudo D>(tensor<f32, [B, D]> a, tensor<f32, [B, B]> b) → tensor<f32, [B, D]> {
     redde a ⊙ b
 }",
-        "glyph_hadamard_shapes_mismatch",
+        DiagnosticId::GlyphHadamardShapesMismatch,
         "⊙",
     );
 }
@@ -305,11 +304,11 @@ fn glyph_hadamard_symbolic_shape_mismatch_rejects() {
 fn glyph_hadamard_distinct_shape_params_reject() {
     // D5-conservative: distinct `magnitudo` params do not unify, so whole-shape
     // params that are not textually the same reject rather than silently merge.
-    rejects_with_issue(
+    rejects_with_id(
         r"functio mask<magnitudo Figura, magnitudo Forma>(tensor<f32, Figura> a, tensor<f32, Forma> b) → tensor<f32, Figura> {
     redde a ⊙ b
 }",
-        "glyph_hadamard_shapes_mismatch",
+        DiagnosticId::GlyphHadamardShapesMismatch,
         "⊙",
     );
 }
@@ -329,18 +328,18 @@ fn glyph_tensor_product_parametric_width_returns_symbolic_matrix() {
 fn glyph_hadamard_parametric_width_still_fails_closed() {
     // Only `⊗` publishes a symbolic shape; same-shape `⊙` keeps the literal
     // demand so an unsolved parametric width cannot silently pass.
-    rejects_with_issue(
+    rejects_with_id(
         r"functio mask<magnitudo N>(vector<f32, magnitudo N> a, vector<f32, magnitudo N> b) → vector<f32, magnitudo N> {
     redde a ⊙ b
 }",
-        "glyph_static_shape_required",
+        DiagnosticId::GlyphStaticShapeRequired,
         "⊙",
     );
 }
 
 #[test]
 fn glyph_matmul_outer_product_inner_dim_mismatch_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         r"incipit {
     sit vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, magnitudo 3>
     sit vf32[2] b ← [1.0, 1.0] ↦ vector<f32, magnitudo 2>
@@ -349,7 +348,7 @@ fn glyph_matmul_outer_product_inner_dim_mismatch_rejects() {
     sit matrix<f32, [3, 4]> right ← a ⊗ c
     sit matrix<f32, [3, 4]> product ← left ⋅ right
 }",
-        "glyph_inner_dim_mismatch",
+        DiagnosticId::GlyphInnerDimMismatch,
         "⋅",
     );
 }

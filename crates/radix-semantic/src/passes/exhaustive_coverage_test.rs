@@ -9,6 +9,7 @@ use crate::SemanticError;
 use crate::SemanticErrorKind;
 use crate::WarningKind;
 use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn arg<'a>(diag: &'a SemanticError, name: &str) -> Option<&'a str> {
     diag.args
@@ -31,7 +32,7 @@ fn assert_clean(source: &str) {
     let facts: Vec<_> = result
         .diagnostics
         .iter()
-        .map(|diag| (diag.kind, diag.issue().map(str::to_owned)))
+        .map(|diag| (diag.kind, diag.diagnostic_id))
         .collect();
     assert!(result.is_ok(), "expected clean analysis, got {facts:?}");
     assert!(
@@ -49,27 +50,28 @@ fn assert_literal_arm_refused(source: &str) {
     assert!(
         result.diagnostics.iter().any(|diag| {
             diag.kind == SemanticErrorKind::TypeMismatch
-                && diag.issue() == Some("discerne_literal_arm_not_in_closed_set")
+                && diag.diagnostic_id == Some(DiagnosticId::MatchLiteralArmNotInClosedSet)
         }),
-        "expected discerne_literal_arm_not_in_closed_set, got {:?}",
+        "expected MatchLiteralArmNotInClosedSet, got {:?}",
         result
             .diagnostics
             .iter()
-            .map(|diag| (diag.kind, diag.issue()))
+            .map(|diag| (diag.kind, diag.diagnostic_id))
             .collect::<Vec<_>>()
     );
 }
 
-fn assert_missing(source: &str, issue: &str, missing: &str) {
+fn assert_missing(source: &str, expected: DiagnosticId, missing: &str) {
     let errors = non_exhaustive(source);
     assert!(
         errors
             .iter()
-            .any(|diag| diag.issue() == Some(issue) && arg(diag, "missing") == Some(missing)),
-        "expected SEM040 {issue} missing {missing:?}, got {:?}",
+            .any(|diag| diag.diagnostic_id == Some(expected)
+                && arg(diag, "missing") == Some(missing)),
+        "expected SEM040 {expected:?} missing {missing:?}, got {:?}",
         errors
             .iter()
-            .map(|diag| (diag.issue(), arg(diag, "missing")))
+            .map(|diag| (diag.diagnostic_id, arg(diag, "missing")))
             .collect::<Vec<_>>()
     );
 }
@@ -128,7 +130,7 @@ fn statement_bool_match_missing_false_is_rejected() {
                 casu verum { nota \"sic\" }
             }
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "falsum",
     );
 }
@@ -144,7 +146,7 @@ fn two_bool_scrutinees_missing_one_combination_names_it() {
             }
             redde 0
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "(falsum, falsum)",
     );
 }
@@ -160,7 +162,7 @@ fn enum_by_bool_product_missing_combination_names_it() {
             }
             redde 0
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "(Viride, falsum)",
     );
 }
@@ -207,7 +209,7 @@ fn two_enum_subjects_missing_one_cell_names_it() {
             }
             redde 0
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "(Viride, Quadratum)",
     );
 }
@@ -223,7 +225,7 @@ fn single_enum_missing_variant_names_it() {
             }
             redde 0
         }",
-        "missing_variants",
+        DiagnosticId::MissingVariants,
         "Viride",
     );
 }
@@ -265,7 +267,7 @@ fn multi_scrutinee_missing_row_is_no_longer_silent() {
                 casu _ cum falsum { nota \"falsum\" }
             }
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "(falsum, verum)",
     );
 }
@@ -294,7 +296,7 @@ fn match_over_boolean_missing_false_is_rejected() {
                 casu verum { nota \"sic\" }
             }
         }",
-        "missing_cases",
+        DiagnosticId::MissingCases,
         "falsum",
     );
 }

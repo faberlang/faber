@@ -22,10 +22,8 @@ fn assert_pair_error(source: &str) {
         .find(|diagnostic| {
             diagnostic.is_error()
                 && diagnostic.kind == SemanticErrorKind::OperandTypesInvalid
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "into_pair_undefined")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::IntoPairUndefined)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -94,10 +92,8 @@ fn sink_rewrite_in_a_value_position_keeps_the_value_used_diagnostic() {
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.is_error()
                 && diagnostic.kind == SemanticErrorKind::TypeMismatch
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "copy_into_value_used")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::CopyIntoValueUsed)
         }),
         "{:?}",
         result.diagnostics
@@ -149,10 +145,8 @@ fn immutable_list_sink_target_uses_the_method_receiver_diagnostic() {
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.is_error()
                 && diagnostic.kind == SemanticErrorKind::ImmutableAssignment
-                && diagnostic.args.iter().any(|arg| {
-                    arg.name == "issue"
-                        && arg.value == "imperativus_operator_method_requires_varia_receiver"
-                })
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver)
         }),
         "{:?}",
         result.diagnostics

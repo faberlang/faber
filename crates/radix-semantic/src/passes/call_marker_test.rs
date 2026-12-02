@@ -5,7 +5,8 @@
 //! optional explicit default. Fixtures use latin spellings because the radix
 //! unit-test harness compiles bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_issue_la, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_id_la};
+use radix_diagnostics::DiagnosticId;
 
 const DEFS: &str = "functio bump(varia lista<numerus> xs) → vacuum { xs.appende(1) }\n\
 functio eat(own lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
@@ -35,24 +36,54 @@ fn read_only_stays_bare_and_ref_is_optional() {
 
 #[test]
 fn missing_marker_is_call_marker_missing() {
-    assert_rejects_with_issue_la(&call("bump(a)"), "call_marker_missing");
-    assert_rejects_with_issue_la(&call("eat(a)"), "call_marker_missing");
-    assert_rejects_with_issue_la(&call("dup(a)"), "call_marker_missing");
+    assert_rejects_with_id_la(
+        &call("bump(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
+    assert_rejects_with_id_la(
+        &call("eat(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
+    assert_rejects_with_id_la(
+        &call("dup(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
 }
 
 #[test]
 fn wrong_marker_is_call_marker_mismatch() {
-    assert_rejects_with_issue_la(&call("bump(own a)"), "call_marker_mismatch");
-    assert_rejects_with_issue_la(&call("eat(copy a)"), "call_marker_mismatch");
-    assert_rejects_with_issue_la(&call("dup(varia a)"), "call_marker_mismatch");
-    assert_rejects_with_issue_la(&call("bump(de a)"), "call_marker_mismatch");
+    assert_rejects_with_id_la(
+        &call("bump(own a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
+    assert_rejects_with_id_la(
+        &call("eat(copy a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
+    assert_rejects_with_id_la(
+        &call("dup(varia a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
+    assert_rejects_with_id_la(
+        &call("bump(de a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
 }
 
 #[test]
 fn mutating_marker_on_read_only_param_is_rejected() {
-    assert_rejects_with_issue_la(&call("peek(varia a)"), "call_marker_on_read_only");
-    assert_rejects_with_issue_la(&call("peek_ref(own a)"), "call_marker_on_read_only");
-    assert_rejects_with_issue_la(&call("peek(copy a)"), "call_marker_on_read_only");
+    assert_rejects_with_id_la(
+        &call("peek(varia a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
+    );
+    assert_rejects_with_id_la(
+        &call("peek_ref(own a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
+    );
+    assert_rejects_with_id_la(
+        &call("peek(copy a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
+    );
 }
 
 #[test]
@@ -61,7 +92,7 @@ fn diagnostic_names_expected_and_found_marker() {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| issue(err) == Some("call_marker_missing"))
+        .find(|err| (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::CallMarkerMissing))
         .expect("call_marker_missing diagnostic");
     let arg = |name: &str| {
         err.args
@@ -77,16 +108,28 @@ fn diagnostic_names_expected_and_found_marker() {
 fn temporary_to_mut_param_is_not_writable_whatever_the_marker() {
     // The write would be lost: the writable-place rule (SEM020) rejects it
     // even when the marker agrees.
-    assert_rejects_with_issue_la(&call("bump(varia make())"), "mut_argument_not_writable");
-    assert_rejects_with_issue_la(&call("bump(make())"), "call_marker_missing");
+    assert_rejects_with_id_la(
+        &call("bump(varia make())"),
+        radix_diagnostics::DiagnosticId::MutArgumentNotWritable,
+    );
+    assert_rejects_with_id_la(
+        &call("bump(make())"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
 }
 
 #[test]
 fn temporary_with_matching_own_or_copy_marker_is_accepted() {
     let _ = analyze_ok_la(&call("eat(own make())"));
     let _ = analyze_ok_la(&call("dup(copy make())"));
-    assert_rejects_with_issue_la(&call("eat(make())"), "call_marker_missing");
-    assert_rejects_with_issue_la(&call("dup(own make())"), "call_marker_mismatch");
+    assert_rejects_with_id_la(
+        &call("eat(make())"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
+    assert_rejects_with_id_la(
+        &call("dup(own make())"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
 }
 
 const GENUS: &str = "genus Box {\n    varia numerus n\n    \
@@ -106,10 +149,22 @@ fn method_arguments_follow_the_signature_modes() {
     let _ = analyze_ok_la(&method("b.take(own a)"));
     let _ = analyze_ok_la(&method("b.look(a)"));
     let _ = analyze_ok_la(&method("b.look(de a)"));
-    assert_rejects_with_issue_la(&method("b.fill(a)"), "call_marker_missing");
-    assert_rejects_with_issue_la(&method("b.take(a)"), "call_marker_missing");
-    assert_rejects_with_issue_la(&method("b.take(varia a)"), "call_marker_mismatch");
-    assert_rejects_with_issue_la(&method("b.look(varia a)"), "call_marker_on_read_only");
+    assert_rejects_with_id_la(
+        &method("b.fill(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
+    assert_rejects_with_id_la(
+        &method("b.take(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
+    assert_rejects_with_id_la(
+        &method("b.take(varia a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMismatch,
+    );
+    assert_rejects_with_id_la(
+        &method("b.look(varia a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
+    );
 }
 
 #[test]
@@ -125,20 +180,23 @@ fn function_value_calls_use_the_function_type_modes() {
     let _ = analyze_ok_la(&format!(
         "{DEFS}{APPLY}incipit {{\n    varia lista<numerus> a ← [1]\n    apply(bump, varia a)\n}}"
     ));
-    for (call, issue) in [
-        ("f(xs)", "call_marker_missing"),
-        ("f(own xs)", "call_marker_mismatch"),
+    for (call, expected) in [
+        ("f(xs)", DiagnosticId::CallMarkerMissing),
+        ("f(own xs)", DiagnosticId::CallMarkerMismatch),
     ] {
         let source = format!(
             "{DEFS}functio apply((varia lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    {call}\n}}\nincipit {{ }}"
         );
-        assert_rejects_with_issue_la(&source, issue);
+        assert_rejects_with_id_la(&source, expected);
     }
     // The type declares no mode: any mutating marker is on a read-only slot.
     let source = format!(
         "{DEFS}functio apply((lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    f(varia xs)\n}}\nincipit {{ }}"
     );
-    assert_rejects_with_issue_la(&source, "call_marker_on_read_only");
+    assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
+    );
     let source = format!(
         "{DEFS}functio apply((lista<numerus>) → vacuum f, lista<numerus> xs) → vacuum {{\n    f(de xs)\n}}\nincipit {{ }}"
     );
@@ -153,7 +211,10 @@ fn function_typed_field_calls_use_the_function_type_modes() {
         )
     };
     let _ = analyze_ok_la(&src("h.act(varia a)"));
-    assert_rejects_with_issue_la(&src("h.act(a)"), "call_marker_missing");
+    assert_rejects_with_id_la(
+        &src("h.act(a)"),
+        radix_diagnostics::DiagnosticId::CallMarkerMissing,
+    );
 }
 
 fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
@@ -165,7 +226,7 @@ fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_with_config(source, config)
 }
 
-fn issues_en(call: &str) -> Vec<String> {
+fn diagnostic_ids_en(call: &str) -> Vec<DiagnosticId> {
     let source = format!(
         "fn bump(mut list<int> xs) → void {{ xs[0] ← 9 }}\n\
 fn eat(own list<int> xs) → void {{ print xs[0] }}\n\
@@ -177,7 +238,7 @@ main {{\n    mut list<int> a ← [1, 2]\n    {call}\n}}\n"
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter_map(|d| issue(d).map(str::to_owned))
+        .filter_map(|d| d.diagnostic_id)
         .collect()
 }
 
@@ -190,9 +251,22 @@ fn english_spellings_ref_mut_own_copy() {
         "peek(a)",
         "peek(ref a)",
     ] {
-        assert!(issues_en(ok).is_empty(), "{ok}: {:?}", issues_en(ok));
+        assert!(
+            diagnostic_ids_en(ok).is_empty(),
+            "{ok}: {:?}",
+            diagnostic_ids_en(ok)
+        );
     }
-    assert_eq!(issues_en("bump(a)"), ["call_marker_missing"]);
-    assert_eq!(issues_en("eat(copy a)"), ["call_marker_mismatch"]);
-    assert_eq!(issues_en("peek(mut a)"), ["call_marker_on_read_only"]);
+    assert_eq!(
+        diagnostic_ids_en("bump(a)"),
+        [DiagnosticId::CallMarkerMissing]
+    );
+    assert_eq!(
+        diagnostic_ids_en("eat(copy a)"),
+        [DiagnosticId::CallMarkerMismatch]
+    );
+    assert_eq!(
+        diagnostic_ids_en("peek(mut a)"),
+        [DiagnosticId::CallMarkerOnReadOnly]
+    );
 }

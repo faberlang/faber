@@ -5,8 +5,8 @@
 //! and vector application (`applica`) with matching shapes, and reject shape
 //! mismatches or non-numeric element types with targeted diagnostics.
 
-use crate::SemanticError;
 use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn accepts(source: &str) {
     let result = analyze_source_la(source);
@@ -17,14 +17,7 @@ fn accepts(source: &str) {
     );
 }
 
-fn issue_of(err: &SemanticError) -> Option<&str> {
-    err.args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-fn rejects(source: &str, issue: &str) {
+fn rejects(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -34,8 +27,8 @@ fn rejects(source: &str, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && issue_of(err) == Some(issue)),
-        "expected issue `{issue}`, got: {:?}\n{source}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected diagnostic `{expected:?}`, got: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -95,7 +88,7 @@ functio multiply(matrix<f32, [3, 2]> left, matrix<f32, [4, 5]> right) → matrix
     redde left.matmul(right)
 }
 ",
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
@@ -107,6 +100,6 @@ functio multiply(matrix<f32, [3, 2]> left) → matrix<f32, [3, 2]> {
     redde left.matmul(1.0)
 }
 ",
-        "argument_type_mismatch",
+        DiagnosticId::SemanticArgumentTypeMismatch,
     );
 }

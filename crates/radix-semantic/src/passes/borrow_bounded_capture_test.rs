@@ -1,9 +1,10 @@
 //! SEM067 refuses closure captures of bounded-buffer places, including nested and projected uses.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
-const CAPTURE: &str = "bounded_buffer_capture";
+const CAPTURE: DiagnosticId = DiagnosticId::BoundedBufferCapture;
 
 fn analyze(source: &str) -> AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -18,7 +19,11 @@ fn capture_errors(source: &str) -> Vec<crate::SemanticError> {
     analyze(source)
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.is_error() && issue(diagnostic) == Some(CAPTURE))
+        .filter(|diagnostic| {
+            diagnostic.is_error()
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::BoundedBufferCapture)
+        })
         .cloned()
         .collect()
 }
@@ -27,7 +32,10 @@ fn assert_sem067(errors: &[crate::SemanticError]) {
     assert!(!errors.is_empty(), "expected SEM067 bounded_buffer_capture");
     for error in errors {
         assert_eq!(error.kind, SemanticErrorKind::BoundedBufferCapture);
-        assert_eq!(issue(error), Some(CAPTURE));
+        assert_eq!(
+            (error).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferCapture)
+        );
         assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         let help = crate::catalog_semantic::semantic_help(error.kind, &error.args)
             .expect("SEM067 has parameter-passing help");
@@ -78,7 +86,11 @@ fn closure_local_and_parameter_bounded_buffers_are_not_outer_captures() {
     let captures = result
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.is_error() && issue(diagnostic) == Some(CAPTURE))
+        .filter(|diagnostic| {
+            diagnostic.is_error()
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::BoundedBufferCapture)
+        })
         .collect::<Vec<_>>();
     assert!(
         captures.is_empty(),
@@ -109,7 +121,9 @@ fn bounded_named_path_bind_is_sem067() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -150,7 +164,8 @@ fn bounded_projected_bind_is_sem067() {
         result
             .diagnostics
             .iter()
-            .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+            .filter(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker))
             .count(),
         1,
         "{:?}",
@@ -188,7 +203,8 @@ fn bounded_parameter_bind_is_refused() {
         result
             .diagnostics
             .iter()
-            .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+            .filter(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker))
             .count(),
         1,
         "{:?}",
@@ -210,7 +226,9 @@ fn bounded_named_assignment_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(
@@ -230,7 +248,9 @@ fn bounded_projected_assignment_requires_marker_but_copy_and_fresh_do_not() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -244,7 +264,9 @@ fn bounded_alias_and_optional_named_acquisitions_require_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     assert!(
@@ -283,7 +305,9 @@ fn bounded_index_and_non_null_places_require_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     assert!(
@@ -319,9 +343,15 @@ fn local_and_construction_acquisitions_have_one_diagnostic_each_in_both_borrow_m
             "borrow_analysis={borrow_analysis}: {:?}",
             result.diagnostics
         );
-        for expected in ["explicit_value_needs_marker", "bounded_buffer_named_place"] {
+        for expected in [
+            DiagnosticId::ExplicitValueNeedsMarker,
+            DiagnosticId::BoundedBufferNamedPlace,
+        ] {
             assert_eq!(
-                errors.iter().filter(|d| issue(d) == Some(expected)).count(),
+                errors
+                    .iter()
+                    .filter(|d| d.diagnostic_id == Some(expected))
+                    .count(),
                 1,
                 "borrow_analysis={borrow_analysis}: {:?}",
                 result.diagnostics
@@ -351,7 +381,10 @@ fn const_source_bounded_bind_is_sem067_without_sem065() {
             result.diagnostics
         );
         for error in errors {
-            assert_eq!(issue(error), Some("explicit_value_needs_marker"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            );
             assert_eq!(error.kind, SemanticErrorKind::BoundedBufferCapture);
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
@@ -359,7 +392,8 @@ fn const_source_bounded_bind_is_sem067_without_sem065() {
             !result
                 .diagnostics
                 .iter()
-                .any(|d| issue(d) == Some("const_shared_into_var")),
+                .any(|d| (d).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
             "borrow_analysis={borrow_analysis}: {:?}",
             result.diagnostics
         );
@@ -377,12 +411,15 @@ fn bounded_named_store_and_construction_field_are_refused() {
         "{:?}",
         result.diagnostics
     );
-    for expected in ["bounded_buffer_named_place", "explicit_value_needs_marker"] {
+    for expected in [
+        DiagnosticId::BoundedBufferNamedPlace,
+        DiagnosticId::ExplicitValueNeedsMarker,
+    ] {
         assert_eq!(
             result
                 .diagnostics
                 .iter()
-                .filter(|d| issue(d) == Some(expected))
+                .filter(|d| d.diagnostic_id == Some(expected))
                 .count(),
             1,
             "{:?}",
@@ -413,7 +450,10 @@ fn bounded_projected_source_store_is_refused() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+    );
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
 
@@ -425,7 +465,9 @@ fn bounded_container_read_methods_require_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 3, "{:?}", result.diagnostics);
     assert!(
@@ -481,7 +523,9 @@ fn bounded_map_read_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -501,7 +545,9 @@ fn bounded_coalesced_named_read_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     assert!(
@@ -540,10 +586,9 @@ fn coalesce_named_fallback_and_optional_are_rejected_in_bind_and_assignment() {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 4, "{:?}", result.diagnostics);
     assert!(
-        errors
-            .iter()
-            .all(|d| issue(d) == Some("explicit_value_needs_marker")
-                && crate::semantic_spec(d.kind).code == "SEM067"),
+        errors.iter().all(|d| (d).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            && crate::semantic_spec(d.kind).code == "SEM067"),
         "{errors:?}"
     );
     let mut names: Vec<_> = errors
@@ -584,7 +629,9 @@ fn bounded_read_from_aliased_and_borrowed_containers_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -619,7 +666,9 @@ fn bounded_container_read_in_latin_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -639,7 +688,9 @@ fn bounded_predicate_read_requires_marker() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("explicit_value_needs_marker"))
+        .filter(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        })
         .collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
@@ -688,11 +739,9 @@ fn bounded_returns_distinguish_parameters_projections_and_locals() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
-    assert!(
-        errors
-            .iter()
-            .all(|d| issue(d) == Some("bounded_buffer_named_place"))
-    );
+    assert!(errors.iter().all(
+        |d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+    ));
 }
 
 #[test]
@@ -702,7 +751,10 @@ fn bounded_closure_parameter_return_is_refused() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+    );
 }
 
 #[test]
@@ -714,7 +766,8 @@ fn bounded_return_shadowed_parameter_is_a_local_move() {
         !result
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("bounded_buffer_named_place")),
+            .any(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)),
         "{:?}",
         result.diagnostics
     );
@@ -741,7 +794,10 @@ fn bounded_implicit_return_tails_and_branches_in_both_modes() {
             result.diagnostics
         );
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
     }
@@ -789,7 +845,10 @@ fn bounded_inferred_closure_conditional_return_in_both_modes() {
             result.diagnostics
         );
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
     }
@@ -816,7 +875,10 @@ fn bounded_method_and_nested_conditional_returns_in_both_modes() {
             result.diagnostics
         );
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
     }
@@ -871,7 +933,10 @@ fn bounded_hir_function_and_method_result_tails_in_both_modes() {
             "borrow_analysis={borrow_analysis}: {diagnostics:?}"
         );
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
     }
@@ -934,7 +999,10 @@ fn bounded_hir_inferred_function_and_method_result_tails_in_both_modes() {
         );
         assert!(!errors.iter().any(|d| d.span.start as usize == local_return));
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
         }
     }
@@ -1014,7 +1082,10 @@ fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
         );
         let mut names = Vec::new();
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
             names.push(
                 error
@@ -1075,7 +1146,10 @@ fn bounded_nonnull_call_returns_are_fresh_in_both_modes() {
         );
         let mut names = Vec::new();
         for error in errors {
-            assert_eq!(issue(error), Some("bounded_buffer_named_place"));
+            assert_eq!(
+                (error).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+            );
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM067");
             names.push(
                 error
@@ -1099,12 +1173,9 @@ fn bounded_branch_and_ascribed_named_acquisitions_require_marker() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
-    assert!(
-        errors
-            .iter()
-            .all(|d| issue(d) == Some("explicit_value_needs_marker")
-                && crate::semantic_spec(d.kind).code == "SEM067")
-    );
+    assert!(errors.iter().all(|d| (d).diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        && crate::semantic_spec(d.kind).code == "SEM067"));
 }
 
 #[test]
@@ -1185,80 +1256,80 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
                 "../../../../corpus/reference/reject/bounded-value-named-place/named-place-en.fab"
             ),
             false,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-named-place/named-place-la.fab"
             ),
             true,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-container-read/container-read-en.fab"
             ),
             false,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-container-read/container-read-la.fab"
             ),
             true,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!("../../../../corpus/reference/reject/bounded-value-spread/spread-en.fab"),
             false,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!("../../../../corpus/reference/reject/bounded-value-spread/spread-la.fab"),
             true,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-spread/projected-spread-en.fab"
             ),
             false,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-spread/projected-spread-la.fab"
             ),
             true,
-            Some("explicit_value_needs_marker"),
+            Some(DiagnosticId::ExplicitValueNeedsMarker),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-field-return/field-return-en.fab"
             ),
             false,
-            Some("bounded_buffer_named_place"),
+            Some(DiagnosticId::BoundedBufferNamedPlace),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-field-return/field-return-la.fab"
             ),
             true,
-            Some("bounded_buffer_named_place"),
+            Some(DiagnosticId::BoundedBufferNamedPlace),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-parameter-return/parameter-return-en.fab"
             ),
             false,
-            Some("bounded_buffer_named_place"),
+            Some(DiagnosticId::BoundedBufferNamedPlace),
         ),
         (
             include_str!(
                 "../../../../corpus/reference/reject/bounded-value-parameter-return/parameter-return-la.fab"
             ),
             true,
-            Some("bounded_buffer_named_place"),
+            Some(DiagnosticId::BoundedBufferNamedPlace),
         ),
         (
             include_str!(
@@ -1323,7 +1394,7 @@ fn bounded_value_reference_exemplars_have_expected_semantics() {
                         1,
                         "borrow_analysis={borrow_analysis}: {errors:?}"
                     );
-                    assert_eq!(issue(errors[0]), Some(expected));
+                    assert_eq!(errors[0].diagnostic_id, Some(expected));
                     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
                 }
             }
@@ -1344,7 +1415,7 @@ fn bounded_field_construction_behavior_cases_have_expected_semantics() {
             include_str!(
                 "../../../../corpus/behavior/bounded-acquisition/named-field-construction-reject/main.fab"
             ),
-            Some("bounded_buffer_named_place"),
+            Some(DiagnosticId::BoundedBufferNamedPlace),
         ),
     ] {
         let source = case
@@ -1360,7 +1431,7 @@ fn bounded_field_construction_behavior_cases_have_expected_semantics() {
             None => assert!(errors.is_empty(), "{errors:?}"),
             Some(expected) => {
                 assert_eq!(errors.len(), 1, "{errors:?}");
-                assert_eq!(issue(errors[0]), Some(expected));
+                assert_eq!(errors[0].diagnostic_id, Some(expected));
                 assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
             }
         }
@@ -1382,7 +1453,10 @@ fn bounded_construction_fields_checked_after_typing_in_both_modes() {
         let result = analyze_source_with_config(source, config);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        );
         assert!(
             errors[0]
                 .args
@@ -1408,7 +1482,10 @@ fn bounded_owned_parameter_return_and_projection_in_both_modes() {
         let result = analyze_source_with_config(source, config);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        );
         assert_eq!(
             errors[0].span.start as usize,
             source.find("h.values").unwrap()
@@ -1423,7 +1500,10 @@ fn bounded_latin_record_from_fields_require_explicit_values() {
     let result = crate::test_support::analyze_source_la(source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+    );
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
 
@@ -1442,7 +1522,10 @@ fn bounded_variant_field_is_checked_in_both_modes() {
         let result = analyze_source_with_config(source, config);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        );
         assert!(
             errors[0]
                 .args
@@ -1477,7 +1560,10 @@ fn bounded_from_field_reference_cases_reject() {
         };
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(issue(errors[0]), Some("bounded_buffer_named_place"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::BoundedBufferNamedPlace)
+        );
         assert!(
             errors[0]
                 .args
@@ -1516,7 +1602,10 @@ fn bounded_named_spread_elements_require_marker() {
         let result = analyze(&source);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{output}: {:?}", result.diagnostics);
-        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        );
         assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
     }
 }
@@ -1567,7 +1656,10 @@ fn bounded_named_spread_of_inferred_element_requires_marker() {
         let result = analyze(&source);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{output}: {:?}", result.diagnostics);
-        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        );
         assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
     }
 }
@@ -1596,7 +1688,10 @@ fn bounded_outer_marked_spread_requires_operand_marker() {
                     "{marker}, {output}, borrow_analysis={borrow_analysis}: {:?}",
                     result.diagnostics
                 );
-                assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+                assert_eq!(
+                    (errors[0]).diagnostic_id,
+                    Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+                );
                 assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
             }
         }
@@ -1606,7 +1701,10 @@ fn bounded_outer_marked_spread_requires_operand_marker() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+    );
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
 
@@ -1664,7 +1762,10 @@ fn bounded_projected_spread_elements_require_marker() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+    );
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
 }
 
@@ -1678,7 +1779,10 @@ fn bounded_index_element_store_requires_marker() {
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         if rhs == "a" {
             assert_eq!(errors.len(), 1, "{rhs}: {:?}", result.diagnostics);
-            assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+            assert_eq!(
+                (errors[0]).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            );
             assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
         } else {
             assert!(errors.is_empty(), "{rhs}: {:?}", result.diagnostics);
@@ -1694,13 +1798,12 @@ fn aliased_none_coalesce_preserves_fresh_and_named_provenance() {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     assert!(
-        errors
-            .iter()
-            .all(|d| issue(d) == Some("explicit_value_needs_marker")
-                && crate::semantic_spec(d.kind).code == "SEM067"
-                && d.args
-                    .iter()
-                    .any(|a| a.name == "name" && a.value == "fallback")),
+        errors.iter().all(|d| (d).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            && crate::semantic_spec(d.kind).code == "SEM067"
+            && d.args
+                .iter()
+                .any(|a| a.name == "name" && a.value == "fallback")),
         "{errors:?}"
     );
 }
@@ -1713,13 +1816,12 @@ fn none_only_branch_does_not_hide_named_or_fresh_provenance() {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     assert!(
-        errors
-            .iter()
-            .all(|d| issue(d) == Some("explicit_value_needs_marker")
-                && crate::semantic_spec(d.kind).code == "SEM067"
-                && d.args
-                    .iter()
-                    .any(|a| a.name == "name" && a.value == "fallback")),
+        errors.iter().all(|d| (d).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            && crate::semantic_spec(d.kind).code == "SEM067"
+            && d.args
+                .iter()
+                .any(|a| a.name == "name" && a.value == "fallback")),
         "{errors:?}"
     );
 }
@@ -1731,7 +1833,10 @@ fn optional_bounded_branch_still_requires_marker() {
     );
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert_eq!(errors.len(), 1, "{:?}", result.diagnostics);
-    assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+    assert_eq!(
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+    );
     assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
     assert!(
         errors[0]
@@ -1762,7 +1867,10 @@ fn bounded_collection_elements_and_tuple_positions_require_marker() {
         let result = analyze(source);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         assert_eq!(errors.len(), 1, "{source}: {:?}", errors);
-        assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+        assert_eq!(
+            (errors[0]).diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+        );
         assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
     }
 }
@@ -1793,9 +1901,9 @@ fn bounded_fresh_collection_elements_and_tuple_positions_are_accepted() {
 
 #[test]
 fn bounded_collection_element_acquisition_in_latin_requires_marker() {
-    crate::test_support::assert_rejects_with_issue_la(
+    crate::test_support::assert_rejects_with_id_la(
         "functio g() → numerus {\n    sit lista<numerus, magnitudo 4> a ← [1]\n    sit lista<lista<numerus, magnitudo 4>> m ← [a]\n    redde m[0][0]\n}",
-        "explicit_value_needs_marker",
+        radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker,
     );
     crate::test_support::assert_accepts_la(
         "functio g() → numerus {\n    sit lista<lista<numerus, magnitudo 4>> m ← [[1], [2]]\n    redde m[0][0]\n}",
@@ -1879,7 +1987,10 @@ fn bounded_acquisition_element_cases_have_expected_semantics() {
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
         if expected {
             assert_eq!(errors.len(), 1, "latin={latin}: {errors:?}");
-            assert_eq!(issue(errors[0]), Some("explicit_value_needs_marker"));
+            assert_eq!(
+                (errors[0]).diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ExplicitValueNeedsMarker)
+            );
             assert_eq!(crate::semantic_spec(errors[0].kind).code, "SEM067");
         } else {
             assert!(errors.is_empty(), "latin={latin}: {errors:?}");

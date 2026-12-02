@@ -139,17 +139,15 @@ fn value_name_end_is_refused_by_name_with_the_size_witness_fix() {
     ] {
         let fixture = analyze_en(source);
         assert!(
-            fixture
-                .diagnostics
-                .iter()
-                .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+            fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundValueName)),
             "an ordinary value end has its own issue: {:?}",
             fixture.diagnostics
         );
     }
-    let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
-        .with_code("SEM008")
-        .with_arg("issue", "ranged_policy_bound_value_name");
+    let diagnostic = radix_diagnostics::Diagnostic::from_id_bridged(
+        radix_diagnostics::DiagnosticId::RangedPolicyBoundValueName,
+    );
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .expect("installed locale pack");
@@ -179,10 +177,8 @@ fn other_nonconstant_ends_keep_the_not_constant_issue() {
         call.diagnostics
     );
     assert!(
-        !call
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+        !call.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundValueName)),
         "a call is not an ordinary value name: {:?}",
         call.diagnostics
     );
@@ -195,7 +191,8 @@ fn other_nonconstant_ends_keep_the_not_constant_issue() {
         out_of_scope
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+            .any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundNotConstant)),
         "an out-of-scope size keeps the not-constant issue: {:?}",
         out_of_scope.diagnostics
     );
@@ -203,7 +200,8 @@ fn other_nonconstant_ends_keep_the_not_constant_issue() {
         !out_of_scope
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+            .any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundValueName)),
         "an out-of-scope size is not an ordinary value name: {:?}",
         out_of_scope.diagnostics
     );
@@ -249,10 +247,8 @@ fn module_static_size_shadowed_by_a_value_or_a_witness() {
         "const size ROWS = 8\n\nfn bound(int ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
     );
     assert!(
-        value
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+        value.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundValueName)),
         "an ordinary parameter is a value name, not the module static: {:?}",
         value.diagnostics
     );
@@ -269,9 +265,9 @@ fn module_static_size_shadowed_by_a_value_or_a_witness() {
 
 #[test]
 fn bound_not_constant_help_names_the_static_size_form_in_every_pack() {
-    let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
-        .with_code("SEM008")
-        .with_arg("issue", "ranged_policy_bound_not_constant");
+    let diagnostic = radix_diagnostics::Diagnostic::from_id_bridged(
+        radix_diagnostics::DiagnosticId::RangedPolicyBoundNotConstant,
+    );
     for locale in crate::locale::installed_locale_registry().all_ids() {
         let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
             .expect("installed locale pack");
@@ -326,10 +322,8 @@ fn alias_size_parameter_resolves_to_its_witness() {
         "const size ROWS = 8\n\ntype Row<size N> = trapping<i32, 0 ‥ N>\n\nfn keep<size A>(Row<A> row) → Row<A> {\n    return row\n}\n\nmain {\n    print 0\n}\n",
     );
     assert!(
-        !fixture
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+        !fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundNotConstant)),
         "a generic size parameter is a witness, not the module static: {:?}",
         fixture.diagnostics
     );
@@ -341,10 +335,8 @@ fn alias_body_value_name_end_stays_refused() {
         "fn bound(int n) → void {\n    let Row x ← 3\n    print x\n}\n\ntype Row = trapping<i32, 0 ‥ n>\n\nmain {\n    bound(8)\n}\n",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+        fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::RangedPolicyBoundNotConstant)),
         "a value name in an alias body stays refused: {:?}",
         fixture.diagnostics
     );
@@ -368,10 +360,8 @@ fn a_non_integer_coordinate_slot_stays_refused() {
         "fn fetch(string row, tensor<f32, [4, 16]> table) → f32 {\n    return table[[row, 1]]\n}\n\nmain {\n    print 0\n}\n",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("tensor_bracket_slot_integer_or_range")),
+        fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::TensorBracketSlotIntegerOrRange)),
         "a non-integer coordinate must stay refused: {:?}",
         fixture.diagnostics
     );

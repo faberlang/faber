@@ -16,10 +16,10 @@ use crate::test_support;
 
 #[test]
 fn unknown_field_on_integer_is_named() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         "functio f(numerus n) → numerus { redde n.nonsense }",
+        radix_diagnostics::DiagnosticId::TypeHasNoField,
         &[
-            DiagnosticArg::new("issue", "type_has_no_field"),
             DiagnosticArg::new("member", "nonsense"),
             DiagnosticArg::new("type", "numerus"),
         ],

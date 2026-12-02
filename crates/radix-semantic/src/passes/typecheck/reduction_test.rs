@@ -35,7 +35,8 @@ main {}
         diagnostics.iter().any(|error| matches!(
             error.kind,
             crate::SemanticErrorKind::TypeMismatch
-        ) && error.issue() == Some("expression_type_mismatch")),
+        ) && error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
         "coalesce on a plain sum is a type mismatch: {diagnostics:?}"
     );
 }
@@ -83,7 +84,7 @@ functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 
 #[test]
 fn grouped_arg_extrema_return_optional_bucket_coordinates() {
-    use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+    use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 
     assert_accepts_la(
         r#"
@@ -98,31 +99,31 @@ functio grouped_rank_three(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪
 }
 "#,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"@ nucleum
 functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }",
-        "reducta_group_op_unsupported",
+        radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"@ nucleum
 functio grouped_helper(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }",
-        "reducta_group_op_unsupported",
+        radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"functio grouped(matrix<numerus, [2, 3]> xs, tensor<numerus, [6]> keys) → tensor<iuncta<numerus, numerus> ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j] pro [keys[i]]
 }",
-        "reducta_group_op_unsupported",
+        radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"functio grouped(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j, k] pro [i]
 }",
-        "reducta_group_op_unsupported",
+        radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
 }
 
@@ -212,7 +213,7 @@ incipit {
 
 #[test]
 fn nested_sum_and_product_reductions_in_terms_remain_refused() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for outer in ["summa", "factum"] {
         for inner in [
@@ -223,7 +224,10 @@ fn nested_sum_and_product_reductions_in_terms_remain_refused() {
         ] {
             let program =
                 format!("incipit {{ nota reducta via {outer} usque 1 sit k {{ redde {inner} }} }}");
-            assert_rejects_with_issue_la(&program, "reducta_body_effect");
+            assert_rejects_with_id_la(
+                &program,
+                radix_diagnostics::DiagnosticId::ReductionBodyEffect,
+            );
         }
     }
 }
@@ -232,7 +236,7 @@ fn nested_sum_and_product_reductions_in_terms_remain_refused() {
 /// the ruling of 2026-11-29 keeps them outside the term-body subset.
 #[test]
 fn non_sum_product_nested_reductions_remain_refused_in_term_bodies() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for inner in [
         "reducta via maxima ante k",
@@ -244,13 +248,16 @@ fn non_sum_product_nested_reductions_remain_refused_in_term_bodies() {
     ] {
         let program =
             format!("incipit {{ nota reducta via summa usque 1 sit k {{ redde {inner} }} }}");
-        assert_rejects_with_issue_la(&program, "reducta_body_effect");
+        assert_rejects_with_id_la(
+            &program,
+            radix_diagnostics::DiagnosticId::ReductionBodyEffect,
+        );
     }
 }
 
 #[test]
 fn range_reduction_bodyless_boolean_operators_require_bodies() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for op in ["omnia", "quilibet"] {
         for source in [
@@ -262,29 +269,32 @@ fn range_reduction_bodyless_boolean_operators_require_bodies() {
             "ex 3 … 0",
         ] {
             let program = format!("incipit {{ nota reducta via {op} {source} }}");
-            assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+            assert_rejects_with_id_la(
+                &program,
+                radix_diagnostics::DiagnosticId::ReductionRangeSourceRequiresBody,
+            );
         }
     }
 }
 
 #[test]
 fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates() {
-    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
     let _ = analyze_ok_la(
         "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil b ← reducta via prima usque 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil d ← reducta via prima ex 3 … 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { nota reducta via prima usque 4 sit i { redde i } }",
-        "reducta_term_type_not_bool",
+        radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { nota reducta via prima ex 3 ‥ 0 sit i si i { redde i ≻ 0 } }",
-        "expression_type_mismatch",
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus x ← reducta via prima ante 1 sit i { redde i ≻ 0 } }",
-        "reducta_nullable_result_requires_coalesce",
+        radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
     );
 }
 
@@ -292,7 +302,7 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
 /// result type, and a nonboolean predicate over an explicit range stays refused.
 #[test]
 fn range_reduction_first_preserves_unsigned_member_type() {
-    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
     use radix_hir::visit::{HirVisitor, walk_expr};
     use radix_hir::{HirExpression, HirExpressionKind, HirReductionOp};
     use radix_types::{NumericWidth, Primitive, Type};
@@ -327,9 +337,9 @@ fn range_reduction_first_preserves_unsigned_member_type() {
         result.types.get(*inner),
         &Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { nota reducta via prima ex 3 … 0 sit i { redde i } }",
-        "reducta_term_type_not_bool",
+        radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
     );
 }
 
@@ -352,7 +362,7 @@ fn range_reduction_first_accepts_bodyless_ranges() {
 
 #[test]
 fn range_reduction_bodyless_count_respects_range_origin() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for source in [
         "ex 0 ‥ 4",
@@ -362,7 +372,10 @@ fn range_reduction_bodyless_count_respects_range_origin() {
         "ex 0 ‥ 0",
     ] {
         let program = format!("incipit {{ nota reducta via numeratio {source} }}");
-        assert_rejects_with_issue_la(&program, "reducta_range_source_requires_body");
+        assert_rejects_with_id_la(
+            &program,
+            radix_diagnostics::DiagnosticId::ReductionRangeSourceRequiresBody,
+        );
     }
     for source in ["ante 4", "ante -2", "usque 0", "usque -1", "ante 4 per 2"] {
         let program = format!("incipit {{ sit numerus x ← reducta via numeratio {source} }}");
@@ -372,26 +385,32 @@ fn range_reduction_bodyless_count_respects_range_origin() {
 
 #[test]
 fn range_reduction_predicate_operators_require_boolean_terms() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for op in ["numeratio", "omnia", "quilibet"] {
         for source in ["ante 4", "ex 0 ‥ 4"] {
             let program =
                 format!("incipit {{ nota reducta via {op} {source} sit k {{ redde k }} }}");
-            assert_rejects_with_issue_la(&program, "reducta_term_type_not_bool");
+            assert_rejects_with_id_la(
+                &program,
+                radix_diagnostics::DiagnosticId::ReductionTermTypeNotBool,
+            );
         }
     }
 }
 
 #[test]
 fn range_reduction_arg_extrema_remain_positional_refusals() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     for op in ["argmaxima", "argminima"] {
         for source in ["ex 0 ‥ 4", "ante -2"] {
             for body in ["", " sit k { redde k }"] {
                 let program = format!("incipit {{ nota reducta via {op} {source}{body} }}");
-                assert_rejects_with_issue_la(&program, "reducta_range_source_positional");
+                assert_rejects_with_id_la(
+                    &program,
+                    radix_diagnostics::DiagnosticId::ReductionRangeSourcePositional,
+                );
             }
         }
     }
@@ -399,7 +418,7 @@ fn range_reduction_arg_extrema_remain_positional_refusals() {
 
 #[test]
 fn filtered_extrema_are_optional_and_non_bool_guards_are_rejected() {
-    use crate::test_support::assert_rejects_with_issue_la;
+    use crate::test_support::assert_rejects_with_id_la;
 
     assert_accepts_la(
         r"
@@ -416,23 +435,23 @@ incipit {
 ",
     );
     // Non-optional destination for filtered extremum is refused.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 incipit {
     sit tensor<numerus, [3]> t ← [1, 2, 3] ↦ tensor<numerus, [3]>
     sit numerus m ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
 }
 ",
-        "reducta_nullable_result_requires_coalesce",
+        radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
     );
     // Non-boolean filter guard is refused on both `itera` and `reducta`.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { itera ex [1, 2] sit x si x { scribe x } }",
-        "expression_type_mismatch",
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit tensor<numerus, [2]> t ← [1, 2] ↦ tensor<numerus, [2]>\n nota reducta via summa ex t sit x si x { redde x } }",
-        "expression_type_mismatch",
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
 }
 
@@ -464,7 +483,10 @@ fn lockstep_tensor_shape_and_binding_checks() {
         let error = result
             .diagnostics
             .iter()
-            .find(|e| e.issue() == Some("reducta_lockstep_shape_unproven"))
+            .find(|e| {
+                e.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven)
+            })
             .unwrap_or_else(|| panic!("{source}: {:?}", result.diagnostics));
         assert_eq!(
             crate::catalog_semantic::semantic_spec(error.kind).code,
@@ -482,11 +504,9 @@ fn lockstep_tensor_shape_and_binding_checks() {
         "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a et b apud [i] sit x et y { redde x } }",
     );
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|e| e.issue() == Some("itera_apud_arity_mismatch")
-                && crate::catalog_semantic::semantic_spec(e.kind).code == "SEM010"),
+        result.diagnostics.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopApudArityMismatch)
+            && crate::catalog_semantic::semantic_spec(e.kind).code == "SEM010"),
         "{:?}",
         result.diagnostics
     );
@@ -505,7 +525,9 @@ fn lockstep_matrix_and_tensor_shapes() {
     let error = result
         .diagnostics
         .iter()
-        .find(|e| e.issue() == Some("reducta_lockstep_shape_unproven"))
+        .find(|e| {
+            e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven)
+        })
         .expect("shape diagnostic");
     assert_eq!(
         crate::catalog_semantic::semantic_spec(error.kind).code,
@@ -561,7 +583,9 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
     let errors: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|e| e.issue() == Some("reducta_lockstep_shape_unproven"))
+        .filter(|e| {
+            e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven)
+        })
         .collect();
     assert_eq!(errors.len(), 2, "{:?}", result.diagnostics);
     for error in errors {
@@ -584,11 +608,9 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
         "functio total(tensor<numerus, [4]> a, numerus b) → numerus { redde reducta via summa ex a et b sit x et y { redde x } }",
     );
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|e| e.issue() == Some("reducta_requires_shaped_iterable")
-                && crate::catalog_semantic::semantic_spec(e.kind).code == "SEM010"),
+        result.diagnostics.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable)
+            && crate::catalog_semantic::semantic_spec(e.kind).code == "SEM010"),
         "{:?}",
         result.diagnostics
     );
@@ -604,14 +626,14 @@ fn lockstep_tensor_shared_coordinate_is_in_scope() {
 
 #[test]
 fn carried_lockstep_length_refusals() {
-    for (source, issue) in [
+    for (source, id) in [
         (
             r#"fn fold() → int {
     return reduce from [1, 2] with [10, 20, 30] carry 0 as acc let x with y {
         return acc + x * y
     }
 }"#,
-            "itera_lockstep_length_mismatch",
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
         ),
         (
             r#"fn fold(int n, int m) → int {
@@ -619,13 +641,15 @@ fn carried_lockstep_length_refusals() {
         return acc + x + y
     }
 }"#,
-            "itera_lockstep_length_unproven",
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
         ),
     ] {
         let diagnostics = analyze_en_kernel(source);
         assert!(
-            diagnostics.iter().any(|error| error.issue() == Some(issue)),
-            "expected {issue}: {diagnostics:?}"
+            diagnostics
+                .iter()
+                .any(|error| error.diagnostic_id == Some(id)),
+            "expected {id:?}: {diagnostics:?}"
         );
     }
 }

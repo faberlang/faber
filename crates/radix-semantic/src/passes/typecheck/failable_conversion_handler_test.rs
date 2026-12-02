@@ -10,14 +10,11 @@
 //! cannot fail (widening, constants proven to fit, `↦` into policy words) are
 //! never rejected. Assertions are structured (code, issue, args).
 
-use crate::test_support::{
-    self, analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la,
-};
+use crate::test_support::{self, analyze_source_la, assert_accepts_la, assert_rejects_with_id_la};
 use crate::types::{Primitive, Type};
 use radix_types::{IndexExpr, NumericWidth};
 
 const ISSUE: &str = "failable_conversio_requires_handler";
-const CALL_ISSUE: &str = "failable_call_requires_handler";
 const FAILABLE_FN: &str = "functio f(numerus x) → numerus ⇥ textus {\n    redde x\n}\n\n";
 
 fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
@@ -35,7 +32,11 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .find(|err| {
+            err.is_error()
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler)
+        })
         .unwrap_or_else(|| panic!("expected {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(err.kind, crate::SemanticErrorKind::OperandTypesInvalid); // SEM011
     assert_eq!(arg(err, "source"), Some("numerus"));
@@ -58,9 +59,9 @@ fn every_failable_conversion_kind_is_rejected_without_a_handler() {
         } else {
             ""
         };
-        assert_rejects_with_issue_la(
+        assert_rejects_with_id_la(
             &format!("functio g({param} x) → {target} {{\n    redde x ↦ {target}{via}\n}}\n"),
-            ISSUE,
+            radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
         );
     }
 }
@@ -68,7 +69,7 @@ fn every_failable_conversion_kind_is_rejected_without_a_handler() {
 #[test]
 fn registered_row_with_a_declared_channel_uses_the_same_rule() {
     // The user-row path shares the funnel: unhandled in a plain function.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         concat!(
             "genus Mensura { varia numerus valor }\n",
             "genus Positiva { varia numerus valor }\n",
@@ -76,7 +77,7 @@ fn registered_row_with_a_declared_channel_uses_the_same_rule() {
             "functio adPositiva(Mensura m) → Positiva ⇥ textus { redde Positiva { valor = m.valor } }\n",
             "functio g(Mensura m) → Positiva {\n    redde m ↦ Positiva\n}\n",
         ),
-        ISSUE,
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -102,14 +103,14 @@ fn capture_covers_the_conversion() {
 
 #[test]
 fn a_handler_does_not_leak_past_its_boundary() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         concat!(
             "functio g(textus s) → numerus {\n",
             "    sit _ r ← capta { s ↦ u8 }\n    nota r\n",
             "    sit u8 y ← s ↦ u8\n    redde 0\n",
             "}\n",
         ),
-        ISSUE,
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -117,17 +118,17 @@ fn a_handler_does_not_leak_past_its_boundary() {
 fn closures_do_not_inherit_the_enclosing_error_channel_or_main() {
     // A closure is its own frame: errors do not unwind through it, so it
     // needs its own handler even inside main or a `⇥` function.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit {\n    sit _ h ← numerus x ∴ x ↦ u8\n    nota h(1)\n}\n",
-        ISSUE,
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         concat!(
             "functio g() → vacuum ⇥ textus {\n",
             "    sit _ h ← numerus x ∴ x ↦ u8\n    nota h(1)\n",
             "}\n",
         ),
-        ISSUE,
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -145,27 +146,27 @@ fn main_body_is_exempt_for_failable_calls() {
 
 #[test]
 fn closures_in_main_do_not_inherit_the_call_exemption() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{FAILABLE_FN}incipit {{\n    sit _ h ← numerus x ∴ f(x)\n    nota h(1)\n}}\n"),
-        CALL_ISSUE,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
 #[test]
 fn helper_called_from_main_is_not_exempt_for_failable_calls() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             "{FAILABLE_FN}functio g() → numerus {{\n    redde f(1)\n}}\n\nincipit {{\n    nota g()\n}}\n"
         ),
-        CALL_ISSUE,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
 #[test]
 fn a_failable_call_in_a_plain_function_still_needs_a_handler() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{FAILABLE_FN}functio g() → numerus {{\n    redde f(1)\n}}\n"),
-        CALL_ISSUE,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -281,7 +282,8 @@ fn tensor_narrowing_inside_trap_accumulates_a_textus_channel() {
     );
     assert!(
         !result.diagnostics.iter().any(|diag| !diag.is_error()
-            && test_support::issue(diag) == Some("trap_error_channel_empty")),
+            && (diag).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnTrapErrorChannelEmpty036)),
         "the failable narrowing fills the channel: {:?}",
         result.diagnostics
     );
@@ -317,7 +319,8 @@ fn tensor_widening_inside_trap_keeps_the_channel_empty() {
     );
     assert!(
         result.diagnostics.iter().any(|diag| !diag.is_error()
-            && test_support::issue(diag) == Some("trap_error_channel_empty")),
+            && (diag).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnTrapErrorChannelEmpty036)),
         "expected the empty-channel warning for the infallible widening: {:?}",
         result.diagnostics
     );
@@ -336,14 +339,14 @@ fn tensor_widening_inside_trap_keeps_the_channel_empty() {
 
 #[test]
 fn unhandled_tensor_narrowing_outside_main_needs_a_handler() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         concat!(
             "functio g(tensor<i16, [2]> wide) → vacuum {\n",
             "    sit tensor<i8, [2]> narrow ← wide ↦ tensor<i8, [2]>\n",
             "    nota narrow\n",
             "}\n",
         ),
-        ISSUE,
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
 
@@ -375,5 +378,8 @@ fn a_kernel_lane_narrowing_with_an_inline_default_is_accepted() {
 
 #[test]
 fn a_kernel_lane_narrowing_without_a_handler_is_rejected() {
-    assert_rejects_with_issue_la(&format!("{KERNEL_FILL}\n    }}\n}}\n"), ISSUE);
+    assert_rejects_with_id_la(
+        &format!("{KERNEL_FILL}\n    }}\n}}\n"),
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
+    );
 }

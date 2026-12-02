@@ -10,7 +10,7 @@ use radix_target::Target;
 
 #[test]
 fn unknown_into_list_cell_is_refused_by_name() {
-    test_support::assert_rejects_with_issue_for_target_la(
+    test_support::assert_rejects_with_id_for_target_la(
         r#"
 importa python "math" m
 
@@ -19,13 +19,13 @@ incipit {
 }
 "#,
         Target::HirPython,
-        "import_conversion_required",
+        radix_diagnostics::DiagnosticId::ImportConversionRequired,
     );
 }
 
 #[test]
 fn unknown_into_tensor_cell_is_refused_by_name() {
-    test_support::assert_rejects_with_issue_for_target_la(
+    test_support::assert_rejects_with_id_for_target_la(
         r#"
 importa python "math" m
 
@@ -34,13 +34,13 @@ incipit {
 }
 "#,
         Target::HirPython,
-        "import_conversion_required",
+        radix_diagnostics::DiagnosticId::ImportConversionRequired,
     );
 }
 
 #[test]
 fn unknown_into_map_cell_is_refused_by_name() {
-    test_support::assert_rejects_with_issue_for_target_la(
+    test_support::assert_rejects_with_id_for_target_la(
         r#"
 importa python "math" m
 
@@ -49,7 +49,7 @@ incipit {
 }
 "#,
         Target::HirPython,
-        "import_conversion_required",
+        radix_diagnostics::DiagnosticId::ImportConversionRequired,
     );
 }
 

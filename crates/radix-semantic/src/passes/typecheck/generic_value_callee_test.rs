@@ -12,6 +12,7 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 /// The installed English reader pack.
@@ -27,18 +28,13 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-/// Diagnostic issue names present in a fixture, never message text.
-fn issue_names(fixture: &AnalyzedFixture) -> Vec<String> {
+/// Diagnostic IDs present in a fixture, never message text.
+fn diagnostic_ids(fixture: &AnalyzedFixture) -> Vec<DiagnosticId> {
     fixture
         .diagnostics
         .iter()
         .filter(|diag| diag.is_error())
-        .filter_map(|diag| {
-            diag.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|diag| diag.diagnostic_id)
         .collect()
 }
 
@@ -59,12 +55,10 @@ main {
 }
 ",
     );
-    let issues = issue_names(&fixture);
+    let ids = diagnostic_ids(&fixture);
     assert!(
-        !issues
-            .iter()
-            .any(|issue| issue == "cannot_infer_expression_type"),
-        "value callee call left an unanchorable type hole: {issues:?}"
+        !ids.contains(&DiagnosticId::CannotInferExpressionType),
+        "value callee call left an unanchorable type hole: {ids:?}"
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
 }

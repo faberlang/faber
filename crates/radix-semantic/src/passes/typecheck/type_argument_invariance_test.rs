@@ -7,6 +7,7 @@
 //! literal is different: each element is a store into the element type.
 
 use crate::test_support;
+use radix_diagnostics::DiagnosticId;
 
 fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -17,25 +18,29 @@ fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
     test_support::analyze_source_with_config(source, config)
 }
 
-/// The type-mismatch issue names reported for `source`, empty when it checks.
-fn mismatch_issues(source: &str) -> Vec<String> {
+/// The error diagnostic IDs reported for `source`, empty when it checks.
+fn error_ids(source: &str) -> Vec<DiagnosticId> {
     let result = analyze_en(source);
     result
         .diagnostics
         .iter()
         .filter(|err| err.is_error())
-        .filter_map(|err| test_support::issue(err).map(str::to_string))
+        .filter_map(|err| err.diagnostic_id)
         .collect()
 }
 
 fn rejects(source: &str) {
-    let issues = mismatch_issues(source);
+    let ids = error_ids(source);
     assert!(
-        issues
-            .iter()
-            .any(|issue| issue.ends_with("_type_mismatch")
-                || issue.ends_with("_annotation_mismatch")),
-        "expected a type mismatch, got {issues:?} for:\n{source}"
+        ids.iter().any(|id| matches!(
+            id,
+            DiagnosticId::InitializerAnnotationMismatch
+                | DiagnosticId::SemanticArgumentTypeMismatch
+                | DiagnosticId::ReturnTypeMismatch
+                | DiagnosticId::AssignmentTypeMismatch
+                | DiagnosticId::ExpressionTypeMismatch
+        )),
+        "expected a type mismatch, got {ids:?} for:\n{source}"
     );
 }
 

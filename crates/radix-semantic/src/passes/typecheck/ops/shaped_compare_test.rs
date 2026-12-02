@@ -6,30 +6,30 @@ use crate::SemanticErrorKind;
 use crate::passes::typecheck::test_support::{
     AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_config,
 };
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirStatementKind};
 use radix_types::shaped_compare::{ShapedCompareBroadcast, ShapedCompareOp, ShapedFamily};
 use radix_types::{NumericWidth, Primitive, Type};
 
-fn assert_rejects_shaped_compare_la(source: &str, issue: &str, op: &str) {
+fn assert_rejects_shaped_compare_la(source: &str, expected: DiagnosticId, op: &str) {
     let fixture = analyze_source_la(source);
     assert!(
         !fixture.is_ok(),
-        "expected shaped-compare rejection `{issue}` for `{op}`, got ok"
+        "expected shaped-compare rejection `{expected:?}` for `{op}`, got ok"
     );
     assert!(
         fixture.diagnostics.iter().any(|diag| {
             diag.is_error()
                 && diag.kind == SemanticErrorKind::OperandTypesInvalid
-                && diag.args.contains(&DiagnosticArg::new("issue", issue))
+                && diag.diagnostic_id == Some(expected)
                 && diag.args.contains(&DiagnosticArg::new("op", op))
         }),
-        "expected SEM011 issue `{issue}` with op `{op}`, got: {:?}",
+        "expected SEM011 `{expected:?}` with op `{op}`, got: {:?}",
         fixture.diagnostics
     );
 }
 
-fn assert_rejects_shaped_compare_en(source: &str, issue: &str, op: &str) {
+fn assert_rejects_shaped_compare_en(source: &str, expected: DiagnosticId, op: &str) {
     let pack = crate::locale::LocalePack::from_toml_str(include_str!(
         "../../../../../../locale/en/pack.toml"
     ))
@@ -41,16 +41,16 @@ fn assert_rejects_shaped_compare_en(source: &str, issue: &str, op: &str) {
     let fixture = analyze_source_with_config(source, config);
     assert!(
         !fixture.is_ok(),
-        "expected shaped-compare rejection `{issue}` for `{op}`, got ok"
+        "expected shaped-compare rejection `{expected:?}` for `{op}`, got ok"
     );
     assert!(
         fixture.diagnostics.iter().any(|diag| {
             diag.is_error()
                 && diag.kind == SemanticErrorKind::OperandTypesInvalid
-                && diag.args.contains(&DiagnosticArg::new("issue", issue))
+                && diag.diagnostic_id == Some(expected)
                 && diag.args.contains(&DiagnosticArg::new("op", op))
         }),
-        "expected SEM011 issue `{issue}` with op `{op}`, got: {:?}",
+        "expected SEM011 `{expected:?}` with op `{op}`, got: {:?}",
         fixture.diagnostics
     );
 }
@@ -197,7 +197,7 @@ fn non_shaped_operands_rejected_with_structured_diagnostic() {
         "functio f(numerus a, numerus b) → bivalens { redde a ⊏ b }",
         "functio f(f32 a, f32 b) → bivalens { redde a ⊏ b }",
     ] {
-        assert_rejects_shaped_compare_la(src, "shaped_compare_requires_shaped", "⊏");
+        assert_rejects_shaped_compare_la(src, DiagnosticId::ShapedCompareRequiresShaped, "⊏");
     }
 }
 
@@ -205,22 +205,22 @@ fn non_shaped_operands_rejected_with_structured_diagnostic() {
 fn cross_family_and_non_shaped_peer_rejected_with_structured_diagnostic() {
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [4]> a, vector<f32, magnitudo 4> b) → bivalens { redde a ⊏ b }",
-        "shaped_compare_family_mismatch",
+        DiagnosticId::ShapedCompareFamilyMismatch,
         "⊏",
     );
     assert_rejects_shaped_compare_la(
         "functio f(vector<f32, magnitudo 4> a, matrix<f32, [2, 2]> b) → bivalens { redde a ⊑ b }",
-        "shaped_compare_family_mismatch",
+        DiagnosticId::ShapedCompareFamilyMismatch,
         "⊑",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [4]> a, lista<f32> b) → bivalens { redde a ⊐ b }",
-        "shaped_compare_family_mismatch",
+        DiagnosticId::ShapedCompareFamilyMismatch,
         "⊐",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [4]> a, vector<f32, magnitudo 4> b) → bivalens { redde a.below(b) }",
-        "shaped_compare_family_mismatch",
+        DiagnosticId::ShapedCompareFamilyMismatch,
         "below",
     );
 }
@@ -229,37 +229,37 @@ fn cross_family_and_non_shaped_peer_rejected_with_structured_diagnostic() {
 fn mismatched_shapes_and_element_types_rejected_with_structured_diagnostics() {
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [3]> a, tensor<f32, [4]> b) → bivalens { redde a ⊏ b }",
-        "shaped_compare_shape_mismatch",
+        DiagnosticId::ShapedCompareShapeMismatch,
         "⊏",
     );
     assert_rejects_shaped_compare_la(
         "functio f(vector<f32, magnitudo 2> a, vector<f32, magnitudo 3> b) → bivalens { redde a ⊑ b }",
-        "shaped_compare_shape_mismatch",
+        DiagnosticId::ShapedCompareShapeMismatch,
         "⊑",
     );
     assert_rejects_shaped_compare_la(
         "functio f(matrix<f32, [2, 2]> a, matrix<f32, [2, 3]> b) → bivalens { redde a.above(b) }",
-        "shaped_compare_shape_mismatch",
+        DiagnosticId::ShapedCompareShapeMismatch,
         "above",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [3]> a, tensor<f64, [3]> b) → bivalens { redde a ⊒ b }",
-        "shaped_compare_element_type_mismatch",
+        DiagnosticId::ShapedCompareElementTypeMismatch,
         "⊒",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [3]> a) → bivalens { redde a ⊏ 1 }",
-        "shaped_compare_element_type_mismatch",
+        DiagnosticId::ShapedCompareElementTypeMismatch,
         "⊏",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [3]> a) → bivalens { redde 1 ⊏ a }",
-        "shaped_compare_element_type_mismatch",
+        DiagnosticId::ShapedCompareElementTypeMismatch,
         "⊏",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [3]> a) → bivalens { redde a.beloweq(1) }",
-        "shaped_compare_element_type_mismatch",
+        DiagnosticId::ShapedCompareElementTypeMismatch,
         "beloweq",
     );
 }
@@ -268,22 +268,22 @@ fn mismatched_shapes_and_element_types_rejected_with_structured_diagnostics() {
 fn non_numeric_elements_and_scalars_rejected_with_structured_diagnostic() {
     assert_rejects_shaped_compare_la(
         "functio f(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → bivalens { redde a ⊏ b }",
-        "shaped_compare_numeric_element_required",
+        DiagnosticId::ShapedCompareNumericElementRequired,
         "⊏",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<bivalens, [2]> a, tensor<bivalens, [2]> b) → bivalens { redde a.below(b) }",
-        "shaped_compare_numeric_element_required",
+        DiagnosticId::ShapedCompareNumericElementRequired,
         "below",
     );
     assert_rejects_shaped_compare_la(
         "functio f(tensor<f32, [2]> a) → bivalens { redde a ⊐ verum }",
-        "shaped_compare_numeric_element_required",
+        DiagnosticId::ShapedCompareNumericElementRequired,
         "⊐",
     );
     assert_rejects_shaped_compare_en(
         "fn f(tensor<bool, [2]> a, tensor<bool, [2]> b) → bool { return a.aboveeq(b) }",
-        "shaped_compare_numeric_element_required",
+        DiagnosticId::ShapedCompareNumericElementRequired,
         "aboveeq",
     );
 }

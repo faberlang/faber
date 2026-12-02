@@ -8,6 +8,7 @@
 
 use crate::test_support::{analyze_source_la, assert_accepts_la};
 use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 
 fn errors(source: &str) -> Vec<SemanticError> {
     analyze_source_la(source)
@@ -18,13 +19,13 @@ fn errors(source: &str) -> Vec<SemanticError> {
         .collect()
 }
 
-fn expect_issue(source: &str, kind: SemanticErrorKind, issue: &str) -> SemanticError {
+fn expect_diagnostic(source: &str, kind: SemanticErrorKind, id: DiagnosticId) -> SemanticError {
     let errors = errors(source);
     errors
         .iter()
-        .find(|err| err.kind == kind && err.issue() == Some(issue))
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(id))
         .cloned()
-        .unwrap_or_else(|| panic!("missing {kind:?} {issue} in {errors:?}"))
+        .unwrap_or_else(|| panic!("missing {kind:?} {id:?} in {errors:?}"))
 }
 
 fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
@@ -59,12 +60,12 @@ functio amplia({width} x) → inf {{
 #[test]
 fn prefixed_inf_spellings_are_not_types() {
     for sugar in ["linf", "tinf", "vinf", "minf", "sinf"] {
-        let err = expect_issue(
+        let err = expect_diagnostic(
             &format!("functio f({sugar} x) → inf {{ redde 0 }}\n"),
             SemanticErrorKind::TypeUndefined,
-            "unknown_type",
+            DiagnosticId::UnknownType,
         );
-        assert!(err.args.iter().any(|arg| arg.name == "issue"));
+        assert_eq!(err.diagnostic_id, Some(DiagnosticId::UnknownType));
     }
 }
 
@@ -72,10 +73,10 @@ fn prefixed_inf_spellings_are_not_types() {
 fn float_inf_is_a_retired_wrapper() {
     // `inf` is an integer-family marker; the wrapped `fractus<inf>` is gone
     // with the wrapped numeric spelling (N7d).
-    expect_issue(
+    expect_diagnostic(
         "functio f(fractus<inf> x) → inf { redde 0 }\n",
         SemanticErrorKind::LoweringError,
-        "numeric_wrapper_retired",
+        DiagnosticId::NumericWrapperRetired,
     );
 }
 
@@ -91,21 +92,22 @@ fn a_tensor_family_element_cannot_be_inf() {
         ("matrix<inf, [2, 2]>", "matrix"),
         ("sparsa<inf, [2]>", "sparsa"),
     ] {
-        let err = expect_issue(
+        let err = expect_diagnostic(
             &format!("functio f({ty} t) → numerus {{ redde 0 }}\n"),
             SemanticErrorKind::LoweringError,
-            "tensor_element_unbounded",
+            DiagnosticId::TensorElementUnbounded,
         );
-        assert!(
-            err.args.iter().any(|arg| arg.name == "issue"),
-            "{what} must carry the structured issue"
+        assert_eq!(
+            err.diagnostic_id,
+            Some(DiagnosticId::TensorElementUnbounded),
+            "{what} must carry the structured diagnostic id"
         );
     }
 }
 
 #[test]
 fn a_kernel_inf_parameter_is_host_only() {
-    let err = expect_issue(
+    let err = expect_diagnostic(
         r"
 @ nucleum
 @ publica
@@ -114,7 +116,7 @@ functio k(inf x) → u32 {
 }
 ",
         SemanticErrorKind::LoweringError,
-        "nucleum_host_type",
+        DiagnosticId::KernelHostType,
     );
     assert_eq!(arg(&err, "family"), Some("inf"));
     assert_eq!(arg(&err, "site"), Some("parameter"));
@@ -122,7 +124,7 @@ functio k(inf x) → u32 {
 
 #[test]
 fn a_kernel_inf_local_is_host_only() {
-    let err = expect_issue(
+    let err = expect_diagnostic(
         r"
 @ nucleum
 @ publica
@@ -132,14 +134,14 @@ functio k(u32 x) → u32 {
 }
 ",
         SemanticErrorKind::LoweringError,
-        "nucleum_host_type",
+        DiagnosticId::KernelHostType,
     );
     assert_eq!(arg(&err, "family"), Some("inf"));
 }
 
 #[test]
 fn an_air_lane_inf_local_is_rejected() {
-    let err = expect_issue(
+    let err = expect_diagnostic(
         r#"
 @ radix lane "air"
 functio pura(i32 n) → i32 {
@@ -148,7 +150,7 @@ functio pura(i32 n) → i32 {
 }
 "#,
         SemanticErrorKind::AirPurityViolation,
-        "air_unbounded_integer",
+        DiagnosticId::AirUnboundedInteger,
     );
     assert_eq!(arg(&err, "lane"), Some("air"));
 }
@@ -165,7 +167,7 @@ functio pura(inf n) → inf {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::AirPurityViolation
-                && err.issue() == Some("air_unbounded_integer")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::AirUnboundedInteger)
         })
         .count();
     assert!(rejected >= 2, "parameter and return sites: {rejected}");

@@ -7,6 +7,7 @@
 
 use crate::locale::LocalePack;
 use crate::{PassConfig, test_support};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 use unicode_normalization::UnicodeNormalization;
 
@@ -43,18 +44,14 @@ functio apply() → vacuum {
 }
 "#;
 
-fn has_issue(result: &test_support::AnalyzedFixture, issue: &str, expected: Option<&str>) -> bool {
+fn has_diagnostic(
+    result: &test_support::AnalyzedFixture,
+    id: DiagnosticId,
+    expected: Option<&str>,
+) -> bool {
     result.diagnostics.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)
-            && expected.is_none_or(|word| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "expected" && arg.value == word)
-            })
+        error.diagnostic_id == Some(id)
+            && expected.is_none_or(|word| test_support::has_arg(error, "expected", word))
     })
 }
 
@@ -71,7 +68,11 @@ fn en_refuses_the_latin_annotation_family_word() {
     let source = EN_CONTRACT.replace("@ annotation", "@ annotatio");
     let result = analyze_with("en", &source);
     assert!(
-        has_issue(&result, "wrong_locale_annotation", Some("annotation")),
+        has_diagnostic(
+            &result,
+            DiagnosticId::WrongLocaleAnnotation,
+            Some("annotation")
+        ),
         "diagnostics: {:?}",
         result.diagnostics
     );

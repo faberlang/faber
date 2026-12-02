@@ -9,6 +9,7 @@ use crate::passes::kernel_requirements::{
 };
 use crate::test_support::{analyze_source_la, analyze_source_with_config};
 use crate::{NumericWidth, Primitive};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_target::Target;
@@ -400,7 +401,9 @@ main {}
     let extents: Vec<_> = fixture
         .diagnostics
         .iter()
-        .filter(|error| error.issue() == Some("nucleum_wide_intermediate"))
+        .filter(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelWideIntermediate)
+        })
         .filter_map(|error| error.args.iter().find(|arg| arg.name == "extent"))
         .map(|arg| arg.value.as_str())
         .collect();
@@ -517,15 +520,13 @@ fn tensor_division(
 ",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        fixture.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::KernelExtentUnproven)),
         "the unproven divisor extent is a check error: {:?}",
         fixture.diagnostics
     );
     assert_eq!(
-        issue_arg(&fixture, "nucleum_extent_unproven", "extent"),
+        diagnostic_arg(&fixture, DiagnosticId::KernelExtentUnproven, "extent"),
         Some("unknown"),
         "{:?}",
         fixture.diagnostics
@@ -845,7 +846,7 @@ main {}
 ",
     );
     assert_eq!(
-        issue_arg(&fixture, "nucleum_extent_unproven", "extent"),
+        diagnostic_arg(&fixture, DiagnosticId::KernelExtentUnproven, "extent"),
         Some("unknown"),
         "arbitrary coordinates are an unproven extent: {:?}",
         fixture.diagnostics
@@ -912,8 +913,8 @@ main {}
         fixture
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue()
-                == Some("reducta_nullable_result_requires_coalesce")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce)),
         "a symbolic extent may be empty, so the argmin result remains optional: {:?}",
         fixture.diagnostics
     );
@@ -952,7 +953,7 @@ main {}
     // The maximum of `int` values may or may not fit `i32`: the store is
     // checked at run time (ruling 18, option F), not refused.
     assert_eq!(
-        issue_arg(&fixture, "nucleum_trapping_store", "width"),
+        diagnostic_arg(&fixture, DiagnosticId::KernelTrappingStore, "width"),
         None,
         "{:?}",
         fixture.diagnostics
@@ -1123,23 +1124,23 @@ main {}
 fn has_diagnostic_identity(
     fixture: &crate::test_support::AnalyzedFixture,
     code: &str,
-    issue: &str,
+    id: DiagnosticId,
 ) -> bool {
     fixture.diagnostics.iter().any(|diagnostic| {
-        crate::semantic_spec(diagnostic.kind).code == code && diagnostic.issue() == Some(issue)
+        crate::semantic_spec(diagnostic.kind).code == code && diagnostic.diagnostic_id == Some(id)
     })
 }
 
-/// Named argument of the first diagnostic carrying `issue`.
-fn issue_arg<'a>(
+/// Named argument of the first diagnostic carrying `id`.
+fn diagnostic_arg<'a>(
     fixture: &'a crate::test_support::AnalyzedFixture,
-    issue: &str,
+    id: DiagnosticId,
     name: &str,
 ) -> Option<&'a str> {
     fixture
         .diagnostics
         .iter()
-        .find(|error| error.issue() == Some(issue))
+        .find(|error| error.diagnostic_id == Some(id))
         .and_then(|error| error.args.iter().find(|arg| arg.name == name))
         .map(|arg| arg.value.as_str())
 }
@@ -1313,7 +1314,7 @@ main {}
 ",
     );
     assert_eq!(
-        issue_arg(&fixture, "nucleum_wide_intermediate", "extent"),
+        diagnostic_arg(&fixture, DiagnosticId::KernelWideIntermediate, "extent"),
         Some("0..36893488147419103230"),
         "{:?}",
         fixture.diagnostics
@@ -1466,7 +1467,7 @@ main {}
         maybe.failures
     );
     assert_eq!(
-        issue_arg(&fixture, "nucleum_trapping_store", "width"),
+        diagnostic_arg(&fixture, DiagnosticId::KernelTrappingStore, "width"),
         Some("u8"),
         "only the store no value of which fits is an error: {:?}",
         fixture.diagnostics
@@ -1596,10 +1597,8 @@ main {}
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     assert!(
-        !fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("unproven_kernel_index")),
+        !fixture.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
         "the ranged conversion proves the index: {:?}",
         fixture.diagnostics
     );
@@ -1639,10 +1638,8 @@ main {}
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     assert!(
-        !fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("unproven_kernel_index")),
+        !fixture.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
         "the ranged store proves the index: {:?}",
         fixture.diagnostics
     );
@@ -1681,7 +1678,7 @@ main {}
 ",
     );
     assert!(
-        has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+        has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelWideIntermediate),
         "the un-ranged index keeps its refusal: {:?}",
         fixture.diagnostics
     );
@@ -1721,10 +1718,8 @@ main {}
     // The address stays on the 32-bit device index path: a 33-bit coordinate
     // is neither proven nor a value-width question.
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        fixture.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::KernelExtentUnproven)),
         "{:?}",
         fixture.diagnostics
     );
@@ -2426,8 +2421,8 @@ main {}
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     assert!(
         !fixture.diagnostics.iter().any(|error| matches!(
-            error.issue(),
-            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+            error.diagnostic_id,
+            Some(DiagnosticId::KernelExtentUnproven | DiagnosticId::UnprovenKernelIndex)
         )),
         "the stepped range and tensor indexes are proven: {:?}",
         fixture.diagnostics
@@ -2476,7 +2471,8 @@ main {}
         fixture
             .diagnostics
             .iter()
-            .filter(|error| error.issue() == Some("unproven_kernel_index"))
+            .filter(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex))
             .count(),
         2,
         "the descending walk can start beyond K: {:?}",
@@ -2514,8 +2510,8 @@ main {}
     );
     assert!(
         !fixture.diagnostics.iter().any(|error| matches!(
-            error.issue(),
-            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+            error.diagnostic_id,
+            Some(DiagnosticId::KernelExtentUnproven | DiagnosticId::UnprovenKernelIndex)
         )),
         "the lane extent proves the divisor and indexes: {:?}",
         fixture.diagnostics
@@ -2548,10 +2544,8 @@ main {}
         step.failures
     );
     assert!(
-        !fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        !fixture.diagnostics.iter().any(|error| error.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::KernelExtentUnproven)),
         "a run-time step is not an unproven extent: {:?}",
         fixture.diagnostics
     );
@@ -2619,7 +2613,7 @@ main {}
     );
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
     assert!(
-        !has_diagnostic_identity(&fixture, "SEM008", "nucleum_extent_unproven"),
+        !has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelExtentUnproven),
         "range membership must prove the guarded extent: {:?}",
         fixture.diagnostics
     );
@@ -2654,7 +2648,7 @@ main {}
     ] {
         let fixture = analyze_en(source);
         assert!(
-            has_diagnostic_identity(&fixture, "SEM008", "nucleum_extent_unproven"),
+            has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelExtentUnproven),
             "unguarded or out-of-range values must retain the unproven extent diagnostic: {:?}",
             fixture.diagnostics
         );
@@ -2686,7 +2680,9 @@ main {}
     let index_warnings = fixture
         .diagnostics
         .iter()
-        .filter(|error| error.issue() == Some("unproven_kernel_index"))
+        .filter(|error| {
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)
+        })
         .count();
     assert!(
         index_warnings >= 1,
@@ -2726,14 +2722,15 @@ main {}
     )));
 }
 
-const KERNEL_SLICE_UNPROVEN: &str = "kernel_slice_unproven";
-
 fn kernel_slice_issues(source: &str) -> usize {
     let fixture = analyze_en(source);
     fixture
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(KERNEL_SLICE_UNPROVEN))
+        .filter(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::KernelSliceUnprovenTypeMismatch)
+        })
         .count()
 }
 
@@ -2880,7 +2877,7 @@ main {}
     );
     assert!(invariant.is_ok(), "{:?}", invariant.diagnostics);
     assert!(
-        !has_diagnostic_identity(&invariant, "SEM008", "nucleum_wide_intermediate"),
+        !has_diagnostic_identity(&invariant, "SEM008", DiagnosticId::KernelWideIntermediate),
         "non-mutated clamped local must keep its 0..9 range across the inner loop: {:?}",
         invariant.diagnostics
     );
@@ -2945,7 +2942,7 @@ main {}
 ",
     );
     assert!(
-        has_diagnostic_identity(&mutated, "SEM008", "nucleum_wide_intermediate"),
+        has_diagnostic_identity(&mutated, "SEM008", DiagnosticId::KernelWideIntermediate),
         "variable mutated inside the inner loop must still be widened: {:?}",
         mutated.diagnostics
     );
@@ -3081,7 +3078,7 @@ main {{}}
         );
         let fixture = analyze_en(&source);
         assert_eq!(
-            has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+            has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelWideIntermediate),
             !extracted,
             "body {body}: {:?}",
             fixture.diagnostics
@@ -3153,7 +3150,7 @@ fn prelaunch_barrier_corpus_reports_only_expected_error() {
             .collect();
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(
-            has_diagnostic_identity(&fixture, "SEM008", "nucleum_wide_intermediate"),
+            has_diagnostic_identity(&fixture, "SEM008", DiagnosticId::KernelWideIntermediate),
             "{errors:?}"
         );
     }

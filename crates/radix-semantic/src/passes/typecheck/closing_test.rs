@@ -28,7 +28,10 @@ fn cycle_warnings(source: &str) -> Vec<(String, String)> {
         .iter()
         .filter(|diag| diag.kind == SemanticErrorKind::Warning(WarningKind::ClosableInCycle))
         .map(|diag| {
-            assert_eq!(diag.issue(), Some("closable_in_cycle"));
+            assert_eq!(
+                diag.diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ClosableInCycle)
+            );
             let arg = |name: &str| {
                 diag.args
                     .iter()
@@ -53,14 +56,14 @@ fn stream_satisfies_the_closing_contract() {
 
 #[test]
 fn record_without_implements_does_not_satisfy_closing() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_closable(
             "genus Lapis {\n    varia numerus massa\n}\n\
              incipit {\n\
              nota claude(Lapis { massa = 1 }) ⊥ falsum\n\
              }\n",
         ),
-        "generic_type_arg_bound",
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
     );
 }
 

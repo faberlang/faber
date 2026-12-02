@@ -140,10 +140,7 @@ fn lockstep_binder_read_in_body_is_assigned_and_extra_source_counts_as_a_read() 
     );
     assert_eq!(errors[0].kind, SemanticErrorKind::UseBeforeInit);
     assert!(
-        errors[0]
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "possibly_uninitialized"),
+        errors[0].diagnostic_id == Some(radix_diagnostics::DiagnosticId::PossiblyUninitialized),
         "the joined source counts as a read: {errors:?}"
     );
 

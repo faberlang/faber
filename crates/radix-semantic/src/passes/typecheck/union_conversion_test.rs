@@ -90,7 +90,10 @@ fn duplicate_pair_carries_dual_spans() {
     let error = fixture
         .diagnostics
         .iter()
-        .find(|error| error.issue() == Some("conversio_registry_duplicate_pair"))
+        .find(|error| {
+            error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ConversionRegistryDuplicatePair)
+        })
         .unwrap_or_else(|| panic!("duplicate diagnostic: {:?}", fixture.diagnostics));
     assert!(error.span.start < error.span.end);
     assert!(error.args.iter().any(|arg| arg.name == "first_span"));
@@ -115,7 +118,10 @@ functio target() → vacuum ⇥ C { redde source() }
     let error = fixture
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("failable_call_conversion_absent"))
+        .find(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("direct conversion absence diagnostic");
     assert!(
         error
@@ -240,7 +246,8 @@ functio target() → vacuum ⇥ Destinatio {{ requirit falsum iace source() }}"
             fixture
                 .diagnostics
                 .iter()
-                .all(|diagnostic| diagnostic.issue() != Some("failable_call_conversion_absent")),
+                .all(|diagnostic| diagnostic.diagnostic_id
+                    != Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)),
             "non-call sink consulted conversion registry: {:?}",
             fixture.diagnostics
         );

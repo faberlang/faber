@@ -9,8 +9,6 @@
 use crate::test_support;
 use radix_target::Target;
 
-const ISSUE: &str = "import_target_bound";
-
 const CALL_AND_MEMBER: &str = r#"
 importa python "math" m
 
@@ -66,7 +64,11 @@ fn another_build_target_is_refused_by_name() {
         let found: Vec<_> = result
             .diagnostics
             .iter()
-            .filter(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+            .filter(|err| {
+                err.is_error()
+                    && (err).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ImportTargetBound)
+            })
             .collect();
         assert_eq!(found.len(), 1, "{build}: {:?}", result.diagnostics);
         let arg = |name: &str| {
@@ -102,7 +104,10 @@ fn the_runner_is_refused_by_name() {
     let found: Vec<_> = result
         .diagnostics
         .iter()
-        .filter(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .filter(|err| {
+            err.is_error()
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportTargetBound)
+        })
         .collect();
     assert_eq!(found.len(), 1, "{:?}", result.diagnostics);
     let build = found[0]

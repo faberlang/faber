@@ -30,10 +30,8 @@ fn size_default_conflicting_with_inferred_value_reports() {
     assert!(
         checker.errors.iter().any(|error| {
             error.kind == SemanticErrorKind::TypeMismatch
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "incompatible_tensor_index")
+                && error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)
         }),
         "expected incompatible_tensor_index diagnostic, got: {:?}",
         checker.errors

@@ -4,7 +4,7 @@
 //! `tensor.formata()`, and receiver-based alternatives (`crea`, `forma`, `formata`).
 //! They also verify that stale API shapes produce structured diagnostics.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -15,21 +15,8 @@ fn accepts(source: &str) {
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
-    let result = compile(source);
-    assert!(
-        !result.is_ok(),
-        "expected failure, got: {:?}",
-        result.diagnostics
-    );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.args == vec![DiagnosticArg::new("issue", issue)]),
-        "expected diagnostic issue {issue:?}, got: {:?}",
-        result.diagnostics
-    );
+fn rejects_with_id(source: &str, id: DiagnosticId) {
+    crate::test_support::assert_rejects_with_id_la(source, id);
 }
 
 const IMPORT: &str = r#"importa ex "norma:tensor" tensor
@@ -51,68 +38,68 @@ fn static_tensor_create_and_construct_accept_complete_type_args() {
 
 #[test]
 fn rejects_old_tensor_create_with_runtime_shape() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
   sit _ grid ← tensor.creata(0.0, [2, 2])
 }"),
-        "tensor_creata_complete_type_arg_required",
+        DiagnosticId::TensorCreataCompleteTypeArgRequired,
     );
 }
 
 #[test]
 fn rejects_old_tensor_create_element_type_arg_with_runtime_shape() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
   sit _ grid ← tensor.creata<numerus>(0, [2, 2])
 }"),
-        "tensor_type_arg_incomplete",
+        DiagnosticId::TensorTypeArgIncomplete,
     );
 }
 
 #[test]
 fn rejects_element_only_tensor_create_type_arg() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
   sit _ grid ← tensor.creata<f32>(0.0)
 }"),
-        "tensor_type_arg_incomplete",
+        DiagnosticId::TensorTypeArgIncomplete,
     );
 }
 
 #[test]
 fn rejects_tensor_construct_shape() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
   sit _ grid ← tensor.structa_forma(flat, [2, 3])
 }"),
-        "tensor_structa_forma_removed",
+        DiagnosticId::TensorStructaShapeRemoved,
     );
 }
 
 #[test]
 fn rejects_tensor_create_without_complete_type_arg() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
   sit _ grid ← tensor.creata(0.0)
 }"),
-        "tensor_creata_complete_type_arg_required",
+        DiagnosticId::TensorCreataCompleteTypeArgRequired,
     );
 }
 
 #[test]
 fn rejects_tensor_create_element_type_mismatch_at_assignment() {
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r#"incipit {
   sit _ grid ← tensor.creata<tf32[2, 2]>("bad")
 }"#),
-        "argument_type_mismatch",
+        DiagnosticId::SemanticArgumentTypeMismatch,
     );
 }
 
@@ -169,37 +156,37 @@ functio reshape_one<magnitudo D>(tf32[D] data) → tensor<f32, [1, D]> {
 }
 ",
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D, magnitudo E>(tf32[D] data) → tf32[E] {
     redde data.formata<tf32[E]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D>(tf32[D] data) → tf32[4] {
     redde data.formata<tf32[4]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
     redde data.formata<tf32[0, E]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D>(tf32[D] data) → tensor<numerus, [1, D]> {
     redde data.formata<tensor<numerus, [1, D]>>()
 }
 ",
-        "tensor_formata_element_type_mismatch",
+        DiagnosticId::TensorFormataElementTypeMismatch,
     );
 }
 
@@ -223,7 +210,7 @@ incipit {
 }
 ",
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
@@ -231,32 +218,32 @@ incipit {
     sit numerus wrong ← data.formata<_>()
 }
 ",
-        "tensor_formata_hole_requires_expected_type",
+        DiagnosticId::TensorFormataHoleRequiresExpectedType,
     );
-    rejects_with_issue(
+    rejects_with_id(
         &(IMPORT.to_owned()
             + r"
 incipit {
     sit tf32[4] data ← tensor.creata<_>(0.0)
 }
 "),
-        "tensor_type_arg_incomplete",
+        DiagnosticId::TensorTypeArgIncomplete,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D>(tf32[D] data) {
     sit _ result ← data.formata<_>()
 }
 ",
-        "tensor_formata_hole_requires_expected_type",
+        DiagnosticId::TensorFormataHoleRequiresExpectedType,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D>(tf32[D] data) → tf32[2, D] {
     redde data.formata<_>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
 }
 
@@ -287,17 +274,17 @@ functio reshape_guard<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data,
 ",
     );
     // A fact naming other parameters does not prove the needed equality.
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo H, magnitudo DH, magnitudo QD, magnitudo E>(tf32[H, DH] data) → tf32[E] {
     adfirma H * DH ≡ QD
     redde data.formata<tf32[E]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
     // A branch-local assertion is unwound with its frame; the join drops it.
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data, bivalens flag) → tf32[QD] {
     si flag ergo {
@@ -306,16 +293,16 @@ functio bad<magnitudo H, magnitudo DH, magnitudo QD>(tf32[H, DH] data, bivalens 
     redde data.formata<tf32[QD]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
     // Zero products stay refused even when an assertion is present.
-    rejects_with_issue(
+    rejects_with_id(
         r"
 functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
     adfirma D ≡ E
     redde data.formata<tf32[0, E]>()
 }
 ",
-        "tensor_formata_unproven_symbolic_reshape",
+        DiagnosticId::TensorFormataUnprovenSymbolicReshape,
     );
 }

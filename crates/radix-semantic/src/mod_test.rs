@@ -7,6 +7,7 @@
 use super::{
     PassConfig, SemanticError, SemanticErrorKind, WarningKind, analyze, is_use_site_only_error,
 };
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 use crate::Primitive;
@@ -32,11 +33,7 @@ fn hir_lowering_bridge_uses_structured_issue_arg() {
         .find(|err| err.kind == SemanticErrorKind::LoweringError)
         .expect("HIR lowering diagnostic");
 
-    assert!(
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "top_level_initializer")
-    );
+    assert!(err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::TopLevelInitializer));
     assert!(args_have_no_legacy_message(&err.args));
 }
 
@@ -142,10 +139,7 @@ fn use_site_only_errors_reach_lowering() {
     assert!(
         result.diagnostics.iter().any(|err| {
             err.kind == SemanticErrorKind::LoweringError
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "undefined_name")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)
         }),
         "lowering must have run and folded its undefined_name in before the complete-set gate, got: {:?}",
         result.diagnostics
@@ -195,8 +189,8 @@ fn coherence_class_errors_stop_before_lowering() {
 // format-data-loss TL-1 — executable top-level statements beside `incipit`.
 // ---------------------------------------------------------------------------
 
-/// Parse `source` and return the `issue` slug of every `LoweringError`, with its span line.
-fn lowering_issues(source: &str) -> Vec<(String, usize)> {
+/// Parse `source` and return the [`DiagnosticId`] of every `LoweringError`, with its span line.
+fn lowering_diagnostics(source: &str) -> Vec<(DiagnosticId, usize)> {
     let lex = crate::test_support::lex_latin(source);
     let mut parsed = radix_parser::parse(lex);
     assert!(
@@ -212,14 +206,9 @@ fn lowering_issues(source: &str) -> Vec<(String, usize)> {
         .iter()
         .filter(|err| err.kind == SemanticErrorKind::LoweringError)
         .map(|err| {
-            let issue = err
-                .args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-                .expect("issue arg");
+            let id = err.diagnostic_id.expect("diagnostic id");
             (
-                issue,
+                id,
                 source[..err.span.start as usize].matches('\n').count() + 1,
             )
         })
@@ -228,29 +217,32 @@ fn lowering_issues(source: &str) -> Vec<(String, usize)> {
 
 #[test]
 fn top_level_statements_beside_entrypoint_are_rejected_one_per_statement() {
-    let issues = lowering_issues(
+    let diagnostics = lowering_diagnostics(
         "sit numerus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\nsi a ≻ 2 {\n    scribe \"y\"\n}\nsi a ≻ 3 {\n    scribe \"z\"\n}\nincipit {\n    scribe \"m\"\n}\n",
     );
     assert_eq!(
-        issues,
+        diagnostics,
         vec![
-            ("top_level_statement_beside_entry".to_owned(), 2),
-            ("top_level_statement_beside_entry".to_owned(), 5),
-            ("top_level_statement_beside_entry".to_owned(), 8),
+            (DiagnosticId::TopLevelStatementBesideEntry, 2),
+            (DiagnosticId::TopLevelStatementBesideEntry, 5),
+            (DiagnosticId::TopLevelStatementBesideEntry, 8),
         ]
     );
 }
 
 #[test]
 fn top_level_statements_without_entrypoint_keep_the_implicit_entry() {
-    let issues = lowering_issues("sit numerus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\n");
-    assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+    let diagnostics = lowering_diagnostics("sit numerus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\n");
+    assert!(
+        diagnostics.is_empty(),
+        "unexpected diagnostics: {diagnostics:?}"
+    );
 }
 
 #[test]
 fn failed_top_level_declaration_beside_entrypoint_has_only_its_own_error() {
-    let issues = lowering_issues("sit numerus x\nincipit {\n    scribe \"m\"\n}\n");
-    assert_eq!(issues, vec![("top_level_initializer".to_owned(), 1)]);
+    let diagnostics = lowering_diagnostics("sit numerus x\nincipit {\n    scribe \"m\"\n}\n");
+    assert_eq!(diagnostics, vec![(DiagnosticId::TopLevelInitializer, 1)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -316,22 +308,22 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
 
 #[test]
 fn carried_reduction_lowers_and_checks_cleanly() {
-    let issues = lowering_issues(
+    let diagnostics = lowering_diagnostics(
         "incipit { sit numerus r ← reducta ex [1, 2] fer 0 ut total sit item { siste } }",
     );
     assert!(
-        issues.is_empty(),
-        "expected clean lowering/check, got {issues:?}"
+        diagnostics.is_empty(),
+        "expected clean lowering/check, got {diagnostics:?}"
     );
 }
 
 #[test]
 fn lockstep_reduction_with_equal_shapes_typechecks() {
     // Equal-shaped tensor sources retain their separate binders.
-    let issues = lowering_issues(
+    let diagnostics = lowering_diagnostics(
         "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a et b sit x et y { redde x * y } }",
     );
-    assert!(issues.is_empty(), "{issues:?}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -419,7 +411,7 @@ fn euler_unbound_corpus_reports_unknown_identifier_in_both_locales() {
                 .diagnostics
                 .iter()
                 .any(|d| d.kind == SemanticErrorKind::VariableUndefined
-                    && d.issue() == Some("unknown_identifier")),
+                    && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)),
             "{locale}: {:?}",
             fixture.result.diagnostics
         );
@@ -444,7 +436,7 @@ fn euler_runtime_keeps_output_call_refusal() {
             .diagnostics
             .iter()
             .any(|d| d.kind == SemanticErrorKind::VariableUndefined
-                && d.issue() == Some("scribe_callee")),
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WriteCallee)),
         "{:?}",
         fixture.result.diagnostics
     );
@@ -501,9 +493,7 @@ fn filum_group_reduction_mode_lowering_guard() {
             let found: Vec<_> = errors
                 .iter()
                 .filter(|e| {
-                    e.args
-                        .iter()
-                        .any(|a| a.name == "issue" && a.value == "filum_group_reduction_mode")
+                    e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LaneGroupReductionMode)
                 })
                 .collect();
             assert_eq!(
@@ -520,46 +510,46 @@ fn filum_group_reduction_mode_lowering_guard() {
 
 #[test]
 fn filum_group_refusals_reach_semantic_pipeline() {
-    for (locale, corpus, issue) in [
+    for (locale, corpus, expected) in [
         (
             "en",
             include_str!("../../../corpus/behavior/filum-group/en-nested/main.fab"),
-            "filum_group_nested",
+            DiagnosticId::LaneGroupNested,
         ),
         (
             "la",
             include_str!("../../../corpus/behavior/filum-group/la-nested/main.fab"),
-            "filum_group_nested",
+            DiagnosticId::LaneGroupNested,
         ),
         (
             "en",
             include_str!("../../../corpus/behavior/filum-group/en-loop/main.fab"),
-            "filum_group_lowering_pending",
+            DiagnosticId::LaneGroupLoweringPending,
         ),
         (
             "la",
             include_str!("../../../corpus/behavior/filum-group/la-loop/main.fab"),
-            "filum_group_lowering_pending",
+            DiagnosticId::LaneGroupLoweringPending,
         ),
         (
             "en",
             include_str!("../../../corpus/behavior/filum-group/en-reduce/main.fab"),
-            "filum_group_reduction_mode",
+            DiagnosticId::LaneGroupReductionMode,
         ),
         (
             "la",
             include_str!("../../../corpus/behavior/filum-group/la-reduce/main.fab"),
-            "filum_group_reduction_mode",
+            DiagnosticId::LaneGroupReductionMode,
         ),
         (
             "en",
             include_str!("../../../corpus/behavior/filum-group/en-scan/main.fab"),
-            "filum_group_reduction_mode",
+            DiagnosticId::LaneGroupReductionMode,
         ),
         (
             "la",
             include_str!("../../../corpus/behavior/filum-group/la-scan/main.fab"),
-            "filum_group_reduction_mode",
+            DiagnosticId::LaneGroupReductionMode,
         ),
     ] {
         let source = corpus.split_once("+++ faber\n").unwrap().1;
@@ -572,7 +562,7 @@ fn filum_group_refusals_reach_semantic_pipeline() {
         );
         let fixture = crate::test_support::analyze_source_with_config(source, config);
         assert!(!fixture.result.success());
-        if issue != "filum_group_nested" {
+        if expected != DiagnosticId::LaneGroupNested {
             assert_eq!(
                 fixture.result.diagnostics.len(),
                 1,
@@ -593,12 +583,12 @@ fn filum_group_refusals_reach_semantic_pipeline() {
         );
         assert!(
             fixture.result.diagnostics.iter().any(|d| d.kind
-                == if issue == "filum_group_nested" {
+                == if expected == DiagnosticId::LaneGroupNested {
                     SemanticErrorKind::TypeMismatch
                 } else {
                     SemanticErrorKind::LoweringError
                 }
-                && d.issue() == Some(issue)),
+                && d.diagnostic_id == Some(expected)),
             "{locale}: {source}: {:?}",
             fixture.result.diagnostics
         );
@@ -620,7 +610,7 @@ fn filum_group_nested_through_sequential_loop_is_refused() {
             .diagnostics
             .iter()
             .any(|d| d.kind == SemanticErrorKind::TypeMismatch
-                && d.issue() == Some("filum_group_nested")),
+                && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::LaneGroupNested)),
         "{:?}",
         fixture.result.diagnostics
     );
@@ -642,7 +632,10 @@ fn filum_group_nested_comma_head_reports_once() {
         .filter(|d| d.is_error())
         .collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].issue(), Some("filum_group_nested"));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::LaneGroupNested)
+    );
 }
 
 #[test]
@@ -666,7 +659,8 @@ fn filum_group_loop_guard_covers_multi_source_heads() {
                 .diagnostics
                 .iter()
                 .any(|d| d.kind == SemanticErrorKind::LoweringError
-                    && d.issue() == Some("filum_group_lowering_pending")),
+                    && d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::LaneGroupLoweringPending)),
             "{source}: {:?}",
             fixture.result.diagnostics
         );
@@ -713,10 +707,8 @@ fn filum_group_mode_is_preserved_in_lowered_recovery_hir() {
         assert_eq!(
             errors
                 .iter()
-                .filter(|e| e
-                    .args
-                    .iter()
-                    .any(|a| a.name == "issue" && a.value == "filum_group_lowering_pending"))
+                .filter(|e| e.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::LaneGroupLoweringPending))
                 .count(),
             usize::from(word == "group")
         );
@@ -750,20 +742,20 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
             walk_expr(self, expr);
         }
     }
-    for (template, issue, list_arg) in [
+    for (template, expected, list_arg) in [
         (
             "reducta via {WORD} ex xs",
-            "reducta_unknown_operator",
+            DiagnosticId::ReductionUnknownOperator,
             "operators",
         ),
         (
             "scan via {WORD} ex xs apud [i] filum lane sit x { redde x }",
-            "scan_unknown_operator",
+            DiagnosticId::ScanUnknownOperator,
             "operators",
         ),
         (
             "ordinata via {WORD} ex xs",
-            "sort_unknown_direction",
+            DiagnosticId::SortUnknownDirection,
             "directions",
         ),
     ] {
@@ -803,12 +795,9 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
             slots.visit_program(&module);
             assert_eq!(slots.0, vec![symbol]);
             let errors = lowerer.take_errors();
-            let diagnostic = errors.iter().find(|error| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-            });
+            let diagnostic = errors
+                .iter()
+                .find(|error| error.diagnostic_id == Some(expected));
             assert_eq!(diagnostic.is_none(), accepted, "{name}: {errors:?}");
             if let Some(error) = diagnostic {
                 assert_eq!(error.kind, SemanticErrorKind::TypeMismatch);

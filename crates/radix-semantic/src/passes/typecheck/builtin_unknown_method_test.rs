@@ -9,7 +9,7 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -21,7 +21,7 @@ fn rejects_unknown_method(source: &str) {
         result
             .diagnostics
             .iter()
-            .any(|d| d.args == vec![DiagnosticArg::new("issue", "unknown_method")]),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnknownMethod)),
         "expected an `unknown_method` diagnostic, got: {:?} for {source}",
         result.diagnostics
     );
@@ -45,36 +45,35 @@ fn char_classification_methods_are_boolean_receiver_methods() {
 
 #[test]
 fn char_classification_rejects_wrong_receivers_and_arguments() {
-    for (call, code, issue) in [
+    for (call, code, id) in [
         (
             "sit numerus n ← 1\n    nota n.digit()",
             "SEM004",
-            "unknown_method",
+            DiagnosticId::UnknownMethod,
         ),
         (
             "sit littera c ← 'A'\n    nota c.digit(1)",
             "SEM004",
-            "unknown_method",
+            DiagnosticId::UnknownMethod,
         ),
         (
             "sit littera c ← 'A'\n    nota c.digit<textus>()",
             "SEM011",
-            "intrinsic_method_type_args",
+            DiagnosticId::IntrinsicMethodTypeArgs,
         ),
         (
             "sit littera c ← 'A'\n    nota c.upper(1)",
             "SEM004",
-            "unknown_method",
+            DiagnosticId::UnknownMethod,
         ),
     ] {
         let source = format!("incipit {{\n    {call}\n}}");
         let result = analyze(&source);
         assert!(
             result.diagnostics.iter().any(|d| {
-                crate::semantic_spec(d.kind).code == code
-                    && d.args.contains(&DiagnosticArg::new("issue", issue))
+                crate::semantic_spec(d.kind).code == code && d.diagnostic_id == Some(id)
             }),
-            "expected {code}:{issue}, got {:?} for {source}",
+            "expected {code}:{id:?}, got {:?} for {source}",
             result.diagnostics
         );
     }
@@ -159,8 +158,7 @@ fn char_classification_literal_receiver_stays_ascii_on_the_clif_route() {
     assert!(
         result.diagnostics.iter().any(|d| {
             crate::semantic_spec(d.kind).code == "SEM004"
-                && d.args
-                    .contains(&DiagnosticArg::new("issue", "unknown_method"))
+                && d.diagnostic_id == Some(DiagnosticId::UnknownMethod)
         }),
         "expected SEM004:unknown_method, got: {:?}",
         result.diagnostics

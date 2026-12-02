@@ -31,7 +31,8 @@ fn builtin_edge_policy_marker_cannot_be_stored_as_a_local_value() {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.is_error() && diagnostic.issue() == Some("unknown_type")
+            diagnostic.is_error()
+                && diagnostic.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownType)
         }),
         "expected the bare marker name to be unknown in local type position: {:?}",
         result.diagnostics
@@ -76,7 +77,8 @@ fn localized_edge_policy_type_names_bind_to_the_same_builtin_identity() {
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.is_error() && diagnostic.issue() == Some("unknown_type")
+            diagnostic.is_error()
+                && diagnostic.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownType)
         }),
         "expected the localized bare marker name to be unknown in local type position: {:?}",
         result.diagnostics

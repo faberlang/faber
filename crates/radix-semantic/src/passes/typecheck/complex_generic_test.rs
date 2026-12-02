@@ -1,6 +1,8 @@
 //! Post-specialization validation tests for `complex<T>` components across
 //! generic functions, symbolic parameterized floats, aliases, and structs.
 
+use radix_diagnostics::DiagnosticId;
+
 fn compile_en(source: &str) -> crate::test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::base();
     config.locale_pack = Some(
@@ -10,18 +12,19 @@ fn compile_en(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_with_config(source, config)
 }
 
-fn expect_sem008(source: &str, expected_issue: &str) {
+fn expect_sem008(source: &str, expected_id: DiagnosticId) {
     let result = compile_en(source);
     assert!(
         !result.is_ok(),
-        "expected SEM008:{expected_issue}, but analysis succeeded:\n{source}"
+        "expected SEM008:{expected_id:?}, but analysis succeeded:\n{source}"
     );
     let has_expected = result.diagnostics.iter().any(|diag| {
-        diag.kind == crate::SemanticErrorKind::LoweringError && diag.issue() == Some(expected_issue)
+        diag.kind == crate::SemanticErrorKind::LoweringError
+            && diag.diagnostic_id == Some(expected_id)
     });
     assert!(
         has_expected,
-        "expected SEM008:{expected_issue}, got diagnostics: {:?}\n{source}",
+        "expected SEM008:{expected_id:?}, got diagnostics: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -47,7 +50,7 @@ main {
     let _ z ← id<i32>(x)
     print z
 }",
-        "complex_component_not_binary_float",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
     );
 }
 
@@ -63,7 +66,7 @@ main {
     let _ z ← make(x)
     print z
 }",
-        "complex_component_not_binary_float",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
     );
 }
 
@@ -79,7 +82,7 @@ main {
     let i32 x ← 1
     print body_only(x)
 }",
-        "complex_component_not_binary_float",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
     );
 }
 
@@ -95,7 +98,7 @@ main {
     let _ z ← make<trapping<f32>>(x)
     print z
 }",
-        "complex_component_policy_float",
+        DiagnosticId::ComplexComponentPolicyFloat,
     );
 }
 
@@ -111,7 +114,7 @@ main {
     let _ z ← make<size 0, size 4, size 3>(x)
     print z
 }",
-        "complex_component_unsigned_float",
+        DiagnosticId::ComplexComponentUnsignedFloat,
     );
 
     expect_sem008(
@@ -124,7 +127,7 @@ main {
     let _ z ← make<size 1, size 8, size 0>(x)
     print z
 }",
-        "complex_component_exponent_only_float",
+        DiagnosticId::ComplexComponentExponentOnlyFloat,
     );
 }
 
@@ -136,7 +139,7 @@ fn generic_alias_and_struct_invalid_complex_component_rejected() {
 fn take(Pair<i32> z) → i32 {
     return z.re
 }",
-        "complex_component_not_binary_float",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
     );
 
     expect_sem008(
@@ -147,7 +150,7 @@ fn take(Pair<i32> z) → i32 {
 fn take(Box<i32> b) → i32 {
     return b.z.re
 }",
-        "complex_component_not_binary_float",
+        DiagnosticId::ComplexComponentNotBinaryFloat,
     );
 }
 

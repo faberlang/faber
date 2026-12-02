@@ -87,7 +87,8 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
             diagnostics.iter().any(|diagnostic| {
                 diagnostic.is_error()
                     && diagnostic.kind == SemanticErrorKind::TypeMismatch
-                    && test_support::issue(diagnostic) == Some("main_exit_requires_integer")
+                    && (diagnostic).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::MainExitRequiresInteger)
             }),
             "expected SEM010:main_exit_requires_integer for {source:?}, got: {diagnostics:?}"
         );
@@ -100,7 +101,8 @@ fn main_exit_expression_must_be_integer_and_posix_range() {
             diagnostics.iter().any(|diagnostic| {
                 diagnostic.is_error()
                     && diagnostic.kind == SemanticErrorKind::TypeMismatch
-                    && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+                    && (diagnostic).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::MainExitOutOfRange)
             }),
             "expected SEM010:main_exit_out_of_range for {source:?}, got: {diagnostics:?}"
         );
@@ -122,7 +124,8 @@ fn main_exit_out_of_range_diagnostic_is_localized_in_latin() {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.is_error()
-                && test_support::issue(diagnostic) == Some("main_exit_out_of_range")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::MainExitOutOfRange)
         }),
         "expected localized SEM010:main_exit_out_of_range, got: {diagnostics:?}"
     );
@@ -335,7 +338,7 @@ functio caller() fiet → textus {
 // ====================================================================
 #[test]
 fn rejects_return_in_async_stream_function() {
-    test_support::assert_rejects_with_issue_for_target_la(
+    test_support::assert_rejects_with_id_for_target_la(
         r#"functio fetch() fiet → textus {
   redde "data"
 }
@@ -344,7 +347,7 @@ functio stream() fiet fiunt → textus {
   redde tacebit fetch()
 }"#,
         Target::HirFaber,
-        "reddet_requires_async_function",
+        radix_diagnostics::DiagnosticId::ReddetRequiresAsyncFunction,
     );
 }
 
@@ -398,7 +401,7 @@ fn condition_type_mismatch_does_not_emit_follow_on_condition_error() {
     assert!(
         !diags
             .iter()
-            .any(|d| d.issue() == Some("condition_must_be_bivalens"))
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConditionMustBeBool))
     );
 }
 
@@ -448,10 +451,7 @@ fn object_field_without_value_uses_structured_issue_arg() {
         err.kind == SemanticErrorKind::OperandTypesInvalid
             && err.span == expr_span
             && args_have_no_legacy_message(&err.args)
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "object_field_requires_value")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ObjectFieldRequiresValue)
     }));
 }
 
@@ -527,7 +527,10 @@ fn struct_computed_key_uses_structured_issue_arg() {
     assert!(errors.iter().any(|err| {
         err.kind == SemanticErrorKind::OperandTypesInvalid
             && err.span == key_span
-            && test_support::semantic_error_has_issue(err, "struct_computed_key_forbidden")
+            && test_support::semantic_error_has_id(
+                err,
+                radix_diagnostics::DiagnosticId::StructComputedKeyForbidden,
+            )
     }));
 }
 
@@ -540,17 +543,17 @@ fn item_expected_type_mismatches_use_structured_issue_args() {
          functio f(numerus p vel \"bad\") → textus { redde \"ok\" }\n\
          genus S { varia numerus f = \"bad\" }",
     );
-    for issue in &[
-        "constant_annotation_mismatch",
-        "parameter_default_type_mismatch",
-        "field_default_type_mismatch",
-        "expression_type_mismatch",
+    for id in [
+        radix_diagnostics::DiagnosticId::ConstantAnnotationMismatch,
+        radix_diagnostics::DiagnosticId::ParameterDefaultTypeMismatch,
+        radix_diagnostics::DiagnosticId::FieldDefaultTypeMismatch,
+        radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     ] {
         assert!(
             diags
                 .iter()
-                .any(|d| d.is_error() && d.issue() == Some(issue)),
-            "expected issue {issue}, got: {diags:?}"
+                .any(|d| d.is_error() && d.diagnostic_id == Some(id)),
+            "expected diagnostic {id:?}, got: {diags:?}"
         );
     }
 }
@@ -595,10 +598,7 @@ fn unresolved_local_type_uses_declaration_span() {
         err.kind == SemanticErrorKind::TypeAnnotationAbsent
             && err.span == decl_span
             && args_have_no_legacy_message(&err.args)
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "cannot_infer_variable_type")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CannotInferVariableType)
     }));
 }
 
@@ -727,7 +727,10 @@ fn inferred_callee_nested_argument_emits_one_argument_mismatch_diagnostic() {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::TypeMismatch
-                && test_support::semantic_error_has_issue(err, "argument_type_mismatch")
+                && test_support::semantic_error_has_id(
+                    err,
+                    radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch,
+                )
         })
         .collect();
     assert_eq!(
@@ -798,10 +801,8 @@ incipit {
         .iter()
         .find(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::NonCallable
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NamespaceNotCallable)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -833,10 +834,8 @@ incipit {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::NonCallable
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NamespaceNotCallable)
         }),
         "expected namespace_not_callable for `u(21)`, got {:?}",
         result.diagnostics
@@ -860,10 +859,8 @@ incipit {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::NonCallable
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "namespace_not_callable")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NamespaceNotCallable)
         }),
         "expected namespace_not_callable for the local alias `u2(21)`, got {:?}",
         result.diagnostics
@@ -929,10 +926,7 @@ functio probe(train.Seed seed) → tensor<f32, [2]> {
         .iter()
         .find(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MemberUndefined
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "unknown_method")
+                && diagnostic.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownMethod)
         })
         .unwrap_or_else(|| {
             panic!(
@@ -1000,10 +994,7 @@ fn variant_call_reports_missing_field_metadata() {
     assert_eq!(result, checker.error_type);
     assert!(checker.errors.iter().any(|err| {
         err.kind == SemanticErrorKind::VariableUndefined
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "unknown_variant_fields")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariantFields)
             && args_have_no_legacy_message(&err.args)
     }));
 }
@@ -1022,10 +1013,7 @@ fn reports_unknown_variant_pattern_with_structured_event() {
 
     assert!(checker.errors.iter().any(|err| {
         err.kind == SemanticErrorKind::VariableUndefined
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "unknown_variant")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant)
             && args_have_no_legacy_message(&err.args)
     }));
 }
@@ -1043,7 +1031,10 @@ fn literal_pattern_type_mismatch_uses_structured_issue_arg() {
 
     assert!(checker.errors.iter().any(|err| {
         err.kind == SemanticErrorKind::TypeMismatch
-            && test_support::semantic_error_has_issue(err, "pattern_type_mismatch")
+            && test_support::semantic_error_has_id(
+                err,
+                radix_diagnostics::DiagnosticId::PatternTypeMismatch,
+            )
     }));
 }
 
@@ -1070,11 +1061,8 @@ fn gpu_builtin_call_rejects_non_device_function() {
     let errors = &result.diagnostics;
 
     assert!(
-        errors.iter().any(|err| err.args
-            == vec![radix_diagnostics::DiagnosticArg::new(
-                "issue",
-                "gpu_builtin_device_function_required"
-            )]),
+        errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::GpuBuiltinDeviceFunctionRequired)),
         "{errors:?}"
     );
 }
@@ -1101,7 +1089,8 @@ functio helper() → u32 {
         !errors.is_empty()
             && errors
                 .iter()
-                .all(|err| err.issue() == Some("nucleum_raw_lane_id")),
+                .all(|err| err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::KernelRawLaneId)),
         "expected only nucleum_raw_lane_id: {errors:?}"
     );
 }
@@ -1143,38 +1132,28 @@ functio handled() → numerus {
         "expected mixed handled error types to be rejected"
     );
     let errors = &result.diagnostics;
-    assert!(errors.iter().any(|err| err.args
-        == vec![radix_diagnostics::DiagnosticArg::new(
-            "issue",
-            "failable_call_handler_error_type_mismatch"
-        )]));
+    assert!(errors.iter().any(|err| err.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::FailableCallHandlerErrorTypeMismatch)));
 }
 
 #[test]
 fn failable_call_rejects_enclosing_error_type_mismatch() {
-    let result = crate::test_support::analyze_source_la(
+    // The declared-error-conversion law (error-conversion-declarations,
+    // archived 47ecd455b) names the rejection after the missing conversion
+    // arm and carries the error-type pair it could not convert.
+    crate::test_support::assert_rejects_with_id_and_args_la(
         r#"
 functio fail() → numerus ⇥ textus { iace "bad" }
 functio caller() → numerus ⇥ numerus {
     redde fail()
 }
 "#,
-    );
-
-    assert!(
-        result.is_err(),
-        "expected failable call error type mismatch to be rejected"
-    );
-    let errors = &result.diagnostics;
-    // The declared-error-conversion law (error-conversion-declarations,
-    // archived 47ecd455b) names the rejection after the missing conversion
-    // arm and carries the error-type pair it could not convert.
-    assert!(errors.iter().any(|err| err.args
-        == vec![
-            radix_diagnostics::DiagnosticArg::new("issue", "failable_call_conversion_absent"),
+        radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
+        &[
             radix_diagnostics::DiagnosticArg::new("source", "textus"),
             radix_diagnostics::DiagnosticArg::new("destination", "numerus"),
-        ]));
+        ],
+    );
 }
 
 #[test]
@@ -1194,9 +1173,7 @@ incipit {
     );
     let errors = &result.diagnostics;
     assert!(errors.iter().any(|err| {
-        err.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "numeric_lista_elements_required")
+        err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::NumericListElementsRequired)
     }));
 }
 
@@ -1305,11 +1282,8 @@ functio caller() → numerus ⇥ textus {
         "expected failable call in infallible closure to be rejected"
     );
     let errors = &result.diagnostics;
-    assert!(errors.iter().any(|err| err.args
-        == vec![radix_diagnostics::DiagnosticArg::new(
-            "issue",
-            "failable_call_requires_handler"
-        )]));
+    assert!(errors.iter().any(|err| err.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::FailableCallRequiresHandler)));
 }
 
 // ====================================================================// Stage 1G: iuncta tuple type-checking
@@ -1472,7 +1446,10 @@ fn count_invalid_lowered_expression(checker: &TypeChecker) -> usize {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::LoweringError
-                && test_support::semantic_error_has_issue(err, "invalid_lowered_expression")
+                && test_support::semantic_error_has_id(
+                    err,
+                    radix_diagnostics::DiagnosticId::InvalidLoweredExpression,
+                )
         })
         .count()
 }
@@ -1629,10 +1606,8 @@ incipit { tacet }"#,
     );
     assert!(result.is_err());
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| test_support::issue(err) == Some("selective_import_missing_member")),
+        result.diagnostics.iter().any(|err| (err).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SelectiveImportMissingMember)),
         "expected selective_import_missing_member, got: {:?}",
         result.diagnostics
     );
@@ -1708,11 +1683,8 @@ incipit { tacet }"#,
 fn optional_argument_into_imported_defaulted_non_sponte_param_is_sem010() {
     let result = analyze_optional_argument_into_imported_param(false);
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error()
-                && test_support::issue(err) == Some("optional_into_plain_cell")),
+        result.diagnostics.iter().any(|err| err.is_error()
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::OptionalIntoPlainCell)),
         "expected optional_into_plain_cell, got: {:?}",
         result.diagnostics
     );

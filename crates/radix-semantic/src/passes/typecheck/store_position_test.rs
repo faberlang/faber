@@ -76,8 +76,8 @@ fn assert_rejected(source: &str) {
     assert!(!result.is_ok(), "expected a rejection");
 }
 
-fn assert_issue(source: &str, issue: &str) {
-    test_support::assert_rejects_with_issue_la(source, issue);
+fn assert_id(source: &str, expected: radix_diagnostics::DiagnosticId) {
+    test_support::assert_rejects_with_id_la(source, expected);
 }
 
 #[test]
@@ -143,9 +143,9 @@ fn word_ring_keeps_dynamic_shift_counts_exact() {
 #[test]
 fn word_ring_left_shift_still_rejects_a_negative_constant_count() {
     // The wider exact count is admitted; a negative constant count is not.
-    assert_issue(
+    assert_id(
         "incipit {\nsit modulus<u8> one ← 1\nsit modulus<u8> r ← one ⇐ -1\nnota r\n}\n",
-        "shift_count_negative",
+        radix_diagnostics::DiagnosticId::ShiftCountNegative,
     );
 }
 
@@ -462,7 +462,10 @@ fn row_06_parameter_default_is_a_store() {
     let fits = "functio f(u8 v vel 7) → u8 {\n    redde v\n}\n";
     assert!(kinds(fits).is_empty());
     let too_big = "functio f(u8 v vel 300) → u8 {\n    redde v\n}\n";
-    assert_issue(too_big, "store_constant_out_of_range");
+    assert_id(
+        too_big,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
 }
 
 #[test]
@@ -557,9 +560,9 @@ fn row_16_conversion_default_is_a_store_into_the_target() {
 #[test]
 fn row_17_generis_constant_must_fit() {
     assert!(kinds("fixum u8 W = 200\nincipit {\nnota W\n}\n").is_empty());
-    assert_issue(
+    assert_id(
         "fixum u8 W = 300\nincipit {\nnota W\n}\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
 
@@ -586,7 +589,10 @@ fn row_18_field_default_constant_must_fit() {
     let fits = "genus G {\n    sit u8 b = 5\n}\n";
     assert!(kinds(fits).is_empty());
     let too_big = "genus G {\n    sit u8 b = 300\n}\n";
-    assert_issue(too_big, "store_constant_out_of_range");
+    assert_id(
+        too_big,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
 }
 
 // Row 19 (enum member against a representation type) and row 19a
@@ -667,9 +673,9 @@ fn row_28_slotless_positions_never_narrow() {
 #[test]
 fn folded_constant_expressions_are_checked_at_compile_time() {
     // `10 - 100` is -90 as an exact constant; it does not fit `u8` (ruling 12a).
-    assert_issue(
+    assert_id(
         "incipit {\nsit u8 d ← 10 - 100\nnota d\n}\n",
-        "store_constant_out_of_range",
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     assert!(kinds("incipit {\nsit u8 d ← 100 + 100\nnota d\n}\n").is_empty());
 }
@@ -1007,9 +1013,15 @@ main {
 
     // Trapping/bare defaults and saturating float NaN defaults remain compile errors.
     let bad_trapping = "genus Bad {\n    varia u8 v = 300\n}\n";
-    assert_issue(bad_trapping, "store_constant_out_of_range");
+    assert_id(
+        bad_trapping,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
     let bad_nan = "genus BadNan {\n    varia saturatus<f32> v = nonnumerus\n}\n";
-    assert_issue(bad_nan, "store_constant_out_of_range");
+    assert_id(
+        bad_nan,
+        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+    );
 }
 
 #[test]
@@ -1042,14 +1054,14 @@ main {
     let _ = stores_of_en(source);
 
     // Bare untyped `{ v ↤ "42" ⊥ 0 }` has no concrete destination type for `↤`.
-    assert_issue(
+    assert_id(
         "incipit {\n    sit _ r ← { v ↤ \"42\" ⊥ 0 }\n    nota r\n}\n",
-        "conversio_assign_inference_hole_destination",
+        radix_diagnostics::DiagnosticId::ConversionAssignInferenceHoleDestination,
     );
 
     // Unhandled failable `↤` in a construction field outside `main` requires a handler.
-    assert_issue(
+    assert_id(
         "genus Box {\n    sit numerus v\n}\nfunctio f(textus s) → Box {\n    redde Box { v ↤ s }\n}\n",
-        "failable_conversio_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }

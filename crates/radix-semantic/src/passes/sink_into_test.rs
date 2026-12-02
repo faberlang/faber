@@ -14,7 +14,8 @@
 //! Rules 6 (the access rules) and 7 (no chains) live with their own units.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 /// The fixtures are written in the English surface.
 fn analyze_en(source: &str) -> AnalyzedFixture {
@@ -38,14 +39,14 @@ fn assert_accepts(source: &str) {
     );
 }
 
-fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
+fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: DiagnosticId) {
     let result = analyze_en(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.kind == kind && issue(d) == Some(expected)),
-        "expected {kind:?} issue {expected:?}, got: {:?}",
+            .any(|d| d.is_error() && d.kind == kind && d.diagnostic_id == Some(expected)),
+        "expected {kind:?} {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -116,7 +117,7 @@ fn rule3_an_int_item_into_a_string_sink_is_rejected() {
 main {}",
         ),
         SemanticErrorKind::TypeMismatch,
-        "sink_into_item_type_mismatch",
+        DiagnosticId::SinkIntoItemTypeMismatch,
     );
 }
 
@@ -130,7 +131,7 @@ fn rule3_a_wider_item_is_not_converted() {
 main {}",
         ),
         SemanticErrorKind::TypeMismatch,
-        "sink_into_item_type_mismatch",
+        DiagnosticId::SinkIntoItemTypeMismatch,
     );
 }
 
@@ -148,7 +149,7 @@ fn rule5_a_sink_into_is_not_a_value_to_initialize_with() {
 main {}"#,
         ),
         SemanticErrorKind::TypeMismatch,
-        "copy_into_value_used",
+        DiagnosticId::CopyIntoValueUsed,
     );
 }
 
@@ -166,7 +167,7 @@ fn rule8_a_tensor_target_rejects_a_non_tensor_item_as_a_copy() {
 main {}"#,
         ),
         SemanticErrorKind::TypeMismatch,
-        "copy_into_type_mismatch",
+        DiagnosticId::CopyIntoTypeMismatch,
     );
 }
 
@@ -180,7 +181,7 @@ fn rule8_an_int_receiver_is_not_a_sink() {
 main {}"#,
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
 }
 
@@ -197,7 +198,7 @@ fn rule8_a_list_receiver_rejects_a_wider_item() {
 main {}",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
 }
 
@@ -209,7 +210,7 @@ fn read_only_list_and_ref_view_targets_are_rejected_by_the_operator() {
     target ⇇ "text"
 }"#,
         SemanticErrorKind::ImmutableAssignment,
-        "imperativus_operator_method_requires_varia_receiver",
+        DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
     );
     assert_rejects(
         r#"fn send(ref list<string> target) → void {
@@ -217,7 +218,7 @@ fn read_only_list_and_ref_view_targets_are_rejected_by_the_operator() {
 }
 main {}"#,
         SemanticErrorKind::AssignToImmutableBorrow,
-        "mutating_receiver_through_ref",
+        DiagnosticId::MutatingReceiverThroughRef,
     );
 }
 
@@ -235,7 +236,7 @@ fn rule6_a_sink_reached_through_a_let_name_is_rejected() {
 }"#,
         ),
         SemanticErrorKind::ImmutableAssignment,
-        "imperativus_operator_method_requires_varia_receiver",
+        DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
     );
 }
 
@@ -266,7 +267,7 @@ fn a_mut_list_written_only_through_the_operator_is_not_an_unneeded_mut() {
         !fixture
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("unnecessary_varia")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013)),
         "{:?}",
         fixture.diagnostics
     );
@@ -284,7 +285,7 @@ fn a_mut_list_written_only_through_the_method_is_not_an_unneeded_mut() {
         !fixture
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("unnecessary_varia")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013)),
         "{:?}",
         fixture.diagnostics
     );
@@ -302,7 +303,7 @@ fn a_mut_sink_written_only_through_the_operator_is_not_an_unneeded_mut() {
         !fixture
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("unnecessary_varia")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::WarnUnnecessaryMut013)),
         "{:?}",
         fixture.diagnostics
     );
@@ -324,6 +325,6 @@ fn rule7_a_sink_into_inside_a_loop_over_the_same_name_is_rejected() {
 }"#,
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "loop_collection_shape_change",
+        DiagnosticId::LoopCollectionShapeChange,
     );
 }

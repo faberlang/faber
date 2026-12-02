@@ -11,8 +11,9 @@
 //! - a genus `generis` field folds the same way.
 
 use crate::embed::{InsereFiles, InsereRejection, InsereSource};
-use crate::test_support::{analyze_source_with_config_la, issue};
+use crate::test_support::analyze_source_with_config_la;
 use crate::{PassConfig, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
 use radix_target::Target;
 
@@ -45,11 +46,11 @@ fn static_value(
     (value, fixture.interner)
 }
 
-fn rejects_with(source: &str, config: PassConfig, expected: &str) {
+fn rejects_with(source: &str, config: PassConfig, expected: DiagnosticId) {
     let fixture = analyze_source_with_config_la(source, config);
     assert!(
         fixture.diagnostics.iter().any(|err| {
-            err.kind == SemanticErrorKind::InsereInvalid && issue(err) == Some(expected)
+            err.kind == SemanticErrorKind::InsereInvalid && err.diagnostic_id == Some(expected)
         }),
         "expected SEM061 {expected:?}, got: {:?}",
         fixture.diagnostics
@@ -89,7 +90,7 @@ fn text_embed_rejects_invalid_utf8() {
     rejects_with(
         "fixum textus S = insere \"bad.txt\"\n",
         config,
-        "insere_invalid_utf8",
+        DiagnosticId::EmbedInvalidUtf8,
     );
 }
 
@@ -119,12 +120,12 @@ fn other_declared_type_is_rejected() {
     rejects_with(
         "fixum numerus N = insere \"n.txt\"\n",
         config,
-        "insere_type_invalid",
+        DiagnosticId::EmbedTypeInvalid,
     );
 }
 
 #[test]
-fn driver_rejections_surface_their_issue() {
+fn driver_rejections_surface_their_diagnostic_id() {
     for rejection in [
         InsereRejection::Missing,
         InsereRejection::AbsolutePath,
@@ -135,7 +136,7 @@ fn driver_rejections_surface_their_issue() {
         rejects_with(
             "fixum textus S = insere \"p.txt\"\n",
             config,
-            rejection.issue(),
+            rejection.diagnostic_id(),
         );
     }
 }
@@ -145,7 +146,7 @@ fn analysis_without_driver_context_has_no_source_root() {
     rejects_with(
         "fixum textus S = insere \"p.txt\"\n",
         PassConfig::for_target(Target::HirRust),
-        "insere_no_source_root",
+        DiagnosticId::EmbedNoSourceRoot,
     );
 }
 

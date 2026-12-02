@@ -8,6 +8,7 @@
 
 use crate::test_support::analyze_source_la;
 use crate::{SemanticErrorKind, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
 use radix_types::{NumericWidth, Primitive, TypeId};
@@ -24,17 +25,14 @@ fn add_types(source: &str) -> Vec<Type> {
         .collect()
 }
 
-/// Reject `source` with the `OperandTypesInvalid` (SEM011) diagnostic for `issue`.
-fn rejects_sem011(source: &str, issue: &str) {
+/// Reject `source` with the `OperandTypesInvalid` (SEM011) diagnostic for `expected`.
+fn rejects_sem011(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && err.kind == SemanticErrorKind::OperandTypesInvalid
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected SEM011:{issue}, got: {:?}",
+            && err.diagnostic_id == Some(expected)),
+        "expected SEM011:{expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -178,14 +176,17 @@ fn host_u8_plus_i32_result_type_is_unchanged() {
 fn kernel_u64_plus_signed_refuses() {
     for probe in ["sit _ r ← big + marks[[i]]", "sit _ r ← marks[[i]] + big"] {
         let source = lane_probe("sit u64 big ← 8", probe);
-        rejects_sem011(&source, "u64_signed_arithmetic_requires_conversion");
+        rejects_sem011(&source, DiagnosticId::U64SignedArithmeticRequiresConversion);
     }
 }
 
 #[test]
 fn kernel_integer_plus_f32_refuses_family_crossing() {
     let source = lane_probe("sit f32 s ← 1.0", "sit _ r ← v + s");
-    rejects_sem011(&source, "numeric_family_crossing_requires_conversio");
+    rejects_sem011(
+        &source,
+        DiagnosticId::NumericFamilyCrossingRequiresConversion,
+    );
 }
 
 #[test]
@@ -198,7 +199,7 @@ functio k<magnitudo N>(tensor<i32, [N]> src, varia tensor<f64, [N]> out) → vac
     }
 }
 ";
-    rejects_sem011(&source, "kernel_float_widening_requires_conversion");
+    rejects_sem011(&source, DiagnosticId::KernelFloatWideningRequiresConversion);
 }
 
 #[test]
@@ -217,7 +218,7 @@ functio k<magnitudo N>(tensor<f64, [N]> src, varia tensor<f64, [N]> out) → vac
 }}
 "
         );
-        rejects_sem011(&source, "kernel_float_widening_requires_conversion");
+        rejects_sem011(&source, DiagnosticId::KernelFloatWideningRequiresConversion);
     }
 }
 
@@ -245,7 +246,7 @@ functio k<magnitudo N>(tensor<f32, [N]> fast, tensor<f64, [N]> slow, varia tenso
     }
 }
 ";
-    rejects_sem011(&source, "kernel_float_widening_requires_conversion");
+    rejects_sem011(&source, DiagnosticId::KernelFloatWideningRequiresConversion);
 }
 
 #[test]

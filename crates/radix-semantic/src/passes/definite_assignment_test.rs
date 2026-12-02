@@ -8,19 +8,16 @@
 
 use crate::test_support::args_have_no_legacy_message;
 use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 
 trait DefiniteAssignmentDiagnostic {
-    fn has_kind_issue(&self, kind: SemanticErrorKind, issue: &str) -> bool;
+    fn has_kind_id(&self, kind: SemanticErrorKind, expected: DiagnosticId) -> bool;
     fn assert_boundary(&self);
 }
 
 impl DefiniteAssignmentDiagnostic for SemanticError {
-    fn has_kind_issue(&self, kind: SemanticErrorKind, issue: &str) -> bool {
-        self.kind == kind
-            && self
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
+    fn has_kind_id(&self, kind: SemanticErrorKind, expected: DiagnosticId) -> bool {
+        self.kind == kind && self.diagnostic_id == Some(expected)
     }
 
     fn assert_boundary(&self) {
@@ -34,11 +31,11 @@ impl DefiniteAssignmentDiagnostic for SemanticError {
 fn expect_structured_error<'a, T: DefiniteAssignmentDiagnostic>(
     errors: &'a [T],
     kind: SemanticErrorKind,
-    issue: &str,
+    expected: DiagnosticId,
 ) -> &'a T {
     let err = errors
         .iter()
-        .find(|err| err.has_kind_issue(kind, issue))
+        .find(|err| err.has_kind_id(kind, expected))
         .expect("structured definite-assignment diagnostic");
     err.assert_boundary();
     err
@@ -62,7 +59,7 @@ incipit {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -112,7 +109,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -138,7 +135,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -185,7 +182,7 @@ functio pick(bivalens flag) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -236,7 +233,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -260,7 +257,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -319,7 +316,7 @@ functio pick(Punctum p) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AssignToImmutableBorrow,
-        "assign_to_de_parameter",
+        DiagnosticId::AssignToFromParameter,
     );
 }
 
@@ -380,7 +377,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -404,7 +401,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -428,7 +425,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -452,7 +449,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -475,7 +472,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -498,7 +495,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -523,7 +520,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -547,7 +544,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -612,7 +609,7 @@ functio pick(bivalens outer, bivalens inner) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -659,7 +656,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -684,7 +681,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -712,7 +709,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -740,7 +737,7 @@ functio pick(bivalens c1, bivalens c2) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -812,7 +809,7 @@ functio pick() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -825,14 +822,14 @@ functio pick() → numerus {
 
 #[test]
 fn let_loop_binder_field_store_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
+    crate::test_support::assert_rejects_with_id_la(
         r"
 genus P { varia numerus x = 0 }
 functio f(lista<P> ps) {
     itera ex ps sit q { q.x ← 7 }
 }
 ",
-        "immutable_second_assignment",
+        radix_diagnostics::DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -850,25 +847,25 @@ functio f(lista<P> ps) {
 
 #[test]
 fn let_loop_binder_rebind_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
+    crate::test_support::assert_rejects_with_id_la(
         r"
 functio f(lista<numerus> xs) {
     itera ex xs sit x { x ← x + 1 }
 }
 ",
-        "immutable_second_assignment",
+        radix_diagnostics::DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
 #[test]
 fn let_lockstep_binder_store_is_rejected() {
-    crate::test_support::assert_rejects_with_issue_la(
+    crate::test_support::assert_rejects_with_id_la(
         r"
 functio f(lista<numerus> xs, lista<numerus> ys) {
     itera ex xs cum ys sit a cum b { a ← 1 }
 }
 ",
-        "immutable_second_assignment",
+        radix_diagnostics::DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -904,7 +901,7 @@ functio pick() → numerus {
     expect_structured_error(
         &rejected.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -927,7 +924,7 @@ functio pick() → numerus {
     expect_structured_error(
         &result.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -951,7 +948,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &rejected.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
     let accepted = crate::test_support::analyze_source_la(
         r#"
@@ -1003,7 +1000,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &rejected.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -1055,7 +1052,7 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &rejected.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }
 
@@ -1101,7 +1098,7 @@ functio pick() → numerus {
     expect_structured_error(
         &result.diagnostics,
         SemanticErrorKind::ImmutableAssignment,
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
@@ -1121,6 +1118,6 @@ functio pick(bivalens cond) → numerus {
     expect_structured_error(
         &result.diagnostics,
         SemanticErrorKind::UseBeforeInit,
-        "possibly_uninitialized",
+        DiagnosticId::PossiblyUninitialized,
     );
 }

@@ -110,15 +110,15 @@ fn a_preflight_refusal_does_not_reach_the_next_statement() {
         "incipit {\n  sit tf32[2, 3] s ← vacua\n  sit _ r ← s.expande([2, 4, 3], axis 5)\n  sit numerus n ← 9\n}\n",
     );
     assert!(!result.is_ok(), "the out-of-range axis is refused");
-    let issues: Vec<&str> = result
+    let ids: Vec<radix_diagnostics::DiagnosticId> = result
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .filter_map(test_support::issue)
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
         .collect();
     assert_eq!(
-        issues,
-        vec!["expanded_axis_out_of_range"],
+        ids,
+        vec![radix_diagnostics::DiagnosticId::ExpandedAxisOutOfRange],
         "only the refused node is diagnosed"
     );
     let hir = result.hir.as_ref().expect("hir");

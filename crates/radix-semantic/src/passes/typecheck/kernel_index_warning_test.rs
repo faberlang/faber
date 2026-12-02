@@ -5,14 +5,14 @@
 use crate::test_support::analyze_source_la;
 use crate::{SemanticErrorKind, WarningKind};
 
-const UNPROVEN: &str = "unproven_kernel_index";
-
 fn unproven_count(source: &str) -> usize {
     let analysis = analyze_source_la(source);
     let hits: Vec<_> = analysis
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(UNPROVEN))
+        .filter(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)
+        })
         .collect();
     for hit in &hits {
         assert_eq!(
@@ -319,10 +319,9 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
 ";
     let analysis = analyze_source_la(source);
     assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some("index_provably_out_of_bounds")),
+        analysis.diagnostics.iter().any(|diag| diag.is_error()
+            && diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds)),
         "{:?}",
         analysis.diagnostics
     );

@@ -6,7 +6,7 @@
 //! check ordering, variant constructor witness substitution and named/positional validation, and
 //! selective field-walk / namespace dispatch — stay locked across refactors.
 
-use super::test_support::{args_have_no_legacy_message, semantic_error_has_issue, test_span};
+use super::test_support::{args_have_no_legacy_message, semantic_error_has_id, test_span};
 use super::{
     DefId, FuncSig, HirExpression, HirExpressionKind, HirId, HirLiteral, InferVar, NumericWidth,
     ParamType, Primitive, Resolver, SemanticErrorKind, SemanticParamMode, StructInfo, Type,
@@ -14,6 +14,7 @@ use super::{
 };
 use crate::file_interface::InterfaceUnavailable;
 use handroll::FxHashMap;
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirCallArg, HirOptionalChainKind};
 use radix_lexer::Interner;
 use radix_target::Target;
@@ -70,11 +71,11 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
     }
 }
 
-fn has_issue(checker: &TypeChecker<'_>, expected: &str) -> bool {
+fn has_id(checker: &TypeChecker<'_>, expected: DiagnosticId) -> bool {
     checker
         .errors
         .iter()
-        .any(|err| semantic_error_has_issue(err, expected))
+        .any(|err| semantic_error_has_id(err, expected))
 }
 
 #[test]
@@ -99,7 +100,7 @@ fn literal_template_with_explicit_type_args_rejects_and_checks_args() {
         let result = checker.check_call(&mut callee, &[num_ty], &mut args, None);
 
         assert_eq!(result, checker.error_type);
-        assert!(has_issue(&checker, "template_application_type_args"));
+        assert!(has_id(&checker, DiagnosticId::TemplateApplicationTypeArgs));
         assert!(
             args[0].expr.ty.is_some(),
             "rejected template application must still typecheck argument expressions"
@@ -112,14 +113,14 @@ fn ascii_and_bytes_literals_reject_template_application_and_check_args() {
     let mut interner = Interner::new();
     let payload = interner.intern("41");
 
-    for (literal, expected_issue) in [
+    for (literal, expected_id) in [
         (
             HirLiteral::Ascii(payload),
-            "ascii_literal_template_application",
+            DiagnosticId::AsciiLiteralTemplateApplication,
         ),
         (
             HirLiteral::Bytes(payload),
-            "octeti_literal_template_application",
+            DiagnosticId::BytesLiteralTemplateApplication,
         ),
     ] {
         let mut types = TypeTable::new();
@@ -132,7 +133,7 @@ fn ascii_and_bytes_literals_reject_template_application_and_check_args() {
         let result = checker.check_call(&mut callee, &[], &mut args, None);
 
         assert_eq!(result, checker.error_type);
-        assert!(has_issue(&checker, expected_issue));
+        assert!(has_id(&checker, expected_id));
         assert!(args[0].expr.ty.is_some());
     }
 }
@@ -151,7 +152,7 @@ fn string_literal_without_type_args_falls_through_without_checking_args() {
     let result = checker.check_call(&mut callee, &[], &mut args, None);
 
     assert_eq!(result, checker.error_type);
-    assert!(has_issue(&checker, "callee_not_callable"));
+    assert!(has_id(&checker, DiagnosticId::SemanticCalleeNotCallable012));
     assert!(
         args[0].expr.ty.is_none(),
         "final concrete non-callable fallback must not traverse argument expressions"
@@ -346,8 +347,8 @@ fn gpu_builtin_rejects_type_args_value_args_and_host_context_in_order() {
     let mut args = vec![int_arg(1, 5)];
     let result = checker.check_call(&mut callee, &[num_ty], &mut args, None);
     assert_eq!(result, checker.error_type);
-    assert!(has_issue(&checker, "gpu_builtin_type_args"));
-    assert!(has_issue(&checker, "gpu_builtin_expects_no_arguments"));
+    assert!(has_id(&checker, DiagnosticId::GpuBuiltinTypeArgs));
+    assert!(has_id(&checker, DiagnosticId::GpuBuiltinExpectsNoArguments));
     assert!(args[0].expr.ty.is_some());
 
     // Explicit type args + 0 args outside device function: both diagnostics fire.
@@ -355,8 +356,11 @@ fn gpu_builtin_rejects_type_args_value_args_and_host_context_in_order() {
     let mut callee = expr(2, HirExpressionKind::Path(builtin_def));
     let result = checker.check_call(&mut callee, &[num_ty], &mut [], None);
     assert_eq!(result, checker.error_type);
-    assert!(has_issue(&checker, "gpu_builtin_type_args"));
-    assert!(has_issue(&checker, "gpu_builtin_device_function_required"));
+    assert!(has_id(&checker, DiagnosticId::GpuBuiltinTypeArgs));
+    assert!(has_id(
+        &checker,
+        DiagnosticId::GpuBuiltinDeviceFunctionRequired
+    ));
 }
 
 #[test]
@@ -472,7 +476,7 @@ fn variant_constructor_generic_substitutes_witnesses_and_checks_positional_args(
     }];
     let result = checker.check_call(&mut callee, &[], &mut bad_args, Some(expected_applied));
     assert_eq!(result, expected_applied);
-    assert!(has_issue(&checker, "argument_type_mismatch"));
+    assert!(has_id(&checker, DiagnosticId::SemanticArgumentTypeMismatch));
 }
 
 #[test]
@@ -499,8 +503,8 @@ fn variant_constructor_non_generic_rejects_type_args_and_wrong_arity() {
     let result = checker.check_call(&mut callee, &[num_ty], &mut args, None);
 
     assert_eq!(result, enum_ty);
-    assert!(has_issue(&checker, "variant_constructor_type_args"));
-    assert!(has_issue(&checker, "wrong_number_of_arguments"));
+    assert!(has_id(&checker, DiagnosticId::VariantConstructorTypeArgs));
+    assert!(has_id(&checker, DiagnosticId::WrongNumberOfArguments));
 }
 
 #[test]
@@ -555,11 +559,11 @@ fn variant_constructor_named_args_validates_fields_and_errors() {
         checker.check_call(&mut callee, &[], &mut bad_args, None),
         enum_ty
     );
-    assert!(has_issue(&checker, "wrong_number_of_arguments"));
-    assert!(has_issue(&checker, "argument_type_mismatch"));
-    assert!(has_issue(&checker, "duplicate_variant_field"));
-    assert!(has_issue(&checker, "unknown_variant_field"));
-    assert!(has_issue(&checker, "missing_variant_field_name"));
+    assert!(has_id(&checker, DiagnosticId::WrongNumberOfArguments));
+    assert!(has_id(&checker, DiagnosticId::SemanticArgumentTypeMismatch));
+    assert!(has_id(&checker, DiagnosticId::DuplicateVariantField));
+    assert!(has_id(&checker, DiagnosticId::UnknownVariantField));
+    assert!(has_id(&checker, DiagnosticId::MissingVariantFieldName));
     assert!(bad_args.iter().all(|arg| arg.expr.ty.is_some()));
 }
 
@@ -580,7 +584,10 @@ fn selective_field_walk_template_unresolved_rejects_and_checks_args() {
     let result = checker.check_call(&mut callee, &[], &mut args, None);
 
     assert_eq!(result, checker.error_type);
-    assert!(has_issue(&checker, "itera_campi_template_call_unresolved"));
+    assert!(has_id(
+        &checker,
+        DiagnosticId::ForLoopCampiTemplateCallUnresolved
+    ));
     assert!(args[0].expr.ty.is_some());
 }
 
@@ -607,7 +614,7 @@ fn namespace_binding_call_rejects_and_checks_args() {
     let result = checker.check_call(&mut callee, &[], &mut args, None);
 
     assert_eq!(result, checker.error_type);
-    assert!(has_issue(&checker, "namespace_not_callable"));
+    assert!(has_id(&checker, DiagnosticId::NamespaceNotCallable));
     assert!(args[0].expr.ty.is_some());
 }
 
@@ -659,7 +666,7 @@ fn general_callee_dispatches_function_inferred_dynamic_and_non_callable() {
         checker.check_call(&mut infer_callee, &[num_ty], &mut infer_args, None),
         checker.error_type
     );
-    assert!(has_issue(&checker, "inferred_callee_type_args"));
+    assert!(has_id(&checker, DiagnosticId::InferredCalleeTypeArgs));
     assert!(infer_args[0].expr.ty.is_some());
 
     // Ignotum callee returns ignotum without type args, and rejects explicit type args.
@@ -677,7 +684,7 @@ fn general_callee_dispatches_function_inferred_dynamic_and_non_callable() {
         checker.check_call(&mut dyn_callee_bad, &[num_ty], &mut dyn_args_bad, None),
         checker.error_type
     );
-    assert!(has_issue(&checker, "dynamic_callee_type_args"));
+    assert!(has_id(&checker, DiagnosticId::DynamicCalleeTypeArgs));
     assert!(dyn_args_bad[0].expr.ty.is_some());
 
     // Concrete non-callable callee reports callee_not_callable without traversing args.
@@ -689,7 +696,10 @@ fn general_callee_dispatches_function_inferred_dynamic_and_non_callable() {
     );
     assert!(checker.errors.iter().any(|err| {
         err.kind == SemanticErrorKind::NonCallable
-            && semantic_error_has_issue(err, "callee_not_callable")
+            && semantic_error_has_id(
+                err,
+                radix_diagnostics::DiagnosticId::SemanticCalleeNotCallable012,
+            )
             && args_have_no_legacy_message(&err.args)
     }));
     assert!(skipped_args[0].expr.ty.is_none());

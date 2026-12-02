@@ -196,7 +196,7 @@ fn embed_on_a_module_constant_keeps_the_declared_type_rule() {
     assert!(
         fixture.diagnostics.iter().any(|err| {
             err.kind == crate::SemanticErrorKind::InsereInvalid
-                && crate::test_support::issue(err) == Some("insere_type_invalid")
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::EmbedTypeInvalid)
         }),
         "{:?}",
         fixture.diagnostics

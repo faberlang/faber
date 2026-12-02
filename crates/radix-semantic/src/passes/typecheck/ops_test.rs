@@ -1,7 +1,7 @@
 //! Companion unit tests for operator routing, unary dispatch, coalesce, and list operator labels.
 
 use super::list_operator_spelling;
-use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 use radix_hir::HirBinOp;
 
 #[test]
@@ -32,9 +32,9 @@ fn list_operator_spelling_covers_every_collection_operator() {
 #[test]
 fn unary_negation_accepts_i64_min_literal_and_rejects_non_numeric() {
     assert_accepts_la("incipit { sit i64 x ← -9223372036854775808 }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit _ x ← -\"salve\" }",
-        "numeric_operand_required",
+        radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
     );
 }
 
@@ -47,38 +47,44 @@ fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
     assert_accepts_la("functio pick(numerus x) → numerus ∪ nihil { redde -x }");
     assert_accepts_la("functio pick() → fractus ∪ nihil { redde -1.5 }");
     assert_accepts_la("functio pick(i32 x) → i32 ∪ nihil { redde ¬x }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus ∪ nihil x ← nulla\n nota -x }",
-        "numeric_operand_required",
+        radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio pick(numerus ∪ nihil x) → numerus ∪ nihil { redde -x }",
-        "numeric_operand_required",
+        radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
     );
 }
 
 #[test]
 fn unary_not_and_bit_not_enforce_operand_categories() {
     assert_accepts_la("incipit { sit bivalens b ← non verum }");
-    assert_rejects_with_issue_la("incipit { sit _ b ← non 1 }", "boolean_operand_required");
+    assert_rejects_with_id_la(
+        "incipit { sit _ b ← non 1 }",
+        radix_diagnostics::DiagnosticId::SemanticBooleanOperandRequired011,
+    );
     assert_accepts_la("incipit { sit i32 n ← 1\n sit _ m ← ¬n }");
-    assert_rejects_with_issue_la("incipit { sit _ m ← ¬1.5 }", "integer_operand_required");
+    assert_rejects_with_id_la(
+        "incipit { sit _ m ← ¬1.5 }",
+        radix_diagnostics::DiagnosticId::SemanticIntegerOperandRequired011,
+    );
 }
 
 #[test]
 fn binary_text_concatenation_rejects_mixed_non_text_operand() {
     assert_accepts_la("incipit { sit textus s ← \"a\" + \"b\" }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit _ s ← \"a\" + 1 }",
-        "string_operands_required",
+        radix_diagnostics::DiagnosticId::SemanticStringOperandsRequired011,
     );
 }
 
 #[test]
 fn coalesce_checks_optional_fallback_type_contract() {
     assert_accepts_la("functio pick(numerus ∪ nihil x) → numerus { redde x vel 0 }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio pick(numerus ∪ nihil x) → numerus { redde x vel \"bad\" }",
-        "coalesce_fallback_type_mismatch",
+        radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
     );
 }

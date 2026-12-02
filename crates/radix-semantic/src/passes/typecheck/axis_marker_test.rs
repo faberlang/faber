@@ -5,7 +5,7 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
 const DEFS: &str = "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
 functio plain(numerus a) → numerus { redde a }\n\
@@ -26,14 +26,17 @@ incipit {\n    sit numerus x ← rows(axis 1)\n    sit numerus y ← plain(2)\n 
 
 #[test]
 fn axis_marker_bare_argument_to_axis_parameter_is_required() {
-    assert_rejects_with_issue_la(&call("sit numerus x ← rows(1)"), "axis_marker_required");
+    assert_rejects_with_id_la(
+        &call("sit numerus x ← rows(1)"),
+        radix_diagnostics::DiagnosticId::AxisMarkerRequired,
+    );
 }
 
 #[test]
 fn axis_marker_on_plain_parameter_is_unexpected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &call("sit numerus x ← plain(axis 1)"),
-        "axis_marker_unexpected",
+        radix_diagnostics::DiagnosticId::AxisMarkerUnexpected,
     );
 }
 

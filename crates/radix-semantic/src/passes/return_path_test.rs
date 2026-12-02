@@ -10,13 +10,16 @@ use crate::SemanticError;
 use crate::SemanticErrorKind;
 
 fn is_return_path_error(diag: &SemanticError) -> bool {
-    diag.kind == SemanticErrorKind::ReturnAbsent && diag.issue() == Some("control_flow_fallthrough")
+    diag.kind == SemanticErrorKind::ReturnAbsent
+        && diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ControlFlowFallthrough)
 }
 
-fn diagnostic_facts(diagnostics: &[SemanticError]) -> Vec<(SemanticErrorKind, Option<&str>)> {
+fn diagnostic_facts(
+    diagnostics: &[SemanticError],
+) -> Vec<(SemanticErrorKind, Option<radix_diagnostics::DiagnosticId>)> {
     diagnostics
         .iter()
-        .map(|diag| (diag.kind, diag.issue()))
+        .map(|diag| (diag.kind, diag.diagnostic_id))
         .collect()
 }
 
@@ -125,11 +128,7 @@ fn diagnostic_uses_missing_return_kind() {
         .find(|d| crate::semantic_spec(d.kind).code == "SEM033")
         .expect("SEM033 diagnostic present");
     assert_eq!(crate::semantic_spec(diag.kind).code, "SEM033");
-    assert!(
-        diag.args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "control_flow_fallthrough")
-    );
+    assert!(diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ControlFlowFallthrough));
     // The kind is exercised transitively through the catalog; the code is the
     // stable contract. Keep a direct kind reference for documentation parity.
     let _ = SemanticErrorKind::ReturnAbsent;

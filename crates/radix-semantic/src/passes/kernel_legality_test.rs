@@ -7,21 +7,71 @@
 use super::kernel_legality::check;
 use crate::test_support::{analyze_source_la, analyze_source_with_config_la, assert_accepts_la};
 use crate::{PassConfig, SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::HirItemKind;
 use radix_target::Target;
 
-const HOST_TYPE: &str = "nucleum_host_type";
+const HOST_TYPE: DiagnosticId = DiagnosticId::KernelHostType;
+
+fn is_kernel_diagnostic(id: Option<DiagnosticId>) -> bool {
+    matches!(
+        id,
+        Some(
+            DiagnosticId::KernelOrphanedAnnotation
+                | DiagnosticId::KernelAnnotationFieldValueSeparator
+                | DiagnosticId::KernelAnnotationFieldsEnd
+                | DiagnosticId::KernelAnnotationFieldsStart
+                | DiagnosticId::KernelDoubleHead
+                | DiagnosticId::KernelFragmentModeRetired
+                | DiagnosticId::KernelLaneRemoved
+                | DiagnosticId::KernelTierNotKernel
+                | DiagnosticId::KernelAsync
+                | DiagnosticId::KernelBlockExitCrossesBoundary
+                | DiagnosticId::KernelExtentUnproven
+                | DiagnosticId::KernelF64
+                | DiagnosticId::KernelHostCall
+                | DiagnosticId::KernelHostEffect
+                | DiagnosticId::KernelHostType
+                | DiagnosticId::KernelIntNotAllowed
+                | DiagnosticId::KernelLoopControlNotBuilt
+                | DiagnosticId::KernelPackedTensorWriteUnsupported
+                | DiagnosticId::KernelPrivateHostCall
+                | DiagnosticId::KernelRangedPolicyNotBuilt
+                | DiagnosticId::KernelRawLaneId
+                | DiagnosticId::KernelRawLaneIdParam
+                | DiagnosticId::KernelRecovery
+                | DiagnosticId::KernelRegionAllocNotBuilt
+                | DiagnosticId::KernelRegionDeviceReadNotBuilt
+                | DiagnosticId::KernelRegionLaneLoopNotBuilt
+                | DiagnosticId::KernelSaturatingFloatNotBuilt
+                | DiagnosticId::KernelTrappingStore
+                | DiagnosticId::KernelTypedErrorChannel
+                | DiagnosticId::KernelUnboundedListSize
+                | DiagnosticId::KernelUnboundedLoop
+                | DiagnosticId::KernelWideIntermediate
+                | DiagnosticId::KernelWorkgroup
+                | DiagnosticId::KernelFragmentContext
+                | DiagnosticId::KernelFragmentCycle
+                | DiagnosticId::KernelFragmentEffect
+                | DiagnosticId::KernelFragmentExpansion
+                | DiagnosticId::KernelFragmentThrowCaller
+                | DiagnosticId::KernelFragmentType
+                | DiagnosticId::KernelLaneFragmentClash
+                | DiagnosticId::KernelPolicyCallbackMissing
+                | DiagnosticId::KernelFragmentEffectLowering
+                | DiagnosticId::KernelLaneCollision
+                | DiagnosticId::KernelLaneConflicting
+                | DiagnosticId::KernelLaneInvalidIdentifier
+                | DiagnosticId::KernelUntypedIntLiteral
+        )
+    )
+}
 
 fn kernel_errors(source: &str) -> Vec<SemanticError> {
     analyze_source_la(source)
         .diagnostics
         .iter()
-        .filter(|err| {
-            err.is_error()
-                && err
-                    .issue()
-                    .is_some_and(|issue| issue.starts_with("nucleum_"))
-        })
+        .filter(|err| err.is_error() && is_kernel_diagnostic(err.diagnostic_id))
         .cloned()
         .collect()
 }
@@ -33,19 +83,19 @@ fn arg<'a>(err: &'a SemanticError, name: &str) -> Option<&'a str> {
         .map(|arg| arg.value.as_str())
 }
 
-/// Find the kernel diagnostic for `issue` whose args include every pair.
-fn expect_kernel_error(source: &str, issue: &str, args: &[(&str, &str)]) -> SemanticError {
+/// Find the kernel diagnostic for `id` whose args include every pair.
+fn expect_kernel_error(source: &str, id: DiagnosticId, args: &[(&str, &str)]) -> SemanticError {
     let errors = kernel_errors(source);
     errors
         .iter()
         .find(|err| {
-            err.issue() == Some(issue)
+            err.diagnostic_id == Some(id)
                 && args
                     .iter()
                     .all(|(name, value)| arg(err, name) == Some(*value))
         })
         .cloned()
-        .unwrap_or_else(|| panic!("missing {issue} {args:?} in {errors:?}"))
+        .unwrap_or_else(|| panic!("missing {id:?} {args:?} in {errors:?}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +162,7 @@ functio noisy(f32 x) → vacuum {
     nota x
 }
 ",
-        "nucleum_host_effect",
+        DiagnosticId::KernelHostEffect,
         &[("operation", "scribe")],
     );
     assert_eq!(err.kind, SemanticErrorKind::LoweringError);
@@ -133,7 +183,7 @@ functio talk(numerus n) → vacuum {
     sit sermo s ← ad 'numeri:bis' (n)
 }
 ",
-        "nucleum_host_effect",
+        DiagnosticId::KernelHostEffect,
         &[("operation", "ad")],
     );
 }
@@ -152,7 +202,7 @@ functio later(f32 x) fiet → f32 {
     redde x
 }
 ",
-        "nucleum_async",
+        DiagnosticId::KernelAsync,
         &[("construct", "async_function")],
     );
 }
@@ -167,7 +217,7 @@ functio stream(f32 x) fiunt → f32 {
     cede x
 }
 ",
-        "nucleum_async",
+        DiagnosticId::KernelAsync,
         &[("construct", "generator_function")],
     );
 }
@@ -282,7 +332,7 @@ functio k(atomic<i32> cell) → vacuum {
     tacet
 }
 ",
-        "nucleum_workgroup",
+        DiagnosticId::KernelWorkgroup,
         &[("construct", "atomic")],
     );
 }
@@ -396,7 +446,7 @@ functio k(f32 x) → f32 { redde noisy(x) }
     let errors = kernel_errors_from(&fixture.diagnostics);
     assert!(
         errors.iter().any(|error| {
-            error.issue() == Some("nucleum_host_call")
+            error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelHostCall)
                 && arg(error, "callee") == Some("noisy")
                 && arg(error, "reason") == Some("not_a_kernel")
         }),
@@ -421,12 +471,7 @@ functio k(f32 x) → f32 { redde noisy(x) }
 fn kernel_errors_from(diagnostics: &[SemanticError]) -> Vec<SemanticError> {
     diagnostics
         .iter()
-        .filter(|error| {
-            error.is_error()
-                && error
-                    .issue()
-                    .is_some_and(|issue| issue.starts_with("nucleum_"))
-        })
+        .filter(|error| error.is_error() && is_kernel_diagnostic(error.diagnostic_id))
         .cloned()
         .collect()
 }
@@ -458,7 +503,7 @@ functio wrapper(f32 x) → f32 { redde noisy(x) }
         assert!(
             errors.iter().any(|error| {
                 crate::semantic_spec(error.kind).code == "SEM008"
-                    && error.issue() == Some("nucleum_host_call")
+                    && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::KernelHostCall)
                     && arg(error, "callee") == Some("wrapper")
                     && arg(error, "reason") == Some("not_a_kernel")
             }),
@@ -481,7 +526,7 @@ functio k(f32 x) → f32 {
     redde host(x)
 }
 ",
-        "nucleum_host_call",
+        DiagnosticId::KernelHostCall,
         &[("callee", "host"), ("reason", "not_a_kernel")],
     );
 }
@@ -506,7 +551,7 @@ functio k(Numerabile n) → f32 {
     redde n.valor()
 }
 ",
-        "nucleum_host_call",
+        DiagnosticId::KernelHostCall,
         &[("callee", "pactum"), ("reason", "dynamic")],
     );
 }
@@ -524,7 +569,7 @@ functio host() → f32 {
     redde helper(1.0)
 }
 ",
-        "nucleum_private_host_call",
+        DiagnosticId::KernelPrivateHostCall,
         &[("callee", "helper")],
     );
 }
@@ -548,7 +593,7 @@ functio k(f32 x) → f32 {
     redde x
 }
 ",
-        "nucleum_recovery",
+        DiagnosticId::KernelRecovery,
         &[("construct", "cape")],
     );
 }
@@ -569,7 +614,7 @@ functio k(tensor<f32, [8]> x, numerus n) → f32 {
     redde d
 }
 ",
-        "nucleum_recovery",
+        DiagnosticId::KernelRecovery,
         &[("construct", "cape")],
     );
 }
@@ -591,7 +636,7 @@ functio k(f32 x) → f32 ⇥ numerus {
     redde x
 }
 ",
-        "nucleum_typed_error_channel",
+        DiagnosticId::KernelTypedErrorChannel,
         &[("kernel", "k")],
     );
 }
@@ -600,7 +645,7 @@ functio k(f32 x) → f32 ⇥ numerus {
 // Raw lane ids (gpu-reset rule 12.5)
 // ---------------------------------------------------------------------------
 
-const RAW_LANE_ID: &str = "nucleum_raw_lane_id";
+const RAW_LANE_ID: DiagnosticId = DiagnosticId::KernelRawLaneId;
 
 /// The local declaration that binds one builtin call with its natural type.
 fn lane_id_local(builtin: radix_types::MirKernelBuiltin) -> String {
@@ -649,10 +694,9 @@ fn no_user_code_accepts_a_thread_id_builtin() {
             "functio host() → f32 {{\n    {local}\n    redde 1.0\n}}\n"
         ));
         assert!(
-            host.diagnostics
-                .iter()
-                .any(|err| err.is_error()
-                    && err.issue() == Some("gpu_builtin_device_function_required")),
+            host.diagnostics.iter().any(|err| err.is_error()
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::GpuBuiltinDeviceFunctionRequired)),
             "{}: {:?}",
             builtin.spelling(),
             host.diagnostics
@@ -665,14 +709,17 @@ fn no_user_code_accepts_a_thread_id_builtin() {
     }
 }
 
-const RAW_LANE_ID_PARAM: &str = "nucleum_raw_lane_id_param";
-const POSITIONAL_LANE_PARAM: &str = "positional_lane_param";
+const RAW_LANE_ID_PARAM: DiagnosticId = DiagnosticId::KernelRawLaneIdParam;
 
 fn lane_warnings(source: &str) -> Vec<SemanticError> {
     analyze_source_la(source)
         .diagnostics
         .iter()
-        .filter(|err| !err.is_error() && err.issue() == Some(POSITIONAL_LANE_PARAM))
+        .filter(|err| {
+            !err.is_error()
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WarnPositionalLaneParam032)
+        })
         .cloned()
         .collect()
 }
@@ -803,7 +850,11 @@ functio copy(tensor<u32, [4]> input, varia tensor<u32, [4]> output, u32 i) → v
 #[test]
 fn kernel_diagnostics_carry_the_offending_span() {
     let source = "@ nucleum\n@ publica\nfunctio noisy(f32 x) → vacuum {\n    nota x\n}\n";
-    let err = expect_kernel_error(source, "nucleum_host_effect", &[("operation", "scribe")]);
+    let err = expect_kernel_error(
+        source,
+        DiagnosticId::KernelHostEffect,
+        &[("operation", "scribe")],
+    );
     let line_start = source.find("    nota x").expect("offending line");
     assert!(
         (err.span.start as usize) >= line_start
@@ -874,7 +925,7 @@ functio k(f32 x) → f32 {
         };
         expect_kernel_error(
             source,
-            "nucleum_saturating_float_not_built",
+            DiagnosticId::KernelSaturatingFloatNotBuilt,
             &[("site", site)],
         );
     }
@@ -924,7 +975,7 @@ functio k(i32 x) → bivalens {
 ",
         ),
     ] {
-        let err = expect_kernel_error(source, "nucleum_int_not_allowed", &[("site", site)]);
+        let err = expect_kernel_error(source, DiagnosticId::KernelIntNotAllowed, &[("site", site)]);
         assert_eq!(err.kind, SemanticErrorKind::LoweringError);
     }
 }
@@ -1017,7 +1068,7 @@ functio clamp_unit(exactus<f32, 0.0…1.0> x) → f32 {
     redde 0.0
 }
 ",
-        "nucleum_ranged_policy_not_built",
+        DiagnosticId::KernelRangedPolicyNotBuilt,
         &[("site", "parameter")],
     );
     assert_eq!(err.kind, SemanticErrorKind::LoweringError);
@@ -1065,7 +1116,7 @@ functio bad(in tensor<f32, [4]> out) → vacuum {
     }
 }
 ",
-        "nucleum_unbounded_loop",
+        DiagnosticId::KernelUnboundedLoop,
         &[],
     );
     expect_kernel_error(
@@ -1078,7 +1129,7 @@ functio bad_range(in tensor<f32, [4]> out) → vacuum {
     }
 }
 ",
-        "nucleum_unbounded_loop",
+        DiagnosticId::KernelUnboundedLoop,
         &[],
     );
 }
@@ -1109,9 +1160,9 @@ fn kernel_param_int_host_only_families() {
 
 #[test]
 fn kernel_param_int_bare_generic_witnesses_are_refused() {
-    for (head, issue) in [
-        ("signatus", "signed_param_type_arg_not_signed"),
-        ("insignatus", "unsigned_param_type_arg_not_unsigned"),
+    for (head, id) in [
+        ("signatus", DiagnosticId::SignedParamTypeArgNotSigned),
+        ("insignatus", DiagnosticId::UnsignedParamTypeArgNotUnsigned),
     ] {
         let source = format!(
             "functio id<{head} I>(I v) → I {{ redde v }}\nincipit {{ sit {head} x ← 1\n nota id<{head}>(x) }}"
@@ -1121,7 +1172,8 @@ fn kernel_param_int_bare_generic_witnesses_are_refused() {
             result
                 .diagnostics
                 .iter()
-                .any(|d| crate::semantic_spec(d.kind).code == "SEM011" && d.issue() == Some(issue)),
+                .any(|d| crate::semantic_spec(d.kind).code == "SEM011"
+                    && d.diagnostic_id == Some(id)),
             "{source}: {:?}",
             result.diagnostics
         );

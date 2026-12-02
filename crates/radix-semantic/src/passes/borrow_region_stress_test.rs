@@ -8,7 +8,8 @@
 //! `borrow_region_parity_test.rs`.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{analyze_source_la, issue};
+use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn assert_accepted(source: &str, label: &str) {
     let result = analyze_source_la(source);
@@ -16,8 +17,8 @@ fn assert_accepted(source: &str, label: &str) {
         !result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
                 && matches!(
-                    issue(diagnostic),
-                    Some("write_while_borrowed" | "use_while_mutably_borrowed")
+                    diagnostic.diagnostic_id,
+                    Some(DiagnosticId::WriteWhileBorrowed | DiagnosticId::UseWhileMutablyBorrowed)
                 )
         }),
         "{label} must be region-accepted; diagnostics: {:?}",
@@ -30,9 +31,9 @@ fn assert_write_conflict(source: &str, label: &str) {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && diagnostic.diagnostic_id == Some(DiagnosticId::WriteWhileBorrowed)
         }),
-        "{label} must keep write_while_borrowed; diagnostics: {:?}",
+        "{label} must keep WriteWhileBorrowed; diagnostics: {:?}",
         result.diagnostics
     );
 }

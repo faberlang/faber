@@ -7,14 +7,14 @@
 //! target-native imports never warn. Assertions compare issue and named facts,
 //! never rendered message text.
 
-use crate::test_support::{analyze_and_get_diagnostics_la, issue};
+use crate::test_support::analyze_and_get_diagnostics_la;
 
 fn retired_form(diags: &[crate::SemanticError]) -> Option<Vec<String>> {
     let mut forms = Vec::new();
-    for diag in diags
-        .iter()
-        .filter(|diag| !diag.is_error() && issue(diag) == Some("import_binding_retired"))
-    {
+    for diag in diags.iter().filter(|diag| {
+        !diag.is_error()
+            && (diag).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImportBindingRetired)
+    }) {
         let form = diag
             .args
             .iter()

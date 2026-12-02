@@ -73,7 +73,10 @@ fn the_numeric_marker_holes_are_retired_with_the_wrapper() {
         "incipit {\n    sit fractus<_> x ← 1.0\n    nota x\n}",
         "functio k() → numerus<_> {\n    tacet\n}",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "numeric_wrapper_retired");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::NumericWrapperRetired,
+        );
     }
 }
 

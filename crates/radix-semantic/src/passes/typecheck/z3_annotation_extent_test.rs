@@ -8,6 +8,7 @@
 
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn analyze(source: &str) -> AnalyzedFixture {
@@ -19,13 +20,13 @@ fn analyze(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-/// Structured facts only: issue identity plus the did-you-mean argument.
-fn issue_args(result: &AnalyzedFixture, issue: &str, arg: &str) -> Vec<String> {
+/// Structured facts only: diagnostic identity plus the did-you-mean argument.
+fn diagnostic_args(result: &AnalyzedFixture, id: DiagnosticId, arg: &str) -> Vec<String> {
     result
         .result
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(issue))
+        .filter(|diag| diag.diagnostic_id == Some(id))
         .filter_map(|diag| {
             diag.args
                 .iter()
@@ -48,7 +49,7 @@ main {
     let result = analyze(source);
     assert!(result.is_err(), "the bare annotation crossing must refuse");
     assert_eq!(
-        issue_args(&result, "annotation_extent_bare_value_name", "name"),
+        diagnostic_args(&result, DiagnosticId::AnnotationExtentBareValueName, "name"),
         vec!["n".to_owned()],
         "{:?}",
         result.err()
@@ -69,7 +70,7 @@ main {}
     let result = analyze(source);
     assert!(result.is_err());
     assert_eq!(
-        issue_args(&result, "annotation_extent_bare_value_name", "name"),
+        diagnostic_args(&result, DiagnosticId::AnnotationExtentBareValueName, "name"),
         vec!["n".to_owned()],
         "{:?}",
         result.err()
@@ -83,7 +84,11 @@ fn bare_affine_extent_is_refused_but_parenthesized_lift_stays_green() {
     );
     assert!(refused.is_err(), "bare affine extent must refuse");
     assert_eq!(
-        issue_args(&refused, "annotation_extent_bare_value_name", "name"),
+        diagnostic_args(
+            &refused,
+            DiagnosticId::AnnotationExtentBareValueName,
+            "name"
+        ),
         vec!["n".to_owned()],
         "{:?}",
         refused.err()

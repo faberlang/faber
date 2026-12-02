@@ -1,6 +1,7 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::analyze_source_with_config;
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirExpression, HirExpressionKind, HirReductionLockstep, visit::HirVisitor};
 use radix_target::Target;
 
@@ -13,17 +14,12 @@ fn config() -> PassConfig {
     config
 }
 
-fn issues(source: &str) -> Vec<String> {
+fn diagnostic_ids(source: &str) -> Vec<DiagnosticId> {
     let result = analyze_source_with_config(source, config());
     result
         .diagnostics
         .iter()
-        .filter_map(|diag| {
-            diag.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|diag| diag.diagnostic_id)
         .collect()
 }
 
@@ -55,21 +51,23 @@ fn construct_inline_spelled_lift_checks() {
 
 #[test]
 fn construct_literal_mismatch_stays_red() {
-    let found = issues("fn main() {\n    let tf32[3, 2] a ← tf32[2, 3] {}\n}\n");
+    let found = diagnostic_ids("fn main() {\n    let tf32[3, 2] a ← tf32[2, 3] {}\n}\n");
     assert!(
-        found
-            .iter()
-            .any(|issue| issue == "initializer_annotation_mismatch"),
+        found.contains(&DiagnosticId::InitializerAnnotationMismatch),
         "expected initializer mismatch, got: {found:?}"
     );
 }
 
 #[test]
 fn construct_negative_spelled_lift_rejects() {
-    let found = issues("fn main() {\n    let tf32[2, size -1] b ← tf32[2, size -1] {}\n}\n");
+    let found =
+        diagnostic_ids("fn main() {\n    let tf32[2, size -1] b ← tf32[2, size -1] {}\n}\n");
     assert!(
-        found.iter().any(|issue| issue == "size_lift_negative"),
-        "expected size_lift_negative, got: {found:?}"
+        found.iter().any(|id| matches!(
+            id,
+            DiagnosticId::SizeLiftNegative | DiagnosticId::LowerSizeLiftNegative
+        )),
+        "expected size lift negative diagnostic, got: {found:?}"
     );
 }
 
@@ -143,24 +141,22 @@ fn lockstep_reduction_lowers_extra_binder_for_its_body() {
 
 #[test]
 fn construct_extent_hole_is_refused() {
-    let found = issues("fn main() {\n    let tf32[2, 3] a ← tf32[2, _] {}\n}\n");
+    let found = diagnostic_ids("fn main() {\n    let tf32[2, 3] a ← tf32[2, _] {}\n}\n");
     assert!(
-        found
-            .iter()
-            .any(|issue| issue == "constructor_extent_requires_term"),
-        "expected constructor_extent_requires_term, got: {found:?}"
+        found.contains(&DiagnosticId::ConstructorExtentRequiresTerm),
+        "expected ConstructorExtentRequiresTerm, got: {found:?}"
     );
 }
 
 #[test]
 fn construct_non_extent_type_is_refused_by_name() {
     // The parser claim never fires for scalar type keywords (no `[`), so
-    // `int x ← int` keeps its existing named refusal (`name_not_value`); a
+    // `int x ← int` keeps its existing named refusal (`NameNotValue`); a
     // bare width marker without a shape is not a constructor.
-    let found = issues("fn main() {\n    let int x ← int\n}\n");
+    let found = diagnostic_ids("fn main() {\n    let int x ← int\n}\n");
     assert!(
-        found.iter().any(|issue| issue == "name_not_value"),
-        "expected name_not_value for scalar type in value position, got: {found:?}"
+        found.contains(&DiagnosticId::NameNotValue),
+        "expected NameNotValue for scalar type in value position, got: {found:?}"
     );
 }
 

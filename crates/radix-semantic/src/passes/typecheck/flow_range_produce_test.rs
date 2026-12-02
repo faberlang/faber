@@ -873,15 +873,13 @@ fn unbounded_range_nested_inside_finite_loop_head_is_refused() {
         let result = crate::test_support::analyze_source_la(&source);
         assert!(result.is_err(), "{head} should reject");
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("unbounded_range_outside_loop")),
+            result.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnboundedRangeOutsideLoop)),
             "{head}: expected unbounded_range_outside_loop, got {:?}",
             result
                 .diagnostics
                 .iter()
-                .map(|d| (d.kind, d.issue()))
+                .map(|d| (d.kind, d.diagnostic_id))
                 .collect::<Vec<_>>()
         );
     }

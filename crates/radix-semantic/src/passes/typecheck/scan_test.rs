@@ -114,7 +114,8 @@ functio prefixes(tensor<f32, [4]> xs) → tensor<f32, [4]> {{
                 .diagnostics
                 .iter()
                 .any(|d| d.kind == crate::SemanticErrorKind::TypeMismatch
-                    && d.issue() == Some("scan_operator_unsupported")),
+                    && d.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ScanOperatorUnsupported)),
             "{word}: {:?}",
             result.result.diagnostics
         );

@@ -12,12 +12,6 @@
 use super::test_support;
 use radix_diagnostics::DiagnosticArg;
 
-const UNPROVEN: &str = "unproven_kernel_index";
-const OUT_OF_BOUNDS: &str = "index_provably_out_of_bounds";
-const RANGE_NOT_CONTAINED: &str = "index_range_not_contained";
-const REQUIRES_HANDLER: &str = "failable_call_requires_handler";
-const DEFAULT_ON_INFALLIBLE: &str = "call_default_on_infallible_call";
-
 /// A function over a `[8]` tensor whose body reads `tabula.accipe([ordo])`.
 fn get_fn(cell: &str) -> String {
     format!(
@@ -37,7 +31,9 @@ fn unproven_count(source: &str) -> usize {
     analysis
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(UNPROVEN))
+        .filter(|diag| {
+            diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)
+        })
         .count()
 }
 
@@ -60,17 +56,20 @@ fn an_authored_handler_on_a_contained_ranged_get_stays_legal() {
 #[test]
 fn a_literal_in_range_get_with_a_handler_is_still_infallible() {
     let source = "functio lege(tensor<f32, [8]> tabula) → fractus {\n    redde tabula.accipe([3]) ⊥ 0.0\n}\n";
-    test_support::assert_rejects_with_issue_la(source, DEFAULT_ON_INFALLIBLE);
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::CallDefaultOnInfallibleCall,
+    );
 }
 
 #[test]
 fn a_literal_out_of_range_get_is_still_reported_with_its_arguments() {
     let source =
         "functio lege(tensor<f32, [8]> tabula) → fractus {\n    redde tabula.accipe([8])\n}\n";
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         source,
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
         &[
-            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
             DiagnosticArg::new("index", "8"),
             DiagnosticArg::new("bound", "8"),
             DiagnosticArg::new("axis", "0"),
@@ -82,26 +81,26 @@ fn a_literal_out_of_range_get_is_still_reported_with_its_arguments() {
 
 #[test]
 fn a_wider_ranged_cell_get_is_refused() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &get_fn("exactus<i32, 0 ‥ 16>"),
-        RANGE_NOT_CONTAINED,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
     );
 }
 
 #[test]
 fn a_negative_lo_ranged_cell_get_is_refused() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &get_fn("exactus<i32, -1 ‥ 4>"),
-        RANGE_NOT_CONTAINED,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
     );
 }
 
 #[test]
 fn an_inclusive_end_ranged_cell_get_at_bound_is_refused_with_arguments() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &get_fn("exactus<i32, 0 … 8>"),
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
         &[
-            DiagnosticArg::new("issue", RANGE_NOT_CONTAINED),
             DiagnosticArg::new("range", "0…8"),
             DiagnosticArg::new("bound", "8"),
             DiagnosticArg::new("axis", "0"),
@@ -111,16 +110,19 @@ fn an_inclusive_end_ranged_cell_get_at_bound_is_refused_with_arguments() {
 
 #[test]
 fn a_not_contained_ranged_cell_get_with_a_handler_is_refused() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &get_default_fn("exactus<i32, 0 ‥ 16>"),
-        RANGE_NOT_CONTAINED,
+        radix_diagnostics::DiagnosticId::IndexRangeNotContained,
     );
 }
 
 #[test]
 fn a_witness_cell_on_another_axis_get_needs_a_handler() {
     let source = "functio lege<magnitudo B, magnitudo A>(tensor<f32, [A, 16]> tabula, exactus<i32, 0 ‥ B> ordo) → fractus {\n    redde tabula.accipe([[1, ordo]])\n}\n";
-    test_support::assert_rejects_with_issue_la(source, REQUIRES_HANDLER);
+    test_support::assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
+    );
 }
 
 #[test]
@@ -178,10 +180,10 @@ functio k<magnitudo A>(tensor<f32, [A, 16]> src) → vacuum {
 fn a_window_beyond_the_extent_is_still_reported_with_its_arguments() {
     let source =
         "functio lege(tensor<f32, [4]> tabula) → vacuum {\n    sit _ fenestra ← tabula[2‥5]\n}\n";
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         source,
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
         &[
-            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
             DiagnosticArg::new("index", "[2, 4]"),
             DiagnosticArg::new("bound", "4"),
             DiagnosticArg::new("axis", "0"),
@@ -192,10 +194,10 @@ fn a_window_beyond_the_extent_is_still_reported_with_its_arguments() {
 #[test]
 fn mixed_literal_and_ranged_cell_index_reports_literal_oob() {
     let source = "functio lege(tensor<f32, [8, 8]> tabula, exactus<numerus, 0 ‥ 8> ordo) → fractus {\n    redde tabula[[ordo, 9]]\n}\n";
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         source,
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
         &[
-            DiagnosticArg::new("issue", OUT_OF_BOUNDS),
             DiagnosticArg::new("index", "9"),
             DiagnosticArg::new("bound", "8"),
             DiagnosticArg::new("axis", "1"),
@@ -245,7 +247,10 @@ fn tensor_window_literal_out_of_bounds_is_reported() {
         let source = format!(
             "functio lege(tensor<f32, [8, 4]> tabula) → vacuum {{\n    nota tabula[{index}]\n}}\n"
         );
-        test_support::assert_rejects_with_issue_la(&source, OUT_OF_BOUNDS);
+        test_support::assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
+        );
     }
 }
 
@@ -256,10 +261,8 @@ fn tensor_window_bounds_do_not_change_matrix_or_in_bounds_indices() {
             format!("functio lege({receiver} tabula) → vacuum {{\n    nota tabula[{index}]\n}}\n");
         let result = test_support::analyze_source_la(&source);
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .all(|diag| diag.issue() != Some(OUT_OF_BOUNDS)),
+            result.diagnostics.iter().all(|diag| diag.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds)),
             "{:?}",
             result.diagnostics
         );

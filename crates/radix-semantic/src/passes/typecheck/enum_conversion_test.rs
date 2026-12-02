@@ -5,7 +5,7 @@
 //! infallible). Typecheck records the row on the `Conversion` node so every
 //! backend lowers the same decision.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirConversionRoute, HirEnumConversionRow, HirExpression, HirExpressionKind};
 
@@ -93,34 +93,34 @@ fn integer_to_enum_propagates_through_a_text_channel() {
 
 #[test]
 fn integer_to_enum_propagation_requires_a_text_channel() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}functio lege(numerus n) → Color ⇥ numerus {{ redde n ↦ Color }}"),
-        "conversio_failure_channel_textus_required",
+        radix_diagnostics::DiagnosticId::ConversionFailureChannelStringRequired,
     );
 }
 
 #[test]
 fn infallible_enum_rows_reject_a_default() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}incipit {{ sit numerus n ← Color.viridis ↦ numerus ⊥ 0\n nota n }}"),
-        "ordo_conversio_recovery_unsupported",
+        radix_diagnostics::DiagnosticId::EnumConversionRecoveryUnsupported,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}incipit {{ sit textus s ← Color.viridis ↦ textus ⊥ \"x\"\n nota s }}"),
-        "ordo_conversio_recovery_unsupported",
+        radix_diagnostics::DiagnosticId::EnumConversionRecoveryUnsupported,
     );
 }
 
 #[test]
 fn string_valued_enum_has_no_numeric_rows() {
     let source = "ordo Via { domus = \"home\", opus = \"work\" }\n";
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{source}incipit {{ sit numerus n ← Via.opus ↦ numerus\n nota n }}"),
-        "ordo_conversio_string_member",
+        radix_diagnostics::DiagnosticId::EnumConversionStringMember,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{source}incipit {{ sit Via v ← 1 ↦ Via ⊥ Via.domus\n nota 1 }}"),
-        "ordo_conversio_string_member",
+        radix_diagnostics::DiagnosticId::EnumConversionStringMember,
     );
     let (row, values) = only_enum_route(&format!(
         "{source}incipit {{ sit textus s ← Via.opus ↦ textus\n nota s }}"
@@ -131,21 +131,21 @@ fn string_valued_enum_has_no_numeric_rows() {
 
 #[test]
 fn other_enum_pairs_stay_unsupported() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}incipit {{ sit fractus f ← Color.viridis ↦ fractus\n nota f }}"),
-        "unsupported_conversio",
+        radix_diagnostics::DiagnosticId::UnsupportedConversion,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}incipit {{ sit Color c ← \"viridis\" ↦ Color ⊥ Color.rubrum\n nota 1 }}"),
-        "unsupported_conversio",
+        radix_diagnostics::DiagnosticId::UnsupportedConversion,
     );
 }
 
 #[test]
 fn conversion_assign_through_an_enum_row_fails_closed() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("{COLOR}incipit {{ varia numerus n ← 0\n n ↤ Color.viridis\n nota n }}"),
-        "conversio_assign_route_unsupported",
+        radix_diagnostics::DiagnosticId::ConversionAssignRouteUnsupported,
     );
 }
 

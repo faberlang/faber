@@ -2,13 +2,14 @@
 // Comma-separated heads lower as nested HIR loops.
 
 use crate::test_support::{self, AnalyzedFixture};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirForMode, HirItemKind, HirStatementKind,
 };
 
 #[test]
 fn rejects_de_var_reproduction_at_binding_site() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio bad(lista<numerus> ys) → vacuum {
     itera de ys varia y {
@@ -16,7 +17,7 @@ functio bad(lista<numerus> ys) → vacuum {
     }
 }
 ",
-        "itera_de_requires_fixum",
+        radix_diagnostics::DiagnosticId::ForLoopFromRequiresConst,
     );
 }
 
@@ -52,13 +53,13 @@ functio values(lista<numerus> ys) → vacuum {
     );
 }
 
-fn assert_issue_kind(source: &str, kind: crate::SemanticErrorKind, issue: &str) {
+fn assert_diagnostic_kind(source: &str, kind: crate::SemanticErrorKind, expected: DiagnosticId) {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(source);
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.kind == kind && diagnostic.issue() == Some(issue)),
-        "expected {kind:?} / {issue}, got: {diagnostics:?}"
+            .any(|diagnostic| diagnostic.kind == kind && diagnostic.diagnostic_id == Some(expected)),
+        "expected {kind:?} / {expected:?}, got: {diagnostics:?}"
     );
 }
 
@@ -84,7 +85,7 @@ functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus
 
 #[test]
 fn lockstep_guarded_equalities_do_not_survive_list_mutation() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
     sit lista<numerus> stable ← xs
@@ -94,7 +95,7 @@ functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -118,7 +119,8 @@ functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → 
         .iter()
         .filter(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)
         })
         .count();
     assert_eq!(
@@ -143,7 +145,7 @@ functio adjacent(lista<numerus> xs) → vacuum {
 
 #[test]
 fn lockstep_adjacent_windows_keep_length_refusals() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r"
 functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
     sit numerus n ← xs.longitudo()
@@ -153,9 +155,9 @@ functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
 }
 ",
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r"
 functio mutable_binding() → vacuum {
     varia lista<numerus> xs ← [1, 2, 3]
@@ -166,9 +168,9 @@ functio mutable_binding() → vacuum {
 }
 ",
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r"
 functio unequal_ranges(lista<numerus> xs) → vacuum {
     sit numerus n ← xs.longitudo()
@@ -178,20 +180,20 @@ functio unequal_ranges(lista<numerus> xs) → vacuum {
 }
 ",
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
 #[test]
 fn lockstep_literals_must_have_equal_static_lengths() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio unequal() → vacuum {
     itera ex [1, 2] cum [3] sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
     let _ = test_support::analyze_ok_la(
         r#"
@@ -240,17 +242,17 @@ functio tensors(tensor<numerus, [2]> xs, tensor<numerus, [3]> ys) → vacuum {
 }
 "#,
     );
-    for issue in [
-        "itera_lockstep_source_requires_lista",
-        "itera_lockstep_length_mismatch",
-        "itera_lockstep_tensor_shape_unproven",
+    for expected in [
+        DiagnosticId::ForLoopLockstepSourceRequiresList,
+        DiagnosticId::ForLoopLockstepLengthMismatch,
+        DiagnosticId::ForLoopLockstepTensorShapeUnproven,
     ] {
         assert!(
             diagnostics.iter().any(|diagnostic| {
                 diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                    && diagnostic.issue() == Some(issue)
+                    && diagnostic.diagnostic_id == Some(expected)
             }),
-            "expected TypeMismatch / {issue}, got: {diagnostics:?}"
+            "expected TypeMismatch / {expected:?}, got: {diagnostics:?}"
         );
     }
 }
@@ -290,7 +292,8 @@ functio mixed(tensor<numerus, [2]> xs, lista<numerus> ys) → vacuum {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("itera_lockstep_source_requires_lista")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepSourceRequiresList)
         }),
         "a head must not mix tensor and list carriers: {diagnostics:?}"
     );
@@ -315,9 +318,8 @@ functio typed(tensor<numerus, [2]> xs, tensor<numerus, [2]> ys) → vacuum {
         "expected a type mismatch assigning a numerus tensor binder to textus: {diagnostics:?}"
     );
     assert!(
-        !diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("itera_lockstep_source_requires_lista")),
+        !diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepSourceRequiresList)),
         "admitted tensor walk must not emit the list-carrier refusal: {diagnostics:?}"
     );
 }
@@ -334,7 +336,8 @@ functio same_binding(tensor<numerus, [2]> xs) → vacuum {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                 && diagnostic
                     .args
                     .iter()
@@ -353,7 +356,8 @@ functio local_alias(tensor<numerus, [2]> xs) → vacuum {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                 && diagnostic
                     .args
                     .iter()
@@ -379,7 +383,8 @@ functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuu
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("filum_independence_unproven")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                 && diagnostic
                     .args
                     .iter()
@@ -391,14 +396,14 @@ functio neighbour(in tensor<numerus, [4]> xs, tensor<numerus, [4]> ys) → vacuu
 
 #[test]
 fn lockstep_unknown_lengths_need_proof_and_immutable_identity_is_proof() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio unknown(lista<numerus> xs, lista<numerus> ys) → vacuum {
     itera ex xs cum ys sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
     let _ = test_support::analyze_ok_la(
         r#"
@@ -407,7 +412,7 @@ functio same(lista<numerus> xs) → vacuum {
 }
 "#,
     );
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio mutable_source() → vacuum {
     varia lista<numerus> xs ← [1, 2]
@@ -415,7 +420,7 @@ functio mutable_source() → vacuum {
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -436,18 +441,18 @@ functio implied(numerus n, numerus m) → vacuum {
     itera ante n cum 0 ‥ m sit x cum y { nota x, y }
 }"#,
     ] {
-        assert_issue_kind(
+        assert_diagnostic_kind(
             source,
             crate::SemanticErrorKind::TypeMismatch,
-            "itera_lockstep_length_unproven",
+            DiagnosticId::ForLoopLockstepLengthUnproven,
         );
     }
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"functio unequal() → vacuum {
     itera ante 2 cum usque 2 sit x cum y { nota x, y }
 }"#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
@@ -470,12 +475,12 @@ functio empty_implied_unequal() → vacuum {
 }
 "#,
     );
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"functio mismatch() → vacuum {
     itera ante 2 cum ante 3 sit x cum y { nota x, y }
 }"#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
@@ -490,7 +495,7 @@ functio known() → vacuum {
 }
 "#,
     );
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio known_unequal() → vacuum {
     sit lista<numerus> xs ← [1, 2]
@@ -499,7 +504,7 @@ functio known_unequal() → vacuum {
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
@@ -525,14 +530,16 @@ functio mismatching_after_mutation() → vacuum {
         .iter()
         .filter(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)
         })
         .count();
     assert_eq!(unproven_count, 2, "diagnostics: {diagnostics:?}");
     assert!(
         !diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
-                && diagnostic.issue() == Some("itera_lockstep_length_mismatch")
+                && diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
         }),
         "stale initializer length must not prove a mismatch: {diagnostics:?}"
     );
@@ -556,14 +563,20 @@ functio mismatching_after_call() → vacuum {
 }
 ",
     );
-    let issues: Vec<_> = diagnostics
+    let ids: Vec<_> = diagnostics
         .iter()
-        .filter_map(|diagnostic| diagnostic.issue())
-        .filter(|issue| issue.starts_with("itera_lockstep_length"))
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
+        .filter(|id| {
+            matches!(
+                id,
+                DiagnosticId::ForLoopLockstepLengthMismatch
+                    | DiagnosticId::ForLoopLockstepLengthUnproven
+            )
+        })
         .collect();
     assert_eq!(
-        issues,
-        vec!["itera_lockstep_length_mismatch"],
+        ids,
+        vec![DiagnosticId::ForLoopLockstepLengthMismatch],
         "a call cannot change an immutable literal list's length: {diagnostics:?}"
     );
 }
@@ -582,24 +595,24 @@ functio bad(copia<numerus> s, lista<numerus> xs) → vacuum {
 }
 "#,
     ] {
-        assert_issue_kind(
+        assert_diagnostic_kind(
             source,
             crate::SemanticErrorKind::TypeMismatch,
-            "itera_lockstep_map_or_set_unsupported",
+            DiagnosticId::ForLoopLockstepMapOrSetUnsupported,
         );
     }
 }
 
 #[test]
 fn parenthesized_boolean_lockstep_source_is_refused_as_not_iterable() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio bad() → vacuum {
     itera ex (1 ≡ 2) cum [3] sit x cum y { nota x, y }
 }
 "#,
         crate::SemanticErrorKind::TypeMismatch,
-        "itera_source_not_iterable",
+        DiagnosticId::ForLoopSourceNotIterable,
     );
 }
 
@@ -706,7 +719,10 @@ functio bad() → vacuum {
     );
     let mismatch = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("itera_lockstep_length_mismatch"))
+        .find(|diagnostic| {
+            diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        })
         .expect("unequal literal joined ranges name the length law");
     assert!(
         mismatch
@@ -720,13 +736,13 @@ functio bad() → vacuum {
         "length issue carries both counts: {:?}",
         mismatch.args
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio unproven(numerus m, numerus n) → vacuum {
     itera ab 0‥m cum 0‥n sit i cum j { nota i, j }
 }
 ",
-        "itera_lockstep_length_unproven",
+        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -745,38 +761,38 @@ functio empty_implied_mismatch() → vacuum {
 }
 ",
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio unequal() → vacuum {
     itera ab 0‥-3 cum ante 2 sit i cum j { nota i, j }
 }
 ",
-        "itera_lockstep_length_mismatch",
+        radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
 #[test]
 fn joined_range_lockstep_binders_bind_in_the_body_scope_only() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio leaks() → vacuum {
     itera ante 4 cum usque 3 sit i cum j { nota i, j }
     nota j
 }
 ",
-        "unknown_identifier",
+        radix_diagnostics::DiagnosticId::UnknownIdentifier,
     );
 }
 
 #[test]
 fn joined_range_sources_do_not_see_sibling_binders() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio sibling() → vacuum {
     itera ante 3 cum ante i sit i cum j { nota i, j }
 }
 ",
-        "unknown_identifier",
+        radix_diagnostics::DiagnosticId::UnknownIdentifier,
     );
     // A comma starts a nested clause, whose source can use the outer binder.
     let _ = test_support::analyze_ok_la(
@@ -842,15 +858,17 @@ functio bad() → vacuum {
 ",
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("intervallum_bound_required")),
+        diagnostics.iter().any(|diagnostic| diagnostic.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SemanticIntervalBoundRequired011)),
         "nonnumeric source keeps its own diagnostic: {diagnostics:?}"
     );
     assert!(
         !diagnostics.iter().any(|diagnostic| matches!(
-            diagnostic.issue(),
-            Some("itera_lockstep_length_mismatch" | "itera_lockstep_length_unproven")
+            diagnostic.diagnostic_id,
+            Some(
+                DiagnosticId::ForLoopLockstepLengthMismatch
+                    | DiagnosticId::ForLoopLockstepLengthUnproven
+            )
         )),
         "no spurious length law after an invalid range: {diagnostics:?}"
     );
@@ -858,20 +876,20 @@ functio bad() → vacuum {
 
 #[test]
 fn range_and_from_sources_are_refused_with_the_mixed_mode_issue() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio bad(lista<numerus> xs, numerus n) → vacuum {
     itera ex xs cum 0‥n sit x cum i { nota x, i }
 }
 "#,
         crate::SemanticErrorKind::LoweringError,
-        "itera_lockstep_mixed_source_modes",
+        DiagnosticId::ForLoopLockstepMixedSourceModes,
     );
 }
 
 #[test]
 fn lockstep_patterns_are_refused_by_name() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio bad() → vacuum {
     itera ex [[1, 2], [3, 4]] cum [[5, 6], [7, 8]] sit [x, y] cum [z, w] {
@@ -880,20 +898,20 @@ functio bad() → vacuum {
 }
 "#,
         crate::SemanticErrorKind::LoweringError,
-        "itera_lockstep_binder_pattern_unsupported",
+        DiagnosticId::ForLoopLockstepBinderPatternUnsupported,
     );
 }
 
 #[test]
 fn comma_binder_group_mismatch_is_named() {
-    assert_issue_kind(
+    assert_diagnostic_kind(
         r#"
 functio bad(lista<numerus> xs) → vacuum {
     itera ex xs sit a, b { nota a }
 }
 "#,
         crate::SemanticErrorKind::LoweringError,
-        "itera_binder_clause_shape_mismatch",
+        DiagnosticId::ForLoopBinderClauseShapeMismatch,
     );
 }
 
@@ -1094,16 +1112,16 @@ functio loopum() → vacuum {
 
 #[test]
 fn loop_pattern_failure_uses_binding_position_issue() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio bad(iuncta<numerus> pair) → vacuum {
     sit [a, b] ← pair
     tacet
 }
 ",
-        "tuple_index_out_of_bounds",
+        radix_diagnostics::DiagnosticId::TupleIndexOutOfBounds,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio bad(lista<iuncta<numerus>> pairs) → vacuum {
     itera ex pairs sit [a, b] {
@@ -1111,7 +1129,7 @@ functio bad(lista<iuncta<numerus>> pairs) → vacuum {
     }
 }
 ",
-        "tuple_index_out_of_bounds",
+        radix_diagnostics::DiagnosticId::TupleIndexOutOfBounds,
     );
 }
 
@@ -1344,7 +1362,7 @@ functio line(numerus m) → vacuum {
 
 #[test]
 fn range_clause_rejects_source_binder_count_mismatch() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio short(numerus m) → vacuum {
     itera ab 0‥m sit i cum j {
@@ -1352,7 +1370,7 @@ functio short(numerus m) → vacuum {
     }
 }
 ",
-        "itera_range_source_binder_arity_mismatch",
+        radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch,
     );
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"
@@ -1365,7 +1383,10 @@ functio short(numerus m) → vacuum {
     );
     let arity = diagnostics
         .iter()
-        .find(|err| err.issue() == Some("itera_range_source_binder_arity_mismatch"))
+        .find(|err| {
+            err.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch)
+        })
         .expect("structured arity issue");
     assert!(
         arity
@@ -1396,7 +1417,7 @@ functio shadow(numerus m, numerus n) → vacuum {
 
 #[test]
 fn joined_range_head_refuses_non_iterable_companion_source() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio mixed(numerus m, numerus n) → vacuum {
     itera ab 0‥m cum n sit i cum j {
@@ -1404,13 +1425,13 @@ functio mixed(numerus m, numerus n) → vacuum {
     }
 }
 ",
-        "itera_source_not_iterable",
+        radix_diagnostics::DiagnosticId::ForLoopSourceNotIterable,
     );
 }
 
 #[test]
 fn single_clause_lockstep_retains_its_node_and_checks_arity() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio zip() → vacuum {
     itera ex [1, 2] cum [3, 4] sit x {
@@ -1418,7 +1439,7 @@ functio zip() → vacuum {
     }
 }
 ",
-        "itera_lockstep_source_binder_arity_mismatch",
+        radix_diagnostics::DiagnosticId::ForLoopLockstepSourceBinderArityMismatch,
     );
     let unit = test_support::analyze_ok_la(
         r"
@@ -1489,7 +1510,7 @@ functio walk(tensor<numerus, [4]> ys) → vacuum {
 
 #[test]
 fn declines_filum_clause_on_lockstep_series() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
     itera ex ks cum vs apud [i] filum lane sit k cum v {
@@ -1497,7 +1518,7 @@ functio zip_walk(lista<numerus> ks, lista<numerus> vs) → vacuum {
     }
 }
 ",
-        "itera_filum_requires_single_source",
+        radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
     );
 }
 
@@ -1516,22 +1537,22 @@ functio grid_walk(numerus m, numerus n) → vacuum {
 fn nested_multi_binder_range_still_refuses_filum() {
     // `IteraRange` and lockstep nodes cannot carry per-loop lane metadata, so
     // a nested clause that binds several values still refuses the lane.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio bad() → vacuum {
     itera ab 0‥4, ab 0‥4 filum lane sit i, j cum k {
     }
 }
 ",
-        "itera_filum_requires_single_source",
+        radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         r"
 functio declined(numerus n, lista<numerus> left, lista<numerus> right) → vacuum {
     itera ante n, ex left cum right filum lane sit i, a cum b { }
 }
 ",
-        "itera_filum_requires_single_source",
+        radix_diagnostics::DiagnosticId::ForLoopLaneRequiresSingleSource,
     );
 }
 
@@ -1541,10 +1562,10 @@ fn nested_lockstep_mixed_range_and_collection_keeps_mixed_mode_diagnostic() {
         "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex xs cum 0‥n sit outer, x cum i { nota outer, x, i } }",
         "functio bad(lista<numerus> xs, numerus n) → vacuum { itera ante n, ex 0‥n cum xs sit outer, i cum x { nota outer, x, i } }",
     ] {
-        assert_issue_kind(
+        assert_diagnostic_kind(
             source,
             crate::SemanticErrorKind::LoweringError,
-            "itera_lockstep_mixed_source_modes",
+            DiagnosticId::ForLoopLockstepMixedSourceModes,
         );
     }
 }

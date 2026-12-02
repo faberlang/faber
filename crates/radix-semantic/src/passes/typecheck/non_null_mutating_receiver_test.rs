@@ -33,7 +33,7 @@ fn constant_optional_list_non_null_append_is_rejected() {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .find(|err| err.is_error() && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver))
         .unwrap_or_else(|| panic!("expected SEM020 {ISSUE}, got {:?}", result.diagnostics));
     assert!(matches!(err.kind, SemanticErrorKind::ImmutableAssignment));
 }
@@ -45,7 +45,10 @@ fn constant_optional_list_non_null_remove_is_rejected() {
     let source = format!(
         "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!.detrahe()\n}}"
     );
-    test_support::assert_rejects_with_issue_la(&source, ISSUE);
+    test_support::assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
+    );
 }
 
 #[test]
@@ -81,7 +84,7 @@ fn sem020_names_binding_and_method_on_direct_receiver() {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .find(|err| err.is_error() && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver))
         .unwrap_or_else(|| panic!("expected SEM020 {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(arg(err, "binding"), Some("xs"));
     assert_eq!(arg(err, "method"), Some("appende"));
@@ -96,7 +99,7 @@ fn sem020_names_binding_and_method_through_non_null() {
     let err = result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .find(|err| err.is_error() && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver))
         .unwrap_or_else(|| panic!("expected SEM020 {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(arg(err, "binding"), Some("ys"));
     assert_eq!(arg(err, "method"), Some("appende"));

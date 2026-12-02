@@ -8,8 +8,6 @@
 
 use crate::test_support;
 
-const NOT_NARROWED: &str = "optional_receiver_requires_chain";
-
 fn loop_with_guard(guard: &str) -> String {
     format!(
         "functio f(lista<textus ∪ nihil> xs) → numerus {{\n    varia numerus total ← 0\n    itera ex xs sit x {{\n        {guard}\n        total ← total + x.longitudo()\n    }}\n    redde total\n}}"
@@ -54,16 +52,16 @@ fn null_equality_guard_narrows_with_literal_on_the_left() {
 
 #[test]
 fn non_diverging_loop_guard_does_not_narrow() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &loop_with_guard("si x est nihil { total ← total + 1 }"),
-        NOT_NARROWED,
+        radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
     );
 }
 
 #[test]
 fn conditionally_diverging_loop_guard_does_not_narrow() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &loop_with_guard("si x est nihil { si total ≻ 3 { perge } }"),
-        NOT_NARROWED,
+        radix_diagnostics::DiagnosticId::OptionalReceiverRequiresChain,
     );
 }

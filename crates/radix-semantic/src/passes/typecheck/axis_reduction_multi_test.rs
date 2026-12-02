@@ -53,8 +53,8 @@ functio refused(tensor<f32, [2, 3]> t, numerus n) → tensor<f32, [2]> {
     );
     assert_eq!(errors[0].kind, crate::SemanticErrorKind::TypeMismatch);
     assert_eq!(
-        crate::test_support::issue(errors[0]),
-        Some("axis_reduction_not_constant")
+        (errors[0]).diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::AxisReductionNotConstant)
     );
 }
 
@@ -73,9 +73,8 @@ functio mismatched(numerus n) → tensor<f32, [2]> {
         .filter(|diagnostic| diagnostic.is_error())
         .collect();
     assert!(
-        errors
-            .iter()
-            .any(|error| crate::test_support::issue(error) == Some("return_type_mismatch")),
+        errors.iter().any(|error| (error).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ReturnTypeMismatch)),
         "expected return_type_mismatch among {:?}",
         result.diagnostics
     );

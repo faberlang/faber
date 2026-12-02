@@ -1,9 +1,10 @@
 //! MU-1 marker parse, type identity, mixed-spelling, and scalar rejection.
 
 use crate::test_support::{
-    analyze_ok_la, analyze_source_with_config, assert_rejects_with_issue_la, entry_local_tys,
+    analyze_ok_la, analyze_source_with_config, assert_rejects_with_id_la, entry_local_tys,
 };
-use crate::{ISSUE_SCALAR_ACCESS_MARKER, PassConfig, SemanticMutability, Type, locale::LocalePack};
+use crate::{PassConfig, SemanticMutability, Type, locale::LocalePack};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn english_pack() -> LocalePack {
@@ -71,21 +72,21 @@ incipit {
 
 #[test]
 fn scalar_access_marker_rejects_at_the_marker() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit de numerus x ← 5 }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { varia in numerus x ← 5 }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus x ← own 5 }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit bivalens flag ← copy verum }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
 }
 
@@ -102,7 +103,7 @@ fn mixed_spelling_constant_ref_integer_must_reject() {
     assert!(
         result.diagnostics.iter().any(|diag| {
             crate::semantic_spec(diag.kind).code == "SEM008"
-                || diag.issue() == Some("undefined_name")
+                || diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UndefinedName)
         }),
         "expected emergent SEM008, got {:?}",
         result.diagnostics

@@ -4,6 +4,7 @@
 //! assert rendered prose.
 
 use crate::test_support::{self, AnalyzedFixture};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirExpressionKind, HirModule};
 
@@ -35,11 +36,11 @@ fn field_walks(result: &AnalyzedFixture) -> Vec<Vec<String>> {
     walks.found
 }
 
-fn find_issue(result: &AnalyzedFixture, issue: &str) -> bool {
+fn find_id(result: &AnalyzedFixture, expected: DiagnosticId) -> bool {
     result
         .diagnostics
         .iter()
-        .any(|err| err.is_error() && err.issue() == Some(issue))
+        .any(|err| err.is_error() && err.diagnostic_id == Some(expected))
 }
 
 #[test]
@@ -106,7 +107,7 @@ functio mostra(ratio<aetas: numerus> r) → vacuum {
 "#,
     );
     assert!(
-        find_issue(&result, "itera_campi_binder_requires_let"),
+        find_id(&result, DiagnosticId::ForLoopCampiBinderRequiresLet),
         "diagnostics: {:?}",
         result.result.diagnostics
     );
@@ -124,7 +125,7 @@ functio mostra(ratio<aetas: numerus> r) → vacuum {
 "#,
     );
     assert!(
-        find_issue(&result, "itera_campi_requires_single_apud"),
+        find_id(&result, DiagnosticId::ForLoopCampiRequiresSingleApud),
         "diagnostics: {:?}",
         result.result.diagnostics
     );
@@ -293,7 +294,7 @@ functio f(ratio<left: numerus> a, ratio<right: numerus> b) → vacuum {
 "#,
     );
     assert!(
-        find_issue(&result, "itera_campi_lockstep_unsupported"),
+        find_id(&result, DiagnosticId::ForLoopCampiLockstepUnsupported),
         "diagnostics: {:?}",
         result.result.diagnostics
     );
@@ -311,7 +312,7 @@ functio f(copia<numerus> s) → vacuum {
 "#,
     );
     assert!(
-        find_issue(&result, "itera_apud_requires_indexed_iterable"),
+        find_id(&result, DiagnosticId::ForLoopApudRequiresIndexedIterable),
         "diagnostics: {:?}",
         result.result.diagnostics
     );
@@ -408,7 +409,7 @@ functio mostra(arcae.Arca a) → vacuum {
         config,
     );
     assert!(
-        find_issue(&outside, "member_private_read"),
+        find_id(&outside, DiagnosticId::MemberPrivateRead),
         "diagnostics: {:?}",
         outside.result.diagnostics
     );
@@ -462,7 +463,11 @@ functio mostra(Mixtura m) → vacuum {
     let err = result
         .diagnostics
         .iter()
-        .find(|diag| diag.is_error() && diag.issue() == Some("itera_campi_field_unmatched"))
+        .find(|diag| {
+            diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopCampiFieldUnmatched)
+        })
         .unwrap_or_else(|| {
             panic!(
                 "expected itera_campi_field_unmatched, got: {:?}",
@@ -522,9 +527,12 @@ functio mostra(Mixtura m) → vacuum {
                 result.result.diagnostics
             )
         });
-    assert_eq!(err.issue(), Some("missing_union_members"));
+    assert_eq!(
+        err.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::MissingUnionMembers)
+    );
     assert!(
-        !find_issue(&result, "discerne_pattern_not_in_closed_set"),
+        !find_id(&result, DiagnosticId::MatchPatternNotInClosedSet),
         "impossible bivalens arm should have been skipped: {:?}",
         result.result.diagnostics
     );
@@ -543,7 +551,7 @@ functio mostra(numerus n) → vacuum {
 "#,
     );
     assert!(
-        find_issue(&result, "discerne_pattern_not_in_closed_set"),
+        find_id(&result, DiagnosticId::MatchPatternNotInClosedSet),
         "expected discerne_pattern_not_in_closed_set outside field walk: {:?}",
         result.result.diagnostics
     );
@@ -843,11 +851,9 @@ functio bad<T>(T x) → T {
     );
     assert!(!result.is_ok(), "expected ordinary generic x + x to reject");
     assert!(
-        result
-            .result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some("numeric_operands_required")),
+        result.result.diagnostics.iter().any(|diag| diag.is_error()
+            && diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired)),
         "expected numeric_operands_required, got: {:?}",
         result.result.diagnostics
     );
@@ -869,11 +875,9 @@ functio bad<T>(lista<T> xs) → vacuum {
         "expected unflagged walk over Type::Param to reject"
     );
     assert!(
-        result
-            .result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some("itera_campi_structure_unresolved")),
+        result.result.diagnostics.iter().any(|diag| diag.is_error()
+            && diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopCampiStructureUnresolved)),
         "expected itera_campi_structure_unresolved, got: {:?}",
         result.result.diagnostics
     );
@@ -900,7 +904,9 @@ functio caller<U>(U u) → vacuum {
     );
     assert!(
         result.result.diagnostics.iter().any(|diag| {
-            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+            diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved)
         }),
         "expected itera_campi_template_call_unresolved, got: {:?}",
         result.result.diagnostics
@@ -1057,7 +1063,9 @@ functio caller<U>(U u) → numerus {
     );
     assert!(
         unresolved.result.diagnostics.iter().any(|diag| {
-            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+            diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved)
         }),
         "expected itera_campi_template_call_unresolved, got: {:?}",
         unresolved.result.diagnostics
@@ -1130,7 +1138,9 @@ incipit {
     );
     assert!(
         result.result.diagnostics.iter().any(|diag| {
-            diag.is_error() && diag.issue() == Some("itera_campi_template_call_unresolved")
+            diag.is_error()
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopCampiTemplateCallUnresolved)
         }),
         "expected itera_campi_template_call_unresolved, got: {:?}",
         result.result.diagnostics

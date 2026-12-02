@@ -1,4 +1,4 @@
-use crate::test_support::{analyze_and_get_diagnostics_la, issue};
+use crate::test_support::analyze_and_get_diagnostics_la;
 use crate::{SemanticErrorKind, WarningKind};
 
 #[test]
@@ -18,7 +18,9 @@ fn io_form_deprecated_warning_identity_and_replacement() {
         );
         let warnings: Vec<_> = diagnostics
             .iter()
-            .filter(|d| issue(d) == Some("io_form_deprecated"))
+            .filter(|d| {
+                (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated)
+            })
             .collect();
         assert_eq!(warnings.len(), 1, "{source}: {diagnostics:?}");
         assert_eq!(
@@ -52,7 +54,8 @@ fn whole_input_and_shadowed_read_do_not_warn() {
         assert!(
             !diagnostics
                 .iter()
-                .any(|d| issue(d) == Some("io_form_deprecated")),
+                .any(|d| (d).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated)),
             "{source}: {diagnostics:?}"
         );
     }
@@ -66,7 +69,7 @@ fn repeated_io_forms_each_report_their_own_replacement() {
     assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
     let replacements: Vec<_> = diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("io_form_deprecated"))
+        .filter(|d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
         .map(|d| {
             assert_eq!(
                 crate::catalog_semantic::semantic_spec(d.kind).code,
@@ -99,7 +102,7 @@ fn authored_console_without_import_is_rejected() {
         diagnostics
             .iter()
             .any(|d| d.kind == SemanticErrorKind::VariableUndefined
-                && issue(d) == Some("unknown_identifier")),
+                && (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)),
         "{diagnostics:?}"
     );
 }
@@ -113,7 +116,8 @@ fn authored_console_members_without_import_are_rejected() {
             diagnostics
                 .iter()
                 .any(|d| d.kind == SemanticErrorKind::VariableUndefined
-                    && issue(d) == Some("unknown_identifier")),
+                    && (d).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)),
             "{source}: {diagnostics:?}"
         );
     }
@@ -201,7 +205,9 @@ fn io_form_deprecated_replacements_in_each_locale() {
             .result
             .diagnostics
             .iter()
-            .filter(|d| issue(d) == Some("io_form_deprecated"))
+            .filter(|d| {
+                (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated)
+            })
             .collect();
         assert_eq!(warnings.len(), 5, "{locale}");
         for (warning, expected) in warnings.iter().zip([
@@ -233,7 +239,7 @@ fn io_form_deprecated_warning_with_local_console_binding() {
     assert!(!diagnostics.iter().any(|d| d.is_error()), "{diagnostics:?}");
     let replacements: Vec<_> = diagnostics
         .iter()
-        .filter(|d| issue(d) == Some("io_form_deprecated"))
+        .filter(|d| (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IoFormDeprecated))
         .map(|d| {
             d.args
                 .iter()

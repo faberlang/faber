@@ -4,9 +4,10 @@
 //! `const` object are rejected, for every type.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
-const NOT_WRITABLE: &str = "mut_argument_not_writable";
+const NOT_WRITABLE: DiagnosticId = DiagnosticId::MutArgumentNotWritable;
 
 const DECLS: &str = "class Counter {\n    mut int n = 0\n}\nclass Holder {\n    mut Counter c = Counter {}\n    mut list<int> xs = []\n}\nfn bl(mut list<int> xs) → void {\n    xs[0] ← 9\n}\nfn bt(mut tf32[2] t) → void {\n    t[0] ← 9.0\n}\nfn bc(mut Counter c) → void {\n    c.n ← 9\n}\nfn bi(mut int x) → void {\n    x ← 9\n}\n";
 
@@ -40,8 +41,8 @@ fn assert_rejects(source: &str) {
     assert!(
         result.diagnostics.iter().any(|d| d.is_error()
             && d.kind == SemanticErrorKind::ImmutableAssignment
-            && issue(d) == Some(NOT_WRITABLE)),
-        "expected SEM020 {NOT_WRITABLE}, got: {:?}",
+            && d.diagnostic_id == Some(NOT_WRITABLE)),
+        "expected SEM020 {NOT_WRITABLE:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -121,21 +122,21 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
             "bl",
             "[1, 2]",
             SemanticErrorKind::ImmutableAssignment,
-            "immutable_second_assignment",
+            DiagnosticId::ImmutableSecondAssignment,
         ),
         (
             "tf32[2]",
             "bt",
             "tf32[2] {}",
             SemanticErrorKind::AssignToImmutableBorrow,
-            "assign_to_nonmut_tensor_param",
+            DiagnosticId::AssignToNonmutTensorParam,
         ),
         (
             "Counter",
             "bc",
             "Counter {}",
             SemanticErrorKind::ImmutableAssignment,
-            "immutable_second_assignment",
+            DiagnosticId::ImmutableSecondAssignment,
         ),
         (
             "int",
@@ -152,8 +153,8 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
             result
                 .diagnostics
                 .iter()
-                .any(|d| d.is_error() && d.kind == kind && issue(d) == Some(expected)),
-            "{ty}: expected {expected}, got: {:?}",
+                .any(|d| d.is_error() && d.kind == kind && d.diagnostic_id == Some(expected)),
+            "{ty}: expected {expected:?}, got: {:?}",
             result.diagnostics
         );
         let fns = format!("fn fwd(mut {ty} p) → void {{\n    {callee}(mut p)\n}}\n");

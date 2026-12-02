@@ -19,7 +19,7 @@ fn const_list_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -32,7 +32,7 @@ fn module_constant_list_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -45,7 +45,7 @@ fn const_record_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -58,7 +58,7 @@ fn const_record_field_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -71,7 +71,7 @@ fn module_constant_record_field_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -84,7 +84,7 @@ fn call_result_of_const_list_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -97,7 +97,7 @@ fn const_nested_list_element_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -151,7 +151,7 @@ fn reference_param_record_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -166,7 +166,7 @@ fn reference_param_list_shared_into_var_is_rejected() {
         .iter()
         .find(|err| {
             matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
         })
         .unwrap_or_else(|| panic!("expected SEM065 {ISSUE}, got {:?}", result.diagnostics));
     assert!(
@@ -186,7 +186,7 @@ fn unmarked_param_record_shared_into_var_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -201,7 +201,7 @@ fn parameter_source_arg_is_parameter() {
         .iter()
         .find(|err| {
             matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
         })
         .unwrap_or_else(|| panic!("expected SEM065 {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(
@@ -222,7 +222,7 @@ fn immutable_await_binding_is_a_deep_const_source() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -237,7 +237,7 @@ fn const_local_source_arg_is_constant() {
         .iter()
         .find(|err| {
             matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
         })
         .unwrap_or_else(|| panic!("expected SEM065 {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(
@@ -260,7 +260,7 @@ fn iteration_binder_source_over_parameter_is_parameter() {
         .iter()
         .find(|err| {
             matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
         })
         .unwrap_or_else(|| panic!("expected SEM065 {ISSUE}, got {:?}", result.diagnostics));
     let source_arg = found
@@ -284,7 +284,7 @@ fn iteration_binder_source_over_const_local_is_constant() {
         .iter()
         .find(|err| {
             matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-                && test_support::issue(err) == Some(ISSUE)
+                && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
         })
         .unwrap_or_else(|| panic!("expected SEM065 {ISSUE}, got {:?}", result.diagnostics));
     let source_arg = found
@@ -313,7 +313,10 @@ fn reassign_from_parameter_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
-            && test_support::issue(err) == Some(MUTATING_RECEIVER_ISSUE)),
+            && (err).diagnostic_id
+                == Some(
+                    radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver
+                )),
         "expected SEM020 {MUTATING_RECEIVER_ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -345,7 +348,7 @@ fn assert_wrapped_source_into_var_rejected(source: &str) {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -389,7 +392,7 @@ fn assert_aggregate_into_var_rejected(source: &str) {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -421,7 +424,7 @@ fn assert_method_source_into_var_rejected(source: &str) {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -458,7 +461,7 @@ fn has_const_shared_into_var(result: &test_support::AnalyzedFixture) -> bool {
     result.diagnostics.iter().any(|err| {
         err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)
     })
 }
 
@@ -502,7 +505,7 @@ fn reference_result_alias_method_call_receiver_over_parameter_is_rejected() {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -515,7 +518,7 @@ fn reference_result_alias_free_function_two_reference_params_over_parameter_is_r
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ConstSharedIntoVar)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id == Some(radix_diagnostics::DiagnosticId::ConstSharedIntoVar)),
         "expected SEM065 {ISSUE}, got {:?}",
         result.diagnostics
     );

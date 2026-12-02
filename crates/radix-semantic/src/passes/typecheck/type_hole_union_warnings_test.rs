@@ -14,12 +14,13 @@
 use super::*;
 use crate::SemanticError;
 use crate::passes::typecheck::test_support;
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-fn count_issue(diagnostics: &[SemanticError], issue: &str) -> usize {
+fn count_id(diagnostics: &[SemanticError], id: DiagnosticId) -> usize {
     diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(issue))
+        .filter(|diag| diag.diagnostic_id == Some(id))
         .count()
 }
 
@@ -27,15 +28,11 @@ fn has_error(diagnostics: &[SemanticError]) -> bool {
     diagnostics.iter().any(SemanticError::is_error)
 }
 
-fn count_checker_issue(checker: &TypeChecker<'_>, issue: &str) -> usize {
+fn count_checker_id(checker: &TypeChecker<'_>, id: DiagnosticId) -> usize {
     checker
         .errors
         .iter()
-        .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .filter(|err| err.diagnostic_id == Some(id))
         .count()
 }
 
@@ -55,7 +52,10 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "monomorphic_hole_solved_to_union"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
+        ),
         1,
         "a `_` hole solved to a multi-member union must emit WARN016 exactly once: {diagnostics:?}"
     );
@@ -64,9 +64,9 @@ incipit {
         "WARN016 must be a warning, not an error: {diagnostics:?}"
     );
     assert!(
-        diagnostics.iter().any(
-            |diag| diag.issue() == Some("monomorphic_hole_solved_to_union") && !diag.is_error()
-        ),
+        diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnMonomorphicHoleSolvedToUnion016)
+            && !diag.is_error()),
         "WARN016 diagnostic must carry Severity::Warning: {diagnostics:?}"
     );
 }
@@ -88,7 +88,10 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "monomorphic_hole_solved_to_union"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
+        ),
         1,
         "alias of a multi-member union must not hide WARN016: {diagnostics:?}"
     );
@@ -113,7 +116,10 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         1,
         "a `∪` hole solved to one member must emit WARN017 exactly once: {diagnostics:?}"
     );
@@ -122,9 +128,9 @@ incipit {
         "WARN017 must be a warning, not an error: {diagnostics:?}"
     );
     assert!(
-        diagnostics.iter().any(
-            |diag| diag.issue() == Some("union_hole_solved_monomorphically") && !diag.is_error()
-        ),
+        diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::WarnUnionHoleSolvedMonomorphically017)
+            && !diag.is_error()),
         "WARN017 diagnostic must carry Severity::Warning: {diagnostics:?}"
     );
 }
@@ -147,12 +153,18 @@ incipit {
 "#,
     );
     assert_eq!(
-        count_issue(&diagnostics, "monomorphic_hole_solved_to_union"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
+        ),
         0,
         "`_` solved to `T ∪ nihil` must not emit WARN016: {diagnostics:?}"
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         0,
         "no `∪` hole here, so WARN017 must stay silent: {diagnostics:?}"
     );
@@ -174,12 +186,18 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "monomorphic_hole_solved_to_union"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
+        ),
         0,
         "explicit union annotation must not emit WARN016: {diagnostics:?}"
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         0,
         "explicit union annotation must not emit WARN017: {diagnostics:?}"
     );
@@ -205,18 +223,21 @@ genus G {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "cannot_infer_union_type"),
+        count_id(&diagnostics, DiagnosticId::CannotInferUnionType),
         1,
         "unsolved `∪` must report cannot_infer_union_type: {diagnostics:?}"
     );
     assert!(
-        diagnostics
-            .iter()
-            .any(|diag| diag.issue() == Some("cannot_infer_union_type") && diag.is_error()),
+        diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::CannotInferUnionType)
+            && diag.is_error()),
         "unsolved `∪` must be an error, not a warning: {diagnostics:?}"
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         0,
         "unsolved holes must never warn WARN017: {diagnostics:?}"
     );
@@ -245,7 +266,10 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         2,
         "one warning per hole variable, never per node: {diagnostics:?}"
     );
@@ -279,7 +303,10 @@ fn nested_union_hole_solved_monomorphically_warns_warn017() {
     checker.collect_hole_shape_warnings(list_ty, span);
 
     assert_eq!(
-        count_checker_issue(&checker, "union_hole_solved_monomorphically"),
+        count_checker_id(
+            &checker,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         1,
         "nested `lista<∪>` solved to one member must emit WARN017"
     );
@@ -306,12 +333,18 @@ incipit {
 ",
     );
     assert_eq!(
-        count_issue(&diagnostics, "monomorphic_hole_solved_to_union"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnMonomorphicHoleSolvedToUnion016,
+        ),
         0,
         "monomorphic solutions must not warn WARN016: {diagnostics:?}"
     );
     assert_eq!(
-        count_issue(&diagnostics, "union_hole_solved_monomorphically"),
+        count_id(
+            &diagnostics,
+            DiagnosticId::WarnUnionHoleSolvedMonomorphically017,
+        ),
         0,
         "no union holes here, so WARN017 must stay silent: {diagnostics:?}"
     );

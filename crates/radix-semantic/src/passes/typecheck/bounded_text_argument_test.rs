@@ -22,10 +22,10 @@ fn assert_bounded_ascii_text_argument_rejected(source: &str) {
         .iter()
         .find(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::TypeMismatch
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == ISSUE)
+                && diagnostic.diagnostic_id
+                    == Some(
+                        radix_diagnostics::DiagnosticId::BoundedAsciiRequiresExplicitTextConversion,
+                    )
         })
         .unwrap_or_else(|| {
             panic!(

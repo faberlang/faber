@@ -24,10 +24,9 @@ fn analyze_en(source: &str) -> test_support::AnalyzedFixture {
 fn rejects_en(source: &str) {
     let result = analyze_en(source);
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.is_error() && test_support::issue(d) == Some(ISSUE)),
+        result.diagnostics.iter().any(|d| d.is_error()
+            && (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LoopCollectionShapeChange)),
         "expected {ISSUE:?}, got: {:?}",
         result.diagnostics
     );

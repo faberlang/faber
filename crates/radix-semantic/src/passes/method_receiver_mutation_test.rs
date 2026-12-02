@@ -8,9 +8,7 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
-
-const MUTATING_METHOD_ISSUE: &str = "imperativus_operator_method_requires_varia_receiver";
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
 const COUNTER: &str = r"
 genus Contador {
@@ -30,33 +28,33 @@ fn with_counter(rest: &str) -> String {
 
 #[test]
 fn const_binding_rejects_mutating_method_call() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &with_counter("incipit {\n sit Contador k ← Contador { n = 1 }\n k.cresce()\n}\n"),
-        MUTATING_METHOD_ISSUE,
+        radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
     );
 }
 
 #[test]
 fn const_binding_rejects_method_that_mutates_through_a_sibling() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &with_counter("incipit {\n sit Contador k ← Contador { n = 1 }\n k.bis()\n}\n"),
-        MUTATING_METHOD_ISSUE,
+        radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
     );
 }
 
 #[test]
 fn plain_parameter_rejects_mutating_method_call() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &with_counter("functio f(Contador c) → vacuum { c.cresce() }\nincipit { }\n"),
-        MUTATING_METHOD_ISSUE,
+        radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver,
     );
 }
 
 #[test]
 fn plain_parameter_rejects_field_write() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &with_counter("functio f(Contador c) → vacuum { c.n ← 1 }\nincipit { }\n"),
-        "assign_to_de_parameter",
+        radix_diagnostics::DiagnosticId::AssignToFromParameter,
     );
 }
 

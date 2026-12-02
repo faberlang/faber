@@ -47,13 +47,13 @@ fn union_common_field_has_real_signature() {
 fn union_field_type_disagreement_is_not_common() {
     // Same field name, different types across constituents: not a common
     // member; D9.2 names each constituent's type.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "genus A {\n    varia textus commune\n}\n\n",
             "genus B {\n    varia numerus commune\n}\n\n",
             "functio f(A ∪ B r) → textus { redde r.commune }",
         ),
-        "union_member_differs",
+        radix_diagnostics::DiagnosticId::UnionMemberDiffers,
     );
 }
 
@@ -72,13 +72,13 @@ fn union_common_method_has_real_signature() {
 fn union_shadowed_method_is_not_common() {
     // Incompatible same-name signatures remove the method from the common
     // set; the call rejects naming each constituent's signature (D9.2).
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
             "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
             "functio f(A ∪ B r) → numerus { redde r.code(5) }",
         ),
-        "union_member_differs",
+        radix_diagnostics::DiagnosticId::UnionMemberDiffers,
     );
 }
 
@@ -86,14 +86,14 @@ fn union_shadowed_method_is_not_common() {
 fn union_alias_receiver_follows_member_rule() {
     // `typus U = A ∪ B` is the same type as its unfolded union (BO-S-4 alias
     // transparency); the member rule sees through the alias.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         concat!(
             "genus A {\n    varia textus commune\n}\n\n",
             "genus B {\n    varia textus commune\n}\n\n",
             "typus U = A ∪ B\n\n",
             "functio f(U r) → textus { redde r.absens }",
         ),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 
@@ -132,11 +132,11 @@ fn if_non_is_mirrors() {
 fn if_refinement_does_not_leak_past_normal_join() {
     // Both edges continue, so a branch-only refinement must not escape the
     // `si`; the incoming union remains the only sound continuation type.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r) → textus {\n    si r est Errata { nota r.nuntius }\n    redde r.nuntius\n}",
         ),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 
@@ -147,11 +147,11 @@ fn if_is_compound_conjunction_narrows_taken_branch_only() {
     test_support::assert_accepts_la(&errata_bonum(
         "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde r.nuntius }\n    redde \"\"\n}",
     ));
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r, bivalens c) → textus {\n    si r est Errata et c { redde \"\" } secus { redde r.nuntius }\n}",
         ),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 
@@ -161,11 +161,11 @@ fn mutable_binding_is_not_refined() {
     // cell can be reassigned inside the branch, so the refinement would lie.
     // (A `varia` local carries the union annotation; the mutable-parameter
     // spelling does not compose with union annotations in the grammar.)
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum seed) {\n    varia Errata ∪ Bonum r ← seed\n    si r est Errata { nota r.nuntius }\n}",
         ),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 
@@ -186,11 +186,11 @@ fn assert_is_narrows_rest_of_block() {
 fn assert_refinement_restored_at_block_exit() {
     // The override lives exactly for the rest of its block; after the block,
     // `r` is the full union again.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &errata_bonum(
             "functio f(Errata ∪ Bonum r) → textus {\n    {\n        adfirma r est Errata\n        adfirma r.nuntius ≡ \"boom\"\n    }\n    redde r.nuntius\n}",
         ),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 
@@ -209,9 +209,9 @@ fn assert_non_is_narrows_to_union_minus_member() {
 fn is_member_absent_from_union_warns() {
     // `est M` where M is not a union member is a statically dead test — a
     // WARN, never an error, so value-equality Binary(Is) stays untouched.
-    test_support::assert_warns_with_issue_la(
+    test_support::assert_warns_with_id_la(
         &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r est numerus }"),
-        "type_test_member_absent",
+        radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023,
     );
 }
 
@@ -222,9 +222,9 @@ fn is_member_absent_from_union_warns() {
 #[test]
 fn empty_common_member_union_warns_store_only() {
     // Guardrail 3: constituents sharing no members are store-only.
-    test_support::assert_warns_with_issue_la(
+    test_support::assert_warns_with_id_la(
         &errata_bonum("functio f(Errata ∪ Bonum r) → textus { redde \"\" }"),
-        "union_no_common_members",
+        radix_diagnostics::DiagnosticId::WarnUnionNoCommonMembers025,
     );
 }
 
@@ -237,15 +237,14 @@ fn shared_field_union_is_quiet() {
         "genus B {\n    varia textus commune\n}\n\n",
         "functio f(A ∪ B r) → textus { redde r.commune }",
     ));
-    assert!(!result
-        .iter()
-        .any(|err| !err.is_error() && test_support::issue(err) == Some("union_nominal_members")));
-    assert!(
-        !result
-            .iter()
-            .any(|err| !err.is_error()
-                && test_support::issue(err) == Some("union_no_common_members"))
-    );
+    assert!(!result.iter().any(|err| !err.is_error()
+        && matches!(
+            err.diagnostic_id,
+            Some(
+                radix_diagnostics::DiagnosticId::WarnUnionNoCommonMembers025
+                    | radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026
+            )
+        )));
 }
 
 #[test]
@@ -261,8 +260,11 @@ fn payload_free_enum_annotation_draws_no_union_warning() {
     ));
     assert!(!result.iter().any(|err| !err.is_error()
         && matches!(
-            test_support::issue(err),
-            Some("union_no_common_members" | "union_method_signature_shadowed")
+            err.diagnostic_id,
+            Some(
+                radix_diagnostics::DiagnosticId::WarnUnionNoCommonMembers025
+                    | radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026
+            )
         )));
 }
 
@@ -270,13 +272,13 @@ fn payload_free_enum_annotation_draws_no_union_warning() {
 fn shadowed_method_union_warns_at_annotation() {
     // Guardrail 4: same-name method with incompatible signatures names the
     // collision at the `∪` site.
-    test_support::assert_warns_with_issue_la(
+    test_support::assert_warns_with_id_la(
         concat!(
             "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
             "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
             "functio f(A ∪ B r) → numerus { redde 1 }",
         ),
-        "union_method_signature_shadowed",
+        radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026,
     );
 }
 
@@ -286,9 +288,14 @@ fn primitive_union_annotation_does_not_warn() {
     // nominal members and no declared-member view, so nothing fires.
     let result =
         test_support::analyze_and_get_diagnostics_la("functio f(numerus ∪ textus u) { nota u }");
-    assert!(!result
-        .iter()
-        .any(|err| !err.is_error() && test_support::issue(err) == Some("union_nominal_members")));
+    assert!(!result.iter().any(|err| !err.is_error()
+        && matches!(
+            err.diagnostic_id,
+            Some(
+                radix_diagnostics::DiagnosticId::WarnUnionNoCommonMembers025
+                    | radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026
+            )
+        )));
 }
 
 // ---------------------------------------------------------------------------

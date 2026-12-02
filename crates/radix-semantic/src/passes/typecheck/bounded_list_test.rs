@@ -1,7 +1,7 @@
 //! BB-7R pins: `lista<T, magnitudo N>` typechecks as `BoundedArray`, D6 appende overflow,
 //! and D7 conversions to/from unbounded `lista<T>`.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la, entry_local_tys};
 use crate::{IndexExpr, Type};
 
 #[test]
@@ -60,7 +60,10 @@ fn bounded_cord_literal_indices_reject_provable_oob_and_negative() {
     nota bad
 }",
     ] {
-        assert_rejects_with_issue_la(source, "index_provably_out_of_bounds");
+        assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
+        );
     }
 }
 

@@ -9,9 +9,10 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-const IMPURE: &str = "conversio_impure_body";
+const IMPURE: DiagnosticId = DiagnosticId::ConversionImpureBody;
 
 const PRELUDE: &str = "\
 class Celsius {
@@ -43,14 +44,14 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_rejects_with_issue_la(source: &str, issue: &str) {
+fn assert_rejects_with_id_en(source: &str, expected: DiagnosticId) {
     let fixture = analyze_en(source);
     assert!(
         fixture
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.is_error() && diagnostic.issue() == Some(issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diagnostic| diagnostic.is_error() && diagnostic.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         fixture.diagnostics
     );
 }
@@ -69,7 +70,7 @@ BODY
 }
 
 fn assert_body_is_impure(body: &str) {
-    assert_rejects_with_issue_la(&celsius_conversion(body), IMPURE);
+    assert_rejects_with_id_en(&celsius_conversion(body), IMPURE);
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn toFahrenheit(Reading r) → Fahrenheit {{
 }}
 "
     );
-    assert_rejects_with_issue_la(&source, IMPURE);
+    assert_rejects_with_id_en(&source, IMPURE);
 }
 
 #[test]
@@ -184,7 +185,7 @@ fn toReading(Condicio s) → Reading {{
 }}
 "
     );
-    assert_rejects_with_issue_la(&source, IMPURE);
+    assert_rejects_with_id_en(&source, IMPURE);
 }
 
 #[test]
@@ -204,7 +205,8 @@ fn control_flow_without_mutation_stays_pure() {
         fixture
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.issue() != Some(IMPURE)),
+            .all(|diagnostic| diagnostic.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::ConversionImpureBody)),
         "pure control flow must not trip the purity gate: {:?}",
         fixture.diagnostics
     );

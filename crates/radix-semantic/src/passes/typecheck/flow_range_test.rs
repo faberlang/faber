@@ -583,7 +583,8 @@ fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
         size_ok
             .diagnostics
             .iter()
-            .all(|diag| diag.issue() != Some("unproven_kernel_index")),
+            .all(|diag| diag.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
         "`adfirma H ∈ 1 … 4096` must narrow `H` so kernel coordinate `h ∈ [0, H-1]` proves `tabula[[h]]` in `[4096]`: {:?}",
         size_ok.diagnostics
     );
@@ -594,7 +595,8 @@ fn require_and_assert_narrow_size_params_and_equal_list_lengths() {
         size_err
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("unproven_kernel_index")),
+            .any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
         "without `adfirma H ∈ 1 … 4096`, `tabula[[h]]` must warn as unproven: {:?}",
         size_err.diagnostics
     );
@@ -687,10 +689,8 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
         "functio f(lista<numerus> a, lista<numerus> b) → vacuum {\n    itera ex a, ex b sit x, y donec x ≡ 0 {\n        scribe x\n    }\n}",
     );
     assert!(
-        multi_head
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("itera_donec_multi_head_refused")),
+        multi_head.diagnostics.iter().any(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ForLoopUntilMultiHeadRefused)),
         "multi-head `donec` must be refused: {:?}",
         multi_head.diagnostics
     );
@@ -702,7 +702,8 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
         thread_head
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("itera_donec_filum_refused")),
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopUntilThreadRefused)),
         "threaded `filum` `donec` must be refused: {:?}",
         thread_head.diagnostics
     );
@@ -714,7 +715,8 @@ fn for_until_seeds_negation_invalidates_before_guard_and_refuses_disallowed_head
         non_bool
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("expression_type_mismatch")),
+            .any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch)),
         "non-bool `donec` must be refused with expression_type_mismatch: {:?}",
         non_bool.diagnostics
     );

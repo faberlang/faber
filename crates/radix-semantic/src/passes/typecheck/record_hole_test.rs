@@ -56,7 +56,8 @@ incipit {
     assert_eq!(
         diagnostics
             .iter()
-            .filter(|diagnostic| diagnostic.issue() == Some("union_hole_solved_monomorphically"))
+            .filter(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnionHoleSolvedMonomorphically017))
             .count(),
         1,
         "lista<∪> keeps WARN017: {diagnostics:?}"

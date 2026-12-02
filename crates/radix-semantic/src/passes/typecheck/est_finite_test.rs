@@ -62,7 +62,9 @@ incipit { tacet }
     let diagnostic = result
         .diagnostics
         .iter()
-        .find(|error| test_support::issue(error) == Some("est_finite_requires_float"))
+        .find(|error| {
+            (error).diagnostic_id == Some(radix_diagnostics::DiagnosticId::IsFiniteRequiresFloat)
+        })
         .expect("est_finite_requires_float");
     assert!(
         diagnostic

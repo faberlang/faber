@@ -5,6 +5,7 @@
 //! and tuple return shape.
 
 use crate::{PassConfig, SemanticError, SemanticErrorKind, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 use radix_types::Primitive;
 
@@ -30,11 +31,15 @@ fn analyze_errors(source: &str) -> Vec<SemanticError> {
     result.diagnostics
 }
 
-/// Structured-fact matcher: error kind plus machine `issue` argument.
-fn has_issue(errors: &[SemanticError], kind: SemanticErrorKind, issue: &str) -> bool {
+/// Structured-fact matcher: error kind plus central-registry [`DiagnosticId`].
+fn has_diagnostic(
+    errors: &[SemanticError],
+    kind: SemanticErrorKind,
+    expected: DiagnosticId,
+) -> bool {
     errors
         .iter()
-        .any(|e| e.kind == kind && e.args.iter().any(|a| a.name == "issue" && a.value == issue))
+        .any(|e| e.kind == kind && e.diagnostic_id == Some(expected))
 }
 
 /// Simple primal with two tensor params to produce a 4-param companion.
@@ -140,9 +145,7 @@ incipit {
 
     let has_wrong_arity = errors.iter().any(|e| {
         e.kind == SemanticErrorKind::ArityMismatch
-            && e.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "wrong_number_of_arguments")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::WrongNumberOfArguments)
     });
     assert!(
         has_wrong_arity,
@@ -174,9 +177,7 @@ incipit {
     // Companion name must resolve — no SEM001 for mean_backward.
     let has_sem001 = errors.iter().any(|e| {
         e.kind == SemanticErrorKind::VariableUndefined
-            && e.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "unknown_identifier")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
             && e.args
                 .iter()
                 .any(|a| a.name == "name" && a.value == "mean_backward")
@@ -291,10 +292,10 @@ incipit {
 "#;
     let errors = analyze_errors(source);
     assert!(
-        has_issue(
+        has_diagnostic(
             &errors,
             SemanticErrorKind::ArityMismatch,
-            "wrong_number_of_arguments"
+            DiagnosticId::WrongNumberOfArguments
         ),
         "a companion call that drops the scalar primal param must reject by arity; errors: {errors:?}"
     );
@@ -338,18 +339,18 @@ fn generic_companion_implicit_call_substitutes_tuple_return_shapes() {
     // Without tuple-return substitution the baseline reds here are exactly
     // incompatible_tensor_index + argument_type_mismatch at the consumer.
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index"
+            DiagnosticId::IncompatibleTensorIndex
         ),
         "consumer must see concrete [2, 2] shapes; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "argument_type_mismatch"
+            DiagnosticId::SemanticArgumentTypeMismatch
         ),
         "consumer call must typecheck against substituted shapes; errors: {errors:?}"
     );
@@ -373,10 +374,10 @@ fn generic_companion_explicit_shape_args_bind_both_dimensions() {
     // The explicit list is counted against the propagated 2-param list, so the
     // baseline P2 red (wrong_number_of_type_arguments) must be absent.
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::ArityMismatch,
-            "wrong_number_of_type_arguments"
+            DiagnosticId::WrongNumberOfTypeArguments
         ),
         "explicit <2, 2> must be accepted against the real type-param count; errors: {errors:?}"
     );
@@ -400,18 +401,18 @@ fn generic_companion_result_tuple_annotation_unifies_shapes() {
     // Baseline P3 reds are incompatible_tensor_index + the annotation
     // mismatch; both must be absent once the tuple return substitutes.
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index"
+            DiagnosticId::IncompatibleTensorIndex
         ),
         "annotated tuple members must unify at concrete shapes; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "initializer_annotation_mismatch"
+            DiagnosticId::InitializerAnnotationMismatch
         ),
         "initializer must match the concrete tuple annotation; errors: {errors:?}"
     );
@@ -433,18 +434,18 @@ fn generic_companion_variable_to_variable_consumer_stays_green() {
         "generic consumer binding companion shapes to its own size vars should typecheck; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index"
+            DiagnosticId::IncompatibleTensorIndex
         ),
         "variable-to-variable tuple annotation must unify; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "initializer_annotation_mismatch"
+            DiagnosticId::InitializerAnnotationMismatch
         ),
         "variable-to-variable tuple annotation must match its initializer; errors: {errors:?}"
     );
@@ -486,18 +487,18 @@ incipit {
         "concrete-primal companion call + consumer should stay fully green; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index"
+            DiagnosticId::IncompatibleTensorIndex
         ),
         "frozen form must not produce shape/index facts; errors: {errors:?}"
     );
     assert!(
-        !has_issue(
+        !has_diagnostic(
             errors,
             SemanticErrorKind::ArityMismatch,
-            "wrong_number_of_type_arguments"
+            DiagnosticId::WrongNumberOfTypeArguments
         ),
         "frozen form must not produce type-argument facts; errors: {errors:?}"
     );
@@ -515,10 +516,10 @@ fn generic_companion_wrong_arity_type_args_still_rejected() {
         let source = generic_companion_probe_source(call, "");
         let errors = analyze_errors(&source);
         assert!(
-            has_issue(
+            has_diagnostic(
                 &errors,
                 SemanticErrorKind::ArityMismatch,
-                "wrong_number_of_type_arguments"
+                DiagnosticId::WrongNumberOfTypeArguments
             ),
             "wrong-arity explicit type args must reject with wrong_number_of_type_arguments; call: {call}; errors: {errors:?}"
         );
@@ -543,9 +544,7 @@ incipit {
 
     let has_sem001 = errors.iter().any(|e| {
         e.kind == SemanticErrorKind::VariableUndefined
-            && e.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "unknown_identifier")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
     });
     assert!(has_sem001, "truly unknown names must still produce SEM001");
 }

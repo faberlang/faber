@@ -14,12 +14,13 @@ use crate::file_interface::{
 };
 use crate::test_support::args_have_no_legacy_message;
 use crate::{PassConfig, Primitive, SemanticErrorKind, analyze as semantic_analyze};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirAnnotationValue, HirItemKind};
 use radix_parser::parse;
 use radix_target::Target;
 use std::collections::BTreeMap;
 
-fn expect_issue(source: &str, issue: &str) {
+fn expect_diagnostic(source: &str, expected: DiagnosticId) {
     let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
@@ -29,17 +30,18 @@ fn expect_issue(source: &str, issue: &str) {
         .diagnostics
         .iter()
         .find(|err| {
-            err.kind == SemanticErrorKind::AnnotationInvalid
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
+            err.kind == SemanticErrorKind::AnnotationInvalid && err.diagnostic_id == Some(expected)
         })
-        .unwrap_or_else(|| panic!("expected issue {issue}, got {:?}", result.diagnostics));
+        .unwrap_or_else(|| {
+            panic!(
+                "expected diagnostic {expected:?}, got {:?}",
+                result.diagnostics
+            )
+        });
     assert!(args_have_no_legacy_message(&err.args));
 }
 
-fn expect_definition_issues(source: &str, expected: &[&str]) {
+fn expect_definition_ids(source: &str, expected: &[DiagnosticId]) {
     let lex_result = crate::test_support::lex_latin(source);
     let mut parsed = parse(lex_result);
     let program = parsed.program.expect("parse");
@@ -48,13 +50,7 @@ fn expect_definition_issues(source: &str, expected: &[&str]) {
     let actual: Vec<_> = result
         .diagnostics
         .iter()
-        .filter_map(|error| {
-            error
-                .args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.as_str())
-        })
+        .filter_map(|error| error.diagnostic_id)
         .collect();
     assert_eq!(actual, expected, "diagnostics={:?}", result.diagnostics);
 }
@@ -142,19 +138,19 @@ functio f() → vacuum {
 
 #[test]
 fn rejects_annotation_on_function() {
-    expect_issue(
+    expect_diagnostic(
         r"
 @ annotatio
 functio bad() → vacuum {
 }
 ",
-        "annotatio_misplaced",
+        DiagnosticId::AnnotatioMisplaced,
     );
 }
 
 #[test]
 fn rejects_duplicate_annotation_marker() {
-    expect_issue(
+    expect_diagnostic(
         r"
 @ annotatio
 @ annotatio
@@ -162,37 +158,37 @@ genus Meta {
     varia textus selector
 }
 ",
-        "annotatio_duplicate_marker",
+        DiagnosticId::AnnotatioDuplicateMarker,
     );
 }
 
 #[test]
 fn rejects_unknown_contract_application() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ MissingContract { selector = "x" }
 functio f() → vacuum {
 }
 "#,
-        "annotatio_unknown_contract",
+        DiagnosticId::AnnotatioUnknownContract,
     );
 }
 
 #[test]
 fn rejects_vertex_without_contract() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ vertex
 functio f() → vacuum {
 }
 "#,
-        "annotatio_unknown_contract",
+        DiagnosticId::AnnotatioUnknownContract,
     );
 }
 
 #[test]
 fn rejects_non_contract_record_as_annotation() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 genus Plain {
     varia textus name
@@ -202,13 +198,13 @@ genus Plain {
 functio f() → vacuum {
 }
 "#,
-        "annotatio_not_a_contract",
+        DiagnosticId::AnnotatioNotAContract,
     );
 }
 
 #[test]
 fn rejects_unknown_payload_field() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ annotatio
 genus Meta {
@@ -219,13 +215,13 @@ genus Meta {
 functio f() → vacuum {
 }
 "#,
-        "annotatio_unknown_field",
+        DiagnosticId::AnnotatioUnknownField,
     );
 }
 
 #[test]
 fn rejects_missing_required_field() {
-    expect_issue(
+    expect_diagnostic(
         r"
 @ annotatio
 genus Meta {
@@ -236,13 +232,13 @@ genus Meta {
 functio f() → vacuum {
 }
 ",
-        "annotatio_missing_field",
+        DiagnosticId::AnnotatioMissingField,
     );
 }
 
 #[test]
 fn rejects_type_mismatched_payload() {
-    expect_issue(
+    expect_diagnostic(
         r"
 @ annotatio
 genus Meta {
@@ -253,13 +249,13 @@ genus Meta {
 functio f() → vacuum {
 }
 ",
-        "annotatio_invalid_payload",
+        DiagnosticId::AnnotatioInvalidPayload,
     );
 }
 
 #[test]
 fn rejects_duplicate_payload_field() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ annotatio
 genus Meta {
@@ -270,13 +266,13 @@ genus Meta {
 functio f() → vacuum {
 }
 "#,
-        "annotatio_duplicate_field",
+        DiagnosticId::AnnotatioDuplicateField,
     );
 }
 
 #[test]
 fn rejects_contract_on_record_attachment() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ annotatio
 genus Meta {
@@ -287,7 +283,7 @@ genus Meta {
 genus Other {
 }
 "#,
-        "annotatio_invalid_attachment",
+        DiagnosticId::AnnotatioInvalidAttachment,
     );
 }
 
@@ -405,8 +401,8 @@ functio apply() → vacuum {
 }
 
 #[test]
-fn shared_field_uniqueness_diagnostics_keep_issue_args() {
-    expect_definition_issues(
+fn shared_field_uniqueness_diagnostics_keep_diagnostic_ids() {
+    expect_definition_ids(
         r"discretio Eventum {
     @ commune
     textus message
@@ -414,7 +410,7 @@ fn shared_field_uniqueness_diagnostics_keep_issue_args() {
     textus message
 }
 ",
-        &["duplicate_commune_field"],
+        &[DiagnosticId::DuplicateCommuneField],
     );
     let parsed = parse(crate::test_support::lex_latin(
         r"discretio Eventum {
@@ -426,10 +422,7 @@ fn shared_field_uniqueness_diagnostics_keep_issue_args() {
 ",
     ));
     assert!(parsed.errors.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "union_variant_redeclares_shared_field")
+        error.diagnostic_id == Some(DiagnosticId::ParseUnionVariantRedeclaresSharedField)
     }));
 }
 
@@ -455,24 +448,24 @@ genus Meta {
 fn rejects_retired_doc_family_bare() {
     // D7.5: `doc` was a dead compiler-owned family (no parser, lowering or
     // consumer); it now fails closed like any unregistered contract.
-    expect_issue(
+    expect_diagnostic(
         r"
 @ doc
 functio documented() → vacuum {
 }
 ",
-        "annotatio_unknown_contract",
+        DiagnosticId::AnnotatioUnknownContract,
     );
 }
 
 #[test]
 fn rejects_retired_doc_family_braced() {
-    expect_issue(
+    expect_diagnostic(
         r#"
 @ doc { textus = "prose" }
 functio documented() → vacuum {
 }
 "#,
-        "annotatio_unknown_contract",
+        DiagnosticId::AnnotatioUnknownContract,
     );
 }

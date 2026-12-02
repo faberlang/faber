@@ -9,9 +9,10 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-const ISSUE: &str = "ranged_list_policy_word";
+const EXPECTED: DiagnosticId = DiagnosticId::RangedListPolicyWord;
 
 fn analyze(source: &str, locale: &str) -> AnalyzedFixture {
     let mut config = PassConfig::for_target(Target::HirRust);
@@ -22,20 +23,20 @@ fn analyze(source: &str, locale: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_policy_word_around_a_list(locale: &str, source: &str, shape: &str) {
+fn assert_policy_word_around_a_list(locale: &str, source: &str, shape: DiagnosticId) {
     let fixture = analyze(source, locale);
-    let issues: Vec<_> = fixture
+    let ids: Vec<_> = fixture
         .diagnostics
         .iter()
-        .filter_map(|diag| diag.issue())
+        .filter_map(|diag| diag.diagnostic_id)
         .collect();
     assert!(
-        issues.contains(&ISSUE),
-        "{locale} {source:?} should name {ISSUE}: {issues:?}"
+        ids.contains(&EXPECTED),
+        "{locale} {source:?} should report {EXPECTED:?}: {ids:?}"
     );
     assert!(
-        !issues.contains(&shape),
-        "{locale} {source:?} should not name {shape}: {issues:?}"
+        !ids.contains(&shape),
+        "{locale} {source:?} should not report {shape:?}: {ids:?}"
     );
 }
 
@@ -44,7 +45,7 @@ fn english_saturating_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
         "main {\n    let saturating<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
-        "saturating_word_width_shape",
+        DiagnosticId::SaturatingWordWidthShape,
     );
 }
 
@@ -53,7 +54,7 @@ fn english_trapping_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
         "main {\n    let trapping<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
-        "trapping_word_width_shape",
+        DiagnosticId::TrappingWordWidthShape,
     );
 }
 
@@ -62,7 +63,7 @@ fn english_wrapping_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
         "main {\n    let wrapping<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
-        "modular_word_width_shape",
+        DiagnosticId::ModularWordWidthShape,
     );
 }
 
@@ -71,6 +72,6 @@ fn latin_saturatus_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "la",
         "incipit {\n    sit saturatus<lista<numerus>, 1 … 3> xs ← [1]\n    nota xs\n}\n",
-        "saturating_word_width_shape",
+        DiagnosticId::SaturatingWordWidthShape,
     );
 }

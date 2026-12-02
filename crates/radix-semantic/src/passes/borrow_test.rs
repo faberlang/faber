@@ -9,6 +9,7 @@ use crate::SemanticParamMode;
 use crate::test_support::args_have_no_legacy_message;
 use crate::test_support::test_span;
 use crate::{AccessMarker, FuncSig, ParamType, Primitive, SemanticError};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{
     HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction, HirItem, HirItemKind,
     HirLiteral, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
@@ -18,17 +19,11 @@ use radix_lexer::Interner;
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
-    issue: &str,
+    expected: DiagnosticId,
 ) -> &'a SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(expected))
         .expect("structured borrow diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -152,7 +147,11 @@ fn reports_use_after_move() {
     let result = analyze(&program, &Resolver::new(), &types, &Interner::new());
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    expect_structured_error(&errors, SemanticErrorKind::UseAfterMove, "use_after_move");
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::UseAfterMove,
+        DiagnosticId::SemanticUseAfterMove050,
+    );
 }
 
 #[test]
@@ -252,7 +251,7 @@ fn reports_mutable_borrow_conflict() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::MutableBorrowConflict,
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -490,7 +489,11 @@ fn reports_use_after_move_in_assignment_index() {
     let result = analyze(&program, &Resolver::new(), &types, &Interner::new());
     assert!(result.is_err());
     let errors = result.unwrap_err();
-    expect_structured_error(&errors, SemanticErrorKind::UseAfterMove, "use_after_move");
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::UseAfterMove,
+        DiagnosticId::SemanticUseAfterMove050,
+    );
 }
 
 #[test]
@@ -598,7 +601,7 @@ fn reports_reference_passed_to_in_position() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ModeMismatch,
-        "de_to_in_or_ex_position",
+        DiagnosticId::FromToInOrOwnPosition,
     );
 }
 
@@ -670,7 +673,7 @@ fn warns_when_in_parameter_is_never_mutated() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam),
-        "unused_mut_parameter",
+        DiagnosticId::UnusedMutParameter,
     );
 }
 
@@ -742,7 +745,7 @@ fn warns_when_from_parameter_is_never_consumed() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::Warning(WarningKind::UnusedMoveParam),
-        "unused_own_parameter",
+        DiagnosticId::UnusedOwnParameter,
     );
 }
 
@@ -869,7 +872,7 @@ fn analyze_modes_rejects_use_after_move_without_rust_lifetime() {
     expect_structured_error(
         &result.unwrap_err(),
         SemanticErrorKind::UseAfterMove,
-        "use_after_move",
+        DiagnosticId::SemanticUseAfterMove050,
     );
 }
 
@@ -991,7 +994,7 @@ fn reports_write_while_borrowed_via_mutating_method_call() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::MutableBorrowConflict,
-        "write_while_borrowed",
+        DiagnosticId::WriteWhileBorrowed,
     );
 }
 
@@ -1544,9 +1547,7 @@ incipit { }
     );
     assert!(
         result.diagnostics.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "assign_through_ref")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::AssignThroughRef)
         }),
         "missing assign_through_ref: {:?}",
         result.diagnostics
@@ -1675,7 +1676,7 @@ fn analyze_modes_rejects_mut_root_explicit_ref_conflict() {
     expect_structured_error(
         &result.unwrap_err(),
         SemanticErrorKind::MutableBorrowConflict,
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -1835,9 +1836,7 @@ main {
         .diagnostics
         .iter()
         .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "mutable_borrow_conflict")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MutableBorrowConflict)
         })
         .expect("mutable_borrow_conflict diagnostic");
     assert!(

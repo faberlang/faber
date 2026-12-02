@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Resolver, TypeTable};
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{Interner, Span};
 use radix_types::NumericWidth;
 
@@ -34,21 +35,28 @@ fn concrete_param_int_hir_lowering_and_refusals() {
             &Type::SizedNumeric(Primitive::Int, expected)
         );
     }
-    for (signed, width, issue) in [
-        (true, ShapeExpr::Literal(1), "param_int_invalid_width"),
-        (false, ShapeExpr::Literal(65), "param_int_invalid_width"),
-        (false, ShapeExpr::Infer, "param_int_extent_not_static"),
+    for (signed, width, expected) in [
+        (
+            true,
+            ShapeExpr::Literal(1),
+            DiagnosticId::ParamIntInvalidWidth,
+        ),
+        (
+            false,
+            ShapeExpr::Literal(65),
+            DiagnosticId::ParamIntInvalidWidth,
+        ),
+        (
+            false,
+            ShapeExpr::Infer,
+            DiagnosticId::ParamIntExtentNotStatic,
+        ),
     ] {
         let ty = lowerer.lower_type(&expr(signed, width));
         assert_eq!(lowerer.types.get(ty), &Type::Error);
         let errors = lowerer.take_errors();
         assert_eq!(errors.len(), 1);
-        assert!(
-            errors[0]
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        );
+        assert_eq!(errors[0].diagnostic_id, Some(expected));
     }
 }
 

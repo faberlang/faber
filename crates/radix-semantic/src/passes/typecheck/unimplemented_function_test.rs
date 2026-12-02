@@ -20,8 +20,6 @@ use crate::test_support::{self, AnalyzedFixture};
 use crate::{Primitive, SemanticParamMode};
 use radix_target::Target;
 
-const ISSUE: &str = "nondum_function_for_target";
-
 fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
     err.args
         .iter()
@@ -33,7 +31,11 @@ fn refusals(result: &AnalyzedFixture) -> Vec<&crate::SemanticError> {
     result
         .diagnostics
         .iter()
-        .filter(|err| err.is_error() && test_support::issue(err) == Some(ISSUE))
+        .filter(|err| {
+            err.is_error()
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::NondumFunctionForTarget)
+        })
         .collect()
 }
 

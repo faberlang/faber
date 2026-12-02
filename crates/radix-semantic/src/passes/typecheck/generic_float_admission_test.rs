@@ -1,6 +1,6 @@
 //! Admission tests for `float`-constrained generic type parameters.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn compile_en(source: &str) -> crate::test_support::AnalyzedFixture {
     let mut config = crate::PassConfig::base();
@@ -16,7 +16,7 @@ fn accepts_en(source: &str) {
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
 }
 
-fn rejects_single_sem011(source: &str, expected_issue: &str, rejected: &str, param: &str) {
+fn rejects_single_sem011(source: &str, expected_id: DiagnosticId, rejected: &str, param: &str) {
     let result = compile_en(source);
     assert!(
         !result.is_ok(),
@@ -36,12 +36,17 @@ fn rejects_single_sem011(source: &str, expected_issue: &str, rejected: &str, par
     let diag = errors[0];
     assert_eq!(diag.kind, crate::SemanticErrorKind::OperandTypesInvalid);
     assert_eq!(
-        diag.args,
-        vec![
-            DiagnosticArg::new("issue", expected_issue),
-            DiagnosticArg::new("rejected", rejected),
-            DiagnosticArg::new("param", param),
-        ]
+        diag.diagnostic_id,
+        Some(expected_id),
+        "diagnostic: {diag:?}"
+    );
+    assert!(
+        crate::test_support::has_arg(diag, "rejected", rejected),
+        "expected rejected={rejected} in diagnostic: {diag:?}"
+    );
+    assert!(
+        crate::test_support::has_arg(diag, "param", param),
+        "expected param={param} in diagnostic: {diag:?}"
     );
 }
 
@@ -81,7 +86,7 @@ main {
     let float x ← 3.5
     print id<float>(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "float",
         "F",
     );
@@ -95,7 +100,7 @@ main {
     let float x ← 3.5
     print id(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "float",
         "F",
     );
@@ -108,7 +113,7 @@ main {
 main {
     print 0
 }",
-        "float_param_default_not_float",
+        DiagnosticId::FloatParamDefaultNotFloat,
         "float",
         "F",
     );
@@ -121,7 +126,7 @@ main {
 main {
     print 0
 }",
-        "float_param_default_not_float",
+        DiagnosticId::FloatParamDefaultNotFloat,
         "float",
         "F",
     );
@@ -138,7 +143,7 @@ main {
     let i32 x ← 1
     print id<i32>(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "i32",
         "F",
     );
@@ -155,7 +160,7 @@ main {
     let i32 x ← 1
     print id(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "i32",
         "F",
     );
@@ -172,7 +177,7 @@ main {
     let trapping<f32> x ← 1.5
     print id<trapping<f32>>(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "trapping<f32>",
         "F",
     );
@@ -186,7 +191,7 @@ main {
     let saturating<f32> x ← 1.5
     print id(x)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "saturating<f32>",
         "F",
     );
@@ -236,7 +241,7 @@ fn outer<T>(T value) {
 main {
     outer(1)
 }",
-        "float_param_type_arg_not_float",
+        DiagnosticId::FloatParamTypeArgNotFloat,
         "T",
         "F",
     );
@@ -252,7 +257,7 @@ fn float_param_rejects_non_float_default_on_function_without_duplicate_at_call()
 main {
     print 0
 }",
-        "float_param_default_not_float",
+        DiagnosticId::FloatParamDefaultNotFloat,
         "i32",
         "F",
     );
@@ -266,7 +271,7 @@ main {
     let _ x ← zero()
     print x
 }",
-        "float_param_default_not_float",
+        DiagnosticId::FloatParamDefaultNotFloat,
         "i32",
         "F",
     );
@@ -282,7 +287,7 @@ fn float_param_rejects_non_float_default_on_genus_even_when_uncalled() {
 main {
     print 0
 }",
-        "float_param_default_not_float",
+        DiagnosticId::FloatParamDefaultNotFloat,
         "trapping<f32>",
         "F",
     );

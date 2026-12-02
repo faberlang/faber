@@ -6,8 +6,6 @@
 
 use crate::test_support::analyze_source_la;
 
-const ISSUE: &str = "filum_independence_unproven";
-
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
     assert!(result.success(), "{:?}", result.diagnostics);
@@ -18,7 +16,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -339,14 +340,23 @@ fn group_outer_composes_coordinates_and_nested_group_is_refused() {
     // the independence pass without opening that gate.
     for (body, both, expected) in [
         ("grid[[i, j]] ← row + col", false, None),
-        ("grid[[i, j]] ← row + col", true, Some("filum_group_nested")),
-        ("grid[[i, 0]] ← row + col", false, Some(ISSUE)),
+        (
+            "grid[[i, j]] ← row + col",
+            true,
+            Some(radix_diagnostics::DiagnosticId::LaneGroupNested),
+        ),
+        (
+            "grid[[i, 0]] ← row + col",
+            false,
+            Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven),
+        ),
     ] {
         let mut fixture = analyze_source_la(&nest(body));
-        if expected != Some(ISSUE) {
+        if expected != Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven) {
             assert!(fixture.success(), "{:?}", fixture.diagnostics);
         } else {
-            assert!(fixture.diagnostics.iter().any(|d| d.issue() == Some(ISSUE)));
+            assert!(fixture.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)));
         }
         let hir = fixture.result.hir.as_mut().expect("typed HIR");
         let mut set = SetGroups { count: 0, both };
@@ -358,18 +368,19 @@ fn group_outer_composes_coordinates_and_nested_group_is_refused() {
             &fixture.interner,
             Target::HirRust,
         );
-        if let Some(issue) = expected {
+        if let Some(id) = expected {
             assert!(
-                findings.iter().any(|f| f.issue() == Some(issue)),
+                findings.iter().any(|f| f.diagnostic_id == Some(id)),
                 "{findings:?}"
             );
         } else {
             assert!(findings.is_empty(), "{findings:?}");
         }
-        if expected == Some(ISSUE) {
+        if expected == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven) {
             assert!(
                 findings.iter().any(|f| {
-                    f.issue() == Some(ISSUE)
+                    f.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
                         && f.args.iter().any(|arg| {
                             arg.name == "reason" && arg.value == "write_not_own_coordinate"
                         })

@@ -15,11 +15,10 @@ use super::TypeChecker;
 
 use crate::{IndexExpr, Primitive, Resolver, SemanticErrorKind, Type, TypeTable};
 
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{Interner, Span};
 
 use radix_target::Target;
-
-const EXACT_EQ_ISSUE: &str = "equality_exact_types_required";
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -34,7 +33,7 @@ fn accepts(source: &str) {
     );
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
+fn rejects_with_id(source: &str, id: DiagnosticId) {
     let result = compile(source);
     assert!(
         !result.is_ok(),
@@ -45,8 +44,8 @@ fn rejects_with_issue(source: &str, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.is_error() && diag.issue() == Some(issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.is_error() && diag.diagnostic_id == Some(id)),
+        "expected diagnostic {id:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -113,7 +112,10 @@ fn scalar_index_eq_integer_rejects_with_sem010() {
         .iter()
         .find(|diag| diag.kind == SemanticErrorKind::TypeMismatch)
         .expect("s[i] ≡ 97 must produce a SEM010 TypeMismatch diagnostic");
-    assert_eq!(diag.issue(), Some(EXACT_EQ_ISSUE));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
+    );
 }
 
 /// Bare ascii is unbounded: 64-byte and 65-byte literals both typecheck.
@@ -134,9 +136,9 @@ fn ascii_literal_capacity_boundary() {
 /// the same payload remains legal for bare unbounded `ascii`.
 #[test]
 fn bounded_ascii_literal_rejects_payload_over_capacity() {
-    rejects_with_issue(
+    rejects_with_id(
         "incipit { sit ascii<magnitudo 8> too_long ← 'abcdefghi' nota too_long }",
-        "ascii_literal_too_long",
+        DiagnosticId::AsciiLiteralTooLong,
     );
     accepts(&format!(
         "incipit {{ sit ascii<magnitudo 8> fits ← '{}' nota fits }}",
@@ -172,21 +174,21 @@ incipit {
 }
 "#,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r#"incipit { sit textus<magnitudo 4> s ← "héllo" nota s }"#,
-        "textus_literal_too_long",
+        DiagnosticId::StringLiteralTooLong,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r#"incipit { sit textus<magnitudo 1> e ← "🚀✨" nota e }"#,
-        "textus_literal_too_long",
+        DiagnosticId::StringLiteralTooLong,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r#"functio f() → textus<magnitudo 2> { redde "abc" }"#,
-        "textus_literal_too_long",
+        DiagnosticId::StringLiteralTooLong,
     );
-    rejects_with_issue(
+    rejects_with_id(
         r#"incipit { sit textus<magnitudo _> s ← "hello" nota s }"#,
-        "expression_type_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
     );
 }
 
@@ -263,13 +265,13 @@ functio read_all(
 }
 "#,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(ascii a, numerus i) → littera { redde a.apud(i) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(textus<magnitudo 8> s, numerus i) → littera { redde s.apud(i) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -315,20 +317,20 @@ functio slice_all(
 }
 "#,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(textus s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(ascii s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(textus<magnitudo 8> s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
-    rejects_with_issue(
+    rejects_with_id(
         "functio f(ascii<magnitudo 8> s, numerus a, numerus b) → textus { redde s.sectio(a, b) }",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
 }

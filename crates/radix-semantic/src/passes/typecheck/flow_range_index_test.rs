@@ -162,7 +162,10 @@ functio k(tensor<f32, [4]> small, tensor<f32, [8]> big) → vacuum {
         crate::catalog_semantic::semantic_spec(errors[0].kind).code,
         "SEM011"
     );
-    assert_eq!(errors[0].issue(), Some("index_range_not_contained"));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::IndexRangeNotContained)
+    );
 }
 
 #[test]
@@ -783,7 +786,10 @@ functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 16> row) → f32 {
         crate::catalog_semantic::semantic_spec(errors[0].kind).code,
         "SEM011"
     );
-    assert_eq!(errors[0].issue(), Some("index_range_not_contained"));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::IndexRangeNotContained)
+    );
 }
 
 /// A witness-ended cell proves its own axis at any slot. The comparison is per
@@ -943,7 +949,7 @@ functio read_ranged(tensor<f32, [8]> table, exactus<i32, 0 ‥ 8> idx, varia ten
         !result
             .diagnostics
             .iter()
-            .any(|d| d.issue() == Some("unproven_kernel_index")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnprovenKernelIndex)),
         "contained ranged kernel index must not emit WARN033: {:?}",
         result.diagnostics
     );

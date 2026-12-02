@@ -512,7 +512,8 @@ fn mixed_hole_warnings(source: &str) -> Vec<String> {
         .iter()
         .filter(|err| {
             !err.is_error()
-                && test_support::issue(err) == Some("mixed_plain_numbered_template_holes")
+                && (err).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::MixedPlainNumberedTemplateHoles)
         })
         .map(|err| {
             assert_eq!(crate::semantic_spec(err.kind).code, "WARN035");

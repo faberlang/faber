@@ -1,7 +1,9 @@
 //! Typecheck probes for numeric value equality (`≅`, `≇`).
 
-const EXACT_EQ_ISSUE: &str = "equality_exact_types_required";
-const NUMERIC_VALUE_EQ_ISSUE: &str = "numeric_value_equality_operands_required";
+use radix_diagnostics::DiagnosticId;
+
+const EXACT_EQ_ID: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
+const NUMERIC_VALUE_EQ_ID: DiagnosticId = DiagnosticId::NumericValueEqualityOperandsRequired;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -9,7 +11,7 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
 
 enum ValueEqualityExpect {
     Accepts,
-    RejectsIssue(&'static str),
+    RejectsId(DiagnosticId),
 }
 
 struct ValueEqualityCase {
@@ -40,7 +42,7 @@ incipit {
     adfirma port ≡ count
 }
 ",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         ValueEqualityCase {
             name: "numerus_fractus_approx_accepts",
@@ -50,7 +52,7 @@ incipit {
         ValueEqualityCase {
             name: "numerus_fractus_exact_rejects",
             source: "incipit { si 1 ≡ 1.0 { nota \"bad\" } }",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         ValueEqualityCase {
             name: "fractus_approx_typechecks",
@@ -82,7 +84,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
     redde fine ≈ coarse
 }
 ",
-            expect: ValueEqualityExpect::RejectsIssue(NUMERIC_VALUE_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(NUMERIC_VALUE_EQ_ID),
         },
         ValueEqualityCase {
             name: "instans_cross_exact_rejects",
@@ -91,7 +93,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
     redde fine ≡ coarse
 }
 ",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         ValueEqualityCase {
             name: "ascii_textus_approx_accepts",
@@ -108,7 +110,7 @@ incipit {
     adfirma a ≈ a
 }
 "#,
-            expect: ValueEqualityExpect::RejectsIssue(NUMERIC_VALUE_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(NUMERIC_VALUE_EQ_ID),
         },
         // `≅`/`≇` lower to `Eq`/`NotEq`: whole-value equality on same-typed
         // non-numeric operands stays admitted.
@@ -135,12 +137,12 @@ incipit {
         ValueEqualityCase {
             name: "bivalens_approx_rejects",
             source: "incipit { adfirma verum ≈ falsum }",
-            expect: ValueEqualityExpect::RejectsIssue(NUMERIC_VALUE_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(NUMERIC_VALUE_EQ_ID),
         },
         ValueEqualityCase {
             name: "bivalens_fuzzy_not_eq_rejects",
             source: "incipit { adfirma verum ≉ falsum }",
-            expect: ValueEqualityExpect::RejectsIssue(NUMERIC_VALUE_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(NUMERIC_VALUE_EQ_ID),
         },
         ValueEqualityCase {
             name: "signed_unsigned_approx_accepts",
@@ -213,17 +215,17 @@ functio promoted(numerus left, u8 right) → bivalens {
         ValueEqualityCase {
             name: "i64_u64_exact_rejects",
             source: "incipit { adfirma 1 ∷ i64 ≡ 1 ∷ u64 }",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         ValueEqualityCase {
             name: "i64_f64_exact_rejects",
             source: "incipit { adfirma 1 ∷ i64 ≡ 1.0 ∷ f64 }",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         ValueEqualityCase {
             name: "u64_f64_exact_rejects",
             source: "incipit { adfirma 1 ∷ u64 ≡ 1.0 ∷ f64 }",
-            expect: ValueEqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
         },
     ]
 }
@@ -241,7 +243,7 @@ fn numeric_value_equality_matrix() {
                     result.diagnostics
                 );
             }
-            ValueEqualityExpect::RejectsIssue(issue) => {
+            ValueEqualityExpect::RejectsId(expected) => {
                 assert!(
                     !result.is_ok(),
                     "case {} should fail: {:?}",
@@ -249,11 +251,11 @@ fn numeric_value_equality_matrix() {
                     result.diagnostics
                 );
                 assert!(
-                    result.diagnostics.iter().any(|diag| diag
-                        .args
+                    result
+                        .diagnostics
                         .iter()
-                        .any(|arg| arg.name == "issue" && arg.value == issue)),
-                    "case {}: expected diagnostic issue {issue:?}, got: {:?}",
+                        .any(|diag| diag.diagnostic_id == Some(expected)),
+                    "case {}: expected diagnostic {expected:?}, got: {:?}",
                     case.name,
                     result.diagnostics
                 );

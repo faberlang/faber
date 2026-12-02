@@ -3,6 +3,7 @@
 
 use crate::SemanticError;
 use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn assert_ok_la(source: &str) {
     let result = analyze_source_la(source);
@@ -10,33 +11,31 @@ fn assert_ok_la(source: &str) {
     assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
 }
 
-fn assert_issue_la(source: &str, expected_issue: &str) {
+fn assert_diagnostic_la(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .any(|d| has_issue(d, expected_issue)),
-        "expected issue {expected_issue:?}, got: {:?}",
+            .any(|d| has_diagnostic(d, expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
 
-fn assert_only_issue_la(source: &str, expected_issue: &str) {
+fn assert_only_diagnostic_la(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
-    assert!(!errors.is_empty(), "expected issue {expected_issue}");
+    assert!(!errors.is_empty(), "expected diagnostic {expected:?}");
     assert!(
-        errors.iter().all(|d| has_issue(d, expected_issue)),
+        errors.iter().all(|d| has_diagnostic(d, expected)),
         "unexpected errors: {errors:?}"
     );
 }
 
-fn has_issue(diag: &SemanticError, expected: &str) -> bool {
-    diag.args
-        .iter()
-        .any(|arg| arg.name == "issue" && arg.value == expected)
+fn has_diagnostic(diag: &SemanticError, expected: DiagnosticId) -> bool {
+    diag.diagnostic_id == Some(expected)
 }
 
 #[test]
@@ -64,41 +63,41 @@ incipit {
 
 #[test]
 fn pure_rejects_host_io_and_ambient_effects() {
-    assert_issue_la(
+    assert_diagnostic_la(
         r#"
 functio clamosa(numerus x) purus → numerus {
     scribe x
     redde x
 }
 "#,
-        "pure_host_effect_forbidden",
+        DiagnosticId::PureHostEffectForbidden,
     );
 }
 
 #[test]
 fn pure_rejects_async_and_generator_posture() {
-    assert_issue_la(
+    assert_diagnostic_la(
         r#"
 functio asynchrona_pura() purus fiet → numerus {
     redde 1
 }
 "#,
-        "pure_async_forbidden",
+        DiagnosticId::PureAsyncForbidden,
     );
 
-    assert_issue_la(
+    assert_diagnostic_la(
         r#"
 functio fluens_pura() purus fiunt → numerus {
     cede 1
 }
 "#,
-        "pure_async_forbidden",
+        DiagnosticId::PureAsyncForbidden,
     );
 }
 
 #[test]
 fn pure_rejects_calling_impure_function_or_closure() {
-    assert_issue_la(
+    assert_diagnostic_la(
         r#"
 functio impura(numerus x) → numerus {
     scribe x
@@ -109,16 +108,16 @@ functio vocatrix(numerus x) purus → numerus {
     redde impura(x)
 }
 "#,
-        "pure_impure_call_forbidden",
+        DiagnosticId::PureImpureCallForbidden,
     );
 
-    assert_issue_la(
+    assert_diagnostic_la(
         r#"
 functio voca_clausuram(numerus x, (numerus) → numerus f) purus → numerus {
     redde f(x)
 }
 "#,
-        "pure_impure_call_forbidden",
+        DiagnosticId::PureImpureCallForbidden,
     );
 }
 
@@ -138,7 +137,7 @@ incipit {
     );
 
     // Unmarked closure capturing an outer local is rejected by default.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     sit numerus externus ← 10
@@ -146,7 +145,7 @@ incipit {
     sit numerus ? ← f(5)
 }
 ",
-        "closure_capture_forbidden",
+        DiagnosticId::ClosureCaptureForbidden,
     );
 
     // Opting in with `captura` permits capturing outer bindings.
@@ -255,7 +254,7 @@ incipit {
 
 #[test]
 fn default_closure_rejects_ego_even_through_nested_closure() {
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsa {
     sit numerus valor
@@ -264,9 +263,9 @@ genus Capsa {
     }
 }
 ",
-        "closure_capture_forbidden",
+        DiagnosticId::ClosureCaptureForbidden,
     );
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsa {
     sit numerus valor
@@ -275,7 +274,7 @@ genus Capsa {
     }
 }
 ",
-        "closure_capture_forbidden",
+        DiagnosticId::ClosureCaptureForbidden,
     );
     assert_ok_la(
         r"
@@ -291,14 +290,14 @@ genus Capsa {
 
 #[test]
 fn pure_rejects_impure_callable_field() {
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsa { sit (numerus) → numerus cb }
 functio voca(Capsa c) purus → numerus {
     redde c.cb(1)
 }
 ",
-        "pure_impure_call_forbidden",
+        DiagnosticId::PureImpureCallForbidden,
     );
     assert_ok_la(
         r"
@@ -400,7 +399,7 @@ main {}"#,
             readonly_result
                 .diagnostics
                 .iter()
-                .filter(|d| has_issue(d, "readonly_mutation_forbidden"))
+                .filter(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden))
                 .count(),
             2,
             "{:?}",
@@ -457,7 +456,7 @@ main {}"#,
             assert!(
                 diagnostics
                     .iter()
-                    .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+                    .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
                 "{diagnostics:?}"
             );
         }
@@ -471,7 +470,7 @@ main {}"#,
         let issues = result
             .diagnostics
             .iter()
-            .filter(|d| has_issue(d, "pure_impure_call_forbidden"))
+            .filter(|d| has_diagnostic(d, DiagnosticId::PureImpureCallForbidden))
             .count();
         assert_eq!(
             issues,
@@ -484,7 +483,7 @@ main {}"#,
                 .diagnostics
                 .iter()
                 .filter(|d| d.is_error())
-                .all(|d| has_issue(d, "pure_impure_call_forbidden")),
+                .all(|d| has_diagnostic(d, DiagnosticId::PureImpureCallForbidden)),
             "{:?}",
             result.diagnostics
         );
@@ -494,7 +493,7 @@ main {}"#,
 #[test]
 fn pure_closure_rejects_mutation_of_outer_captured_binding() {
     // Postfix increment of an outer `mut` binding (`↑` statement form).
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     varia numerus n ← 10
@@ -505,10 +504,10 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Plain assignment to an outer binding.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     varia numerus n ← 10
@@ -519,10 +518,10 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Indexed store into an outer list.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     varia lista<numerus> xs ← [10]
@@ -533,10 +532,10 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Field store through an outer binding.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsa { varia numerus valor }
 incipit {
@@ -548,10 +547,10 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Mutating method call on an outer list.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     varia lista<numerus> xs ← [10]
@@ -562,11 +561,11 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Mutating call on a locally declared receiver-writing method: even a
     // `purus` method that writes `ego` mutates the captured binding.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsulans {
     varia numerus valor
@@ -583,11 +582,11 @@ incipit {
     sit numerus ? ← g()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // A nested pure closure is one scope deeper than the enclosing closure's
     // locals: mutating those is still a capture mutation.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 functio externa() purus → numerus {
     varia numerus acc ← 0
@@ -599,9 +598,9 @@ functio externa() purus → numerus {
     redde acc
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 incipit {
     varia numerus n ← 10
@@ -615,7 +614,7 @@ incipit {
     sit numerus ? ← outer()
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
 }
 
@@ -639,7 +638,7 @@ incipit {{
 }}
 "
         );
-        assert_only_issue_la(&source, "pure_capture_mutation_forbidden");
+        assert_only_diagnostic_la(&source, DiagnosticId::PureCaptureMutationForbidden);
     }
     assert_ok_la(
         r"
@@ -675,7 +674,7 @@ fn pure_captured_mut_argument_corpus_rejects_both_calls() {
     assert!(
         errors
             .iter()
-            .all(|d| has_issue(d, "pure_capture_mutation_forbidden"))
+            .all(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden))
     );
 }
 
@@ -696,11 +695,11 @@ genus Capsa {{
 }}
 "
         );
-        assert_only_issue_la(&source, "pure_capture_mutation_forbidden");
+        assert_only_diagnostic_la(&source, DiagnosticId::PureCaptureMutationForbidden);
     }
     // A projection through ego and a nested pure closure still target the
     // method receiver, rather than a local of either closure.
-    assert_only_issue_la(
+    assert_only_diagnostic_la(
         r"
 genus Capsa {
     varia lista<numerus> valores
@@ -712,7 +711,7 @@ genus Capsa {
     }
 }
 ",
-        "pure_capture_mutation_forbidden",
+        DiagnosticId::PureCaptureMutationForbidden,
     );
     // Reading the receiver and mutating it outside a closure remain legal.
     assert_ok_la(
@@ -746,7 +745,7 @@ fn pure_captured_self_corpus_source_rejects_each_write() {
     assert!(
         errors
             .iter()
-            .all(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .all(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "unexpected errors: {errors:?}"
     );
 }
@@ -875,7 +874,7 @@ main {
         assert!(
             errors
                 .iter()
-                .all(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+                .all(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
             "{label}: unexpected errors: {errors:?}"
         );
     }
@@ -933,7 +932,7 @@ fn readonly_rejects_mutable_declaration_parameters() {
         "genus Lector { functio lege(varia numerus x) immutata → numerus { redde x } }",
         "implendum Lectum { functio lege(varia numerus x) immutata → numerus }",
     ] {
-        assert_issue_la(source, "readonly_mut_param_forbidden");
+        assert_diagnostic_la(source, DiagnosticId::ReadonlyMutParamForbidden);
     }
     assert_ok_la("functio inspice(varia numerus x) → numerus { redde x }");
     assert_ok_la("functio inspice(numerus x) immutata → numerus { redde x }");
@@ -955,7 +954,7 @@ fn readonly_rejects_unused_mutable_parameters_in_english() {
         .iter()
         .filter(|diag| {
             diag.kind == crate::SemanticErrorKind::TypeMismatch
-                && has_issue(diag, "readonly_mut_param_forbidden")
+                && has_diagnostic(diag, DiagnosticId::ReadonlyMutParamForbidden)
         })
         .collect();
     assert_eq!(errors.len(), 2, "diagnostics: {:?}", result.diagnostics);
@@ -968,14 +967,14 @@ fn readonly_rejects_mutable_axis_parameters() {
         "implendum Lectum { functio lege(axis varia numerus x) immutata → numerus }",
         "genus Lector { functio lege(axis varia numerus x) immutata → numerus { redde x } }",
     ] {
-        assert_issue_la(source, "readonly_mut_param_forbidden");
+        assert_diagnostic_la(source, DiagnosticId::ReadonlyMutParamForbidden);
     }
     let result = analyze_source_la("functio inspice(axis varia numerus x) → numerus { redde x }");
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|diag| has_issue(diag, "readonly_mut_param_forbidden"))
+            .any(|diag| has_diagnostic(diag, DiagnosticId::ReadonlyMutParamForbidden))
     );
 }
 
@@ -995,7 +994,7 @@ fn readonly_rejects_mutable_axis_parameter_in_english() {
             .diagnostics
             .iter()
             .any(|diag| diag.kind == crate::SemanticErrorKind::TypeMismatch
-                && has_issue(diag, "readonly_mut_param_forbidden")),
+                && has_diagnostic(diag, DiagnosticId::ReadonlyMutParamForbidden)),
         "diagnostics: {:?}",
         result.diagnostics
     );
@@ -1009,7 +1008,7 @@ fn readonly_rejects_parameter_and_receiver_writes_but_allows_locals() {
         "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ← 2 redde ego.valor } }",
         "genus Capsa { varia numerus valor functio muta() immutata → numerus { ego.valor ↑ redde ego.valor } }",
     ] {
-        assert_issue_la(source, "readonly_mutation_forbidden");
+        assert_diagnostic_la(source, DiagnosticId::ReadonlyMutationForbidden);
     }
     assert_ok_la(
         "functio inspice(numerus x) immutata → numerus { varia numerus y ← x y ↑ redde y }",
@@ -1045,7 +1044,7 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             "{source}: {diagnostics:?}"
         );
     }
@@ -1056,7 +1055,7 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
     assert!(
         diagnostics
             .iter()
-            .all(|d| !has_issue(d, "readonly_mutation_forbidden")),
+            .all(|d| !has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
         "{diagnostics:?}"
     );
     let diagnostics = analyze(
@@ -1067,7 +1066,7 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
 
 #[test]
 fn readonly_protects_parameter_captured_by_nested_closure() {
-    assert_issue_la(
+    assert_diagnostic_la(
         r"functio inspice(numerus x) immutata → numerus {
     sit () captura → numerus g ← () captura → numerus ∴ fac {
         x ↑
@@ -1075,7 +1074,7 @@ fn readonly_protects_parameter_captured_by_nested_closure() {
     }
     redde g()
 }",
-        "readonly_mutation_forbidden",
+        DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la(
         r"functio inspice(numerus x) immutata → numerus {
@@ -1109,7 +1108,7 @@ fn readonly_protects_reference_aliases() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             "{source}: {diagnostics:?}"
         );
     }
@@ -1133,7 +1132,7 @@ fn readonly_reference_rebind_respects_control_flow() {
         assert_eq!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             readonly_error,
             "{source}: {diagnostics:?}"
         );
@@ -1141,7 +1140,7 @@ fn readonly_reference_rebind_respects_control_flow() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "assign_through_ref"))
+                .any(|d| has_diagnostic(d, DiagnosticId::AssignThroughRef))
         );
     }
 }
@@ -1168,7 +1167,7 @@ fn readonly_tracks_loop_carried_reference_aliases() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             "{source}: {diagnostics:?}"
         );
     }
@@ -1202,7 +1201,7 @@ fn readonly_requires_receiver_contract() {
         assert_eq!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             rejected,
             "{source}: {diagnostics:?}"
         );
@@ -1222,18 +1221,18 @@ fn readonly_allows_async_and_local_mutation() {
 #[test]
 fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
     // An authored readonly closure refuses `mut` parameters even when unused.
-    assert_issue_la(
+    assert_diagnostic_la(
         "functio proba(numerus x) → numerus { sit () → numerus g ← (in numerus y) immutata → numerus ∴ y redde g() }",
-        "readonly_mut_param_forbidden",
+        DiagnosticId::ReadonlyMutParamForbidden,
     );
     // Param and outer-capture writes are refused; its own locals stay mutable.
-    assert_issue_la(
+    assert_diagnostic_la(
         "functio proba(numerus x) → numerus { sit () captura → numerus g ← () captura immutata → numerus ∴ fac { x ↑ redde x } redde g() }",
-        "readonly_mutation_forbidden",
+        DiagnosticId::ReadonlyMutationForbidden,
     );
-    assert_issue_la(
+    assert_diagnostic_la(
         "functio proba(numerus x) → numerus { sit () → numerus g ← (numerus y) immutata → numerus ∴ fac { y ← 2 redde y } redde g() }",
-        "readonly_mutation_forbidden",
+        DiagnosticId::ReadonlyMutationForbidden,
     );
     assert_ok_la(
         "functio proba(numerus x) → numerus { sit () captura → numerus g ← () captura immutata → numerus ∴ fac { varia numerus y ← x y ↑ redde y } redde g() }",
@@ -1277,7 +1276,7 @@ fn readonly_receiver_honors_interface_and_imported_contracts() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
         "{diagnostics:?}"
     );
 }
@@ -1308,7 +1307,7 @@ fn readonly_closure_tracks_captured_reference_aliases() {
         assert_eq!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             rejected,
             "{source}: {diagnostics:?}"
         );
@@ -1339,7 +1338,7 @@ fn readonly_closure_rejects_captured_reference_rebind_but_allows_local() {
         assert_eq!(
             diagnostics
                 .iter()
-                .any(|d| has_issue(d, "readonly_mutation_forbidden")),
+                .any(|d| has_diagnostic(d, DiagnosticId::ReadonlyMutationForbidden)),
             rejected,
             "{source}: {diagnostics:?}"
         );
@@ -1368,7 +1367,7 @@ fn pure_capture_storage_alias_and_fresh_rebind() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
 
@@ -1389,7 +1388,7 @@ fn pure_capture_storage_alias_and_fresh_rebind() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
 
@@ -1408,7 +1407,7 @@ fn pure_capture_storage_alias_and_fresh_rebind() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
 }
@@ -1435,7 +1434,7 @@ fn pure_capture_loop_carried_aliases() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
     let nested = source.replace("second.value ↑", "while true { second.value ↑ }");
@@ -1443,7 +1442,7 @@ fn pure_capture_loop_carried_aliases() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
     let local = source.replace("first ← outer", "first ← Holder { value = 3 }");
@@ -1537,7 +1536,7 @@ fn pure_rejects_loop_local_alias_declared_from_capture() {
     assert!(
         errors
             .iter()
-            .any(|d| has_issue(d, "pure_capture_mutation_forbidden")),
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
     );
 }

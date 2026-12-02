@@ -8,9 +8,8 @@
 //! because its nested twin is otherwise indistinguishable from authored
 //! `√ x.sqrt()`.
 
-use crate::test_support::{
-    AnalyzedFixture, analyze_ok_la, analyze_source_la, assert_accepts_la, issue,
-};
+use crate::test_support::{AnalyzedFixture, analyze_ok_la, analyze_source_la, assert_accepts_la};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirStatementKind};
 
 /// The return expression of the first function item.
@@ -47,13 +46,13 @@ fn assert_method_twin<'a>(
     receiver
 }
 
-/// First error diagnostic's `issue` argument.
-fn first_issue(source: &str) -> Option<String> {
+/// First error diagnostic's [`DiagnosticId`].
+fn first_diagnostic_id(source: &str) -> Option<DiagnosticId> {
     analyze_source_la(source)
         .diagnostics
         .iter()
         .filter(|diagnostic| diagnostic.is_error())
-        .find_map(|diagnostic| issue(diagnostic).map(str::to_owned))
+        .find_map(|diagnostic| diagnostic.diagnostic_id)
 }
 
 #[test]
@@ -125,15 +124,15 @@ fn radical_fourth_lowers_to_nested_sqrt() {
 
 #[test]
 fn radical_int_operand_inherits_sqrt_error() {
-    let glyph = first_issue("functio radix_int(numerus x) → f64 {\n    redde √ x\n}");
-    let method = first_issue("functio radix_int(numerus x) → f64 {\n    redde x.sqrt()\n}");
+    let glyph = first_diagnostic_id("functio radix_int(numerus x) → f64 {\n    redde √ x\n}");
+    let method = first_diagnostic_id("functio radix_int(numerus x) → f64 {\n    redde x.sqrt()\n}");
     assert_eq!(
         glyph, method,
         "the glyph inherits the authored method's receiver error"
     );
     assert_eq!(
-        glyph.as_deref(),
-        Some("unknown_method"),
+        glyph,
+        Some(DiagnosticId::UnknownMethod),
         "an integer receiver has no sqrt method"
     );
 }
@@ -180,8 +179,8 @@ fn absolute_word_on_an_integer_keeps_the_integer_method() {
 
 #[test]
 fn math_word_int_operand_inherits_the_method_error() {
-    let word = first_issue("functio f(numerus x) → f64 {\n    redde sin x\n}");
-    let method = first_issue("functio f(numerus x) → f64 {\n    redde x.sin()\n}");
+    let word = first_diagnostic_id("functio f(numerus x) → f64 {\n    redde sin x\n}");
+    let method = first_diagnostic_id("functio f(numerus x) → f64 {\n    redde x.sin()\n}");
     assert_eq!(
         word, method,
         "the word inherits the authored method's receiver error"
@@ -213,8 +212,9 @@ fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
 #[test]
 fn math_atom_rounds_into_a_decimal_slot_where_a_long_literal_cannot() {
     assert_accepts_la("functio f() → d64 {\n    redde π\n}");
-    let written = first_issue("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
-    assert_eq!(written.as_deref(), Some("decimal_literal_out_of_range"));
+    let written =
+        first_diagnostic_id("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
+    assert_eq!(written, Some(DiagnosticId::DecimalLiteralOutOfRange));
 }
 
 #[test]

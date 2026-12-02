@@ -19,10 +19,8 @@ fn interface_assoc_size_rows_lower_into_hir() {
     );
     assert!(
         !result.is_ok()
-            && result
-                .diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("interface_assoc_size_unsupported_not_yet")),
+            && result.diagnostics.iter().any(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet)),
         "associated size rows must be refused: {:?}",
         result.diagnostics
     );
@@ -95,7 +93,8 @@ fn mutable_int_is_not_a_dimension_witness() {
     );
     assert!(
         mutable.diagnostics.iter().any(|diag| {
-            diag.issue() == Some("annotation_extent_bare_value_name")
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::AnnotationExtentBareValueName)
                 && diag
                     .args
                     .iter()
@@ -132,10 +131,11 @@ fn size_decl_rejects_negative_literal() {
     let result =
         analyze_source_with_config("fn main() {\n    let size H ← -3\n    print H\n}\n", config);
     assert!(
-        result.diagnostics.iter().any(|diag| diag
-            .args
+        result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "size_lift_negative")),
+            .any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SizeLiftNegative)),
         "expected size_lift_negative, got: {:?}",
         result.diagnostics
     );
@@ -223,10 +223,8 @@ fn static_size_affine_extent_rejects_provably_negative() {
         config,
     );
     assert!(
-        result.diagnostics.iter().any(|diag| diag
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "size_lift_negative")),
+        result.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SizeLiftNegativeOperand)),
         "expected size_lift_negative at the N - 1 store, got: {:?}",
         result.diagnostics
     );

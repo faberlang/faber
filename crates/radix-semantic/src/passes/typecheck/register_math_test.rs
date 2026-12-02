@@ -5,11 +5,11 @@
 //! numeric element (with the host range rule refining an integer element) and
 //! every other member takes floats.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 use radix_types::MirMathFunction;
 
-const ISSUE_FLOAT_ELEMENT: &str = "tensor_math_float_element_required";
-const ISSUE_NUMERIC_ELEMENT: &str = "tensor_arithmetic_numeric_element_required";
+const ID_FLOAT_ELEMENT: DiagnosticId = DiagnosticId::TensorMathFloatElementRequired;
+const ID_NUMERIC_ELEMENT: DiagnosticId = DiagnosticId::TensorArithmeticNumericElementRequired;
 
 fn accepts(source: &str) {
     let result = crate::test_support::analyze_source_la(source);
@@ -20,18 +20,8 @@ fn accepts(source: &str) {
     );
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
-    let issue_arg = DiagnosticArg::new("issue", issue);
-    let errors: Vec<Vec<DiagnosticArg>> = crate::test_support::analyze_source_la(source)
-        .diagnostics
-        .iter()
-        .filter(|d| d.is_error())
-        .map(|d| d.args.clone())
-        .collect();
-    assert!(
-        errors.iter().any(|args| args.contains(&issue_arg)),
-        "expected issue `{issue}`, got: {errors:?}"
-    );
+fn rejects_with_id(source: &str, id: DiagnosticId) {
+    crate::test_support::assert_rejects_with_id_la(source, id);
 }
 
 #[test]
@@ -51,11 +41,11 @@ fn every_function_preserves_a_float_vector_type() {
 fn float_only_functions_reject_integer_lanes() {
     for function in MirMathFunction::ALL.into_iter().filter(|f| f.float_only()) {
         let name = function.latin_name();
-        rejects_with_issue(
+        rejects_with_id(
             &format!(
                 "functio lifted(vector<i32, magnitudo 3> x) → vector<i32, magnitudo 3> {{\n    redde x.{name}()\n}}"
             ),
-            ISSUE_FLOAT_ELEMENT,
+            ID_FLOAT_ELEMENT,
         );
     }
 }
@@ -71,17 +61,17 @@ fn absolute_takes_integer_lanes_and_range_types_them() {
         "functio lifted(vector<u8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.abs()\n}",
     );
     // A float-only member still refuses the integer lanes.
-    rejects_with_issue(
+    rejects_with_id(
         "functio lifted(vector<i8, magnitudo 3> x) → vector<u8, magnitudo 3> {\n    redde x.sqrt()\n}",
-        ISSUE_FLOAT_ELEMENT,
+        ID_FLOAT_ELEMENT,
     );
 }
 
 #[test]
 fn non_numeric_lanes_refuse_the_lift() {
-    rejects_with_issue(
+    rejects_with_id(
         "functio lifted(vector<bivalens, magnitudo 2> x) → vector<bivalens, magnitudo 2> {\n    redde x.abs()\n}",
-        ISSUE_NUMERIC_ELEMENT,
+        ID_NUMERIC_ELEMENT,
     );
 }
 
@@ -99,11 +89,11 @@ fn every_function_preserves_a_float_matrix_type() {
 fn float_only_functions_reject_integer_matrix_cells() {
     for function in MirMathFunction::ALL.into_iter().filter(|f| f.float_only()) {
         let name = function.latin_name();
-        rejects_with_issue(
+        rejects_with_id(
             &format!(
                 "functio lifted(matrix<i32, [2, 2]> x) → matrix<i32, [2, 2]> {{\n    redde x.{name}()\n}}"
             ),
-            ISSUE_FLOAT_ELEMENT,
+            ID_FLOAT_ELEMENT,
         );
     }
 }
@@ -113,8 +103,8 @@ fn absolute_takes_integer_matrix_cells_and_range_types_them() {
     // The host range rule gives `absolutum` the same element refinement the
     // tensor lift has: an `i8` matrix's cells hold `|x|` in `u8`.
     accepts("functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.abs()\n}");
-    rejects_with_issue(
+    rejects_with_id(
         "functio lifted(matrix<i8, [2, 2]> x) → matrix<u8, [2, 2]> {\n    redde x.sqrt()\n}",
-        ISSUE_FLOAT_ELEMENT,
+        ID_FLOAT_ELEMENT,
     );
 }

@@ -10,6 +10,7 @@
 
 use crate::test_support::args_have_no_legacy_message;
 use crate::{PassConfig, RadixLane, RadixLaneMetadata, SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program, walk_stmt};
 use radix_hir::{
     HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirLocal, HirModule, HirStatement,
@@ -56,12 +57,14 @@ fn assert_no_typecheck_error(diagnostics: &[SemanticError]) {
 /// (`immutable_second_assignment`). Neither can skip the AIR passes.
 fn is_post_air_only(err: &SemanticError) -> bool {
     matches!(
-        (err.kind, err.issue()),
-        (SemanticErrorKind::ModeMismatch, Some("tensor_view_escape"))
-            | (
-                SemanticErrorKind::ImmutableAssignment,
-                Some("immutable_second_assignment")
-            )
+        (err.kind, err.diagnostic_id),
+        (
+            SemanticErrorKind::ModeMismatch,
+            Some(DiagnosticId::TensorViewEscape)
+        ) | (
+            SemanticErrorKind::ImmutableAssignment,
+            Some(DiagnosticId::ImmutableSecondAssignment)
+        )
     )
 }
 
@@ -75,14 +78,10 @@ fn air_errors(source: &str) -> Vec<SemanticError> {
         .collect()
 }
 
-fn expect_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a SemanticError {
+fn expect_diagnostic<'a>(errors: &'a [SemanticError], expected: DiagnosticId) -> &'a SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.diagnostic_id == Some(expected))
         .expect("structured AIR diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -95,9 +94,7 @@ fn expect_decline_reason<'a>(errors: &'a [SemanticError], causa: &str) -> &'a Se
     let err = errors
         .iter()
         .find(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
                 && err
                     .args
                     .iter()
@@ -546,10 +543,7 @@ fn concrete_range_loop_admits_after_unroll() {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::AirPurityViolation
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         })
         .collect();
     assert!(
@@ -633,10 +627,7 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::AirPurityViolation
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         })
         .collect();
     assert!(
@@ -644,7 +635,7 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
         "failure-lane body must still unroll: {:?}",
         result.diagnostics
     );
-    expect_issue(&result.diagnostics, "iace");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::Throw);
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(!has_itera(hir), "unrolled failure body must not keep Itera");
     assert!(
@@ -673,7 +664,7 @@ functio too_wide(tensor<f32, [4]> x) → f32 {
 "#,
     );
     expect_decline_reason(&errors, "budget");
-    expect_issue(&errors, "itera_loop");
+    expect_diagnostic(&errors, DiagnosticId::ForLoopLoop);
 }
 
 #[test]
@@ -932,10 +923,7 @@ functio bounded_sum() → vacuum {
     );
     assert!(
         air_errors_from(&result).iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "full bounded lista must not decline its itera loop: {:?}",
         result.diagnostics
@@ -966,10 +954,7 @@ functio bounded_chain() → vacuum ⇥ textus {
     );
     assert!(
         air_errors_from(&result).iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "inference-chained full bounded lista must not decline its itera loop: {:?}",
         result.diagnostics
@@ -1006,10 +991,7 @@ functio bounded_sum_8() → vacuum {
     );
     assert!(
         air_errors_from(&result).iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "full 8-slot bounded lista must not decline its itera loop: {:?}",
         result.diagnostics
@@ -1078,10 +1060,7 @@ impl HirVisitor for GatherTys {
 fn assert_no_itera_decline(result: &crate::SemanticResult, why: &str) {
     assert!(
         air_errors_from(result).iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "{why}: {:?}",
         result.diagnostics
@@ -1279,10 +1258,7 @@ functio reduce_tensor(tensor<f32, [4]> x) → f32 {
     );
     assert!(
         result.diagnostics.iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "the pre-purity unroll pass must not decline an ARC-3 intrinsic: {:?}",
         result.diagnostics
@@ -1321,7 +1297,7 @@ functio causal(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
         "causal index-dependent body must not decline: {:?}",
         result.diagnostics
     );
-    expect_issue(&result.diagnostics, "iace");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::Throw);
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
         !has_itera(hir),
@@ -1366,7 +1342,7 @@ functio triangular(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
         "triangular i * 2 + j body must not decline: {:?}",
         result.diagnostics
     );
-    expect_issue(&result.diagnostics, "iace");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::Throw);
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
         !has_itera(hir),
@@ -1398,12 +1374,12 @@ functio ragged(lista<lista<f32>> pairs) → f32 {
     // the AIR purity pass is skipped (S03-9: it would read unreliable
     // types), so the decline is the arity error alone — no `itera_loop`
     // stacked on top.
-    expect_issue(&result.diagnostics, "itera_apud_arity_mismatch");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::ForLoopApudArityMismatch);
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|err| err.issue() == Some("itera_loop")),
+            .any(|err| err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)),
         "purity decline must not stack on the failed typecheck: {:?}",
         result.diagnostics
     );
@@ -1432,9 +1408,7 @@ functio mixed(tensor<f32, [40]> x) → f32 {
     let declined: Vec<_> = air_errors_from(&result)
         .into_iter()
         .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
                 && err.args.iter().any(|arg| arg.name == "causa")
         })
         .collect();
@@ -1525,7 +1499,7 @@ functio nested_sum(tensor<f32, [2, 3]> x) → f32 ⇥ textus {
         "apud x itera ab nest must admit within budget (no decline): {:?}",
         result.diagnostics
     );
-    expect_issue(&result.diagnostics, "iace");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::Throw);
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(!has_itera(hir), "admitted nest must be fully erased");
     assert!(
@@ -1634,7 +1608,7 @@ functio nested_apud(tensor<f32, [2, 3]> x, tensor<f32, [4]> y) → f32 ⇥ textu
         "apud x apud nest must admit within budget (no decline): {:?}",
         result.diagnostics
     );
-    expect_issue(&result.diagnostics, "iace");
+    expect_diagnostic(&result.diagnostics, DiagnosticId::Throw);
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(!has_itera(hir), "admitted apud x apud nest must be erased");
     let mut steps = CountBinaryInits(0);
@@ -1785,9 +1759,7 @@ functio too_many(tensor<f32, [8]> x) → f32 {
     let declined: Vec<_> = air_errors_from(&result)
         .into_iter()
         .filter(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
                 && err.args.iter().any(|arg| arg.name == "causa")
         })
         .collect();
@@ -1858,10 +1830,7 @@ functio nested_lista(tensor<f32, [4]> x) → f32 {
     );
     assert!(
         air_errors_from(&result).iter().all(|error| {
-            !error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            error.diagnostic_id != Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
         }),
         "apud x Route A nest must admit within budget: {:?}",
         result.diagnostics
@@ -1894,7 +1863,15 @@ functio grid(numerus m, numerus n) → numerus {
         !result
             .diagnostics
             .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+            .any(|error| error.kind == SemanticErrorKind::LoweringError),
+        "nested clauses must reach AIR unroll without lowering refusal: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|error| error.kind == SemanticErrorKind::AirPurityViolation),
         "nested clauses must reach AIR unroll: {:?}",
         result.diagnostics
     );
@@ -1913,8 +1890,8 @@ functio grid(numerus m, numerus n) → vacuum {
         !result
             .diagnostics
             .iter()
-            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
-        "nested clauses must reach ordinary checking: {:?}",
+            .any(|error| error.kind == SemanticErrorKind::LoweringError),
+        "nested clauses must reach ordinary checking without lowering refusal: {:?}",
         result.diagnostics
     );
 }

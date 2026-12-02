@@ -341,8 +341,8 @@ incipit {
     assert_eq!(errors.len(), 1, "errors: {errors:?}");
     assert_eq!(errors[0].kind, SemanticErrorKind::OperandTypesInvalid);
     assert_eq!(
-        errors[0].issue(),
-        Some("numeric_param_cross_module_unspecialized")
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::NumericParamCrossModuleUnspecialized)
     );
 }
 
@@ -381,8 +381,8 @@ incipit {
     assert_eq!(errors.len(), 1, "errors: {errors:?}");
     assert_eq!(errors[0].kind, SemanticErrorKind::OperandTypesInvalid);
     assert_eq!(
-        errors[0].issue(),
-        Some("numeric_param_cross_module_unspecialized")
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::NumericParamCrossModuleUnspecialized)
     );
 }
 
@@ -572,9 +572,7 @@ functio caller(w4 a) → u32 {
     .expect_err("w4 -> u32 must fail at specialization");
     assert!(
         errors.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "bits_conversion_width_mismatch")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
         }),
         "expected bits_conversion_width_mismatch, got: {errors:?}"
     );
@@ -657,9 +655,7 @@ functio caller(de p2 a) → lista<w32, magnitudo 32> {
     .expect_err("p2 -> list<w32, size 32> must fail at specialization");
     assert!(
         errors.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "bits_conversion_width_mismatch")
+            err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
         }),
         "expected bits_conversion_width_mismatch, got: {errors:?}"
     );
@@ -805,8 +801,8 @@ functio caller({actual} x) → lista<MyBits, magnitudo {capacity}> {{
             assert!(
                 errors.iter().any(
                     |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                        && err.args.iter().any(|arg| arg.name == "issue"
-                            && arg.value == "bits_conversion_width_mismatch")
+                        && err.diagnostic_id
+                            == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
                 ),
                 "{source}: {errors:?}"
             );
@@ -849,8 +845,8 @@ functio caller({actual} x) {{
             assert!(
                 errors.iter().any(
                     |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                        && err.args.iter().any(|arg| arg.name == "issue"
-                            && arg.value == "bits_conversion_width_mismatch")
+                        && err.diagnostic_id
+                            == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
                 ),
                 "{source}: {errors:?}"
             );
@@ -873,10 +869,8 @@ functio convert<verbum T>(T x) {
         fixture.diagnostics.iter().any(|err| matches!(
             err.kind,
             SemanticErrorKind::ConversionInvalid
-        ) && err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "conversio_via_target_takes_no_hint")),
+        ) && err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ConversionViaTargetTakesNoHint)),
         "{:?}",
         fixture.diagnostics
     );
@@ -916,8 +910,8 @@ functio caller(lista<OtherBits, magnitudo {capacity}> x) → {actual} {{
             assert!(
                 errors.iter().any(
                     |err| matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                        && err.args.iter().any(|arg| arg.name == "issue"
-                            && arg.value == "bits_conversion_width_mismatch")
+                        && err.diagnostic_id
+                            == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)
                 ),
                 "{source}: {errors:?}"
             );
@@ -1003,11 +997,8 @@ fn aliased_bounded_elements_checked_in_both_directions() {
                         checker.errors.iter().any(|err| matches!(
                             err.kind,
                             SemanticErrorKind::ConversionInvalid
-                        ) && err
-                            .args
-                            .iter()
-                            .any(|arg| arg.name == "issue"
-                                && arg.value == "bits_conversion_width_mismatch")),
+                        ) && err.diagnostic_id
+                            == Some(radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch)),
                         "page={page} element={element_width} reverse={reverse}: {:?}",
                         checker.errors
                     );
@@ -1231,7 +1222,10 @@ incipit {
             assert!(
                 errors.iter().any(|err| {
                     matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                        && err.issue() == Some("conversio_via_policy_param_mismatch")
+                        && err.diagnostic_id
+                            == Some(
+                                radix_diagnostics::DiagnosticId::ConversionViaPolicyParamMismatch,
+                            )
                         && err
                             .args
                             .iter()
@@ -1277,7 +1271,10 @@ functio parse_in_trap<via R>(textus s) {
         assert!(
             fixture.diagnostics.iter().any(|err| {
                 matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                    && err.issue() == Some("conversio_via_policy_param_inferred_sink")
+                    && err.diagnostic_id
+                        == Some(
+                            radix_diagnostics::DiagnosticId::ConversionViaPolicyParamInferredSink,
+                        )
             }),
             "{label}: expected SEM016 conversio_via_policy_param_inferred_sink, got {:?}",
             fixture.diagnostics
@@ -1313,7 +1310,8 @@ functio bad<via Bits>(f32 x) → u32 {
     assert!(
         fixture.diagnostics.iter().any(|err| {
             matches!(err.kind, SemanticErrorKind::ConversionInvalid)
-                && err.issue() == Some("conversio_via_bits_retired")
+                && err.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ConversionViaBitsRetired)
         }),
         "expected conversio_via_bits_retired, got {:?}",
         fixture.diagnostics

@@ -28,24 +28,26 @@
 //!         -1 through `as i64`, so < / ≽ match the runner's sign-boundary
 //!         verdicts exactly.
 
+use radix_diagnostics::DiagnosticId;
+
 use crate::test_support;
 
-const EXACT_EQ: &str = "equality_exact_types_required";
-const ARITH_U64_SIGNED: &str = "u64_signed_arithmetic_requires_conversion";
-const ARITH_FAMILY_CROSSING: &str = "numeric_family_crossing_requires_conversio";
+const EXACT_EQ: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
+const ARITH_U64_SIGNED: DiagnosticId = DiagnosticId::U64SignedArithmeticRequiresConversion;
+const ARITH_FAMILY_CROSSING: DiagnosticId = DiagnosticId::NumericFamilyCrossingRequiresConversion;
 
 const fn join() -> Pin {
     Pin::Join
 }
 
-const fn reject(issue: &'static str) -> Pin {
-    Pin::Reject(issue)
+const fn reject(id: DiagnosticId) -> Pin {
+    Pin::Reject(id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pin {
     Join,
-    Reject(&'static str),
+    Reject(DiagnosticId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,11 +293,11 @@ fn gate_law_table_is_total() {
         for (family, pin) in FAMILIES.iter().zip(row) {
             match pin {
                 Pin::Join => joins += 1,
-                Pin::Reject(issue) => {
+                Pin::Reject(id) => {
                     rejects += 1;
                     assert!(
-                        !issue.is_empty(),
-                        "{op:?} × {family:?}: reject pin must name an issue"
+                        !id.code().is_empty(),
+                        "{op:?} × {family:?}: reject pin must name a DiagnosticId"
                     );
                 }
             }
@@ -305,7 +307,7 @@ fn gate_law_table_is_total() {
 }
 
 /// Live reprobe: every cell's probe must meet its pin against the current
-/// gate arms — a join analyzes clean, a rejection fails with the named issue.
+/// gate arms — a join analyzes clean, a rejection fails with the named DiagnosticId.
 #[test]
 fn gate_law_cells_reprobe_live_gate() {
     for (op, row) in OPS.iter().zip(TABLE) {
@@ -313,8 +315,8 @@ fn gate_law_cells_reprobe_live_gate() {
             let source = probe(*op, *family);
             match pin {
                 Pin::Join => test_support::assert_accepts_la(&source),
-                Pin::Reject(issue) => {
-                    test_support::assert_rejects_with_issue_la(&source, issue);
+                Pin::Reject(id) => {
+                    test_support::assert_rejects_with_id_la(&source, id);
                 }
             }
         }

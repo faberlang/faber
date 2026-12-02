@@ -4,8 +4,9 @@
 //! empty-pop `T ∪ nihil` result, belongs to C2/C4. These tests only prove that
 //! the type declarations lower to distinct unbounded/bounded semantic kinds.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 use crate::{IndexExpr, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::HirItemKind;
 
 #[test]
@@ -44,7 +45,10 @@ fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     values.appende("top")
 }"#,
     ] {
-        assert_rejects_with_issue_la(source, "failable_call_requires_handler");
+        assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
+        );
     }
     crate::test_support::assert_accepts_la(
         r"functio queue_pop(varia queue<numerus, magnitudo 2> q) → numerus ∪ nihil {
@@ -61,33 +65,33 @@ functio stack_pop(varia stack<textus, magnitudo 2> s) → textus ∪ nihil {
 
 #[test]
 fn queue_stack_pair_multiply_and_divide_require_the_glyphs() {
-    for (source, issue) in [
+    for (source, expected) in [
         (
             "functio f(queue<numerus> a, queue<numerus> b) → queue<numerus> { redde a * b }",
-            "queue_stack_multiply_requires_glyph",
+            DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
             "functio f(queue<numerus> a, queue<numerus> b) → queue<numerus> { redde a / b }",
-            "queue_stack_divide_requires_glyph",
+            DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
         (
             "functio f(stack<numerus> a, stack<numerus> b) → stack<numerus> { redde a * b }",
-            "queue_stack_multiply_requires_glyph",
+            DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
             "functio f(stack<numerus> a, stack<numerus> b) → stack<numerus> { redde a / b }",
-            "queue_stack_divide_requires_glyph",
+            DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
         (
             "functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → queue<numerus, magnitudo 2> { redde a * b }",
-            "queue_stack_multiply_requires_glyph",
+            DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
             "functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 4> b) → stack<numerus, magnitudo 4> { redde a / b }",
-            "queue_stack_divide_requires_glyph",
+            DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
     ] {
-        crate::test_support::assert_rejects_with_issue_la(source, issue);
+        assert_rejects_with_id_la(source, expected);
     }
 }
 
@@ -123,21 +127,21 @@ functio stack_bounded(stack<numerus, magnitudo 2> a, stack<numerus, magnitudo 7>
 
 #[test]
 fn queue_stack_hadamard_rejects_mixed_kinds_scalars_and_non_numeric_elements() {
-    for (source, issue) in [
+    for (source, expected) in [
         (
             "functio f(queue<numerus> q, stack<numerus> s) → queue<numerus> { redde q ⊙ s }",
-            "glyph_operands_unsupported",
+            DiagnosticId::GlyphOperandsUnsupported,
         ),
         (
             "functio f(queue<numerus> q) → queue<numerus> { redde q ⊙ 2 }",
-            "glyph_operands_unsupported",
+            DiagnosticId::GlyphOperandsUnsupported,
         ),
         (
             "functio f(queue<textus> q, queue<textus> r) → queue<textus> { redde q ⊙ r }",
-            "glyph_op_numeric_element_required",
+            DiagnosticId::GlyphOpNumericElementRequired,
         ),
     ] {
-        crate::test_support::assert_rejects_with_issue_la(source, issue);
+        assert_rejects_with_id_la(source, expected);
     }
 }
 
@@ -179,20 +183,19 @@ fn queue_stack_arithmetic_rejects_mixed_kinds_and_non_numeric_elements() {
         "functio mixed(queue<numerus> q, stack<numerus> s) → queue<numerus> { redde q + s }",
         "functio text_queue(queue<textus> q, queue<textus> r) → queue<textus> { redde q + r }",
     ] {
-        crate::test_support::assert_rejects_with_issue_la(
+        crate::test_support::assert_rejects_with_id_la(
             source,
-            "numeric_queue_stack_operator_law",
+            radix_diagnostics::DiagnosticId::NumericQueueStackOperatorLaw,
         );
     }
 }
 
 #[test]
 fn queue_stack_arithmetic_diagnostic_is_localized_in_en_and_la() {
-    let diagnostic = radix_diagnostics::Diagnostic::error("SEM011")
-        .with_code("SEM011")
-        .with_arg("issue", "numeric_queue_stack_operator_law")
-        .with_arg("collection", "queue")
-        .with_arg("operator", "+");
+    let diagnostic =
+        radix_diagnostics::Diagnostic::from_id_bridged(DiagnosticId::NumericQueueStackOperatorLaw)
+            .with_arg("collection", "queue")
+            .with_arg("operator", "+");
     for (locale, expected) in [
         (
             "en",

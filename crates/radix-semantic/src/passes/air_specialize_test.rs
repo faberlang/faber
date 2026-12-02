@@ -860,7 +860,10 @@ fn unmatched_policy_dispatch_fails_closed_without_synthesizing_empty_block() {
     };
     let errors = report.unmatched_policy_dispatch_errors();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0].issue(), Some("policy_arg_outside_domain"));
+    assert_eq!(
+        errors[0].diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::PolicyArgOutsideDomain)
+    );
     assert_eq!(errors[0].span, dispatch_span);
 }
 

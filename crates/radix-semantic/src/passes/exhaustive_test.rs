@@ -23,12 +23,14 @@ use radix_hir::{
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
+    expected: radix_diagnostics::DiagnosticId,
     expected_args: &[(&str, &str)],
 ) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
             err.kind == kind
+                && err.diagnostic_id == Some(expected)
                 && expected_args.iter().all(|(name, value)| {
                     err.args
                         .iter()
@@ -196,7 +198,8 @@ fn reports_non_exhaustive_match() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::NonExhaustiveMatch,
-        &[("issue", "missing_variants")],
+        radix_diagnostics::DiagnosticId::MissingVariants,
+        &[],
     );
 }
 
@@ -226,7 +229,8 @@ fn reports_duplicate_variant_pattern() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::PatternDuplicate,
-        &[("issue", "duplicate_variant")],
+        radix_diagnostics::DiagnosticId::DuplicateVariant,
+        &[],
     );
 }
 
@@ -280,7 +284,8 @@ fn reports_duplicate_literal_through_alias_patterns() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::PatternDuplicate,
-        &[("issue", "duplicate_literal"), ("value", "1")],
+        radix_diagnostics::DiagnosticId::DuplicateLiteral,
+        &[("value", "1")],
     );
 }
 
@@ -310,7 +315,8 @@ fn reports_unreachable_after_wildcard() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::UnreachablePattern,
-        &[("issue", "after_catchall")],
+        radix_diagnostics::DiagnosticId::AfterCatchall,
+        &[],
     );
 }
 
@@ -363,7 +369,8 @@ fn warns_when_wildcard_absorbs_nullable_constituent() {
         SemanticErrorKind::Warning(WarningKind::WildcardAbsorbsNull),
         // The null-arm word is resolved from the locale pack's `[types] nihil`
         // surface at render time (D23.2), so it is not a literal arg.
-        &[("issue", "wildcard_absorbs_null"), ("casu", "casu")],
+        radix_diagnostics::DiagnosticId::WildcardAbsorbsNull,
+        &[("casu", "casu")],
     );
 }
 
@@ -526,7 +533,8 @@ fn all_rejects_wildcard_catchall() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::OmniaForbidsCatchall,
-        &[("issue", "catchall_arm"), ("keyword", "omnia")],
+        radix_diagnostics::DiagnosticId::CatchallArm,
+        &[("keyword", "omnia")],
     );
 }
 
@@ -555,7 +563,8 @@ fn all_rejects_binding_catchall() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::OmniaForbidsCatchall,
-        &[("issue", "catchall_arm"), ("keyword", "omnia")],
+        radix_diagnostics::DiagnosticId::CatchallArm,
+        &[("keyword", "omnia")],
     );
 }
 
@@ -578,7 +587,8 @@ fn all_rejects_non_enum_scrutinee() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::OmniaRequiresEnum,
-        &[("issue", "enum_scrutinee"), ("keyword", "omnia")],
+        radix_diagnostics::DiagnosticId::EnumScrutinee,
+        &[("keyword", "omnia")],
     );
 }
 
@@ -600,7 +610,8 @@ fn all_rejects_multi_scrutinee() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::OmniaRequiresEnum,
-        &[("issue", "single_enum_scrutinee"), ("keyword", "omnia")],
+        radix_diagnostics::DiagnosticId::SingleEnumScrutinee,
+        &[("keyword", "omnia")],
     );
 }
 
@@ -625,7 +636,8 @@ fn all_still_reports_missing_variants() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::NonExhaustiveMatch,
-        &[("issue", "missing_variants")],
+        radix_diagnostics::DiagnosticId::MissingVariants,
+        &[],
     );
 }
 
@@ -659,7 +671,8 @@ fn all_rejects_mixed_variant_wildcard_arm() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::OmniaForbidsCatchall,
-        &[("issue", "catchall_arm"), ("keyword", "omnia")],
+        radix_diagnostics::DiagnosticId::CatchallArm,
+        &[("keyword", "omnia")],
     );
 }
 
@@ -900,11 +913,11 @@ fn union_probe_diagnostics(source: &str) -> Vec<crate::SemanticError> {
         .clone()
 }
 
-fn union_probe_error_issues(source: &str) -> Vec<String> {
+fn union_probe_error_ids(source: &str) -> Vec<radix_diagnostics::DiagnosticId> {
     union_probe_diagnostics(source)
         .iter()
         .filter(|d| d.is_error())
-        .map(|d| d.issue().unwrap_or_default().to_owned())
+        .filter_map(|d| d.diagnostic_id)
         .collect()
 }
 
@@ -916,7 +929,7 @@ const EVENTUM_SCRUTINY: &str = r"discretio Eventum {
 #[test]
 fn union_match_reports_missing_variants() {
     // done_when (b): a same-module union `match` omitting a variant reports the
-    // missing variant(s) (NonExhaustiveMatch / missing_variants).
+    // missing variant(s) (NonExhaustiveMatch / MissingVariants).
     let source = format!(
         r"{EVENTUM_SCRUTINY}
 
@@ -932,10 +945,10 @@ incipit {{
     nota describe(a) + describe(b)
 }}"
     );
-    let issues = union_probe_error_issues(&source);
+    let ids = union_probe_error_ids(&source);
     assert!(
-        issues.iter().any(|i| i == "missing_variants"),
-        "expected missing_variants for a union match omitting Sonitus, got issues: {issues:?}"
+        ids.contains(&radix_diagnostics::DiagnosticId::MissingVariants),
+        "expected MissingVariants for a union match omitting Sonitus, got ids: {ids:?}"
     );
 }
 
@@ -987,10 +1000,10 @@ incipit {{
     nota describe(a) + describe(b)
 }}"#
     );
-    let issues = union_probe_error_issues(&source);
+    let ids = union_probe_error_ids(&source);
     assert!(
-        issues.iter().any(|i| i == "catchall_arm"),
-        "expected catchall_arm under omnia over a union, got issues: {issues:?}"
+        ids.contains(&radix_diagnostics::DiagnosticId::CatchallArm),
+        "expected CatchallArm under omnia over a union, got ids: {ids:?}"
     );
 }
 
@@ -1012,10 +1025,10 @@ incipit {{
     nota describe(a) + describe(b)
 }}"
     );
-    let issues = union_probe_error_issues(&source);
+    let ids = union_probe_error_ids(&source);
     assert!(
-        issues.iter().any(|i| i == "missing_variants"),
-        "expected missing_variants under omnia over a union, got issues: {issues:?}"
+        ids.contains(&radix_diagnostics::DiagnosticId::MissingVariants),
+        "expected MissingVariants under omnia over a union, got ids: {ids:?}"
     );
 }
 
@@ -1024,7 +1037,7 @@ incipit {{
 fn coverage_unchecked(errors: &[SemanticError]) -> bool {
     errors.iter().any(|e| {
         e.kind == SemanticErrorKind::Warning(WarningKind::CoverageUnchecked)
-            && e.issue() == Some("coverage_unchecked")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::CoverageUnchecked)
     })
 }
 
@@ -1122,10 +1135,7 @@ fn duplicate_literal_errors(source: &str) -> Vec<SemanticError> {
         .cloned()
         .filter(|err| {
             err.kind == SemanticErrorKind::PatternDuplicate
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "duplicate_literal")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::DuplicateLiteral)
         })
         .collect()
 }

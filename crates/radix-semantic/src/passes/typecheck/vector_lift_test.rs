@@ -8,8 +8,9 @@
 //! operator (operator ruling 2026-10-15, need), so an integer
 //! intermediate widens and the width applies only at the store.
 
+use crate::SemanticErrorKind;
 use crate::test_support::analyze_source_la;
-use crate::{SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 
 fn accepts(source: &str) {
     let result = analyze_source_la(source);
@@ -20,14 +21,7 @@ fn accepts(source: &str) {
     );
 }
 
-fn issue_of(err: &SemanticError) -> Option<&str> {
-    err.args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .map(|arg| arg.value.as_str())
-}
-
-fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
+fn rejects(source: &str, kind: SemanticErrorKind, id: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         !result.is_ok(),
@@ -37,8 +31,8 @@ fn rejects(source: &str, kind: SemanticErrorKind, issue: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && err.kind == kind && issue_of(err) == Some(issue)),
-        "expected {kind:?} issue `{issue}`, got: {:?}\n{source}",
+            .any(|err| err.is_error() && err.kind == kind && err.diagnostic_id == Some(id)),
+        "expected {kind:?} {id:?}, got: {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -110,7 +104,7 @@ fn the_width_is_kept_and_a_wrong_result_width_is_rejected() {
             "a * s",
         ),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
     );
 }
 
@@ -130,7 +124,7 @@ fn a_float_lane_joins_as_scalars_do() {
             "a * s",
         ),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
     );
 }
 
@@ -197,7 +191,7 @@ fn a_family_crossing_needs_an_explicit_conversion() {
             "a * s",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "numeric_family_crossing_requires_conversio",
+        DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
 }
 
@@ -210,7 +204,7 @@ fn a_non_numeric_peer_is_rejected() {
             "a * s",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "numeric_operands_required",
+        DiagnosticId::SemanticNumericOperandsRequired011,
     );
 }
 
@@ -223,7 +217,7 @@ fn vector_times_vector_points_at_the_glyphs() {
             "a * b",
         ),
         SemanticErrorKind::OperandTypesInvalid,
-        "vector_multiply_requires_glyph",
+        DiagnosticId::VectorMultiplyRequiresGlyph,
     );
 }
 
@@ -247,9 +241,9 @@ fn vector_with_vector_plus_minus_and_the_glyph_products_are_unchanged() {
 /// and the scalar rule, naming the aggregate.
 #[test]
 fn vector_by_vector_division_and_remainder_point_at_the_alternatives() {
-    for (op, issue) in [
-        ("/", "elementwise_division_requires_glyph"),
-        ("%", "elementwise_remainder_requires_scalar"),
+    for (op, id) in [
+        ("/", DiagnosticId::ElementwiseDivisionRequiresGlyph),
+        ("%", DiagnosticId::ElementwiseRemainderRequiresScalar),
     ] {
         let source = function(
             "vector<f32, magnitudo 3> a, vector<f32, magnitudo 3> b",
@@ -260,12 +254,12 @@ fn vector_by_vector_division_and_remainder_point_at_the_alternatives() {
         assert!(
             result.diagnostics.iter().any(|err| err.is_error()
                 && err.kind == SemanticErrorKind::OperandTypesInvalid
-                && issue_of(err) == Some(issue)
+                && err.diagnostic_id == Some(id)
                 && err
                     .args
                     .iter()
                     .any(|arg| arg.name == "kind" && arg.value == "vector")),
-            "{issue}: {:?}",
+            "{id:?}: {:?}",
             result.diagnostics
         );
     }
@@ -311,7 +305,7 @@ fn true_division_lifts_over_a_vector() {
             "a ÷ 2",
         ),
         SemanticErrorKind::TypeMismatch,
-        "return_type_mismatch",
+        DiagnosticId::ReturnTypeMismatch,
     );
 }
 
@@ -324,7 +318,7 @@ fn true_division_pairs_vectors_of_one_width_only() {
             "a ÷ b",
         ),
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
@@ -353,7 +347,7 @@ fn the_extrema_lift_over_a_vector() {
                 &format!("a {op} b"),
             ),
             SemanticErrorKind::TypeMismatch,
-            "incompatible_tensor_index",
+            DiagnosticId::IncompatibleTensorIndex,
         );
         rejects(
             &function(
@@ -362,7 +356,7 @@ fn the_extrema_lift_over_a_vector() {
                 &format!("a {op} t"),
             ),
             SemanticErrorKind::OperandTypesInvalid,
-            "argument_type_mismatch",
+            DiagnosticId::SemanticArgumentTypeMismatch011,
         );
     }
 }
@@ -382,7 +376,7 @@ fn approximate_equality_over_a_vector_pair_returns_bool_and_rejects_scalar() {
                 &format!("a {op} b"),
             ),
             SemanticErrorKind::OperandTypesInvalid,
-            "aggregate_equality_scalar_operand",
+            DiagnosticId::AggregateEqualityScalarOperand,
         );
     }
 }

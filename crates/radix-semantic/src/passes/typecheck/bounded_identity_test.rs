@@ -197,10 +197,8 @@ fn non_natural_n_rejects() {
     let errors =
         resolve(program, &mut resolver, &parsed.interner, &mut types).expect_err("non-natural N");
     assert!(
-        errors.iter().any(|err| err
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "bounded_capacity_not_natural")),
+        errors.iter().any(|err| err.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ResolveBoundedCapacityNotNatural)),
         "expected bounded_capacity_not_natural, got {errors:?}"
     );
 }
@@ -222,13 +220,15 @@ fn unbound_derived_n_plus_one_rejects() {
     collect::collect(program, &mut resolver, &mut types).expect("collect");
     let errors = resolve(program, &mut resolver, &parsed.interner, &mut types)
         .expect_err("unbound derived N+1");
-    let has_issue = |issue: &str| {
-        errors.iter().any(|err| {
-            err.args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+    let has_id = |id: radix_diagnostics::DiagnosticId| {
+        errors.iter().any(|err| err.diagnostic_id == Some(id))
     };
-    assert!(has_issue("bounded_capacity_not_natural"), "{errors:?}");
-    assert!(has_issue("figura_unknown_index"), "{errors:?}");
+    assert!(
+        has_id(radix_diagnostics::DiagnosticId::ResolveBoundedCapacityNotNatural),
+        "{errors:?}"
+    );
+    assert!(
+        has_id(radix_diagnostics::DiagnosticId::SemanticShapeUnknownIndex008),
+        "{errors:?}"
+    );
 }

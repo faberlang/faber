@@ -207,7 +207,7 @@ fn non_list_bits_prefixes_are_unknown_types() {
             assert!(
                 result.diagnostics.iter().any(|error| {
                     error.kind == SemanticErrorKind::TypeUndefined
-                        && error.issue() == Some("unknown_type")
+                        && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownType)
                 }),
                 "{prefix}{marker}: {:?}",
                 result.diagnostics

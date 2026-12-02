@@ -1,8 +1,9 @@
 //! Value-side `copy`/`own` markers (operator ruling 2026-10-08): the marked
 //! initializer has the effect the binding-side spelling has on the declaration.
 
-use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la, entry_local_tys};
-use crate::{ISSUE_SCALAR_ACCESS_MARKER, SemanticMutability, Type};
+use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la, entry_local_tys};
+use crate::{SemanticMutability, Type};
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn value_marker_copy_types_the_binding_as_a_copy_value() {
@@ -61,12 +62,12 @@ incipit {
 
 #[test]
 fn value_marker_copy_on_a_scalar_is_rejected() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus x ← 5\n sit numerus y ← copy x }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit numerus x ← 5\n varia numerus y ← 1\n y ← copy x }",
-        ISSUE_SCALAR_ACCESS_MARKER,
+        DiagnosticId::ScalarAccessMarker,
     );
 }

@@ -10,6 +10,7 @@
 use super::test_support;
 use crate::PassConfig;
 use crate::locale::LocalePack;
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{HirBinOp, HirExpression, HirExpressionKind};
 use radix_target::Target;
@@ -111,18 +112,14 @@ fn narrowing_member_is_still_diagnosed() {
     print x ∈ seen
 }"#;
     let fixture = analyze_en(source);
-    let issues: Vec<String> = fixture
+    let ids: Vec<DiagnosticId> = fixture
         .err()
         .unwrap_or(&[])
         .iter()
-        .flat_map(|diagnostic| diagnostic.args.iter())
-        .filter(|arg| arg.name == "issue")
-        .map(|arg| arg.value.clone())
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
         .collect();
     assert!(
-        issues
-            .iter()
-            .any(|issue| issue == "membership_operand_type_mismatch"),
-        "a non-lossless member crossing keeps its diagnosis: {issues:?}"
+        ids.contains(&DiagnosticId::MembershipOperandTypeMismatch),
+        "a non-lossless member crossing keeps its diagnosis: {ids:?}"
     );
 }

@@ -1,19 +1,10 @@
 //! Bounded length facts in tensor shape slots and their implicit assignability.
 
-use crate::test_support::analyze_source_la;
+use crate::test_support::{analyze_source_la, assert_rejects_with_id_la};
+use radix_diagnostics::DiagnosticId;
 
-fn assert_issue(source: &str, expected: &str) {
-    let fixture = analyze_source_la(source);
-    assert!(
-        fixture.result.diagnostics.iter().any(|diagnostic| {
-            diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == expected)
-        }),
-        "expected {expected:?}, got {:?}",
-        fixture.result.diagnostics
-    );
+fn assert_id(source: &str, expected: DiagnosticId) {
+    assert_rejects_with_id_la(source, expected);
 }
 
 #[test]
@@ -56,13 +47,10 @@ fn unproven_or_out_of_range_extents_do_not_fit() {
         );
         assert!(
             fixture.result.diagnostics.iter().any(|diagnostic| {
-                diagnostic.args.iter().any(|arg| {
-                    arg.name == "issue"
-                        && matches!(
-                            arg.value.as_str(),
-                            "tensor_shape_mismatch" | "incompatible_tensor_index"
-                        )
-                })
+                matches!(
+                    diagnostic.diagnostic_id,
+                    Some(DiagnosticId::TensorShapeMismatch | DiagnosticId::IncompatibleTensorIndex)
+                )
             }),
             "expected tensor-shape mismatch for {source_shape}, got {:?}",
             fixture.result.diagnostics
@@ -89,12 +77,12 @@ fn bounded_dimension_is_a_source_for_runtime_extent_slots_only() {
 
 #[test]
 fn tensor_length_range_uses_list_range_bound_diagnostics() {
-    for (range, issue) in [
-        ("R … ∞", "ranged_list_bound_not_constant"),
-        ("-1 … ∞", "ranged_list_bound_negative"),
-        ("4 ‥ 4", "ranged_list_range_empty"),
+    for (range, id) in [
+        ("R … ∞", DiagnosticId::RangedListBoundNotConstant),
+        ("-1 … ∞", DiagnosticId::RangedListBoundNegative),
+        ("4 ‥ 4", DiagnosticId::RangedListRangeEmpty),
     ] {
         let source = format!("functio bad(tensor<f32, [1, {range}]> value) → vacuum {{}}");
-        assert_issue(&source, issue);
+        assert_id(&source, id);
     }
 }

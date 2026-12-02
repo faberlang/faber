@@ -6,8 +6,6 @@
 
 use crate::test_support;
 
-const REQUIRES_HANDLER: &str = "failable_call_requires_handler";
-
 #[test]
 fn potentia_requires_handler_across_scalar_receivers_la() {
     for (ty, arg) in [
@@ -21,9 +19,9 @@ fn potentia_requires_handler_across_scalar_receivers_la() {
         ("fractus", "2.0"),
         ("f32", "2.0"),
     ] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("functio f({ty} x) → {ty} {{ redde x.power({arg}) }}"),
-            REQUIRES_HANDLER,
+            radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
         );
     }
 }
@@ -32,15 +30,15 @@ fn potentia_requires_handler_across_scalar_receivers_la() {
 fn div_mod_methods_require_handler_across_scalar_receivers_la() {
     for ty in ["numerus", "i32", "u8", "inf", "modulus<u8>"] {
         for method in ["divisa", "modulata"] {
-            test_support::assert_rejects_with_issue_la(
+            test_support::assert_rejects_with_id_la(
                 &format!("functio f({ty} x, {ty} y) → {ty} {{ redde x.{method}(y) }}"),
-                REQUIRES_HANDLER,
+                radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
             );
         }
         for method in ["divida", "modula"] {
-            test_support::assert_rejects_with_issue_la(
+            test_support::assert_rejects_with_id_la(
                 &format!("functio f(varia {ty} x, {ty} y) {{ x.{method}(y) }}"),
-                REQUIRES_HANDLER,
+                radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
             );
         }
     }
@@ -50,15 +48,15 @@ fn div_mod_methods_require_handler_across_scalar_receivers_la() {
 fn shift_methods_require_handler_across_integer_and_modular_receivers_la() {
     for ty in ["numerus", "i32", "u8", "modulus<u8>", "modulus<u64>"] {
         for method in ["sinistrata", "dextrata"] {
-            test_support::assert_rejects_with_issue_la(
+            test_support::assert_rejects_with_id_la(
                 &format!("functio f({ty} x) → {ty} {{ redde x.{method}(1) }}"),
-                REQUIRES_HANDLER,
+                radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
             );
         }
         for method in ["sinistra", "dextra"] {
-            test_support::assert_rejects_with_issue_la(
+            test_support::assert_rejects_with_id_la(
                 &format!("functio f(varia {ty} x) {{ x.{method}(1) }}"),
-                REQUIRES_HANDLER,
+                radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
             );
         }
     }

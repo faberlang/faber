@@ -7,29 +7,27 @@
 
 use crate::test_support;
 
-const MAP_KEY_NOT_TEXT: &str = "conversio_map_key_not_textus";
-
 #[test]
 fn valor_to_map_with_int_key_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit {\n  sit valor v ← { \"a\": 1 } ↦ valor\n  sit tabula<numerus, textus> m ← v ↦ tabula<numerus, textus>\n}\n",
-        MAP_KEY_NOT_TEXT,
+        radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
 
 #[test]
 fn map_with_int_key_to_value_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit {\n  sit tabula<numerus, textus> m ← vacua\n  sit valor v ← m ↦ valor\n}\n",
-        MAP_KEY_NOT_TEXT,
+        radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
 
 #[test]
 fn valor_to_nested_map_with_int_key_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit lista<tabula<numerus, textus>> m ← v ↦ lista<tabula<numerus, textus>>\n}\n",
-        MAP_KEY_NOT_TEXT,
+        radix_diagnostics::DiagnosticId::ConversionMapKeyNotString,
     );
 }
 

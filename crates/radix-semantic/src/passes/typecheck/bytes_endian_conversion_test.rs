@@ -37,12 +37,12 @@ fn u8_list_endian_read_accepts_all_widths() {
 
 #[test]
 fn u8_list_endian_read_requires_endian_hint_and_rejects_u8() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio r(lista<u8> b) → u16 { redde b ↦ u16 }",
-        "octeti_to_numerus_unspecified",
+        radix_diagnostics::DiagnosticId::BytesToIntUnspecified,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio r(lista<u8> b) → u8 { redde b ↦ u8 via le }",
-        "octeti_to_numerus_unspecified",
+        radix_diagnostics::DiagnosticId::BytesToIntUnspecified,
     );
 }

@@ -4,13 +4,13 @@
 //! OQ-3 default (`mut` locals parse; a WARN discourages). Unmarked code stays
 //! on the MU-1 baseline tests.
 
+use crate::PassConfig;
 use crate::test_support::{
-    analyze_ok_la, analyze_source_la, analyze_source_with_config_la, assert_rejects_with_issue_la,
-    issue,
+    analyze_ok_la, analyze_source_la, analyze_source_with_config_la, assert_rejects_with_id_la,
 };
-use crate::{ISSUE_MUT_LOCAL, PassConfig};
+use radix_diagnostics::DiagnosticId;
 
-fn assert_language_rejects(source: &str, expected: &str) {
+fn assert_language_rejects(source: &str, expected: DiagnosticId) {
     let result = analyze_source_with_config_la(source, PassConfig::base());
     assert!(
         !result.is_ok(),
@@ -21,8 +21,8 @@ fn assert_language_rejects(source: &str, expected: &str) {
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && issue(err) == Some(expected)),
-        "language analysis expected issue {expected:?}, got: {:?}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "language analysis expected {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -36,14 +36,14 @@ fn assert_language_accepts(source: &str) {
     );
 }
 
-fn assert_has_issue(source: &str, expected: &str) {
+fn assert_has_diagnostic(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|err| issue(err) == Some(expected)),
-        "expected issue {expected:?}, got: {:?}",
+            .any(|err| err.diagnostic_id == Some(expected)),
+        "expected {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -62,7 +62,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|err| !err.is_error() && issue(err) == Some(ISSUE_MUT_LOCAL)),
+            .any(|err| !err.is_error() && err.diagnostic_id == Some(DiagnosticId::MutLocal)),
         "OQ-3: mut locals warn, got: {:?}",
         result.diagnostics
     );
@@ -85,7 +85,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .all(|err| issue(err) != Some(ISSUE_MUT_LOCAL)),
+            .all(|err| err.diagnostic_id != Some(DiagnosticId::MutLocal)),
         "mut parameters are not discouraged locals, got: {:?}",
         result.diagnostics
     );
@@ -93,7 +93,7 @@ incipit {
 
 #[test]
 fn mut_local_then_use_source_is_sem052() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 incipit {
     varia lista<numerus> a ← [1, 2, 3]
@@ -102,7 +102,7 @@ incipit {
     nota b.longitudo()
 }
 ",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
     assert_language_rejects(
         r"
@@ -113,13 +113,13 @@ incipit {
     nota b.longitudo()
 }
 ",
-        "use_while_mutably_borrowed",
+        DiagnosticId::UseWhileMutablyBorrowed,
     );
 }
 
 #[test]
 fn two_mut_locals_from_one_source_conflict() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 incipit {
     varia lista<numerus> a ← [1, 2, 3]
@@ -129,7 +129,7 @@ incipit {
     nota c.longitudo()
 }
 ",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
     assert_language_rejects(
         r"
@@ -141,13 +141,13 @@ incipit {
     nota c.longitudo()
 }
 ",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
 #[test]
 fn overlapping_mut_args_conflict() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 functio swap(varia lista<numerus> a, varia lista<numerus> b) → vacuum {
     a.appende(1)
@@ -158,7 +158,7 @@ incipit {
     swap(varia xs, varia xs)
 }
 ",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
     assert_language_rejects(
         r"
@@ -171,7 +171,7 @@ incipit {
     swap(varia xs, varia xs)
 }
 ",
-        "mutable_borrow_conflict",
+        DiagnosticId::MutableBorrowConflict,
     );
 }
 
@@ -207,14 +207,14 @@ incipit {
 
 #[test]
 fn mut_local_warning_is_warn019() {
-    assert_has_issue(
+    assert_has_diagnostic(
         r"
 incipit {
     varia in lista<numerus> xs ← [1, 2, 3]
     nota xs.longitudo()
 }
 ",
-        ISSUE_MUT_LOCAL,
+        DiagnosticId::MutLocal,
     );
     let result = analyze_source_la(
         r"
@@ -227,7 +227,7 @@ incipit {
     let warning = result
         .diagnostics
         .iter()
-        .find(|err| issue(err) == Some(ISSUE_MUT_LOCAL))
+        .find(|err| err.diagnostic_id == Some(DiagnosticId::MutLocal))
         .expect("mut_local warning");
     assert_eq!(crate::semantic_spec(warning.kind).code, "WARN019");
 }
@@ -299,8 +299,8 @@ incipit {
     swap(varia x, varia x)
 }
 ";
-    assert_rejects_with_issue_la(source, "mutable_borrow_conflict");
-    assert_language_rejects(source, "mutable_borrow_conflict");
+    assert_rejects_with_id_la(source, DiagnosticId::MutableBorrowConflict);
+    assert_language_rejects(source, DiagnosticId::MutableBorrowConflict);
 }
 
 #[test]
@@ -318,7 +318,7 @@ incipit {
     );
     assert!(
         result.diagnostics.iter().any(|err| {
-            issue(err) == Some("mutable_borrow_conflict")
+            err.diagnostic_id == Some(DiagnosticId::MutableBorrowConflict)
                 && err
                     .args
                     .iter()

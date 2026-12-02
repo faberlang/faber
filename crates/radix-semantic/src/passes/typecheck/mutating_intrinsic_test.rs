@@ -22,7 +22,10 @@ fn rejects_with_mutating_receiver_issue(source: &str) {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
-            && test_support::issue(err) == Some(ISSUE)),
+            && (err).diagnostic_id
+                == Some(
+                    radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver
+                )),
         "expected SEM020 {ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -98,7 +101,8 @@ fn rejects_through_const(source: &str) {
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
             && matches!(err.kind, SemanticErrorKind::ImmutableAssignment)
-            && test_support::issue(err) == Some(CONST_ISSUE)),
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::MutatingReceiverThroughConst)),
         "expected SEM020 {CONST_ISSUE}, got {:?}",
         result.diagnostics
     );
@@ -137,22 +141,23 @@ fn ref_parameter_mutating_receiver_reports_only_the_ref_issue() {
     let result = test_support::analyze_source_la(
         "functio f(de lista<numerus> xs) → vacuum {\n    xs.appende(1)\n}\nincipit { }",
     );
-    let issues: Vec<&str> = result
+    let ids: Vec<radix_diagnostics::DiagnosticId> = result
         .diagnostics
         .iter()
         .filter(|err| err.is_error())
-        .filter_map(test_support::issue)
+        .filter_map(|err| err.diagnostic_id)
         .collect();
     assert_eq!(
-        issues
-            .iter()
-            .filter(|issue| **issue == "mutating_receiver_through_ref")
+        ids.iter()
+            .filter(|id| **id == radix_diagnostics::DiagnosticId::MutatingReceiverThroughRef)
             .count(),
         1,
-        "expected one mutating_receiver_through_ref, got {issues:?}"
+        "expected one MutatingReceiverThroughRef, got {ids:?}"
     );
     assert!(
-        !issues.contains(&ISSUE),
-        "ref gate must not fall through to {ISSUE}, got {issues:?}"
+        !ids.contains(
+            &radix_diagnostics::DiagnosticId::ImperativusOperatorMethodRequiresMutReceiver
+        ),
+        "ref gate must not fall through to ImperativusOperatorMethodRequiresMutReceiver, got {ids:?}"
     );
 }

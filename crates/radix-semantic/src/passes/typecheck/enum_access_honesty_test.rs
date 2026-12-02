@@ -26,9 +26,9 @@ fn enum_variant_payload_refines_through_return() {
 
 #[test]
 fn enum_variant_access_without_refinement_is_diagnostic() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{CARRIER}functio probe(Carrier r) → textus {{ redde r.detail.body }}"),
-        "union_member_not_common",
+        radix_diagnostics::DiagnosticId::UnionMemberNotCommon,
     );
 }
 

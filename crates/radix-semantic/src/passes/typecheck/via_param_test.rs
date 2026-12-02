@@ -3,8 +3,9 @@
 
 use crate::SemanticErrorKind;
 use crate::test_support::{
-    analyze_and_get_diagnostics_la, assert_accepts_la, assert_rejects_with_issue_la,
+    analyze_and_get_diagnostics_la, assert_accepts_la, assert_rejects_with_id_la,
 };
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn via_param_reduce_accepts_numeric_and_predicate_templates_with_expected_type() {
@@ -90,9 +91,9 @@ functio missing_range<via Op>(numerus n) {
         assert!(
             diagnostics.iter().any(|d| {
                 d.kind == SemanticErrorKind::LoweringError
-                    && d.issue() == Some("reducta_param_requires_expected_type")
+                    && d.diagnostic_id == Some(DiagnosticId::ReductionParamRequiresExpectedType)
             }),
-            "expected SEM008 reducta_param_requires_expected_type, got: {diagnostics:?}"
+            "expected ReductionParamRequiresExpectedType, got: {diagnostics:?}"
         );
     }
 }
@@ -141,9 +142,9 @@ functio scan_inferred<via Op>(tensor<f32, [4]> xs) {
     assert!(
         diagnostics.iter().any(|d| {
             d.kind == SemanticErrorKind::LoweringError
-                && d.issue() == Some("reducta_param_requires_expected_type")
+                && d.diagnostic_id == Some(DiagnosticId::ReductionParamRequiresExpectedType)
         }),
-        "expected SEM008 reducta_param_requires_expected_type, got: {diagnostics:?}"
+        "expected ReductionParamRequiresExpectedType, got: {diagnostics:?}"
     );
 
     let shape_mismatch = r"
@@ -161,7 +162,7 @@ functio scan_wrong_shape<via Op>(tensor<f32, [4]> xs) → tensor<f32, [8]> {
     assert!(
         mismatch_diagnostics
             .iter()
-            .all(|d| d.issue() != Some("reducta_param_requires_expected_type")),
+            .all(|d| d.diagnostic_id != Some(DiagnosticId::ReductionParamRequiresExpectedType)),
         "concrete mismatched tensor shape should not report missing expected type: {mismatch_diagnostics:?}"
     );
 }
@@ -189,16 +190,16 @@ functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
 
 #[test]
 fn via_param_undeclared_and_concrete_scan_prima_still_reject() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 @ publica
 functio bad_reduce(tensor<f32, [4]> xs) → f32 {
     redde reducta via bogus ex xs
 }
 ",
-        "reducta_unknown_operator",
+        DiagnosticId::ReductionUnknownOperator,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 @ publica
 @ nucleum
@@ -206,18 +207,18 @@ functio bad_scan(tensor<f32, [4]> xs) → tensor<f32, [4]> {
     redde scan via bogus ex xs apud [i] filum lane sit v { redde v }
 }
 ",
-        "scan_unknown_operator",
+        DiagnosticId::ScanUnknownOperator,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 @ publica
 functio bad_sort(lista<numerus> xs) → lista<numerus> {
     redde ordinata via bogus ex xs
 }
 ",
-        "sort_unknown_direction",
+        DiagnosticId::SortUnknownDirection,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         r"
 @ publica
 @ nucleum
@@ -225,6 +226,6 @@ functio scan_concrete_prima<via V>(tensor<f32, [4]> xs) → tensor<f32, [4]> {
     redde scan via prima ex xs apud [i] filum lane sit v { redde v }
 }
 ",
-        "scan_operator_unsupported",
+        DiagnosticId::ScanOperatorUnsupported,
     );
 }

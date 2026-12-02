@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::SemanticErrorKind;
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DIAGNOSTIC_CODES, DiagnosticArg, DiagnosticId};
 
 const EN_PACK: &str = "../../locale/en/pack.toml";
 
@@ -149,19 +149,47 @@ fn emitted_issue_slugs(source: &str) -> BTreeSet<String> {
     slugs
 }
 
-fn en_pack_issue_rows() -> BTreeSet<String> {
+const LA_PACK: &str = "../../locale/la/pack.toml";
+
+/// Pre-existing semantic/lowering helper diagnostics whose flat rows exist in
+/// `locale/la/pack.toml` but not yet in `locale/en/pack.toml`. Shrink-only:
+/// remove an entry as soon as its `en` row lands.
+const EN_PACK_PREEXISTING_SCAFFOLD_ONLY: &[&str] = &[
+    "E0050", "E1690", "E1691", "E1692", "E1693", "E1694", "E1695", "E1696", "E1697", "E1698",
+    "E1699", "E1700", "E1701", "E1702", "E1703", "E1704", "E1705", "E1706", "E1709", "E1710",
+    "E1711", "E1712", "E1713", "E1714", "E1715", "E1716", "E1717",
+];
+
+fn pack_flat_codes(rel_path: &str) -> BTreeSet<String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let text = fs::read_to_string(manifest.join(EN_PACK)).expect("read en pack");
-    let pack: toml::Table = text.parse().expect("en pack parses");
+    let text = fs::read_to_string(manifest.join(rel_path)).expect("read pack");
+    let pack: toml::Table = text.parse().expect("pack parses");
     let diagnostics = pack
         .get("diagnostics")
         .and_then(toml::Value::as_table)
-        .expect("en pack has a diagnostics table");
-    diagnostics
-        .values()
-        .filter_map(|code| code.get("issues").and_then(toml::Value::as_table))
-        .flat_map(|issues| issues.keys().cloned())
-        .collect()
+        .expect("pack has a diagnostics table");
+    diagnostics.keys().cloned().collect()
+}
+
+fn emitted_diagnostic_ids(source: &str) -> BTreeSet<String> {
+    let mut variants = BTreeSet::new();
+    let needle = "DiagnosticId::";
+    let mut rest = source;
+    while let Some(at) = rest.find(needle) {
+        let after = &rest[at + needle.len()..];
+        let len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        if len > 0 {
+            let ident = &after[..len];
+            if ident.as_bytes()[0].is_ascii_uppercase() {
+                variants.insert(ident.to_owned());
+            }
+        }
+        rest = &after[len..];
+    }
+    variants
 }
 
 #[test]
@@ -171,26 +199,78 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
         &mut files,
     );
-    let mut emitted = BTreeSet::new();
+    let mut emitted_slugs = BTreeSet::new();
+    let mut emitted_variants = BTreeSet::new();
     for file in &files {
-        emitted.extend(emitted_issue_slugs(
-            &fs::read_to_string(file).expect("read source"),
-        ));
+        let text = fs::read_to_string(file).expect("read source");
+        emitted_slugs.extend(emitted_issue_slugs(&text));
+        emitted_variants.extend(emitted_diagnostic_ids(&text));
     }
     assert!(
-        emitted.len() > 300,
-        "slug scan found only {} slugs; the scanner is broken",
-        emitted.len()
+        emitted_slugs.len() + emitted_variants.len() > 300,
+        "diagnostic scan found only {} slugs + {} DiagnosticId variants; the scanner is broken",
+        emitted_slugs.len(),
+        emitted_variants.len()
     );
 
-    let rows = en_pack_issue_rows();
-    let missing: Vec<&String> = emitted
+    let la_rows = pack_flat_codes(LA_PACK);
+    let en_rows = pack_flat_codes(EN_PACK);
+
+    // Map every known slug and variant to its registered flat code(s).
+    let mut slug_to_codes: std::collections::BTreeMap<&str, Vec<&str>> =
+        std::collections::BTreeMap::new();
+    let mut variant_to_code: std::collections::BTreeMap<&str, &str> =
+        std::collections::BTreeMap::new();
+    for entry in DIAGNOSTIC_CODES {
+        variant_to_code.insert(entry.id.name(), entry.code);
+        if let Some(slug) = entry.id.legacy_identity().issue {
+            slug_to_codes.entry(slug).or_default().push(entry.code);
+        }
+    }
+
+    let mut missing_la = Vec::new();
+    let mut missing_en = Vec::new();
+    for slug in &emitted_slugs {
+        match slug_to_codes.get(slug.as_str()) {
+            Some(codes) => {
+                if !codes.iter().any(|code| la_rows.contains(*code)) {
+                    missing_la.push(format!("{slug} ({codes:?})"));
+                }
+                if !codes.iter().any(|code| en_rows.contains(*code)) {
+                    missing_en.push(format!("{slug} ({codes:?})"));
+                }
+            }
+            None => {
+                missing_la.push(format!("{slug} (unregistered)"));
+                missing_en.push(format!("{slug} (unregistered)"));
+            }
+        }
+    }
+    for variant in &emitted_variants {
+        if let Some(&code) = variant_to_code.get(variant.as_str()) {
+            if !la_rows.contains(code) {
+                missing_la.push(format!("DiagnosticId::{variant} ({code})"));
+            }
+            if !en_rows.contains(code) && !EN_PACK_PREEXISTING_SCAFFOLD_ONLY.contains(&code) {
+                missing_en.push(format!("DiagnosticId::{variant} ({code})"));
+            }
+        }
+    }
+    assert!(
+        missing_la.is_empty(),
+        "diagnostics emitted by radix-semantic with no la pack row (locale/la/pack.toml): {missing_la:?}"
+    );
+    assert!(
+        missing_en.is_empty(),
+        "diagnostics emitted by radix-semantic with no en pack row (locale/en/pack.toml): {missing_en:?}"
+    );
+    let healed: Vec<&&str> = EN_PACK_PREEXISTING_SCAFFOLD_ONLY
         .iter()
-        .filter(|slug| !rows.contains(*slug))
+        .filter(|code| en_rows.contains(**code))
         .collect();
     assert!(
-        missing.is_empty(),
-        "issue slugs emitted by radix-semantic with no en pack row (locale/en/pack.toml): {missing:?}"
+        healed.is_empty(),
+        "remove healed codes from EN_PACK_PREEXISTING_SCAFFOLD_ONLY: {healed:?}"
     );
 }
 
@@ -502,7 +582,7 @@ fn shaped_conversion_execution_refusal_has_catalog_and_pack_rows() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
         let text = fs::read_to_string(path).expect("read locale pack");
         let pack: toml::Table = text.parse().expect("locale pack parses");
-        let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+        let row = &pack["diagnostics"][DiagnosticId::ShapedConversionExecutionUnsupported.code()];
         for field in ["message", "help"] {
             assert!(
                 row.get(field)
@@ -516,28 +596,34 @@ fn shaped_conversion_execution_refusal_has_catalog_and_pack_rows() {
 
 #[test]
 fn matrix_conversion_firewall_has_localized_diagnostics() {
-    for issue in [
-        "matrix_conversion_requires_shaped_arrow",
-        "matrix_conversion_shape_mismatch",
+    for (issue, id) in [
+        (
+            "matrix_conversion_requires_shaped_arrow",
+            DiagnosticId::MatrixConversionRequiresShapedArrow,
+        ),
+        (
+            "matrix_conversion_shape_mismatch",
+            DiagnosticId::MatrixConversionShapeMismatch,
+        ),
     ] {
         let args = [DiagnosticArg::new("issue", issue)];
         let help = super::semantic_help(SemanticErrorKind::ConversionInvalid, &args).unwrap();
         assert_eq!(
             help.contains('↠'),
-            issue == "matrix_conversion_requires_shaped_arrow"
+            id == DiagnosticId::MatrixConversionRequiresShapedArrow
         );
         for lang in ["en", "la"] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("../../locale/{lang}/pack.toml"));
             let text = fs::read_to_string(path).expect("read locale pack");
             let pack: toml::Table = text.parse().expect("locale pack parses");
-            let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+            let row = &pack["diagnostics"][id.code()];
             for field in ["message", "help"] {
                 let text = row[field].as_str().expect("localized field");
                 assert!(!text.is_empty());
                 assert_eq!(
                     text.contains('↠'),
-                    field == "help" && issue == "matrix_conversion_requires_shaped_arrow"
+                    field == "help" && id == DiagnosticId::MatrixConversionRequiresShapedArrow
                 );
             }
         }
@@ -546,21 +632,25 @@ fn matrix_conversion_firewall_has_localized_diagnostics() {
 
 #[test]
 fn policy_hole_refusals_have_issue_specific_catalog_help() {
-    for (issue, expected) in [
+    for (issue, id, expected) in [
         (
             "policy_hole_requires_via",
+            DiagnosticId::PolicyHoleRequiresVia,
             "write `via _` for an inferred policy",
         ),
         (
             "policy_hole_in_signature",
+            DiagnosticId::PolicyHoleInSignature,
             "declare a policy parameter such as `<via P>` and use `via P` in the signature",
         ),
         (
             "policy_hole_unsolved",
+            DiagnosticId::PolicyHoleUnsolved,
             "write an explicit policy; this policy hole could not be inferred",
         ),
         (
             "policy_hole_conflict",
+            DiagnosticId::PolicyHoleConflict,
             "supply matching policies or write an explicit policy; conflicting witnesses cannot solve one `via _` hole",
         ),
     ] {
@@ -574,11 +664,11 @@ fn policy_hole_refusals_have_issue_specific_catalog_help() {
                 .join(format!("../../locale/{lang}/pack.toml"));
             let text = fs::read_to_string(path).expect("read locale pack");
             let pack: toml::Table = text.parse().expect("locale pack parses");
-            let row = &pack["diagnostics"]["SEM008"]["issues"][issue];
+            let row = &pack["diagnostics"][id.code()];
             for field in ["message", "help"] {
                 assert!(
                     row[field].as_str().is_some_and(|text| !text.is_empty()),
-                    "{lang}: {issue} {field}"
+                    "{lang}: {id:?} {field}"
                 );
             }
         }
@@ -601,7 +691,7 @@ fn conversio_via_policy_param_mismatch_has_catalog_and_pack_rows() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
         let text = fs::read_to_string(path).expect("read locale pack");
         let pack: toml::Table = text.parse().expect("locale pack parses");
-        let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+        let row = &pack["diagnostics"][DiagnosticId::ConversionViaPolicyParamMismatch.code()];
         assert!(row["message"].as_str().unwrap().contains("{hint}"));
         assert!(!row["help"].as_str().unwrap().is_empty());
     }
@@ -621,7 +711,7 @@ fn conversio_via_policy_param_inferred_sink_has_catalog_and_pack_rows() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
         let text = fs::read_to_string(path).expect("read locale pack");
         let pack: toml::Table = text.parse().expect("locale pack parses");
-        let row = &pack["diagnostics"]["SEM016"]["issues"][issue];
+        let row = &pack["diagnostics"][DiagnosticId::ConversionViaPolicyParamInferredSink.code()];
         assert!(!row["message"].as_str().unwrap().is_empty());
         assert!(!row["help"].as_str().unwrap().is_empty());
     }
@@ -653,17 +743,20 @@ fn via_slot_unknown_words_have_semantic_catalog_and_pack_rows() {
         super::semantic_spec(SemanticErrorKind::TypeMismatch).code,
         "SEM010"
     );
-    for (issue, expected) in [
+    for (issue, id, expected) in [
         (
             "reducta_unknown_operator",
+            DiagnosticId::ReductionUnknownOperator,
             "use a reduction operator or an enclosing via policy parameter",
         ),
         (
             "scan_unknown_operator",
+            DiagnosticId::ScanUnknownOperator,
             "use a scan operator or an enclosing via policy parameter",
         ),
         (
             "sort_unknown_direction",
+            DiagnosticId::SortUnknownDirection,
             "use a sort direction or an enclosing via policy parameter",
         ),
     ] {
@@ -677,11 +770,11 @@ fn via_slot_unknown_words_have_semantic_catalog_and_pack_rows() {
                 .join(format!("../../locale/{lang}/pack.toml"));
             let text = fs::read_to_string(path).expect("read locale pack");
             let pack: toml::Table = text.parse().expect("locale pack parses");
-            let row = &pack["diagnostics"]["SEM010"]["issues"][issue];
+            let row = &pack["diagnostics"][id.code()];
             for field in ["message", "help"] {
                 assert!(
                     row[field].as_str().is_some_and(|text| !text.is_empty()),
-                    "{lang}: {issue} {field}"
+                    "{lang}: {id:?} {field}"
                 );
             }
         }
@@ -695,10 +788,8 @@ fn associated_size_conformance_rows_exist_in_en_and_la() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{locale}/pack.toml"));
         let text = fs::read_to_string(path).expect("read pack");
         let pack: toml::Table = text.parse().expect("parse pack");
-        let issues = pack["diagnostics"]["SEM010"]["issues"]
-            .as_table()
-            .expect("SEM010 issue rows");
-        let row = issues["implet_missing_assoc_size"]
+        let diagnostics = pack["diagnostics"].as_table().expect("diagnostics table");
+        let row = diagnostics[DiagnosticId::ImplementsMissingAssocSize.code()]
             .as_table()
             .expect("associated size diagnostic row");
         let message = row["message"].as_str().expect("message");
@@ -710,7 +801,7 @@ fn associated_size_conformance_rows_exist_in_en_and_la() {
                 .as_str()
                 .is_some_and(|help| help.contains("{size}"))
         );
-        assert!(issues.contains_key("implet_missing_method"));
+        assert!(diagnostics.contains_key(DiagnosticId::ImplementsMissingMethod.code()));
     }
 }
 
@@ -728,7 +819,7 @@ fn size_param_inference_help_matches_locale_packs() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
         let text = fs::read_to_string(path).expect("read locale pack");
         let pack: toml::Table = text.parse().expect("locale pack parses");
-        let row = &pack["diagnostics"]["SEM014"]["issues"][issue];
+        let row = &pack["diagnostics"][DiagnosticId::CannotInferSizeParam.code()];
         assert!(row["message"].as_str().unwrap().contains("{param}"));
         assert_eq!(row["help"].as_str(), Some(expected));
     }
@@ -740,13 +831,15 @@ fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
         super::semantic_spec(SemanticErrorKind::OperandTypesInvalid).code,
         "SEM011"
     );
-    for (issue, expected) in [
+    for (issue, id, expected) in [
         (
             "tensor_formata_unproven_symbolic_reshape",
+            DiagnosticId::TensorFormataUnprovenSymbolicReshape,
             "use matching counts or a dominating size-parameter product equality assertion",
         ),
         (
             "tensor_formata_hole_requires_expected_type",
+            DiagnosticId::TensorFormataHoleRequiresExpectedType,
             "supply a tensor type argument or an expected tensor type",
         ),
     ] {
@@ -760,21 +853,21 @@ fn tensor_type_directed_symbolic_reshape_diagnostic_rows() {
                 .join(format!("../../locale/{lang}/pack.toml"));
             let text = fs::read_to_string(path).expect("read locale pack");
             let pack: toml::Table = text.parse().expect("locale pack parses");
-            let row = &pack["diagnostics"]["SEM011"]["issues"][issue];
+            let row = &pack["diagnostics"][id.code()];
             assert!(
                 row["message"]
                     .as_str()
                     .is_some_and(|message| !message.is_empty()),
-                "{lang}: {issue}"
+                "{lang}: {id:?}"
             );
             assert!(
                 row["help"].as_str().is_some_and(|help| !help.is_empty()),
-                "{lang}: {issue}"
+                "{lang}: {id:?}"
             );
-            if issue == "tensor_formata_hole_requires_expected_type" {
+            if id == DiagnosticId::TensorFormataHoleRequiresExpectedType {
                 assert!(
                     row["message"].as_str().unwrap().contains("{formata}"),
-                    "{lang}: {issue}"
+                    "{lang}: {id:?}"
                 );
             }
         }
@@ -788,8 +881,7 @@ fn interface_assoc_size_temporary_refusal_has_en_and_la_rows() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{locale}/pack.toml"));
         let text = fs::read_to_string(path).expect("read pack");
         let pack: toml::Table = text.parse().expect("parse pack");
-        let row =
-            &pack["diagnostics"]["SEM010"]["issues"]["interface_assoc_size_unsupported_not_yet"];
+        let row = &pack["diagnostics"][DiagnosticId::InterfaceAssocSizeUnsupportedNotYet.code()];
         assert!(row["message"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(row["help"].as_str().is_some_and(|s| !s.is_empty()));
     }
@@ -823,7 +915,7 @@ fn verte_source_not_constructor_has_catalog_and_locale_rows() {
             Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../locale/{lang}/pack.toml"));
         let text = fs::read_to_string(path).expect("read locale pack");
         let pack: toml::Table = text.parse().expect("locale pack parses");
-        let row = &pack["diagnostics"]["SEM011"]["issues"][issue];
+        let row = &pack["diagnostics"][DiagnosticId::VerteSourceNotConstructor.code()];
         assert!(
             row["message"].as_str().is_some_and(|s| !s.is_empty()),
             "{lang}"

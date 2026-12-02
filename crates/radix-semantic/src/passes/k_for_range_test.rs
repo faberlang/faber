@@ -8,9 +8,9 @@
 
 use crate::locale::LocalePack;
 use crate::test_support::{analyze_source_la, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
-const ISSUE: &str = "filum_independence_unproven";
 const CODE: &str = "SEM010";
 
 fn accepted(source: &str) {
@@ -33,9 +33,9 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors
-            .iter()
-            .all(|d| d.issue() == Some(ISSUE) && crate::semantic_spec(d.kind).code == CODE),
+        errors.iter().all(|d| d.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)
+            && crate::semantic_spec(d.kind).code == CODE),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -47,15 +47,15 @@ fn rejected(source: &str, reason: &str) {
     );
 }
 
-fn refused_with_issue(source: &str, issue: &str, code: &str) {
+fn refused_with_id(source: &str, id: DiagnosticId, code: &str) {
     let result = analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.is_error()
-                && diagnostic.issue() == Some(issue)
+                && diagnostic.diagnostic_id == Some(id)
                 && crate::semantic_spec(diagnostic.kind).code == code
         }),
-        "missing {code}:{issue}: {:?}",
+        "missing {code}:{id:?}: {:?}",
         result.diagnostics
     );
 }
@@ -167,24 +167,24 @@ functio bounded_lane(de tensor<i32, [4]> limits, varia tensor<i32, [4]> out) →
 
 #[test]
 fn thread_range_requires_literal_zero_origin_and_no_step() {
-    refused_with_issue(
+    refused_with_id(
         r"@ nucleum
 @ publica
 functio bad_origin(varia tensor<f32, [4]> out) → vacuum {
     itera ab 1‥4 filum lane sit i { out[[i]] ← 1.0 }
 }
 ",
-        "itera_filum_range_requires_zero_origin",
+        DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin,
         "SEM008",
     );
-    refused_with_issue(
+    refused_with_id(
         r"@ nucleum
 @ publica
 functio bad_step(varia tensor<f32, [8]> out) → vacuum {
     itera ab 0‥8 per 2 filum lane sit i { out[[i]] ← 1.0 }
 }
 ",
-        "itera_filum_range_requires_zero_origin",
+        DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin,
         "SEM008",
     );
 }
@@ -240,7 +240,7 @@ fn nested_range_clause_reaches_lane_checks() {
         !result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::LoweringError),
         "nested clauses must reach later checks: {:?}",
         result.diagnostics
     );
@@ -387,7 +387,7 @@ fn nested_range_bound_reaches_lane_independence_check() {
         !result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("itera_nested_clause_unsupported")),
+            .any(|diagnostic| diagnostic.kind == crate::SemanticErrorKind::LoweringError),
         "nested clauses must reach later checks: {:?}",
         result.diagnostics
     );
@@ -466,7 +466,7 @@ functio range_loop(tensor<f32, [8]> x, u32 n) → f32 {
     redde acc
 }",
     );
-    crate::test_support::assert_analysis_rejects_with_issue_la(
+    crate::test_support::assert_analysis_rejects_with_id_la(
         r"@ nucleum
 functio bad(i32 x, f32 f) → vacuum {
     varia f32 acc ← 0.0
@@ -474,6 +474,6 @@ functio bad(i32 x, f32 f) → vacuum {
         acc ← acc
     }
 }",
-        "equality_exact_types_required",
+        radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
     );
 }

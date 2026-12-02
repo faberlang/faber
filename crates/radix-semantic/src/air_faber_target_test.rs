@@ -50,10 +50,7 @@ fn analyze(source: &str, target: Target) -> SemanticResult {
 fn has_decline(result: &SemanticResult, causa: &str) -> bool {
     result.diagnostics.iter().any(|err| {
         err.kind == SemanticErrorKind::AirPurityViolation
-            && err
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "itera_loop")
+            && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLoop)
             && err
                 .args
                 .iter()

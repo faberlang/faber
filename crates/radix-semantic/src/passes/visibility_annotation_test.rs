@@ -7,19 +7,21 @@
 //! and warns on redundant member `@ publica` (WARN028).
 
 use super::visibility_annotation::check;
-use crate::test_support::args_have_no_legacy_message;
+use crate::test_support::{args_have_no_legacy_message, assert_rejects_with_id_and_args_la};
 use crate::{SemanticError, SemanticErrorKind, WarningKind};
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
+    id: DiagnosticId,
     expected_args: &[(&str, &str)],
 ) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
             err.kind == kind
+                && err.diagnostic_id == Some(id)
                 && expected_args.iter().all(|(name, value)| {
                     err.args
                         .iter()
@@ -41,21 +43,14 @@ fn rejects_protected_function_annotation() {
 functio secretum() → vacuum {
 }
 ";
-    let result = crate::test_support::analyze_source_la(source);
-    assert!(!result.is_ok(), "{:?}", result.diagnostics);
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|diag| diag.is_error() && diag.issue() == Some("protecta_reserved"))
-        .expect("protecta diagnostic");
-    assert_eq!(
-        diagnostic.args,
-        vec![
-            DiagnosticArg::new("issue", "protecta_reserved"),
+    assert_rejects_with_id_and_args_la(
+        source,
+        DiagnosticId::ProtectedReserved,
+        &[
             DiagnosticArg::new("annotation", "@ protecta"),
             DiagnosticArg::new("publica", "@ publica"),
-            DiagnosticArg::new("privata", "@ privata")
-        ]
+            DiagnosticArg::new("privata", "@ privata"),
+        ],
     );
 }
 
@@ -131,7 +126,10 @@ fn member_public_is_a_redundancy_warning() {
             SemanticErrorKind::Warning(WarningKind::RedundantMemberVisibility)
         );
         assert!(!err.is_error());
-        assert_eq!(err.issue(), Some("redundant_member_publica"));
+        assert_eq!(
+            err.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::RedundantMemberPublic)
+        );
         assert_eq!(crate::semantic_spec(err.kind).code, "WARN028");
     }
 }
@@ -140,12 +138,8 @@ fn member_public_is_a_redundancy_warning() {
 fn member_public_warning_survives_full_analysis_as_non_fatal() {
     let result = crate::test_support::analyze_source_la(&member_source("@ publica"));
     assert!(result.is_ok(), "{:?}", result.diagnostics);
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diag| !diag.is_error() && diag.issue() == Some("redundant_member_publica"))
-    );
+    assert!(result.diagnostics.iter().any(|diag| !diag.is_error()
+        && diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::RedundantMemberPublic)));
 }
 
 #[test]
@@ -218,11 +212,8 @@ functio ambiguum() → vacuum {
     expect_structured_error(
         &errors,
         SemanticErrorKind::ConflictingVisibility,
-        &[
-            ("issue", "conflicting_visibility"),
-            ("first", "@ publica"),
-            ("second", "@ privata"),
-        ],
+        DiagnosticId::ConflictingVisibility,
+        &[("first", "@ publica"), ("second", "@ privata")],
     );
 }
 
@@ -278,8 +269,8 @@ functio secretum() → vacuum {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
+        DiagnosticId::ProtectedReserved,
         &[
-            ("issue", "protecta_reserved"),
             ("annotation", "@ protecta"),
             ("publica", "@ publica"),
             ("privata", "@ privata"),
@@ -304,7 +295,8 @@ implendum Canens {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[("issue", "protecta_reserved")],
+        DiagnosticId::ProtectedReserved,
+        &[],
     );
 }
 

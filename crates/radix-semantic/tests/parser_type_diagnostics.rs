@@ -2,22 +2,22 @@
 //!
 //! The production locale resolver consumes parser facts without prose recovery.
 
-use radix_diagnostics::{Diagnostic, DiagnosticArg};
+use radix_diagnostics::{Diagnostic, DiagnosticId};
 use radix_lexer::lex_with_locale_pack;
 use radix_parser::{ParseErrorKind, parse};
 use radix_semantic::locale::LocalePack;
 use std::path::PathBuf;
 
-const TYPE_ISSUES: [&str; 9] = [
-    "type_arguments_end",
-    "function_type_start",
-    "function_type_parameters_end",
-    "function_type_return_arrow",
-    "numeric_wrapper_start",
-    "tuple_type_label_separator",
-    "ratio_type_label_separator",
-    "shape_dimensions_end",
-    "shape_parenthesis_end",
+const TYPE_IDS: [DiagnosticId; 9] = [
+    DiagnosticId::TypeArgumentsEnd,
+    DiagnosticId::FunctionTypeStart,
+    DiagnosticId::FunctionTypeParametersEnd,
+    DiagnosticId::FunctionTypeReturnArrow,
+    DiagnosticId::NumericWrapperStart,
+    DiagnosticId::TupleTypeLabelSeparator,
+    DiagnosticId::RatioTypeLabelSeparator,
+    DiagnosticId::ShapeDimensionsEnd,
+    DiagnosticId::ShapeParenthesisEnd,
 ];
 
 fn load_pack(locale: &str) -> LocalePack {
@@ -37,21 +37,15 @@ fn parser_type_diagnostic_resolves_through_two_locale_templates() {
         .iter()
         .find(|error| error.kind == ParseErrorKind::Expected)
         .expect("missing type delimiter");
-    let expected_args = vec![DiagnosticArg::new("issue", "type_arguments_end")];
-    assert_eq!(error.args, expected_args);
-    let diagnostic = Diagnostic::error("PARSE001")
-        .with_code("PARSE001")
-        .with_args(error.args.clone())
-        .with_span(error.span);
-    assert_eq!(diagnostic.code, Some("PARSE001"));
-    assert_eq!(diagnostic.args, expected_args);
+    assert_eq!(error.diagnostic_id, Some(DiagnosticId::TypeArgumentsEnd));
+    let diagnostic =
+        Diagnostic::from_id_bridged(DiagnosticId::TypeArgumentsEnd).with_span(error.span);
     for locale in ["en", "hi"] {
         let pack = load_pack(locale);
+        let code = DiagnosticId::TypeArgumentsEnd.code();
         assert!(
-            pack.diagnostics["PARSE001"]
-                .issues
-                .contains_key("type_arguments_end"),
-            "{locale}.type_arguments_end must have an explicit issue row"
+            pack.diagnostics.contains_key(code),
+            "{locale}.{code} must have an explicit flat diagnostic row"
         );
         pack.render_diagnostic_text(&diagnostic)
             .expect("render")
@@ -64,21 +58,14 @@ fn type_issue_rows_are_complete_and_renderable_in_all_reference_packs() {
     let mut checked = 0;
     for locale in ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "zh-Hant"] {
         let pack = load_pack(locale);
-        let rows = &pack.diagnostics["PARSE001"].issues;
-        for issue in TYPE_ISSUES {
+        for id in TYPE_IDS {
+            let code = id.code();
             assert!(
-                rows.contains_key(issue),
-                "{locale}.{issue} must have an explicit issue row, not use the base fallback"
+                pack.diagnostics.contains_key(code),
+                "{locale}.{code} ({id:?}) must have an explicit row, not use a fallback"
             );
-            let diagnostic = Diagnostic::error("PARSE001")
-                .with_code("PARSE001")
-                .with_args(vec![DiagnosticArg::new("issue", issue)]);
-            assert_eq!(diagnostic.code, Some("PARSE001"), "{locale}.{issue}");
-            assert_eq!(
-                diagnostic.args,
-                vec![DiagnosticArg::new("issue", issue)],
-                "{locale}.{issue}"
-            );
+            let diagnostic = Diagnostic::from_id_bridged(id);
+            assert_eq!(diagnostic.diagnostic_id, Some(id), "{locale}.{code}");
             pack.render_diagnostic_text(&diagnostic)
                 .expect("render without missing arguments")
                 .expect("template");
@@ -86,7 +73,7 @@ fn type_issue_rows_are_complete_and_renderable_in_all_reference_packs() {
         }
     }
     assert_eq!(checked, 72);
-    println!("type issue rows rendered: {checked} (9 issues x 8 packs)");
+    println!("type issue rows rendered: {checked} (9 codes x 8 packs)");
 }
 
 #[test]
@@ -126,9 +113,7 @@ fn param_int_locale_surfaces_and_arity_diagnostics() {
                 .iter()
                 .find(|e| {
                     e.kind == ParseErrorKind::TypeInvalid
-                        && e.args
-                            .iter()
-                            .any(|a| a.name == "issue" && a.value == "param_int_arity")
+                        && e.diagnostic_id == Some(DiagnosticId::ParamIntArity)
                 })
                 .expect("arity error");
             assert!(
@@ -137,10 +122,13 @@ fn param_int_locale_surfaces_and_arity_diagnostics() {
                     .iter()
                     .any(|a| a.name == "count" && a.value == "2")
             );
-            let diagnostic = Diagnostic::error("PARSE040")
-                .with_code("PARSE040")
-                .with_args(error.args.clone())
-                .with_span(error.span);
+            let mut diagnostic =
+                Diagnostic::from_id_bridged(DiagnosticId::ParamIntArity).with_span(error.span);
+            for arg in &error.args {
+                if arg.name != "issue" {
+                    diagnostic = diagnostic.with_arg(arg.name, arg.value.clone());
+                }
+            }
             pack.render_diagnostic_text(&diagnostic)
                 .expect("render")
                 .expect("template");

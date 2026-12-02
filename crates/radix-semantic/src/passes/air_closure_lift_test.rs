@@ -66,7 +66,7 @@ functio loss(tf32[2, 2] x) → fractus {
     );
     let error = errors
         .iter()
-        .find(|error| error.issue() == Some("closure_capture"))
+        .find(|error| error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ClosureCapture))
         .expect("capture-specific AIR decline");
     assert!(
         error

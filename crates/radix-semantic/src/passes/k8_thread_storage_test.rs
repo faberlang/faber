@@ -5,9 +5,7 @@
 //! decline. Tensor parameters carry storage roots by mode (see the section
 //! below).
 
-use crate::test_support::{analyze_source_la, assert_rejects_with_issue_la};
-
-const ISSUE: &str = "filum_independence_unproven";
+use crate::test_support::{analyze_source_la, assert_rejects_with_id_la};
 
 fn accepted(source: &str) {
     let result = analyze_source_la(source);
@@ -19,7 +17,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(
@@ -210,12 +211,12 @@ fn unmarked_params_are_read_only_and_never_overlap_a_mut_param() {
         &format!("in {GRID} out, {GRID} left, {GRID} src"),
         "out[i] ← left[i + 1] + src[i + 2]",
     ));
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &kernel_fn(
             &format!("{GRID} left, {GRID} src"),
             "left[i] ← value + src[i]",
         ),
-        "assign_to_nonmut_tensor_param",
+        radix_diagnostics::DiagnosticId::AssignToNonmutTensorParam,
     );
     // The mut param itself still meets the neighbour-read rule.
     rejected(
@@ -265,11 +266,14 @@ fn write_through_a_read_param_is_a_borrow_error_not_an_independence_one() {
     assert!(
         errors
             .iter()
-            .any(|d| d.issue() == Some("assign_through_ref")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::AssignThroughRef)),
         "{errors:?}"
     );
     assert!(
-        errors.iter().all(|d| d.issue() != Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "filum owns a borrow error: {errors:?}"
     );
 }
@@ -293,11 +297,14 @@ incipit {{
     assert!(
         errors
             .iter()
-            .any(|d| d.issue() == Some("shared_borrow_conflict")),
+            .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::SharedBorrowConflict)),
         "{errors:?}"
     );
     assert!(
-        errors.iter().all(|d| d.issue() != Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "kernel should be certified: {errors:?}"
     );
 }

@@ -7,7 +7,7 @@ use super::{
 use crate::passes::typecheck::ops::{
     NUMERIC_ARITHMETIC_OPERANDS_IDENTICAL, POLICY_FLOAT_FAMILY_MISMATCH,
 };
-use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
+use crate::passes::typecheck::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 use crate::{NumericWidth, Primitive};
 use radix_lexer::Symbol;
 use radix_types::FloatPolicy;
@@ -144,17 +144,17 @@ fn scalar_arithmetic_and_common_type_reject_incompatible_families() {
     assert_accepts_la(
         "functio f(saturatus<u8> a, modulus<u8> b) → bivalens { redde a ≺ b et a ≅ b }",
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio f(i32 a, f32 b) → f32 { redde a + b }",
-        "numeric_family_crossing_requires_conversio",
+        radix_diagnostics::DiagnosticId::NumericFamilyCrossingRequiresConversion,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio f(exactus<f32> a, f32 b) → bivalens { redde a ≺ b }",
-        "policy_float_family_mismatch",
+        radix_diagnostics::DiagnosticId::PolicyFloatFamilyMismatch,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio f(bivalens c) → numerus { redde c ✓ 1 ✗ \"x\" }",
-        "common_type_mismatch",
+        radix_diagnostics::DiagnosticId::CommonTypeMismatch,
     );
 }
 

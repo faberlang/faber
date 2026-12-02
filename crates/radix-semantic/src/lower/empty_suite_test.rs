@@ -2,17 +2,18 @@
 //! executable statement, so it must not report `unhandled_statement_kind`.
 
 use crate::test_support::analyze_and_get_diagnostics_la;
+use radix_diagnostics::DiagnosticId;
 
-fn issues(source: &str) -> Vec<String> {
+fn diagnostic_ids(source: &str) -> Vec<DiagnosticId> {
     analyze_and_get_diagnostics_la(source)
         .iter()
-        .filter_map(|diag| crate::test_support::issue(diag).map(str::to_owned))
+        .filter_map(|diag| diag.diagnostic_id)
         .collect()
 }
 
 #[test]
 fn empty_probandum_suite_lowers_without_diagnostics() {
-    let found = issues(r#"probandum "vacua" { }"#);
+    let found = diagnostic_ids(r#"probandum "vacua" { }"#);
     assert!(
         found.is_empty(),
         "empty suite reported {found:?}, expected no diagnostics"

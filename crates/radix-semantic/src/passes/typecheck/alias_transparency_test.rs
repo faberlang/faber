@@ -120,7 +120,7 @@ functio probe() → f32 {{
 #[test]
 fn wrong_width_literal_conversion_keeps_builtin_diagnostic() {
     // Same identity as `[1.0, 2.0] ↦ vector<f32, size 3>`.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -128,13 +128,13 @@ functio probe() → f32 {{
     redde v.dot(v)
 }}"
         ),
-        "vector_constructor_width_arity",
+        radix_diagnostics::DiagnosticId::VectorConstructorWidthArity,
     );
 }
 
 #[test]
 fn builtin_to_alias_wrong_width_assignment_still_rejects() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe() → f32 {{
@@ -144,13 +144,13 @@ functio probe() → f32 {{
     redde bad.dot(bad)
 }}"
         ),
-        "incompatible_tensor_index",
+        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
 #[test]
 fn generic_call_width_mismatch_still_rejects() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio addita2<magnitudo N>(Vector<N> a, Vector<N> b) → Vector<N> {{
@@ -164,21 +164,21 @@ functio probe() → f32 {{
     redde s.dot(a)
 }}"
         ),
-        "incompatible_tensor_index",
+        radix_diagnostics::DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
 #[test]
 fn unknown_method_on_alias_receiver_keeps_rejecting() {
     // The carrier's closed method surface governs alias receivers too.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "{LOCAL_ALIASES}\
 functio probe(Vector<3> a) → f32 {{
     redde a.nusquam_methodus()
 }}"
         ),
-        "unknown_method",
+        radix_diagnostics::DiagnosticId::UnknownMethod,
     );
 }
 
@@ -261,12 +261,9 @@ functio probe() → f32 {
         "wrong-width imported alias assignment must reject"
     );
     assert!(
-        fixture
-            .result
-            .diagnostics
-            .iter()
-            .any(|err| err.is_error()
-                && test_support::issue(err) == Some("incompatible_tensor_index")),
+        fixture.result.diagnostics.iter().any(|err| err.is_error()
+            && (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)),
         "expected incompatible_tensor_index, got: {:?}",
         fixture.result.diagnostics
     );

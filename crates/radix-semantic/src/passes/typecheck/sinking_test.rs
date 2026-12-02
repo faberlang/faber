@@ -39,5 +39,8 @@ implendum Altera<T> {{
 }}
 "
     );
-    test_support::assert_rejects_with_issue_la(&source, "radix_contract_duplicate");
+    test_support::assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::RadixContractDuplicate,
+    );
 }

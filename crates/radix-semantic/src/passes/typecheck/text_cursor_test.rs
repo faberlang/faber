@@ -61,10 +61,11 @@ fn en_string_retired_cursor_is_refused() {
     config.locale_pack = Some(en_pack());
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(
-        result.diagnostics.iter().any(|diagnostic| diagnostic
-            .args
+        result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "unknown_method")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::UnknownMethod)),
         "expected unknown_method, got {:?}",
         result.diagnostics
     );

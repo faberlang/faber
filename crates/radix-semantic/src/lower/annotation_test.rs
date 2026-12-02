@@ -2,9 +2,7 @@
 //! type. A compound member that holds `ignotum` is no more concrete than a
 //! bare `ignotum`, whichever collection wraps it.
 
-use crate::test_support::{analyze_source_la, assert_rejects_with_issue_la};
-
-const NOT_CONCRETE: &str = "radix_typus_allowed_type_not_concrete";
+use crate::test_support::{analyze_source_la, assert_rejects_with_id_la};
 
 /// One generic loader whose `T` domain is `textus` plus `MEMBER`.
 fn domain_source(member: &str) -> String {
@@ -18,7 +16,10 @@ functio load<T>(T value) → T {
 }
 
 fn assert_member_is_not_concrete(member: &str) {
-    assert_rejects_with_issue_la(&domain_source(member), NOT_CONCRETE);
+    assert_rejects_with_id_la(
+        &domain_source(member),
+        radix_diagnostics::DiagnosticId::RadixTypeAllowedTypeNotConcrete,
+    );
 }
 
 fn assert_member_is_concrete(member: &str) {
@@ -27,7 +28,8 @@ fn assert_member_is_concrete(member: &str) {
         fixture
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.issue() != Some(NOT_CONCRETE)),
+            .all(|diagnostic| diagnostic.diagnostic_id
+                != Some(radix_diagnostics::DiagnosticId::RadixTypeAllowedTypeNotConcrete)),
         "{member} is concrete: {:?}",
         fixture.diagnostics
     );

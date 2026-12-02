@@ -205,7 +205,10 @@ fn every_later_tensor_is_checked_at_its_source_span() {
             (&checker.errors[1], extent_span, "extent_mismatch"),
         ] {
             assert_eq!(error.kind, SemanticErrorKind::TypeMismatch);
-            assert_eq!(error.issue(), Some("itera_lockstep_tensor_shape_unproven"));
+            assert_eq!(
+                error.diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ForLoopLockstepTensorShapeUnproven)
+            );
             assert_eq!(error.span, span);
             assert!(
                 error
@@ -262,15 +265,14 @@ fn tensor_shape_preflight_admits_extent_four_but_rejects_five() {
                 checker
                     .errors
                     .iter()
-                    .filter(|error| error.issue() == Some("itera_lockstep_source_requires_lista"))
+                    .filter(|error| error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepSourceRequiresList))
                     .count(),
                 if extent == 4 { 0 } else { 2 }
             );
             assert_eq!(
-                checker
-                    .errors
-                    .iter()
-                    .any(|error| error.issue() == Some("itera_lockstep_tensor_shape_unproven")),
+                checker.errors.iter().any(|error| error.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepTensorShapeUnproven)),
                 extent != 4,
             );
         });

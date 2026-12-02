@@ -1,23 +1,23 @@
 //! Companion unit tests for equality, approximate/fuzzy equality, and enum ordering.
 
 use crate::passes::typecheck::test_support::{
-    analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la,
+    analyze_source_la, assert_accepts_la, assert_rejects_with_id_la,
 };
 
 #[test]
 fn exact_equality_rejects_mismatched_numeric_widths_while_approx_admits_them() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio eq(i32 a, i64 b) → bivalens { redde a ≡ b }",
-        "equality_exact_types_required",
+        radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
     );
     assert_accepts_la("functio eq(i32 a, i64 b) → bivalens { redde a ≅ b }");
 }
 
 #[test]
 fn fuzzy_equality_rejects_same_typed_non_numeric_operands() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio eq(textus a, textus b) → bivalens { redde a ≈ b }",
-        "numeric_value_equality_operands_required",
+        radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
     );
     assert_accepts_la("functio eq(textus a, textus b) → bivalens { redde a ≅ b }");
 }
@@ -26,13 +26,13 @@ fn fuzzy_equality_rejects_same_typed_non_numeric_operands() {
 fn promoted_equality_admits_cross_carrier_text_but_fuzzy_does_not() {
     assert_accepts_la("functio eq(textus a, ascii b) → bivalens { redde a ≅ b }");
     assert_accepts_la("functio eq(ascii a, textus b) → bivalens { redde a ≇ b }");
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio eq(textus a, ascii b) → bivalens { redde a ≈ b }",
-        "numeric_value_equality_operands_required",
+        radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "functio eq(textus a, numerus b) → bivalens { redde a ≅ b }",
-        "numeric_value_equality_operands_required",
+        radix_diagnostics::DiagnosticId::NumericValueEqualityOperandsRequired,
     );
 }
 
@@ -76,9 +76,8 @@ fn equality_comparability_rejects_named_fields_but_not_identity() {
         let args = &result.diagnostics;
         assert!(
             args.iter().any(|diag| {
-                diag.args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "equality_field_not_comparable")
+                diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::EqualityFieldNotComparable)
                     && diag
                         .args
                         .iter()
@@ -95,11 +94,11 @@ fn equality_comparability_rejects_named_fields_but_not_identity() {
 #[test]
 fn equality_comparability_checks_specialized_generic_fields() {
     let declaration = "genus Capsa<T> { varia T res }\n";
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             "{declaration} functio eq(Capsa<copia<numerus>> a, Capsa<copia<numerus>> b) → bivalens {{ redde a ≡ b }}"
         ),
-        "equality_field_not_comparable",
+        radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
     assert_accepts_la(&format!(
         "{declaration} functio eq(Capsa<numerus> a, Capsa<numerus> b) → bivalens {{ redde a ≢ b }}"
@@ -111,10 +110,16 @@ fn equality_comparability_screens_union_payload_and_nested_class() {
     let source = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
         genus Capsa { varia Electio value }\n\
         functio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }";
-    assert_rejects_with_issue_la(source, "equality_field_not_comparable");
+    assert_rejects_with_id_la(
+        source,
+        radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
+    );
     let union = "discretio Electio { Vacua, Plena { copia<numerus> res } }\n\
         functio eq(Electio a, Electio b) → bivalens { redde a ≢ b }";
-    assert_rejects_with_issue_la(union, "equality_field_not_comparable");
+    assert_rejects_with_id_la(
+        union,
+        radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
+    );
     assert_accepts_la(
         "discretio Electio { Vacua, Plena { numerus res } }\n\
         functio eq(Electio a, Electio b) → bivalens { redde a ≡ b }",
@@ -124,11 +129,11 @@ fn equality_comparability_screens_union_payload_and_nested_class() {
 #[test]
 fn equality_comparability_checks_optional_records_and_preserves_nil_checks() {
     let class = "genus Capsa { varia copia<numerus> res }\n";
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!(
             "{class} functio eq(Capsa ∪ nihil a, Capsa ∪ nihil b) → bivalens {{ redde a ≡ b }}"
         ),
-        "equality_field_not_comparable",
+        radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
     );
     assert_accepts_la(&format!(
         "{class} functio absent(Capsa ∪ nihil a) → bivalens {{ redde a ≡ nulla }}"
@@ -146,5 +151,8 @@ fn equality_comparability_rejects_deep_aliased_field() {
         source.push_str(&format!("typus Level{i} = lista<Level{}>\n", i - 1));
     }
     source.push_str("genus Capsa { varia Level130 res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≢ b }");
-    assert_rejects_with_issue_la(&source, "equality_field_not_comparable");
+    assert_rejects_with_id_la(
+        &source,
+        radix_diagnostics::DiagnosticId::EqualityFieldNotComparable,
+    );
 }

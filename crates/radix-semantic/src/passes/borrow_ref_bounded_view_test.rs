@@ -10,9 +10,10 @@
 //! `vector`/`matrix` keep refusing the marker outright. Assertions use
 //! diagnostic codes and issue slugs.
 
-use crate::test_support::{analyze_source_with_config, issue};
+use crate::test_support::analyze_source_with_config;
+use radix_diagnostics::DiagnosticId;
 
-fn issues(source: &str) -> Vec<String> {
+fn error_diagnostics(source: &str) -> Vec<(&'static str, Option<DiagnosticId>)> {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
     config.locale_pack = Some(
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
@@ -30,10 +31,9 @@ fn issues(source: &str) -> Vec<String> {
         .iter()
         .filter(|d| d.is_error())
         .map(|d| {
-            format!(
-                "{}:{}",
+            (
                 crate::catalog_semantic::semantic_spec(d.kind).code,
-                issue(d).unwrap_or("<no issue slug>")
+                d.diagnostic_id,
             )
         })
         .collect()
@@ -41,7 +41,7 @@ fn issues(source: &str) -> Vec<String> {
 
 /// One bounded kind: the type spelling, a literal initializer, a read through
 /// a view of it, a write to a `mut` local of it, and the through-view write
-/// with the issue it must report. A kind with no index-assign uses its
+/// with the diagnostic it must report. A kind with no index-assign uses its
 /// mutating method for both writes.
 struct Kind {
     label: &'static str,
@@ -50,7 +50,7 @@ struct Kind {
     read_b: &'static str,
     write_a: &'static str,
     write_b: &'static str,
-    write_b_issue: &'static str,
+    write_b_diag: (&'static str, Option<DiagnosticId>),
 }
 
 const KINDS: [Kind; 4] = [
@@ -61,7 +61,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b[0]",
         write_a: "a[0] ← 9",
         write_b: "b[0] ← 9",
-        write_b_issue: "SEM056:assign_through_ref",
+        write_b_diag: ("SEM056", Some(DiagnosticId::AssignThroughRef)),
     },
     Kind {
         label: "bounded string",
@@ -70,7 +70,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
-        write_b_issue: "SEM056:assign_through_ref",
+        write_b_diag: ("SEM056", Some(DiagnosticId::AssignThroughRef)),
     },
     Kind {
         label: "bounded ascii",
@@ -79,7 +79,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a[0] ← 'x'",
         write_b: "b[0] ← 'x'",
-        write_b_issue: "SEM056:assign_through_ref",
+        write_b_diag: ("SEM056", Some(DiagnosticId::AssignThroughRef)),
     },
     Kind {
         label: "bounded queue",
@@ -88,7 +88,7 @@ const KINDS: [Kind; 4] = [
         read_b: "print b.length()",
         write_a: "a.append(1)",
         write_b: "b.append(1)",
-        write_b_issue: "SEM056:mutating_receiver_through_ref",
+        write_b_diag: ("SEM056", Some(DiagnosticId::MutatingReceiverThroughRef)),
     },
 ];
 
@@ -123,7 +123,7 @@ fn reads_through_the_ref_view_are_accepted() {
                 "print a.length()".to_owned(),
             ],
         );
-        let found = issues(&src);
+        let found = error_diagnostics(&src);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
 }
@@ -132,13 +132,21 @@ fn reads_through_the_ref_view_are_accepted() {
 fn writes_through_the_ref_view_are_refused() {
     for kind in &KINDS {
         let src = scenario(kind, &[view_bind(kind), kind.write_b.to_owned()]);
-        assert_eq!(issues(&src), [kind.write_b_issue], "{}", kind.label);
+        assert_eq!(
+            error_diagnostics(&src),
+            [kind.write_b_diag],
+            "{}",
+            kind.label
+        );
     }
     // The bounded list also has a mutating method: the mutator through the
     // view is refused like on the other kinds.
     let list = &KINDS[0];
     let src = scenario(list, &[view_bind(list), "b.append(4)".to_owned()]);
-    assert_eq!(issues(&src), ["SEM056:mutating_receiver_through_ref"]);
+    assert_eq!(
+        error_diagnostics(&src),
+        [("SEM056", Some(DiagnosticId::MutatingReceiverThroughRef))]
+    );
 }
 
 #[test]
@@ -152,7 +160,10 @@ fn list_append_obeys_the_view_region() {
             list.read_b.to_owned(),
         ],
     );
-    assert_eq!(issues(&while_live), ["SEM052:write_while_borrowed"]);
+    assert_eq!(
+        error_diagnostics(&while_live),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
     let after_last_use = scenario(
         list,
         &[
@@ -161,7 +172,7 @@ fn list_append_obeys_the_view_region() {
             "a.append(3)".to_owned(),
         ],
     );
-    assert!(issues(&after_last_use).is_empty());
+    assert!(error_diagnostics(&after_last_use).is_empty());
 }
 
 #[test]
@@ -169,8 +180,8 @@ fn queue_remove_first_obeys_the_view_region() {
     let queue = &KINDS[3];
     let through_view = scenario(queue, &[view_bind(queue), "b.remove_first()".to_owned()]);
     assert_eq!(
-        issues(&through_view),
-        ["SEM056:mutating_receiver_through_ref"]
+        error_diagnostics(&through_view),
+        [("SEM056", Some(DiagnosticId::MutatingReceiverThroughRef))]
     );
     let while_live = scenario(
         queue,
@@ -180,7 +191,10 @@ fn queue_remove_first_obeys_the_view_region() {
             queue.read_b.to_owned(),
         ],
     );
-    assert_eq!(issues(&while_live), ["SEM052:write_while_borrowed"]);
+    assert_eq!(
+        error_diagnostics(&while_live),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
     let after_last_use = scenario(
         queue,
         &[
@@ -189,7 +203,7 @@ fn queue_remove_first_obeys_the_view_region() {
             "a.remove_first()".to_owned(),
         ],
     );
-    assert!(issues(&after_last_use).is_empty());
+    assert!(error_diagnostics(&after_last_use).is_empty());
 }
 
 #[test]
@@ -206,8 +220,8 @@ fn a_source_write_while_the_view_is_live_is_refused() {
             ],
         );
         assert_eq!(
-            issues(&src),
-            ["SEM052:write_while_borrowed"],
+            error_diagnostics(&src),
+            [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))],
             "{}",
             kind.label
         );
@@ -225,8 +239,8 @@ fn a_source_write_inside_a_loop_over_the_view_is_refused() {
             ],
         );
         assert_eq!(
-            issues(&src),
-            ["SEM052:write_while_borrowed"],
+            error_diagnostics(&src),
+            [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))],
             "{}",
             kind.label
         );
@@ -245,7 +259,7 @@ fn a_source_write_after_the_view_last_use_is_accepted() {
                 kind.write_a.to_owned(),
             ],
         );
-        let found = issues(&src);
+        let found = error_diagnostics(&src);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
 }
@@ -261,7 +275,7 @@ fn a_source_write_after_a_loop_over_the_view_is_accepted() {
                 kind.write_a.to_owned(),
             ],
         );
-        let found = issues(&src);
+        let found = error_diagnostics(&src);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
 }
@@ -279,8 +293,8 @@ fn an_own_bind_of_the_source_while_the_view_is_live_is_refused() {
             ],
         );
         assert_eq!(
-            issues(&src),
-            ["SEM053:cannot_move_while_borrowed"],
+            error_diagnostics(&src),
+            [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))],
             "{}",
             kind.label
         );
@@ -299,8 +313,8 @@ fn an_own_argument_of_the_source_while_the_view_is_live_is_refused() {
             ],
         );
         assert_eq!(
-            issues(&src),
-            ["SEM053:cannot_move_while_borrowed"],
+            error_diagnostics(&src),
+            [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))],
             "{}",
             kind.label
         );
@@ -319,7 +333,7 @@ fn an_own_bind_after_the_view_last_use_is_accepted() {
                 "print c.length()".to_owned(),
             ],
         );
-        let found = issues(&src);
+        let found = error_diagnostics(&src);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
 }
@@ -335,7 +349,7 @@ fn an_own_argument_after_the_view_last_use_is_accepted() {
                 "swallow(own a)".to_owned(),
             ],
         );
-        let found = issues(&src);
+        let found = error_diagnostics(&src);
         assert!(found.is_empty(), "{}: {found:?}", kind.label);
     }
 }
@@ -343,11 +357,20 @@ fn an_own_argument_after_the_view_last_use_is_accepted() {
 #[test]
 fn ref_over_a_scalar_vector_or_matrix_is_still_refused() {
     let scalar = "main {\n    let int a ← 1\n    ref int b ← a\n    print b\n}\n";
-    assert_eq!(issues(scalar), ["SEM008:scalar_access_marker"]);
+    assert_eq!(
+        error_diagnostics(scalar),
+        [("SEM008", Some(DiagnosticId::ScalarAccessMarker))]
+    );
     let vector = "main {\n    let vf32[3] a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    ref vf32[3] v ← a\n    print v[0]\n}\n";
-    assert_eq!(issues(vector), ["SEM008:scalar_access_marker"]);
+    assert_eq!(
+        error_diagnostics(vector),
+        [("SEM008", Some(DiagnosticId::ScalarAccessMarker))]
+    );
     let matrix = "main {\n    let mf32[2, 2] a ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>\n    ref mf32[2, 2] m ← a\n    print m[[0, 0]]\n}\n";
-    assert_eq!(issues(matrix), ["SEM008:scalar_access_marker"]);
+    assert_eq!(
+        error_diagnostics(matrix),
+        [("SEM008", Some(DiagnosticId::ScalarAccessMarker))]
+    );
 }
 
 /// The alternate write shapes are rejected even on mutable source values.
@@ -358,28 +381,31 @@ fn unsupported_neighboring_write_shapes_are_refused() {
     for kind in [&KINDS[1], &KINDS[2]] {
         let source = scenario(kind, &["a.append('x')".to_owned()]);
         assert_eq!(
-            issues(&source),
-            ["SEM004:unknown_method"],
+            error_diagnostics(&source),
+            [("SEM004", Some(DiagnosticId::UnknownMethod))],
             "{} source",
             kind.label
         );
         let view = scenario(kind, &[view_bind(kind), "b.append('x')".to_owned()]);
         assert_eq!(
-            issues(&view),
-            ["SEM004:unknown_method"],
+            error_diagnostics(&view),
+            [("SEM004", Some(DiagnosticId::UnknownMethod))],
             "{} view",
             kind.label
         );
     }
     let queue = &KINDS[3];
     let source = scenario(queue, &["a[0] ← 9".to_owned()]);
-    assert_eq!(issues(&source), ["SEM011:indexing_requires_array_or_map"]);
+    assert_eq!(
+        error_diagnostics(&source),
+        [("SEM011", Some(DiagnosticId::IndexingRequiresArrayOrMap))]
+    );
     let view = scenario(queue, &[view_bind(queue), "b[0] ← 9".to_owned()]);
     assert_eq!(
-        issues(&view),
+        error_diagnostics(&view),
         [
-            "SEM011:indexing_requires_array_or_map",
-            "SEM056:assign_through_ref"
+            ("SEM011", Some(DiagnosticId::IndexingRequiresArrayOrMap)),
+            ("SEM056", Some(DiagnosticId::AssignThroughRef))
         ]
     );
 }
@@ -398,11 +424,11 @@ fn chained_ref_view_keeps_source_frozen_until_last_use() {
                 read_c.clone(),
             ],
         );
-        let found = issues(&live);
+        let found = error_diagnostics(&live);
         assert!(
             found
                 .iter()
-                .any(|issue| issue == "SEM052:write_while_borrowed"),
+                .any(|d| *d == ("SEM052", Some(DiagnosticId::WriteWhileBorrowed))),
             "{}: {found:?}",
             kind.label
         );
@@ -410,12 +436,8 @@ fn chained_ref_view_keeps_source_frozen_until_last_use() {
             kind,
             &[view_bind(kind), bind_c, read_c, kind.write_a.to_owned()],
         );
-        assert!(
-            issues(&dead).is_empty(),
-            "{}: {:?}",
-            kind.label,
-            issues(&dead)
-        );
+        let dead_found = error_diagnostics(&dead);
+        assert!(dead_found.is_empty(), "{}: {dead_found:?}", kind.label);
     }
 }
 
@@ -434,21 +456,17 @@ fn chained_ref_view_blocks_source_move_until_last_use() {
                 read_c.clone(),
             ],
         );
-        let found = issues(&live);
+        let found = error_diagnostics(&live);
         assert!(
             found
                 .iter()
-                .any(|issue| issue == "SEM053:cannot_move_while_borrowed"),
+                .any(|d| *d == ("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))),
             "{}: {found:?}",
             kind.label
         );
         let dead = scenario(kind, &[view_bind(kind), bind_c, read_c, move_a]);
-        assert!(
-            issues(&dead).is_empty(),
-            "{}: {:?}",
-            kind.label,
-            issues(&dead)
-        );
+        let dead_found = error_diagnostics(&dead);
+        assert!(dead_found.is_empty(), "{}: {dead_found:?}", kind.label);
     }
 }
 
@@ -474,7 +492,7 @@ fn bounded_ref_view_closure_capture_reports_name() {
         assert!(
             result.diagnostics.iter().any(|d| {
                 crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
-                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.diagnostic_id == Some(DiagnosticId::RefViewEscapeClosure)
                     && d.args
                         .iter()
                         .any(|arg| arg.name == "name" && arg.value == "b")
@@ -498,11 +516,11 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
     outer()
 }
 ";
-    let found = issues(nested);
+    let found = error_diagnostics(nested);
     assert_eq!(
         found
             .iter()
-            .filter(|i| *i == "SEM054:ref_view_escape_closure")
+            .filter(|d| **d == ("SEM054", Some(DiagnosticId::RefViewEscapeClosure)))
             .count(),
         2,
         "{found:?}"
@@ -516,9 +534,11 @@ fn nested_bounded_view_capture_is_refused_but_closure_local_is_not() {
     print read()
 }
 ";
-    let found = issues(local);
+    let found = error_diagnostics(local);
     assert!(
-        !found.iter().any(|i| i == "SEM054:ref_view_escape_closure"),
+        !found
+            .iter()
+            .any(|d| *d == ("SEM054", Some(DiagnosticId::RefViewEscapeClosure))),
         "{found:?}"
     );
 }
@@ -541,7 +561,7 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
         assert!(
             result.diagnostics.iter().any(|d| {
                 crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
-                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.diagnostic_id == Some(DiagnosticId::RefViewEscapeClosure)
                     && d.args
                         .iter()
                         .any(|arg| arg.name == "name" && arg.value == "b")
@@ -552,7 +572,8 @@ fn bounded_ref_parameter_closure_capture_reports_name() {
         );
     }
     let source = "fn inspect(ref list<int> b) → void {\n    let () → void read ← () → void ∴ do { print b.length() }\n    read()\n}\nmain {}\n";
-    assert!(issues(source).is_empty(), "{:?}", issues(source));
+    let found = error_diagnostics(source);
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -575,7 +596,7 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
             .iter()
             .filter(|d| {
                 crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
-                    && issue(d) == Some("ref_view_escape_closure")
+                    && d.diagnostic_id == Some(DiagnosticId::RefViewEscapeClosure)
                     && d.args
                         .iter()
                         .any(|arg| arg.name == "name" && arg.value == "b")
@@ -590,10 +611,12 @@ fn nested_closure_captures_bounded_ref_closure_parameter() {
         );
     }
     let unbounded = "main {\n    let _ outer ← (ref list<int> b) → void ∴ do {\n        let () → void inner ← () → void ∴ do { print b.length() }\n        inner()\n    }\n}\n";
-    assert!(issues(unbounded).is_empty(), "{:?}", issues(unbounded));
+    let unbounded_found = error_diagnostics(unbounded);
+    assert!(unbounded_found.is_empty(), "{unbounded_found:?}");
     let direct =
         "main {\n    let _ read ← (ref list<int, size 4> b) → void ∴ do { print b[0] }\n}\n";
-    assert!(issues(direct).is_empty(), "{:?}", issues(direct));
+    let direct_found = error_diagnostics(direct);
+    assert!(direct_found.is_empty(), "{direct_found:?}");
 }
 
 #[test]
@@ -604,8 +627,8 @@ fn bounded_view_return_requires_parameter_roots_and_ref_return() {
             kind.ty, kind.ty, kind.init, kind.ty
         );
         assert_eq!(
-            issues(&local),
-            ["SEM054:ref_view_escape_return"],
+            error_diagnostics(&local),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
             "{}",
             kind.label
         );
@@ -613,21 +636,17 @@ fn bounded_view_return_requires_parameter_roots_and_ref_return() {
             "fn identity(ref {} a) → ref {} {{\n    ref {} b ← a\n    return b\n}}\nmain {{}}\n",
             kind.ty, kind.ty, kind.ty
         );
-        assert!(
-            issues(&param).is_empty(),
-            "{}: {:?}",
-            kind.label,
-            issues(&param)
-        );
+        let param_found = error_diagnostics(&param);
+        assert!(param_found.is_empty(), "{}: {param_found:?}", kind.label);
         let unmarked = format!(
             "fn identity(ref {} a) → {} {{\n    ref {} b ← a\n    return b\n}}\nmain {{}}\n",
             kind.ty, kind.ty, kind.ty
         );
+        let unmarked_found = error_diagnostics(&unmarked);
         assert!(
-            issues(&unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
-            "{}: {:?}",
-            kind.label,
-            issues(&unmarked)
+            unmarked_found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+            "{}: {unmarked_found:?}",
+            kind.label
         );
     }
 }
@@ -638,21 +657,23 @@ fn bounded_view_return_requires_parameter_roots_and_ref_return() {
 #[test]
 fn pages_ref_view_return_follows_the_parameter_root_rule() {
     let direct = "fn id_generic<size N>(ref pages<size N> x) → ref pages<size N> {\n    return x\n}\nmain {}\n";
-    assert!(issues(direct).is_empty(), "{:?}", issues(direct));
+    let direct_found = error_diagnostics(direct);
+    assert!(direct_found.is_empty(), "{direct_found:?}");
     let direct_unmarked =
         "fn id_generic<size N>(ref pages<size N> x) → pages<size N> {\n    return x\n}\nmain {}\n";
+    let direct_unmarked_found = error_diagnostics(direct_unmarked);
     assert!(
-        issues(direct_unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
-        "{:?}",
-        issues(direct_unmarked)
+        direct_unmarked_found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{direct_unmarked_found:?}"
     );
     let param = "fn identity(ref pages<size 4> a) → ref pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
-    assert!(issues(param).is_empty(), "{:?}", issues(param));
+    let param_found = error_diagnostics(param);
+    assert!(param_found.is_empty(), "{param_found:?}");
     let unmarked = "fn identity(ref pages<size 4> a) → pages<size 4> {\n    ref pages<size 4> b ← a\n    return b\n}\nmain {}\n";
+    let unmarked_found = error_diagnostics(unmarked);
     assert!(
-        issues(unmarked).contains(&"SEM054:ref_view_escape_return".to_owned()),
-        "{:?}",
-        issues(unmarked)
+        unmarked_found.contains(&("SEM054", Some(DiagnosticId::RefViewEscapeReturn))),
+        "{unmarked_found:?}"
     );
 }
 
@@ -673,7 +694,7 @@ main {}";
     assert!(
         result.diagnostics.iter().any(|d| {
             crate::catalog_semantic::semantic_spec(d.kind).code == "SEM054"
-                && issue(d) == Some("ref_view_escape_return")
+                && d.diagnostic_id == Some(DiagnosticId::RefViewEscapeReturn)
                 && d.args
                     .iter()
                     .any(|arg| arg.name == "name" && arg.value == "b")
@@ -685,7 +706,8 @@ main {}";
     let closure = "main {
     let _ id ← (ref list<int, size 4> a) → ref list<int, size 4> ∴ a
 }";
-    assert!(issues(closure).is_empty(), "{:?}", issues(closure));
+    let closure_found = error_diagnostics(closure);
+    assert!(closure_found.is_empty(), "{closure_found:?}");
 }
 
 #[test]
@@ -707,8 +729,8 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
             ],
         );
         assert_eq!(
-            issues(&while_live),
-            ["SEM052:write_while_borrowed"],
+            error_diagnostics(&while_live),
+            [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))],
             "{} write while live",
             kind.label
         );
@@ -723,7 +745,7 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
                 write_other,
             ],
         );
-        let found = issues(&after_last_use);
+        let found = error_diagnostics(&after_last_use);
         assert!(found.is_empty(), "{} after last use: {found:?}", kind.label);
 
         let own_while_live = scenario(
@@ -737,8 +759,8 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
             ],
         );
         assert_eq!(
-            issues(&own_while_live),
-            ["SEM053:cannot_move_while_borrowed"],
+            error_diagnostics(&own_while_live),
+            [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))],
             "{} own while live",
             kind.label
         );
@@ -753,7 +775,7 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
                 "swallow(own other)".to_owned(),
             ],
         );
-        let found = issues(&own_after_last_use);
+        let found = error_diagnostics(&own_after_last_use);
         assert!(
             found.is_empty(),
             "{} own after last use: {found:?}",
@@ -771,7 +793,10 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
     print cur.length()
 }
 ";
-    assert_eq!(issues(stack_live), ["SEM052:write_while_borrowed"]);
+    assert_eq!(
+        error_diagnostics(stack_live),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
     let stack_dead = "main {
     mut stack<int, size 2> a ← empty
     mut stack<int, size 2> other ← empty
@@ -781,7 +806,8 @@ fn repointing_bounded_ref_view_freezes_new_source_until_last_use() {
     other.append(1)
 }
 ";
-    assert!(issues(stack_dead).is_empty(), "{:?}", issues(stack_dead));
+    let stack_dead_found = error_diagnostics(stack_dead);
+    assert!(stack_dead_found.is_empty(), "{stack_dead_found:?}");
 }
 
 #[test]
@@ -805,8 +831,8 @@ fn repointing_bounded_ref_view_through_chain_freezes_inherited_root() {
             ],
         );
         assert_eq!(
-            issues(&while_live),
-            ["SEM052:write_while_borrowed"],
+            error_diagnostics(&while_live),
+            [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))],
             "{} chained repoint while live",
             kind.label
         );
@@ -822,7 +848,7 @@ fn repointing_bounded_ref_view_through_chain_freezes_inherited_root() {
                 write_other,
             ],
         );
-        let found = issues(&after_last_use);
+        let found = error_diagnostics(&after_last_use);
         assert!(
             found.is_empty(),
             "{} chained repoint after last use: {found:?}",
@@ -843,11 +869,8 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
     print cur[0]
 }
 ";
-    assert!(
-        issues(write_old_after_repoint).is_empty(),
-        "{:?}",
-        issues(write_old_after_repoint)
-    );
+    let write_old_found = error_diagnostics(write_old_after_repoint);
+    assert!(write_old_found.is_empty(), "{write_old_found:?}");
 
     let repoint_back_while_live = "main {
     mut list<int, size 4> a ← [1, 2]
@@ -862,8 +885,8 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
 }
 ";
     assert_eq!(
-        issues(repoint_back_while_live),
-        ["SEM052:write_while_borrowed"]
+        error_diagnostics(repoint_back_while_live),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
     );
 
     let repoint_back_after_last_use = "main {
@@ -878,11 +901,8 @@ fn repointing_bounded_ref_view_releases_prior_source_and_tracks_repoint_back() {
     a[0] ← 10
 }
 ";
-    assert!(
-        issues(repoint_back_after_last_use).is_empty(),
-        "{:?}",
-        issues(repoint_back_after_last_use)
-    );
+    let repoint_back_found = error_diagnostics(repoint_back_after_last_use);
+    assert!(repoint_back_found.is_empty(), "{repoint_back_found:?}");
 }
 
 #[test]
@@ -899,8 +919,8 @@ fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_
 }
 ";
     assert_eq!(
-        issues(write_new_after_branch),
-        ["SEM052:write_while_borrowed"]
+        error_diagnostics(write_new_after_branch),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
     );
 
     let write_old_after_branch = "main {
@@ -915,8 +935,8 @@ fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_
 }
 ";
     assert_eq!(
-        issues(write_old_after_branch),
-        ["SEM052:write_while_borrowed"]
+        error_diagnostics(write_old_after_branch),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
     );
 
     let write_both_after_last_use = "main {
@@ -931,11 +951,8 @@ fn repointing_bounded_ref_view_in_branch_keeps_both_sources_borrowed_until_last_
     b[0] ← 8
 }
 ";
-    assert!(
-        issues(write_both_after_last_use).is_empty(),
-        "{:?}",
-        issues(write_both_after_last_use)
-    );
+    let write_both_found = error_diagnostics(write_both_after_last_use);
+    assert!(write_both_found.is_empty(), "{write_both_found:?}");
 }
 
 #[test]
@@ -946,8 +963,8 @@ fn returning_bounded_ref_view_repointed_to_local_is_refused() {
             kind.ty, kind.ty, kind.ty, kind.init, kind.ty
         );
         assert_eq!(
-            issues(&straight),
-            ["SEM054:ref_view_escape_return"],
+            error_diagnostics(&straight),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
             "{} straight-line repoint to local",
             kind.label
         );
@@ -957,8 +974,8 @@ fn returning_bounded_ref_view_repointed_to_local_is_refused() {
             kind.ty, kind.ty, kind.ty, kind.init, kind.ty
         );
         assert_eq!(
-            issues(&conditional),
-            ["SEM054:ref_view_escape_return"],
+            error_diagnostics(&conditional),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
             "{} conditional repoint to local",
             kind.label
         );
@@ -967,7 +984,7 @@ fn returning_bounded_ref_view_repointed_to_local_is_refused() {
             "fn pick(ref {} p1, ref {} p2) → ref {} {{\n    ref {} cur ← p1\n    cur ← p2\n    return cur\n}}\nmain {{}}\n",
             kind.ty, kind.ty, kind.ty, kind.ty
         );
-        let found = issues(&param_repoint);
+        let found = error_diagnostics(&param_repoint);
         assert!(
             found.is_empty(),
             "{} repoint to another param: {found:?}",
@@ -979,8 +996,8 @@ fn returning_bounded_ref_view_repointed_to_local_is_refused() {
             kind.ty, kind.ty, kind.ty, kind.init
         );
         assert_eq!(
-            issues(&repoint_param_directly),
-            ["SEM054:ref_view_escape_return"],
+            error_diagnostics(&repoint_param_directly),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
             "{} repoint ref param directly to local",
             kind.label
         );
@@ -1013,8 +1030,8 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
             ],
         );
         assert_eq!(
-            issues(&while_live),
-            ["SEM052:write_while_borrowed"],
+            error_diagnostics(&while_live),
+            [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))],
             "{} loop-carried write while live",
             kind.label
         );
@@ -1035,7 +1052,7 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
                 write_other,
             ],
         );
-        let found = issues(&after_last_use);
+        let found = error_diagnostics(&after_last_use);
         assert!(
             found.is_empty(),
             "{} loop-carried write after last use: {found:?}",
@@ -1059,8 +1076,8 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
             ],
         );
         assert_eq!(
-            issues(&own_while_live),
-            ["SEM053:cannot_move_while_borrowed"],
+            error_diagnostics(&own_while_live),
+            [("SEM053", Some(DiagnosticId::CannotMoveWhileBorrowed))],
             "{} loop-carried own while live",
             kind.label
         );
@@ -1070,8 +1087,8 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
             kind.ty, kind.ty, kind.ty, kind.init, kind.ty, kind.ty
         );
         assert_eq!(
-            issues(&escape_return),
-            ["SEM054:ref_view_escape_return"],
+            error_diagnostics(&escape_return),
+            [("SEM054", Some(DiagnosticId::RefViewEscapeReturn))],
             "{} loop-carried escape return",
             kind.label
         );
@@ -1095,7 +1112,10 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
     print w[0]
 }
 ";
-    assert_eq!(issues(multi_hop), ["SEM052:write_while_borrowed"]);
+    assert_eq!(
+        error_diagnostics(multi_hop),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
 
     // Loop back-edge write before lexically-later re-point (`other[0] ← 9; print cur[0]; cur ← other`).
     let back_edge_write = "main {
@@ -1111,5 +1131,8 @@ fn loop_carried_bounded_ref_repoint_freezes_propagated_source_and_refuses_escape
     }
 }
 ";
-    assert_eq!(issues(back_edge_write), ["SEM052:write_while_borrowed"]);
+    assert_eq!(
+        error_diagnostics(back_edge_write),
+        [("SEM052", Some(DiagnosticId::WriteWhileBorrowed))]
+    );
 }

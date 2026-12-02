@@ -95,9 +95,7 @@ incipit {
     // no UndefinedVariable error should mention mul_backward.
     let has_unknown_companion = errors.iter().any(|e| {
         e.kind == SemanticErrorKind::VariableUndefined
-            && e.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "unknown_identifier")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
             && e.args
                 .iter()
                 .any(|a| a.name == "name" && a.value == "mul_backward")
@@ -122,9 +120,7 @@ incipit {
 
     let has_sem001 = errors.iter().any(|e| {
         e.kind == SemanticErrorKind::VariableUndefined
-            && e.args
-                .iter()
-                .any(|a| a.name == "issue" && a.value == "unknown_identifier")
+            && e.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
     });
     assert!(has_sem001, "truly unknown names must still produce SEM001");
 }

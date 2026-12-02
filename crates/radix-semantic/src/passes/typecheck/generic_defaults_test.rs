@@ -4,6 +4,7 @@
 //! structured unresolved diagnostic. Every checked generic call records its
 //! complete ordered resolved vector on the type table.
 
+use radix_diagnostics::DiagnosticId;
 use radix_types::{
     GenericBindingSource, GenericWitness, IndexExpr, Primitive, ResolvedGenericBinding,
 };
@@ -22,18 +23,19 @@ fn accepts(fixture: &AnalyzedFixture) {
     );
 }
 
-fn rejects_with_issue(fixture: &AnalyzedFixture, issue: &str) {
+fn rejects_with_id(fixture: &AnalyzedFixture, expected: DiagnosticId) {
     assert!(
         fixture.is_err(),
         "expected failure, got: {:?}",
         fixture.result.diagnostics
     );
     assert!(
-        fixture.result.diagnostics.iter().any(|diag| diag
-            .args
+        fixture
+            .result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         fixture.result.diagnostics
     );
 }
@@ -101,10 +103,11 @@ fn defaulted_alias_parameter_rejects_incompatible_argument() {
         "../../../../../corpus/behavior/named-type-defaults/defaulted-alias-argument-mismatch/main.fab"
     );
     let fixture = compile(source.split_once("+++ faber\n").unwrap().1);
-    rejects_with_issue(&fixture, "argument_type_mismatch");
+    rejects_with_id(&fixture, DiagnosticId::SemanticArgumentTypeMismatch);
     assert!(fixture.result.diagnostics.iter().any(|diagnostic| {
         crate::semantic_spec(diagnostic.kind).code == "SEM010"
-            && diagnostic.issue() == Some("argument_type_mismatch")
+            && diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::SemanticArgumentTypeMismatch)
     }));
 }
 
@@ -247,7 +250,7 @@ incipit {
     sit _ n ← need(1)
 }",
     );
-    rejects_with_issue(&fixture, "cannot_infer_size_param");
+    rejects_with_id(&fixture, DiagnosticId::CannotInferSizeParam);
 }
 
 #[test]
@@ -287,7 +290,7 @@ incipit {
     sit _ x ← id<magnitudo 64>("salve")
 }"#,
     );
-    rejects_with_issue(&fixture, "size_marker_unexpected");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerUnexpected);
 }
 
 #[test]
@@ -301,7 +304,7 @@ incipit {
     sit _ x ← id<64>("salve")
 }"#,
     );
-    rejects_with_issue(&fixture, "size_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
 }
 
 #[test]
@@ -315,7 +318,7 @@ incipit {
     sit _ n ← duo<numerus, 7>(1)
 }",
     );
-    rejects_with_issue(&fixture, "size_marker_required");
+    rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
 }
 
 #[test]
@@ -348,7 +351,7 @@ incipit {
     sit _ x ← one<numerus, textus>(1)
 }",
     );
-    rejects_with_issue(&fixture, "wrong_number_of_type_arguments");
+    rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
 }
 
 #[test]
@@ -362,7 +365,7 @@ incipit {
     sit _ n ← duo<numerus>(1, 2)
 }",
     );
-    rejects_with_issue(&fixture, "wrong_number_of_type_arguments");
+    rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
 }
 
 #[test]
@@ -376,5 +379,5 @@ incipit {
     sit _ x ← id<numerus>("salve")
 }"#,
     );
-    rejects_with_issue(&fixture, "argument_type_mismatch");
+    rejects_with_id(&fixture, DiagnosticId::SemanticArgumentTypeMismatch);
 }

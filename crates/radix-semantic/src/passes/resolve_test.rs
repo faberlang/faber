@@ -12,6 +12,7 @@ use crate::file_interface::{
 use crate::passes::collect;
 use crate::test_support::args_have_no_legacy_message;
 use crate::{Primitive, SemanticParamMode, Type};
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{Interner, Span};
 use radix_parser::parse;
 use radix_syntax::{
@@ -49,17 +50,11 @@ fn program(statements: Vec<Stmt>) -> Program {
 fn expect_structured_error<'a>(
     errors: &'a [crate::SemanticError],
     kind: SemanticErrorKind,
-    issue: &str,
+    id: DiagnosticId,
 ) -> &'a crate::SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && err
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == issue)
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(id))
         .expect("structured resolve diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -71,12 +66,12 @@ fn expect_structured_error<'a>(
 fn expect_diagnostic<'a>(
     diagnostics: &'a [crate::SemanticError],
     code: &str,
-    label: &str,
+    id: DiagnosticId,
 ) -> &'a crate::SemanticError {
     let diag = diagnostics
         .iter()
-        .find(|d| crate::semantic_spec(d.kind).code == code && d.issue() == Some(label))
-        .unwrap_or_else(|| panic!("diagnostic {code}.{label} not found"));
+        .find(|d| crate::semantic_spec(d.kind).code == code && d.diagnostic_id == Some(id))
+        .unwrap_or_else(|| panic!("diagnostic {code}.{id:?} not found"));
     assert!(
         args_have_no_legacy_message(&diag.args),
         "migrated diagnostic should not choose prose at emit site"
@@ -84,17 +79,20 @@ fn expect_diagnostic<'a>(
     diag
 }
 
-fn compile_and_expect(source: &str, code: &str, label: &str) -> Vec<crate::SemanticError> {
+fn compile_and_expect(source: &str, code: &str, id: DiagnosticId) -> Vec<crate::SemanticError> {
     let result = crate::test_support::analyze_source_la(source);
     if code.starts_with("PARSE") {
         assert!(
-            result.diagnostics.iter().any(|d| d.issue() == Some(label)),
-            "parse diagnostic {code}.{label} not found: {:?}",
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.diagnostic_id == Some(id)),
+            "parse diagnostic {code}.{id:?} not found: {:?}",
             result.diagnostics
         );
         return result.diagnostics.clone();
     }
-    expect_diagnostic(&result.diagnostics, code, label);
+    expect_diagnostic(&result.diagnostics, code, id);
     result.diagnostics.clone()
 }
 
@@ -193,7 +191,7 @@ incipit {
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "unknown_identifier",
+        DiagnosticId::UnknownIdentifier,
     );
 
     assert!(
@@ -233,7 +231,7 @@ incipit {
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "unknown_identifier",
+        DiagnosticId::UnknownIdentifier,
     );
 
     assert!(
@@ -348,7 +346,7 @@ incipit {
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "unknown_identifier",
+        DiagnosticId::UnknownIdentifier,
     );
 
     assert!(
@@ -389,14 +387,14 @@ incipit {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        "duplicate_definition",
+        DiagnosticId::DuplicateDefinition,
     );
 }
 
 #[test]
 fn reports_return_outside_function() {
-    let diagnostics = compile_and_expect("redde", "SEM032", "return_outside_function");
-    let err = expect_diagnostic(&diagnostics, "SEM032", "return_outside_function");
+    let diagnostics = compile_and_expect("redde", "SEM032", DiagnosticId::ReturnOutsideFunction);
+    let err = expect_diagnostic(&diagnostics, "SEM032", DiagnosticId::ReturnOutsideFunction);
     assert!(err.is_error());
     assert!(
         err.args
@@ -504,8 +502,8 @@ fn resolves_generic_type_alias_own_type_params() {
 
 #[test]
 fn reports_alias_lowering_error_with_structured_event() {
-    let diagnostics = compile_and_expect("typus Bad = lista", "SEM008", "lista_arity");
-    let err = expect_diagnostic(&diagnostics, "SEM008", "lista_arity");
+    let diagnostics = compile_and_expect("typus Bad = lista", "SEM008", DiagnosticId::ListArity);
+    let err = expect_diagnostic(&diagnostics, "SEM008", DiagnosticId::ListArity);
     assert!(err.args.iter().all(|arg| arg.name != "collection"));
 }
 
@@ -527,7 +525,11 @@ fn reports_unknown_type_with_structured_event() {
     let errors = resolve::resolve(program, &mut resolver, &parsed.interner, &mut types)
         .expect_err("resolve should fail");
 
-    expect_structured_error(&errors, SemanticErrorKind::TypeUndefined, "unknown_type");
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::TypeUndefined,
+        DiagnosticId::UnknownType,
+    );
 }
 
 /// RD-3: the regex match carrier (`Primitive::Match`) has no source-level
@@ -550,7 +552,11 @@ fn match_carrier_has_no_source_type_name() {
     let errors = resolve::resolve(program, &mut resolver, &parsed.interner, &mut types)
         .expect_err("resolve should fail");
 
-    expect_structured_error(&errors, SemanticErrorKind::TypeUndefined, "unknown_type");
+    expect_structured_error(
+        &errors,
+        SemanticErrorKind::TypeUndefined,
+        DiagnosticId::UnknownType,
+    );
 }
 
 // NOTE: The AST is built by hand: the parser rejects the wrapped numeric
@@ -584,7 +590,7 @@ fn numeric_primitive_with_param_reports_primitive_params() {
         expect_structured_error(
             &errors,
             SemanticErrorKind::LoweringError,
-            "primitive_params",
+            DiagnosticId::PrimitiveParams,
         );
     }
 }
@@ -612,7 +618,7 @@ fn reports_incomplete_tensor_type_with_structured_event() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::TypeMismatch,
-        "tensor_missing_figura",
+        DiagnosticId::SemanticTensorMissingShape010,
     );
 }
 
@@ -1541,7 +1547,7 @@ functio f(terminus.Terminus value) → vacuum {}
     expect_structured_error(
         &errors,
         SemanticErrorKind::TypeUndefined,
-        "qualified_type_prefix_not_namespace",
+        DiagnosticId::SemanticQualifiedTypePrefixNotNamespace,
     );
 }
 
@@ -1686,16 +1692,14 @@ fn resolves_qualified_variant_through_parent_despite_local_shadow() {
     let result = compile_ok("ordo Color { Red }\n incipit { sit numerus Red ← 1 nota Color.Red }");
 
     assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|diag| diag.issue() != Some("unknown_variant")
-                && diag.issue() != Some("name_not_variant")),
+        result.diagnostics.iter().all(|diag| diag.diagnostic_id
+            != Some(radix_diagnostics::DiagnosticId::UnknownVariant)
+            && diag.diagnostic_id != Some(radix_diagnostics::DiagnosticId::NameNotVariant)),
         "qualified variant should use enum parent map, got {:?}",
         result
             .diagnostics
             .iter()
-            .map(|diag| (crate::semantic_spec(diag.kind).code, diag.issue()))
+            .map(|diag| (crate::semantic_spec(diag.kind).code, diag.diagnostic_id))
             .collect::<Vec<_>>()
     );
 }
@@ -1717,7 +1721,7 @@ fn rejects_qualified_variant_expression_from_other_enum() {
     compile_and_expect(
         "ordo A { One }\nordo B { Two }\nincipit { nota A.Two }",
         "SEM001",
-        "unknown_variant",
+        DiagnosticId::UnknownVariant,
     );
 }
 
@@ -1756,7 +1760,11 @@ fn qualified_enum_variant_type_tests_disambiguate_same_named_cases() {
 
 #[test]
 fn same_union_duplicate_variant_still_sem005() {
-    compile_and_expect("discretio A { X, X }", "SEM005", "duplicate_definition");
+    compile_and_expect(
+        "discretio A { X, X }",
+        "SEM005",
+        DiagnosticId::DuplicateDefinition,
+    );
 }
 
 #[test]
@@ -1764,7 +1772,7 @@ fn ambiguous_bare_variant_expression_reports_variant_ambiguous() {
     compile_and_expect(
         "discretio A { X }\ndiscretio B { X }\nincipit { sit _ x ← X }",
         "SEM001",
-        "variant_ambiguous",
+        DiagnosticId::VariantAmbiguous,
     );
 }
 
@@ -1774,7 +1782,7 @@ fn ambiguous_bare_variant_construct_reports_variant_ambiguous() {
         "discretio A { X { numerus v } }\ndiscretio B { X { numerus v } }\n\
          functio f() → A { redde finge X { v = 1 } }",
         "SEM001",
-        "variant_ambiguous",
+        DiagnosticId::VariantAmbiguous,
     );
 }
 
@@ -1786,7 +1794,7 @@ fn rejects_qualified_construction_with_unknown_prefix() {
     compile_and_expect(
         "discretio A { X }\nincipit { sit _ v ← finge missing.A.X { } ∷ A }",
         "SEM001",
-        "unknown_variant",
+        DiagnosticId::UnknownVariant,
     );
 }
 
@@ -1798,14 +1806,14 @@ fn rejects_qualified_construction_with_non_namespace_prefix() {
     compile_and_expect(
         "discretio A { X }\nincipit { sit numerus missing ← 1\n sit _ v ← finge missing.A.X { } ∷ A }",
         "SEM001",
-        "unknown_variant",
+        DiagnosticId::UnknownVariant,
     );
 }
 
 #[test]
 fn reports_break_outside_breakable_block() {
-    let diagnostics = compile_and_expect("rumpe", "SEM030", "break_outside_breakable");
-    let err = expect_diagnostic(&diagnostics, "SEM030", "break_outside_breakable");
+    let diagnostics = compile_and_expect("rumpe", "SEM030", DiagnosticId::BreakOutsideBreakable);
+    let err = expect_diagnostic(&diagnostics, "SEM030", DiagnosticId::BreakOutsideBreakable);
     assert!(err.is_error());
     assert!(
         err.args
@@ -1821,8 +1829,8 @@ fn reports_break_outside_breakable_block() {
 
 #[test]
 fn reports_continue_outside_loop() {
-    let diagnostics = compile_and_expect("perge", "SEM031", "continue_outside_loop");
-    let err = expect_diagnostic(&diagnostics, "SEM031", "continue_outside_loop");
+    let diagnostics = compile_and_expect("perge", "SEM031", DiagnosticId::ContinueOutsideLoop);
+    let err = expect_diagnostic(&diagnostics, "SEM031", DiagnosticId::ContinueOutsideLoop);
     assert!(err.is_error());
     assert!(
         err.args
@@ -1849,7 +1857,7 @@ incipit {
     }
 }
 ";
-    compile_and_expect(source, "SEM031", "continue_outside_loop");
+    compile_and_expect(source, "SEM031", DiagnosticId::ContinueOutsideLoop);
 }
 
 #[test]
@@ -1935,7 +1943,7 @@ functio exemplo() → numerus {
     redde 1
 }
 ";
-    compile_and_expect(source, "SEM031", "continue_outside_loop");
+    compile_and_expect(source, "SEM031", DiagnosticId::ContinueOutsideLoop);
 }
 
 #[test]
@@ -2065,24 +2073,28 @@ fn rivus_pilot_bare_colliding_name_reports_variant_ambiguous() {
          discretio SemanticErrorKind { InvalidAnnotation, InvalidAssignmentTarget, Warning }\n\
          incipit { sit _ w ← Warning }",
         "SEM001",
-        "variant_ambiguous",
+        DiagnosticId::VariantAmbiguous,
     );
     compile_and_expect(
         "discretio DiagnosticPhase { Io, Lex, Parse }\n\
          discretio PhaseErrorKind { Lex, Parse, Semantic }\n\
          incipit { sit _ l ← Lex }",
         "SEM001",
-        "variant_ambiguous",
+        DiagnosticId::VariantAmbiguous,
     );
 }
 
 // ── KW-U2: binding-wins for builtin-claimed words ──
 
-fn has_issue(result: &crate::test_support::AnalyzedFixture, code: &str, issue: &str) -> bool {
+fn has_diagnostic(
+    result: &crate::test_support::AnalyzedFixture,
+    code: &str,
+    id: DiagnosticId,
+) -> bool {
     result
         .diagnostics
         .iter()
-        .any(|d| crate::semantic_spec(d.kind).code == code && d.issue() == Some(issue))
+        .any(|d| crate::semantic_spec(d.kind).code == code && d.diagnostic_id == Some(id))
 }
 
 #[test]
@@ -2101,7 +2113,7 @@ incipit {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "WARN001", "unused_variable"),
+        !has_diagnostic(&result, "WARN001", DiagnosticId::WarnUnusedVariable001),
         "lege binding must be used, not treated as the builtin: {:?}",
         result.diagnostics
     );
@@ -2126,7 +2138,11 @@ incipit {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "SEM012", "callee_not_callable"),
+        !has_diagnostic(
+            &result,
+            "SEM012",
+            DiagnosticId::SemanticCalleeNotCallable012
+        ),
         "lege(\"cfg\") must call the user fn, not the builtin: {:?}",
         result.diagnostics
     );
@@ -2146,12 +2162,16 @@ incipit {
 "#,
     );
     assert!(
-        !has_issue(&result, "SEM014", "vacua_requires_declared_type"),
+        !has_diagnostic(&result, "SEM014", DiagnosticId::VacuaRequiresDeclaredType),
         "bound vacua must not use the marker: {:?}",
         result.diagnostics
     );
     assert!(
-        has_issue(&result, "WARN021", "empty_marker_shadowing"),
+        has_diagnostic(
+            &result,
+            "WARN021",
+            DiagnosticId::WarnEmptyMarkerShadowing021
+        ),
         "marker-named binding should warn: {:?}",
         result.diagnostics
     );
@@ -2181,7 +2201,11 @@ incipit {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "WARN021", "empty_marker_shadowing"),
+        !has_diagnostic(
+            &result,
+            "WARN021",
+            DiagnosticId::WarnEmptyMarkerShadowing021
+        ),
         "a function declaration must not warn: {:?}",
         result.diagnostics
     );
@@ -2208,11 +2232,10 @@ fn probe() → list<int> {
         config,
     );
     assert!(
-        !result
-            .diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("empty_marker_shadowing")
-                || d.issue().is_some_and(|i| i.contains("mismatch"))),
+        !result.diagnostics.iter().any(|d| {
+            d.diagnostic_id == Some(DiagnosticId::WarnEmptyMarkerShadowing021)
+                || d.kind == SemanticErrorKind::TypeMismatch
+        }),
         "fn empty must neither warn nor shadow the marker: {:?}",
         result.diagnostics
     );
@@ -2230,7 +2253,11 @@ functio f(lista<numerus> vacua) → lista<numerus> {
 ",
     );
     assert!(
-        has_issue(&result, "WARN021", "empty_marker_shadowing"),
+        has_diagnostic(
+            &result,
+            "WARN021",
+            DiagnosticId::WarnEmptyMarkerShadowing021
+        ),
         "marker-named param should warn: {:?}",
         result.diagnostics
     );
@@ -2246,7 +2273,11 @@ functio g() → lista<numerus> { redde vacua }
 ",
     );
     assert!(
-        has_issue(&result, "WARN021", "empty_marker_shadowing"),
+        has_diagnostic(
+            &result,
+            "WARN021",
+            DiagnosticId::WarnEmptyMarkerShadowing021
+        ),
         "marker-named const should warn: {:?}",
         result.diagnostics
     );
@@ -2255,7 +2286,7 @@ functio g() → lista<numerus> { redde vacua }
 fn value_literal_keyword_arg(result: &crate::test_support::AnalyzedFixture, keyword: &str) -> bool {
     result.diagnostics.iter().any(|d| {
         crate::semantic_spec(d.kind).code == "WARN021"
-            && d.issue() == Some("value_literal_shadowing")
+            && d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ValueLiteralShadowing)
             && d.args
                 .iter()
                 .any(|arg| arg.name == "keyword" && arg.value == keyword)
@@ -2311,7 +2342,7 @@ incipit {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "WARN021", "value_literal_shadowing"),
+        !has_diagnostic(&result, "WARN021", DiagnosticId::ValueLiteralShadowing),
         "no binding, no warning: {:?}",
         result.diagnostics
     );
@@ -2379,7 +2410,11 @@ incipit {
         "a function must neither shadow the literal nor warn: {:?}",
         result.diagnostics
     );
-    assert!(!has_issue(&result, "WARN021", "value_literal_shadowing"));
+    assert!(!has_diagnostic(
+        &result,
+        "WARN021",
+        DiagnosticId::ValueLiteralShadowing
+    ));
 }
 
 #[test]
@@ -2412,7 +2447,7 @@ fn probe() → string {
         !result
             .diagnostics
             .iter()
-            .any(|d| d.issue().is_some_and(|i| i.contains("mismatch"))),
+            .any(|d| d.kind == SemanticErrorKind::TypeMismatch),
         "bound en literals must resolve to the bindings: {:?}",
         result.diagnostics
     );
@@ -2760,7 +2795,7 @@ main {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "WARN001", "unused_variable"),
+        !has_diagnostic(&result, "WARN001", DiagnosticId::WarnUnusedVariable001),
         "en read binding must be used: {:?}",
         result.diagnostics
     );
@@ -2791,7 +2826,11 @@ main {
         result.diagnostics
     );
     assert!(
-        !has_issue(&result, "SEM012", "callee_not_callable"),
+        !has_diagnostic(
+            &result,
+            "SEM012",
+            DiagnosticId::SemanticCalleeNotCallable012
+        ),
         "read(\"cfg\") must call the user fn: {:?}",
         result.diagnostics
     );
@@ -2917,7 +2956,7 @@ fn arm_not_member_args(source: &str) -> Vec<(String, String)> {
     let diag = result
         .diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some(ARM_NOT_MEMBER))
+        .find(|diag| diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::MatchArmNotMember))
         .unwrap_or_else(|| {
             panic!(
                 "diagnostic {ARM_NOT_MEMBER} not found: {:?}",
@@ -3097,7 +3136,7 @@ fn elige_candidate_calls_are_all_resolved() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "unknown_identifier",
+        DiagnosticId::UnknownIdentifier,
     );
 }
 
@@ -3117,7 +3156,7 @@ fn elige_candidate_nested_expressions_resolve_in_each_arm() {
         .iter()
         .filter(|err| {
             err.kind == SemanticErrorKind::VariableUndefined
-                && err.issue() == Some("unknown_identifier")
+                && err.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
         })
         .count();
     assert_eq!(unknowns, 2, "{errors:?}");
@@ -3130,7 +3169,7 @@ fn arm_not_member_match_case_naming_nothing_is_an_error() {
     compile_and_expect(
         "functio f(numerus n) → vacuum {\n    elige n {\n        casu Nusquam { nota 1 }\n        ceterum { nota 2 }\n    }\n}",
         "SEM001",
-        "unknown_identifier",
+        DiagnosticId::UnknownIdentifier,
     );
 }
 
@@ -3146,7 +3185,7 @@ fn arm_not_member_match_misspelled_enum_case_lists_members_and_suggests() {
     let diag = result
         .diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some("unknown_variant"))
+        .find(|diag| diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant))
         .unwrap_or_else(|| panic!("unknown_variant not found: {:?}", result.diagnostics));
     assert_eq!(crate::semantic_spec(diag.kind).code, "SEM001");
     let args: Vec<(String, String)> = diag
@@ -3175,7 +3214,7 @@ functio f(Punctum ∪ Linea u) → vacuum {
     let diag = result
         .diagnostics
         .iter()
-        .find(|diag| diag.issue() == Some("unknown_variant"))
+        .find(|diag| diag.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownVariant))
         .unwrap_or_else(|| panic!("unknown_variant not found: {:?}", result.diagnostics));
     assert_eq!(crate::semantic_spec(diag.kind).code, "SEM001");
     let args: Vec<(String, String)> = diag
@@ -3203,12 +3242,12 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
     let errors = compile_and_expect(
         "incipit {\n    sit fractus cos ← 3.0\n    sit fractus x ← 1.0\n    nota cos x\n}\n",
         "SEM001",
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     assert_eq!(math_word_arg(err, "word"), "cos");
     assert_eq!(math_word_arg(err, "binding"), "cos");
@@ -3221,12 +3260,12 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
     let errors = compile_and_expect(
         "functio twice(fractus sin) → f64 {\n    redde sin 1.0\n}\n",
         "SEM001",
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     assert_eq!(math_word_arg(err, "binding_kind"), "parameter");
 
@@ -3234,19 +3273,19 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
     let errors = compile_and_expect(
         "functio cos(fractus v) → f64 {\n    redde v * 2.0\n}\nincipit {\n    nota cos 1.0\n}\n",
         "SEM001",
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     let err = expect_structured_error(
         &errors,
         SemanticErrorKind::VariableUndefined,
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
     assert_eq!(math_word_arg(err, "binding_kind"), "function");
 
     compile_and_expect(
         "importa ex \"norma:math\" fixum dic ut cos\nincipit {\n    sit fractus x ← 1.0\n    nota cos x\n}\n",
         "SEM001",
-        "math_word_shadowed",
+        DiagnosticId::MathWordShadowed,
     );
 
     // Every key of the closed set is covered, under its reader spelling, and
@@ -3258,7 +3297,7 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
                     "incipit {{\n    sit numerus {key} ← 3.0\n    sit fractus x ← 1.0\n    nota {key}{operand}\n}}\n"
                 ),
                 "SEM001",
-                "math_word_shadowed",
+                DiagnosticId::MathWordShadowed,
             );
         }
     }
@@ -3278,7 +3317,11 @@ fn en_math_word_prefix_refusal_covers_binding_kinds() {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());
         let result = crate::test_support::analyze_source_with_config(source, config);
-        expect_diagnostic(&result.diagnostics, "SEM001", "math_word_shadowed");
+        expect_diagnostic(
+            &result.diagnostics,
+            "SEM001",
+            DiagnosticId::MathWordShadowed,
+        );
     }
 }
 
@@ -3294,7 +3337,11 @@ fn bare_capacity_hole_reports_sem008_capacity_hole_requires_size() {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());
         let result = crate::test_support::analyze_source_with_config(source, config);
-        expect_diagnostic(&result.diagnostics, "SEM008", "capacity_hole_requires_size");
+        expect_diagnostic(
+            &result.diagnostics,
+            "SEM008",
+            DiagnosticId::CapacityHoleRequiresSize,
+        );
     }
 }
 
@@ -3358,27 +3405,36 @@ schema S { column w4 id
         fixture.result.types.get_index(*count),
         &radix_types::IndexExpr::Param(param)
     );
-    for (source, issue) in [
-        ("type Bad = w0", "words_count_out_of_range"),
-        ("type Bad = w33", "words_count_out_of_range"),
-        ("type Bad = p0", "pages_count_out_of_range"),
-        ("type Bad = pages<size 33>", "pages_count_out_of_range"),
+    for (source, id) in [
+        ("type Bad = w0", DiagnosticId::WordsCountOutOfRange),
+        ("type Bad = w33", DiagnosticId::WordsCountOutOfRange),
+        ("type Bad = p0", DiagnosticId::PagesCountOutOfRange),
+        (
+            "type Bad = pages<size 33>",
+            DiagnosticId::PagesCountOutOfRange,
+        ),
         (
             "const size COUNT = 33\ntype Bad = words<size COUNT>",
-            "words_count_out_of_range",
+            DiagnosticId::WordsCountOutOfRange,
         ),
-        ("type Bad = words<size 33>", "words_count_out_of_range"),
-        ("class Bad<page P = p33> {}", "pages_count_out_of_range"),
+        (
+            "type Bad = words<size 33>",
+            DiagnosticId::WordsCountOutOfRange,
+        ),
+        (
+            "class Bad<page P = p33> {}",
+            DiagnosticId::PagesCountOutOfRange,
+        ),
         (
             "schema Bad { column pages<size 0> x }",
-            "pages_count_out_of_range",
+            DiagnosticId::PagesCountOutOfRange,
         ),
     ] {
         let fixture = analyze_source_with_config(source, config());
         let diagnostic = fixture
             .diagnostics
             .iter()
-            .find(|d| d.issue() == Some(issue))
+            .find(|d| d.diagnostic_id == Some(id))
             .unwrap_or_else(|| panic!("{source}: {:?}", fixture.diagnostics));
         assert_eq!(crate::semantic_spec(diagnostic.kind).code, "SEM011");
         assert!(diagnostic.args.iter().any(|arg| arg.name == "count"));
@@ -3406,17 +3462,23 @@ schema S { columna w4 id
 
 #[test]
 fn named_words_pages_latin_range_and_parameter_errors() {
-    for (source, issue) in [
-        ("typus Bad = verba<magnitudo 0>", "words_count_out_of_range"),
-        ("typus Bad = p33", "pages_count_out_of_range"),
-        ("schema S { columna w33 x }", "words_count_out_of_range"),
+    for (source, id) in [
+        (
+            "typus Bad = verba<magnitudo 0>",
+            DiagnosticId::WordsCountOutOfRange,
+        ),
+        ("typus Bad = p33", DiagnosticId::PagesCountOutOfRange),
+        (
+            "schema S { columna w33 x }",
+            DiagnosticId::WordsCountOutOfRange,
+        ),
         (
             "genus Bad<pagina P = paginae<magnitudo 33>> {}",
-            "pages_count_out_of_range",
+            DiagnosticId::PagesCountOutOfRange,
         ),
     ] {
         let fixture = crate::test_support::analyze_source_la(source);
-        let error = expect_diagnostic(&fixture.diagnostics, "SEM011", issue);
+        let error = expect_diagnostic(&fixture.diagnostics, "SEM011", id);
         assert!(error.args.iter().any(|arg| arg.name == "count"));
     }
     for source in ["typus Bad = w4<numerus>", "typus Bad = p1<numerus>"] {
@@ -3424,7 +3486,7 @@ fn named_words_pages_latin_range_and_parameter_errors() {
         expect_diagnostic(
             &fixture.diagnostics,
             "SEM008",
-            crate::numeric_width::WidthLowerIssue::Params.issue(),
+            DiagnosticId::SemanticWidthMarkerParams008,
         );
     }
 }
@@ -3542,7 +3604,11 @@ fn output_word_shadowed_refuses_statement_forms() {
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());
         let result = crate::test_support::analyze_source_with_config(source, config);
-        let diag = expect_diagnostic(&result.diagnostics, "SEM001", "output_word_shadowed");
+        let diag = expect_diagnostic(
+            &result.diagnostics,
+            "SEM001",
+            DiagnosticId::OutputWordShadowed,
+        );
         assert_eq!(
             diag.args.iter().find(|a| a.name == "word").unwrap().value,
             "print"
@@ -3562,7 +3628,7 @@ fn output_word_shadowed_refuses_statement_forms() {
     compile_and_expect(
         "functio nota(textus valor) → vacuum { scribe valor } incipit { nota \"a\" }",
         "SEM001",
-        "output_word_shadowed",
+        DiagnosticId::OutputWordShadowed,
     );
 }
 

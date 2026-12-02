@@ -22,7 +22,7 @@ incipit {
 
 #[test]
 fn ordering_on_unknown_yields_unknown_not_boolean() {
-    test_support::assert_rejects_with_issue_for_target_la(
+    test_support::assert_rejects_with_id_for_target_la(
         r#"
 importa python "math" m
 
@@ -31,7 +31,7 @@ incipit {
 }
 "#,
         Target::HirPython,
-        "import_conversion_required",
+        radix_diagnostics::DiagnosticId::ImportConversionRequired,
     );
 }
 

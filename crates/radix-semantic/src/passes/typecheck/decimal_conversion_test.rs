@@ -71,7 +71,10 @@ fn decimal_builtin_row_carries_no_declared_channel() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped absence diagnostic retained");
     assert!(
         err.args

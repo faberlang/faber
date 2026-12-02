@@ -12,37 +12,36 @@
 use super::borrow_region;
 use crate::test_support::analyze_source_la;
 use crate::{Resolver, SemanticError};
+use radix_diagnostics::DiagnosticId;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Borrow-family issues whose presence may differ between the two checkers.
-const BORROW_ISSUES: &[&str] = &[
-    "write_while_borrowed",
-    "use_while_mutably_borrowed",
-    "mutable_borrow_conflict",
-    "shared_borrow_conflict",
-    "borrow_of_moved",
-    "cannot_move_while_borrowed",
-    "use_after_move",
+/// Borrow-family diagnostics whose presence may differ between the two checkers.
+const BORROW_DIAGNOSTICS: &[DiagnosticId] = &[
+    DiagnosticId::WriteWhileBorrowed,
+    DiagnosticId::UseWhileMutablyBorrowed,
+    DiagnosticId::MutableBorrowConflict,
+    DiagnosticId::SharedBorrowConflict,
+    DiagnosticId::SemanticBorrowOfMoved051,
+    DiagnosticId::CannotMoveWhileBorrowed,
+    DiagnosticId::SemanticUseAfterMove050,
 ];
 
-/// Distinct borrow-family issue strings in one checker's output.
-fn borrow_issue_set(errors: &[SemanticError]) -> BTreeSet<&str> {
+/// Distinct borrow-family diagnostic IDs in one checker's output.
+fn borrow_diagnostic_set(errors: &[SemanticError]) -> BTreeSet<DiagnosticId> {
     errors
         .iter()
         .filter_map(|error| {
-            let issue = error.args.iter().find(|arg| arg.name == "issue")?;
-            BORROW_ISSUES
-                .contains(&issue.value.as_str())
-                .then_some(issue.value.as_str())
+            let id = error.diagnostic_id?;
+            BORROW_DIAGNOSTICS.contains(&id).then_some(id)
         })
         .collect()
 }
 
-fn issue_set(result: &Result<(), Vec<SemanticError>>) -> BTreeSet<&str> {
+fn diagnostic_set(result: &Result<(), Vec<SemanticError>>) -> BTreeSet<DiagnosticId> {
     match result {
         Ok(()) => BTreeSet::new(),
-        Err(errors) => borrow_issue_set(errors),
+        Err(errors) => borrow_diagnostic_set(errors),
     }
 }
 
@@ -81,9 +80,9 @@ fn parity_check(source: &str, label: &str) -> Parity {
         Some(&regions),
     );
 
-    let approx_issues = issue_set(&approximation);
-    let region_issues = issue_set(&region);
-    let newly_rejected: Vec<_> = region_issues.difference(&approx_issues).collect();
+    let approx_ids = diagnostic_set(&approximation);
+    let region_ids = diagnostic_set(&region);
+    let newly_rejected: Vec<_> = region_ids.difference(&approx_ids).collect();
     if newly_rejected.is_empty() {
         Parity::Pass
     } else {

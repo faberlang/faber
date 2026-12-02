@@ -7,6 +7,7 @@
 use super::{RadixLane, RadixLaneMetadata};
 use crate::test_support::args_have_no_legacy_message;
 use crate::{PassConfig, SemanticError, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn analyze(source: &str) -> (RadixLaneMetadata, Vec<crate::SemanticError>) {
@@ -21,12 +22,14 @@ fn analyze(source: &str) -> (RadixLaneMetadata, Vec<crate::SemanticError>) {
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
+    id: DiagnosticId,
     expected_args: &[(&str, &str)],
 ) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
             err.kind == kind
+                && err.diagnostic_id == Some(id)
                 && expected_args.iter().all(|(name, value)| {
                     err.args
                         .iter()
@@ -144,11 +147,8 @@ functio loss() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "unknown_lane"),
-            ("annotation", "@ radix lane"),
-            ("lane", "gpu"),
-        ],
+        DiagnosticId::UnknownLane,
+        &[("annotation", "@ radix lane"), ("lane", "gpu")],
     );
 }
 
@@ -166,11 +166,8 @@ functio loss() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "unknown_lane"),
-            ("annotation", "@ radix lane"),
-            ("lane", "gpu"),
-        ],
+        DiagnosticId::UnknownLane,
+        &[("annotation", "@ radix lane"), ("lane", "gpu")],
     );
 }
 
@@ -188,10 +185,8 @@ functio loss() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "non_string_lane_value"),
-            ("annotation", "@ radix lane"),
-        ],
+        DiagnosticId::NotStringLaneValue,
+        &[("annotation", "@ radix lane")],
     );
 }
 
@@ -209,7 +204,8 @@ functio loss() → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[("issue", "unknown_directive"), ("annotation", "@ radix")],
+        DiagnosticId::UnknownDirective,
+        &[("annotation", "@ radix")],
     );
 }
 
@@ -227,10 +223,8 @@ functio load<T>(T value) → T {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "empty_radix_typus_domain"),
-            ("annotation", "@ radix typus"),
-        ],
+        DiagnosticId::SemanticEmptyRadixTypeDomain,
+        &[("annotation", "@ radix typus")],
     );
 }
 
@@ -248,8 +242,8 @@ genus Model {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
+        DiagnosticId::UnsupportedPlacement,
         &[
-            ("issue", "unsupported_placement"),
             ("annotation", "@ radix lane"),
             ("placement", "genus declaration"),
         ],
@@ -299,10 +293,8 @@ functio loss(numerus x) → numerus {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "conflicting_backward_without_air"),
-            ("annotation", "@ radix backward"),
-        ],
+        DiagnosticId::ConflictingBackwardWithoutAir,
+        &[("annotation", "@ radix backward")],
     );
 }
 
@@ -321,10 +313,8 @@ functio loss(tf32[2] a, tf32[2] b) → tf32[2] {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "missing_backward_name"),
-            ("annotation", "@ radix backward"),
-        ],
+        DiagnosticId::MissingBackwardName,
+        &[("annotation", "@ radix backward")],
     );
 }
 
@@ -342,10 +332,8 @@ fn radix_backward_non_string_value_rejects() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "non_string_backward_name"),
-            ("annotation", "@ radix backward"),
-        ],
+        DiagnosticId::NotStringBackwardName,
+        &[("annotation", "@ radix backward")],
     );
 }
 
@@ -364,10 +352,8 @@ functio loss(tf32[2] a, tf32[2] b) → tf32[2] {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "extra_backward_args"),
-            ("annotation", "@ radix backward"),
-        ],
+        DiagnosticId::ExtraBackwardArgs,
+        &[("annotation", "@ radix backward")],
     );
 }
 
@@ -387,10 +373,8 @@ functio loss(tf32[2] a, tf32[2] b) → tf32[2] {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
-        &[
-            ("issue", "conflicting_backward"),
-            ("annotation", "@ radix backward"),
-        ],
+        DiagnosticId::ConflictingBackward,
+        &[("annotation", "@ radix backward")],
     );
 }
 
@@ -408,8 +392,8 @@ genus Model {
     expect_structured_error(
         &errors,
         SemanticErrorKind::AnnotationInvalid,
+        DiagnosticId::UnsupportedPlacement,
         &[
-            ("issue", "unsupported_placement"),
             ("annotation", "@ radix backward"),
             ("placement", "genus declaration"),
         ],

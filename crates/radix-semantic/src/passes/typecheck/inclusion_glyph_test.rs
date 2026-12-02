@@ -8,7 +8,7 @@
 
 use crate::locale::LocalePack;
 use crate::{PassConfig, SemanticErrorKind};
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 use radix_hir::{HirExprMarkKind, HirExpressionKind, HirItemKind, HirStatementKind};
 
 fn en_pack() -> LocalePack {
@@ -22,22 +22,21 @@ fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_with_config(source, config)
 }
 
-fn assert_rejects_inclusion_issue(source: &str, issue: &str, op: &str) {
+fn assert_rejects_inclusion_id(source: &str, expected: DiagnosticId, op: &str) {
     let result = analyze_en(source);
     assert!(
         !result.is_ok(),
-        "expected typecheck rejection ({issue} for `{op}`), but source was accepted:\n{source}"
+        "expected typecheck rejection ({expected:?} for `{op}`), but source was accepted:\n{source}"
     );
-    let issue_arg = DiagnosticArg::new("issue", issue);
     let op_arg = DiagnosticArg::new("op", op);
     assert!(
         result.diagnostics.iter().any(|diag| {
             diag.is_error()
                 && diag.kind == SemanticErrorKind::TypeMismatch
-                && diag.args.contains(&issue_arg)
+                && diag.diagnostic_id == Some(expected)
                 && diag.args.contains(&op_arg)
         }),
-        "expected TypeMismatch (SEM010) diagnostic with issue `{issue}` and op `{op}`, got: {:?}",
+        "expected TypeMismatch (SEM010) diagnostic {expected:?} with op `{op}`, got: {:?}",
         result.diagnostics
     );
 }
@@ -149,7 +148,7 @@ fn f(Box a, Box b) → bool { return a ⊂ b }",
     ];
 
     for (source, op) in cases {
-        assert_rejects_inclusion_issue(source, "inclusion_requires_set", op);
+        assert_rejects_inclusion_id(source, DiagnosticId::InclusionRequiresSet, op);
     }
 }
 
@@ -205,7 +204,7 @@ fn set_inclusion_glyphs_reject_mismatched_set_element_types() {
     ];
 
     for (source, op) in cases {
-        assert_rejects_inclusion_issue(source, "inclusion_operand_type_mismatch", op);
+        assert_rejects_inclusion_id(source, DiagnosticId::InclusionOperandTypeMismatch, op);
     }
 }
 
@@ -300,7 +299,7 @@ fn range_inclusion_glyphs_reject_mismatched_bounds_and_mixed_set_range() {
         ),
     ];
     for (source, op) in cases {
-        assert_rejects_inclusion_issue(source, "inclusion_operand_type_mismatch", op);
+        assert_rejects_inclusion_id(source, DiagnosticId::InclusionOperandTypeMismatch, op);
     }
 }
 
@@ -316,14 +315,13 @@ fn range_inclusion_methods_reject_mismatched_bounds() {
             !result.is_ok(),
             "expected mismatched range method rejection:\n{source}"
         );
-        let issue_arg = DiagnosticArg::new("issue", "argument_type_mismatch");
         assert!(
             result.diagnostics.iter().any(|diag| {
                 diag.is_error()
                     && diag.kind == SemanticErrorKind::TypeMismatch
-                    && diag.args.contains(&issue_arg)
+                    && diag.diagnostic_id == Some(DiagnosticId::SemanticArgumentTypeMismatch)
             }),
-            "expected argument_type_mismatch, got: {:?}",
+            "expected SemanticArgumentTypeMismatch, got: {:?}",
             result.diagnostics
         );
     }
@@ -338,7 +336,6 @@ fn range_inclusion_rejects_stepped_ranges_for_glyphs_and_methods() {
         "fn f() → bool { return (0 … 10 step 2).subseteq(0 … 10) }",
         "fn f() → bool { return (0 … 10).supseteq(0 … 10 step 2) }",
     ];
-    let issue_arg = DiagnosticArg::new("issue", "intervallum_value_step_unsupported");
     for source in cases {
         let result = analyze_en(source);
         assert!(
@@ -349,9 +346,9 @@ fn range_inclusion_rejects_stepped_ranges_for_glyphs_and_methods() {
             result.diagnostics.iter().any(|diag| {
                 diag.is_error()
                     && diag.kind == SemanticErrorKind::TypeMismatch
-                    && diag.args.contains(&issue_arg)
+                    && diag.diagnostic_id == Some(DiagnosticId::IntervalValueStepUnsupported)
             }),
-            "expected intervallum_value_step_unsupported for `{source}`, got: {:?}",
+            "expected IntervalValueStepUnsupported for `{source}`, got: {:?}",
             result.diagnostics
         );
     }

@@ -9,7 +9,6 @@
 use crate::test_support::analyze_source_for_target_la;
 use radix_target::Target;
 
-const ISSUE: &str = "filum_independence_unproven";
 const GRID: &str = "tensor<f32, [4]>";
 
 fn rejected(source: &str, reason: &str) {
@@ -17,7 +16,10 @@ fn rejected(source: &str, reason: &str) {
     let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
     assert!(!errors.is_empty(), "body unexpectedly certified");
     assert!(
-        errors.iter().all(|d| d.issue() == Some(ISSUE)),
+        errors
+            .iter()
+            .all(|d| d.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::LaneIndependenceUnproven)),
         "not independence errors: {errors:?}"
     );
     assert!(

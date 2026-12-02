@@ -115,21 +115,21 @@ fn builtins_satisfy_the_bound_without_implements() {
 
 #[test]
 fn record_without_implements_does_not_satisfy_the_bound() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_orderable(
             "incipit {\n\
              sit Lapis l ← maior(Lapis { massa = 3 }, Lapis { massa = 5 })\n\
              }\n",
         ),
-        "generic_type_arg_bound",
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
     );
 }
 
 #[test]
 fn boolean_does_not_conform() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_orderable("incipit {\n sit bivalens b ← maior(verum, falsum)\n}\n"),
-        "generic_type_arg_bound",
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
     );
 }
 
@@ -158,12 +158,12 @@ fn tuple_with_a_non_orderable_element_does_not_order() {
 
 #[test]
 fn contract_ordered_operands_must_share_a_type() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_orderable(
             "incipit {\n\
              sit bivalens x ← iuncta<numerus, textus>[1, \"b\"] ≺ iuncta<textus, numerus>[\"b\", 1]\n\
              }\n",
         ),
-        "ordering_operands_differ",
+        radix_diagnostics::DiagnosticId::OrderingOperandsDiffer,
     );
 }

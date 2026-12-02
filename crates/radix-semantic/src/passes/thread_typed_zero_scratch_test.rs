@@ -7,6 +7,7 @@
 //! zero the same proof, and nothing wider than that exact shape.
 
 use crate::test_support::analyze_source_la;
+use radix_diagnostics::DiagnosticId;
 
 fn kernel(scratch_init: &str, statement: &str) -> String {
     format!(
@@ -29,15 +30,18 @@ fn accepted(source: &str) {
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
-fn rejected(source: &str, issue: &str) {
+fn rejected(source: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
-    let issues: Vec<_> = result
+    let ids: Vec<_> = result
         .diagnostics
         .iter()
         .filter(|d| d.is_error())
-        .filter_map(|d| d.issue())
+        .filter_map(|d| d.diagnostic_id)
         .collect();
-    assert!(issues.contains(&issue), "expected {issue}, got {issues:?}");
+    assert!(
+        ids.contains(&expected),
+        "expected {expected:?}, got {ids:?}"
+    );
 }
 
 #[test]
@@ -63,7 +67,7 @@ fn scratch_aliasing_outer_storage_is_still_declined() {
     // when the local is a view of the outer tensor.
     rejected(
         &kernel("out", "scratch[0] ← value"),
-        "filum_independence_unproven",
+        DiagnosticId::LaneIndependenceUnproven,
     );
 }
 
@@ -74,6 +78,6 @@ fn crea_on_a_real_tensor_is_not_a_fresh_typed_zero() {
     // refuses it before the independence pass could mistake it for one.
     rejected(
         &kernel("src.crea(0.0, [4])", "scratch[0] ← value"),
-        "unknown_method",
+        DiagnosticId::UnknownMethod,
     );
 }

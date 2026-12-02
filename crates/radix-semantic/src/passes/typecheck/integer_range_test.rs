@@ -112,27 +112,27 @@ fn branch_join_is_the_smallest_type_holding_both() {
 #[test]
 fn u64_with_signed_typed_operand_rejects() {
     for op in ["+", "-", "*", "/", "%"] {
-        test_support::assert_analysis_rejects_with_issue_la(
+        test_support::assert_analysis_rejects_with_id_la(
             &format!("functio f(u64 a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            "u64_signed_arithmetic_requires_conversion",
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
         );
     }
-    test_support::assert_analysis_rejects_with_issue_la(
+    test_support::assert_analysis_rejects_with_id_la(
         "functio f(i64 a, u64 b) {\n    sit _ r ← a + b\n}\n",
-        "u64_signed_arithmetic_requires_conversion",
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
     );
 }
 
 #[test]
 fn u64_with_signed_bitwise_operand_rejects() {
     for op in ["∧", "∨", "⊻"] {
-        test_support::assert_analysis_rejects_with_issue_la(
+        test_support::assert_analysis_rejects_with_id_la(
             &format!("functio f(u64 a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            "u64_signed_arithmetic_requires_conversion",
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
         );
-        test_support::assert_analysis_rejects_with_issue_la(
+        test_support::assert_analysis_rejects_with_id_la(
             &format!("functio f(modulus<u64> a, i32 b) {{\n    sit _ r ← a {op} b\n}}\n"),
-            "u64_signed_arithmetic_requires_conversion",
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
         );
     }
 }
@@ -140,9 +140,9 @@ fn u64_with_signed_bitwise_operand_rejects() {
 #[test]
 fn u64_range_endpoint_beside_signed_typed_endpoint_rejects() {
     for (a, b) in [("u64 a", "numerus b"), ("i32 a", "u64 b")] {
-        test_support::assert_analysis_rejects_with_issue_la(
+        test_support::assert_analysis_rejects_with_id_la(
             &format!("functio f({a}, {b}) {{\n    sit _ r ← a‥b\n}}\n"),
-            "u64_signed_arithmetic_requires_conversion",
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
         );
     }
     test_support::assert_analysis_accepts_la("functio f(u64 a) {\n    sit _ r ← 0‥a\n}\n");
@@ -223,9 +223,9 @@ fn range_endpoints_join_like_a_binary_pair() {
         test_support::assert_analysis_accepts_la(source);
     }
     // A family crossing is still an error.
-    test_support::assert_analysis_rejects_with_issue_la(
+    test_support::assert_analysis_rejects_with_id_la(
         "functio p(u8 x, fractus f) {\n    itera ab 0‥f sit i {\n        nota i\n    }\n}\n",
-        "equality_exact_types_required",
+        radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
     );
 }
 
@@ -233,29 +233,32 @@ fn range_endpoints_join_like_a_binary_pair() {
 fn word_mutator_comparisons_reject_vacuum() {
     for family in ["saturatus", "modulus"] {
         for method in ["sinistra", "dextra", "divida", "modula"] {
-            for (expr, issue) in [
-                (format!("a.{method}(1) ≺ a"), "numeric_operands_required"),
+            for (expr, expected) in [
+                (
+                    format!("a.{method}(1) ≺ a"),
+                    radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
+                ),
                 (
                     format!("a.{method}(1) ≡ a"),
-                    "equality_exact_types_required",
+                    radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
                 ),
                 (
                     format!("a.{method}(1) ≺ a.dextra(1)"),
-                    "numeric_operands_required",
+                    radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
                 ),
                 (
                     format!("a.{method}(1) ≡ a.dextra(1)"),
-                    "equality_exact_types_required",
+                    radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
                 ),
                 (
                     format!("(a.{method}(1) ⊥ a.dextra(1)) ≺ a"),
-                    "numeric_operands_required",
+                    radix_diagnostics::DiagnosticId::SemanticNumericOperandsRequired011,
                 ),
             ] {
                 let source = format!(
                     "functio f() → bivalens ⇥ textus {{\nvaria {family}<u8> a ← 10\nredde {expr}\n}}\n"
                 );
-                test_support::assert_rejects_with_issue_la(&source, issue);
+                test_support::assert_rejects_with_id_la(&source, expected);
             }
         }
     }

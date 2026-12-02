@@ -1,16 +1,18 @@
 //! AC-5: `apud` coordinate iteration typechecking — tensor/matrix element
 //! dispatch, arity-vs-rank rule, mode rule, and fail-closed decline shapes.
 //!
-//! Assertions are structured (`code` + `issue` + args), never rendered prose.
+//! Assertions are structured (`code` + `DiagnosticId` + args), never rendered prose.
+
+use radix_diagnostics::DiagnosticId;
 
 use crate::test_support::{self, AnalyzedFixture};
 
-/// First error diagnostic carrying `issue`, if any.
-fn find_error(result: &AnalyzedFixture, issue: &str) -> Option<crate::SemanticError> {
+/// First error diagnostic carrying `expected`, if any.
+fn find_error(result: &AnalyzedFixture, expected: DiagnosticId) -> Option<crate::SemanticError> {
     result
         .diagnostics
         .iter()
-        .find(|err| err.is_error() && err.issue() == Some(issue))
+        .find(|err| err.is_error() && err.diagnostic_id == Some(expected))
         .cloned()
 }
 
@@ -19,8 +21,8 @@ fn assert_code_and_arg(err: &crate::SemanticError, code: &str, name: &str, value
     assert_eq!(
         crate::semantic_spec(err.kind).code,
         code,
-        "diagnostic code for issue {:?}",
-        err.issue()
+        "diagnostic code for {:?}",
+        err.diagnostic_id
     );
     assert_eq!(
         err.args
@@ -28,8 +30,8 @@ fn assert_code_and_arg(err: &crate::SemanticError, code: &str, name: &str, value
             .find(|arg| arg.name == name)
             .map(|arg| arg.value.as_str()),
         Some(value),
-        "diagnostic arg {name:?} for issue {:?}",
-        err.issue()
+        "diagnostic arg {name:?} for {:?}",
+        err.diagnostic_id
     );
 }
 
@@ -40,9 +42,9 @@ fn assert_rejects_arity(source: &str, expected: &str, actual: &str) {
         "expected arity rejection, got: {:?}",
         result.diagnostics
     );
-    let err = find_error(&result, "itera_apud_arity_mismatch").unwrap_or_else(|| {
+    let err = find_error(&result, DiagnosticId::ForLoopApudArityMismatch).unwrap_or_else(|| {
         panic!(
-            "missing itera_apud_arity_mismatch in {:?}",
+            "missing ForLoopApudArityMismatch in {:?}",
             result.diagnostics
         )
     });
@@ -269,16 +271,16 @@ functio comma_nonzero(lista<numerus> xs) → vacuum {
             "expected non-thread range zero-origin rejection, got: {:?}",
             result.diagnostics
         );
-        let err =
-            find_error(&result, "itera_apud_range_requires_zero_origin").unwrap_or_else(|| {
+        let err = find_error(&result, DiagnosticId::ForLoopApudRangeRequiresZeroOrigin)
+            .unwrap_or_else(|| {
                 panic!(
-                    "missing itera_apud_range_requires_zero_origin in {:?}",
+                    "missing ForLoopApudRangeRequiresZeroOrigin in {:?}",
                     result.diagnostics
                 )
             });
         assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
         assert!(
-            find_error(&result, "itera_filum_range_requires_zero_origin").is_none(),
+            find_error(&result, DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin).is_none(),
             "non-thread range apud must not emit filum diagnostic: {:?}",
             result.diagnostics
         );
@@ -306,16 +308,16 @@ functio bad_step(varia tensor<f32, [8]> out) → vacuum {
 }",
     ] {
         let result = test_support::analyze_source_la(source);
-        let err =
-            find_error(&result, "itera_filum_range_requires_zero_origin").unwrap_or_else(|| {
+        let err = find_error(&result, DiagnosticId::ForLoopLaneRangeRequiresZeroOrigin)
+            .unwrap_or_else(|| {
                 panic!(
-                    "missing itera_filum_range_requires_zero_origin in {:?}",
+                    "missing ForLoopLaneRangeRequiresZeroOrigin in {:?}",
                     result.diagnostics
                 )
             });
         assert_eq!(crate::semantic_spec(err.kind).code, "SEM008");
         assert!(
-            find_error(&result, "itera_apud_range_requires_zero_origin").is_none(),
+            find_error(&result, DiagnosticId::ForLoopApudRangeRequiresZeroOrigin).is_none(),
             "thread range should not duplicate non-filum diagnostic: {:?}",
             result.diagnostics
         );
@@ -396,12 +398,13 @@ fn assert_rejects_head_arity(source: &str, expected: &str, actual: &str) {
         "expected comma-head arity rejection, got: {:?}",
         result.diagnostics
     );
-    let err = find_error(&result, "itera_apud_head_arity_mismatch").unwrap_or_else(|| {
-        panic!(
-            "missing itera_apud_head_arity_mismatch in {:?}",
-            result.diagnostics
-        )
-    });
+    let err =
+        find_error(&result, DiagnosticId::ForLoopApudHeadArityMismatch).unwrap_or_else(|| {
+            panic!(
+                "missing ForLoopApudHeadArityMismatch in {:?}",
+                result.diagnostics
+            )
+        });
     assert_code_and_arg(&err, "SEM010", "expected", expected);
     assert_code_and_arg(&err, "SEM010", "actual", actual);
 }
@@ -481,8 +484,8 @@ functio indices(lista<numerus> xs) → vacuum {
         "expected mode rejection, got: {:?}",
         result.diagnostics
     );
-    let err = find_error(&result, "itera_apud_requires_ex")
-        .unwrap_or_else(|| panic!("missing itera_apud_requires_ex in {:?}", result.diagnostics));
+    let err = find_error(&result, DiagnosticId::ForLoopApudRequiresOwn)
+        .unwrap_or_else(|| panic!("missing ForLoopApudRequiresOwn in {:?}", result.diagnostics));
     assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
 }
 
@@ -518,12 +521,14 @@ functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
 
 fn assert_rejects_indexed(source: &str) {
     let result = test_support::analyze_source_la(source);
-    let err = find_error(&result, "itera_apud_requires_indexed_iterable").unwrap_or_else(|| {
-        panic!(
-            "missing itera_apud_requires_indexed_iterable in {:?}",
-            result.diagnostics
-        )
-    });
+    let err = find_error(&result, DiagnosticId::ForLoopApudRequiresIndexedIterable).unwrap_or_else(
+        || {
+            panic!(
+                "missing ForLoopApudRequiresIndexedIterable in {:?}",
+                result.diagnostics
+            )
+        },
+    );
     assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
 }
 
@@ -668,7 +673,11 @@ functio inner_de(lista<numerus> xs) → vacuum {
         };
         let err = errors
             .iter()
-            .find(|err| err.is_error() && err.issue() == Some("itera_apud_requires_ex"))
+            .find(|err| {
+                err.is_error()
+                    && err.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopApudRequiresOwn)
+            })
             .unwrap_or_else(|| panic!("missing itera_apud_requires_ex in {errors:?}"));
         assert_eq!(crate::semantic_spec(err.kind).code, "SEM010");
     }
@@ -824,8 +833,8 @@ functio forward_ref_three_coords(tensor<i32, [2, 3]> grid) → vacuum {
             "expected forward reference to clause 1 coordinate to fail, got: {:?}",
             result.diagnostics
         );
-        let err = find_error(&result, "unknown_identifier")
-            .unwrap_or_else(|| panic!("missing unknown_identifier in {:?}", result.diagnostics));
+        let err = find_error(&result, DiagnosticId::UnknownIdentifier)
+            .unwrap_or_else(|| panic!("missing UnknownIdentifier in {:?}", result.diagnostics));
         assert_eq!(crate::semantic_spec(err.kind).code, "SEM001");
     }
 }

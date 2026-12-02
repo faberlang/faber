@@ -51,7 +51,7 @@ fn implied_range_nonempty_proof() {
 
 #[test]
 fn implied_range_direct_step_validation_is_deferred() {
-    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
     for step in ["0", "-2"] {
         for head in ["ante", "usque"] {
             let _ = analyze_ok_la(&format!(
@@ -72,18 +72,18 @@ fn implied_range_direct_step_validation_is_deferred() {
         let _ = analyze_ok_la(&format!(
             "incipit {{ itera ante 2 cum usque 0 per {step} sit i cum j {{ }} }}"
         ));
-        assert_rejects_with_issue_la(
+        assert_rejects_with_id_la(
             &format!("incipit {{ itera ab 0 ‥ 3 per {step} sit i {{ }} }}"),
-            "range_step_not_positive",
+            radix_diagnostics::DiagnosticId::RangeStepNotPositive,
         );
     }
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { itera ante 3 per verum sit i { } }",
-        "range_step_must_be_numeric",
+        radix_diagnostics::DiagnosticId::SemanticRangeStepMustBeNumeric011,
     );
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit { sit intervallum<numerus> x ← 0 ‥ 3 per 0 }",
-        "range_step_not_positive",
+        radix_diagnostics::DiagnosticId::RangeStepNotPositive,
     );
 }
 
@@ -177,10 +177,8 @@ fn range_lockstep_checks_sources_and_binder_scope() {
         HirLiteral::Bool(true),
     ))));
     assert!(
-        checker
-            .errors
-            .iter()
-            .any(|e| e.issue() == Some(ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE)),
+        checker.errors.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable)),
         "{:?}",
         checker.errors
     );
@@ -195,10 +193,8 @@ fn range_lockstep_checks_sources_and_binder_scope() {
     **end = expr(HirExpressionKind::Literal(HirLiteral::Bool(true)));
     checker.check_expr(&mut broken);
     assert!(
-        checker
-            .errors
-            .iter()
-            .any(|e| e.issue() == Some(ISSUE_REDUCTA_REQUIRES_SHAPED_ITERABLE)),
+        checker.errors.iter().any(|e| e.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable)),
         "the extra source must be checked after an invalid primary: {:?}",
         checker.errors
     );
@@ -325,7 +321,10 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
             let error = checker
                 .errors
                 .iter()
-                .find(|e| e.issue() == Some("itera_lockstep_length_mismatch"))
+                .find(|e| {
+                    e.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+                })
                 .expect("unequal implied ranges must be diagnosed");
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM010");
             for (name, value) in [("expected", left_len), ("actual", right_len)] {
@@ -351,7 +350,10 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
     let error = checker
         .errors
         .iter()
-        .find(|error| error.issue() == Some("itera_lockstep_length_mismatch"))
+        .find(|error| {
+            error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+        })
         .expect("unequal range lengths need the shared mismatch identity");
     assert_eq!(
         error
@@ -390,9 +392,11 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
         checker
             .errors
             .iter()
-            .map(|error| error.issue())
+            .map(|error| error.diagnostic_id)
             .collect::<Vec<_>>(),
-        vec![Some("itera_lockstep_length_unproven")],
+        vec![Some(
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven
+        )],
         "independently dynamic ranges are not evidence of equal lengths: {:?}",
         checker.errors
     );
@@ -414,8 +418,18 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
         assert_eq!(checker.errors.len(), 1, "{:?}", checker.errors);
         let error = &checker.errors[0];
         assert_eq!(crate::semantic_spec(error.kind).code, "SEM010");
-        assert_eq!(error.issue(), Some("itera_lockstep_length_unproven"));
-        assert_eq!(error.args.len(), 1);
+        assert_eq!(
+            error.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven)
+        );
+        assert!(
+            !error
+                .args
+                .iter()
+                .any(|arg| arg.name == "expected" || arg.name == "actual"),
+            "unproven length must not fabricate expected/actual args: {:?}",
+            error.args
+        );
     }
 
     checker.errors.clear();
@@ -429,18 +443,16 @@ fn range_lockstep_reduction_length_diagnostics_have_stable_identity_and_argument
         checker
             .errors
             .iter()
-            .filter(|error| error.issue() == Some("itera_lockstep_length_unproven"))
+            .filter(|error| error.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthUnproven))
             .count(),
         1,
         "overflowed literal counts are not proof: {:?}",
         checker.errors
     );
-    assert!(
-        !checker
-            .errors
-            .iter()
-            .any(|error| { error.issue() == Some("itera_lockstep_length_mismatch") })
-    );
+    assert!(!checker.errors.iter().any(|error| {
+        error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch)
+    }));
 }
 
 #[test]
@@ -567,12 +579,8 @@ fn refused_non_range_lockstep_checks_sources_before_binders() {
     };
     assert!(source.ty.is_some());
     assert!(lockstep.iter().all(|extra| extra.source.ty.is_some()));
-    assert!(
-        checker
-            .errors
-            .iter()
-            .any(|e| e.issue() == Some("reducta_requires_shaped_iterable"))
-    );
+    assert!(checker.errors.iter().any(|e| e.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable)));
     assert!(
         checker.errors.len() >= 2,
         "binder is not in scope in a later source: {:?}",
@@ -628,7 +636,10 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
             assert_eq!(checker.errors.len(), 1, "{:?}", checker.errors);
             let error = &checker.errors[0];
             assert_eq!(crate::semantic_spec(error.kind).code, "SEM008");
-            assert_eq!(error.issue(), Some("reducta_lockstep_unsupported"));
+            assert_eq!(
+                error.diagnostic_id,
+                Some(radix_diagnostics::DiagnosticId::ReductionLockstepUnsupported)
+            );
             assert_eq!(error.span, Span::default());
         }
     }
@@ -636,7 +647,7 @@ fn lockstep_group_and_thread_are_refused_before_source_dispatch() {
 
 #[test]
 fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
-    use crate::test_support::{analyze_ok_la, assert_rejects_with_issue_la};
+    use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
     for head in ["ante 4 cum a", "ex a cum ante 4"] {
         let source = format!(
             "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
@@ -651,19 +662,28 @@ fn mixed_range_tensor_lockstep_checks_lengths_and_sources() {
         let source = format!(
             "functio t(tensor<numerus, [4]> a) → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
-        assert_rejects_with_issue_la(&source, "itera_lockstep_length_mismatch");
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch,
+        );
     }
     for head in ["ante 4 cum a cum b", "ex a cum ante 4 cum b"] {
         let source = format!(
             "functio t(tensor<numerus, [4]> a, tensor<numerus, [2, 2]> b) → numerus {{ redde reducta via summa {head} sit x cum y cum z {{ redde x + y + z }} }}"
         );
-        assert_rejects_with_issue_la(&source, "reducta_lockstep_shape_unproven");
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::ReductionLockstepShapeUnproven,
+        );
     }
     for head in ["ante 4 cum verum", "ex verum cum ante 4"] {
         let source = format!(
             "functio t() → numerus {{ redde reducta via summa {head} sit x cum y {{ redde x + y }} }}"
         );
-        assert_rejects_with_issue_la(&source, "reducta_requires_shaped_iterable");
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::ReductionRequiresShapedIterable,
+        );
     }
 }
 

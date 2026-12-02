@@ -6,6 +6,7 @@
 use crate::PassConfig;
 use crate::locale::LocalePack;
 use crate::test_support::analyze_source_with_config;
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn config() -> PassConfig {
@@ -21,16 +22,11 @@ fn check(source: &str) -> crate::test_support::AnalyzedFixture {
     analyze_source_with_config(source, config())
 }
 
-fn issues(source: &str) -> Vec<String> {
+fn diagnostic_ids(source: &str) -> Vec<DiagnosticId> {
     check(source)
         .diagnostics
         .iter()
-        .filter_map(|diag| {
-            diag.args
-                .iter()
-                .find(|arg| arg.name == "issue")
-                .map(|arg| arg.value.clone())
-        })
+        .filter_map(|diag| diag.diagnostic_id)
         .collect()
 }
 
@@ -43,15 +39,15 @@ fn accepts(source: &str) {
     );
 }
 
-fn refuses_with(source: &str, issue: &str) {
-    let found = issues(source);
+fn refuses_with(source: &str, expected: DiagnosticId) {
+    let found = diagnostic_ids(source);
     assert!(
-        found.iter().any(|found| found == issue),
-        "expected {issue} for {source:?}, got: {found:?}"
+        found.contains(&expected),
+        "expected {expected:?} for {source:?}, got: {found:?}"
     );
 }
 
-const REFUSED: &str = "vacua_requires_resolved_extents";
+const REFUSED: DiagnosticId = DiagnosticId::VacuaRequiresResolvedExtents;
 
 #[test]
 fn empty_accepts_declared_size_and_size_generic_extents() {
@@ -67,23 +63,21 @@ fn empty_refuses_unresolved_extent_by_name() {
 
 #[test]
 fn refused_empty_does_not_cascade_store_mismatches() {
-    let found = issues("fn f<size N>() → vf32[N] {\n    let vf32[N] a ← empty\n    return a\n}\n");
-    assert!(found.iter().any(|found| found == REFUSED), "got: {found:?}");
+    let found =
+        diagnostic_ids("fn f<size N>() → vf32[N] {\n    let vf32[N] a ← empty\n    return a\n}\n");
+    assert!(found.contains(&REFUSED), "got: {found:?}");
     for cascade in [
-        "expression_type_mismatch",
-        "initializer_annotation_mismatch",
+        DiagnosticId::ExpressionTypeMismatch,
+        DiagnosticId::InitializerAnnotationMismatch,
     ] {
-        assert!(
-            !found.iter().any(|found| found == cascade),
-            "{cascade} cascaded: {found:?}"
-        );
+        assert!(!found.contains(&cascade), "{cascade:?} cascaded: {found:?}");
     }
 }
 
 #[test]
 fn empty_refuses_affine_extent_that_the_typed_zero_refuses() {
     let typed = "fn f<size N>() → tf32[N + 1] {\n    return tf32[N + 1] {}\n}\n";
-    refuses_with(typed, "constructor_affine_extent_unsupported");
+    refuses_with(typed, DiagnosticId::ConstructorAffineExtentUnsupported);
     refuses_with(
         "fn f<size N>() → tf32[N + 1] {\n    return empty\n}\n",
         REFUSED,
@@ -93,7 +87,10 @@ fn empty_refuses_affine_extent_that_the_typed_zero_refuses() {
 #[test]
 fn empty_refuses_register_extent_that_the_typed_zero_refuses() {
     let typed = "fn f<size N>() → vf32[N] {\n    return vf32[N] {}\n}\n";
-    refuses_with(typed, "constructor_register_extent_requires_literal");
+    refuses_with(
+        typed,
+        DiagnosticId::ConstructorRegisterExtentRequiresLiteral,
+    );
     refuses_with("fn f<size N>() → vf32[N] {\n    return empty\n}\n", REFUSED);
 }
 

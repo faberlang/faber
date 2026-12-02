@@ -4,6 +4,7 @@ use crate::catalog_semantic::semantic_spec;
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_la, analyze_source_with_config};
 use crate::{PassConfig, SemanticError};
+use radix_diagnostics::DiagnosticId;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_stmt};
 use radix_hir::{HirExpression, HirExpressionKind, HirStatement, HirStatementKind};
 use radix_target::Target;
@@ -28,32 +29,32 @@ fn assert_ok_la(source: &str) {
     assert!(errors.is_empty(), "expected no errors, got: {errors:?}");
 }
 
-fn has_code_and_issue(diag: &SemanticError, code: &str, issue: &str) -> bool {
-    semantic_spec(diag.kind).code == code && diag.issue() == Some(issue)
+fn has_code_and_id(diag: &SemanticError, code: &str, expected: DiagnosticId) -> bool {
+    semantic_spec(diag.kind).code == code && diag.diagnostic_id == Some(expected)
 }
 
-fn assert_code_issue_la(source: &str, code: &str, issue: &str) {
+fn assert_code_id_la(source: &str, code: &str, expected: DiagnosticId) {
     let result = analyze_source_la(source);
     assert!(
         result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .any(|d| has_code_and_issue(d, code, issue)),
-        "expected {code}:{issue}, got: {:?}",
+            .any(|d| has_code_and_id(d, code, expected)),
+        "expected {code} {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
 
-fn assert_code_issue_en(source: &str, code: &str, issue: &str) {
+fn assert_code_id_en(source: &str, code: &str, expected: DiagnosticId) {
     let result = analyze_source_en(source);
     assert!(
         result
             .diagnostics
             .iter()
             .filter(|d| d.is_error())
-            .any(|d| has_code_and_issue(d, code, issue)),
-        "expected {code}:{issue}, got: {:?}",
+            .any(|d| has_code_and_id(d, code, expected)),
+        "expected {code} {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
@@ -62,7 +63,7 @@ fn assert_effect_reason_la(source: &str, reason: &str) {
     let result = analyze_source_la(source);
     assert!(
         result.diagnostics.iter().filter(|d| d.is_error()).any(|d| {
-            has_code_and_issue(d, "SEM010", "reducta_body_effect")
+            has_code_and_id(d, "SEM010", DiagnosticId::ReductionBodyEffect)
                 && d.args
                     .iter()
                     .any(|a| a.name == "reason" && a.value == reason)
@@ -125,7 +126,7 @@ functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
 
 #[test]
 fn carried_reduce_lockstep_mismatch_is_refused_at_check_time() {
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio plica() → numerus {
     redde reducta ex [1, 2] cum [10, 20, 30] fer 0 ut acc sit x cum y {
@@ -134,13 +135,13 @@ functio plica() → numerus {
 }
 ",
         "SEM010",
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
 #[test]
 fn carried_reduce_lockstep_unproven_lengths_are_refused_at_check_time() {
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
     redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
@@ -149,13 +150,13 @@ functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
 }
 ",
         "SEM010",
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
 #[test]
 fn carried_reduce_lockstep_tensor_alias_is_refused_as_storage_unproven() {
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio plica(tensor<numerus, [3]> xs) → numerus {
     redde reducta ex xs cum xs fer 0 ut acc sit x cum y {
@@ -164,7 +165,7 @@ functio plica(tensor<numerus, [3]> xs) → numerus {
 }
 ",
         "SEM010",
-        "filum_independence_unproven",
+        DiagnosticId::LaneIndependenceUnproven,
     );
 }
 
@@ -234,7 +235,7 @@ functio plica() → numerus {
 
 #[test]
 fn carried_reduce_joined_range_lengths_are_refused_at_check_time() {
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio plica() → numerus {
     redde reducta ante 4 cum usque 2 fer 0 ut acc sit i cum j {
@@ -243,9 +244,9 @@ functio plica() → numerus {
 }
 ",
         "SEM010",
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio plica(numerus m, numerus n) → numerus {
     redde reducta ab 0‥m cum 0‥n fer 0 ut acc sit i cum j {
@@ -254,7 +255,7 @@ functio plica(numerus m, numerus n) → numerus {
 }
 ",
         "SEM010",
-        "itera_lockstep_length_unproven",
+        DiagnosticId::ForLoopLockstepLengthUnproven,
     );
 }
 
@@ -272,7 +273,8 @@ functio plica(lista<numerus> xs) → numerus {
     assert!(
         result.diagnostics.iter().filter(|d| d.is_error()).any(|d| {
             matches!(d.kind, crate::SemanticErrorKind::LoweringError)
-                && d.issue() == Some("itera_lockstep_mixed_source_modes")
+                && d.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ForLoopLockstepMixedSourceModes)
         }),
         "expected the mixed-source-mode refusal, got: {:?}",
         result.diagnostics
@@ -296,7 +298,7 @@ fn nested_then_aligned() → int {
 }
 ",
     );
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn unequal() → int {
     return reduce exclusive 4 with inclusive 2 carry 0 as acc let i with j {
@@ -305,7 +307,7 @@ fn unequal() → int {
 }
 ",
         "SEM010",
-        "itera_lockstep_length_mismatch",
+        DiagnosticId::ForLoopLockstepLengthMismatch,
     );
 }
 
@@ -467,7 +469,7 @@ fn fold_failable(list<int> xs) → int ⇥ string {
 }
 "#,
     );
-    assert_code_issue_en(
+    assert_code_id_en(
         r#"
 fn step(int x) → int ⇥ string {
     throw "neg"
@@ -481,13 +483,13 @@ fn fold_unhandled(list<int> xs) → int {
 }
 "#,
         "SEM011",
-        "failable_call_requires_handler",
+        DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
 #[test]
 fn carried_reduce_refuses_carry_mutation_as_immutable() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc mut x {
@@ -497,13 +499,13 @@ fn bad(list<int> xs) → int {
 }
 ",
         "SEM020",
-        "immutable_second_assignment",
+        DiagnosticId::ImmutableSecondAssignment,
     );
 }
 
 #[test]
 fn carried_reduce_refuses_fallthrough() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -514,9 +516,9 @@ fn bad(list<int> xs) → int {
 }
 ",
         "SEM033",
-        "reducta_carry_fallthrough",
+        DiagnosticId::ReductionCarryFallthrough,
     );
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio mala(lista<numerus> xs) → numerus {
     redde reducta ex xs fer 0 ut acc sit x {
@@ -527,13 +529,13 @@ functio mala(lista<numerus> xs) → numerus {
 }
 ",
         "SEM033",
-        "reducta_carry_fallthrough",
+        DiagnosticId::ReductionCarryFallthrough,
     );
 }
 
 #[test]
 fn carried_reduce_refuses_bare_return() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -545,13 +547,13 @@ fn bad(list<int> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_carry_bare_return",
+        DiagnosticId::ReductionCarryBareReturn,
     );
 }
 
 #[test]
 fn carried_reduce_refuses_wrong_next_state_type() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r#"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -560,7 +562,7 @@ fn bad(list<int> xs) → int {
 }
 "#,
         "SEM010",
-        "reducta_carry_next_type",
+        DiagnosticId::ReductionCarryNextType,
     );
 }
 
@@ -709,7 +711,7 @@ functio mala(lista<numerus> xs) → numerus {{
 
 #[test]
 fn carried_reduce_refuses_stop_in_closure_in_filum_and_outside_carried() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -722,9 +724,9 @@ fn bad(list<int> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_stop_in_closure",
+        DiagnosticId::ReductionStopInClosure,
     );
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(tensor<int, [4]> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -736,25 +738,25 @@ fn bad(tensor<int, [4]> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_stop_in_filum",
+        DiagnosticId::ReductionStopInLane,
     );
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad() → void {
     stop
 }
 ",
         "SEM010",
-        "reducta_stop_outside_carried",
+        DiagnosticId::ReductionStopOutsideCarried,
     );
-    assert_code_issue_la(
+    assert_code_id_la(
         r"
 functio mala() → vacuum {
     siste
 }
 ",
         "SEM010",
-        "reducta_stop_outside_carried",
+        DiagnosticId::ReductionStopOutsideCarried,
     );
     // An in-scope local named `stop` stays an ordinary identifier outside carried bodies.
     assert_ok_en(
@@ -769,7 +771,7 @@ fn ok() → int {
 
 #[test]
 fn carried_reduce_refuses_break_and_continue_targeting_reduction() {
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -781,10 +783,10 @@ fn bad(list<int> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_carry_break_refused",
+        DiagnosticId::ReductionCarryBreakRefused,
     );
     // Even inside an outer `for` loop, `break` in a carried body still targets the reduction.
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad_nested(list<int> outer, list<int> xs) → int {
     mut int sum ← 0
@@ -800,9 +802,9 @@ fn bad_nested(list<int> outer, list<int> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_carry_break_refused",
+        DiagnosticId::ReductionCarryBreakRefused,
     );
-    assert_code_issue_en(
+    assert_code_id_en(
         r"
 fn bad_continue(list<int> xs) → int {
     return reduce from xs carry 0 as acc let x {
@@ -814,7 +816,7 @@ fn bad_continue(list<int> xs) → int {
 }
 ",
         "SEM010",
-        "reducta_carry_continue_refused",
+        DiagnosticId::ReductionCarryContinueRefused,
     );
 }
 
@@ -836,10 +838,11 @@ fn reducta_binder_conversio_recovery_scope() {
         "functio f() → numerus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|d| has_code_and_issue(d, "SEM001", "unknown_identifier")),
+        fixture.diagnostics.iter().any(|d| has_code_and_id(
+            d,
+            "SEM001",
+            DiagnosticId::UnknownIdentifier
+        )),
         "recovery must not see its own binder: {:?}",
         fixture.diagnostics
     );

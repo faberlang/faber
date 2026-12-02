@@ -3,8 +3,7 @@
 //! diagnostic, and the `bN` replacements type.
 
 use crate::test_support;
-
-const RETIRED: &str = "conversio_via_bits_retired";
+use radix_diagnostics::DiagnosticId;
 
 #[test]
 fn via_bits_is_retired_for_every_pair() {
@@ -22,20 +21,22 @@ fn via_bits_is_retired_for_every_pair() {
         ("d64 n", "f32", "n ↦ f32 via Bits"),
         ("inf a", "f32", "a ↦ f32 via Bits"),
     ] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             &format!("functio bits({param}) → {ret} {{ redde {body} }}"),
-            RETIRED,
+            radix_diagnostics::DiagnosticId::ConversionViaBitsRetired,
         );
     }
 }
 
 #[test]
 fn retirement_help_names_the_bn_replacement() {
-    let help = crate::catalog_semantic::semantic_help(
+    let err = crate::SemanticError::from_id(
+        DiagnosticId::ConversionViaBitsRetired,
         crate::error::SemanticErrorKind::ConversionInvalid,
-        &[radix_diagnostics::DiagnosticArg::new("issue", RETIRED)],
-    )
-    .expect("catalog carries help for the retirement");
+        test_support::test_span(),
+    );
+    let help = crate::catalog_semantic::semantic_help(err.kind, &err.args)
+        .expect("catalog carries help for the retirement");
     assert!(
         help.contains("↦ b32"),
         "help names the bN replacement: {help}"
@@ -97,7 +98,10 @@ fn bits_builtin_row_carries_no_declared_channel() {
     let err = checker
         .errors
         .iter()
-        .find(|diag| diag.issue() == Some("failable_call_conversion_absent"))
+        .find(|diag| {
+            diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::FailableCallConversionAbsent)
+        })
         .expect("SEM010-shaped absence diagnostic retained");
     assert!(
         err.args
@@ -113,15 +117,15 @@ fn bits_builtin_row_carries_no_declared_channel() {
 
 #[test]
 fn conversio_unclaimed_hint_refusals_match_assignment() {
-    for (hint, issue) in [
-        ("Bits", "conversio_via_bits_retired"),
-        ("unrecognized", "conversio_via_unknown_hint"),
+    for (hint, id) in [
+        ("Bits", DiagnosticId::ConversionViaBitsRetired),
+        ("unrecognized", DiagnosticId::ConversionViaUnknownHint),
     ] {
         for source in [
             format!("incipit {{ sit _ x ← 1 ↦ i32 via {hint} }}"),
             format!("incipit {{ varia i32 x ← 0\n x ↤ 1 via {hint} }}"),
         ] {
-            test_support::assert_rejects_with_issue_la(&source, issue);
+            test_support::assert_rejects_with_id_la(&source, id);
         }
     }
 }
@@ -141,7 +145,10 @@ fn conversion_via_rejects_unclaimed_and_non_policy_names() {
                 .result
                 .diagnostics
                 .iter()
-                .find(|error| error.issue() == Some("conversio_via_unknown_hint"))
+                .find(|error| {
+                    error.diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint)
+                })
                 .expect("unclaimed conversion hint must be rejected");
             assert_eq!(error.kind, crate::SemanticErrorKind::ConversionInvalid);
             assert_eq!(
@@ -203,7 +210,10 @@ fn conversion_via_reference_scope_rejections_name_the_authored_word() {
             .result
             .diagnostics
             .iter()
-            .find(|diagnostic| diagnostic.issue() == Some("conversio_via_unknown_hint"))
+            .find(|diagnostic| {
+                diagnostic.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::ConversionViaUnknownHint)
+            })
             .unwrap_or_else(|| panic!("{locale} {hint}: {:?}", fixture.result.diagnostics));
         assert_eq!(diagnostic.kind, crate::SemanticErrorKind::ConversionInvalid);
         assert_eq!(

@@ -8,6 +8,7 @@
 
 use crate::locale::LocalePack;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn analyze(source: &str) -> AnalyzedFixture {
@@ -19,13 +20,13 @@ fn analyze(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-/// Structured facts only: issue identity plus the did-you-mean argument.
-fn issue_args(result: &AnalyzedFixture, issue: &str, arg: &str) -> Vec<String> {
+/// Structured facts only: diagnostic identity plus the did-you-mean argument.
+fn diagnostic_args(result: &AnalyzedFixture, id: DiagnosticId, arg: &str) -> Vec<String> {
     result
         .result
         .diagnostics
         .iter()
-        .filter(|diag| diag.issue() == Some(issue))
+        .filter(|diag| diag.diagnostic_id == Some(id))
         .filter_map(|diag| {
             diag.args
                 .iter()
@@ -40,7 +41,7 @@ fn signature_param_value_name_extent_is_refused_with_did_you_mean() {
     let result = analyze("fn f(int n, tf32[n] x) → int { return 1 }\nmain {}\n");
     assert!(result.is_err(), "remote value binding must refuse");
     assert_eq!(
-        issue_args(&result, "signature_extent_bare_value_name", "param"),
+        diagnostic_args(&result, DiagnosticId::SignatureExtentBareValueName, "param"),
         vec!["n".to_owned()],
         "{:?}",
         result.err()
@@ -52,7 +53,7 @@ fn signature_return_value_name_extents_are_refused_with_did_you_mean() {
     // g14 as originally written: the return figura names the int parameters.
     let result = analyze("fn make(int h, int w) → tf32[h, w] { return tf32[2, 3] {} }\nmain {}\n");
     assert!(result.is_err(), "remote return binding must refuse");
-    let names = issue_args(&result, "signature_extent_bare_value_name", "param");
+    let names = diagnostic_args(&result, DiagnosticId::SignatureExtentBareValueName, "param");
     assert!(
         names.contains(&"h".to_owned()) && names.contains(&"w".to_owned()),
         "did-you-mean must name each value parameter: {names:?}"
@@ -66,7 +67,7 @@ fn value_param_name_in_param_and_return_is_reported_per_function() {
     // One refusal per figura position (the parameter term and the return
     // term), each naming the value parameter.
     assert_eq!(
-        issue_args(&result, "signature_extent_bare_value_name", "param"),
+        diagnostic_args(&result, DiagnosticId::SignatureExtentBareValueName, "param"),
         vec!["n".to_owned(), "n".to_owned()],
         "{:?}",
         result.err()
@@ -84,9 +85,14 @@ main {}
 "#;
     let result = analyze(source);
     assert!(
-        result.err().is_some_and(|errors| errors
-            .iter()
-            .any(|error| { error.issue() == Some("reducta_nullable_result_requires_coalesce") })),
+        result
+            .err()
+            .is_some_and(|errors| errors.iter().any(|error| {
+                error.diagnostic_id
+                    == Some(
+                        radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
+                    )
+            })),
         "generic shape extents do not prove the maximum source non-empty"
     );
 }

@@ -69,7 +69,8 @@ main {
             .result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("incompatible_tensor_index")),
+            .any(|diag| diag.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex)),
         "{:?}",
         mismatched.err()
     );

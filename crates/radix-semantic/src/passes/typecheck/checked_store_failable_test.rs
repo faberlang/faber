@@ -11,9 +11,9 @@ const PARAMS: &str = "varia tensor<f32, [4]> t ← vacua\n";
 
 #[test]
 fn put_runtime_index_outside_main_without_a_handler_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("functio put(numerus i) → vacuum {{\n    {PARAMS}    t.ponde([i], 2.0)\n}}\n"),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 
@@ -54,17 +54,17 @@ fn put_literal_in_range_on_a_rank_two_shape_needs_no_handler() {
 
 #[test]
 fn put_literal_out_of_range_is_rejected_as_the_index_form_is() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("functio put() → vacuum {{\n    {PARAMS}    t.ponde([4], 2.0)\n}}\n"),
-        "index_provably_out_of_bounds",
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
     );
 }
 
 #[test]
 fn put_literal_out_of_range_is_rejected_even_inside_main() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("incipit {{\n    {PARAMS}    t.ponde([9], 2.0)\n}}\n"),
-        "index_provably_out_of_bounds",
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
     );
 }
 
@@ -72,21 +72,21 @@ fn put_literal_out_of_range_is_rejected_even_inside_main() {
 fn put_literal_out_of_range_does_not_also_demand_a_handler() {
     // The compile-time rejection replaces the handler requirement: a handler
     // cannot make a provably bad index acceptable.
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "functio put() → vacuum {{\n    {PARAMS}    fac {{\n        t.ponde([9], 2.0)\n    }} cape err {{\n        nota err\n    }}\n}}\n"
         ),
-        "index_provably_out_of_bounds",
+        radix_diagnostics::DiagnosticId::IndexProvablyOutOfBounds,
     );
 }
 
 #[test]
 fn put_list_variable_index_stays_failable() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!(
             "functio put() → vacuum {{\n    {PARAMS}    sit lista<numerus> idx ← [1]\n    t.ponde(idx, 2.0)\n}}\n"
         ),
-        "failable_call_requires_handler",
+        radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }
 

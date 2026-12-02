@@ -58,25 +58,25 @@ fn inferred_constructor_ascribed_to_record_constructs_the_record() {
 
 #[test]
 fn unknown_field_literal_ascribed_to_record_is_named_error() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{GENUS} incipit {{ sit P p ← {{ bogus = 1 }} ∷ P nota p.x }}"),
-        "unknown_field",
+        radix_diagnostics::DiagnosticId::UnknownField,
     );
 }
 
 #[test]
 fn missing_required_field_literal_ascribed_to_record_is_named_error() {
     const REQUIRED: &str = "genus Q { varia numerus x varia numerus y = 0 }";
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{REQUIRED} incipit {{ sit Q q ← {{ y = 1 }} ∷ Q nota q.y }}"),
-        "missing_required_struct_field",
+        radix_diagnostics::DiagnosticId::MissingRequiredStructField,
     );
 }
 
 #[test]
 fn quoted_key_literal_ascribed_to_record_is_named_error() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &format!("{GENUS} incipit {{ sit P p ← {{ \"x\": 1 }} ∷ P nota p.x }}"),
-        "inferred_constructor_entries_need_map",
+        radix_diagnostics::DiagnosticId::InferredConstructorEntriesNeedMap,
     );
 }

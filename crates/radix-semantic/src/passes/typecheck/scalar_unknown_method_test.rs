@@ -5,25 +5,14 @@
 //! as an inferred result and fail later in codegen. The semantic result
 //! carries only semantic errors, so rejection here means no codegen cascade.
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 
 fn analyze(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
 fn rejects_unknown_method(source: &str) {
-    let result = analyze(source);
-    assert!(
-        !result.is_ok(),
-        "expected unknown_method rejection, but source was accepted: {source}"
-    );
-    let diagnostics = &result.diagnostics;
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.args == vec![DiagnosticArg::new("issue", "unknown_method")]),
-        "expected a diagnostic with issue `unknown_method`, got: {diagnostics:?}"
-    );
+    crate::test_support::assert_rejects_with_id_la(source, DiagnosticId::UnknownMethod);
 }
 
 fn function_source(ty: &str, call: &str) -> String {

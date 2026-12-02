@@ -276,12 +276,10 @@ fn an_unsupported_shape_fails_closed_with_the_named_diagnostic() {
         radix_diagnostics::SemanticErrorKind::LoweringError
     );
     assert!(error.span == span);
-    let issue = error
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .expect("issue arg");
-    assert_eq!(issue.value, borrow_region::ISSUE_REGION_FACTS_NOT_BUILT);
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::RegionFactsNotBuilt)
+    );
     let construct = error
         .args
         .iter()
@@ -295,7 +293,7 @@ fn an_unsupported_shape_fails_closed_with_the_named_diagnostic() {
 }
 
 /// A missing borrow-start location is an engine gap like any other: it
-/// fails closed under the same named issue.
+/// fails closed under the same named diagnostic.
 #[test]
 fn a_missing_location_fails_closed_with_the_named_diagnostic() {
     let error =
@@ -304,12 +302,10 @@ fn a_missing_location_fails_closed_with_the_named_diagnostic() {
             span: radix_lexer::Span::new(1, 2),
         })
         .expect("missing location must fail closed");
-    let issue = error
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .expect("issue arg");
-    assert_eq!(issue.value, borrow_region::ISSUE_REGION_FACTS_NOT_BUILT);
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::RegionFactsNotBuilt)
+    );
 }
 
 /// A transfer outside its scope is the resolver's own named rejection
@@ -341,42 +337,43 @@ fn a_transfer_outside_its_scope_adds_no_duplicate_diagnostic() {
 /// stay unavailable, but the named rejection the engine leans on is present.
 #[test]
 fn every_out_of_loop_transfer_refusal_is_the_resolvers_named_rejection() {
-    use crate::test_support::{analyze_source_la, issue};
+    use crate::test_support::analyze_source_la;
+    use radix_diagnostics::DiagnosticId;
 
     let cases = [
         (
             "top-level rumpe",
             "incipit {\n    rumpe\n}\n",
             "SEM030",
-            "break_outside_breakable",
+            DiagnosticId::BreakOutsideBreakable,
         ),
         (
             "top-level perge",
             "incipit {\n    perge\n}\n",
             "SEM031",
-            "continue_outside_loop",
+            DiagnosticId::ContinueOutsideLoop,
         ),
         (
             "rumpe inside a closure created in a loop",
             "incipit {\n    dum verum {\n        sit _ f ← () ∴ capta {\n            rumpe\n        }\n        rumpe\n    }\n}\n",
             "SEM030",
-            "break_outside_breakable",
+            DiagnosticId::BreakOutsideBreakable,
         ),
         (
             "perge inside a closure created in a loop",
             "incipit {\n    dum verum {\n        sit _ f ← (numerus a) ∴ fac {\n            perge\n            redde a\n        }\n        nota f(1)\n        rumpe\n    }\n}\n",
             "SEM031",
-            "continue_outside_loop",
+            DiagnosticId::ContinueOutsideLoop,
         ),
         (
             "perge inside a closure at function top level",
             "incipit {\n    sit _ f ← (numerus a) ∴ fac {\n        perge\n        redde a\n    }\n    nota f(1)\n}\n",
             "SEM031",
-            "continue_outside_loop",
+            DiagnosticId::ContinueOutsideLoop,
         ),
     ];
 
-    for (label, source, code, issue_name) in cases {
+    for (label, source, code, expected_id) in cases {
         let result = analyze_source_la(source);
         assert!(
             result
@@ -385,18 +382,18 @@ fn every_out_of_loop_transfer_refusal_is_the_resolvers_named_rejection() {
                 .any(
                     |diagnostic| crate::catalog_semantic::semantic_spec(diagnostic.kind).code
                         == code
-                        && issue(diagnostic) == Some(issue_name)
+                        && diagnostic.diagnostic_id == Some(expected_id)
                 ),
-            "{label} must report the resolver's {code}.{issue_name}; diagnostics: {:?}",
+            "{label} must report the resolver's {code} {expected_id:?}; diagnostics: {:?}",
             result.diagnostics
         );
         assert!(
             result
                 .diagnostics
                 .iter()
-                .all(|diagnostic| issue(diagnostic)
-                    != Some(borrow_region::ISSUE_REGION_FACTS_NOT_BUILT)),
-            "{label} must not surface the region engine's fail-closed issue; diagnostics: {:?}",
+                .all(|diagnostic| diagnostic.diagnostic_id
+                    != Some(DiagnosticId::RegionFactsNotBuilt)),
+            "{label} must not surface the region engine's fail-closed diagnostic; diagnostics: {:?}",
             result.diagnostics
         );
     }

@@ -67,7 +67,8 @@ fn route_handler_is_not_an_unused_function() {
             .result
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.issue() == Some("unused_function")),
+            .any(|diagnostic| diagnostic.diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WarnUnusedFunction003)),
         "{:?}",
         fixture.result.diagnostics
     );

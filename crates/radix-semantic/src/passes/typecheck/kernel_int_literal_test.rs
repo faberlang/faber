@@ -45,7 +45,8 @@ fn untyped_int_warnings(diags: &[crate::SemanticError]) -> usize {
         .iter()
         .filter(|diag| {
             diag.kind == SemanticErrorKind::Warning(WarningKind::NucleumUntypedIntLiteral)
-                && diag.issue() == Some("nucleum_untyped_int_literal")
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::KernelUntypedIntLiteral)
         })
         .count()
 }

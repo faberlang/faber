@@ -76,9 +76,9 @@ fn matrix_method_put_accepts() {
 fn tensor_slice_literal_invalid_bounds_require_a_handler() {
     for bounds in ["0, 5", "2, 1", "-1, 2", "0, -1"] {
         let call = format!("xs.sectio({bounds}).shape()");
-        crate::test_support::assert_rejects_with_issue_la(
+        crate::test_support::assert_rejects_with_id_la(
             &format!("functio f(tensor<numerus, [2]> xs) {{ nota {call} }}"),
-            "failable_call_requires_handler",
+            radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
         );
         let _ = crate::test_support::analyze_ok_la(&format!(
             "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota {call} }} cape err {{ nota err }} }}"

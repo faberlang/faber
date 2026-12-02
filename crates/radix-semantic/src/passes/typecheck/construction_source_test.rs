@@ -9,8 +9,6 @@
 //! Fixtures use latin spellings because the radix unit-test harness compiles
 //! bare source without the en-locale lex pack.
 
-use radix_diagnostics::DiagnosticArg;
-
 use crate::test_support;
 
 const TYPES: &str = "\
@@ -55,46 +53,44 @@ fn constant_field_can_be_set_in_copy_with_changes() {
 
 #[test]
 fn source_of_another_record_is_rejected() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &with_types(
             "    sit Alius a ← Alius { x = 3 }\n    sit Punctum q ← Punctum { y = 9 } ex a",
         ),
-        &[DiagnosticArg::new(
-            "issue",
-            "construction_source_type_mismatch",
-        )],
+        radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
+        &[],
     );
 }
 
 #[test]
 fn scalar_source_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_types("    sit Punctum q ← Punctum { y = 9 } ex 3"),
-        "construction_source_type_mismatch",
+        radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
     );
 }
 
 #[test]
 fn override_value_type_is_still_checked() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_types("    sit Punctum q ← Punctum { y = \"nine\" } ex p"),
-        "field_initializer_type_mismatch",
+        radix_diagnostics::DiagnosticId::FieldInitializerTypeMismatch,
     );
 }
 
 #[test]
 fn unknown_override_field_is_still_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_types("    sit Punctum q ← Punctum { z = 9 } ex p"),
-        "unknown_field",
+        radix_diagnostics::DiagnosticId::UnknownField,
     );
 }
 
 #[test]
 fn missing_required_field_without_source_is_still_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_types("    sit Punctum q ← Punctum { y = 9 }"),
-        "missing_required_struct_field",
+        radix_diagnostics::DiagnosticId::MissingRequiredStructField,
     );
 }
 
@@ -123,18 +119,18 @@ fn bare_record_override_takes_the_destination_type_with_a_source() {
 
 #[test]
 fn record_source_of_another_record_type_is_rejected() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_record_type(
             "    sit ratio<x: numerus> other ← ratio<x: numerus> { x = 3 }\n    sit ratio<a: numerus, b: f64> q ← ratio<a: numerus, b: f64> { a = 9 } ex other",
         ),
-        "construction_source_type_mismatch",
+        radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
     );
 }
 
 #[test]
 fn record_field_store_stays_refused() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_record_type("    r.a ← 5"),
-        "assignment_to_fixum_field",
+        radix_diagnostics::DiagnosticId::AssignmentToConstField,
     );
 }

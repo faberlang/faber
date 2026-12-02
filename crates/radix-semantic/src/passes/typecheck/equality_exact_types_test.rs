@@ -3,9 +3,11 @@
 //! `est` / `non est` is a type test, not an equality operator (DECISIONS
 //! D23.1); its value-target rejection is pinned here too.
 
+use radix_diagnostics::DiagnosticId;
+
 use crate::SemanticErrorKind;
 
-const EXACT_EQ_ISSUE: &str = "equality_exact_types_required";
+const EXACT_EQ_ID: DiagnosticId = DiagnosticId::EqualityExactTypesRequired;
 
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
@@ -13,9 +15,9 @@ fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
 
 enum EqualityExpect {
     Accepts,
-    RejectsIssue(&'static str),
-    /// A rejection outside the equality family: the issue under its own kind.
-    RejectsIssueKind(SemanticErrorKind, &'static str),
+    RejectsId(DiagnosticId),
+    /// A rejection outside the equality family: the diagnostic under its own kind.
+    RejectsIdKind(SemanticErrorKind, DiagnosticId),
 }
 
 struct EqualityCase {
@@ -29,12 +31,12 @@ fn equality_exact_types_cases() -> Vec<EqualityCase> {
         EqualityCase {
             name: "ascii_textus_eq_rejects",
             source: "incipit { si \"a\" ≡ 'a' { nota \"bad\" } }",
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "ascii_textus_neq_rejects",
             source: "incipit { si 'a' ≢ \"a\" { nota \"bad\" } }",
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "ascii_textus_explicit_widen_accepts",
@@ -48,7 +50,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
     redde fine ≡ coarse
 }
 ",
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "instans_cross_precision_order_accepts",
@@ -71,7 +73,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
         EqualityCase {
             name: "numerus_fractus_eq_rejects",
             source: "incipit { si 1 ≡ 1.0 { nota \"bad\" } }",
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "sized_numerus_cross_width_eq_rejects",
@@ -82,7 +84,7 @@ incipit {
     si narrow ≡ wide { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         // decimal-widths D3: within-width decimal equality is exact and
         // accepted.
@@ -104,7 +106,7 @@ incipit {
     si a ≡ 1 { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "decimal_fractus_cross_family_eq_rejects",
@@ -114,7 +116,7 @@ incipit {
     si a ≡ 4.2 { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             // `octeti` is exactly `lista<b8>` — one type.
@@ -139,7 +141,7 @@ incipit {
     si raw ≡ bytes { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "ascii_index_numerus_eq_rejects",
@@ -149,7 +151,7 @@ incipit {
     si s[0] ≡ 97 { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
             name: "same_type_baseline",
@@ -166,15 +168,15 @@ incipit {
             // `est` tests a type (D23.1); a value right-hand side is rejected
             // by name rather than compared.
             source: "incipit {\n    sit numerus unus ← 1\n    si unus est unus { nota \"bad\" }\n}",
-            expect: EqualityExpect::RejectsIssueKind(
+            expect: EqualityExpect::RejectsIdKind(
                 SemanticErrorKind::OperandTypesInvalid,
-                "est_value_rhs",
+                DiagnosticId::IsValueRhs,
             ),
         },
         EqualityCase {
             name: "unrelated_types_reject",
             source: "incipit { si \"x\" ≡ 1 { nota \"bad\" } }",
-            expect: EqualityExpect::RejectsIssue(EXACT_EQ_ISSUE),
+            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
     ]
 }
@@ -192,7 +194,7 @@ fn equality_exact_types_matrix() {
                     result.diagnostics
                 );
             }
-            EqualityExpect::RejectsIssue(issue) => {
+            EqualityExpect::RejectsId(expected) => {
                 assert!(
                     !result.is_ok(),
                     "case {} should fail: {:?}",
@@ -203,19 +205,16 @@ fn equality_exact_types_matrix() {
                     result.diagnostics.iter().any(|diag| {
                         // Live SEM010 naming: the exact-types equality error is
                         // SemanticErrorKind::TypeMismatch (catalog_semantic.rs),
-                        // with the issue tag as its sub-variant.
+                        // identified by its central-registry DiagnosticId.
                         diag.kind == SemanticErrorKind::TypeMismatch
-                            && diag
-                                .args
-                                .iter()
-                                .any(|arg| arg.name == "issue" && arg.value == issue)
+                            && diag.diagnostic_id == Some(expected)
                     }),
-                    "case {}: expected diagnostic issue {issue:?} as SEM010 TypeMismatch, got: {:?}",
+                    "case {}: expected diagnostic {expected:?} as SEM010 TypeMismatch, got: {:?}",
                     case.name,
                     result.diagnostics
                 );
             }
-            EqualityExpect::RejectsIssueKind(kind, issue) => {
+            EqualityExpect::RejectsIdKind(kind, expected) => {
                 assert!(
                     !result.is_ok(),
                     "case {} should fail: {:?}",
@@ -223,14 +222,11 @@ fn equality_exact_types_matrix() {
                     result.diagnostics
                 );
                 assert!(
-                    result.diagnostics.iter().any(|diag| {
-                        diag.kind == kind
-                            && diag
-                                .args
-                                .iter()
-                                .any(|arg| arg.name == "issue" && arg.value == issue)
-                    }),
-                    "case {}: expected diagnostic issue {issue:?} as {kind:?}, got: {:?}",
+                    result
+                        .diagnostics
+                        .iter()
+                        .any(|diag| diag.kind == kind && diag.diagnostic_id == Some(expected)),
+                    "case {}: expected diagnostic {expected:?} as {kind:?}, got: {:?}",
                     case.name,
                     result.diagnostics
                 );
@@ -255,10 +251,8 @@ functio same(Euler value) → bivalens {
     assert!(
         result.diagnostics.iter().any(|diag| {
             diag.kind == SemanticErrorKind::TypeMismatch
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == EXACT_EQ_ISSUE)
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
         }),
         "non-view field equality should retain exact-type rejection: {:?}",
         result.diagnostics
@@ -277,10 +271,8 @@ functio same(de textus value) → bivalens {
     assert!(
         result.diagnostics.iter().any(|diag| {
             diag.kind == SemanticErrorKind::TypeMismatch
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == EXACT_EQ_ISSUE)
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
         }),
         "direct ref equality should retain the view: {:?}",
         result.diagnostics
@@ -307,7 +299,10 @@ incipit {
         .iter()
         .find(|diag| diag.kind == SemanticErrorKind::TypeMismatch)
         .expect("s[i] ≡ 97 must produce a SEM010 TypeMismatch diagnostic");
-    assert_eq!(diag.issue(), Some(EXACT_EQ_ISSUE));
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
+    );
 }
 
 /// A `copy` / `own` binding marker is a binding fact, not part of the value's
@@ -358,10 +353,8 @@ fn value_marker_binding_keeps_distinct_type_rejection() {
     assert!(
         result.diagnostics.iter().any(|diag| {
             diag.kind == SemanticErrorKind::TypeMismatch
-                && diag
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == EXACT_EQ_ISSUE)
+                && diag.diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::EqualityExactTypesRequired)
         }),
         "Point ≡ Rect must still reject: {:?}",
         result.diagnostics
@@ -397,7 +390,7 @@ fn kernel_sized_int_constant_equality_takes_part_by_value() {
             .diagnostics
             .iter()
             .find(|diag| diag.kind == SemanticErrorKind::TypeMismatch)
-            .and_then(|diag| diag.issue()),
-        Some(EXACT_EQ_ISSUE)
+            .and_then(|diag| diag.diagnostic_id),
+        Some(EXACT_EQ_ID)
     );
 }

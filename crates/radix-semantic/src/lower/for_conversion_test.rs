@@ -4,7 +4,7 @@
 
 use crate::test_support::{
     AnalyzedFixture, analyze_ok_la, analyze_source_la, analyze_source_with_config,
-    assert_rejects_with_issue_la,
+    assert_rejects_with_id_la,
 };
 use crate::{PassConfig, locale::LocalePack};
 use radix_hir::{HirExpression, HirExpressionKind, HirStatementKind};
@@ -116,16 +116,16 @@ fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
     );
     assert!(!head.success(), "head analysis must reject");
     assert!(!body.success(), "body analysis must reject");
-    let issue = "float_to_integer_requires_rounding";
+    let expected = radix_diagnostics::DiagnosticId::FloatToIntegerRequiresRounding;
     let head_diag = head
         .diagnostics
         .iter()
-        .find(|d| d.issue() == Some(issue))
+        .find(|d| d.diagnostic_id == Some(expected))
         .expect("head diagnostic");
     let body_diag = body
         .diagnostics
         .iter()
-        .find(|d| d.issue() == Some(issue))
+        .find(|d| d.diagnostic_id == Some(expected))
         .expect("body diagnostic");
     assert!(head_diag.is_error(), "head diagnostic must be an error");
     assert!(body_diag.is_error(), "body diagnostic must be an error");
@@ -206,11 +206,8 @@ fn joined_range_lockstep_conversion_locals() {
 #[test]
 fn range_product_conversion_locals() {
     let unit = analyze_source_la("incipit { itera ab 0‥2 sit a ↦ f32 cum b ↦ f32 { nota a, b } }");
-    assert!(
-        unit.diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
-    );
+    assert!(unit.diagnostics.iter().any(|d| d.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch)));
     let expr = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Expr(expr) = &expr.statements[0].kind else {
         panic!("loop")
@@ -272,11 +269,8 @@ fn nested_range_conversion_locals() {
     let unit = analyze_source_la(
         "incipit { itera ante 2, ab 0‥2 sit i, a ↦ f32 cum b ↦ f32 { nota i, a, b } }",
     );
-    assert!(
-        unit.diagnostics
-            .iter()
-            .any(|d| d.issue() == Some("itera_range_source_binder_arity_mismatch"))
-    );
+    assert!(unit.diagnostics.iter().any(|d| d.diagnostic_id
+        == Some(radix_diagnostics::DiagnosticId::ForLoopRangeSourceBinderArityMismatch)));
     let HirExpressionKind::For { body, .. } = &entry_itera(&unit).kind else {
         panic!("outer loop")
     };
@@ -337,9 +331,9 @@ fn series_tail_default_sees_earlier_binder_and_outer_hidden_name() {
 /// cannot read the binder the tail itself declares.
 #[test]
 fn tail_default_cannot_name_its_own_binder() {
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         "incipit {\n    sit _ xs ← [1, 2]\n    itera ex xs sit j ↦ numerus ⊥ j {\n        tacet\n    }\n}",
-        "undefined_name",
+        radix_diagnostics::DiagnosticId::UndefinedName,
     );
 }
 
@@ -617,9 +611,9 @@ fn thread_lane_directive_preserves_outer_binding() {
             format!("@ public\nkernel test(tensor<i32, [4]> xs) → void {{ {statement} }}");
         let unit = analyze_scan_en(&unbound);
         assert!(
-            unit.diagnostics
-                .iter()
-                .any(|d| d.issue() == Some("unknown_identifier")),
+            unit.diagnostics.iter().any(
+                |d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownIdentifier)
+            ),
             "directive must not bind lane: {statement}; {:?}",
             unit.diagnostics
         );

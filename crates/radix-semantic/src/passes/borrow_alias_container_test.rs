@@ -5,12 +5,14 @@
 //! Rust alias-bind emitter; these tests pin the semantic side (R1: unmarked
 //! binds alias, the access marker decides).
 
+use radix_diagnostics::DiagnosticId;
+
 fn latin_pack() -> crate::locale::LocalePack {
     crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la"))
         .expect("load Latin locale pack")
 }
 
-fn issues(body: &str) -> Vec<String> {
+fn error_ids(body: &str) -> Vec<Option<DiagnosticId>> {
     let source = format!("incipit {{ }}\n{body}\n");
     let lex = radix_lexer::lex_with_locale_pack(&source, &latin_pack());
     let mut parsed = radix_parser::parse(lex);
@@ -22,25 +24,20 @@ fn issues(body: &str) -> Vec<String> {
         .diagnostics
         .iter()
         .filter(|err| err.is_error())
-        .map(|err| {
-            err.args
-                .iter()
-                .find(|a| a.name == "issue")
-                .map_or_else(|| format!("{:?}", err.kind), |a| a.value.clone())
-        })
+        .map(|err| err.diagnostic_id)
         .collect()
 }
 
 fn assert_rejected(body: &str) {
-    let found = issues(body);
+    let found = error_ids(body);
     assert!(
-        found.iter().any(|i| i == "assign_to_de_parameter"),
+        found.contains(&Some(DiagnosticId::AssignToFromParameter)),
         "{found:?}"
     );
 }
 
 fn assert_accepted(body: &str) {
-    let found = issues(body);
+    let found = error_ids(body);
     assert!(found.is_empty(), "{found:?}");
 }
 

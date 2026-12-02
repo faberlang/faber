@@ -6,7 +6,7 @@
 //! negative fixture has a positive twin that differs only by `mut`.
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 
 const ISSUE: &str = "assign_to_nonmut_tensor_param";
 
@@ -25,7 +25,7 @@ fn assert_rejects_naming(source: &str, param: &str) {
     let found = result.diagnostics.iter().find(|d| {
         d.is_error()
             && d.kind == SemanticErrorKind::AssignToImmutableBorrow
-            && issue(d) == Some(ISSUE)
+            && (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::AssignToNonmutTensorParam)
     });
     let found = found.unwrap_or_else(|| panic!("expected {ISSUE}, got: {:?}", result.diagnostics));
     assert!(

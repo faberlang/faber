@@ -13,13 +13,13 @@ fn bare_float_list_views_obey_width_and_hint_rules() {
     ] {
         test_support::assert_accepts_la(source);
     }
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(lista<b32> a) → lista<fractus> { redde a ↦ lista<fractus> }",
-        "bits_via_clause_required",
+        radix_diagnostics::DiagnosticId::BitsViaClauseRequired,
     );
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         "functio f(lista<fractus> a) → lista<b64> { redde a ↦ lista<b64> via le }",
-        "bits_via_clause_not_allowed",
+        radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
     );
 }
 
@@ -33,7 +33,10 @@ fn width_change_is_a_named_refusal() {
         "functio f(b8 a) → b16 { redde a ↦ b16 }",
         "functio f(lista<b8> a) → lista<numerus> { redde a ↦ lista<numerus> }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_conversion_width_mismatch");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+        );
     }
 }
 
@@ -48,7 +51,10 @@ fn signed_and_float_width_mismatch_is_a_named_refusal() {
         "functio f(f64 a) → b32 { redde a ↦ b32 }",
         "functio f(f16 a) → b8 { redde a ↦ b8 }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_conversion_width_mismatch");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsConversionWidthMismatch,
+        );
     }
 }
 
@@ -60,7 +66,10 @@ fn list_width_change_without_a_clause_is_a_named_refusal() {
         "functio f(lista<b16> a) → lista<b8> { redde a ↦ lista<b8> }",
         "functio f(lista<u32> a) → lista<b8> { redde a ↦ lista<b8> }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_required");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsViaClauseRequired,
+        );
     }
 }
 
@@ -98,7 +107,10 @@ fn byte_order_clause_on_a_wider_same_width_list_element_is_refused() {
         "functio f(lista<u32> a) → lista<b32> { redde a ↦ lista<b32> via be }",
         "functio f(lista<b64> a) → lista<b64> { redde a ↦ lista<b64> via le }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+        );
     }
 }
 
@@ -109,6 +121,9 @@ fn non_byte_order_clause_on_an_eight_bit_row_is_refused() {
         "functio f(lista<b8> a) → tensor<u8, [2]> ⇥ textus { redde a ↦ tensor<u8, [2]> via hex }",
         "functio f(tensor<u8, [2]> t) → lista<b8> { redde t ↦ lista<b8> via hex }",
     ] {
-        test_support::assert_rejects_with_issue_la(source, "bits_via_clause_not_allowed");
+        test_support::assert_rejects_with_id_la(
+            source,
+            radix_diagnostics::DiagnosticId::BitsViaClauseNotAllowed,
+        );
     }
 }

@@ -4,29 +4,31 @@
 //! accepted while elementwise arithmetic on non-numeric tensor elements is
 //! rejected with a targeted diagnostic.
 
+use radix_diagnostics::DiagnosticId;
+
 fn compile(source: &str) -> crate::test_support::AnalyzedFixture {
     crate::test_support::analyze_source_la(source)
 }
 
-fn rejects_with_issue(result: &crate::SemanticResult, issue: &str) {
+fn rejects_with_id(result: &crate::SemanticResult, expected: DiagnosticId) {
     assert!(
         !result.is_ok(),
         "expected failure, got: {:?}",
         result.diagnostics
     );
     assert!(
-        result.diagnostics.iter().any(|diag| diag
-            .args
+        result
+            .diagnostics
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)),
-        "expected diagnostic issue {issue:?}, got: {:?}",
+            .any(|diag| diag.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
 
 #[test]
 fn tensor_text_plus_rejects() {
-    rejects_with_issue(
+    rejects_with_id(
         &compile(
             r#"incipit {
   sit lista<textus> flat ← ["a", "b", "c"]
@@ -35,6 +37,6 @@ fn tensor_text_plus_rejects() {
   sit _ sum ← left + right
 }"#,
         ),
-        "tensor_arithmetic_numeric_element_required",
+        DiagnosticId::TensorArithmeticNumericElementRequired,
     );
 }

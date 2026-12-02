@@ -51,13 +51,13 @@ fn conforming_types_instantiate_the_bound() {
 
 #[test]
 fn non_conforming_type_names_type_and_contract() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         &with_contract(
             "incipit {\n    sit Lapis z ← maior(Lapis { massa = 1 }, Lapis { massa = 2 })\n    \
              nota z.massa\n}\n",
         ),
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
         &[
-            DiagnosticArg::new("issue", "generic_type_arg_bound"),
             DiagnosticArg::new("rejected", "Lapis"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("contract", "Comparabile<Lapis>"),
@@ -67,14 +67,14 @@ fn non_conforming_type_names_type_and_contract() {
 
 #[test]
 fn contract_with_other_arguments_does_not_satisfy_the_bound() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_contract(
             "genus Mixtum implet Comparabile<Arca> {\n    varia numerus m\n\n    \
              functio confer(Arca alius) → numerus { redde 0 }\n}\n\n\
              incipit {\n    sit Mixtum z ← maior(Mixtum { m = 1 }, Mixtum { m = 2 })\n    \
              nota z.m\n}\n",
         ),
-        "generic_type_arg_bound",
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
     );
 }
 
@@ -88,20 +88,20 @@ fn bounded_parameter_satisfies_the_same_bound_at_a_nested_call() {
 
 #[test]
 fn unbounded_parameter_does_not_satisfy_a_bound_at_a_nested_call() {
-    test_support::assert_rejects_with_issue_la(
+    test_support::assert_rejects_with_id_la(
         &with_contract("functio maximus<U>(U a, U b) → U {\n    redde maior(a, b)\n}\n"),
-        "generic_type_arg_bound",
+        radix_diagnostics::DiagnosticId::GenericTypeArgBound,
     );
 }
 
 #[test]
 fn generic_contract_requires_its_type_arguments() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         "implendum Comparabile<T> {\n    functio confer(T alius) → numerus\n}\n\n\
          genus Arca implet Comparabile {\n    varia numerus pondus\n\n    \
          functio confer(Arca alius) → numerus { redde 0 }\n}\n",
+        radix_diagnostics::DiagnosticId::ImplementsContractArity,
         &[
-            DiagnosticArg::new("issue", "implet_contract_arity"),
             DiagnosticArg::new("contract", "Comparabile"),
             DiagnosticArg::new("expected", "1"),
             DiagnosticArg::new("found", "0"),
@@ -111,12 +111,12 @@ fn generic_contract_requires_its_type_arguments() {
 
 #[test]
 fn implements_missing_method_names_record_contract_method() {
-    test_support::assert_rejects_with_args_la(
+    test_support::assert_rejects_with_id_and_args_la(
         "implendum Salutans {\n    functio saluta() → textus\n    functio vale() → textus\n}\n\n\
          genus Persona implet Salutans {\n    varia textus nomen\n\n    \
          functio saluta() → textus { redde ego.nomen }\n}\n\nincipit { }\n",
+        radix_diagnostics::DiagnosticId::ImplementsMissingMethod,
         &[
-            DiagnosticArg::new("issue", "implet_missing_method"),
             DiagnosticArg::new("genus", "Persona"),
             DiagnosticArg::new("contract", "Salutans"),
             DiagnosticArg::new("method", "vale"),
@@ -130,9 +130,9 @@ fn interface_assoc_size_is_refused_until_conformance_is_available() {
         "implendum Forma { fixum magnitudo N }",
         "implendum Forma { fixum magnitudo N functio lege() → numerus } genus P implet Forma { functio lege() → numerus { redde 1 } }",
     ] {
-        test_support::assert_rejects_with_issue_la(
+        test_support::assert_rejects_with_id_la(
             source,
-            "interface_assoc_size_unsupported_not_yet",
+            radix_diagnostics::DiagnosticId::InterfaceAssocSizeUnsupportedNotYet,
         );
     }
     test_support::assert_accepts_la("implendum Forma { functio lege() → numerus }");

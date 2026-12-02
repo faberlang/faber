@@ -14,7 +14,8 @@
 //! - R7 the callable-sink form is retired
 
 use crate::SemanticErrorKind;
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 
 /// The fixtures are written in the English surface.
 fn analyze_en(source: &str) -> AnalyzedFixture {
@@ -26,26 +27,26 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: &str) {
+fn assert_rejects(source: &str, kind: SemanticErrorKind, expected: DiagnosticId) {
     let result = analyze_en(source);
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|d| d.is_error() && d.kind == kind && issue(d) == Some(expected)),
-        "expected {kind:?} issue {expected:?}, got: {:?}",
+            .any(|d| d.is_error() && d.kind == kind && d.diagnostic_id == Some(expected)),
+        "expected {kind:?} {expected:?}, got: {:?}",
         result.diagnostics
     );
 }
 
-fn assert_no_issue(source: &str, unexpected: &str) {
+fn assert_no_diagnostic(source: &str, unexpected: DiagnosticId) {
     let result = analyze_en(source);
     assert!(
         !result
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some(unexpected)),
-        "unexpected issue {unexpected:?}: {:?}",
+            .any(|d| d.diagnostic_id == Some(unexpected)),
+        "unexpected {unexpected:?}: {:?}",
         result.diagnostics
     );
 }
@@ -66,7 +67,7 @@ main {}",
         !result
             .diagnostics
             .iter()
-            .any(|d| issue(d) == Some("unused_mut_parameter")),
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::UnusedMutParameter)),
         "the copy is a write of the parameter: {:?}",
         result.diagnostics
     );
@@ -80,7 +81,7 @@ fn a_var_tensor_written_only_by_copy_into_is_not_an_unnecessary_var() {
     mut tf32[2, 2] target ← flat ↦ tf32[2, 2]
     target ⇇ source
 }";
-    assert_no_issue(source, "unnecessary_varia");
+    assert_no_diagnostic(source, DiagnosticId::WarnUnnecessaryMut013);
 }
 
 // =============================================================================
@@ -95,7 +96,7 @@ fn r1_a_different_element_type_is_rejected() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "copy_into_type_mismatch",
+        DiagnosticId::CopyIntoTypeMismatch,
     );
 }
 
@@ -107,7 +108,7 @@ fn r1_a_widening_element_is_not_accepted_as_exact() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "copy_into_type_mismatch",
+        DiagnosticId::CopyIntoTypeMismatch,
     );
 }
 
@@ -119,7 +120,7 @@ fn r1_a_static_shape_mismatch_is_a_compile_error() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
@@ -131,7 +132,7 @@ fn r1_a_shape_mismatch_through_a_ref_receiver_is_still_a_compile_error() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
@@ -143,7 +144,7 @@ fn r1_a_generic_shape_mismatch_is_a_compile_error() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 
@@ -155,7 +156,7 @@ fn r1_a_value_that_is_not_a_tensor_is_rejected() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "copy_into_type_mismatch",
+        DiagnosticId::CopyIntoTypeMismatch,
     );
 }
 
@@ -172,7 +173,7 @@ fn r2_a_constant_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ImmutableAssignment,
-        "copy_into_target_immutable",
+        DiagnosticId::CopyIntoTargetImmutable,
     );
 }
 
@@ -184,7 +185,7 @@ fn r2_a_non_mut_parameter_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ImmutableAssignment,
-        "copy_into_target_immutable",
+        DiagnosticId::CopyIntoTargetImmutable,
     );
 }
 
@@ -199,7 +200,7 @@ fn t(Holder holder, tf32[3, 3] source) → void {
 }
 main {}",
         SemanticErrorKind::ImmutableAssignment,
-        "copy_into_target_immutable",
+        DiagnosticId::CopyIntoTargetImmutable,
     );
 }
 
@@ -211,7 +212,7 @@ fn r2_a_scalar_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
 }
 
@@ -223,7 +224,7 @@ fn r2_a_list_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
 }
 
@@ -235,7 +236,7 @@ fn r2_a_matrix_or_vector_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
     assert_rejects(
         r"fn t(mut vector<f32, size 4> target, vector<f32, size 4> source) → void {
@@ -243,7 +244,7 @@ main {}",
 }
 main {}",
         SemanticErrorKind::OperandTypesInvalid,
-        "into_pair_undefined",
+        DiagnosticId::IntoPairUndefined,
     );
 }
 
@@ -256,7 +257,7 @@ fn r2_a_view_binding_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_target_view",
+        DiagnosticId::CopyIntoTargetView,
     );
 }
 
@@ -268,7 +269,7 @@ fn r2_a_view_expression_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_target_view",
+        DiagnosticId::CopyIntoTargetView,
     );
 }
 
@@ -283,7 +284,7 @@ fn t(tf32[3, 3] source) → void {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_target_not_storage",
+        DiagnosticId::CopyIntoTargetNotStorage,
     );
 }
 
@@ -299,7 +300,7 @@ fn r3_a_view_of_the_target_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -311,7 +312,7 @@ fn r3_the_target_itself_is_rejected() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -324,7 +325,7 @@ fn r3_an_arrow_alias_of_the_target_counts() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -337,7 +338,7 @@ fn r3_an_arrow_alias_on_the_value_side_counts() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -351,20 +352,20 @@ fn r3_aliases_of_aliases_count() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
 #[test]
 fn r3_a_rebound_name_no_longer_aliases_the_value() {
-    assert_no_issue(
+    assert_no_diagnostic(
         r"fn t(tf32[3, 3] source, mut tf32[3, 3] a) → void {
     mut tf32[3, 3] c ← source + source
     c ← source + source
     c ⇇ a.transpose()
 }
 main {}",
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -380,7 +381,7 @@ fn t(mut Holder holder) → void {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "copy_into_alias",
+        DiagnosticId::CopyIntoAlias,
     );
 }
 
@@ -397,7 +398,7 @@ fn r4_a_copy_into_is_not_a_value_to_assign() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "copy_into_value_used",
+        DiagnosticId::CopyIntoValueUsed,
     );
 }
 
@@ -409,7 +410,7 @@ fn r5_a_copy_into_is_not_a_value_to_initialize_with() {
 }
 main {}",
         SemanticErrorKind::TypeMismatch,
-        "copy_into_value_used",
+        DiagnosticId::CopyIntoValueUsed,
     );
 }
 
@@ -427,7 +428,7 @@ fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "mut_tensor_param_rebind",
+        DiagnosticId::MutTensorParamRebind,
     );
 }
 
@@ -439,31 +440,31 @@ fn r6_a_view_stored_into_a_mut_parameter_is_the_view_escape() {
 }
 main {}",
         SemanticErrorKind::ModeMismatch,
-        "tensor_view_escape",
+        DiagnosticId::TensorViewEscape,
     );
 }
 
 #[test]
 fn r6_the_arrow_still_rebinds_a_var_local_and_writes_one_element() {
-    assert_no_issue(
+    assert_no_diagnostic(
         r"fn t(tf32[3, 3] a, mut tf32[3, 3] b) → void {
     mut tf32[3, 3] c ← a + a
     c ← a + a
     b[0, 0] ← 1.0
 }
 main {}",
-        "mut_tensor_param_rebind",
+        DiagnosticId::MutTensorParamRebind,
     );
 }
 
 #[test]
 fn r6_a_scalar_mut_parameter_still_takes_the_arrow() {
-    assert_no_issue(
+    assert_no_diagnostic(
         r"fn t(mut i32 x) → void {
     x ← 3
 }
 main {}",
-        "mut_tensor_param_rebind",
+        DiagnosticId::MutTensorParamRebind,
     );
 }
 
@@ -480,6 +481,6 @@ fn t() → void {
 }
 main {}"#,
         SemanticErrorKind::NonCallable,
-        "transfer_sink_retired",
+        DiagnosticId::TransferSinkRetired,
     );
 }

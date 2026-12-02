@@ -15,10 +15,9 @@ functio probe(Eventum e) → vacuum {
 }",
     );
     assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|d| { crate::test_support::issue(d) == Some("mutable_pattern_binding") }),
+        fixture.diagnostics.iter().any(|d| {
+            (d).diagnostic_id == Some(radix_diagnostics::DiagnosticId::MutablePatternBinding)
+        }),
         "{:?}",
         fixture.diagnostics
     );
@@ -46,7 +45,8 @@ fn payload_binding_modes_exclude_family_patterns() {
         fixture
             .diagnostics
             .iter()
-            .any(|d| crate::test_support::issue(d) == Some("mutable_pattern_binding"))
+            .any(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::MutablePatternBinding))
     );
     assert!(fixture.resolver.mutable_payload_binds().is_empty());
 }
@@ -66,7 +66,8 @@ fn payload_binding_modes_record_type_tests_and_ignore_wildcards() {
         fixture
             .diagnostics
             .iter()
-            .any(|d| crate::test_support::issue(d) == Some("mutable_pattern_binding")),
+            .any(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::MutablePatternBinding)),
         "{:?}",
         fixture.diagnostics
     );
@@ -93,7 +94,8 @@ fn payload_binding_modes_mix_type_test_alias_and_mutable_binding() {
         fixture
             .diagnostics
             .iter()
-            .any(|d| crate::test_support::issue(d) == Some("mutable_pattern_binding")),
+            .any(|d| (d).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::MutablePatternBinding)),
         "{:?}",
         fixture.diagnostics
     );

@@ -16,7 +16,7 @@
 use super::borrow_region;
 use super::borrow_region_cfg::{CfgEdgeKind, CfgNodeKind};
 use crate::SemanticErrorKind;
-use crate::test_support::{analyze_ok_la, analyze_source_la, analyze_source_with_config, issue};
+use crate::test_support::{analyze_ok_la, analyze_source_la, analyze_source_with_config};
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirBlock, HirExpression, HirExpressionKind, HirId};
 
@@ -32,7 +32,8 @@ fn assert_region_accepted(source: &str, label: &str) {
     assert!(
         !result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
         }),
         "{label} must not report write_while_borrowed; diagnostics: {:?}",
         result.diagnostics
@@ -95,7 +96,8 @@ fn kernel_range_return_materializes_a_local_tensor_view() {
         assert!(
             !result.diagnostics.iter().any(|diagnostic| {
                 diagnostic.kind == SemanticErrorKind::ModeMismatch
-                    && issue(diagnostic) == Some("tensor_view_escape")
+                    && (diagnostic).diagnostic_id
+                        == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
             }),
             "kernel output view must not escape as a borrowed local on {target:?}: {:?}",
             result.diagnostics
@@ -111,7 +113,8 @@ fn host_range_return_still_rejects_a_local_tensor_view() {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::ModeMismatch
-                && issue(diagnostic) == Some("tensor_view_escape")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
         }),
         "ordinary host return must continue rejecting a local tensor view: {:?}",
         result.diagnostics
@@ -139,7 +142,8 @@ fn tensor_view_base_write_is_rejected_before_later_view_use() {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
         }),
         "base write while a later view use remains must report write_while_borrowed: {:?}",
         result.diagnostics
@@ -158,7 +162,8 @@ main {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::ModeMismatch
-                && issue(diagnostic) == Some("tensor_view_escape")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
         }),
         "a tensor-view ternary must retain provenance at a mutable binding: {:?}",
         result.diagnostics
@@ -177,7 +182,8 @@ main {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::ModeMismatch
-                && issue(diagnostic) == Some("tensor_view_escape")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
         }),
         "expanded and chained transpose provenance must reach mutable sinks: {:?}",
         result.diagnostics
@@ -214,7 +220,8 @@ main {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::ModeMismatch
-                && issue(diagnostic) == Some("tensor_view_escape")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
         }),
         "shift→limes provenance and a stateless policy type argument must survive the wrapper: {:?}",
         result.diagnostics
@@ -236,7 +243,8 @@ main {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
         }),
         "the limes view must borrow its tensor receiver, not capture its policy type argument: {:?}",
         result.diagnostics
@@ -345,7 +353,8 @@ incipit {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
         }),
         "live region must keep write_while_borrowed; diagnostics: {:?}",
         result.diagnostics
@@ -847,7 +856,8 @@ incipit {
     assert!(
         result.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-                && issue(diagnostic) == Some("write_while_borrowed")
+                && (diagnostic).diagnostic_id
+                    == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
         }),
         "borrow read by the dum condition must be live at a write before perge; diagnostics: {:?}",
         result.diagnostics
@@ -858,7 +868,7 @@ fn has_tensor_view_escape(source: &str) -> (bool, Vec<crate::SemanticError>) {
     let result = analyze_source_la(source);
     let escaped = result.diagnostics.iter().any(|diagnostic| {
         diagnostic.kind == SemanticErrorKind::ModeMismatch
-            && issue(diagnostic) == Some("tensor_view_escape")
+            && (diagnostic).diagnostic_id == Some(radix_diagnostics::DiagnosticId::TensorViewEscape)
     });
     (escaped, result.diagnostics.clone())
 }
@@ -1320,7 +1330,8 @@ fn empty_block_statement_stays_on_the_fall_through_path() {
 fn has_write_conflict(result: &crate::test_support::AnalyzedFixture) -> bool {
     result.diagnostics.iter().any(|diagnostic| {
         diagnostic.kind == SemanticErrorKind::MutableBorrowConflict
-            && issue(diagnostic) == Some("write_while_borrowed")
+            && (diagnostic).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::WriteWhileBorrowed)
     })
 }
 
@@ -1728,12 +1739,10 @@ fn unlocated_borrow_start_fails_closed_with_the_named_diagnostic() {
         "unexpected error: {error}"
     );
     let diagnostic = borrow_region::fail_closed_diagnostic(&error).expect("fail closed");
-    let issue_arg = diagnostic
-        .args
-        .iter()
-        .find(|arg| arg.name == "issue")
-        .expect("issue arg");
-    assert_eq!(issue_arg.value, borrow_region::ISSUE_REGION_FACTS_NOT_BUILT);
+    assert_eq!(
+        diagnostic.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::RegionFactsNotBuilt)
+    );
     assert_eq!(
         crate::catalog_semantic::semantic_spec(diagnostic.kind).code,
         "SEM008"

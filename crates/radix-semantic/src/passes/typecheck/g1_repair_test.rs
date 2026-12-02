@@ -1,16 +1,13 @@
 //! d11-6 G1 repair: defects the G1 audit found in the typecheck half of
 //! rulings 8, 10, 12, 16, 17, 20, 21 and 22. Each test failed before its fix.
 
-use super::test_support::{self, analyze_ok_la, assert_accepts_la, assert_rejects_with_issue_la};
+use super::test_support::{self, analyze_ok_la, assert_accepts_la, assert_rejects_with_id_la};
 use crate::types::Type;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
 use radix_hir::{
     HirConversionTarget, HirExpression, HirExpressionKind, HirLiteral, HirStoreKind, HirStoreSite,
 };
 use radix_types::{NumericWidth, Primitive};
-
-const OUT_OF_RANGE: &str = "float_constant_out_of_range";
-const U64_SIGNED: &str = "u64_signed_arithmetic_requires_conversion";
 
 /// Implicit store nodes and integer literal types found in analyzed HIR.
 #[derive(Default)]
@@ -55,9 +52,15 @@ fn kinds(source: &str) -> Vec<HirStoreKind> {
 fn float_literal_beside_a_float_outside_the_finite_range_is_rejected() {
     for (ty, literal) in [("f32", "1e40"), ("f16", "70000.0"), ("bf16", "1e39")] {
         let source = format!("incipit {{\nsit {ty} x ← 1.5\nnota x + {literal}\n}}\n");
-        assert_rejects_with_issue_la(&source, OUT_OF_RANGE);
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
+        );
         let slot = format!("incipit {{\nsit {ty} y ← {literal}\nnota y\n}}\n");
-        assert_rejects_with_issue_la(&slot, OUT_OF_RANGE);
+        assert_rejects_with_id_la(
+            &slot,
+            radix_diagnostics::DiagnosticId::FloatConstantOutOfRange,
+        );
     }
 }
 
@@ -166,7 +169,7 @@ fn constant_negative_shift_count_is_a_compile_error() {
         "incipit {\nsit u8 a ← 1\nnota a ⇒ -3\n}\n",
         "incipit {\nnota 1 ⇐ -1\n}\n",
     ] {
-        assert_rejects_with_issue_la(source, "shift_count_negative");
+        assert_rejects_with_id_la(source, radix_diagnostics::DiagnosticId::ShiftCountNegative);
     }
 }
 
@@ -213,26 +216,35 @@ fn with_mix(body: &str) -> String {
 
 #[test]
 fn u64_with_a_signed_type_does_not_join_in_a_conditional() {
-    assert_rejects_with_issue_la(&with_mix("sit _ x ← c ✓ a ✗ b\nnota x"), U64_SIGNED);
+    assert_rejects_with_id_la(
+        &with_mix("sit _ x ← c ✓ a ✗ b\nnota x"),
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+    );
 }
 
 #[test]
 fn u64_with_a_signed_type_does_not_join_in_bitwise_operators() {
     for op in ["∧", "∨", "⊻"] {
-        assert_rejects_with_issue_la(
+        assert_rejects_with_id_la(
             &with_mix(&format!("sit _ x ← a {op} b\nnota x")),
-            U64_SIGNED,
+            radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
         );
     }
-    assert_rejects_with_issue_la(&with_mix("sit i64 x ← a ∨ b\nnota x"), U64_SIGNED);
+    assert_rejects_with_id_la(
+        &with_mix("sit i64 x ← a ∨ b\nnota x"),
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+    );
 }
 
 #[test]
 fn u64_with_a_signed_type_does_not_join_in_a_collection_literal() {
-    assert_rejects_with_issue_la(&with_mix("sit _ xs ← [a, b]\nnota xs"), U64_SIGNED);
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
+        &with_mix("sit _ xs ← [a, b]\nnota xs"),
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
+    );
+    assert_rejects_with_id_la(
         &with_mix("sit _ t ← reducta via summa ex [a, b] sit v { redde v }\nnota t"),
-        U64_SIGNED,
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
     );
 }
 
@@ -252,8 +264,8 @@ fn u64_with_an_untyped_constant_still_joins() {
         assert_accepts_la(&format!("incipit {{\n{head}{body}\n}}\n"));
     }
     // A negative constant with `u64` has no 64-bit type holding both.
-    assert_rejects_with_issue_la(
+    assert_rejects_with_id_la(
         &format!("incipit {{\n{head}sit _ xs ← [x, -1]\nnota xs\n}}\n"),
-        U64_SIGNED,
+        radix_diagnostics::DiagnosticId::U64SignedArithmeticRequiresConversion,
     );
 }

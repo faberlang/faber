@@ -9,6 +9,7 @@ use crate::locale::LocalePack;
 use crate::test_support::{
     AnalyzedFixture, analyze_source_la, analyze_source_with_config, analyze_source_with_config_la,
 };
+use radix_diagnostics::DiagnosticId;
 use radix_hir::KernelTier;
 use radix_target::Target;
 
@@ -35,11 +36,11 @@ fn tier_of(fixture: &AnalyzedFixture, name: &str) -> KernelTier {
         .tier
 }
 
-fn issues(fixture: &AnalyzedFixture) -> Vec<String> {
+fn diagnostic_ids(fixture: &AnalyzedFixture) -> Vec<DiagnosticId> {
     fixture
         .diagnostics
         .iter()
-        .filter_map(|diagnostic| diagnostic.issue().map(str::to_owned))
+        .filter_map(|diagnostic| diagnostic.diagnostic_id)
         .collect()
 }
 
@@ -128,7 +129,7 @@ fn a_second_tier_word_is_refused_by_name() {
     ] {
         let unit = analyze_en(source);
         assert!(
-            issues(&unit).contains(&"duplicate_nucleum_tier".to_owned()),
+            diagnostic_ids(&unit).contains(&DiagnosticId::DuplicateKernelTier),
             "{source}: {:?}",
             unit.diagnostics
         );
@@ -138,11 +139,11 @@ fn a_second_tier_word_is_refused_by_name() {
 #[test]
 fn an_unknown_tier_is_refused_by_name() {
     let unit = analyze_en("@ kernel fast\nfn k(f32 x) → f32 { return x }\n");
-    assert!(issues(&unit).contains(&"unknown_nucleum_tier".to_owned()));
+    assert!(diagnostic_ids(&unit).contains(&DiagnosticId::UnknownKernelTier));
     let name = unit
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("unknown_nucleum_tier"))
+        .find(|diagnostic| diagnostic.diagnostic_id == Some(DiagnosticId::UnknownKernelTier))
         .and_then(|diagnostic| diagnostic.args.iter().find(|arg| arg.name == "name"))
         .map(|arg| arg.value.clone());
     assert_eq!(name.as_deref(), Some("fast"));
@@ -156,7 +157,7 @@ fn a_tier_on_a_non_kernel_declaration_is_refused_by_name() {
     ] {
         let unit = analyze_en(source);
         assert!(
-            issues(&unit).contains(&"nucleum_tier_non_kernel".to_owned()),
+            diagnostic_ids(&unit).contains(&DiagnosticId::KernelTierNotKernel),
             "{source}: {:?}",
             unit.diagnostics
         );
@@ -169,7 +170,7 @@ fn a_tier_on_a_kernel_method_is_accepted() {
         "class P {\n    let int a\n    @ kernel relaxed\n    fn k(f32 x) → f32 { return x }\n}\n",
     );
     assert!(
-        !issues(&unit).contains(&"nucleum_tier_non_kernel".to_owned()),
+        !diagnostic_ids(&unit).contains(&DiagnosticId::KernelTierNotKernel),
         "diagnostics: {:?}",
         unit.diagnostics
     );
@@ -180,9 +181,9 @@ fn the_other_locale_word_is_not_a_tier() {
     // Locale surfaces are sealed: the Latin word in an English file and the
     // English word in a Latin file are plain unknown tiers.
     let unit = analyze_en("@ kernel laxus\nfn k(f32 x) → f32 { return x }\n");
-    assert!(issues(&unit).contains(&"unknown_nucleum_tier".to_owned()));
+    assert!(diagnostic_ids(&unit).contains(&DiagnosticId::UnknownKernelTier));
     let unit = analyze_source_la("@ nucleum relaxed\nfunctio k(f32 x) → f32 { redde x }\n");
-    assert!(issues(&unit).contains(&"unknown_nucleum_tier".to_owned()));
+    assert!(diagnostic_ids(&unit).contains(&DiagnosticId::UnknownKernelTier));
 }
 
 /// The IEEE tests `x ≢ x` and `x is finite` survive every kernel tier on every

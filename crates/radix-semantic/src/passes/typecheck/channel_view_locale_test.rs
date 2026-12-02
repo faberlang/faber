@@ -8,6 +8,7 @@
 use crate::locale::LocalePack;
 use crate::test_support::{self, AnalyzedFixture};
 use crate::{PassConfig, SemanticErrorKind};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn pack(id: &str) -> LocalePack {
@@ -27,21 +28,16 @@ fn unknown_method_count(result: &AnalyzedFixture) -> usize {
         .iter()
         .filter(|error| {
             error.kind == SemanticErrorKind::MemberUndefined
-                && error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "unknown_method")
+                && error.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnknownMethod)
         })
         .count()
 }
 
-fn has_issue(result: &AnalyzedFixture, issue: &str) -> bool {
-    result.diagnostics.iter().any(|error| {
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == issue)
-    })
+fn has_id(result: &AnalyzedFixture, id: DiagnosticId) -> bool {
+    result
+        .diagnostics
+        .iter()
+        .any(|error| error.diagnostic_id == Some(id))
 }
 
 fn en_program(body: &str) -> String {
@@ -97,18 +93,18 @@ fn en_refuses_the_retired_english_channel_view_spellings() {
     let cases = [
         (
             "    let _ inbound ← s.recv<string>()",
-            "method_call_type_args",
+            DiagnosticId::MethodCallTypeArgs,
         ),
         (
             "    let receive<string> t ← s.receive<string>()\n    let _ frames ← t.cursor()",
-            "unknown_method",
+            DiagnosticId::UnknownMethod,
         ),
     ];
-    for (body, issue) in cases {
+    for (body, id) in cases {
         let result = analyze("en", &en_program(body));
         assert!(
-            has_issue(&result, issue),
-            "expected {issue} for {body:?}, got {:?}",
+            has_id(&result, id),
+            "expected {id:?} for {body:?}, got {:?}",
             result.diagnostics
         );
     }

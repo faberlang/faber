@@ -35,10 +35,8 @@ fn slot_lift_bare_value_name_has_did_you_mean() {
         prefix()
     ));
     assert!(
-        result.diagnostics.iter().any(|diag| diag
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "size_slot_bare_value_name")),
+        result.diagnostics.iter().any(|diag| diag.diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SizeSlotBareValueName)),
         "{:?}",
         result.diagnostics
     );

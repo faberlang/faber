@@ -6,6 +6,7 @@
 use super::{Resolver, SemanticErrorKind, SymbolKind, TypeTable, collect};
 use crate::SemanticError;
 use crate::test_support::args_have_no_legacy_message;
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{Interner, Span, Symbol};
 use radix_parser::parse;
 use radix_syntax::{
@@ -50,18 +51,11 @@ fn program(statements: Vec<Stmt>) -> Program {
 fn expect_structured_error<'a>(
     errors: &'a [SemanticError],
     kind: SemanticErrorKind,
-    expected_args: &[(&str, &str)],
+    expected: DiagnosticId,
 ) -> &'a SemanticError {
     let err = errors
         .iter()
-        .find(|err| {
-            err.kind == kind
-                && expected_args.iter().all(|(name, value)| {
-                    err.args
-                        .iter()
-                        .any(|arg| arg.name == *name && arg.value == *value)
-                })
-        })
+        .find(|err| err.kind == kind && err.diagnostic_id == Some(expected))
         .expect("structured semantic diagnostic");
     assert!(
         args_have_no_legacy_message(&err.args),
@@ -100,7 +94,7 @@ fn reports_duplicate_definitions() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        &[("issue", "duplicate_definition")],
+        DiagnosticId::DuplicateDefinition,
     );
 }
 
@@ -141,7 +135,7 @@ fn inferred_import_name_collision_requests_explicit_alias() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        &[("issue", "inferred_import_name_collision")],
+        DiagnosticId::InferredImportNameCollision,
     );
 }
 
@@ -162,7 +156,7 @@ fn two_default_import_names_collide() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        &[("issue", "default_import_name_collision")],
+        DiagnosticId::DefaultImportNameCollision,
     );
 }
 
@@ -173,7 +167,7 @@ fn default_import_name_colliding_with_explicit_binding_is_an_error() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::DefinitionDuplicate,
-        &[("issue", "default_import_name_collision")],
+        DiagnosticId::DefaultImportNameCollision,
     );
 }
 
@@ -202,7 +196,7 @@ fn top_level_var_requires_identifier_binding() {
     expect_structured_error(
         &errors,
         SemanticErrorKind::LoweringError,
-        &[("issue", "top_level_identifier_binding")],
+        DiagnosticId::TopLevelIdentifierBinding,
     );
 }
 
@@ -400,7 +394,7 @@ fn same_union_duplicate_variant_still_fails() {
     expect_structured_error(
         &result.unwrap_err(),
         SemanticErrorKind::DefinitionDuplicate,
-        &[("issue", "duplicate_definition")],
+        DiagnosticId::DuplicateDefinition,
     );
 }
 
@@ -696,9 +690,8 @@ fn selective_import_duplicate_alias_fails_with_named_issue() {
     let errors = collect::collect(&program, &mut resolver, &mut types)
         .expect_err("duplicate local alias within one list must fail collection");
     assert!(
-        errors
-            .iter()
-            .any(|err| crate::test_support::issue(err) == Some("selective_import_duplicate_alias")),
+        errors.iter().any(|err| (err).diagnostic_id
+            == Some(radix_diagnostics::DiagnosticId::SelectiveImportDuplicateAlias)),
         "expected selective_import_duplicate_alias, got: {errors:?}"
     );
 }
@@ -722,7 +715,8 @@ importa ex "norma:consolum" fixum dic ut output,"#,
     assert!(
         errors
             .iter()
-            .any(|err| crate::test_support::issue(err) == Some("duplicate_definition")),
+            .any(|err| (err).diagnostic_id
+                == Some(radix_diagnostics::DiagnosticId::DuplicateDefinition)),
         "expected ordinary duplicate_definition collision, got: {errors:?}"
     );
 }

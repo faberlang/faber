@@ -4,8 +4,9 @@
 //! warning, so the fix cannot be a blanket suppression.
 //! Fixtures use the English surface.
 
-use crate::test_support::{AnalyzedFixture, analyze_source_with_config, issue};
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
 use crate::{SemanticErrorKind, WarningKind};
+use radix_diagnostics::DiagnosticId;
 
 fn analyze_en(source: &str) -> AnalyzedFixture {
     let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
@@ -16,7 +17,7 @@ fn analyze_en(source: &str) -> AnalyzedFixture {
     analyze_source_with_config(source, config)
 }
 
-fn count(source: &str, kind: WarningKind, issue_name: &str) -> usize {
+fn count(source: &str, kind: WarningKind, expected: DiagnosticId) -> usize {
     let result = analyze_en(source);
     assert!(
         !result
@@ -29,7 +30,7 @@ fn count(source: &str, kind: WarningKind, issue_name: &str) -> usize {
     result
         .diagnostics
         .iter()
-        .filter(|d| d.kind == SemanticErrorKind::Warning(kind) && issue(d) == Some(issue_name))
+        .filter(|d| d.kind == SemanticErrorKind::Warning(kind) && d.diagnostic_id == Some(expected))
         .count()
 }
 
@@ -37,12 +38,16 @@ fn unused_mut_params(source: &str) -> usize {
     count(
         source,
         WarningKind::UnusedMutRefParam,
-        "unused_mut_parameter",
+        DiagnosticId::UnusedMutParameter,
     )
 }
 
 fn unused_variables(source: &str) -> usize {
-    count(source, WarningKind::UnusedVariable, "unused_variable")
+    count(
+        source,
+        WarningKind::UnusedVariable,
+        DiagnosticId::WarnUnusedVariable001,
+    )
 }
 
 #[test]

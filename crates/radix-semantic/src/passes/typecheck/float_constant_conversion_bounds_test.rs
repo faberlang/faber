@@ -7,9 +7,7 @@
 //! constant is accepted with no handler; a constant that does not fit is
 //! `SEM011:failable_conversion_requires_handler` without one.
 
-use crate::test_support::{assert_accepts_la, assert_rejects_with_issue_la};
-
-const ISSUE: &str = "failable_conversio_requires_handler";
+use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
 
 /// `(target spelling, lo, hi)` for every trapping integer width.
 const TARGETS: [(&str, i128, i128); 9] = [
@@ -30,7 +28,10 @@ fn check(target: &str, literal: &str, fits: bool) {
     if fits {
         assert_accepts_la(&source);
     } else {
-        assert_rejects_with_issue_la(&source, ISSUE);
+        assert_rejects_with_id_la(
+            &source,
+            radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
+        );
     }
 }
 

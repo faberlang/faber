@@ -8,6 +8,7 @@
 
 use crate::PassConfig;
 use crate::test_support::{AnalyzedFixture, analyze_source_with_config};
+use radix_diagnostics::DiagnosticId;
 use radix_target::Target;
 
 fn analyze(source: &str) -> AnalyzedFixture {
@@ -28,15 +29,15 @@ fn accepts(source: &str) {
     );
 }
 
-fn rejects_with_issue(source: &str, issue: &str) {
+fn rejects_with_id(source: &str, expected: DiagnosticId) {
     let result = analyze(source);
     assert!(!result.is_ok(), "unexpected acceptance:\n{source}");
     assert!(
         result
             .diagnostics
             .iter()
-            .any(|err| err.is_error() && err.issue() == Some(issue)),
-        "expected issue {issue:?}, got {:?}\n{source}",
+            .any(|err| err.is_error() && err.diagnostic_id == Some(expected)),
+        "expected diagnostic {expected:?}, got {:?}\n{source}",
         result.diagnostics
     );
 }
@@ -62,7 +63,7 @@ fn pin_store_opaque_axes_pin_to_named_sizes_green() {
 
 #[test]
 fn pin_store_literal_mismatch_initializer_stays_red() {
-    rejects_with_issue(
+    rejects_with_id(
         &format!(
             "{LOAD_FN}main {{
     let tf32[2, 3] t ← seed_return()
@@ -74,7 +75,7 @@ fn seed_return() → tf32[2, 3] {{
     return t
 }}"
         ),
-        "incompatible_tensor_index",
+        DiagnosticId::IncompatibleTensorIndex,
     );
 }
 

@@ -1,6 +1,6 @@
 //! Body typing tests for `float`-constrained generic type parameters (`float F`).
 
-use radix_diagnostics::DiagnosticArg;
+use radix_diagnostics::DiagnosticId;
 use radix_types::MirMathFunction;
 
 fn compile_en(source: &str) -> crate::test_support::AnalyzedFixture {
@@ -33,7 +33,7 @@ fn accepts_la(source: &str) {
 fn rejects_primary_error(
     source: &str,
     expected_kind: crate::SemanticErrorKind,
-    expected_issue: &str,
+    expected_id: DiagnosticId,
     expected_args: &[(&'static str, &str)],
 ) {
     let result = compile_en(source);
@@ -59,12 +59,17 @@ fn rejects_primary_error(
     );
     let diag = errors[0];
     assert_eq!(diag.kind, expected_kind, "diagnostic: {diag:?}");
-    assert_eq!(diag.issue(), Some(expected_issue), "diagnostic: {diag:?}");
-    let mut expected = vec![DiagnosticArg::new("issue", expected_issue)];
+    assert_eq!(
+        diag.diagnostic_id,
+        Some(expected_id),
+        "diagnostic: {diag:?}"
+    );
     for (key, value) in expected_args {
-        expected.push(DiagnosticArg::new(*key, *value));
+        assert!(
+            crate::test_support::has_arg(diag, key, value),
+            "expected arg {key}={value} in diagnostic: {diag:?}"
+        );
     }
-    assert_eq!(diag.args, expected, "diagnostic: {diag:?}");
 }
 
 #[test]
@@ -175,7 +180,7 @@ fn float_param_refuses_mixing_with_concrete_f64() {
     return x + y
 }",
         crate::SemanticErrorKind::OperandTypesInvalid,
-        "numeric_arithmetic_operands_identical",
+        DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
         &[],
     );
 }
@@ -187,7 +192,7 @@ fn float_param_refuses_mixing_two_distinct_float_params() {
     return x + y
 }",
         crate::SemanticErrorKind::OperandTypesInvalid,
-        "numeric_arithmetic_operands_identical",
+        DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
         &[],
     );
 }
@@ -199,7 +204,7 @@ fn float_param_refuses_comparing_with_concrete_f64() {
     return x ≺ y
 }",
         crate::SemanticErrorKind::OperandTypesInvalid,
-        "numeric_arithmetic_operands_identical",
+        DiagnosticId::SemanticNumericArithmeticOperandsIdentical011,
         &[],
     );
 }
@@ -211,7 +216,7 @@ fn float_param_refuses_out_of_range_int_constant_70000() {
     return x + 70000
 }",
         crate::SemanticErrorKind::TypeMismatch,
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
         &[],
     );
 }
@@ -223,7 +228,7 @@ fn float_param_refuses_out_of_range_int_conversion_70000() {
     return 70000 ↦ F
 }",
         crate::SemanticErrorKind::TypeMismatch,
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
         &[],
     );
 }
@@ -236,7 +241,7 @@ fn float_param_refuses_inexact_int_constant_for_bf16() {
     return x
 }",
         crate::SemanticErrorKind::TypeMismatch,
-        "float_constant_inexact",
+        DiagnosticId::FloatConstantInexact,
         &[],
     );
 }
@@ -249,7 +254,7 @@ fn float_param_refuses_out_of_range_float_literal_70000() {
     return x
 }",
         crate::SemanticErrorKind::TypeMismatch,
-        "float_constant_out_of_range",
+        DiagnosticId::FloatConstantOutOfRange,
         &[],
     );
 }
@@ -261,7 +266,7 @@ fn float_param_refuses_float_to_int_without_rounding_hint() {
     return x ↦ i32
 }",
         crate::SemanticErrorKind::ConversionInvalid,
-        "float_to_integer_requires_rounding",
+        DiagnosticId::FloatToIntegerRequiresRounding,
         &[],
     );
 }
