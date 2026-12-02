@@ -1,6 +1,10 @@
 //! Bridge tensor views for the CLIF-JIT host: deep copies, reshapes, slices, shape checks.
 
 use super::*;
+
+#[cfg(test)]
+#[path = "clif_device_views_test.rs"]
+mod tests;
 use radix_mir_values::RunnerError;
 use radix_mir_values::tensor_edge::{
     CustomEdgeCallbacks, CustomEdgeOracle, RunnerCustomEdgePolicy,
@@ -765,6 +769,19 @@ pub(super) fn slice_tensor_view(
                     .checked_mul(step_stride)
                     .ok_or("tensor slice-nd stride overflow")?,
             );
+        }
+    }
+    // Packed sources are aligned, so preserving the complete inner row is
+    // equivalent to the packed view law. Keep this in sync with that law and
+    // the interpreter's slice-nd guard; rank-1 axis-zero parity is separate.
+    if rank > 0 && tensor.data.packed_facts().is_some() {
+        let last = rank - 1;
+        if !keeps[last]
+            || starts[last] != 0
+            || steps[last] != 1
+            || ends[last].checked_add(i64::from(inclusives[last])) != Some(tensor.shape[last])
+        {
+            return Err("tensor slice view crosses packed row padding");
         }
     }
     tensor
