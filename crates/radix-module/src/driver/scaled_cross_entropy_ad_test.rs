@@ -11,12 +11,10 @@
 //! The receipts run the primal and its generated companion from source on
 //! the MIR runner and check the logits gradient against a central
 //! finite-difference oracle over an independent f64 reimplementation of the
-//! same objective. The `CruxEntropia` VJP rule is exact for target rows
-//! summing to one (the rule's documented form `(softmax - targets) / B`,
-//! corpus/training/cross-entropy-ad): the fixtures use dense non-one-hot
-//! targets whose rows sum to one, so the oracle and the rule agree and the
-//! check measures the scalar-scaling chain, not the rule's known
-//! row-stochastic assumption.
+//! same objective. The `CruxEntropia` VJP rule differentiates the forward
+//! epsilon form `-Σ t·ln(p + 1e-7)/B`; the fixtures use dense non-one-hot
+//! targets whose rows sum to one, so the check measures the scalar-scaling
+//! chain rather than the rule itself.
 
 use crate::codegen::Target;
 use crate::diagnostics::DiagnosticArg;
