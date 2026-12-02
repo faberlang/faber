@@ -11,6 +11,16 @@ syntax = "reducta via summa usque <finis> sit <vinculum> { redde <terminus> }"
 related = ["reducta", "intervallum", "ante", "usque"]
 
 +++ faber
+functio finis_vacuus() → numerus {
+    nota "finis"
+    redde -3
+}
+
+functio gradus_positivus() → numerus {
+    nota "gradus"
+    redde 2
+}
+
 incipit {
     nota reducta via summa ex 0 … 4
     nota reducta via summa usque 4
@@ -56,6 +66,12 @@ incipit {
     nota reducta via maxima usque negativus sit k {
         redde k
     }
+
+    nota "effectus ante reductionem vacuam"
+    nota reducta via summa ante finis_vacuus() per gradus_positivus() sit k {
+        redde 1 / (k - k)
+    }
+    nota reducta via summa usque finis_vacuus() per gradus_positivus()
 
     nota "inclusivum zero"
 
@@ -116,6 +132,13 @@ nihil
 nihil
 0
 nihil
+effectus ante reductionem vacuam
+finis
+gradus
+0
+finis
+gradus
+0
 inclusivum zero
 0
 1
