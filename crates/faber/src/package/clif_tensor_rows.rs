@@ -45,7 +45,7 @@ fn sum_axis(
     axis: i64,
     result_kind: i64,
 ) -> i64 {
-    if !matches!(source_kind, Some(DenseKind::F32 | DenseKind::F64)) {
+    if !matches!(source_kind, None | Some(DenseKind::F32 | DenseKind::F64)) {
         trap(arena, "tensor sum_axis requires f32 or f64 elements");
     }
     let result_kind = match result_kind {

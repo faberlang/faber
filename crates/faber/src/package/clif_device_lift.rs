@@ -912,6 +912,23 @@ pub(super) fn lift_result_tensor(
     }
 }
 
+/// Publish the finished cells of plain elementwise arithmetic under their declared kind. An
+/// inexact `f32` cell stays boxed, as the interpreter's exact element store leaves it, so a chain
+/// of operations rounds once where the result lands in typed storage rather than after each
+/// operation.
+pub(super) fn lift_arithmetic_tensor(
+    arena: &Arena,
+    data: Vec<Value>,
+    kind: DenseKind,
+    shape: Vec<i64>,
+) -> Tensor {
+    match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor,
+        Ok(_) => trap(arena, "tensor lift result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}
+
 /// Store an integer tensor under a declared element policy. The source remains unchanged;
 /// every finished cell is checked before fresh backing is published to generated code.
 ///
@@ -969,7 +986,7 @@ pub(super) unsafe extern "C" fn tensor_store(
     })
 }
 
-/// Tensor methods compute in binary64, then round binary32 result cells; explicit lifted
+/// Tensor methods compute in binary64; explicit lifted
 /// operators apply the same result-width rule. Keep this separate from existing lift paths so
 /// their packing and hot loops are unchanged.
 ///
@@ -1044,24 +1061,11 @@ pub(super) unsafe extern "C" fn tensor_method(
                     5 => -left,
                     _ => trap(arena, "tensor method operator"),
                 };
-                let value = if kind == device::DENSE_KIND_F32 {
-                    f64::from(narrow_f64(value))
-                } else {
-                    value
-                };
                 Value::Float(value)
             })
             .collect();
-        match tensor_value_kind(
-            data,
-            Some(kind_from_code(arena, kind)),
-            shape,
-            Span::default(),
-        ) {
-            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
-            Ok(_) => trap(arena, "tensor method result carrier"),
-            Err(error) => trap(arena, &error.message),
-        }
+        let tensor = lift_arithmetic_tensor(arena, data, kind_from_code(arena, kind), shape);
+        tensor_handle(state, &tensor)
     })
 }
 
@@ -1082,13 +1086,12 @@ impl DenseFloatSeries {
 
 /// The dense-float form of [`tensor_method`]: read each tensor operand's row-major float
 /// prefix directly ([`TensorValue::float_prefix`]), apply the operator elementwise in
-/// binary64, and store the result as typed dense storage — no boxed carriers cross the
-/// bridge. The stored values, traps, and result carrier are exactly what the boxed path
-/// produces: binary64 keeps the computed bits, binary32 narrows each result through
-/// [`narrow_f64`] as [`lift_result_value`] does. `None` declines anything else — rank
-/// broadcasts, shape mismatches, non-float, boxed, deferred, or short backings, failed
-/// synchronizations, or unrepresentable shapes — and the caller keeps its boxed path, so
-/// every such run behaves exactly as before.
+/// binary64, and publish the result under the declared kind. The stored values, traps, and
+/// result carrier are exactly what the boxed path produces: binary64 keeps the computed bits,
+/// and an inexact binary32 result stays boxed rather than rounding after every operation.
+/// `None` declines anything else — rank broadcasts, shape mismatches, non-float, boxed,
+/// deferred, or short backings, failed synchronizations, or unrepresentable shapes — and the
+/// caller keeps its boxed path, so every such run behaves exactly as before.
 fn dense_float_method(
     arena: &Arena,
     state: &mut BridgeState,
@@ -1173,13 +1176,12 @@ fn dense_float_method(
             }
         }
     }
-    let storage = match result_kind {
-        DenseKind::F64 => DenseStorage::F64(data),
-        DenseKind::F32 => DenseStorage::F32(data.into_iter().map(narrow_f64).collect()),
+    let data: Vec<Value> = data.into_iter().map(Value::Float).collect();
+    let tensor = match tensor_value_kind(data, Some(result_kind), shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor,
         _ => return None,
     };
-    let tensor = TensorValue::try_contiguous_typed(storage, shape)?;
-    Some(tensor_handle(state, &Rc::new(RefCell::new(tensor))))
+    Some(tensor_handle(state, &tensor))
 }
 
 /// The interpreter's batched matmul rules, shared by the boxed and dense paths so every
@@ -1491,26 +1493,34 @@ fn dense_float_matmul(
 
 /// Apply one floating operator to all cells after selecting it once for the whole lift.
 /// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
-/// A binary32 result rounds each operand before the operator, then the cell at its store.
+/// A rounding row (`sqrt`/`cbrt`) rounds each operand before the operator and the cell at its
+/// store; plain elementwise arithmetic keeps its `f64` carriers, as the interpreter's exact
+/// element store does, so a chain of `f32` operations rounds once where the result lands in
+/// typed storage.
 fn lift_float_values(
     arena: &Arena,
     kind_code: i64,
     left: &[f64],
     right: &[f64],
     count: usize,
+    round_cells: bool,
     operator: impl Fn(f64, f64) -> f64,
 ) -> Vec<Value> {
-    let round_operands = kind_code == device::DENSE_KIND_F32;
+    let float_kind = matches!(kind_code, device::DENSE_KIND_F32 | device::DENSE_KIND_F64);
     (0..count)
         .map(|index| {
             let (a, b) = (left[index], right[index]);
-            let (a, b) = if round_operands {
+            let (a, b) = if round_cells && kind_code == device::DENSE_KIND_F32 {
                 (narrow_operand(a), narrow_operand(b))
             } else {
                 (a, b)
             };
             let value = operator(a, b);
-            lift_result_value(arena, kind_code, Some(value), None)
+            if float_kind && !round_cells {
+                Value::Float(value)
+            } else {
+                lift_result_value(arena, kind_code, Some(value), None)
+            }
         })
         .collect()
 }
@@ -1579,10 +1589,10 @@ pub(super) unsafe extern "C" fn tensor_lift(
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
             match op {
-                0 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a + b),
-                1 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a - b),
-                2 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a * b),
-                _ => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a / b),
+                0 => lift_float_values(arena, kind_code, &left, &right, count, false, |a, b| a + b),
+                1 => lift_float_values(arena, kind_code, &left, &right, count, false, |a, b| a - b),
+                2 => lift_float_values(arena, kind_code, &left, &right, count, false, |a, b| a * b),
+                _ => lift_float_values(arena, kind_code, &left, &right, count, false, |a, b| a / b),
             }
         } else {
             let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
@@ -1602,7 +1612,7 @@ pub(super) unsafe extern "C" fn tensor_lift(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        let tensor = lift_result_tensor(arena, data, kind, shape);
+        let tensor = lift_arithmetic_tensor(arena, data, kind, shape);
         tensor_handle(state, &tensor)
     })
 }
@@ -1733,16 +1743,16 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
         let data: Vec<Value> = if float_domain || op == 6 {
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
-            let round_operands = kind == DenseKind::F32;
-            (0..count)
-                .map(|index| {
-                    let (a, b) = (left[index], right[index]);
-                    let (a, b) = if round_operands {
-                        (narrow_operand(a), narrow_operand(b))
-                    } else {
-                        (a, b)
-                    };
-                    let value = match op {
+            let round_cells = matches!(op, 9 | 10);
+            lift_float_values(
+                arena,
+                kind_code,
+                &left,
+                &right,
+                count,
+                round_cells,
+                |a, b| {
+                    match op {
                         3 | 6 => {
                             // Integer true division traps on zero; float division stays IEEE.
                             if !float_domain && b == 0.0 {
@@ -1765,10 +1775,9 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
                         8 => tensor_float_extremum(a, b, false),
                         9 => a.sqrt(),
                         _ => a.cbrt(),
-                    };
-                    lift_result_value(arena, kind_code, Some(value), None)
-                })
-                .collect()
+                    }
+                },
+            )
         } else {
             let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
             let left = lift_ints(arena, &left, count);
@@ -1801,7 +1810,11 @@ pub(super) unsafe extern "C" fn tensor_arithmetic(
                 .collect()
         };
         collect_if_due(arena, state, &extra);
-        let tensor = lift_result_tensor(arena, data, kind, shape);
+        let tensor = if matches!(op, 9 | 10) {
+            lift_result_tensor(arena, data, kind, shape)
+        } else {
+            lift_arithmetic_tensor(arena, data, kind, shape)
+        };
         tensor_handle(state, &tensor)
     })
 }

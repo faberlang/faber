@@ -871,15 +871,16 @@ fn rank_extended_tensor_methods_round_f32_and_preserve_f64() {
         let (method_shape, method_kind, method_values) = tensor_values(arena, rank_broadcast);
         let (lift_shape, lift_kind, lift_values) = tensor_values(arena, explicit_broadcast);
         assert_eq!(method_shape, [2, 2]);
-        assert_eq!(method_kind, Some(DenseKind::F32));
+        assert_eq!(method_kind, None);
         assert_eq!(lift_shape, method_shape);
         assert_eq!(lift_kind, method_kind);
         assert_eq!(method_values, lift_values);
-        assert_eq!(method_values[0], Value::Float(f64::from(1.48_f32)));
-        let Value::Float(first) = method_values[0] else {
-            panic!("f32 tensor method result is not floating point");
-        };
-        assert_eq!(first - f64::from(1.48_f32), 0.0);
+        // The host rule keeps the `f64` carrier for an `f32` elementwise result that does not
+        // read back exactly, so the first cell is the exact sum of the two `f32` operands.
+        assert_eq!(
+            method_values[0],
+            Value::Float(f64::from(1.38_f32) + f64::from(0.1_f32))
+        );
 
         let left_f64_value = 1.3800000000000001_f64;
         let bias_f64_value = 0.1_f64;
@@ -960,11 +961,11 @@ fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
                 .into_iter()
                 .map(|(_, bits)| f64::from_bits(bits as u64))
                 .collect();
-            let expected = [f64::from(1.0_f32 / 3.0), 1.0];
+            let expected = [1.0 / 3.0, 1.0];
             let kind = with_bridge(arena, |state| {
                 lookup_tensor(arena, state, result).borrow().data.kind()
             });
-            i32::from(values != expected || kind != Some(DenseKind::F32))
+            i32::from(values != expected || kind.is_some())
         };
         BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
         status

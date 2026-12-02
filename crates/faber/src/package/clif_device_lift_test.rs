@@ -524,7 +524,7 @@ fn tensor_matmul_trap_probes_match_existing_diagnostics() {
 }
 
 #[test]
-fn tensor_lift_bridge_rounds_wide_scalar_for_f32_only() {
+fn tensor_lift_bridge_keeps_wide_scalar_for_f32_arithmetic() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies the live arena for this invocation.
         let arena = unsafe { &*pointer.cast::<Arena>() };
@@ -551,7 +551,15 @@ fn tensor_lift_bridge_rounds_wide_scalar_for_f32_only() {
         let mut failures = 0;
         // SAFETY: the arena and tensor handle belong to this installed bridge.
         unsafe {
-            for (op, index, expected) in [(0, 0, 0.0), (1, 1, 0.0), (2, 2, 1.5), (3, 3, 1.0)] {
+            // The host rule widens the `f32` operands into `f64`, so a scalar one ulp above 1.0
+            // survives the add instead of rounding to 1.0 before the operation.
+            let unit = 2.0_f64.powi(-24);
+            for (op, index, expected) in [
+                (0, 0, unit),
+                (1, 1, -unit),
+                (2, 2, 1.5 * scalar),
+                (3, 3, 1.0 / scalar),
+            ] {
                 let result = tensor_lift(
                     arena,
                     op,
@@ -561,11 +569,8 @@ fn tensor_lift_bridge_rounds_wide_scalar_for_f32_only() {
                     bits,
                     device::DENSE_KIND_F32,
                 );
-                let (shape, values, kind) = read_tensor_values_and_shape(arena, result);
-                if shape != [4]
-                    || kind != Some(DenseKind::F32)
-                    || values.get(index) != Some(&Value::Float(expected))
-                {
+                let (shape, values, _) = read_tensor_values_and_shape(arena, result);
+                if shape != [4] || values.get(index) != Some(&Value::Float(expected)) {
                     failures += 1;
                 }
             }
@@ -580,23 +585,21 @@ fn tensor_lift_bridge_rounds_wide_scalar_for_f32_only() {
                     bits,
                     device::DENSE_KIND_F32,
                 );
-                let (shape, values, kind) = read_tensor_values_and_shape(arena, result);
-                if shape != [4]
-                    || kind != Some(DenseKind::F32)
-                    || values.get(3) != Some(&Value::Float(1.0))
-                {
+                let (shape, values, _) = read_tensor_values_and_shape(arena, result);
+                if shape != [4] || values.get(3) != Some(&Value::Float(1.0 / scalar)) {
                     failures += 1;
                 }
             }
-            // Also exercise scalar-on-left dispatch and preserve the wider value for f64.
-            for (kind_code, expected, kind) in [
-                (device::DENSE_KIND_F32, 0.0, DenseKind::F32),
-                (device::DENSE_KIND_F64, scalar - 1.0, DenseKind::F64),
+            // Also exercise scalar-on-left dispatch and preserve the wider value for f64. An
+            // inexact f32 cell stays boxed on the f64 carrier, while binary64 keeps its dense kind.
+            for (kind_code, expected, expected_kind) in [
+                (device::DENSE_KIND_F32, unit, None),
+                (device::DENSE_KIND_F64, scalar - 1.0, Some(DenseKind::F64)),
             ] {
                 let result = tensor_lift(arena, 1, float_tag, bits, tensor_tag, tensor, kind_code);
-                let (shape, values, actual_kind) = read_tensor_values_and_shape(arena, result);
+                let (shape, values, kind) = read_tensor_values_and_shape(arena, result);
                 if shape != [4]
-                    || actual_kind != Some(kind)
+                    || kind != expected_kind
                     || values.get(1) != Some(&Value::Float(expected))
                 {
                     failures += 1;
