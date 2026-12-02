@@ -3041,7 +3041,7 @@ fn implied_lockstep_ranges_with_unequal_literal_lengths_refuse() {
 }
 
 #[test]
-fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
+fn implied_lockstep_dynamic_bounds_are_captured() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3051,13 +3051,14 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
     let mut source = implied_lockstep_source(0, HirRangeKind::Exclusive, HirId(3), numerus, interval);
-    if let HirExpressionKind::Range { end, .. } = &mut source.kind {
+    if let HirExpressionKind::Range { end, step, .. } = &mut source.kind {
         **end = HirExpression {
             id: HirId(2),
             kind: HirExpressionKind::Path(DefId(71)),
             ty: Some(numerus),
             span: Span::default(),
         };
+        *step = Some(end.clone());
     }
     let body = HirBlock::simple(Vec::new(), None, Span::default());
     let expr = HirExpression { id: HirId(4), kind: HirExpressionKind::Empty, ty: Some(vacuum), span: Span::default() };
@@ -3068,24 +3069,23 @@ fn implied_lockstep_dynamic_bounds_are_refused_before_capture() {
         &body,
         &expr,
     );
-    assert!(result.is_none());
-    assert_eq!(builder.errors.len(), 1);
-    assert_eq!(
-        builder.errors[0].issue,
-        "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
-    );
+    assert!(result.is_some(), "dynamic axes must lower");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(builder.blocks.iter().any(|block| block.statements.iter().any(|stmt|
+        matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic))
+    )), "dynamic strides require an entry panic path");
+    assert!(!builder.blocks[entry.0 as usize].statements.is_empty(), "entry captures bounds");
     assert!(
-        builder
-            .blocks
-            .iter()
-            .all(|block| block.statements.is_empty()),
-        "no bound is evaluated"
+        builder.blocks.iter().any(|block| matches!(
+            block.terminator.as_ref().map(|t| &t.kind),
+            Some(MirTerminatorKind::Branch { .. })
+        )),
+        "each axis needs runtime admission"
     );
-    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
 
 #[test]
-fn later_dynamic_lockstep_bound_is_refused_before_capture() {
+fn later_dynamic_lockstep_bound_is_captured() {
     let mut types = TypeTable::new();
     let numerus = types.primitive(Primitive::Int);
     let interval = types.intervallum(numerus);
@@ -3113,20 +3113,16 @@ fn later_dynamic_lockstep_bound_is_refused_before_capture() {
         &body,
         &expr,
     );
-    assert!(result.is_none());
-    assert_eq!(builder.errors.len(), 1);
-    assert_eq!(
-        builder.errors[0].issue,
-        "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
-    );
+    assert!(result.is_some(), "dynamic axes must lower");
+    assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+    assert!(!builder.blocks[entry.0 as usize].statements.is_empty(), "entry captures bounds");
     assert!(
-        builder
-            .blocks
-            .iter()
-            .all(|block| block.statements.is_empty()),
-        "no bound is evaluated"
+        builder.blocks.iter().any(|block| matches!(
+            block.terminator.as_ref().map(|t| &t.kind),
+            Some(MirTerminatorKind::Branch { .. })
+        )),
+        "each axis needs runtime admission"
     );
-    assert!(builder.blocks[entry.0 as usize].terminator.is_none());
 }
 
 fn explicit_lockstep_source(
@@ -3329,15 +3325,12 @@ fn invalid_lockstep_stride_does_not_hide_a_later_dynamic_axis() {
             &body,
             &expr,
         );
-        assert!(result.is_none(), "the static path must not skip later evaluation");
-        let expected = if dynamic_step {
-            "unsupported_mir_lowering_iteration_lockstep_range_stride_before_mir_lowering_not_yet"
-        } else {
-            "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"
-        };
-        assert_eq!(builder.errors[0].issue, expected);
-        assert!(builder.blocks[entry.0 as usize].statements.is_empty());
-        assert!(builder.blocks[entry.0 as usize].terminator.is_none());
+        assert!(result.is_some(), "dynamic heads must lower even after an invalid step");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        assert!(builder.blocks.iter().any(|block| block.statements.iter().any(|stmt|
+            matches!(&stmt.kind, MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Panic))
+        )), "the first step is validated before reaching later bounds");
+        assert!(builder.blocks[entry.0 as usize].terminator.is_some());
     }
 }
 

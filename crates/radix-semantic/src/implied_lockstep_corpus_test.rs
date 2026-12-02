@@ -64,5 +64,5 @@ fn implied_lockstep_heads_keep_two_sources_and_two_binders() {
         assert_eq!(loop_stmt.bindings.len(), 1);
         assert_eq!(loop_stmt.bindings[0].len(), 2, "one binder per source");
     }
-    assert_eq!(loops.len(), 9, "the case walks nine joined heads");
+    assert_eq!(loops.len(), 11, "the case walks eleven joined heads");
 }

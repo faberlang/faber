@@ -851,8 +851,7 @@ impl FunctionBuilder<'_> {
                 .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
-        // An all-interval head shares one index. The checker also admits some
-        // dynamic implied heads, which the static-only range path refuses.
+        // All direct range heads use the range cursor path.
         if sources.len() >= 2
             && sources.len() == bindings.len()
             && sources
@@ -1121,9 +1120,8 @@ impl FunctionBuilder<'_> {
     /// runs once per shared member; `perge` advances and `rumpe` leaves.
     ///
     /// # Errors
-    /// Non-const bounds or strides, a literal length that overflows the walk
-    /// count, or unequal literal lengths return `None`. Some dynamic implied
-    /// heads are admitted by the checker but are not yet lowered here.
+    /// A literal length that overflows the walk count, or unequal nonempty
+    /// literal lengths, returns `None`. Dynamic ranges use guarded cursors.
     fn lower_itera_lockstep_ranges(
         &mut self,
         sources: &[HirExpression],
@@ -1142,6 +1140,18 @@ impl FunctionBuilder<'_> {
             self.errors
                 .push(MirError::not_yet(span, "iteration source and binder arity before MIR lowering"));
             return None;
+        }
+        if sources.iter().any(|source| match &source.kind {
+            HirExpressionKind::Range { start, end, step, .. } => {
+                radix_semantic::passes::const_int_value(start).is_none()
+                    || radix_semantic::passes::const_int_value(end).is_none()
+                    || step
+                        .as_deref()
+                        .is_some_and(|step| radix_semantic::passes::const_int_value(step).is_none())
+            }
+            _ => false,
+        }) {
+            return self.lower_dynamic_lockstep_ranges(sources, coordinates, bindings, body, expr);
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Int));
         let mut axes = Vec::with_capacity(sources.len());
@@ -1365,6 +1375,176 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Goto(cond_id), span);
 
         self.switch_to(after_id);
+        Some(MirOperand::Constant(MirConstant::Unit))
+    }
+
+    // Walk cursors in parallel instead of calculating lengths: this also avoids
+    // overflowing a signed length for ranges spanning the integer carrier.
+    fn lower_dynamic_lockstep_ranges(
+        &mut self,
+        sources: &[HirExpression],
+        coordinates: &[(DefId, Symbol)],
+        bindings: &[(DefId, Symbol)],
+        body: &HirBlock,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        use super::range_loop::RangeAdmission;
+        let span = expr.span;
+        let number = MirType::semantic(self.types.primitive(Primitive::Int));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bool));
+        let mut axes = Vec::with_capacity(sources.len());
+        for source in sources {
+            let HirExpressionKind::Range { start, end, step, kind, implied_start } = &source.kind else {
+                return None;
+            };
+            let local = |builder: &mut Self| {
+                let id = builder.next_local_id();
+                builder
+                    .storage
+                    .locals
+                    .push(MirLocalDecl { id, name: None, ty: number, mutable: true, span });
+                id
+            };
+            let index = local(self);
+            let bound = local(self);
+            let stride = local(self);
+            self.lower_expr_to_destination(start, MirPlace::local(index), number)?;
+            if !self.current_is_open() {
+                return None;
+            }
+            self.lower_expr_to_destination(end, MirPlace::local(bound), number)?;
+            if !self.current_is_open() {
+                return None;
+            }
+            let facts = self.range_facts(start, end, step.as_deref(), number, *implied_start);
+            let facts = if *implied_start {
+                facts.with_ascending_only()
+            } else {
+                facts
+            };
+            let next = self.fresh_block(span);
+            self.lower_range_step(index, bound, stride, step.as_deref(), facts, next, boolean, number, span)?;
+            self.switch_to(next);
+            let guard_next = self.fresh_block(span);
+            let guard = self.range_carrier_edges(number).map(|(min, max)| {
+                self.lower_range_guard_parts(
+                    stride,
+                    min,
+                    max,
+                    facts.ascending_walk(),
+                    guard_next,
+                    boolean,
+                    number,
+                    span,
+                )
+            });
+            if guard.is_none() {
+                self.terminate_current(MirTerminatorKind::Goto(guard_next), span);
+            }
+            self.switch_to(guard_next);
+            axes.push((index, bound, stride, *kind, facts.ascending_walk(), guard));
+        }
+        let coordinate = self.next_local_id();
+        self.storage.locals.push(MirLocalDecl {
+            id: coordinate,
+            name: coordinates.first().map(|(_, n)| *n),
+            ty: number,
+            mutable: true,
+            span,
+        });
+        if let Some((def, _)) = coordinates.first() {
+            self.bindings
+                .insert(*def, LocalBinding { local: coordinate, ty: number });
+        }
+        self.assign(
+            MirPlace::local(coordinate),
+            MirOperand::Constant(MirConstant::Int(0)),
+            number,
+            span,
+        );
+        let mut binders = Vec::new();
+        for (def, name) in bindings {
+            let id = self.next_local_id();
+            self.storage
+                .locals
+                .push(MirLocalDecl { id, name: Some(*name), ty: number, mutable: true, span });
+            self.bindings
+                .insert(*def, LocalBinding { local: id, ty: number });
+            binders.push(id);
+        }
+        let cond = self.fresh_block(span);
+        let body_id = self.fresh_block(body.span);
+        let increment = self.fresh_block(span);
+        let after = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(cond), span);
+        let mut check = cond;
+        // Dynamic range lockstep zips to the shortest axis; unlike collection
+        // lockstep, unequal runtime lengths are not a mismatch trap.
+        for (i, (index, bound, stride, kind, ascending, _)) in axes.iter().enumerate() {
+            let next = if i + 1 == axes.len() {
+                body_id
+            } else {
+                self.fresh_block(span)
+            };
+            self.lower_range_admission(
+                RangeAdmission {
+                    cond_id: check,
+                    index: *index,
+                    bound: *bound,
+                    step: *stride,
+                    kind: *kind,
+                    ascending: *ascending,
+                    body: next,
+                    exit: after,
+                },
+                boolean,
+                span,
+            );
+            check = next;
+        }
+        self.switch_to(body_id);
+        for ((index, ..), binder) in axes.iter().zip(binders) {
+            self.assign(
+                MirPlace::local(binder),
+                MirOperand::Place(MirPlace::local(*index)),
+                number,
+                span,
+            );
+        }
+        self.scopes.breakables.push(BreakableContext {
+            perge_target: Some(increment),
+            rumpe_target: after,
+            rumpe_used: false,
+            resource_depth: self.scopes.resource_scopes.len(),
+            hir_id: Some(expr.id),
+        });
+        let (guard_prelude_len, until, filter) = super::loop_guards(expr);
+        self.lower_guarded_loop_body(body, guard_prelude_len, until, filter)?;
+        self.scopes.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment), span);
+        self.switch_to(increment);
+        if !coordinates.is_empty() {
+            let next_coordinate = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(coordinate)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                number,
+                span,
+            );
+            self.assign(MirPlace::local(coordinate), next_coordinate, number, span);
+        }
+        for (i, (index, _, stride, _, _, guard)) in axes.iter().enumerate() {
+            let next = if i + 1 == axes.len() {
+                cond
+            } else {
+                self.fresh_block(span)
+            };
+            self.lower_guarded_range_increment(*index, *stride, guard.as_ref(), next, after, boolean, number, span);
+            if next != cond {
+                self.switch_to(next);
+            }
+        }
+        self.switch_to(after);
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 

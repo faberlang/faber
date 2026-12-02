@@ -425,7 +425,7 @@ functio mutable_source() → vacuum {
 }
 
 #[test]
-fn lockstep_dynamic_implied_ranges_admit_only_direct_implied_heads() {
+fn lockstep_dynamic_implied_ranges_admit_mixed_direct_ranges() {
     let _ = test_support::analyze_ok_la(
         r#"
 functio implied(numerus n, numerus m) → vacuum {
@@ -433,20 +433,21 @@ functio implied(numerus n, numerus m) → vacuum {
 }
 "#,
     );
-    for source in [
-        r#"functio explicit(numerus n, numerus m) → vacuum {
+    for source in [r#"functio explicit(numerus n, numerus m) → vacuum {
     itera ab 0 ‥ n cum 0 ‥ m sit x cum y { nota x, y }
-}"#,
-        r#"functio mixed(numerus n, numerus m) → vacuum {
-    itera ante n cum 0 ‥ m sit x cum y { nota x, y }
-}"#,
-    ] {
+}"#]
+    {
         assert_diagnostic_kind(
             source,
             crate::SemanticErrorKind::TypeMismatch,
             DiagnosticId::ForLoopLockstepLengthUnproven,
         );
     }
+    let _ = test_support::analyze_ok_la(
+        r#"functio mixed(numerus n, numerus m) → vacuum {
+    itera ante n cum 0 ‥ m sit x cum y { nota x, y }
+}"#,
+    );
     assert_diagnostic_kind(
         r#"functio unequal() → vacuum {
     itera ante 2 cum usque 2 sit x cum y { nota x, y }

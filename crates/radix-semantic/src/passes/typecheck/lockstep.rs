@@ -253,15 +253,18 @@ pub(super) fn check_lockstep_expr(
                 .with_arg("actual", actual.to_string()),
             );
         } else if lengths.iter().any(Option::is_none)
-            && !sources.iter().all(|source| {
-                matches!(
-                    source.kind,
-                    HirExpressionKind::Range {
-                        implied_start: true,
-                        ..
-                    }
-                )
-            })
+            && !(sources
+                .iter()
+                .all(|source| matches!(source.kind, HirExpressionKind::Range { .. }))
+                && sources.iter().any(|source| {
+                    matches!(
+                        source.kind,
+                        HirExpressionKind::Range {
+                            implied_start: true,
+                            ..
+                        }
+                    )
+                }))
             && !all_same_immutable_path(checker, sources)
             && !all_pair_lengths_proven(checker, sources)
         {
