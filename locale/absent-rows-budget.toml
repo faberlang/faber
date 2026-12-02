@@ -188,7 +188,7 @@
 # and E1808 (UnionMembersDifferOnlyInPolicy, SEM008.union_members_differ_only_in_policy),
 # message + help each; en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 1164
+ar = 0
 hi = 1163
 "th-TH" = 1163
 vi = 1164
