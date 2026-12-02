@@ -1061,3 +1061,25 @@ fn tensor_shaped_compare_short_circuits_lazily_without_materializing_views() {
     // SAFETY: entry obeys the runtime ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn limes_edge_symbols_are_served_by_the_bridge() {
+    let symbols = bridge_symbols();
+    let mut names: Vec<&str> = symbols.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    let unique = names.len();
+    names.dedup();
+    assert_eq!(names.len(), unique, "the JIT bridge registers a name twice");
+    assert!(
+        symbols.iter().all(|(_, pointer)| !pointer.is_null()),
+        "the JIT bridge registers a null pointer"
+    );
+    for symbol in [device::TENSOR_LIMES_BUILTIN, device::TENSOR_LIMES_CUSTOM] {
+        let entries: Vec<_> = symbols
+            .iter()
+            .filter(|(name, _)| *name == symbol.name)
+            .collect();
+        assert_eq!(entries.len(), 1, "{} is not served once", symbol.name);
+        assert!(!entries[0].1.is_null());
+    }
+}
