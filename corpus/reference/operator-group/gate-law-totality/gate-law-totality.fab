@@ -27,7 +27,7 @@ locale = "en"
 #     cells count as proven.
 #
 # Common mistakes:
-#   • Expecting `≡` to join widths — it is fail-closed; widen with `↦` first.
+#   • Expecting `≡` to cross number families — bare integer widths compare by value.
 #   • Expecting `+` to cross number families — integer widths join (`u8 + u16`
 #     is exact, and range-checked where the result is stored), but int with
 #     float or decimal, and `u64` with a signed integer, need `↦` first.
@@ -49,8 +49,8 @@ locale = "en"
 #
 #                     ≡/≢   ≅/≇   ≈/≉    <     ≼     >     ≽    arith   ↦
 # P1 int identical     J     J     J     J     J     J     J     J       J
-# P2 int cross-width   R-eq  J     J     J     J     J     J     J       J
-# P3 signed×unsigned   R-eq  J     J     J     J     J     J   R-u64³    J
+# P2 int cross-width   J     J     J     J     J     J     J     J       J
+# P3 signed×unsigned   J     J     J     J     J     J     J   R-u64³    J
 # P4 int×f32           R-eq  J     J     J     J     J     J    R-fam    J
 # P5 int×f64           R-eq  J     J     J     J     J     J    R-fam    J
 # P6 f32×f64           R-eq  J     J     J     J     J     J     J       J
@@ -118,12 +118,14 @@ main {
     # ----------------------------------------------------------- conversio
     let u64 five_u ← 5
 
-    # ----------------------------------------------------- ≡ / ≢ (P1 join)
-    # Identical types join exactly (P1 ints, P7 decimals); every other family
-    # pair is SEM010:equality_exact_types_required.
+    # -------------------------------------------------- ≡ / ≢ (P1–P3, P7)
+    # Bare integer widths compare by exact value; decimal types must match.
+    # Cross-family pairs remain SEM010:equality_exact_types_required.
     print a ≡ b
     print a ≢ 8
     print d64v ≡ d64w
+    print narrow ≡ wider
+    print signed ≡ unsigned
 
     # --------------------------------------------------- ≅ / ≇ (all joins)
     # Exact value equality across widths and families: nothing is rounded
@@ -251,6 +253,8 @@ main {
 true
 true
 true
+true
+false
 true
 true
 true

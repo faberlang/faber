@@ -5,7 +5,7 @@
 //! every cell pinned to exactly one defined join (probe analyzes clean) or
 //! one named SEM rejection (probe fails with that issue). Two tests back the
 //! table: a static completeness walk (a new operator or carrier family leaves
-//! a visible hole and breaks the 81-cell / 69-join / 12-reject tallies) and a
+//! a visible hole and breaks the 81-cell / 71-join / 10-reject tallies) and a
 //! live reprobe of every cell against the current gate arms.
 //!
 //! `est` / `non est` is not a table column: DECISIONS D23.1 made it a type
@@ -102,11 +102,11 @@ const OPS: [Op; 9] = [
 
 /// The 81-cell truth table, row = operator, column = carrier-pair family.
 const TABLE: [[Pin; 9]; 9] = [
-    // ≡ / ≢ — strict equality is fail-closed: identical types only.
+    // ≡ / ≢ — bare integer widths compare by value; other families remain exact.
     [
         join(),
-        reject(EXACT_EQ),
-        reject(EXACT_EQ),
+        join(),
+        join(),
         reject(EXACT_EQ),
         reject(EXACT_EQ),
         reject(EXACT_EQ),
@@ -279,7 +279,7 @@ fn probe(op: Op, family: Family) -> String {
 
 /// Static completeness: the table is closed over the enumerated product, the
 /// reject pins name real issues, and the tallies match the corpus table
-/// (81 cells = 69 joins + 12 rejections; ruling 22 moved the six
+/// (81 cells = 71 joins + 10 rejections; ruling 22 moved the six
 /// decimal/float comparison cells to joins; GT-2 moved the two decimal/float
 /// equality cells from joins to named rejections; D23.1 removed the `est`
 /// row, which is a type test rather than an equality gate).
@@ -303,7 +303,7 @@ fn gate_law_table_is_total() {
             }
         }
     }
-    assert_eq!((joins, rejects), (69, 12));
+    assert_eq!((joins, rejects), (71, 10));
 }
 
 /// Live reprobe: every cell's probe must meet its pin against the current

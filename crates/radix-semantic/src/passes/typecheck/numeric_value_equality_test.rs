@@ -34,7 +34,7 @@ incipit {
             expect: ValueEqualityExpect::Accepts,
         },
         ValueEqualityCase {
-            name: "u8_default_numerus_exact_rejects",
+            name: "u8_default_numerus_exact_accepts",
             source: r"
 incipit {
     sit u8 port ← 42 ∷ u8
@@ -42,7 +42,7 @@ incipit {
     adfirma port ≡ count
 }
 ",
-            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
+            expect: ValueEqualityExpect::Accepts,
         },
         ValueEqualityCase {
             name: "numerus_fractus_approx_accepts",
@@ -211,11 +211,11 @@ functio promoted(numerus left, u8 right) → bivalens {
             source: "incipit { adfirma 1 ∷ u64 ≈ 1.0 ∷ f64 }",
             expect: ValueEqualityExpect::Accepts,
         },
-        // The same carrier pairs stay red under strict `≡` (fail-closed).
+        // Integer pairs compare exactly; cross-family pairs remain rejected.
         ValueEqualityCase {
-            name: "i64_u64_exact_rejects",
+            name: "i64_u64_exact_accepts",
             source: "incipit { adfirma 1 ∷ i64 ≡ 1 ∷ u64 }",
-            expect: ValueEqualityExpect::RejectsId(EXACT_EQ_ID),
+            expect: ValueEqualityExpect::Accepts,
         },
         ValueEqualityCase {
             name: "i64_f64_exact_rejects",

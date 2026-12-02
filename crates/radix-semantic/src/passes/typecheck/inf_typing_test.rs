@@ -294,11 +294,8 @@ fn inf_compares_by_value_against_every_numeric_family() {
 }
 
 #[test]
-fn inf_equality_stays_exact_type() {
-    assert_rejects(
-        "functio f(inf a, u64 b) → bivalens { redde a ≡ b }\n",
-        DiagnosticId::EqualityExactTypesRequired,
-    );
+fn inf_integer_equality_compares_by_value() {
+    test_support::assert_accepts_la("functio f(inf a, u64 b) → bivalens { redde a ≡ b }\n");
     test_support::assert_accepts_la("functio f(inf a, inf b) → bivalens { redde a ≡ b }\n");
     // An untyped constant compares by value.
     test_support::assert_accepts_la("functio f(inf a) → bivalens { redde a ≡ 5 }\n");

@@ -5,11 +5,8 @@ use crate::passes::typecheck::test_support::{
 };
 
 #[test]
-fn exact_equality_rejects_mismatched_numeric_widths_while_approx_admits_them() {
-    assert_rejects_with_id_la(
-        "functio eq(i32 a, i64 b) → bivalens { redde a ≡ b }",
-        radix_diagnostics::DiagnosticId::EqualityExactTypesRequired,
-    );
+fn exact_equality_accepts_mismatched_integer_widths() {
+    assert_accepts_la("functio eq(i32 a, i64 b) → bivalens { redde a ≡ b }");
     assert_accepts_la("functio eq(i32 a, i64 b) → bivalens { redde a ≅ b }");
 }
 

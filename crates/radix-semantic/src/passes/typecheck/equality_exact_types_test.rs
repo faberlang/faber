@@ -76,7 +76,7 @@ functio same(instans<ns> fine, instans<ms> coarse) → bivalens {
             expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
         },
         EqualityCase {
-            name: "sized_numerus_cross_width_eq_rejects",
+            name: "sized_numerus_cross_width_eq_accepts",
             source: r#"
 incipit {
     sit u8 narrow ← 1 ∷ u8
@@ -84,7 +84,7 @@ incipit {
     si narrow ≡ wide { nota "bad" }
 }
 "#,
-            expect: EqualityExpect::RejectsId(EXACT_EQ_ID),
+            expect: EqualityExpect::Accepts,
         },
         // decimal-widths D3: within-width decimal equality is exact and
         // accepted.
