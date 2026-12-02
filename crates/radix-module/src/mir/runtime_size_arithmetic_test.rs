@@ -118,7 +118,11 @@ fn kernel_size_arithmetic_with_runtime_size_binding_lowers_device_form() {
         "clamp receiver must lift to the call result width:\n{dump}"
     );
     assert!(
-        dump.contains("runtime collection minimum(%10, %12) -> ty#"),
+        dump.contains("%13 = runtime convert runtime ty# -> ty#(%12) -> ty#"),
+        "clamp argument must lift from the size arithmetic result:\n{dump}"
+    );
+    assert!(
+        dump.contains("runtime collection minimum(%10, %13) -> ty#"),
         "clamp call must land at the lifted width:\n{dump}"
     );
 }
