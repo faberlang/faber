@@ -117,6 +117,9 @@ pub(super) fn apud_arity(
     }
 }
 
+/// One comma-head clause's claimed coordinates plus the unclaimed recovery list.
+type CommaHeadClaim = (Vec<(DefId, Symbol)>, Vec<(DefId, Symbol)>);
+
 /// Active splitting state for one comma-separated `itera` head's flat `apud` list.
 ///
 /// Lowering attaches all head coordinates to clause 0 and records the clause count
@@ -125,9 +128,6 @@ pub(super) fn apud_arity(
 /// to still-unclaimed coordinates in its source, resolves its source type, claims
 /// its exact axis count, and the final clause verifies that the whole head's axes
 /// match the supplied list.
-/// One comma-head clause's claimed coordinates plus the unclaimed recovery list.
-type CommaHeadClaim = (Vec<(DefId, Symbol)>, Vec<(DefId, Symbol)>);
-
 pub(super) struct CommaHeadCoordState {
     clause_ids: Vec<HirId>,
     clause_index: usize,
@@ -1446,21 +1446,6 @@ impl TypeChecker<'_> {
         self.vacuum_type()
     }
 
-    /// Check an `itera` source, coordinate admission, binders, and loop body.
-    ///
-    /// Resolution/lowering supplies distinct binder definitions and matching
-    /// names. The source is checked before opening the body scope; a bare enum
-    /// type name is admitted specially for non-range iteration. `Ab` requires
-    /// an interval, while other modes dispatch through `itera_element` after
-    /// peeling access markers. Coordinates require `Ex` and its index surface.
-    ///
-    /// AIR tensor coordinates can narrow to literal extent ranges; other
-    /// kernel tensor/matrix coordinates use signed 32-bit carriers. Binder
-    /// types and range/extent facts are installed before loop-entry mutation
-    /// analysis, which can invalidate unsafe facts. Body scope and range
-    /// binders are released afterwards. Diagnostics do not suppress the body
-    /// walk; an invalid range source uses `numerus` for recovery. Always
-    /// returns `vacuum`, not an error sentinel for a diagnosed loop.
     /// Begin comma-head `apud` splitting if `expr` is the outermost loop of a
     /// comma head carrying coordinates from lowering.
     fn enter_comma_head_coords(&mut self, expr: &mut HirExpression) -> bool {
@@ -1592,6 +1577,21 @@ impl TypeChecker<'_> {
         (claimed, unclaimed)
     }
 
+    /// Check an `itera` source, coordinate admission, binders, and loop body.
+    ///
+    /// Resolution/lowering supplies distinct binder definitions and matching
+    /// names. The source is checked before opening the body scope; a bare enum
+    /// type name is admitted specially for non-range iteration. `Ab` requires
+    /// an interval, while other modes dispatch through `itera_element` after
+    /// peeling access markers. Coordinates require `Ex` and its index surface.
+    ///
+    /// AIR tensor coordinates can narrow to literal extent ranges; other
+    /// kernel tensor/matrix coordinates use signed 32-bit carriers. Binder
+    /// types and range/extent facts are installed before loop-entry mutation
+    /// analysis, which can invalidate unsafe facts. Body scope and range
+    /// binders are released afterwards. Diagnostics do not suppress the body
+    /// walk; an invalid range source uses `numerus` for recovery. Always
+    /// returns `vacuum`, not an error sentinel for a diagnosed loop.
     // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_itera_expr(
@@ -2175,7 +2175,6 @@ impl TypeChecker<'_> {
         let shape = match self.types.get(resolved) {
             Type::Array(_)
             | Type::BoundedArray { .. }
-            | Type::RangedArray { .. }
             | Type::Queue(_)
             | Type::BoundedQueue { .. }
             | Type::Stack(_)
