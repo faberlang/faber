@@ -180,6 +180,24 @@ fn namespace_catalog_rows_are_unique_and_generic() {
 }
 
 #[test]
+fn reads_list_end_is_the_four_end_rows_by_canonical_identity() {
+    for name in ["primus", "ultimus", "decapita", "detrahe"] {
+        let entry = lookup_method(IntrinsicReceiver::List, name, 0)
+            .unwrap_or_else(|| panic!("{name} is a list method"));
+        assert!(entry.reads_list_end(), "{name} reads a list end");
+    }
+    // A window, a search, and the whole-list reads keep list results; only the
+    // end read and the end removal narrow to the nullable end shape.
+    for name in [
+        "sectio", "prima", "ultima", "omissa", "accipe", "continet", "mappata", "summa",
+    ] {
+        for entry in INTRINSICS.iter().filter(|entry| entry.faber_name == name) {
+            assert!(!entry.reads_list_end(), "{name} does not read a list end");
+        }
+    }
+}
+
+#[test]
 fn lookup_resolves_registered_rows() {
     assert!(lookup_method(IntrinsicReceiver::Map, "claves", 0).is_some());
     assert!(lookup_method(IntrinsicReceiver::Regex, "consentit", 1).is_some());

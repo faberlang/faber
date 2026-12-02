@@ -720,8 +720,13 @@ impl MethodIntrinsic {
     #[must_use]
     pub fn reads_list_end(&self) -> bool {
         matches!(
-            self.faber_name,
-            "primus" | "ultimus" | "decapita" | "detrahe"
+            IntrinsicId::from_canonical_key(self.faber_name),
+            Some(
+                IntrinsicId::First
+                    | IntrinsicId::Last
+                    | IntrinsicId::RemoveFirst
+                    | IntrinsicId::RemoveLast
+            )
         )
     }
 }
