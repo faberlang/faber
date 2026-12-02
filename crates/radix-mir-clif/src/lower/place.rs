@@ -131,13 +131,8 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("field of a non-genus"));
                 }
                 let (position, _) = self.field_slot(container_ty, *name)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
                 let field = self.state.input.interner.resolve(*name).to_owned();
-                let field = self.text_literal(field.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, field, tag, bits])?;
+                self.inline_record_set(handle, position, &field, tag, bits)?;
             }
             MirProjection::SharedCell => {
                 if handle_rep != Rep::List {
@@ -151,13 +146,8 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("variant field of a non-enum"));
                 }
                 let (position, _) = self.variant_slot_for_type(container_ty, *variant, *field)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-                );
                 let name = self.state.input.interner.resolve(*field).to_owned();
-                let name = self.text_literal(name.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
+                self.inline_record_set(handle, position, &name, tag, bits)?;
             }
             MirProjection::ClosureCapture {
                 environment,
@@ -177,12 +167,7 @@ impl FunctionLower<'_, '_> {
                     ));
                 }
                 let name = self.capture_name(*environment, position)?;
-                let position = self.builder.ins().iconst(
-                    types::I64,
-                    i64::try_from(position).map_err(|_| Decline::new("capture index"))?,
-                );
-                let name = self.text_literal(name.as_bytes())?;
-                self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
+                self.inline_record_set(handle, position, &name, tag, bits)?;
             }
         }
         if self.element_read_copies(&container)? {

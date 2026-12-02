@@ -1,6 +1,7 @@
 //! Tagged runtime values: type tag constants, optionals (`Present`), records,
 //! deep duplication, display formatting, equality, and ordering.
 
+use radix_runtime_contract::clif_shapes::{FaberClifRecordField, FaberClifRecordHeader};
 use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::trap::text as trap_text;
 
@@ -86,19 +87,41 @@ pub unsafe fn record_cells(handle: *const Record) -> Vec<(String, i32, i64)> {
         .fields
         .as_slice()
         .iter()
-        .map(|&(name, tag, bits)| (unsafe { text_string(name) }, tag, bits))
+        .map(|field| (unsafe { text_string(field.name) }, field.tag, field.bits))
         .collect()
 }
 
-/// A runtime `genus` instance: its display name and named, tagged fields in
-/// declaration order.
+/// A runtime `genus` instance: its named, tagged fields in declaration order,
+/// prefixed with `fields` so generated Cranelift code can access initialized
+/// slots directly via [`FaberClifRecordHeader`].
+#[repr(C)]
 pub struct Record {
-    pub(crate) name: *const u8,
-    pub(crate) variant: bool,
-    pub(crate) fields: ArenaBuf<(*const u8, i32, i64)>,
+    pub(crate) fields: ArenaBuf<FaberClifRecordField>,
     /// Canonical field indexes in first-write order, used for literal display order.
     pub(crate) display_order: ArenaBuf<usize>,
+    pub(crate) name: *const u8,
+    pub(crate) variant: bool,
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(Record, fields) == 0);
+    assert!(
+        std::mem::size_of::<ArenaBuf<FaberClifRecordField>>()
+            == std::mem::size_of::<FaberClifRecordHeader>()
+    );
+    assert!(
+        std::mem::offset_of!(ArenaBuf<FaberClifRecordField>, items)
+            == std::mem::offset_of!(FaberClifRecordHeader, fields)
+    );
+    assert!(
+        std::mem::offset_of!(ArenaBuf<FaberClifRecordField>, length)
+            == std::mem::offset_of!(FaberClifRecordHeader, len)
+    );
+    assert!(
+        std::mem::offset_of!(ArenaBuf<FaberClifRecordField>, capacity)
+            == std::mem::offset_of!(FaberClifRecordHeader, capacity)
+    );
+};
 
 /// Display one element; text elements are quoted as the runner quotes them.
 pub(crate) fn element_text(tag: i32, bits: i64) -> String {
@@ -185,12 +208,15 @@ pub(crate) fn record_text_in(record: &Record, dynamic: bool) -> String {
         .as_slice()
         .iter()
         .filter_map(|&index| record.fields.get(index))
-        .map(|(field, tag, bits)| {
-            let field = text_str(unsafe { text_bytes(field) });
+        .map(|entry| {
+            let field = text_str(unsafe { text_bytes(entry.name) });
             if dynamic {
-                format!("{field:?}: {}", element_text_in(tag, bits, true))
+                format!(
+                    "{field:?}: {}",
+                    element_text_in(entry.tag, entry.bits, true)
+                )
             } else {
-                format!("{field} = {}", element_text(tag, bits))
+                format!("{field} = {}", element_text(entry.tag, entry.bits))
             }
         })
         .collect();
@@ -247,17 +273,22 @@ pub(crate) fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
         }
         TAG_STRUCT => {
             let source = unsafe { &*(bits as *const Record) };
-            let fields: Vec<(*const u8, i32, i64)> = source
+            let fields: Vec<FaberClifRecordField> = source
                 .fields
                 .as_slice()
                 .iter()
-                .map(|&(name, tag, bits)| (name, tag, duplicate(arena, tag, bits)))
+                .map(|field| FaberClifRecordField {
+                    name: field.name,
+                    tag: field.tag,
+                    initialized: field.initialized,
+                    bits: duplicate(arena, field.tag, field.bits),
+                })
                 .collect();
             arena.put(Record {
-                name: source.name,
-                variant: source.variant,
                 fields: ArenaBuf::from_slice(arena, &fields),
                 display_order: ArenaBuf::from_slice(arena, source.display_order.as_slice()),
+                name: source.name,
+                variant: source.variant,
             }) as i64
         }
         _ => bits,
@@ -387,10 +418,10 @@ pub unsafe extern "C" fn __faber_clif_v1_record_new(
     variant: i32,
 ) -> *mut Record {
     arena.put(Record {
-        name,
-        variant: variant != 0,
         fields: ArenaBuf::new(),
         display_order: ArenaBuf::new(),
+        name,
+        variant: variant != 0,
     })
 }
 
@@ -401,7 +432,7 @@ fn record_equal(left: &Record, right: &Record) -> bool {
             .fields
             .iter()
             .zip(&right.fields)
-            .all(|(a, b)| a.1 == b.1 && element_equal(a.1, a.2, b.2))
+            .all(|(a, b)| a.tag == b.tag && element_equal(a.tag, a.bits, b.bits))
 }
 
 /// Structural equality of two records or variants.
@@ -435,12 +466,29 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
     let record = unsafe { &mut *record };
     let index = usize::try_from(index).unwrap_or(0);
     if record.fields.len() <= index {
-        record.fields.resize(arena, index + 1, (field, 0, 0));
+        record.fields.resize(
+            arena,
+            index + 1,
+            FaberClifRecordField {
+                name: field,
+                tag: 0,
+                initialized: 0,
+                bits: 0,
+            },
+        );
     }
-    if !record.display_order.as_slice().contains(&index) {
+    if record.fields[index].initialized == 0 {
         record.display_order.push(arena, index);
     }
-    record.fields.set(index, (field, tag, bits));
+    record.fields.set(
+        index,
+        FaberClifRecordField {
+            name: field,
+            tag,
+            initialized: 1,
+            bits,
+        },
+    );
 }
 
 /// Field bits at `index`.
@@ -458,7 +506,7 @@ pub unsafe extern "C" fn __faber_clif_v1_record_get(
     usize::try_from(index)
         .ok()
         .and_then(|at| record.fields.get(at))
-        .map_or(0, |(_, _, bits)| bits)
+        .map_or(0, |field| field.bits)
 }
 
 /// Print one record line.

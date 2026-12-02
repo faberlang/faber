@@ -1,9 +1,13 @@
 //! Container, record, complex, and tensor projection read lowering.
 
+use std::mem::{offset_of, size_of};
+
+use radix_runtime_contract::clif_shapes::{FaberClifRecordField, FaberClifRecordHeader};
+
 use crate::abi::{self, RuntimeSymbol};
 use crate::lower::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirOperand, MirProjection,
-    MirType, NumericWidth, Primitive, Rep, Type, Value, dense_vector_lanes,
+    BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirOperand,
+    MirProjection, MirType, NumericWidth, Primitive, Rep, Type, Value, dense_vector_lanes,
     packed_tensor_kind_code, rep_of, resolve, tensor_kind_code, trap_text, types,
 };
 
@@ -96,11 +100,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("capture of a non-environment"));
         }
         let (position, _, _) = self.capture_slot(environment, source)?;
-        let position = self.builder.ins().iconst(
-            types::I64,
-            i64::try_from(position).map_err(|_| Decline::new("capture index"))?,
-        );
-        self.call_runtime(&abi::RECORD_GET, &[current, position])
+        self.inline_record_get(current, position).map(Some)
     }
 
     fn read_shared_cell_projection(
@@ -262,11 +262,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("field of a non-genus"));
         }
         let (position, _) = self.field_slot(ty, name)?;
-        let position = self.builder.ins().iconst(
-            types::I64,
-            i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-        );
-        self.call_runtime(&abi::RECORD_GET, &[current, position])
+        self.inline_record_get(current, position).map(Some)
     }
 
     fn read_variant_field_projection(
@@ -281,10 +277,147 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("variant field of a non-enum"));
         }
         let (position, _) = self.variant_slot_for_type(ty, variant, field)?;
-        let position = self.builder.ins().iconst(
-            types::I64,
-            i64::try_from(position).map_err(|_| Decline::new("field index"))?,
-        );
-        self.call_runtime(&abi::RECORD_GET, &[current, position])
+        self.inline_record_get(current, position).map(Some)
+    }
+
+    /// Byte displacements inside [`FaberClifRecordHeader`] and [`FaberClifRecordField`]
+    /// for slot `position`, or `None` when the displacement exceeds `i32` or the host
+    /// pointer width is not 64-bit.
+    fn record_slot_displacements(&self, position: usize) -> Option<(i32, i32, i32, i32, i32)> {
+        if self.state.pointer != types::I64 || size_of::<usize>() != 8 {
+            return None;
+        }
+        let base = position.checked_mul(size_of::<FaberClifRecordField>())?;
+        let fields_disp = i32::try_from(offset_of!(FaberClifRecordHeader, fields)).ok()?;
+        let len_disp = i32::try_from(offset_of!(FaberClifRecordHeader, len)).ok()?;
+        let tag_disp =
+            i32::try_from(base.checked_add(offset_of!(FaberClifRecordField, tag))?).ok()?;
+        let init_disp =
+            i32::try_from(base.checked_add(offset_of!(FaberClifRecordField, initialized))?).ok()?;
+        let bits_disp =
+            i32::try_from(base.checked_add(offset_of!(FaberClifRecordField, bits))?).ok()?;
+        Some((fields_disp, len_disp, tag_disp, init_disp, bits_disp))
+    }
+
+    /// Load field `position`'s bits inline from a runtime `Record` header, returning `0`
+    /// on the cold out-of-bounds path (matching `__faber_clif_v1_record_get`).
+    pub(in crate::lower) fn inline_record_get(
+        &mut self,
+        record: Value,
+        position: usize,
+    ) -> Lowered<Value> {
+        let pos_i64 = i64::try_from(position).map_err(|_| Decline::new("field index"))?;
+        let Some((fields_disp, len_disp, _, _, bits_disp)) =
+            self.record_slot_displacements(position)
+        else {
+            let pos = self.builder.ins().iconst(types::I64, pos_i64);
+            return self
+                .call_runtime(&abi::RECORD_GET, &[record, pos])?
+                .ok_or_else(|| Decline::new("record get result"));
+        };
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), record, len_disp);
+        let in_bounds = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThan, len, pos_i64);
+
+        let hit = self.builder.create_block();
+        let miss = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(miss);
+        self.builder.append_block_param(done, types::I64);
+        self.builder.ins().brif(in_bounds, hit, &[], miss, &[]);
+
+        self.builder.switch_to_block(hit);
+        let fields = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), record, fields_disp);
+        let bits = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), fields, bits_disp);
+        self.builder.ins().jump(done, &[BlockArg::Value(bits)]);
+
+        self.builder.switch_to_block(miss);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().jump(done, &[BlockArg::Value(zero)]);
+
+        self.builder.switch_to_block(done);
+        Ok(self.builder.block_params(done)[0])
+    }
+
+    /// Store `(tag, bits)` inline into an already-initialized `Record` field slot,
+    /// falling back to `__faber_clif_v1_record_set` on the cold growth/first-write path.
+    pub(in crate::lower) fn inline_record_set(
+        &mut self,
+        record: Value,
+        position: usize,
+        field_name: &str,
+        tag: Value,
+        bits: Value,
+    ) -> Lowered<()> {
+        let pos_i64 = i64::try_from(position).map_err(|_| Decline::new("field index"))?;
+        let Some((fields_disp, len_disp, tag_disp, init_disp, bits_disp)) =
+            self.record_slot_displacements(position)
+        else {
+            let pos = self.builder.ins().iconst(types::I64, pos_i64);
+            let field = self.text_literal(field_name.as_bytes())?;
+            self.call_runtime(&abi::RECORD_SET, &[record, pos, field, tag, bits])?;
+            return Ok(());
+        };
+        let len = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), record, len_disp);
+        let in_bounds = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::UnsignedGreaterThan, len, pos_i64);
+
+        let check_init = self.builder.create_block();
+        let fast = self.builder.create_block();
+        let slow = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.set_cold_block(slow);
+        self.builder
+            .ins()
+            .brif(in_bounds, check_init, &[], slow, &[]);
+
+        self.builder.switch_to_block(check_init);
+        let fields = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), record, fields_disp);
+        let initialized =
+            self.builder
+                .ins()
+                .load(types::I32, MemFlagsData::new(), fields, init_disp);
+        let is_init = self
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::NotEqual, initialized, 0);
+        self.builder.ins().brif(is_init, fast, &[], slow, &[]);
+
+        self.builder.switch_to_block(fast);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), tag, fields, tag_disp);
+        self.builder
+            .ins()
+            .store(MemFlagsData::new(), bits, fields, bits_disp);
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(slow);
+        let pos = self.builder.ins().iconst(types::I64, pos_i64);
+        let field = self.text_literal(field_name.as_bytes())?;
+        self.call_runtime(&abi::RECORD_SET, &[record, pos, field, tag, bits])?;
+        self.builder.ins().jump(done, &[]);
+
+        self.builder.switch_to_block(done);
+        Ok(())
     }
 }

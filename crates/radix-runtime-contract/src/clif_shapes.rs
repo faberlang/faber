@@ -115,6 +115,39 @@ pub struct FaberClifLeafFault {
     pub path: FaberClifRawSlice,
 }
 
+/// One field slot inside a CLIF runtime record's contiguous field buffer.
+///
+/// `initialized` is `1` once the slot has been written by `__faber_clif_v1_record_set`
+/// and registered in the record's display order; `0` marks an uninitialized resize gap
+/// so inline field writes fall back to the runtime helper.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FaberClifRecordField {
+    /// Headered CLIF text handle for the field name.
+    pub name: *const u8,
+    /// CLIF runtime value tag (`TAG_*`).
+    pub tag: i32,
+    /// Nonzero once the slot is initialized and registered in `display_order`.
+    pub initialized: i32,
+    /// Integer, float-bit pattern, or encoded runtime handle.
+    pub bits: i64,
+}
+
+/// Prefix header of a CLIF runtime record (`Record` in `runtime/clif`).
+///
+/// Matches the leading `ArenaBuf<FaberClifRecordField>` of `Record` so generated
+/// Cranelift code can load and update initialized field slots inline without an
+/// FFI call.
+#[repr(C)]
+pub struct FaberClifRecordHeader {
+    /// Pointer to `len` contiguous [`FaberClifRecordField`] slots.
+    pub fields: *mut FaberClifRecordField,
+    /// Number of slots currently allocated in `fields`.
+    pub len: usize,
+    /// Capacity of `fields`.
+    pub capacity: usize,
+}
+
 #[cfg(test)]
 #[path = "clif_shapes_test.rs"]
 mod tests;

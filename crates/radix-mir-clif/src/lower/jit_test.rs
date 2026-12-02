@@ -650,28 +650,70 @@ unsafe extern "C" fn list_get_value(
     let list = unsafe { &*list.cast::<Vec<i64>>() };
     list[usize::try_from(index).expect("list index")]
 }
+#[repr(C)]
+struct TestRecord {
+    header: radix_runtime_contract::clif_shapes::FaberClifRecordHeader,
+    backing: Vec<radix_runtime_contract::clif_shapes::FaberClifRecordField>,
+}
+
+impl TestRecord {
+    fn new_boxed() -> *mut Self {
+        let mut backing = Vec::new();
+        let header = radix_runtime_contract::clif_shapes::FaberClifRecordHeader {
+            fields: backing.as_mut_ptr(),
+            len: backing.len(),
+            capacity: backing.capacity(),
+        };
+        Box::into_raw(Box::new(Self { header, backing }))
+    }
+
+    fn set(&mut self, position: usize, name: *const u8, tag: i32, bits: i64) {
+        if self.backing.len() <= position {
+            self.backing.resize(
+                position + 1,
+                radix_runtime_contract::clif_shapes::FaberClifRecordField {
+                    name,
+                    tag: 0,
+                    initialized: 0,
+                    bits: 0,
+                },
+            );
+        }
+        self.backing[position] = radix_runtime_contract::clif_shapes::FaberClifRecordField {
+            name,
+            tag,
+            initialized: 1,
+            bits,
+        };
+        self.header.fields = self.backing.as_mut_ptr();
+        self.header.len = self.backing.len();
+        self.header.capacity = self.backing.capacity();
+    }
+
+    fn get(&self, position: usize) -> i64 {
+        self.backing.get(position).map_or(0, |field| field.bits)
+    }
+}
+
 unsafe extern "C" fn record_new_value(
     _arena: *mut std::ffi::c_void,
     _name: *mut std::ffi::c_void,
     _variant: i32,
 ) -> *mut std::ffi::c_void {
-    Box::into_raw(Box::new(Vec::<i64>::new())).cast()
+    TestRecord::new_boxed().cast()
 }
 unsafe extern "C" fn record_set_value(
     _arena: *mut std::ffi::c_void,
     record: *mut std::ffi::c_void,
     position: i64,
-    _text: *mut std::ffi::c_void,
-    _tag: i32,
+    text: *mut std::ffi::c_void,
+    tag: i32,
     bits: i64,
 ) {
     let position = usize::try_from(position).expect("record position");
     // SAFETY: the handle came from `record_new_value` in this same call.
-    let record = unsafe { &mut *record.cast::<Vec<i64>>() };
-    if record.len() <= position {
-        record.resize(position + 1, 0);
-    }
-    record[position] = bits;
+    let record = unsafe { &mut *record.cast::<TestRecord>() };
+    record.set(position, text.cast(), tag, bits);
 }
 unsafe extern "C" fn record_get_value(
     _arena: *mut std::ffi::c_void,
@@ -680,8 +722,8 @@ unsafe extern "C" fn record_get_value(
 ) -> i64 {
     let position = usize::try_from(position).expect("record position");
     // SAFETY: the handle came from `record_new_value` in this same call.
-    let record = unsafe { &*record.cast::<Vec<i64>>() };
-    record.get(position).copied().unwrap_or(0)
+    let record = unsafe { &*record.cast::<TestRecord>() };
+    record.get(position)
 }
 
 static LAST_TENSOR_MAP_OPERATION: AtomicI64 = AtomicI64::new(-1);
@@ -4603,24 +4645,20 @@ unsafe extern "C" fn bare_int_record_new(
     _arena: *mut std::ffi::c_void,
     _name: *const u8,
     _variant: i32,
-) -> *mut Vec<(i32, i64)> {
-    Box::into_raw(Box::new(Vec::new()))
+) -> *mut TestRecord {
+    TestRecord::new_boxed()
 }
 
 unsafe extern "C" fn bare_int_record_set(
     arena: *mut std::ffi::c_void,
-    record: *mut Vec<(i32, i64)>,
+    record: *mut TestRecord,
     position: i64,
-    _name: *const u8,
+    name: *const u8,
     tag: i32,
     bits: i64,
 ) {
     let position = usize::try_from(position).expect("record field position");
-    let fields = unsafe { &mut *record };
-    if fields.len() <= position {
-        fields.resize(position + 1, (0, 0));
-    }
-    fields[position] = (tag, bits);
+    unsafe { &mut *record }.set(position, name, tag, bits);
     unsafe { &mut *arena.cast::<BareIntJsonProbe>() }
         .record_fields
         .push((position, tag, bits));
@@ -4628,13 +4666,11 @@ unsafe extern "C" fn bare_int_record_set(
 
 unsafe extern "C" fn bare_int_record_get(
     _arena: *mut std::ffi::c_void,
-    record: *const Vec<(i32, i64)>,
+    record: *const TestRecord,
     position: i64,
 ) -> i64 {
     let position = usize::try_from(position).expect("record field position");
-    unsafe { &*record }
-        .get(position)
-        .map_or(0, |&(_, bits)| bits)
+    unsafe { &*record }.get(position)
 }
 
 unsafe extern "C" fn bare_int_dyn_json_record_list(
@@ -5375,5 +5411,243 @@ fn bare_int_union_assignment_preserves_constant_f32_and_u64_tags() {
             i32::try_from(crate::abi::TAG_FLOAT32).expect("f32 tag"),
             i32::try_from(crate::abi::TAG_U64).expect("u64 tag"),
         ]
+    );
+}
+
+#[derive(Default)]
+struct InlineRecordProbe {
+    record_set_calls: usize,
+    record_get_calls: usize,
+}
+
+unsafe extern "C" fn counting_record_set(
+    arena: *mut std::ffi::c_void,
+    record: *mut TestRecord,
+    position: i64,
+    name: *const u8,
+    tag: i32,
+    bits: i64,
+) {
+    let position = usize::try_from(position).expect("record position");
+    unsafe { &mut *record }.set(position, name, tag, bits);
+    unsafe { &mut *arena.cast::<InlineRecordProbe>() }.record_set_calls += 1;
+}
+
+unsafe extern "C" fn counting_record_get(
+    arena: *mut std::ffi::c_void,
+    record: *const TestRecord,
+    position: i64,
+) -> i64 {
+    let position = usize::try_from(position).expect("record position");
+    unsafe { &mut *arena.cast::<InlineRecordProbe>() }.record_get_calls += 1;
+    unsafe { &*record }.get(position)
+}
+
+#[test]
+fn inline_record_field_read_and_write_bypass_runtime_calls() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let span = Span::default();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let def = radix_hir::DefId(4200);
+    let x_sym = interner.intern("x");
+    let y_sym = interner.intern("y");
+    let struct_ty = MirType::semantic(types.intern(radix_types::Type::Struct(def)));
+
+    let mut structs = crate::StructMeta::default();
+    structs.names.insert(def, "Point".to_owned());
+    structs.order.insert(def, vec![x_sym, y_sym]);
+    structs.fields.insert(
+        def,
+        [(x_sym, int_ty), (y_sym, int_ty)].into_iter().collect(),
+    );
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: struct_ty,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: int_ty,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: int_ty,
+                    mutable: false,
+                    span,
+                },
+            ],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: int_ty,
+                span,
+            }],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Construct {
+                            destination: MirPlace::local(MirLocalId(0)),
+                            aggregate: MirAggregate {
+                                kind: MirAggregateKind::Struct(def),
+                                ty: struct_ty,
+                                fields: MirAggregateFields::Named(vec![
+                                    MirNamedOperand {
+                                        name: x_sym,
+                                        value: MirOperand::Constant(MirConstant::Int(10)),
+                                    },
+                                    MirNamedOperand {
+                                        name: y_sym,
+                                        value: MirOperand::Constant(MirConstant::Int(20)),
+                                    },
+                                ]),
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace {
+                                base: MirPlaceBase::Local(MirLocalId(0)),
+                                projections: vec![MirProjection::Field(x_sym)],
+                            },
+                            value: MirValue {
+                                id: MirValueId(0),
+                                ty: int_ty,
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(35),
+                                )),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                ty: int_ty,
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![MirProjection::Field(x_sym)],
+                                })),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(2)),
+                            value: MirValue {
+                                id: MirValueId(2),
+                                ty: int_ty,
+                                kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                                    base: MirPlaceBase::Local(MirLocalId(0)),
+                                    projections: vec![MirProjection::Field(y_sym)],
+                                })),
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(0)),
+                            value: MirValue {
+                                id: MirValueId(3),
+                                ty: int_ty,
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Add,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    rhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                },
+                                span,
+                            },
+                        },
+                        span,
+                    },
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+                    span,
+                },
+                span,
+            }],
+            return_ty: int_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        }],
+    };
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            bare_int_set_tokens as *const u8,
+        ),
+        (
+            crate::abi::CALL_ENTER.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::CALL_LEAVE.name,
+            call_boundary_value as *const u8,
+        ),
+        (
+            crate::abi::RECORD_NEW.name,
+            bare_int_record_new as *const u8,
+        ),
+        (
+            crate::abi::RECORD_SET.name,
+            counting_record_set as *const u8,
+        ),
+        (
+            crate::abi::RECORD_GET.name,
+            counting_record_get as *const u8,
+        ),
+        (crate::abi::TRAP.name, trap_value as *const u8),
+    ];
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let jit =
+        lower_program_jit_value(&input, &symbols).expect("inline record field program lowers");
+    let mut probe = InlineRecordProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: `probe` lives for the duration of the JIT call.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert_eq!(cell[1], 55);
+    assert_eq!(
+        probe.record_set_calls, 2,
+        "only initial struct construction calls RECORD_SET; field mutation runs inline"
+    );
+    assert_eq!(
+        probe.record_get_calls, 0,
+        "field reads run inline without calling RECORD_GET"
     );
 }

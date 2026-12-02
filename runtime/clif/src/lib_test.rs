@@ -330,10 +330,18 @@ fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
     let record_name = text_new(arena, b"Punctum");
     let field_name = text_new(arena, b"x");
     let record = arena.put(Record {
+        fields: ArenaBuf::from_slice(
+            arena,
+            &[radix_runtime_contract::clif_shapes::FaberClifRecordField {
+                name: field_name,
+                tag: TAG_INT,
+                initialized: 1,
+                bits: 7,
+            }],
+        ),
+        display_order: ArenaBuf::from_slice(arena, &[0]),
         name: record_name,
         variant: false,
-        fields: ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 7)]),
-        display_order: ArenaBuf::from_slice(arena, &[0]),
     });
     let boxed_record = unsafe { __faber_clif_v1_dyn_box(arena, TAG_STRUCT, record as i64) };
     let object = unsafe { boxed_record.as_ref().expect("boxed genus") };
@@ -1380,7 +1388,15 @@ fn anonymous_record_display_has_no_leading_name_separator() {
         fields: ArenaBuf::new(),
         display_order: ArenaBuf::new(),
     };
-    let fields = ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 9)]);
+    let fields = ArenaBuf::from_slice(
+        arena,
+        &[radix_runtime_contract::clif_shapes::FaberClifRecordField {
+            name: field_name,
+            tag: TAG_INT,
+            initialized: 1,
+            bits: 9,
+        }],
+    );
     let one_field = Record {
         name: empty_name,
         variant: false,
@@ -2533,8 +2549,8 @@ fn json_record_collections_preserve_names_and_reject_missing_or_mistyped_fields(
     assert_eq!(tag, TAG_STRUCT);
     let record = unsafe { &*(bits as *const Record) };
     assert_eq!(unsafe { text_bytes(record.name) }, b"Leaf");
-    assert_eq!(record.fields[0].1, TAG_FLOAT);
-    assert_eq!(record.fields[0].2, 2.0_f64.to_bits().cast_signed());
+    assert_eq!(record.fields[0].tag, TAG_FLOAT);
+    assert_eq!(record.fields[0].bits, 2.0_f64.to_bits().cast_signed());
 
     let key = text_new(arena, b"k") as i64;
     let index = __faber_clif_v1_map_new(arena, 0);

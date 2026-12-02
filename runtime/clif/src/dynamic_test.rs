@@ -48,8 +48,8 @@ fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negative
         let (rec_tag, rec_bits) = unsafe { list_ref(decoded_list) }.items[0];
         assert_eq!(rec_tag, TAG_STRUCT);
         let record = unsafe { &*(rec_bits as *const Record) };
-        assert_eq!(record.fields[0].1, TAG_U64);
-        assert_eq!(record.fields[0].2, expected);
+        assert_eq!(record.fields[0].tag, TAG_U64);
+        assert_eq!(record.fields[0].bits, expected);
 
         let index = crate::map::__faber_clif_v1_map_new(arena, 0);
         unsafe {
@@ -69,8 +69,8 @@ fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negative
         let (_, _, entry_tag, entry_bits) = unsafe { &*decoded_map }.entries[0];
         assert_eq!(entry_tag, TAG_STRUCT);
         let map_record = unsafe { &*(entry_bits as *const Record) };
-        assert_eq!(map_record.fields[0].1, TAG_U64);
-        assert_eq!(map_record.fields[0].2, expected);
+        assert_eq!(map_record.fields[0].tag, TAG_U64);
+        assert_eq!(map_record.fields[0].bits, expected);
     }
 
     // Boxing a `TAG_U64` value directly into open data preserves its tag and high bits.

@@ -321,10 +321,11 @@ unsafe fn bump(chunk: *mut Chunk, size: usize, align: usize) -> Option<*mut u8> 
 ///
 /// The element type is `Copy` because the runtime's buffers hold only scalar
 /// and pointer cells; nothing here runs destructors.
+#[repr(C)]
 pub(crate) struct ArenaBuf<T: Copy> {
-    items: *mut T,
-    length: usize,
-    capacity: usize,
+    pub(crate) items: *mut T,
+    pub(crate) length: usize,
+    pub(crate) capacity: usize,
 }
 
 impl<T: Copy> ArenaBuf<T> {

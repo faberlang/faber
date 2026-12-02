@@ -1,8 +1,9 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use super::{
-    FaberClifLeafFault, FaberClifRawSlice, FaberClifReplyAggregate, FaberClifReplyField,
-    FaberClifReplyRecord, FaberClifReplyValue, FaberClifTextHandle,
+    FaberClifLeafFault, FaberClifRawSlice, FaberClifRecordField, FaberClifRecordHeader,
+    FaberClifReplyAggregate, FaberClifReplyField, FaberClifReplyRecord, FaberClifReplyValue,
+    FaberClifTextHandle,
 };
 
 #[test]
@@ -14,6 +15,8 @@ fn clif_shapes_have_expected_64_bit_layout() {
     assert_eq!(size_of::<FaberClifReplyField>(), 24);
     assert_eq!(size_of::<FaberClifReplyRecord>(), 16);
     assert_eq!(size_of::<FaberClifLeafFault>(), 40);
+    assert_eq!(size_of::<FaberClifRecordField>(), 24);
+    assert_eq!(size_of::<FaberClifRecordHeader>(), 24);
 
     assert_eq!(align_of::<FaberClifRawSlice>(), 8);
     assert_eq!(align_of::<FaberClifTextHandle>(), 8);
@@ -22,6 +25,8 @@ fn clif_shapes_have_expected_64_bit_layout() {
     assert_eq!(align_of::<FaberClifReplyField>(), 8);
     assert_eq!(align_of::<FaberClifReplyRecord>(), 8);
     assert_eq!(align_of::<FaberClifLeafFault>(), 8);
+    assert_eq!(align_of::<FaberClifRecordField>(), 8);
+    assert_eq!(align_of::<FaberClifRecordHeader>(), 8);
 
     assert_eq!(offset_of!(FaberClifRawSlice, ptr), 0);
     assert_eq!(offset_of!(FaberClifRawSlice, len), 8);
@@ -37,4 +42,11 @@ fn clif_shapes_have_expected_64_bit_layout() {
     assert_eq!(offset_of!(FaberClifLeafFault, code), 0);
     assert_eq!(offset_of!(FaberClifLeafFault, kind), 8);
     assert_eq!(offset_of!(FaberClifLeafFault, path), 24);
+    assert_eq!(offset_of!(FaberClifRecordField, name), 0);
+    assert_eq!(offset_of!(FaberClifRecordField, tag), 8);
+    assert_eq!(offset_of!(FaberClifRecordField, initialized), 12);
+    assert_eq!(offset_of!(FaberClifRecordField, bits), 16);
+    assert_eq!(offset_of!(FaberClifRecordHeader, fields), 0);
+    assert_eq!(offset_of!(FaberClifRecordHeader, len), 8);
+    assert_eq!(offset_of!(FaberClifRecordHeader, capacity), 16);
 }

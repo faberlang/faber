@@ -643,18 +643,14 @@ fn record_reason(record: &Record) -> String {
 
 /// The `name` field of a record whose payload is a text, as bare text.
 fn record_text_field(record: &Record, name: &str) -> Option<String> {
-    record
-        .fields
-        .as_slice()
-        .iter()
-        .find_map(|(field, tag, bits)| {
-            if *tag != TAG_TEXT {
-                return None;
-            }
-            let field = text_str(unsafe { text_bytes(*field) });
-            (field == name)
-                .then(|| text_str(unsafe { text_bytes(*bits as *const u8) }).into_owned())
-        })
+    record.fields.as_slice().iter().find_map(|entry| {
+        if entry.tag != TAG_TEXT {
+            return None;
+        }
+        let field = text_str(unsafe { text_bytes(entry.name) });
+        (field == name)
+            .then(|| text_str(unsafe { text_bytes(entry.bits as *const u8) }).into_owned())
+    })
 }
 
 /// The trap line of a record value: a built-in fault family prints its coded
