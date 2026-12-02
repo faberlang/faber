@@ -210,3 +210,58 @@ fn wide_bits_admitted_on_host_and_128_on_rust_but_refused_on_metal_and_secondary
     assert!(reject_bits_type(&b256_types, Target::HirRust).is_err());
     assert!(reject_bits_type(&b256_types, Target::MirMetal).is_err());
 }
+
+#[test]
+fn page_carrier_exception_does_not_hide_other_wide_bits_on_rust() {
+    let mut only_w32 = TypeTable::new();
+    let _w32 = only_w32.bits(BitsWidth::Width(1024));
+    let err = reject_bits_type(&only_w32, Target::HirRust)
+        .expect_err("w32 without pages must stay refused on HirRust");
+    assert!(
+        err.args.iter().any(|arg| {
+            arg.name == "issue" && arg.value == "wide_bits_target_unsupported_not_yet"
+        })
+    );
+    assert!(
+        err.args
+            .iter()
+            .any(|arg| arg.name == "type" && arg.value == "bits[1024]")
+    );
+
+    let mut pages_and_w32 = TypeTable::new();
+    let one = pages_and_w32.intern_index(radix_types::IndexExpr::Literal(1));
+    let _p1 = pages_and_w32.pages(one);
+    let _w32 = pages_and_w32.bits(BitsWidth::Width(1024));
+    assert!(
+        reject_bits_type(&pages_and_w32, Target::HirRust).is_ok(),
+        "pages + w32 page-block carrier is admitted on HirRust"
+    );
+
+    // Interning `bits[1024]` before another wide width (`b256` or `bits[2048]`)
+    // must still refuse the unsupported width on `HirRust`.
+    for (extra, expected_marker) in [
+        (BitsWidth::Width(256), "b256"),
+        (BitsWidth::Width(2048), "bits[2048]"),
+    ] {
+        let mut mixed = TypeTable::new();
+        let count = mixed.intern_index(radix_types::IndexExpr::Literal(1));
+        let _p1 = mixed.pages(count);
+        let _w32 = mixed.bits(BitsWidth::Width(1024));
+        let _other = mixed.bits(extra);
+        let err = reject_bits_type(&mixed, Target::HirRust).expect_err(&format!(
+            "expected HirRust to refuse {expected_marker} after w32"
+        ));
+        assert!(
+            err.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "wide_bits_target_unsupported_not_yet"
+            }),
+            "expected wide_bits_target_unsupported_not_yet for {expected_marker}, got {err:?}"
+        );
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "type" && arg.value == expected_marker),
+            "expected type={expected_marker}, got {err:?}"
+        );
+    }
+}
