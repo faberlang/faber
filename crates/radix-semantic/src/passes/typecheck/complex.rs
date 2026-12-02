@@ -1,8 +1,8 @@
 //! Semantic typechecking for first-class complex values `complex<T>` (`cf32`, `cf64`).
 //!
 //! Covers:
-//! - Braced (`complex<T> { re = ..., im = ... }`, `cf32 { ... }`, `cf32 {}`) and functional
-//!   (`cf32(re, im)`, `complex<T>(re, im)`) construction.
+//! - Braced (`complex<T> { re ← ..., im ← ... }`, `cf32 {}`) construction
+//!   and tuple ascription (`iuncta<f32, f32> [re, im] ∷ cf32`).
 //! - Component field access (`.re`, `.im`).
 //! - Scalar arithmetic (`+`, `-`, `*`, `/` / `÷`, unary `-`), equality (`≡`, `≢`, `≅`, `≇`,
 //!   `≈`, `≉`), and refusal of ordering (`≺`, `≻`, `≼`, `≽`), modulo (`%`), and bitwise ops.
@@ -315,7 +315,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Checks functional complex construction lowered as `Verte { source: Tuple([re, im]), target: Complex(T) }`.
+    /// Checks tuple ascription to complex lowered as `Verte { source: Tuple([re, im]), target: Complex(T) }`.
     pub(super) fn check_complex_verte_tuple(
         &mut self,
         target_resolved: TypeId,

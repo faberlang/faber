@@ -676,7 +676,7 @@ impl FunctionBuilder<'_> {
         }
     }
 
-    /// Lower functional (`cf32(re, im)` / `complex<T>(re, im)`) or braced (`complex<T> { re = ..., im = ... }`,
+    /// Lower tuple ascription or braced (`complex<T> { re ← ..., im ← ... }`,
     /// `cf32 {}`) complex construction into `MirAggregateKind::Complex` with ordered `[re, im]` operands.
     fn lower_verte_complex(
         &mut self,

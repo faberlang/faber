@@ -58,7 +58,7 @@ main {
 fn generic_function_inferred_non_float_component_rejected() {
     expect_sem008(
         r"fn make<T>(T x) → complex<T> {
-    return complex<T>(x, x)
+    return complex<T> { re ← x, im ← x }
 }
 
 main {
@@ -74,7 +74,7 @@ main {
 fn generic_function_body_only_complex_component_rejected() {
     expect_sem008(
         r"fn body_only<T>(T x) → T {
-    let complex<T> z ← complex<T>(x, x)
+    let complex<T> z ← complex<T> { re ← x, im ← x }
     return z.re
 }
 
@@ -90,7 +90,7 @@ main {
 fn generic_function_policy_float_component_rejected() {
     expect_sem008(
         r"fn make<T>(T x) → complex<T> {
-    return complex<T>(x, x)
+    return complex<T> { re ← x, im ← x }
 }
 
 main {
@@ -106,7 +106,7 @@ main {
 fn generic_symbolic_float_unsigned_and_exponent_only_rejected() {
     expect_sem008(
         r"fn make<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
-    return complex<float[S, E, M]>(x, x)
+    return complex<float[S, E, M]> { re ← x, im ← x }
 }
 
 main {
@@ -119,7 +119,7 @@ main {
 
     expect_sem008(
         r"fn make<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
-    return complex<float[S, E, M]>(x, x)
+    return complex<float[S, E, M]> { re ← x, im ← x }
 }
 
 main {
@@ -158,11 +158,11 @@ fn take(Box<i32> b) → i32 {
 fn generic_complex_valid_specializations_accepted() {
     expect_ok(
         r"fn make<T>(T x) → complex<T> {
-    return complex<T>(x, x)
+    return complex<T> { re ← x, im ← x }
 }
 
 fn make_param<size S, size E, size M>(float[S, E, M] x) → complex<float[S, E, M]> {
-    return complex<float[S, E, M]>(x, x)
+    return complex<float[S, E, M]> { re ← x, im ← x }
 }
 
 type Pair<T> = complex<T>
@@ -176,8 +176,8 @@ main {
     let cf32 z1 ← make(a)
     let float[1, 4, 3] b ← 1.5
     let complex<float[1, 4, 3]> z2 ← make_param<size 1, size 4, size 3>(b)
-    let Pair<f32> z3 ← cf32(1.0, 2.0)
-    let Box<f64> bx ← Box<f64> { z = cf64(1.0, 2.0) }
+    let Pair<f32> z3 ← cf32 { re ← 1.0, im ← 2.0 }
+    let Box<f64> bx ← Box<f64> { z = cf64 { re ← 1.0, im ← 2.0 } }
     print z1
     print z2
     print z3

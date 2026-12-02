@@ -216,15 +216,16 @@
 # ForLoopWhileMultiHeadRefused, ForLoopWhileThreadRefused; message + help each)
 # carried by en/la while translated packs budget the absent translations.
 # E1829: deferred-error promise carrier refusal message and help.
+# E1830: retired complex call constructor message and help.
 [budget]
-ar = 355
-hi = 355
-"th-TH" = 355
-vi = 355
-"zh-Hans" = 355
-"zh-Hant" = 355
-es = 355
-"pt-BR" = 355
-de = 355
-fr = 355
-ru = 355
+ar = 357
+hi = 357
+"th-TH" = 357
+vi = 357
+"zh-Hans" = 357
+"zh-Hant" = 357
+es = 357
+"pt-BR" = 357
+de = 357
+fr = 357
+ru = 357

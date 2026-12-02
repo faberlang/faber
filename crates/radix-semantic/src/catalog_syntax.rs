@@ -1306,6 +1306,9 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
 fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
+        "complex_call_constructor_retired" => {
+            Some(format!("{} is retired", arg_value(args, "form")?))
+        }
         "conversio_recovery_uses_vel" => Some("use ⊥ for a conversion default".to_owned()),
         "conversio_via_missing_hint" => Some("`via` needs a convert hint after it".to_owned()),
         "conversio_hint_type_argument" => Some("a convert hint is not a type argument".to_owned()),
@@ -1371,6 +1374,7 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
 fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
     let issue = arg_value(args, "issue")?;
     match issue {
+        "complex_call_constructor_retired" => Some(format!("use {} instead", arg_value(args, "replacement")?)),
         "conversio_recovery_uses_vel" => Some("use ⊥; vel is nullish coalescing only".to_owned()),
         "conversio_via_missing_hint" => Some(
             "name the hint right after via, as in `x ↦ u32 via hex`; the hints are hex, bin, oct, be, le, and code".to_owned(),

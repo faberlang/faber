@@ -4026,8 +4026,7 @@ impl Parser {
         })))
     }
 
-    /// Parse functional complex constructors `cf32(re, im)`, `cf64(re, im)`, and
-    /// `complex<T>(re, im)` (`la`: `complexus<T>(re, im)`) as `Verte(Iuncta([re, im]), ty)`.
+    /// Recover retired complex call constructors as `Verte(Iuncta([re, im]), ty)`.
     fn try_parse_complex_call_constructor(
         &mut self,
         first: &Ident,
@@ -4053,7 +4052,9 @@ impl Parser {
                 form: TypeFormLevel::SHORT,
                 iuncta_label: None,
             };
-            return self.finish_complex_call_args(first.span, ty).map(Some);
+            return self
+                .finish_complex_call_args(first.span, ty, &name)
+                .map(Some);
         }
         let is_complex_head = self.reader_type_latin_keys.get(&name).is_some_and(|key| {
             radix_types::BuiltinTypeHead::from_canonical_name(key)
@@ -4073,6 +4074,7 @@ impl Parser {
             return Ok(None);
         }
         let type_span = first.span.merge(self.previous_span());
+        let written_head = format!("{}<{}>", name, self.complex_call_type_args(&type_params));
         let (head, head_kind) = self.classify_unqualified_type_head(Ident {
             name: first.name,
             span: first.span,
@@ -4088,7 +4090,74 @@ impl Parser {
             form: TypeFormLevel::LONG,
             iuncta_label: None,
         };
-        self.finish_complex_call_args(type_span, ty).map(Some)
+        self.finish_complex_call_args(type_span, ty, &written_head)
+            .map(Some)
+    }
+
+    /// Render recognizable generic arguments for the retirement diagnostic.
+    fn complex_call_type_args(&self, args: &[GenericArgExpr]) -> String {
+        args.iter()
+            .map(|arg| match arg {
+                GenericArgExpr::Name(name) => self.interner.resolve(name.name).to_owned(),
+                GenericArgExpr::Type(ty) => match &ty.kind {
+                    TypeExprKind::Named(name, args) => {
+                        let name = self.interner.resolve(name.name);
+                        if args.is_empty() {
+                            name.to_owned()
+                        } else {
+                            format!("{}<{}>", name, self.complex_call_type_args(args))
+                        }
+                    }
+                    TypeExprKind::ParamFloat { sign, exp, mant } => {
+                        let mut dims = Vec::new();
+                        if let Some(sign) = sign {
+                            dims.push(self.complex_call_shape(sign));
+                        }
+                        dims.push(self.complex_call_shape(exp));
+                        dims.push(self.complex_call_shape(mant));
+                        let head = self
+                            .tokens
+                            .iter()
+                            .find_map(|token| {
+                                if token.span.start == ty.span.start {
+                                    if let TokenKind::Ident(name) = token.kind {
+                                        return Some(self.interner.resolve(name));
+                                    }
+                                }
+                                None
+                            })
+                            .unwrap_or("…");
+                        format!("{head}[{}]", dims.join(", "))
+                    }
+                    _ => "…".to_owned(),
+                },
+                GenericArgExpr::Size(shape) => self.complex_call_shape(shape),
+                _ => "…".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn complex_call_shape(&self, shape: &ShapeExpr) -> String {
+        match shape {
+            ShapeExpr::Infer => "_".to_owned(),
+            ShapeExpr::Literal(value) => value.to_string(),
+            ShapeExpr::Var(name) => self.interner.resolve(name.name).to_owned(),
+            ShapeExpr::Add(value, n) => format!("{} + {n}", self.complex_call_shape(value)),
+            ShapeExpr::Subtract(value, n) => format!("{} - {n}", self.complex_call_shape(value)),
+            ShapeExpr::Divide(value, n) => format!("{} / {n}", self.complex_call_shape(value)),
+            ShapeExpr::AddExpr(a, b) => format!(
+                "{} + {}",
+                self.complex_call_shape(a),
+                self.complex_call_shape(b)
+            ),
+            ShapeExpr::SubtractExpr(a, b) => format!(
+                "{} - {}",
+                self.complex_call_shape(a),
+                self.complex_call_shape(b)
+            ),
+            _ => "…".to_owned(),
+        }
     }
 
     /// Consume `(re, im)` for a complex functional constructor and build `Verte(Iuncta, ty)`.
@@ -4096,6 +4165,7 @@ impl Parser {
         &mut self,
         start: Span,
         ty: TypeExpr,
+        head: &str,
     ) -> Result<ExprKind, ParseError> {
         self.advance();
         let mut elements = Vec::new();
@@ -4107,6 +4177,21 @@ impl Parser {
         }
         self.expect_issue(&TokenKind::RParen, DiagnosticId::CallArgumentsEnd)?;
         let args_span = start.merge(self.previous_span());
+        if !self.errors.iter().any(|err| {
+            err.span == args_span
+                && err.diagnostic_id == Some(DiagnosticId::ComplexCallConstructorRetired)
+        }) {
+            self.errors.push(
+                ParseError::from_id(
+                    DiagnosticId::ComplexCallConstructorRetired,
+                    ParseErrorKind::ExpressionInvalid,
+                    args_span,
+                )
+                .with_arg("issue", "complex_call_constructor_retired")
+                .with_arg("form", format!("{head}(re, im)"))
+                .with_arg("replacement", format!("{head} {{ re ← …, im ← … }}")),
+            );
+        }
         let tuple = Expr {
             id: self.next_id(),
             kind: ExprKind::Tuple(TupleExpr {

@@ -8333,3 +8333,7 @@ help = "remove `{dum}` from the `{filum}` loop or move the continuation check to
 [diagnostics.E1829]
 message = "stored failable promises require a deferred-error carrier not yet supported by MIR"
 help = "await the failable async call directly until deferred promise lowering is available"
+
+[diagnostics.E1830]
+message = "complex call constructor {form} is retired"
+help = "use {replacement} instead"

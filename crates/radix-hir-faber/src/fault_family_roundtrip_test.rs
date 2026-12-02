@@ -462,3 +462,85 @@ fn construction_conversion_assign_remains_distinct() {
     ));
     assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
 }
+
+#[test]
+fn complex_call_retirement_and_tuple_ascription_roundtrip() {
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("en"),
+    )
+    .unwrap();
+    for head in ["cf32", "cf64", "complex<f32>", "complex<float[1, 8, 23]>"] {
+        let source = format!("main {{ let _ z ← {head}(1.0, 2.0) }}");
+        let parsed = parse(lex_with_locale_pack(&source, &pack));
+        assert_eq!(parsed.errors.len(), 1, "{source}: {:?}", parsed.errors);
+        let error = &parsed.errors[0];
+        assert_eq!(
+            error.diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::ComplexCallConstructorRetired)
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "form" && a.value == format!("{head}(re, im)"))
+        );
+        assert!(
+            error
+                .args
+                .iter()
+                .any(|a| a.name == "replacement"
+                    && a.value == format!("{head} {{ re ← …, im ← … }}"))
+        );
+    }
+    let source = "main { let cf32 z ← tuple<f32, f32> [1.0, 2.0] ∷ cf32 }";
+    let mut parsed = parse(lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "{:?}", parsed.errors);
+    let mut config = PassConfig::base();
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(
+        parsed.program.as_ref().unwrap(),
+        &config,
+        &mut parsed.interner,
+    );
+    assert!(analysis.success(), "{:?}", analysis.diagnostics);
+    let surface = EnSurface(radix_semantic::locale::KeywordSurface::locale(
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    let emitted = FaberCodegen::new(&analysis.types, &parsed.interner)
+        .generate(
+            analysis.hir.as_ref().unwrap(),
+            &analysis.presentation,
+            &surface,
+        )
+        .unwrap()
+        .code;
+    assert!(!emitted.contains("cf32("), "{emitted}");
+    assert!(emitted.contains("∷ cf32"), "{emitted}");
+    let reparsed = parse(lex_with_locale_pack(
+        &emitted,
+        config.locale_pack.as_ref().unwrap(),
+    ));
+    assert!(reparsed.success(), "{:?}\n{emitted}", reparsed.errors);
+}
+
+#[test]
+fn complex_call_retirement_latin_parameterized_float() {
+    let pack = radix_semantic::locale::LocalePack::from_toml_path(
+        radix_semantic::locale::workspace_locale_pack_path("la"),
+    )
+    .unwrap();
+    let source = "incipit { sit _ z ← complexus<fractus[1, 8, 23]>(1.0, 2.0) }";
+    let parsed = parse(lex_with_locale_pack(source, &pack));
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    let error = &parsed.errors[0];
+    assert_eq!(
+        error.diagnostic_id,
+        Some(radix_diagnostics::DiagnosticId::ComplexCallConstructorRetired)
+    );
+    assert!(
+        error.args.iter().any(|a| a.name == "replacement"
+            && a.value == "complexus<fractus[1, 8, 23]> { re ← …, im ← … }"),
+        "{:?}",
+        error.args
+    );
+}

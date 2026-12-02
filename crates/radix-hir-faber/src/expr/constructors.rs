@@ -379,12 +379,6 @@ impl crate::FaberCodegen<'_> {
         {
             return;
         }
-        if matches!(self.types.get(spec.target), Type::Complex(_))
-            && let HirExpressionKind::Tuple(items, None) = &spec.source.kind
-        {
-            self.write_complex_tuple_ctor(&rendered_target, items, env, writer);
-            return;
-        }
         // `∷` is a postfix cast, so its source must be emitted at unary strength.
         self.write_expr_prec_env(spec.source, 12, env, writer);
         writer.write(" ∷ ");
@@ -489,25 +483,6 @@ impl crate::FaberCodegen<'_> {
                 self.write_expr_prec_env(expr, 12, env, writer);
             }
         }
-    }
-
-    /// Emit positional complex construction `cf32(re, im)` from a `Verte` tuple source.
-    fn write_complex_tuple_ctor<S: KeywordSurface>(
-        &self,
-        rendered_target: &str,
-        items: &[HirExpression],
-        env: &EmitEnv<'_, S>,
-        writer: &mut CodeWriter,
-    ) {
-        writer.write(rendered_target);
-        writer.write("(");
-        for (idx, item) in items.iter().enumerate() {
-            if idx > 0 {
-                writer.write(", ");
-            }
-            self.write_expr_env(item, env, writer);
-        }
-        writer.write(")");
     }
 
     /// Emit JSON-style entries with colon separators, preserving input order.

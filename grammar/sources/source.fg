@@ -1004,7 +1004,7 @@ WORDS_SUGAR ::=
 @status capture-pending
 PAGES_SUGAR ::=
 
-# parser type-position identifier cf32 or cf64 (locale-invariant, type-position and call/braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token
+# parser type-position identifier cf32 or cf64 (locale-invariant, type-position and braced-constructor head only so value identifiers stay unreserved); long form complexus<f32> / complexus<f64> (en complex<f32> / complex<f64>); not a lexer token
 @status capture-pending
 COMPLEX_WIDTH_SUGAR ::=
 

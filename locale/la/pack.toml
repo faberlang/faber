@@ -8018,3 +8018,7 @@ help = "`{dum}` ex iteratione `{filum}` remove, aut probationem continuandi in i
 [diagnostics.E1829]
 message = "promissa errorifera servata vectorem erroris dilati in MIR nondum habent"
 help = "exspecta vocationem erroriferam directe donec vector promissi praesto sit"
+
+[diagnostics.E1830]
+message = "Constructor complexus per vocationem {form} abrogatus est."
+help = "Utere {replacement} potius."

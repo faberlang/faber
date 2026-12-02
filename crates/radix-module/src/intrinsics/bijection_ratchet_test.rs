@@ -280,7 +280,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         IntrinsicReceiver::Complex => vec![dtype(
             "complex",
             "cf64 r",
-            "sit cf64 r ← cf64(1.0, 2.0)",
+            "sit cf64 r ← cf64 { re ← 1.0, im ← 2.0 }",
             "",
             "",
             "0.0",

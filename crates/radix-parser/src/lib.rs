@@ -2686,6 +2686,10 @@ mod size_extent_test;
 mod implied_range_test;
 
 #[cfg(test)]
+#[path = "complex_constructor_retired_test.rs"]
+mod complex_constructor_retired_test;
+
+#[cfg(test)]
 #[path = "comparison_ascii_retired_test.rs"]
 mod comparison_ascii_retired_test;
 
