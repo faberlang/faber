@@ -8,15 +8,15 @@
 //! product.
 //!
 //! A transpose is resident when all of these hold:
-//! - it is a `TensorTranspose` call of exactly one unprojected kernel parameter, which no
-//!   statement writes, and its rank-2 result lands in an unprojected temp or non-parameter local;
+//! - it reads an unwritten kernel parameter, or a statically shaped local with one preceding
+//!   arithmetic collection definition in the same block; its result is a temp or local;
 //! - a temp is read either directly, or through one bare `Local <- Temp` forward into a
 //!   non-parameter local that nothing else writes (the `let` form);
 //! - the view (the temp, or that local) is read exactly once in the whole function, as the
 //!   right operand of a `TensorMatMul` whose left operand is rank 2, and never by a terminator.
 //!
 //! Anything else (a batched view, a view read twice or by an elementwise op, a transposed left
-//! operand, a computed source) is not resident and keeps its own transpose recipe. The queries
+//! operand) is not resident and keeps its own transpose recipe. The queries
 //! read MIR only; they do not change it, diagnose, or consult a target.
 
 use crate::read_analysis::{statement_read_slots, terminator_read_slots};
@@ -34,10 +34,10 @@ pub enum ResidentTransposeDestination {
     Local(MirLocalId),
 }
 
-/// One resident transpose: the parameter it reads and the slots that carry the view.
+/// One resident transpose: the buffer it reads and the slots that carry the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResidentTranspose {
-    /// The kernel parameter whose physical buffer the product reads out-major.
+    /// The local whose physical buffer the product reads out-major.
     pub source: MirLocalId,
     /// The transpose call's destination.
     pub destination: ResidentTransposeDestination,
@@ -102,6 +102,17 @@ pub fn resident_transposes(
     validation: &MirValidationContext<'_>,
 ) -> Vec<ResidentTranspose> {
     resident_transposes_by(function, |operand| is_rank2(function, operand, validation))
+        .into_iter()
+        .filter(|resident| {
+            is_param(function, resident.source)
+                || crate::local_ty::operand_ty(
+                    function,
+                    &MirOperand::Place(crate::MirPlace::local(resident.source)),
+                )
+                .and_then(|ty| crate::tensor_type::tensor_literal_dims(ty, validation).ok())
+                .is_some()
+        })
+        .collect()
 }
 
 /// The structural part of [`resident_transposes`], without the rank-2 type checks. Planning
@@ -184,7 +195,7 @@ pub fn is_resident_transpose_statement(
         .any(|resident| resident.is_view_statement(statement))
 }
 
-/// The structural part of the test for one transpose call: a parameter source nothing writes,
+/// The structural part of the test for one transpose call: an unwritten parameter or a single-definition computed source,
 /// an unprojected temp or local result, and at most one forward into a local nothing else writes.
 fn resident_candidate(
     function: &MirFunction,
@@ -212,8 +223,12 @@ fn resident_candidate(
         return None;
     };
     if !source_place.projections.is_empty()
-        || !is_param(function, source)
-        || writes_local(function, source, None)
+        || if is_param(function, source) {
+            writes_local(function, source, None)
+        } else {
+            !matches!(destination.base, MirPlaceBase::Local(_))
+                || !single_preceding_write(function, source, statement)
+        }
     {
         return None;
     }
@@ -267,6 +282,40 @@ fn resident_candidate(
         return None;
     }
     Some(resident)
+}
+
+// A computed buffer is safe only when its sole definition dominates the transpose
+// within the same block. Terminator writes and projected writes are not definitions.
+fn single_preceding_write(
+    function: &MirFunction,
+    source: MirLocalId,
+    transpose: &MirStatement,
+) -> bool {
+    let mut definition = None;
+    let mut use_site = None;
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if matches!(&block.terminator.kind, crate::MirTerminatorKind::TryCall { destination: Some(place), .. } if place.base == MirPlaceBase::Local(source))
+        {
+            return false;
+        }
+        for (index, statement) in block.statements.iter().enumerate() {
+            if std::ptr::eq(statement, transpose) {
+                use_site = Some((block_index, index));
+            }
+            if let Some(place) = crate::read_analysis::statement_destination_place(statement)
+                && place.base == MirPlaceBase::Local(source)
+            {
+                if !place.projections.is_empty()
+                    || definition.is_some()
+                    || !matches!(&statement.kind, MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Collection(op), .. }, .. } if matches!(op, MirCollectionOp::TensorAdd | MirCollectionOp::TensorSub | MirCollectionOp::TensorMul | MirCollectionOp::TensorDiv))
+                {
+                    return false;
+                }
+                definition = Some((block_index, index));
+            }
+        }
+    }
+    matches!((definition, use_site), (Some((a, x)), Some((b, y))) if a == b && x < y)
 }
 
 fn is_param(function: &MirFunction, local: MirLocalId) -> bool {
