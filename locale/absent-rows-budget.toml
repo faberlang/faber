@@ -204,15 +204,16 @@
 # from all 13 packs; +10 each for E1813..E1817 (ParamWordsArity, ParamPagesArity,
 # WordsPagesAngleSyntaxRetired, ParamWordsExtentNotStatic, ParamPagesExtentNotStatic;
 # message + help each) carried by en/la while translated packs budget absent rows.
+# E1820: failable promise discard message and help.
 [budget]
-ar = 334
-hi = 334
-"th-TH" = 334
-vi = 334
-"zh-Hans" = 334
-"zh-Hant" = 334
-es = 334
-"pt-BR" = 334
-de = 334
-fr = 334
-ru = 334
+ar = 336
+hi = 336
+"th-TH" = 336
+vi = 336
+"zh-Hans" = 336
+"zh-Hant" = 336
+es = 336
+"pt-BR" = 336
+de = 336
+fr = 336
+ru = 336

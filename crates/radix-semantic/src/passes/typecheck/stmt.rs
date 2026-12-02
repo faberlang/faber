@@ -1080,6 +1080,16 @@ impl TypeChecker<'_> {
                 } else {
                     self.check_expr(expr)
                 };
+                if matches!(
+                    self.types.get(self.resolve_inferred_type(expr_ty)),
+                    Type::PromiseFailable(..)
+                ) {
+                    self.error_id(
+                        SemanticErrorKind::TypeMismatch,
+                        radix_diagnostics::DiagnosticId::FailablePromiseDropped,
+                        expr.span,
+                    );
+                }
                 // An `adfirma` whose condition narrows a binding holds
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.

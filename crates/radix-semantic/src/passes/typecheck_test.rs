@@ -1852,3 +1852,24 @@ incipit {
         .count();
     assert_eq!(spelled, 6, "each typed zero records its authored type");
 }
+
+#[test]
+fn discarded_failable_promise_statements_are_errors() {
+    for case in [
+        include_str!(
+            "../../../../corpus/behavior/typecheck/rejects-discarded-failable-promise/main.fab"
+        ),
+        include_str!(
+            "../../../../corpus/behavior/typecheck/rejects-hole-failable-promise/main.fab"
+        ),
+    ] {
+        let source = case.split_once("+++ faber\n").unwrap().1;
+        let diagnostics = compile_and_diagnostics(source);
+        let errors: Vec<_> = diagnostics.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(errors.len(), 1, "{diagnostics:?}");
+        assert_eq!(
+            errors[0].diagnostic_id,
+            Some(radix_diagnostics::DiagnosticId::FailablePromiseDropped)
+        );
+    }
+}

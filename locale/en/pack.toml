@@ -8303,3 +8303,7 @@ help = "use an integer literal for the indexed tensor axis"
 [diagnostics.E1819]
 message = "`{spelling}` is retired as the NaN value spelling"
 help = "write `NaN`; the NaN value is spelled `NaN` in every locale pack"
+
+[diagnostics.E1820]
+message = "a failable promise cannot be silently discarded"
+help = "await, return, or pass on the promise"

@@ -1997,6 +1997,7 @@ define_diagnostic_registry! {
     (ParamPagesExtentNotStatic, "E1817", Error),
     (IndexedAxisNotConstant, "E1818", Error),
     (RetiredNanValueSpelling, "E1819", Error),
+    (FailablePromiseDropped, "E1820", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),
