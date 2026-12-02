@@ -1,5 +1,6 @@
 //! Authored discipline collection and callable contract tables.
 
+use super::fixed_point::{CallableDisciplineReport, CallableKey};
 use crate::{Resolver, TypeId};
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitor, walk_expr, walk_item, walk_method};
@@ -211,3 +212,41 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
 
     contracts
 }
+
+/// Apply settled local static facts without changing authored or imported contracts.
+#[allow(dead_code)]
+pub(super) fn apply_settled(
+    contracts: &mut CallableContracts,
+    hir: &HirModule,
+    report: &CallableDisciplineReport,
+) {
+    for item in &hir.items {
+        match &item.kind {
+            HirItemKind::Function(func) if !func.is_static => {
+                if let Some(fact) = report.get(&CallableKey::Function(item.def_id))
+                    && let Some(contract) = contracts.functions.get_mut(&item.def_id)
+                {
+                    contract.is_static = fact.settled.is_static;
+                }
+            }
+            HirItemKind::Struct(struct_item) => {
+                for method in &struct_item.methods {
+                    if !method.func.is_static
+                        && let Some(fact) =
+                            report.get(&CallableKey::Method(item.def_id, method.func.name))
+                        && let Some(contract) = contracts
+                            .struct_methods
+                            .get_mut(&(item.def_id, method.func.name))
+                    {
+                        contract.is_static = fact.settled.is_static;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "signatures_test.rs"]
+mod tests;

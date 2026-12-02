@@ -829,3 +829,18 @@ functio media(numerus n) → textus { redde alloca(n) }
         format!("{chain}\nfunctio voca(numerus n) generis → textus {{ redde media(n) }}\n");
     assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
 }
+
+#[test]
+fn unlabeled_method_allocating_chain_is_refused_by_static_caller() {
+    let chain = r#"
+genus Faber {
+    functio alloca(numerus n) → textus { redde "n=§"(n) }
+    functio media(Faber other, numerus n) → textus { redde other.alloca(n) }
+}
+"#;
+    assert_accepts_la(chain);
+    let source = format!(
+        "{chain}\nfunctio voca(Faber f, numerus n) generis → textus {{ redde f.media(f, n) }}\n"
+    );
+    assert_has_only_id_la(&source, DiagnosticId::StaticCallForbidden);
+}
