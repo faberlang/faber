@@ -180,6 +180,278 @@ fn genus_metadata_covers_alias_fields_accepted_by_shared_layout() {
     );
 }
 
+#[test]
+fn genus_metadata_resolves_size_generic_tensor_fields() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+        MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+    };
+    use radix_types::{AppliedArg, DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("N");
+    let data = interner.intern("data");
+    let bias = interner.intern("bias");
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let size_param = types.intern_index(IndexExpr::Param(n));
+    let declared = MirType::semantic(types.tensor_with_shape(f32_ty, size_param));
+    let def = DefId(90_101);
+    let base = types.intern(Type::Struct(def));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let four_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(four)]));
+    let eight_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(eight)]));
+    let alias = types.intern(Type::Alias(DefId(90_102), eight_ty));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let params = handroll::FxHashMap::from_iter([(def, vec![n])]);
+    let fields = handroll::FxHashMap::from_iter([(
+        def,
+        handroll::FxHashMap::from_iter([(data, declared), (bias, MirType::semantic(f32_ty))]),
+    )]);
+    radix_mir::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialize fields");
+    let mut context = MirValidationContext::new(&types);
+    context.struct_type_params = params;
+    context.struct_fields = fields;
+    context.struct_field_order.insert(def, vec![data, bias]);
+    let function = MirFunctionId(71);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: function,
+            source: None,
+            name: None,
+            params: [four_ty, alias, f32_ty]
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| MirParam {
+                    local: MirLocalId(u32::try_from(i).unwrap()),
+                    name: None,
+                    ty: MirType::semantic(ty),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                })
+                .collect(),
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: void,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, context).expect("MIR validates");
+    let specs = genus_cell_specs(&validated, &handroll::FxHashSet::from_iter([function]));
+    let row = &specs[&function.0];
+    for spec in &row[..2] {
+        let spec = spec.as_ref().expect("specialized genus metadata");
+        assert_eq!(spec.def, def);
+        assert_eq!(
+            spec.fields,
+            vec![
+                (data, abi::TAG_TENSOR as i32),
+                (bias, abi::TAG_FLOAT32 as i32)
+            ]
+        );
+    }
+    assert!(row[2].is_none(), "scalar parameters are not genus values");
+}
+
+#[test]
+fn genus_metadata_refuses_conflicting_specialized_field_schemas() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+        MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+    };
+    use radix_types::{AppliedArg, DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("N");
+    let data = interner.intern("data");
+    let bias = interner.intern("bias");
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let size_param = types.intern_index(IndexExpr::Param(n));
+    let declared = MirType::semantic(types.intern(Type::Vector(f32_ty, size_param)));
+    let def = DefId(90_101);
+    let base = types.intern(Type::Struct(def));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let four_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(four)]));
+    let eight_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(eight)]));
+    let alias = types.intern(Type::Alias(DefId(90_102), eight_ty));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let params = handroll::FxHashMap::from_iter([(def, vec![n])]);
+    let fields = handroll::FxHashMap::from_iter([(
+        def,
+        handroll::FxHashMap::from_iter([(data, declared), (bias, MirType::semantic(f32_ty))]),
+    )]);
+    radix_mir::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialize fields");
+    let mut context = MirValidationContext::new(&types);
+    context.struct_type_params = params;
+    context.struct_fields = fields;
+    context.struct_field_order.insert(def, vec![data, bias]);
+    let function = MirFunctionId(71);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: function,
+            source: None,
+            name: None,
+            params: [four_ty, alias, f32_ty]
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| MirParam {
+                    local: MirLocalId(u32::try_from(i).unwrap()),
+                    name: None,
+                    ty: MirType::semantic(ty),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                })
+                .collect(),
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: void,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, context).expect("MIR validates");
+    let specs = genus_cell_specs(&validated, &handroll::FxHashSet::from_iter([function]));
+    let row = &specs[&function.0];
+    let first = row[0].as_ref().expect("first vector schema");
+    assert!(matches!(
+        first.field_kinds[0],
+        GenusFieldKind::Vector { lanes: 4, .. }
+    ));
+    assert!(
+        row[1].is_none(),
+        "a different vector width cannot reuse the first schema"
+    );
+    assert!(row[2].is_none(), "scalar parameters are not genus values");
+}
+
+#[test]
+fn rejected_genus_schema_does_not_poison_later_specialization() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+        MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+    };
+    use radix_types::{AppliedArg, DefId, IndexExpr, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let n = interner.intern("N");
+    let data = interner.intern("data");
+    let nested = interner.intern("nested");
+    let unsupported = interner.intern("unsupported");
+    let f32_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let size = types.intern_index(IndexExpr::Param(n));
+    let vector = MirType::semantic(types.intern(Type::Vector(f32_ty, size)));
+    let inner = DefId(90_201);
+    let outer = DefId(90_202);
+    let base = types.intern(Type::Struct(inner));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let four_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(four)]));
+    let eight_ty = types.intern(Type::Applied(base, vec![AppliedArg::Size(eight)]));
+    let outer_ty = types.intern(Type::Struct(outer));
+    let void = MirType::semantic(types.primitive(Primitive::Void));
+    let params = handroll::FxHashMap::from_iter([(inner, vec![n])]);
+    let fields = handroll::FxHashMap::from_iter([
+        (inner, handroll::FxHashMap::from_iter([(data, vector)])),
+        (
+            outer,
+            handroll::FxHashMap::from_iter([
+                (nested, MirType::semantic(four_ty)),
+                (unsupported, void),
+            ]),
+        ),
+    ]);
+    radix_mir::class_param::materialize_applied_class_fields(&mut types, &params, &fields)
+        .expect("materialize fields");
+    let mut context = MirValidationContext::new(&types);
+    context.struct_type_params = params;
+    context.struct_fields = fields;
+    context.struct_field_order.insert(inner, vec![data]);
+    context
+        .struct_field_order
+        .insert(outer, vec![nested, unsupported]);
+    let function = MirFunctionId(72);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: function,
+            source: None,
+            name: None,
+            params: [outer_ty, eight_ty, eight_ty]
+                .into_iter()
+                .enumerate()
+                .map(|(i, ty)| MirParam {
+                    local: MirLocalId(u32::try_from(i).unwrap()),
+                    name: None,
+                    ty: MirType::semantic(ty),
+                    mode: MirParamMode::Owned,
+                    span: Span::default(),
+                })
+                .collect(),
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: void,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, context).expect("MIR validates");
+    let specs = genus_cell_specs(&validated, &handroll::FxHashSet::from_iter([function]));
+    let row = &specs[&function.0];
+    assert!(row[0].is_none(), "unsupported outer schema remains refused");
+    for slot in &row[1..] {
+        let spec = slot.as_ref().expect("independent eight-lane schema");
+        assert!(matches!(
+            spec.field_kinds[0],
+            GenusFieldKind::Vector { lanes: 8, .. }
+        ));
+    }
+}
+
 /// A kernel program that checks its own result: it completes only if the kernel ran and the host
 /// half read its output, and it aborts on a wrong value, so no output needs capturing.
 /// The kernel is a lane kernel the native CPU lane compiler accepts, so the device session opens.

@@ -1495,7 +1495,7 @@ struct BridgeState {
     blocks: blocks::BlockStack,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum GenusFieldKind {
     Scalar {
         cell_tag: i32,
@@ -1518,7 +1518,7 @@ pub(super) enum GenusFieldKind {
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
 /// fields with the ABI cell tag and structural carrier each field carries, so the bridge can
 /// rebuild the runner struct value from a runtime record handle and encode mutable structs back.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct GenusCellSpec {
     /// The struct definition the rebuilt value names.
     def: radix::module::hir::DefId,
@@ -1666,9 +1666,9 @@ fn genus_field_tag_and_kind(
             let list_tag = i32::try_from(abi::TAG_LIST).ok()?;
             Some((list_tag, GenusFieldKind::Array { lane_tag, len }))
         }
-        Type::Struct(def) => {
-            let def = *def;
-            build_struct_genus_spec(validated, interner, def, genus_defs, visiting)?;
+        Type::Struct(_) | Type::Applied(..) => {
+            let def = radix_mir::class_param::struct_def_of_type(ty, validated.validation())?;
+            build_struct_genus_spec(validated, interner, ty, genus_defs, visiting)?;
             let struct_tag = i32::try_from(abi::TAG_STRUCT).ok()?;
             Some((struct_tag, GenusFieldKind::Struct(def)))
         }
@@ -1696,27 +1696,26 @@ fn genus_field_tag_and_kind(
 fn build_struct_genus_spec(
     validated: &radix_mir::ValidatedMir<'_>,
     interner: Option<&radix::module::lexer::Interner>,
-    def: radix::module::hir::DefId,
+    ty: MirType,
     genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
     visiting: &mut handroll::FxHashSet<radix::module::hir::DefId>,
 ) -> Option<GenusCellSpec> {
-    if let Some(existing) = genus_defs.get(&def) {
-        return Some(existing.clone());
-    }
+    let applied = radix_mir::class_param::applied_class_of_type(ty, validated.validation())?;
+    let def = applied.def_id;
     if !visiting.insert(def) {
         return None;
     }
     let context = validated.validation();
-    let order = context.struct_field_order.get(&def)?;
-    let struct_fields = context.struct_fields.get(&def)?;
-    let mut fields = Vec::with_capacity(order.len());
-    let mut field_names = Vec::with_capacity(order.len());
-    let mut field_kinds = Vec::with_capacity(order.len());
-    for &field in order {
-        let Some(&ty) = struct_fields.get(&field) else {
-            visiting.remove(&def);
-            return None;
-        };
+    let Some(instantiated_fields) =
+        radix_mir::class_param::applied_class_field_types(applied, context)
+    else {
+        visiting.remove(&def);
+        return None;
+    };
+    let mut fields = Vec::with_capacity(instantiated_fields.len());
+    let mut field_names = Vec::with_capacity(instantiated_fields.len());
+    let mut field_kinds = Vec::with_capacity(instantiated_fields.len());
+    for (field, ty) in instantiated_fields {
         let Some((tag, kind)) =
             genus_field_tag_and_kind(validated, interner, ty, genus_defs, visiting)
         else {
@@ -1744,7 +1743,13 @@ fn build_struct_genus_spec(
         field_names,
         field_kinds,
     };
-    genus_defs.insert(def, spec.clone());
+    if let Some(existing) = genus_defs.get(&def) {
+        if existing != &spec {
+            return None;
+        }
+    } else {
+        genus_defs.insert(def, spec.clone());
+    }
     Some(spec)
 }
 
@@ -1860,9 +1865,6 @@ fn genus_cell_specs_with_defs(
     genus_defs: &mut handroll::FxHashMap<radix::module::hir::DefId, GenusCellSpec>,
 ) -> std::collections::BTreeMap<u32, Vec<Option<GenusCellSpec>>> {
     use radix_mir::MirParamMode;
-    use radix_types::Type;
-    let context = validated.validation();
-    let table = context.types.as_table();
     let mut specs = std::collections::BTreeMap::new();
     let mut visiting = handroll::FxHashSet::default();
     for function in &validated.program().functions {
@@ -1877,14 +1879,20 @@ fn genus_cell_specs_with_defs(
         let mut row = Vec::with_capacity(params.len());
         let mut any = false;
         for param in &params {
-            let resolved = peel_genus_aliases(table, param.ty.semantic_id());
-            let spec = match table.get(resolved) {
-                Type::Struct(def) => {
-                    visiting.clear();
-                    build_struct_genus_spec(validated, interner, *def, genus_defs, &mut visiting)
-                }
-                _ => None,
-            };
+            visiting.clear();
+            // A failed outer schema may already have registered nested schemas. Do not let
+            // those partial registrations reject a later, otherwise valid specialization.
+            let mut candidate_defs = genus_defs.clone();
+            let spec = build_struct_genus_spec(
+                validated,
+                interner,
+                param.ty,
+                &mut candidate_defs,
+                &mut visiting,
+            );
+            if spec.is_some() {
+                *genus_defs = candidate_defs;
+            }
             any |= spec.is_some();
             row.push(spec);
         }
