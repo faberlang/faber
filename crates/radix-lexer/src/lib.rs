@@ -44,6 +44,10 @@ pub mod string_literal;
 #[path = "regex_literal_census_test.rs"]
 mod regex_literal_census_tests;
 
+#[cfg(test)]
+#[path = "range_word_census_test.rs"]
+mod range_word_census_tests;
+
 use std::collections::HashMap;
 
 /// Unified deprecated/retired operator glyph table and edition classifier.
