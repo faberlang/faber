@@ -141,3 +141,108 @@ fn byte_view_conversion_helpers_decode_and_copy_only_the_window() {
     let empty_copy = unsafe { __faber_clif_v1_byte_view_bytes(arena, empty, 0) };
     assert!(unsafe { &*empty_copy }.items.is_empty());
 }
+
+#[test]
+fn list_sorted_fast_path_matches_element_order_for_scalars_and_preserves_source() {
+    let arena = crate::test_arena_ptr();
+
+    // Empty and single-element lists return fresh copies without mutating source.
+    let empty = list_new_from(arena, &[]);
+    let empty_sorted = unsafe { __faber_clif_v1_list_sorted(arena, empty) };
+    assert_ne!(empty_sorted, empty);
+    assert!(unsafe { &*empty_sorted }.items.is_empty());
+
+    let single = list_new_from(arena, &[(TAG_INT, 42)]);
+    let single_sorted = unsafe { __faber_clif_v1_list_sorted(arena, single) };
+    assert_ne!(single_sorted, single);
+    assert_eq!(
+        unsafe { &*single_sorted }.items.as_slice(),
+        &[(TAG_INT, 42)]
+    );
+
+    // Signed integers including extremes and duplicates.
+    let ints = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 7),
+            (TAG_INT, i64::MIN),
+            (TAG_INT, 0),
+            (TAG_INT, i64::MAX),
+            (TAG_INT, -1),
+            (TAG_INT, 7),
+        ],
+    );
+    let sorted_ints = unsafe { __faber_clif_v1_list_sorted(arena, ints) };
+    assert_eq!(
+        unsafe { &*sorted_ints }.items.as_slice(),
+        &[
+            (TAG_INT, i64::MIN),
+            (TAG_INT, -1),
+            (TAG_INT, 0),
+            (TAG_INT, 7),
+            (TAG_INT, 7),
+            (TAG_INT, i64::MAX),
+        ]
+    );
+    // Source list remains unmodified.
+    assert_eq!(unsafe { &*ints }.items.as_slice()[0], (TAG_INT, 7));
+
+    // Unsigned integers order above i64::MAX (where signed bit is set).
+    let unsigned = list_new_from(
+        arena,
+        &[
+            (TAG_U64, 5),
+            (TAG_U64, -1),
+            (TAG_U64, 0),
+            (TAG_U64, i64::MIN),
+            (TAG_U64, i64::MAX),
+        ],
+    );
+    let sorted_unsigned = unsafe { __faber_clif_v1_list_sorted(arena, unsigned) };
+    assert_eq!(
+        unsafe { &*sorted_unsigned }.items.as_slice(),
+        &[
+            (TAG_U64, 0),
+            (TAG_U64, 5),
+            (TAG_U64, i64::MAX),
+            (TAG_U64, i64::MIN),
+            (TAG_U64, -1),
+        ]
+    );
+
+    // IEEE 754 totalOrder: -NaN < -inf < -1.0 < -0.0 < +0.0 < +1.0 < +inf < +NaN.
+    let neg_nan = (-f64::NAN).to_bits().cast_signed();
+    let pos_nan = f64::NAN.to_bits().cast_signed();
+    let neg_inf = f64::NEG_INFINITY.to_bits().cast_signed();
+    let pos_inf = f64::INFINITY.to_bits().cast_signed();
+    let neg_one = (-1.0_f64).to_bits().cast_signed();
+    let pos_one = 1.0_f64.to_bits().cast_signed();
+    let neg_zero = (-0.0_f64).to_bits().cast_signed();
+    let pos_zero = 0.0_f64.to_bits().cast_signed();
+    let float_cells = [
+        (TAG_FLOAT, pos_nan),
+        (TAG_FLOAT, pos_zero),
+        (TAG_FLOAT, neg_one),
+        (TAG_FLOAT, pos_inf),
+        (TAG_FLOAT, neg_zero),
+        (TAG_FLOAT, neg_nan),
+        (TAG_FLOAT, pos_one),
+        (TAG_FLOAT, neg_inf),
+    ];
+    let floats = list_new_from(arena, &float_cells);
+    let sorted_floats = unsafe { __faber_clif_v1_list_sorted(arena, floats) };
+    let mut expected_floats = float_cells.to_vec();
+    expected_floats.sort_by(|a, b| element_order(a.0, a.1, b.1));
+    assert_eq!(
+        unsafe { &*sorted_floats }.items.as_slice(),
+        expected_floats.as_slice()
+    );
+
+    // Mixed-tag lists fall back cleanly to element_order without dropping tags.
+    let mixed = list_new_from(arena, &[(TAG_INT, 10), (TAG_BOOL, 0), (TAG_INT, 2)]);
+    let sorted_mixed = unsafe { __faber_clif_v1_list_sorted(arena, mixed) };
+    assert_eq!(
+        unsafe { &*sorted_mixed }.items.as_slice(),
+        &[(TAG_BOOL, 0), (TAG_INT, 2), (TAG_INT, 10)]
+    );
+}

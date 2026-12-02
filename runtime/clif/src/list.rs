@@ -10,7 +10,8 @@ use crate::numeric::return_wide;
 use crate::text::{text_bytes, text_new};
 use crate::values::{
     Present, TAG_BITS, TAG_BOOL, TAG_FLOAT, TAG_INT, TAG_LIST, TAG_U64, TAG_WIDE_BITS,
-    TAG_WIDE_INT, element_equal, element_order, is_float_tag, list_text_in, present_box,
+    TAG_WIDE_INT, element_equal, element_order, is_bits_tag, is_float_tag, list_text_in,
+    present_box,
 };
 use crate::wide_limbs::{
     append_to_storage, rebase_wide_ptr, try_overwrite_in_place, wide_handle_words,
@@ -894,6 +895,89 @@ pub unsafe extern "C" fn __faber_clif_v1_list_compare(
     list_order(unsafe { list_ref(left) }, unsafe { list_ref(right) }) as i64
 }
 
+/// Order-preserving involution mapping IEEE 754 `f64` bit patterns to signed
+/// `i64` keys matching [`f64::total_cmp`].
+#[inline]
+const fn float_total_order_key(bits: i64) -> i64 {
+    bits ^ ((bits >> 63).cast_unsigned() >> 1).cast_signed()
+}
+
+fn list_from_tag_and_values<T: Copy>(
+    arena: *const Arena,
+    tag: i32,
+    values: &[T],
+    to_bits: impl Fn(T) -> i64,
+) -> *mut List {
+    let mut items = ArenaBuf::<(i32, i64)>::with_capacity(arena, values.len());
+    // SAFETY: `items` was allocated with capacity for `values.len()` elements.
+    unsafe {
+        for (slot, &value) in values.iter().enumerate() {
+            items.items.add(slot).write((tag, to_bits(value)));
+        }
+    }
+    items.length = values.len();
+    arena.put(List {
+        items,
+        wide_storage: ArenaBuf::new(),
+    })
+}
+
+/// Fast path for homogeneous scalar lists: sort compact 8-byte payloads without
+/// per-comparison tag dispatch, then write the tagged cells directly into the
+/// destination arena buffer without staging a second `(i32, i64)` vector.
+fn try_sort_homogeneous_scalars(arena: *const Arena, src: &[(i32, i64)]) -> Option<*mut List> {
+    let first_tag = src.first()?.0;
+    if first_tag == TAG_INT || first_tag == TAG_BOOL {
+        let mut values = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            values.push(bits);
+        }
+        values.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &values,
+            |bits| bits,
+        ));
+    }
+    if first_tag == TAG_U64 || is_bits_tag(first_tag) {
+        let mut values = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            values.push(bits.cast_unsigned());
+        }
+        values.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &values,
+            u64::cast_signed,
+        ));
+    }
+    if is_float_tag(first_tag) {
+        let mut keys = Vec::with_capacity(src.len());
+        for &(tag, bits) in src {
+            if tag != first_tag {
+                return None;
+            }
+            keys.push(float_total_order_key(bits));
+        }
+        keys.sort_unstable();
+        return Some(list_from_tag_and_values(
+            arena,
+            first_tag,
+            &keys,
+            float_total_order_key,
+        ));
+    }
+    None
+}
+
 /// An ascending sorted copy.
 ///
 /// # Safety
@@ -904,7 +988,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted(
     arena: *const Arena,
     list: *const List,
 ) -> *mut List {
-    let mut items = unsafe { list_ref(list) }.items.as_slice().to_vec();
+    let src = unsafe { list_ref(list) }.items.as_slice();
+    if src.len() <= 1 {
+        return list_new_from(arena, src);
+    }
+    if let Some(sorted) = try_sort_homogeneous_scalars(arena, src) {
+        return sorted;
+    }
+    let mut items = src.to_vec();
     items.sort_by(|a, b| element_order(a.0, a.1, b.1));
     list_new_from(arena, &items)
 }
