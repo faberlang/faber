@@ -1329,6 +1329,119 @@ fn generate_go_from_analyzed(
         reads.found
     }
 
+    /// Leading run-time size parameters of imported `module.member` callees,
+    /// computed from each carried provider's own HIR so the consumer's call
+    /// fills the same leading slots the provider's declaration emits. Facts
+    /// are keyed in the consumer's identity space; a missing edge, member, or
+    /// function keeps the conservative `go_size_value_unbound` decline.
+    #[cfg(feature = "hir-go")]
+    fn go_imported_runtime_size_params(
+        analysis: &dyn CodegenAnalysis,
+        hir: &HirModule,
+    ) -> handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String)>> {
+        use crate::hir::HirExpressionKind;
+        use crate::hir::HirItemKind;
+        use crate::hir::visit::{HirVisitor, walk_program};
+
+        // Import specifier of each namespace path def, in consumer identity space.
+        let module_paths: handroll::FxHashMap<crate::hir::DefId, crate::lexer::Symbol> = hir
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                HirItemKind::Import(import) if !import.selective && import.target.is_none() => Some(
+                    import
+                        .items
+                        .iter()
+                        .map(move |import_item| (import_item.def_id, import.path)),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+
+        /// Inspect call sites in consumer identity space, never provider-owned HIR IDs.
+        struct Reads<'u> {
+            analysis: &'u dyn CodegenAnalysis,
+            module_paths: &'u handroll::FxHashMap<crate::hir::DefId, crate::lexer::Symbol>,
+            found: handroll::FxHashMap<(crate::hir::DefId, crate::lexer::Symbol), Vec<(usize, String)>>,
+        }
+        impl Reads<'_> {
+            /// Only a resolved module path with an interface function carries
+            /// provider size facts.
+            fn note(&mut self, object: &crate::hir::HirExpression, member: crate::lexer::Symbol) {
+                if let HirExpressionKind::Path(module) = &object.kind
+                    && let Some(path) = self.module_paths.get(module).copied()
+                    && let Some(namespace) = self.analysis.resolver().get_symbol(*module)
+                    && namespace.kind == crate::semantic::SymbolKind::Module
+                    && self
+                        .analysis
+                        .resolver()
+                        .namespace_file_function_canonical(namespace.name, member)
+                        .is_some()
+                    && let Some(sizes) = go_provider_size_params(self.analysis, path, namespace.name, member)
+                {
+                    self.found.insert((*module, member), sizes);
+                }
+            }
+        }
+        impl HirVisitor for Reads<'_> {
+            fn visit_expr(&mut self, expr: &crate::hir::HirExpression) {
+                match &expr.kind {
+                    HirExpressionKind::Call(callee, ..) => {
+                        if let HirExpressionKind::Field(object, member) = &callee.kind {
+                            self.note(object, *member);
+                        }
+                    }
+                    HirExpressionKind::MethodCall(receiver, method, ..) => {
+                        self.note(receiver, *method);
+                    }
+                    _ => {}
+                }
+                crate::hir::visit::walk_expr(self, expr);
+            }
+        }
+        let mut reads = Reads { analysis, module_paths: &module_paths, found: handroll::FxHashMap::default() };
+        walk_program(&mut reads, hir);
+        reads.found
+    }
+
+    /// The leading size parameters one carried provider's exported function
+    /// takes, computed from the provider's own HIR. Kernels keep their
+    /// decline; a missing edge or member contributes no facts, and names stay
+    /// owned because the two units intern independently.
+    #[cfg(feature = "hir-go")]
+    fn go_provider_size_params(
+        analysis: &dyn CodegenAnalysis,
+        import_path: crate::lexer::Symbol,
+        namespace: crate::lexer::Symbol,
+        member: crate::lexer::Symbol,
+    ) -> Option<Vec<(usize, String)>> {
+        let provider = match analysis.provider(analysis.interner().resolve(import_path))? {
+            CodegenProvider::Unit(unit) => unit,
+            CodegenProvider::Failed { .. } => return None,
+        };
+        let canonical = analysis
+            .resolver()
+            .imported_export_canonical_name(namespace, member);
+        let canonical = analysis.interner().resolve(canonical);
+        for item in &provider.hir().items {
+            let crate::hir::HirItemKind::Function(func) = &item.kind else {
+                continue;
+            };
+            if func.is_kernel || provider.interner().resolve(func.name) != canonical {
+                continue;
+            }
+            let sizes = radix_hir_go::unbound_size_param_descriptors(provider.types(), func);
+            return (!sizes.is_empty()).then_some(
+                sizes
+                    .into_iter()
+                    .map(|(index, name)| (index, provider.interner().resolve(name).to_owned()))
+                    .collect(),
+            );
+        }
+        None
+    }
+
     fn go_imported_comparable_params(
         analysis: &dyn CodegenAnalysis,
         hir: &HirModule,
@@ -1406,6 +1519,7 @@ fn generate_go_from_analyzed(
     }
     r#gen.set_imported_failable_members(go_imported_failable_members(analysis, hir));
     r#gen.set_imported_function_sigs(go_imported_function_sigs(analysis, hir));
+    r#gen.set_imported_runtime_size_params(go_imported_runtime_size_params(analysis, hir));
     register_go_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
     let mut statics = handroll::FxHashMap::default();
     let mut imported_structs = Vec::new();
