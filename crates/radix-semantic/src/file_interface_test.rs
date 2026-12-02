@@ -221,7 +221,7 @@ fn twin_sig(types: &mut TypeTable, interner: &mut Interner) -> FuncSig {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }
@@ -343,7 +343,7 @@ fn async_callable_import_wraps_return_in_promise_failable() {
         is_generator: false,
         eligibility: None,
         device: None,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -386,7 +386,7 @@ fn async_generator_callable_import_wraps_return_in_async_cursor() {
         is_generator: true,
         eligibility: None,
         device: None,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -426,7 +426,7 @@ fn generator_callable_import_wraps_return_in_array() {
         is_generator: true,
         eligibility: None,
         device: None,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -768,7 +768,7 @@ fn callable_snapshot_keeps_nominal_type_param_constraint() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -822,7 +822,7 @@ fn callable_import_resolves_nominal_type_param_constraint() {
         is_generator: false,
         eligibility: None,
         device: None,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -859,7 +859,7 @@ fn callable_float_type_param_constraint_round_trips() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -1080,7 +1080,7 @@ fn ordinary_eligibility_contract_rejects_missing_body_and_wrong_signature() {
             proof: InterfaceEligibilityProof::ScalarF32V1,
             body: InterfaceBodyChannel::Source,
         }),
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -1124,7 +1124,7 @@ fn via_policy_domain_round_trips_through_the_interface() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };

@@ -152,7 +152,7 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -171,7 +171,7 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -192,7 +192,7 @@ fn function_type_join_uses_contravariant_params() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     });
@@ -240,7 +240,7 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
     let mut types = TypeTable::new();
     let resolver = Resolver::new();
     let number = types.primitive(Primitive::Int);
-    let mut sig = |is_free, is_pure| {
+    let mut sig = |is_capturing, is_pure| {
         types.function(FuncSig {
             type_params: vec![],
             params: vec![ParamType {
@@ -253,27 +253,27 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
             err: None,
             is_async: false,
             is_generator: false,
-            is_free,
+            is_capturing,
             is_pure,
             is_readonly: false,
         })
     };
-    let free_pure = sig(true, true);
-    let capturing_pure = sig(false, true);
-    let free_impure = sig(true, false);
-    let capturing_impure = sig(false, false);
+    let free_pure = sig(false, true);
+    let capturing_pure = sig(true, true);
+    let free_impure = sig(false, false);
+    let capturing_impure = sig(true, false);
     let mut checker = TypeChecker::new(&resolver, &mut types, None, Target::HirRust);
     let span = radix_lexer::Span::default();
 
-    for (a, b, expected_free, expected_pure) in [
-        (free_pure, capturing_pure, false, true),
-        (capturing_pure, free_pure, false, true),
-        (free_pure, free_impure, true, false),
-        (free_impure, free_pure, true, false),
-        (capturing_pure, free_impure, false, false),
-        (free_impure, capturing_pure, false, false),
-        (free_pure, free_pure, true, true),
-        (capturing_impure, capturing_impure, false, false),
+    for (a, b, expected_capturing, expected_pure) in [
+        (free_pure, capturing_pure, true, true),
+        (capturing_pure, free_pure, true, true),
+        (free_pure, free_impure, false, false),
+        (free_impure, free_pure, false, false),
+        (capturing_pure, free_impure, true, false),
+        (free_impure, capturing_pure, true, false),
+        (free_pure, free_pure, false, true),
+        (capturing_impure, capturing_impure, true, false),
     ] {
         let joined = checker.unify_join(a, b, span, "test");
         assert!(
@@ -284,7 +284,7 @@ fn function_qualifier_join_keeps_only_shared_guarantees() {
         let joined = checker.resolve_inferred_type(joined);
         assert!(
             matches!(checker.types.get(joined), Type::Func(sig)
-                if sig.is_free == expected_free && sig.is_pure == expected_pure),
+                if sig.is_capturing == expected_capturing && sig.is_pure == expected_pure),
             "unexpected callable join: {:?}",
             checker.types.get(joined),
         );
@@ -315,7 +315,7 @@ fn function_unify_rejects_params_differing_only_in_sponte() {
             err: None,
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         })
@@ -368,7 +368,7 @@ fn occurs_in_detects_var_in_type_param_constraints() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -402,7 +402,7 @@ fn occurs_in_ignores_any_constraint() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };

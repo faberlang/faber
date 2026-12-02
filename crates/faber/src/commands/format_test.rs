@@ -2581,8 +2581,8 @@ fn warning_only_exemplars_format_with_full_output() {
             "format/reference-purus.format.expected",
         ),
         (
-            "reference/modifier/free-pure/free-pure.fab",
-            "format/modifier-free-pure.format.expected",
+            "reference/modifier/capture-pure/capture-pure.fab",
+            "format/modifier-capture-pure.format.expected",
         ),
     ] {
         let path = example_path(example);
@@ -2781,22 +2781,22 @@ fn target_bound_import_exemplars_format_without_a_target() {
 /// fixture is a widened document rather than the cited exemplar, so drive the
 /// reference files themselves through the formatter entry point and compare
 /// each result with its independently pinned golden
-/// (`reference-liber.format.expected` pins the cited exemplar, not the widened
+/// (`reference-captura.format.expected` pins the cited exemplar, not the widened
 /// fixture; the objectum golden is the one the re-emission fidelity test
 /// already checks). A full document with no error diagnostic is what the
 /// issue's `faber format` item requires; a stable truncation or any other
 /// drift must fail the golden byte-compare, and formatting that output again
 /// must leave it unchanged.
 #[test]
-fn cited_objectum_and_liber_exemplars_format_with_full_output() {
+fn cited_objectum_and_captura_exemplars_format_with_full_output() {
     for (example, golden) in [
         (
             "reference/keyword/ex/objectum.fab",
             "format/keyword-ex-objectum.format.expected",
         ),
         (
-            "reference/modifier/liber/liber.fab",
-            "format/reference-liber.format.expected",
+            "reference/modifier/captura/captura.fab",
+            "format/reference-captura.format.expected",
         ),
     ] {
         let path = example_path(example);
@@ -2879,8 +2879,8 @@ fn warning_only_exemplars_format_stdout_command_exit_status_and_streams() {
             "format/reference-purus.format.expected",
         ),
         (
-            "reference/modifier/free-pure/free-pure.fab",
-            "format/modifier-free-pure.format.expected",
+            "reference/modifier/capture-pure/capture-pure.fab",
+            "format/modifier-capture-pure.format.expected",
         ),
     ] {
         let path = example_path(example);

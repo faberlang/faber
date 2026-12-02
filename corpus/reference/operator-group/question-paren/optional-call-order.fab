@@ -19,13 +19,13 @@ fn identity(int x) → int {
 
 main {
     mut list<int> ∪ none xs ← [10]
-    let () → int idx ← () → int ∴ do {
+    let () capture → int idx ← () capture → int ∴ do {
         xs ← null
         return 0
     }
     print xs?[idx()]
     mut Op ∪ none f ← identity
-    let () → int arg ← () → int ∴ do {
+    let () capture → int arg ← () capture → int ∴ do {
         f ← null
         return 7
     }

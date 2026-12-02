@@ -1348,7 +1348,9 @@ pub(super) fn check_intrinsic_method_call(
             // The callback result, not the receiver element, determines the output
             // carrier. Share one hole with the call signature to retain that relation.
             let mapped = checker.fresh_infer();
-            let mapper_ty = checker.types.function(simple_sig(vec![inner], mapped));
+            let mapper_ty = checker
+                .types
+                .function(simple_callback_sig(vec![inner], mapped));
             let sig = simple_sig(vec![mapper_ty], mapped);
             checker.check_call_args(&sig, args, span);
             let ret = checker.resolve_inferred_type(mapped);
@@ -1366,7 +1368,9 @@ pub(super) fn check_intrinsic_method_call(
             // The seed and both accumulator positions must constrain the same hole;
             // inferring them independently would lose the reducer's feedback contract.
             let acc = checker.fresh_infer();
-            let reducer_ty = checker.types.function(simple_sig(vec![acc, inner], acc));
+            let reducer_ty = checker
+                .types
+                .function(simple_callback_sig(vec![acc, inner], acc));
             let sig = simple_sig(vec![reducer_ty, acc], acc);
             checker.check_call_args(&sig, args, span);
             let resolved = checker.resolve_inferred_type(acc);
@@ -1581,7 +1585,7 @@ fn check_byte_slice_view(
             err: Some(err),
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };
@@ -1635,7 +1639,7 @@ fn check_registered_intrinsic(
             err: None,
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };
@@ -1664,7 +1668,7 @@ fn check_registered_intrinsic(
                         err: Some(err),
                         is_async: false,
                         is_generator: false,
-                        is_free: false,
+                        is_capturing: false,
                         is_pure: false,
                         is_readonly: false,
                     };
@@ -1715,7 +1719,7 @@ fn check_registered_intrinsic(
                                 err: Some(err),
                                 is_async: false,
                                 is_generator: false,
-                                is_free: false,
+                                is_capturing: false,
                                 is_pure: false,
                                 is_readonly: false,
                             };
@@ -1740,7 +1744,7 @@ fn check_registered_intrinsic(
                             err: Some(err),
                             is_async: false,
                             is_generator: false,
-                            is_free: false,
+                            is_capturing: false,
                             is_pure: false,
                             is_readonly: false,
                         };
@@ -1769,7 +1773,7 @@ fn check_registered_intrinsic(
                 err: Some(err),
                 is_async: false,
                 is_generator: false,
-                is_free: false,
+                is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
             };
@@ -1787,7 +1791,7 @@ fn check_registered_intrinsic(
             err: Some(err),
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };
@@ -1857,7 +1861,9 @@ fn check_regex_replace_closure(
     // here where the form is admitted.
     checker.types.array(found);
     checker.types.array(text);
-    let replacer = checker.types.function(simple_sig(vec![found], text));
+    let replacer = checker
+        .types
+        .function(simple_callback_sig(vec![found], text));
     let sig = simple_sig(vec![text, replacer], text);
     checker.check_call_args(&sig, args, span);
     text
@@ -1883,7 +1889,9 @@ fn check_sort_by_key(
         return checker.error_type;
     };
     let key = checker.fresh_infer();
-    let key_fn = checker.types.function(simple_sig(vec![inner], key));
+    let key_fn = checker
+        .types
+        .function(simple_callback_sig(vec![inner], key));
     let vacuum = checker.vacuum_type();
     let ret = if matches!(entry.return_kind, IntrinsicReturnKind::Void) {
         vacuum
@@ -1902,7 +1910,7 @@ fn check_sort_by_key(
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -2183,8 +2191,17 @@ fn check_shaped_lerp_intrinsic(
 
 /// Build a synchronous, infallible, monomorphic signature with required owned slots.
 ///
-/// Used to give higher-order arguments their expected callback types. Empty
-/// `params` means zero arguments; no optional, implicit, async, or error channels
+/// Construct a callback function signature admitting both capture-free and capturing closures.
+fn simple_callback_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
+    FuncSig {
+        is_capturing: true,
+        ..simple_sig(params, ret)
+    }
+}
+
+/// Construct an infallible, capture-free function signature with required owned parameters.
+///
+/// Empty `params` means zero arguments; no optional, implicit, async, or error channels
 /// are added. All supplied type IDs must belong to the checker arena.
 fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
     FuncSig {
@@ -2202,7 +2219,7 @@ fn simple_sig(params: Vec<TypeId>, ret: TypeId) -> FuncSig {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }
@@ -2283,14 +2300,18 @@ fn resolve_param_kind(
                 return checker.error_type;
             };
             let bool_ty = checker.bool_type();
-            checker.types.function(simple_sig(vec![inner], bool_ty))
+            checker
+                .types
+                .function(simple_callback_sig(vec![inner], bool_ty))
         }
         IntrinsicParamKind::Mapper => {
             let Some(inner) = ctx.inner else {
                 return checker.error_type;
             };
             let ret = checker.fresh_infer();
-            checker.types.function(simple_sig(vec![inner], ret))
+            checker
+                .types
+                .function(simple_callback_sig(vec![inner], ret))
         }
         IntrinsicParamKind::ReceiverSelf => ctx.receiver_ty.unwrap_or(checker.error_type),
         IntrinsicParamKind::LdexpExponent => checker.number_type(),

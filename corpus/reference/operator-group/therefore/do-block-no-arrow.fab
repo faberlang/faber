@@ -31,13 +31,13 @@ locale = "en"
 
 main {
     mut int total ← 0
-    let () → void bump ← () ∴ do {
+    let () capture → void bump ← () capture ∴ do {
         total ← total + 1
     }
     bump()
     bump()
     print total
-    let (int) → void add ← int k ∴ do {
+    let (int) capture → void add ← int k capture ∴ do {
         total ← total + k
         print "added §"(k)
     }

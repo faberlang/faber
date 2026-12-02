@@ -26,32 +26,32 @@ locale = "en"
 #     indexing the list yields a callable.
 # =============================================================================
 
-fn mk(int start) → () → int {
+fn mk(int start) → () capture → int {
     mut int c ← start
-    return () → int ∴ do {
+    return () capture → int ∴ do {
         c ← c + 1
         return c
     }
 }
 
-fn compose((int) → int f, (int) → int g) → (int) → int {
-    return int x → int ∴ g(f(x))
+fn compose((int) → int f, (int) → int g) → (int) capture → int {
+    return int x capture → int ∴ g(f(x))
 }
 
-fn curry(int a) → (int) → (int) → int {
-    return int b → (int) → int ∴ int c → int ∴ a + b + c
+fn curry(int a) → (int) capture → (int) capture → int {
+    return int b capture → (int) capture → int ∴ int c capture → int ∴ a + b + c
 }
 
 main {
-    let () → int a ← mk(10)
-    let () → int b ← mk(100)
+    let () capture → int a ← mk(10)
+    let () capture → int b ← mk(100)
     print a()
     print a()
     print b()
     print a()
     let (int) → int inc ← int x ∴ x + 1
     let (int) → int dbl ← int x ∴ x * 2
-    let (int) → int both ← compose(inc, dbl)
+    let (int) capture → int both ← compose(inc, dbl)
     print both(5)
     print curry(1)(2)(3)
     let list<(int) → int> fs ← [int x ∴ x + 1, int x ∴ x * 2, int x ∴ x - 3]

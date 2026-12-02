@@ -48,7 +48,7 @@ main {
     mut Counter c ← Counter { n = 0 }
     mut int total ← 10
     mut list<int> seen ← []
-    let () → int step ← () → int ∴ do {
+    let () capture → int step ← () capture → int ∴ do {
         bump(mut c)
         add_one(mut total)
         note_length(mut seen)

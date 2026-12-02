@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'ที่เหลือ'? 'แกน'? type_annotation name_slot 'สมัครใจ'? ('ในชื่อ' IDENTIFIER)? ('หรือว่าง' expression)?
 # [055] func_modifier
-func_modifier ::= 'อาร์กิวเมนต์' IDENTIFIER | 'ข้อผิดพลาด' IDENTIFIER | 'ทางออก' (IDENTIFIER | NATURAL) | 'ไม่เปลี่ยนแปลง' | 'โยนผล' | 'อิสระ' | 'ทางเลือก' IDENTIFIER | 'บริสุทธิ์'
+func_modifier ::= 'อาร์กิวเมนต์' IDENTIFIER | 'ข้อผิดพลาด' IDENTIFIER | 'ทางออก' (IDENTIFIER | NATURAL) | 'ไม่เปลี่ยนแปลง' | 'โยนผล' | 'ทางเลือก' IDENTIFIER | 'บริสุทธิ์'
 # [056] callable_purity
-callable_purity ::= ('ไม่เปลี่ยนแปลง' | 'อิสระ' | 'บริสุทธิ์')+
+callable_purity ::= ('จับค่า' | 'ไม่เปลี่ยนแปลง' | 'บริสุทธิ์')+
 # [057] callable_posture
 callable_posture ::= ('อะซิงก์' 'สตรีม'?) | 'สตรีม'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `บิต` | raw-bits generic type parameter marker (contextual) |
 | Error | `จับ` | local handler |
 | Error | `ดัก` | capture boundary (error channel reified as a value) |
+| Params | `จับค่า` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `กรณี` | case |
 | Async | `ให้` | yield |
 | Params | `ที่เหลือ` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `ทูเพิล` | tuple type/constructor |
 | Kernel | `ผ่อนปรน` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `อ่าน` | read |
-| Params | `อิสระ` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `บรรทัด` | line |
 | Control | `อุปกรณ์` | device region modifier after `ทำ` (en `device`); contextual |
 | Declarations | `ขนาด` | size/index generic parameter |

@@ -17,6 +17,6 @@ check_only = true
 +++ faber
 main {
     let list<int, size 4> values ← [1]
-    let () → int read ← () → int ∴ values[0]
+    let () capture → int read ← () capture → int ∴ values[0]
     print read()
 }

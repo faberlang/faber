@@ -253,7 +253,7 @@ fn text_callable() -> InterfaceCallable {
         tensor_edge_policy_requirements: Vec::new(),
         eligibility: None,
         device: None,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }
@@ -588,7 +588,7 @@ fn socket_interface(gates: Vec<InterfaceUnavailable>) -> FileInterface {
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device: None,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         },

@@ -730,7 +730,7 @@ impl Lowerer<'_> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
-            is_free: qualifiers.is_free,
+            is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
         };
@@ -1040,7 +1040,7 @@ impl Lowerer<'_> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
-            is_free: qualifiers.is_free,
+            is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
         };
@@ -1319,7 +1319,7 @@ impl Lowerer<'_> {
             ret_ty: method.ret.as_ref().map(|ty| self.lower_signature_type(ty)),
             err_ty: method.err.as_ref().map(|ty| self.lower_signature_type(ty)),
             posture,
-            is_free: qualifiers.is_free,
+            is_capturing: false,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
             span: method.span,
@@ -1830,7 +1830,6 @@ fn callable_qualifiers_from_modifiers(
     let mut qualifiers = crate::scope::CallableQualifiers::default();
     for modifier in modifiers {
         match modifier {
-            radix_syntax::FuncModifier::Free => qualifiers.is_free = true,
             radix_syntax::FuncModifier::Pure => qualifiers.is_pure = true,
             radix_syntax::FuncModifier::Unchanged => qualifiers.is_readonly = true,
             _ => {}

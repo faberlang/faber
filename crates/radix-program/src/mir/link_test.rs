@@ -167,7 +167,7 @@ fn linked_method_call_recovers_failable_callee_type_and_receiver_argument() {
         err: Some(int),
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     });
@@ -503,7 +503,7 @@ fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
         err: Some(number),
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     });
@@ -514,7 +514,7 @@ fn synthetic_failable_calls_recover_only_unambiguous_unresolved_cape_types() {
         err: Some(text),
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     });

@@ -29,7 +29,7 @@ generis = "generis"
 iacit = "iacit"
 immutata = "immutata"
 interna = "interna"
-liber = "liber"
+captura = "captura"
 purus = "purus"
 magnitudo = "magnitudo"
 signatus = "signatus"
@@ -3801,8 +3801,8 @@ message = "float constant is outside the finite range of the float type"
 help = "write a value the float type can hold, or use a wider float type"
 
 [diagnostics.E0887]
-message = "clausura `{liber}` ligamina e ambitu includente capere non potest"
-help = "valorem ut parametrum trade aut `{liber}` remove"
+message = "clausura ligamina e ambitu includente sine `{captura}` capere non potest"
+help = "adde `{captura}` post parametra clausurae aut valorem ut parametrum trade"
 
 [diagnostics.E0888]
 message = "postfix gradient selection (`call(...) ∇ [places]`) is not lowered until the tensor-glyphs 2B autograd surface lands; no operand, selector, or result rule is active in Phase 2A"
@@ -7333,6 +7333,14 @@ help = "utere praecepto '@ faber' admissibili (`lane`, `backward`, `typus`, `con
 [diagnostics.E1793]
 message = "scopus diagnosticus ignotus '{target}' in '@ faber {level}(...)'"
 help = "utere grege diagnostico (`deprecated`, `future-incompat`, `perf`, `style`, `all`) vel codice diagnostico relato"
+
+[diagnostics.E1794]
+message = "`{word}` abolitum est; clausurae et typi functionum nunc per defaltam sine captura sunt"
+help = "remove `{word}`; adde `{captura}` solum in clausuris et typis functionum quae ligamina externa capiunt"
+
+[diagnostics.E1795]
+message = "`{captura}` solum in clausuris et typis functionum valet, non in declarationibus functionum aut methodorum"
+help = "remove `{captura}` ab hac declaratione"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

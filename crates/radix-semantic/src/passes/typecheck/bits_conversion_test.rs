@@ -84,7 +84,7 @@ fn bits_builtin_row_carries_no_declared_channel() {
         err: Some(u32),
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };

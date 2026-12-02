@@ -189,7 +189,7 @@ impl TypeChecker<'_> {
             err: Some(text),
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };
@@ -239,7 +239,7 @@ impl TypeChecker<'_> {
             err: Some(self.types.primitive(Primitive::String)),
             is_async: false,
             is_generator: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };

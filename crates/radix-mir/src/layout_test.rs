@@ -328,7 +328,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }));

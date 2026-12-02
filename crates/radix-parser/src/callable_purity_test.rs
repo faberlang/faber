@@ -1,7 +1,9 @@
-//! Parser tests for `liber` (`free`) and `purus` (`pure`) postfix modifiers
-//! on `functio` (`fn`), closure literals, and function types.
+//! Parser tests for `captura` (`capture`), `purus` (`pure`), and `immutata` (`readonly`)
+//! postfix modifiers on `functio` (`fn`), closure literals, and function types, plus
+//! retirement diagnostics for `liber` (`free`).
 
 use crate::{ParseErrorKind, ParseResult, parse};
+use radix_diagnostics::DiagnosticId;
 use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
 use radix_syntax::{ClassMemberKind, ExprKind, FuncModifier, StmtKind, TypeExprKind};
 
@@ -32,7 +34,7 @@ impl KeywordPack for EnPurityPack {
             "interface" => Some("implendum"),
             "type" => Some("typus"),
             "return" => Some("redde"),
-            "free" => Some("liber"),
+            "capture" => Some("captura"),
             "pure" => Some("purus"),
             "readonly" => Some("immutata"),
             _ => None,
@@ -121,8 +123,8 @@ fn parses_readonly_method_modifiers_en_and_la() {
 }
 
 #[test]
-fn parses_free_and_pure_on_fn_en_and_la() {
-    let en = parse_ok_en("fn magic(int x) free pure → int { return x + 1 }");
+fn parses_pure_on_fn_en_and_la() {
+    let en = parse_ok_en("fn magic(int x) pure → int { return x + 1 }");
     let program = en.program.expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected fn decl");
@@ -130,15 +132,10 @@ fn parses_free_and_pure_on_fn_en_and_la() {
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Free))
-    );
-    assert!(
-        func.modifiers
-            .iter()
             .any(|m| matches!(m, FuncModifier::Pure))
     );
 
-    let la = parse_ok_la("functio magica(numerus x) liber purus → numerus { redde x + 1 }");
+    let la = parse_ok_la("functio magica(numerus x) purus → numerus { redde x + 1 }");
     let program = la.program.expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected functio decl");
@@ -146,18 +143,65 @@ fn parses_free_and_pure_on_fn_en_and_la() {
     assert!(
         func.modifiers
             .iter()
-            .any(|m| matches!(m, FuncModifier::Free))
-    );
-    assert!(
-        func.modifiers
-            .iter()
             .any(|m| matches!(m, FuncModifier::Pure))
     );
 }
 
 #[test]
-fn parses_free_and_pure_on_closures_en_and_la() {
-    let en = parse_ok_en("let _ f ← (int x) free pure → int ∴ x + 1");
+fn rejects_capture_on_fn_and_methods_en_and_la() {
+    for result in [
+        parse_en("fn magic(int x) capture → int { return x + 1 }"),
+        parse_la("functio magica(numerus x) captura → numerus { redde x + 1 }"),
+        parse_en("class C { fn m(int x) capture → int { return x } }"),
+        parse_la("implendum I { functio m(numerus x) captura → numerus }"),
+    ] {
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.diagnostic_id == Some(DiagnosticId::CaptureOnFunctionDecl)),
+            "expected CaptureOnFunctionDecl, got {:?}",
+            result.errors
+        );
+    }
+}
+
+#[test]
+fn rejects_retired_free_and_liber_in_all_modifier_slots() {
+    for (result, expected_word) in [
+        (parse_en("fn magic(int x) free → int { return x }"), "free"),
+        (
+            parse_la("functio magica(numerus x) liber → numerus { redde x }"),
+            "liber",
+        ),
+        (parse_en("let _ f ← (int x) free → int ∴ x + 1"), "free"),
+        (
+            parse_la("sit _ f ← (numerus x) liber → numerus ∴ x + 1"),
+            "liber",
+        ),
+        (parse_en("type F = (int) free → int"), "free"),
+        (parse_la("typus F = (numerus) liber → numerus"), "liber"),
+        (parse_en("type F = (int) liber → int"), "liber"),
+        (parse_la("typus F = (numerus) free → numerus"), "free"),
+    ] {
+        let err = result
+            .errors
+            .iter()
+            .find(|e| e.diagnostic_id == Some(DiagnosticId::ModifierLiberRetired))
+            .unwrap_or_else(|| panic!("expected ModifierLiberRetired, got {:?}", result.errors));
+        assert!(
+            err.args
+                .iter()
+                .any(|arg| arg.name == "word" && arg.value == expected_word),
+            "expected word={expected_word}, got {:?}",
+            err.args
+        );
+    }
+}
+
+#[test]
+fn parses_capture_and_pure_on_closures_en_and_la() {
+    let en = parse_ok_en("let _ f ← (int x) capture pure → int ∴ x + 1");
     let program = en.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
@@ -165,10 +209,10 @@ fn parses_free_and_pure_on_closures_en_and_la() {
     let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
         panic!("expected closure");
     };
-    assert!(closure.is_free);
+    assert!(closure.is_capturing);
     assert!(closure.is_pure);
 
-    let la = parse_ok_la("sit _ f ← (numerus x) purus liber → numerus ∴ x + 1");
+    let la = parse_ok_la("sit _ f ← (numerus x) purus captura → numerus ∴ x + 1");
     let program = la.program.expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var decl");
@@ -176,13 +220,13 @@ fn parses_free_and_pure_on_closures_en_and_la() {
     let ExprKind::Closure(closure) = &var.init.as_ref().expect("init").kind else {
         panic!("expected closure");
     };
-    assert!(closure.is_free);
+    assert!(closure.is_capturing);
     assert!(closure.is_pure);
 }
 
 #[test]
-fn parses_free_and_pure_on_function_types_en_and_la() {
-    let en = parse_ok_en("type F = (int) free pure → int");
+fn parses_capture_and_pure_on_function_types_en_and_la() {
+    let en = parse_ok_en("type F = (int) capture pure → int");
     let program = en.program.expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -190,10 +234,10 @@ fn parses_free_and_pure_on_function_types_en_and_la() {
     let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
         panic!("expected func type");
     };
-    assert!(func_ty.is_free);
+    assert!(func_ty.is_capturing);
     assert!(func_ty.is_pure);
 
-    let la = parse_ok_la("typus F = (numerus) liber purus → numerus ⇥ textus");
+    let la = parse_ok_la("typus F = (numerus) captura purus → numerus ⇥ textus");
     let program = la.program.expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -201,13 +245,13 @@ fn parses_free_and_pure_on_function_types_en_and_la() {
     let TypeExprKind::Func(func_ty) = &alias.ty.kind else {
         panic!("expected func type");
     };
-    assert!(func_ty.is_free);
+    assert!(func_ty.is_capturing);
     assert!(func_ty.is_pure);
     assert!(func_ty.err.is_some());
 }
 
 #[test]
-fn rejects_duplicate_free_or_pure_on_closure_and_func_type() {
+fn rejects_duplicate_capture_or_pure_on_closure_and_func_type() {
     let dup_closure = parse_en("let _ f ← (int x) pure pure → int ∴ x");
     assert!(
         dup_closure
@@ -218,7 +262,7 @@ fn rejects_duplicate_free_or_pure_on_closure_and_func_type() {
         dup_closure.errors
     );
 
-    let dup_ty = parse_la("typus F = (numerus) liber liber → numerus");
+    let dup_ty = parse_la("typus F = (numerus) captura captura → numerus");
     assert!(
         dup_ty
             .errors
@@ -230,10 +274,12 @@ fn rejects_duplicate_free_or_pure_on_closure_and_func_type() {
 }
 
 #[test]
-fn free_and_pure_remain_usable_as_identifiers() {
-    let _ = parse_ok_en("let int free ← 1\nlet int pure ← 2\nlet int sum ← free + pure");
+fn capture_free_and_pure_remain_usable_as_identifiers() {
+    let _ = parse_ok_en(
+        "let int capture ← 1\nlet int free ← 2\nlet int pure ← 3\nlet int sum ← capture + free + pure",
+    );
     let _ = parse_ok_la(
-        "sit numerus liber ← 1\nsit numerus purus ← 2\nsit numerus summa ← liber + purus",
+        "sit numerus captura ← 1\nsit numerus liber ← 2\nsit numerus purus ← 3\nsit numerus summa ← captura + liber + purus",
     );
 }
 
@@ -248,10 +294,10 @@ fn parses_readonly_on_closures_and_function_types_en_and_la() {
         panic!("expected closure");
     };
     assert!(closure.is_readonly);
-    assert!(!closure.is_free);
+    assert!(!closure.is_capturing);
     assert!(!closure.is_pure);
 
-    let la = parse_ok_la("typus F = (numerus) immutata liber → numerus");
+    let la = parse_ok_la("typus F = (numerus) immutata captura → numerus");
     let program = la.program.expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -260,7 +306,7 @@ fn parses_readonly_on_closures_and_function_types_en_and_la() {
         panic!("expected func type");
     };
     assert!(func_ty.is_readonly);
-    assert!(func_ty.is_free);
+    assert!(func_ty.is_capturing);
     assert!(!func_ty.is_pure);
 }
 

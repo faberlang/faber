@@ -2124,6 +2124,8 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
     ("runtime/go/leaf_machine.go", "machina:specimen", "machina"),
     ("runtime/go/leaf_machine.go", "machina:specimen", "machina"),
     // runtime/go/leaf_process.go
+    ("runtime/go/leaf_process.go", "processus:captura", "captura"),
+    ("runtime/go/leaf_process.go", "processus:captura", "captura"),
     ("runtime/go/leaf_process.go", "processus:lege", "lege"),
     (
         "runtime/go/leaf_process.go",
@@ -2390,6 +2392,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "solum",
     ),
     // runtime/typescript/leaf/process.ts
+    (
+        "runtime/typescript/leaf/process.ts",
+        "processus:captura",
+        "captura",
+    ),
     (
         "runtime/typescript/leaf/process.ts",
         "processus:lege",

@@ -25,7 +25,7 @@ fn eat(own list<int> xs) → void {
 
 main {
     mut list<int> a ← [1, 2, 3]
-    let () → int size ← () → int ∴ a.length()
+    let () capture → int size ← () capture → int ∴ a.length()
     eat(own a)
     print size()
 }

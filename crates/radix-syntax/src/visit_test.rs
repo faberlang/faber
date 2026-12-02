@@ -621,7 +621,7 @@ fn walk_clausura_fac_walks_catch_binding_and_body() {
         id: 0,
         kind: ExprKind::Closure(Box::new(ClosureExpr {
             params: vec![],
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
             ret: None,
@@ -660,7 +660,7 @@ fn walk_type_expr_func_walks_err() {
         mode: None,
         kind: TypeExprKind::Func(FuncTypeExpr {
             params: vec![named_type(1)],
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
             ret: Box::new(named_type(2)),

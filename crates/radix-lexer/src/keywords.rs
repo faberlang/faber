@@ -365,8 +365,8 @@ pub enum KeywordId {
     Immutata,
     /// Canonical registry key `interna`.
     Interna,
-    /// Canonical registry key `liber`.
-    Liber,
+    /// Canonical registry key `captura`.
+    Captura,
     /// Canonical registry key `purus`.
     Purus,
     /// Canonical registry key `magnitudo`.
@@ -736,7 +736,7 @@ impl KeywordId {
         Self::Iacit,
         Self::Immutata,
         Self::Interna,
-        Self::Liber,
+        Self::Captura,
         Self::Purus,
         Self::Magnitudo,
         Self::Signatus,
@@ -936,7 +936,7 @@ impl KeywordId {
             Self::Iacit => "iacit",
             Self::Immutata => "immutata",
             Self::Interna => "interna",
-            Self::Liber => "liber",
+            Self::Captura => "captura",
             Self::Purus => "purus",
             Self::Magnitudo => "magnitudo",
             Self::Signatus => "signatus",
@@ -1521,9 +1521,9 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         category: KeywordKind::Modifier,
     },
     KeywordSpec {
-        id: KeywordId::Liber,
-        text: "liber",
-        token_kind: Some(TokenKind::Liber),
+        id: KeywordId::Captura,
+        text: "captura",
+        token_kind: Some(TokenKind::Captura),
         scope: KeywordScope::Contextual(FUNCTION_MODIFIER),
         category: KeywordKind::Modifier,
     },

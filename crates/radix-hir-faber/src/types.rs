@@ -393,9 +393,9 @@ impl super::FaberCodegen<'_> {
                     signature.push(' ');
                     signature.push_str(surface.keyword(TokenKind::Immutata));
                 }
-                if sig.is_free {
+                if sig.is_capturing {
                     signature.push(' ');
-                    signature.push_str(surface.keyword(TokenKind::Liber));
+                    signature.push_str(surface.keyword(TokenKind::Captura));
                 }
                 if sig.is_pure {
                     signature.push(' ');

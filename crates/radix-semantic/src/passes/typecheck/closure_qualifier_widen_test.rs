@@ -20,11 +20,11 @@ impl HirVisitor for Closures {
 fn clausura_qualifier_widen_preserves_authored_signature() {
     let fixture = analyze_source_la(
         r#"
-typus Liber = (numerus) liber → numerus
+typus Captura = (numerus) captura → numerus
 typus Purus = (numerus) purus → numerus
 typus Nudus = (numerus) → numerus
 incipit {
-    sit Liber ∪ nihil a ← (numerus x) liber → numerus ∴ x + 1
+    sit Captura ∪ nihil a ← (numerus x) captura → numerus ∴ x + 1
     sit Purus ∪ textus b ← (numerus x) purus → numerus ∴ x + 2
     sit Nudus ∪ nihil c ← (numerus x) → numerus ∴ x + 3
 }
@@ -36,12 +36,12 @@ incipit {
     let types: Vec<_> = closures.0.iter().map(|id| fixture.types.get(*id)).collect();
     assert_eq!(types.len(), 3);
     assert!(
-        matches!(types[0], Type::Func(sig) if sig.is_free && !sig.is_pure),
+        matches!(types[0], Type::Func(sig) if sig.is_capturing && !sig.is_pure),
         "{:?}",
         types[0]
     );
     assert!(
-        matches!(types[1], Type::Func(sig) if sig.is_pure && !sig.is_free),
+        matches!(types[1], Type::Func(sig) if sig.is_pure && !sig.is_capturing),
         "{:?}",
         types[1]
     );
@@ -72,9 +72,9 @@ incipit {
     let sig_readonly = |ty: &Type| match ty {
         Type::Option(inner) | Type::Ref(_, inner) => matches!(
             fixture.types.get(*inner),
-            Type::Func(sig) if sig.is_readonly && !sig.is_free && !sig.is_pure
+            Type::Func(sig) if sig.is_readonly && !sig.is_capturing && !sig.is_pure
         ),
-        Type::Func(sig) => sig.is_readonly && !sig.is_free && !sig.is_pure,
+        Type::Func(sig) => sig.is_readonly && !sig.is_capturing && !sig.is_pure,
         _ => false,
     };
     assert!(sig_readonly(types[0]), "{:?}", types[0]);

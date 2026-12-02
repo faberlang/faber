@@ -425,7 +425,7 @@ impl TypeChecker<'_> {
             err: explicit_err,
             is_async: false,
             is_generator: false,
-            is_free: qualifiers.is_free,
+            is_capturing: qualifiers.is_capturing,
             is_pure: qualifiers.is_pure,
             is_readonly: qualifiers.is_readonly,
         };

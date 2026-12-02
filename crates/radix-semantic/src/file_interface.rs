@@ -781,8 +781,8 @@ pub struct InterfaceCallable {
     pub is_async: bool,
     /// Whether return-shape reconstruction uses a generator result.
     pub is_generator: bool,
-    /// Whether the callable is capture-free (`liber` / `free`).
-    pub is_free: bool,
+    /// Whether the callable may capture outer bindings (`captura` / `capture`).
+    pub is_capturing: bool,
     /// Whether the callable is effect-free (`purus` / `pure`).
     pub is_pure: bool,
     /// Whether the callable is author-enforced read-only (`immutata` / `readonly`).
@@ -2276,7 +2276,7 @@ fn import_interface_callable_inner(
         err,
         is_async: callable.is_async,
         is_generator: callable.is_generator,
-        is_free: callable.is_free,
+        is_capturing: callable.is_capturing,
         is_pure: callable.is_pure,
         is_readonly: callable.is_readonly,
     })
@@ -2525,7 +2525,7 @@ fn snapshot_interface_callable_inner(
             .transpose()?,
         is_async: sig.is_async,
         is_generator: sig.is_generator,
-        is_free: sig.is_free,
+        is_capturing: sig.is_capturing,
         is_pure: sig.is_pure,
         is_readonly: sig.is_readonly,
         // A semantic `FuncSig` carries neither a body proof nor an authored device role.

@@ -839,7 +839,7 @@ fn snapshot_interface_method(
         err: method.err_ty,
         is_async: false,
         is_generator: false,
-        is_free: method.is_free,
+        is_capturing: method.is_capturing,
         is_pure: method.is_pure,
         is_readonly: method.is_readonly,
     };
@@ -1046,7 +1046,7 @@ fn snapshot_struct_method(
         err: method.func.err_ty,
         is_async: method.func.is_async,
         is_generator: method.func.is_generator,
-        is_free: method.func.is_free,
+        is_capturing: method.func.is_capturing,
         is_pure: method.func.is_pure,
         is_readonly: method.func.is_readonly,
     };
@@ -1159,7 +1159,7 @@ fn snapshot_function(
         err: func.err_ty,
         is_async: func.is_async,
         is_generator: func.is_generator,
-        is_free: func.is_free,
+        is_capturing: func.is_capturing,
         is_pure: func.is_pure,
         is_readonly: func.is_readonly,
     };

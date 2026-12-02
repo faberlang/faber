@@ -1020,8 +1020,8 @@ pub(crate) enum BuiltinWord {
 /// Authored callable qualifiers on a closure expression.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CallableQualifiers {
-    /// Capture-free modifier (`liber` / `free`).
-    pub is_free: bool,
+    /// Capturing modifier (`captura` / `capture`).
+    pub is_capturing: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
     /// Explicit read-only modifier (`immutata` / `readonly`).
@@ -1149,20 +1149,20 @@ impl Resolver {
         self.side_tables.readonly_callables.contains(&def_id)
     }
 
-    /// Record authored `liber`/`purus` qualifiers for a lowered closure expression.
+    /// Record authored `captura`/`purus`/`immutata` qualifiers for a lowered closure expression.
     pub(crate) fn record_clausura_qualifiers(
         &mut self,
         hir_id: radix_hir::HirId,
         qualifiers: CallableQualifiers,
     ) {
-        if qualifiers.is_free || qualifiers.is_pure || qualifiers.is_readonly {
+        if qualifiers.is_capturing || qualifiers.is_pure || qualifiers.is_readonly {
             self.side_tables
                 .clausura_qualifiers
                 .insert(hir_id, qualifiers);
         }
     }
 
-    /// Return authored `liber`/`purus` qualifiers for a lowered closure expression.
+    /// Return authored `captura`/`purus`/`immutata` qualifiers for a lowered closure expression.
     #[must_use]
     pub fn clausura_qualifiers(&self, hir_id: radix_hir::HirId) -> CallableQualifiers {
         self.side_tables

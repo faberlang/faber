@@ -25,7 +25,7 @@ generis = "static"
 iacit = "throws"
 immutata = "readonly"
 interna = "internal"
-liber = "free"
+captura = "capture"
 purus = "pure"
 magnitudo = "size"
 signatus = "signed"
@@ -3934,8 +3934,8 @@ message = "float constant is outside the finite range of the float type"
 help = "write a value the float type can hold, or use a wider float type"
 
 [diagnostics.E0887]
-message = "`{liber}` closure cannot capture bindings from an enclosing scope"
-help = "pass the value as a parameter or remove `{liber}`"
+message = "closure cannot capture bindings from an enclosing scope without `{captura}`"
+help = "add `{captura}` after the closure parameter list or pass the value as a parameter"
 
 [diagnostics.E0888]
 message = "postfix gradient selection (`call(...) ∇ [places]`) is not lowered until the tensor-glyphs 2B autograd surface lands; no operand, selector, or result rule is active in Phase 2A"
@@ -7150,6 +7150,14 @@ help = "use a supported '@ faber' directive (`lane`, `backward`, `type`, `contra
 [diagnostics.E1793]
 message = "unknown diagnostic target '{target}' in '@ faber {level}(...)'"
 help = "use a diagnostic group (`deprecated`, `future-incompat`, `perf`, `style`, `all`) or a registered diagnostic code"
+
+[diagnostics.E1794]
+message = "`{word}` is retired; closures and function types are capture-free by default"
+help = "remove `{word}`; add `{captura}` only on closures and function types that capture outer bindings"
+
+[diagnostics.E1795]
+message = "`{captura}` is only valid on closures and function types, not function or method declarations"
+help = "remove `{captura}` from this declaration"
 
 [diagnostics.I0001]
 message = "kernel `{kernel}` runs serialized on the {device} device"

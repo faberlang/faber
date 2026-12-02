@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'còn_lại'? 'trục'? type_annotation name_slot 'tự_nguyện'? ('như' IDENTIFIER)? ('hoặc_nếu_rỗng' expression)?
 # [055] func_modifier
-func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'tự_do' | 'lựa_chọn' IDENTIFIER | 'thuần'
+func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'lựa_chọn' IDENTIFIER | 'thuần'
 # [056] callable_purity
-callable_purity ::= ('bất_biến' | 'tự_do' | 'thuần')+
+callable_purity ::= ('thu_giữ' | 'bất_biến' | 'thuần')+
 # [057] callable_posture
 callable_posture ::= ('async' 'sinh'?) | 'sinh'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `bit` | raw-bits generic type parameter marker (contextual) |
 | Error | `bắt` | local handler |
 | Error | `bẫy` | capture boundary (error channel reified as a value) |
+| Params | `thu_giữ` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `trường_hợp` | case |
 | Async | `nhường` | yield |
 | Params | `còn_lại` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `bộ` | tuple type/constructor |
 | Kernel | `nới_lỏng` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `đọc` | read |
-| Params | `tự_do` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `dòng` | line |
 | Control | `thiết_bị` | device region modifier after `làm` (en `device`); contextual |
 | Declarations | `kích_thước` | size/index generic parameter |

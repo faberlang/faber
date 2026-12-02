@@ -5,8 +5,8 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure may mutate its own locals; captured bindings stay readable."
-syntax = "() pure → int ∴ do { mut int total ← 0; total ↑; return total }"
-related = ["liber", "purus"]
+syntax = "() capture pure → int ∴ do { mut int total ← 0; total ↑; return total }"
+related = ["captura", "purus"]
 locale = "en"
 
 +++ faber
@@ -30,12 +30,12 @@ locale = "en"
 #   • appending to a list captured from the enclosing scope — a mutating
 #     call on a captured binding is the same rejection
 #
-# See also: purus, liber
+# See also: purus, captura
 # =============================================================================
 
 main {
     mut int factor ← 10
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         mut int total ← 0
         total ↑
         total ← total + factor

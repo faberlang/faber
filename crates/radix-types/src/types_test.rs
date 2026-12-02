@@ -1807,7 +1807,7 @@ fn f004_func_sig_equals_includes_type_params() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -1823,7 +1823,7 @@ fn f004_func_sig_equals_includes_type_params() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -1860,7 +1860,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -1876,7 +1876,7 @@ fn f004_func_sig_equal_when_type_params_match() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -2011,7 +2011,7 @@ fn gpd2_func_sig_equals_includes_sort_and_default() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -2062,7 +2062,7 @@ fn float_type_param_constraint_equals_only_itself() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -2955,7 +2955,7 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     };
@@ -2967,10 +2967,10 @@ fn func_sig_params_differing_only_in_sponte_are_not_equal() {
 }
 
 #[test]
-fn func_sig_free_and_pure_subtyping_lattice() {
+fn func_sig_capture_and_pure_subtyping_lattice() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    let mut sig_of = |is_free: bool, is_pure: bool, is_readonly: bool| {
+    let mut sig_of = |is_capturing: bool, is_pure: bool, is_readonly: bool| {
         types.function(FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
@@ -2983,42 +2983,42 @@ fn func_sig_free_and_pure_subtyping_lattice() {
             err: None,
             is_async: false,
             is_generator: false,
-            is_free,
+            is_capturing,
             is_pure,
             is_readonly,
         })
     };
 
-    let bare = sig_of(false, false, false);
-    let free_only = sig_of(true, false, false);
-    let pure_only = sig_of(false, true, false);
-    let free_pure = sig_of(true, true, false);
+    let capturing = sig_of(true, false, false);
+    let capture_free = sig_of(false, false, false);
+    let capturing_pure = sig_of(true, true, false);
+    let free_pure = sig_of(false, true, false);
 
-    assert!(!types.equals(free_only, bare));
-    assert!(!types.equals(pure_only, bare));
-    assert!(!types.equals(free_pure, free_only));
+    assert!(!types.equals(capture_free, capturing));
+    assert!(!types.equals(capturing_pure, capturing));
+    assert!(!types.equals(free_pure, capture_free));
 
-    // free <: capturing, pure <: impure
-    assert!(types.is_assignable(free_only, bare));
-    assert!(!types.is_assignable(bare, free_only));
-    assert!(types.is_assignable(pure_only, bare));
-    assert!(!types.is_assignable(bare, pure_only));
+    // capture-free <: capturing, pure <: impure
+    assert!(types.is_assignable(capture_free, capturing));
+    assert!(!types.is_assignable(capturing, capture_free));
+    assert!(types.is_assignable(capturing_pure, capturing));
+    assert!(!types.is_assignable(capturing, capturing_pure));
 
-    // free pure <: free, pure, and bare
-    assert!(types.is_assignable(free_pure, free_only));
-    assert!(types.is_assignable(free_pure, pure_only));
-    assert!(types.is_assignable(free_pure, bare));
-    assert!(!types.is_assignable(free_only, free_pure));
-    assert!(!types.is_assignable(pure_only, free_pure));
-    assert!(!types.is_assignable(free_only, pure_only));
-    assert!(!types.is_assignable(pure_only, free_only));
+    // plain pure <: plain, capture pure, and capture
+    assert!(types.is_assignable(free_pure, capture_free));
+    assert!(types.is_assignable(free_pure, capturing_pure));
+    assert!(types.is_assignable(free_pure, capturing));
+    assert!(!types.is_assignable(capture_free, free_pure));
+    assert!(!types.is_assignable(capturing_pure, free_pure));
+    assert!(!types.is_assignable(capture_free, capturing_pure));
+    assert!(!types.is_assignable(capturing_pure, capture_free));
 }
 
 #[test]
 fn func_sig_readonly_subtyping_lattice() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    let mut sig_of = |is_readonly: bool, is_free: bool, is_pure: bool| {
+    let mut sig_of = |is_readonly: bool, is_capturing: bool, is_pure: bool| {
         types.function(FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
@@ -3031,24 +3031,24 @@ fn func_sig_readonly_subtyping_lattice() {
             err: None,
             is_async: false,
             is_generator: false,
-            is_free,
+            is_capturing,
             is_pure,
             is_readonly,
         })
     };
 
-    let bare = sig_of(false, false, false);
-    let readonly_only = sig_of(true, false, false);
-    let readonly_free = sig_of(true, true, false);
+    let capturing = sig_of(false, true, false);
+    let readonly_capturing = sig_of(true, true, false);
+    let readonly_free = sig_of(true, false, false);
 
-    assert!(!types.equals(readonly_only, bare));
+    assert!(!types.equals(readonly_capturing, capturing));
 
-    // readonly <: mutable-capable; readonly is orthogonal to free and pure
-    assert!(types.is_assignable(readonly_only, bare));
-    assert!(!types.is_assignable(bare, readonly_only));
-    assert!(types.is_assignable(readonly_free, readonly_only));
-    assert!(types.is_assignable(readonly_free, bare));
-    assert!(!types.is_assignable(readonly_only, readonly_free));
+    // readonly <: mutable-capable; readonly is orthogonal to capture and pure
+    assert!(types.is_assignable(readonly_capturing, capturing));
+    assert!(!types.is_assignable(capturing, readonly_capturing));
+    assert!(types.is_assignable(readonly_free, readonly_capturing));
+    assert!(types.is_assignable(readonly_free, capturing));
+    assert!(!types.is_assignable(readonly_capturing, readonly_free));
 }
 
 #[test]
@@ -3056,7 +3056,7 @@ fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
     let text = types.primitive(Primitive::String);
-    let mut sig = |param, ret, is_free| {
+    let mut sig = |param, ret, is_capturing| {
         types.function(FuncSig {
             type_params: Vec::new(),
             params: vec![ParamType {
@@ -3069,20 +3069,20 @@ fn func_subtyping_qualifiers_do_not_hide_signature_mismatches() {
             err: None,
             is_async: false,
             is_generator: false,
-            is_free,
+            is_capturing,
             is_pure: false,
             is_readonly: false,
         })
     };
-    let free = sig(number, number, true);
-    let capturing = sig(number, number, false);
-    let different_param = sig(text, number, false);
-    let different_return = sig(number, text, false);
+    let capture_free = sig(number, number, false);
+    let capturing = sig(number, number, true);
+    let different_param = sig(text, number, true);
+    let different_return = sig(number, text, true);
 
-    assert!(types.is_assignable(free, capturing));
-    assert!(!types.is_assignable(capturing, free));
-    assert!(!types.is_assignable(free, different_param));
-    assert!(!types.is_assignable(free, different_return));
+    assert!(types.is_assignable(capture_free, capturing));
+    assert!(!types.is_assignable(capturing, capture_free));
+    assert!(!types.is_assignable(capture_free, different_param));
+    assert!(!types.is_assignable(capture_free, different_return));
 }
 
 // --- Direct behavior coverage for type-table helpers with boundary paths ---

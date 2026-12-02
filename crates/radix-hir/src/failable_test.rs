@@ -45,7 +45,7 @@ fn func(
         is_kernel: false,
         posture: CallablePosture::SyncFinite,
         is_async: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
         test: None,

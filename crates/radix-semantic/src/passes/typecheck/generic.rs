@@ -1452,7 +1452,7 @@ impl TypeChecker<'_> {
             err: sig.err,
             is_async: sig.is_async,
             is_generator: sig.is_generator,
-            is_free: sig.is_free,
+            is_capturing: sig.is_capturing,
             is_pure: sig.is_pure,
             is_readonly: sig.is_readonly,
         }
@@ -1766,7 +1766,7 @@ impl TypeChecker<'_> {
             }),
             is_async: sig.is_async,
             is_generator: sig.is_generator,
-            is_free: sig.is_free,
+            is_capturing: sig.is_capturing,
             is_pure: sig.is_pure,
             is_readonly: sig.is_readonly,
         }

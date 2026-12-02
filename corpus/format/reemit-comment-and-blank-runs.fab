@@ -14,7 +14,7 @@ fn compute(int x) → int {
     # comment between statements
 
     # a second comment after a gap
-    let (int) → int bump ← int n → int ∴ do {
+    let (int) capture → int bump ← int n capture → int ∴ do {
         # comment inside the closure
 
 

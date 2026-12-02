@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'resto'? 'eixo'? type_annotation name_slot 'opcional'? ('como' IDENTIFIER)? ('coalesça' expression)?
 # [055] func_modifier
-func_modifier ::= 'argumentos' IDENTIFIER | 'erros' IDENTIFIER | 'saída' (IDENTIFIER | NATURAL) | 'imutável' | 'lança' | 'livre' | 'opções' IDENTIFIER | 'puro'
+func_modifier ::= 'argumentos' IDENTIFIER | 'erros' IDENTIFIER | 'saída' (IDENTIFIER | NATURAL) | 'imutável' | 'lança' | 'opções' IDENTIFIER | 'puro'
 # [056] callable_purity
-callable_purity ::= ('imutável' | 'livre' | 'puro')+
+callable_purity ::= ('captura' | 'imutável' | 'puro')+
 # [057] callable_posture
 callable_posture ::= ('assíncrono' 'gerador'?) | 'gerador'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `bits` | raw-bits generic type parameter marker (contextual) |
 | Error | `capture` | local handler |
 | Error | `intercepte` | capture boundary (error channel reified as a value) |
+| Params | `captura` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `caso` | case |
 | Async | `ceda` | yield |
 | Params | `resto` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `tupla` | tuple type/constructor |
 | Kernel | `relaxado` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `leia` | read |
-| Params | `livre` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `linha` | line |
 | Control | `dispositivo` | device region modifier after `faça` (en `device`); contextual |
 | Declarations | `tamanho` | size/index generic parameter |

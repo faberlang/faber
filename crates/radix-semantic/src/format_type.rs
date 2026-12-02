@@ -384,9 +384,9 @@ pub fn format_faber_type_for_locale<F: Fn(DefId) -> String>(
                 qualifiers.push(' ');
                 qualifiers.push_str(kw_word(TokenKind::Immutata));
             }
-            if sig.is_free {
+            if sig.is_capturing {
                 qualifiers.push(' ');
-                qualifiers.push_str(kw_word(TokenKind::Liber));
+                qualifiers.push_str(kw_word(TokenKind::Captura));
             }
             if sig.is_pure {
                 qualifiers.push(' ');

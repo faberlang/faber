@@ -1726,8 +1726,14 @@ impl Parser {
                 modifiers.push(FuncModifier::Unchanged);
             } else if self.eat_keyword_ident(TokenKind::Iacit) {
                 modifiers.push(FuncModifier::Throws);
-            } else if self.eat_keyword_ident(TokenKind::Liber) {
-                modifiers.push(FuncModifier::Free);
+            } else if self.eat_keyword_ident(TokenKind::Captura) {
+                return Err(ParseError::from_id(
+                    DiagnosticId::CaptureOnFunctionDecl,
+                    ParseErrorKind::Expected,
+                    self.previous_span(),
+                ));
+            } else if let Some((word, span)) = self.eat_retired_liber_modifier() {
+                return Err(Self::retired_liber_modifier_error(word, span));
             } else if self.eat_keyword_ident(TokenKind::Optiones) {
                 let name = self.parse_ident()?;
                 modifiers.push(FuncModifier::Options(name));

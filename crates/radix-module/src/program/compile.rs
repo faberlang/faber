@@ -2981,10 +2981,7 @@ fn func_export_from_stmt(
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device,
-            is_free: decl
-                .modifiers
-                .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
+            is_capturing: false,
             is_pure: decl
                 .modifiers
                 .iter()
@@ -3096,10 +3093,7 @@ fn class_export_from_stmt(
                     tensor_edge_policy_requirements: Vec::new(),
                     eligibility: None,
                     device: None,
-                    is_free: method
-                        .modifiers
-                        .iter()
-                        .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
+                    is_capturing: false,
                     is_pure: method
                         .modifiers
                         .iter()
@@ -3779,7 +3773,7 @@ fn interface_type_from_type_expr(
                 tensor_edge_policy_requirements: Vec::new(),
                 eligibility: None,
                 device: None,
-                is_free: func.is_free,
+                is_capturing: func.is_capturing,
                 is_pure: func.is_pure,
                 is_readonly: func.is_readonly,
             }))
@@ -4169,10 +4163,7 @@ fn interface_method_from_ast(
             tensor_edge_policy_requirements: Vec::new(),
             eligibility: None,
             device: None,
-            is_free: method
-                .modifiers
-                .iter()
-                .any(|m| matches!(m, crate::syntax::FuncModifier::Free)),
+            is_capturing: false,
             is_pure: method
                 .modifiers
                 .iter()

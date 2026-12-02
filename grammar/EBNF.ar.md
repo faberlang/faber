@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'باقي'? 'محور'? type_annotation name_slot 'اختياري'? ('كـ' IDENTIFIER)? ('عوض' expression)?
 # [055] func_modifier
-func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'حر' | 'خيارات' IDENTIFIER | 'نقي'
+func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER | 'نقي'
 # [056] callable_purity
-callable_purity ::= ('ثابتة' | 'حر' | 'نقي')+
+callable_purity ::= ('التقاط' | 'ثابتة' | 'نقي')+
 # [057] callable_posture
 callable_posture ::= ('غيرمتزامن' 'مولد'?) | 'مولد'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `بتات` | raw-bits generic type parameter marker (contextual) |
 | Error | `التقط` | local handler |
 | Error | `فخ` | capture boundary (error channel reified as a value) |
+| Params | `التقاط` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `حالة` | case |
 | Async | `سلم` | yield |
 | Params | `باقي` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `توبل` | tuple type/constructor |
 | Kernel | `مسترخ` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `اقرأ` | read |
-| Params | `حر` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `سطرا` | line |
 | Control | `جهاز` | device region modifier after `افعل` (en `device`); contextual |
 | Declarations | `حجم` | size/index generic parameter |

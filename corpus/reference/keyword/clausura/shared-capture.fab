@@ -4,8 +4,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "incipit_stmt", "fixum_decl", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_param", "clausura_params", "clausura_joint", "return_clause", "fac_block", "expr_stmt", "assignment", "itera_stmt", "expression", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "literal", "nota_stmt"]
 category = "function"
 canonical = false
-summary = "An unmarked closure shares enclosing bindings by reference; bounded buffers cannot be captured and must be passed as parameters."
-syntax = "(<params>) → <type> ∴ <expression>"
+summary = "A capturing closure shares enclosing bindings by reference; bounded buffers cannot be captured and must be passed as parameters."
+syntax = "(<params>) capture → <type> ∴ <expression>"
 aliases = ["shared capture", "capture by reference"]
 related = ["clausura", "∴"]
 locale = "en"
@@ -38,44 +38,44 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   shared-capture.expected
 
-fn counter() → () → int {
+fn counter() → () capture → int {
     mut int c ← 0
-    return () → int ∴ do {
+    return () capture → int ∴ do {
         c ← c + 1
         return c
     }
 }
 
-fn adder(int k) → (int) → int {
-    return int x → int ∴ x + k
+fn adder(int k) → (int) capture → int {
+    return int x capture → int ∴ x + k
 }
 
 main {
     # An outer write after capture is visible inside.
     mut int n ← 1
-    let () → int peek ← () → int ∴ n
+    let () capture → int peek ← () capture → int ∴ n
     n ← 5
     print peek()
 
     # A closure write is visible outside.
-    let () → void bump ← () → void ∴ do {
+    let () capture → void bump ← () capture → void ∴ do {
         n ← n + 1
     }
     bump()
     print n
 
     # Each escaping counter owns its binding.
-    let () → int k ← counter()
-    let () → int j ← counter()
+    let () capture → int k ← counter()
+    let () capture → int j ← counter()
     print k()
     print k()
     print j()
 
     # Loop bindings are fresh per iteration.
-    mut list<() → int> fs ← empty
+    mut list<() capture → int> fs ← empty
 
     for exclusive 3 let i {
-        fs.append(() → int ∴ i * 10)
+        fs.append(() capture → int ∴ i * 10)
     }
 
     for from fs let f {
@@ -83,7 +83,7 @@ main {
     }
 
     # An escaping closure keeps its captured parameter.
-    let (int) → int add5 ← adder(5)
+    let (int) capture → int add5 ← adder(5)
     print add5(1)
 }
 

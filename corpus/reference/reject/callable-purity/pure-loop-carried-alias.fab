@@ -21,7 +21,7 @@ class Holder {
 
 main {
     mut Holder outer ← Holder { value = 10 }
-    let () pure → int read ← () pure → int ∴ do {
+    let () capture pure → int read ← () capture pure → int ∴ do {
         mut Holder first ← Holder { value = 1 }
         mut Holder second ← Holder { value = 2 }
 

@@ -1,9 +1,10 @@
-//! Decidable semantic enforcement for `liber` (`free`) and `purus` (`pure`) callables.
+//! Decidable semantic enforcement for `captura` (`capture`), `purus` (`pure`), and
+//! `immutata` (`readonly`) callables.
 //!
-//! - `liber` (`free`): capture-free closure. No binding declared in an enclosing
-//!   function, method, entry block, or outer closure may be referenced inside the
-//!   `free` closure body. Module-level functions, types, and namespaces do not
-//!   require a closure environment and remain permitted.
+//! - Capture-free by default (`captura` / `capture` opts in): unless marked `capture`,
+//!   no binding declared in an enclosing function, method, entry block, or outer closure
+//!   may be referenced inside a closure body. Module-level functions, types, and
+//!   namespaces do not require a closure environment and remain permitted.
 //! - `purus` (`pure`): effect-free callable. Forbids `async`/`generator` posture and
 //!   suspension/yield forms (`cede`, `yield`, `await`, `reddet`, `tacebit`), host
 //!   I/O and ambient conversation effects (`scribe`, `read_line`, `ad`), and calls
@@ -40,11 +41,11 @@ const ISSUE_PURE_CAPTURE_MUTATION_FORBIDDEN: DiagnosticId =
     DiagnosticId::PureCaptureMutationForbidden;
 const ISSUE_READONLY_MUTATION_FORBIDDEN: DiagnosticId = DiagnosticId::ReadonlyMutationForbidden;
 const ISSUE_READONLY_MUT_PARAM_FORBIDDEN: DiagnosticId = DiagnosticId::ReadonlyMutParamForbidden;
-const ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN: DiagnosticId =
-    DiagnosticId::FreeClosureCaptureForbidden;
+const ISSUE_CLOSURE_CAPTURE_FORBIDDEN: DiagnosticId = DiagnosticId::ClosureCaptureForbidden;
 
 /// Check all functions, struct methods, interface methods, and nested closures in
-/// `hir` for `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
+/// `hir` for default capture-freedom (`captura` opt-in), `purus` (`pure`)
+/// effect-freedom, and `immutata` (`readonly`) protection.
 #[must_use]
 pub fn check(
     hir: &HirModule,
@@ -132,7 +133,7 @@ pub fn check(
         capture_aliases: FxHashMap::default(),
         closure_blocks: Vec::new(),
         closure_depth: 0,
-        free_depths: Vec::new(),
+        sealed_depths: Vec::new(),
         in_pure: false,
         readonly_roots: FxHashSet::default(),
         readonly_aliases: FxHashSet::default(),
@@ -201,7 +202,7 @@ struct PurityChecker<'a> {
     capture_aliases: FxHashMap<DefId, u32>,
     closure_blocks: Vec<u32>,
     closure_depth: u32,
-    free_depths: Vec<u32>,
+    sealed_depths: Vec<u32>,
     in_pure: bool,
     /// Authored readonly declaration parameters and receivers, not local bindings.
     readonly_roots: FxHashSet<DefId>,
@@ -220,7 +221,7 @@ impl PurityChecker<'_> {
         self.capture_aliases.clear();
         self.closure_blocks.clear();
         self.closure_depth = 0;
-        self.free_depths.clear();
+        self.sealed_depths.clear();
         self.in_pure = in_pure;
         self.readonly_roots.clear();
         self.readonly_aliases.clear();
@@ -671,8 +672,8 @@ impl HirVisitor for PurityChecker<'_> {
             self.in_pure = qualifiers.is_pure;
             self.closure_depth += 1;
             self.closure_blocks.push(self.block_depth + 1);
-            if qualifiers.is_free {
-                self.free_depths.push(self.closure_depth);
+            if !qualifiers.is_capturing {
+                self.sealed_depths.push(self.closure_depth);
             }
             if qualifiers.is_readonly {
                 // A readonly closure protects its parameters; its own locals
@@ -693,8 +694,8 @@ impl HirVisitor for PurityChecker<'_> {
             if qualifiers.is_readonly {
                 self.readonly_depths.pop();
             }
-            if qualifiers.is_free {
-                self.free_depths.pop();
+            if !qualifiers.is_capturing {
+                self.sealed_depths.pop();
             }
             self.closure_blocks.pop();
             self.closure_depth -= 1;
@@ -703,14 +704,14 @@ impl HirVisitor for PurityChecker<'_> {
         }
 
         if let HirExpressionKind::Path(def_id) = &expr.kind
-            && !self.free_depths.is_empty()
+            && !self.sealed_depths.is_empty()
             && let Some(&decl_depth) = self.declared.get(def_id)
             && self
-                .free_depths
+                .sealed_depths
                 .iter()
-                .any(|&free_depth| decl_depth < free_depth)
+                .any(|&sealed_depth| decl_depth < sealed_depth)
         {
-            self.report(ISSUE_FREE_CLOSURE_CAPTURE_FORBIDDEN, expr.span);
+            self.report(ISSUE_CLOSURE_CAPTURE_FORBIDDEN, expr.span);
         }
 
         match &expr.kind {

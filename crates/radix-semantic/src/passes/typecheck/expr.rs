@@ -1412,7 +1412,7 @@ impl TypeChecker<'_> {
                 Type::Matrix(..) | Type::Vector(..)
             ) || matches!(
                 self.types.get(self.peel_nominal_aliases(synthesized_resolved)),
-                Type::Func(sig) if sig.is_free || sig.is_pure
+                Type::Func(sig) if sig.is_capturing || sig.is_pure || sig.is_readonly
             ))
         {
             resolved = synthesized_resolved;

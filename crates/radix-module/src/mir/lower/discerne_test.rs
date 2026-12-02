@@ -1577,7 +1577,7 @@ functio mensura(lista<numerus> f) → numerus ⇥ FormaError {
         err: mensura_function.err_ty,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     });

@@ -1,0 +1,26 @@
++++ toml
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A capturing closure cannot be passed where a capture-free function type is expected."
+syntax = "apply(capturing_cb, 5) — rejected"
+related = ["captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0825"
+
+[case.expect]
+check_only = true
+
++++ faber
+fn apply((int) → int f, int x) → int {
+    return f(x)
+}
+
+main {
+    let int offset ← 10
+    let (int) capture → int add_offset ← (int x) capture → int ∴ x + offset
+    print apply(add_offset, 5)
+}

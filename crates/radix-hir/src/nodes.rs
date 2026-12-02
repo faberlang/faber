@@ -511,9 +511,9 @@ pub struct HirFunction {
     /// Generator callable (`fiunt`/`fient` / `cursor`).
     pub is_generator: bool,
 
-    /// Capture-free callable (`liber` / `free`).
+    /// Capturing callable (`captura` / `capture`; always `false` on functions and methods).
     #[serde(default)]
-    pub is_free: bool,
+    pub is_capturing: bool,
 
     /// Effect-free callable (`purus` / `pure`).
     #[serde(default)]
@@ -1074,9 +1074,9 @@ pub struct HirInterfaceMethod {
     /// Canonical callable posture (four-cell identity).
     pub posture: CallablePosture,
 
-    /// Capture-free callable (`liber` / `free`).
+    /// Capturing callable (`captura` / `capture`; always `false` on functions and methods).
     #[serde(default)]
-    pub is_free: bool,
+    pub is_capturing: bool,
 
     /// Effect-free callable (`purus` / `pure`).
     #[serde(default)]

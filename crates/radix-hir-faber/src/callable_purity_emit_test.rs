@@ -13,7 +13,7 @@ struct Surface;
 impl KeywordSurface for Surface {
     fn keyword(&self, kind: TokenKind) -> &str {
         match kind {
-            TokenKind::Liber => "free",
+            TokenKind::Captura => "capture",
             TokenKind::Purus => "pure",
             TokenKind::Immutata => "readonly",
             TokenKind::Fixum => "fixum",
@@ -38,14 +38,14 @@ fn sig(ret: radix_types::TypeId) -> FuncSig {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: true,
+        is_capturing: true,
         is_pure: true,
         is_readonly: false,
     }
 }
 
 #[test]
-fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
+fn function_declarations_and_interface_methods_emit_purity_modifiers() {
     let types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
     let mut interner = Interner::new();
@@ -63,7 +63,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         posture: radix_syntax::CallablePosture::SyncFinite,
         is_async: false,
         is_generator: false,
-        is_free: true,
+        is_capturing: false,
         is_pure: true,
         is_readonly: false,
         is_kernel: false,
@@ -81,10 +81,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         &Surface,
         &mut function_writer,
     );
-    assert_eq!(
-        function_writer.finish(),
-        "functio compute() free pure → int\n"
-    );
+    assert_eq!(function_writer.finish(), "functio compute() pure → int\n");
 
     let method = HirInterfaceMethod {
         def_id: DefId(1),
@@ -94,7 +91,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
         ret_ty: Some(int),
         err_ty: None,
         posture: radix_syntax::CallablePosture::SyncFinite,
-        is_free: true,
+        is_capturing: false,
         is_pure: true,
         is_readonly: false,
         span: Span::new(0, 0),
@@ -115,7 +112,7 @@ fn function_declarations_and_interface_methods_emit_both_purity_modifiers() {
     assert!(
         interface_writer
             .finish()
-            .contains("functio apply() free pure → int"),
+            .contains("functio apply() pure → int"),
         "interface methods retain their localized callable modifiers"
     );
 }
@@ -136,7 +133,7 @@ fn interface_emits_associated_size_rows_bodyless() {
         ret_ty: Some(int),
         err_ty: None,
         posture: radix_syntax::CallablePosture::SyncFinite,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
         span: Span::new(0, 0),
@@ -186,7 +183,7 @@ fn closure_emits_purity_from_its_function_signature() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&closure, &FxHashMap::default(), &Surface, &mut writer);
-    assert_eq!(writer.finish(), "() free pure → int ∴ 1");
+    assert_eq!(writer.finish(), "() capture pure → int ∴ 1");
 }
 
 #[test]
@@ -198,7 +195,7 @@ fn function_types_emit_purity_before_the_return_arrow() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     assert_eq!(
         codegen.type_to_faber(function, &FxHashMap::default(), &Surface),
-        "() free pure → int"
+        "() capture pure → int"
     );
 }
 
@@ -207,7 +204,7 @@ fn unqualified_function_types_remain_unqualified() {
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
     let mut signature = sig(int);
-    signature.is_free = false;
+    signature.is_capturing = false;
     signature.is_pure = false;
     let function = types.function(signature);
     let interner = Interner::new();
@@ -219,43 +216,17 @@ fn unqualified_function_types_remain_unqualified() {
 }
 
 #[test]
-fn readonly_modifier_emits_before_free_and_pure() {
-    let types = TypeTable::new();
+fn readonly_modifier_emits_before_capture_and_pure() {
+    let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
-    let mut interner = Interner::new();
-    let function_name = interner.intern("compute");
-    let function = HirFunction {
-        name: function_name,
-        type_params: Vec::new(),
-        params: Vec::new(),
-        cli_args: None,
-        ret_ty: Some(int),
-        err_ty: None,
-        body: None,
-        posture: radix_syntax::CallablePosture::SyncFinite,
-        is_async: false,
-        is_generator: false,
-        is_free: true,
-        is_pure: true,
-        is_readonly: true,
-        is_kernel: false,
-        field_walk_instance: false,
-        field_walk_template: false,
-        test: None,
-    };
+    let mut signature = sig(int);
+    signature.is_readonly = true;
+    let function_ty = types.function(signature);
+    let interner = Interner::new();
     let codegen = crate::FaberCodegen::new(&types, &interner);
-    let mut writer = CodeWriter::new();
-    codegen.generate_function(
-        &function,
-        &[],
-        None,
-        &FxHashMap::default(),
-        &Surface,
-        &mut writer,
-    );
     assert_eq!(
-        writer.finish(),
-        "functio compute() readonly free pure → int\n"
+        codegen.type_to_faber(function_ty, &FxHashMap::default(), &Surface),
+        "() readonly capture pure → int"
     );
 }
 
@@ -313,7 +284,7 @@ fn interface_sizes_emit_in_order_before_methods_with_localized_keywords() {
             ret_ty: None,
             err_ty: None,
             posture: radix_syntax::CallablePosture::SyncFinite,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
             span: Span::new(0, 0),

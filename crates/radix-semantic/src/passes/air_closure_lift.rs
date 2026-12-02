@@ -289,7 +289,7 @@ impl<'a> LiftVisitor<'a> {
             test: None,
             field_walk_template: false,
             field_walk_instance: false,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         };

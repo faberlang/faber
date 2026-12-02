@@ -6,7 +6,7 @@ category = "function"
 canonical = true
 summary = "Marks a function, closure, or function type as effect-free."
 syntax = "functio <name>(...) purus → <type>"
-related = ["liber", "immutata"]
+related = ["captura", "immutata"]
 locale = "la"
 
 +++ faber

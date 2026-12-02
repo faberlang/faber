@@ -123,7 +123,7 @@ functio voca_clausuram(numerus x, (numerus) → numerus f) purus → numerus {
 }
 
 #[test]
-fn free_closure_accepts_params_and_module_fns_and_rejects_captures() {
+fn default_closure_accepts_params_and_module_fns_and_rejects_captures() {
     assert_ok_la(
         r"
 functio adde_unum(numerus x) purus → numerus {
@@ -131,34 +131,51 @@ functio adde_unum(numerus x) purus → numerus {
 }
 
 incipit {
-    sit (numerus) liber purus → numerus f ← (numerus x) liber purus → numerus ∴ adde_unum(x)
+    sit (numerus) purus → numerus f ← (numerus x) purus → numerus ∴ adde_unum(x)
     sit numerus ? ← f(5)
 }
 ",
     );
 
-    assert_issue_la(
+    // Unmarked closure capturing an outer local is rejected by default.
+    assert_only_issue_la(
         r"
 incipit {
     sit numerus externus ← 10
-    sit (numerus) liber → numerus f ← (numerus x) liber → numerus ∴ x + externus
+    sit (numerus) → numerus f ← (numerus x) → numerus ∴ x + externus
     sit numerus ? ← f(5)
 }
 ",
-        "free_closure_capture_forbidden",
+        "closure_capture_forbidden",
+    );
+
+    // Opting in with `captura` permits capturing outer bindings.
+    assert_ok_la(
+        r"
+incipit {
+    sit numerus externus ← 10
+    sit (numerus) captura → numerus f ← (numerus x) captura → numerus ∴ x + externus
+    sit numerus ? ← f(5)
+}
+",
     );
 }
 
 #[test]
-fn subtyping_allows_free_pure_to_bare_and_rejects_reverse() {
+fn subtyping_allows_capture_free_pure_to_capturing_and_rejects_reverse() {
     assert_ok_la(
         r"
+functio adde_unum(numerus x) purus → numerus {
+    redde x + 1
+}
+
 incipit {
-    sit (numerus) liber purus → numerus fp ← (numerus x) liber purus → numerus ∴ x + 1
+    sit (numerus) purus → numerus fp ← (numerus x) purus → numerus ∴ x + 1
+    sit (numerus) captura → numerus cap ← fp
     sit (numerus) → numerus nuda ← fp
-    sit (numerus) liber → numerus l_sola ← fp
-    sit (numerus) purus → numerus p_sola ← fp
-    sit numerus ? ← nuda(1) + l_sola(1) + p_sola(1)
+    sit (numerus) captura purus → numerus cp ← fp
+    sit (numerus) captura → numerus ex_fn ← adde_unum
+    sit numerus ? ← cap(1) + nuda(1) + cp(1) + ex_fn(1)
 }
 ",
     );
@@ -177,34 +194,41 @@ incipit {
         "assigning impure function type to pure function type must fail"
     );
 
-    let result_free = analyze_source_la(
+    let result_capture = analyze_source_la(
         r"
 incipit {
-    sit (numerus) → numerus nuda ← (numerus x) → numerus ∴ x + 1
-    sit (numerus) liber → numerus f ← nuda
+    sit (numerus) captura → numerus cap ← (numerus x) captura → numerus ∴ x + 1
+    sit (numerus) → numerus f ← cap
     sit numerus ? ← f(1)
 }
 ",
     );
     assert!(
-        result_free.diagnostics.iter().any(|d| d.is_error()),
-        "assigning capturing function type to free function type must fail"
+        result_capture.diagnostics.iter().any(|d| d.is_error()),
+        "assigning capturing function type to capture-free function type must fail"
     );
 }
 
 #[test]
-fn type_alias_preserves_free_and_pure_qualifiers() {
+fn type_alias_preserves_capture_and_pure_qualifiers() {
     assert_ok_la(
         r"
-typus PurusOp = (numerus) liber purus → numerus
+typus PurusOp = (numerus) purus → numerus
+typus CapturaOp = (numerus) captura purus → numerus
 
 functio applica_purum(PurusOp f, numerus x) purus → numerus {
     redde f(x)
 }
 
+functio applica_capturam(CapturaOp f, numerus x) purus → numerus {
+    redde f(x)
+}
+
 incipit {
-    sit PurusOp f ← (numerus x) liber purus → numerus ∴ x + 1
-    sit numerus ? ← applica_purum(f, 2)
+    sit numerus k ← 3
+    sit PurusOp f ← (numerus x) purus → numerus ∴ x + 1
+    sit CapturaOp g ← (numerus x) captura purus → numerus ∴ x + k
+    sit numerus ? ← applica_purum(f, 2) + applica_capturam(f, 2) + applica_capturam(g, 2)
 }
 ",
     );
@@ -230,35 +254,35 @@ incipit {
 }
 
 #[test]
-fn free_closure_rejects_ego_even_through_nested_closure() {
+fn default_closure_rejects_ego_even_through_nested_closure() {
     assert_only_issue_la(
-        r"
-genus Capsa {
-    sit numerus valor
-    functio fac() → () liber → numerus {
-        redde () liber → numerus ∴ ego.valor
-    }
-}
-",
-        "free_closure_capture_forbidden",
-    );
-    assert_only_issue_la(
-        r"
-genus Capsa {
-    sit numerus valor
-    functio fac() → () liber → () → numerus {
-        redde () liber → () → numerus ∴ () → numerus ∴ ego.valor
-    }
-}
-",
-        "free_closure_capture_forbidden",
-    );
-    assert_ok_la(
         r"
 genus Capsa {
     sit numerus valor
     functio fac() → () → numerus {
         redde () → numerus ∴ ego.valor
+    }
+}
+",
+        "closure_capture_forbidden",
+    );
+    assert_only_issue_la(
+        r"
+genus Capsa {
+    sit numerus valor
+    functio fac() → () → () captura → numerus {
+        redde () → () captura → numerus ∴ () captura → numerus ∴ ego.valor
+    }
+}
+",
+        "closure_capture_forbidden",
+    );
+    assert_ok_la(
+        r"
+genus Capsa {
+    sit numerus valor
+    functio fac() → () captura → numerus {
+        redde () captura → numerus ∴ ego.valor
     }
 }
 ",
@@ -311,7 +335,7 @@ fn pure_checks_imported_method_contracts() {
                 is_generator: false,
                 eligibility: None,
                 device: None,
-                is_free: false,
+                is_capturing: false,
                 is_pure,
                 is_readonly: false,
             },
@@ -392,7 +416,7 @@ main {}"#,
             let fixture = analyze_source_with_config(
                 r#"import from "./lib" lib
 fn test(lib.Widget w) → int {
-    let () pure → int f ← () pure → int ∴ w.read()
+    let () capture pure → int f ← () capture pure → int ∴ w.read()
     return f()
 }
 main {}"#,
@@ -474,7 +498,7 @@ fn pure_closure_rejects_mutation_of_outer_captured_binding() {
         r"
 incipit {
     varia numerus n ← 10
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         n ↑
         redde n
     }
@@ -488,7 +512,7 @@ incipit {
         r"
 incipit {
     varia numerus n ← 10
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         n ← 11
         redde n
     }
@@ -502,7 +526,7 @@ incipit {
         r"
 incipit {
     varia lista<numerus> xs ← [10]
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         xs[0] ← 11
         redde xs[0]
     }
@@ -517,7 +541,7 @@ incipit {
 genus Capsa { varia numerus valor }
 incipit {
     varia Capsa c ← Capsa { valor = 10 }
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         c.valor ← 11
         redde c.valor
     }
@@ -531,7 +555,7 @@ incipit {
         r"
 incipit {
     varia lista<numerus> xs ← [10]
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         xs.appende(11)
         redde xs[0]
     }
@@ -552,7 +576,7 @@ genus Capsulans {
 }
 incipit {
     varia Capsulans c ← Capsulans { valor = 10 }
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         c.cresce()
         redde c.valor
     }
@@ -567,7 +591,7 @@ incipit {
         r"
 functio externa() purus → numerus {
     varia numerus acc ← 0
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         acc ↑
         redde acc
     }
@@ -581,8 +605,8 @@ functio externa() purus → numerus {
         r"
 incipit {
     varia numerus n ← 10
-    sit () purus → numerus outer ← () purus → numerus ∴ fac {
-        sit () purus → numerus inner ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus outer ← () captura purus → numerus ∴ fac {
+        sit () captura purus → numerus inner ← () captura purus → numerus ∴ fac {
             n ↑
             redde n
         }
@@ -607,7 +631,7 @@ genus Capsa {{
 incipit {{
     varia numerus n ← 10
     sit Capsa c ← Capsa {{}}
-    sit () purus → numerus g ← () purus → numerus ∴ fac {{
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {{
         {call}
         redde n
     }}
@@ -621,7 +645,7 @@ incipit {{
         r"
 functio cresce(varia numerus x) purus → vacuum { x ↑ }
 incipit {
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         varia numerus n ← 10
         cresce(varia n)
         redde n
@@ -663,8 +687,8 @@ fn pure_closure_rejects_mutation_of_captured_ego() {
 genus Capsa {{
     varia numerus valor
     functio cresce() purus → vacuum {{ ego.valor ↑ }}
-    functio fac() → () purus → numerus {{
-        redde () purus → numerus ∴ fac {{
+    functio fac() → () captura purus → numerus {{
+        redde () captura purus → numerus ∴ fac {{
             {operation}
             redde ego.valor
         }}
@@ -680,8 +704,8 @@ genus Capsa {{
         r"
 genus Capsa {
     varia lista<numerus> valores
-    functio fac() → () purus → () purus → numerus {
-        redde () purus → () purus → numerus ∴ () purus → numerus ∴ fac {
+    functio fac() → () captura purus → () captura purus → numerus {
+        redde () captura purus → () captura purus → numerus ∴ () captura purus → numerus ∴ fac {
             ego.valores.appende(11)
             redde ego.valores[0]
         }
@@ -695,9 +719,9 @@ genus Capsa {
         r"
 genus Capsa {
     varia numerus valor
-    functio fac() purus → () purus → numerus {
+    functio fac() purus → () captura purus → numerus {
         ego.valor ↑
-        redde () purus → numerus ∴ ego.valor
+        redde () captura purus → numerus ∴ ego.valor
     }
 }
 ",
@@ -734,7 +758,7 @@ fn pure_closure_may_mutate_its_own_locals_and_read_captures() {
         r"
 incipit {
     varia numerus n ← 10
-    sit () purus → numerus g ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus g ← () captura purus → numerus ∴ fac {
         varia numerus localis ← 0
         localis ↑
         localis ← localis + n
@@ -766,7 +790,7 @@ incipit {
         r"
 functio externa() purus → numerus {
     varia numerus acc ← 0
-    sit () → numerus g ← () → numerus ∴ fac {
+    sit () captura → numerus g ← () captura → numerus ∴ fac {
         acc ↑
         redde acc
     }
@@ -799,7 +823,7 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
             "incdec",
             r"main {
     mut int count ← 10
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         count ↑
         return count
     }
@@ -810,7 +834,7 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
             "assign",
             r"main {
     mut int count ← 10
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         count ← 11
         return count
     }
@@ -821,7 +845,7 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
             "append",
             r"main {
     mut list<int> xs ← [10]
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         xs.append(99)
         return xs[0]
     }
@@ -836,7 +860,7 @@ fn pure_outer_capture_mutation_english_corpus_sources_reject() {
 
 main {
     mut Holder c ← Holder { value = 10 }
-    let () pure → int read ← () pure → int ∴ do {
+    let () capture pure → int read ← () capture pure → int ∴ do {
         c.value ← 11
         return c.value
     }
@@ -861,7 +885,7 @@ main {
     let diagnostics = analyze_en(
         r"main {
     mut int factor ← 10
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         mut int total ← 0
         total ↑
         total ← total + factor
@@ -1045,7 +1069,7 @@ fn readonly_rejects_forwarding_and_mutating_calls_in_english() {
 fn readonly_protects_parameter_captured_by_nested_closure() {
     assert_issue_la(
         r"functio inspice(numerus x) immutata → numerus {
-    sit () → numerus g ← () → numerus ∴ fac {
+    sit () captura → numerus g ← () captura → numerus ∴ fac {
         x ↑
         redde x
     }
@@ -1055,7 +1079,7 @@ fn readonly_protects_parameter_captured_by_nested_closure() {
     );
     assert_ok_la(
         r"functio inspice(numerus x) immutata → numerus {
-    sit () → numerus g ← () → numerus ∴ fac {
+    sit () captura → numerus g ← () captura → numerus ∴ fac {
         varia numerus y ← x
         y ↑
         redde y
@@ -1204,7 +1228,7 @@ fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
     );
     // Param and outer-capture writes are refused; its own locals stay mutable.
     assert_issue_la(
-        "functio proba(numerus x) → numerus { sit () → numerus g ← () immutata → numerus ∴ fac { x ↑ redde x } redde g() }",
+        "functio proba(numerus x) → numerus { sit () captura → numerus g ← () captura immutata → numerus ∴ fac { x ↑ redde x } redde g() }",
         "readonly_mutation_forbidden",
     );
     assert_issue_la(
@@ -1212,15 +1236,15 @@ fn readonly_closure_rejects_mut_params_and_protects_params_and_captures() {
         "readonly_mutation_forbidden",
     );
     assert_ok_la(
-        "functio proba(numerus x) → numerus { sit () → numerus g ← () immutata → numerus ∴ fac { varia numerus y ← x y ↑ redde y } redde g() }",
+        "functio proba(numerus x) → numerus { sit () captura → numerus g ← () captura immutata → numerus ∴ fac { varia numerus y ← x y ↑ redde y } redde g() }",
     );
 }
 
 #[test]
 fn readonly_is_not_inferred_on_unlabeled_closures() {
-    // Explicit-only: an unlabeled closure may still mutate its captures.
+    // Explicit-only: a capturing closure without `immutata` may still mutate its captures.
     assert_ok_la(
-        "functio proba(numerus x) → numerus { sit () → numerus g ← () → numerus ∴ fac { x ↑ redde x } redde g() }",
+        "functio proba(numerus x) → numerus { sit () captura → numerus g ← () captura → numerus ∴ fac { x ↑ redde x } redde g() }",
     );
 }
 
@@ -1270,7 +1294,7 @@ fn readonly_closure_tracks_captured_reference_aliases() {
         ),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x) → int {{ mut Cell local ← Cell {{}} let () → int g ← () readonly → int ∴ do {{ {body} return 0 }} return g() }}"
+            "class Cell {{ mut int value = 0 }} fn change(mut Cell x) {{ x.value ↑ }} fn inspect(Cell x) → int {{ mut Cell local ← Cell {{}} let () capture → int g ← () capture readonly → int ∴ do {{ {body} return 0 }} return g() }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(
@@ -1301,7 +1325,7 @@ fn readonly_closure_rejects_captured_reference_rebind_but_allows_local() {
         ("", "ref Cell y ← x y ← x", false),
     ] {
         let source = format!(
-            "class Cell {{ mut int value = 0 }} fn inspect(Cell x) readonly → int {{ {declaration} let () → int g ← () readonly → int ∴ do {{ {body} return 0 }} return g() }}"
+            "class Cell {{ mut int value = 0 }} fn inspect(Cell x) readonly → int {{ {declaration} let () capture → int g ← () capture readonly → int ∴ do {{ {body} return 0 }} return g() }}"
         );
         let mut config = crate::PassConfig::base();
         config.locale_pack = Some(

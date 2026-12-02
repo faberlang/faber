@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= '其餘'? '軸'? type_annotation name_slot '可選'? ('作為' IDENTIFIER)? ('或取' expression)?
 # [055] func_modifier
-func_modifier ::= '引數' IDENTIFIER | '錯誤' IDENTIFIER | '出口' (IDENTIFIER | NATURAL) | '不變' | '可拋' | '自由' | '可選項' IDENTIFIER | '純'
+func_modifier ::= '引數' IDENTIFIER | '錯誤' IDENTIFIER | '出口' (IDENTIFIER | NATURAL) | '不變' | '可拋' | '可選項' IDENTIFIER | '純'
 # [056] callable_purity
-callable_purity ::= ('不變' | '自由' | '純')+
+callable_purity ::= ('截獲' | '不變' | '純')+
 # [057] callable_posture
 callable_posture ::= ('異步' '流'?) | '流'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `位元` | raw-bits generic type parameter marker (contextual) |
 | Error | `捕捉` | local handler |
 | Error | `陷阱` | capture boundary (error channel reified as a value) |
+| Params | `截獲` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `分支` | case |
 | Async | `讓出` | yield |
 | Params | `其餘` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `元組` | tuple type/constructor |
 | Kernel | `寬鬆` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `讀取` | read |
-| Params | `自由` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `行` | line |
 | Control | `裝置` | device region modifier after `執行` (en `device`); contextual |
 | Declarations | `尺寸` | size/index generic parameter |

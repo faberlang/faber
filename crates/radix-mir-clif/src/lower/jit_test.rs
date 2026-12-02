@@ -1598,7 +1598,7 @@ fn unit_parameter_crosses_a_function_value_call() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }));
@@ -1708,7 +1708,7 @@ fn unit_parameter_crosses_a_failable_function_value_call() {
         err: Some(integer.semantic_id()),
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }));
@@ -2011,7 +2011,7 @@ fn unit_parameter_crosses_a_captured_closure_call() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
     }));

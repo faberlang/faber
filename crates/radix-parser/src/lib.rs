@@ -1277,22 +1277,52 @@ impl Parser {
         self.current_keyword_ident() == Some(identity)
     }
 
-    /// Parse optional `liber`/`purus`/`immutata` (`free`/`pure`/`readonly`) postfix
-    /// modifiers in any order, rejecting duplicates of any modifier.
+    /// Whether the current identifier is the retired `liber` / `free` modifier.
+    fn at_retired_liber_modifier(&self) -> bool {
+        self.current_ident_is("free") || self.current_ident_is("liber")
+    }
+
+    /// Consume the retired `liber` / `free` modifier if present in a callable modifier slot.
+    fn eat_retired_liber_modifier(&mut self) -> Option<(&'static str, Span)> {
+        let word = if self.current_ident_is("free") {
+            "free"
+        } else if self.current_ident_is("liber") {
+            "liber"
+        } else {
+            return None;
+        };
+        self.advance();
+        Some((word, self.previous_span()))
+    }
+
+    /// Build the structured migration diagnostic for retired `free` / `liber` modifiers.
+    fn retired_liber_modifier_error(word: &str, span: Span) -> ParseError {
+        ParseError::from_id(
+            DiagnosticId::ModifierLiberRetired,
+            ParseErrorKind::Expected,
+            span,
+        )
+        .with_arg("word", word)
+    }
+
+    /// Parse optional `captura`/`purus`/`immutata` (`capture`/`pure`/`readonly`) postfix
+    /// modifiers in any order, rejecting duplicates of any modifier and retired `liber`/`free`.
     fn parse_callable_purity_modifiers(&mut self) -> Result<(bool, bool, bool), ParseError> {
-        let mut is_free = false;
+        let mut is_capturing = false;
         let mut is_pure = false;
         let mut is_readonly = false;
         loop {
-            if self.eat_keyword_ident(TokenKind::Liber) {
-                if is_free {
+            if self.eat_keyword_ident(TokenKind::Captura) {
+                if is_capturing {
                     return Err(ParseError::from_id(
                         DiagnosticId::ModifierDuplicate,
                         ParseErrorKind::ModifierDuplicate,
                         self.previous_span(),
                     ));
                 }
-                is_free = true;
+                is_capturing = true;
+            } else if let Some((word, span)) = self.eat_retired_liber_modifier() {
+                return Err(Self::retired_liber_modifier_error(word, span));
             } else if self.eat_keyword_ident(TokenKind::Purus) {
                 if is_pure {
                     return Err(ParseError::from_id(
@@ -1315,7 +1345,7 @@ impl Parser {
                 break;
             }
         }
-        Ok((is_free, is_pure, is_readonly))
+        Ok((is_capturing, is_pure, is_readonly))
     }
 
     /// Whether the current word is the generator posture (`fiunt`).

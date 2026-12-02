@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 functio inspect(lista<numerus, magnitudo 4> values) {
-    sit () → numerus read ← () → numerus ∴ values[0]
+    sit () captura → numerus read ← () captura → numerus ∴ values[0]
     nota read()
 }
 

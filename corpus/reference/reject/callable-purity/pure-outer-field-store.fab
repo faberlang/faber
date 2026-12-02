@@ -5,7 +5,7 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure cannot store to a field of a binding captured from an enclosing scope."
-syntax = "() pure → int ∴ do { c.value ← 11 }"
+syntax = "() capture pure → int ∴ do { c.value ← 11 }"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
@@ -21,7 +21,7 @@ class Holder {
 
 main {
     mut Holder c ← Holder { value = 10 }
-    let () pure → int read ← () pure → int ∴ do {
+    let () capture pure → int read ← () capture pure → int ∴ do {
         c.value ← 11
         return c.value
     }

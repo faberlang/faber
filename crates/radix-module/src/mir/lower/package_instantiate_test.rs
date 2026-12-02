@@ -429,7 +429,7 @@ fn artifact_restored_signature_only_device_route_fails_closed() {
                 visibility: InterfaceDeviceVisibility::Public,
                 body: InterfaceBodyChannel::Missing,
             }),
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         }),

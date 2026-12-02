@@ -198,7 +198,7 @@ pub(super) mod imported {
                 tensor_edge_policy_requirements: Vec::new(),
                 eligibility: None,
                 device: None,
-                is_free: false,
+                is_capturing: false,
                 is_pure: false,
                 is_readonly: false,
             }),

@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'остаток'? 'ось'? type_annotation name_slot 'опциональный'? ('как' IDENTIFIER)? ('либо' expression)?
 # [055] func_modifier
-func_modifier ::= 'аргументы' IDENTIFIER | 'ошибки' IDENTIFIER | 'выход' (IDENTIFIER | NATURAL) | 'неизменяемый' | 'бросает' | 'свободный' | 'параметры' IDENTIFIER | 'чистый'
+func_modifier ::= 'аргументы' IDENTIFIER | 'ошибки' IDENTIFIER | 'выход' (IDENTIFIER | NATURAL) | 'неизменяемый' | 'бросает' | 'параметры' IDENTIFIER | 'чистый'
 # [056] callable_purity
-callable_purity ::= ('неизменяемый' | 'свободный' | 'чистый')+
+callable_purity ::= ('захват' | 'неизменяемый' | 'чистый')+
 # [057] callable_posture
 callable_posture ::= ('асинхронный' 'генератор'?) | 'генератор'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `биты` | raw-bits generic type parameter marker (contextual) |
 | Error | `поймай` | local handler |
 | Error | `перехвати` | capture boundary (error channel reified as a value) |
+| Params | `захват` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `случай` | case |
 | Async | `уступи` | yield |
 | Params | `остаток` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `кортеж` | tuple type/constructor |
 | Kernel | `ослабленный` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `читай` | read |
-| Params | `свободный` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `строка` | line |
 | Control | `устройство` | device region modifier after `делай` (en `device`); contextual |
 | Declarations | `размер` | size/index generic parameter |

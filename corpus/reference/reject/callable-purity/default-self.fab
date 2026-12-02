@@ -1,12 +1,12 @@
 +++ toml
-term = "liber"
+term = "captura"
 kind = "reject"
 grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
-summary = "A free closure cannot capture self."
-syntax = "() free → int ∴ self.value"
-related = ["liber"]
+summary = "A default capture-free closure cannot capture self."
+syntax = "() → int ∴ self.value"
+related = ["captura"]
 locale = "en"
 no_expected = "rejects"
 diagnostic = "E0887"
@@ -18,8 +18,8 @@ check_only = true
 class Holder {
     let int value
 
-    fn make() → () free → int {
-        return () free → int ∴ self.value
+    fn make() → () → int {
+        return () → int ∴ self.value
     }
 }
 main {}

@@ -69,7 +69,7 @@ pub mod borrow;
 pub mod borrow_region;
 /// Construct HIR control-flow locations and edges for region inference, not MIR.
 pub mod borrow_region_cfg;
-/// Enforce `liber` (`free`) capture-freedom and `purus` (`pure`) effect-freedom.
+/// Enforce default capture-freedom (`captura` opt-in), `purus` (`pure`), and `immutata` (`readonly`).
 pub mod callable_purity;
 #[cfg(test)]
 mod callable_purity_test;

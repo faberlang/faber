@@ -543,8 +543,6 @@ pub enum FuncModifier {
     Throws,
     /// Authored `immutata` callable modifier, interpreted after parsing.
     Unchanged,
-    /// `liber` capture-free callable modifier (`en: free`).
-    Free,
     /// `optiones NAME` option-binding modifier.
     Options(Ident),
     /// `purus` effect-free callable modifier (`en: pure`).
@@ -2443,8 +2441,8 @@ pub struct VariantFieldInit {
 pub struct ClosureExpr {
     /// Value parameters in declaration order; empty for a zero-parameter signature.
     pub params: Vec<ClosureParam>,
-    /// Capture-free modifier (`liber` / `free`).
-    pub is_free: bool,
+    /// Capturing modifier (`captura` / `capture`).
+    pub is_capturing: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
     /// Author-enforced read-only modifier (`immutata` / `readonly`).
@@ -3154,8 +3152,8 @@ pub enum TypeExprKind {
 pub struct FuncTypeExpr {
     /// Parameter types in order; empty for a zero-parameter function type.
     pub params: Vec<TypeExpr>,
-    /// Capture-free modifier (`liber` / `free`).
-    pub is_free: bool,
+    /// Capturing modifier (`captura` / `capture`).
+    pub is_capturing: bool,
     /// Effect-free modifier (`purus` / `pure`).
     pub is_pure: bool,
     /// Author-enforced read-only modifier (`immutata` / `readonly`).

@@ -86,17 +86,17 @@ fn english_fault_family_corpus_reemits_and_reparses() {
 
 #[test]
 fn widened_closure_qualifiers_reemit_in_both_locales() {
-    for (locale, source, free, pure) in [
+    for (locale, source, capture, pure) in [
         (
             "la",
-            "typus F = (numerus) liber → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← (numerus x) liber → numerus ∴ x + 1\n sit P ∪ textus b ← (numerus x) purus → numerus ∴ x + 2\n}",
-            "liber",
+            "typus F = (numerus) captura → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← (numerus x) captura → numerus ∴ x + 1\n sit P ∪ textus b ← (numerus x) purus → numerus ∴ x + 2\n}",
+            "captura",
             "purus",
         ),
         (
             "en",
-            "type F = (int) free → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← (int x) free → int ∴ x + 1\n let P ∪ string b ← (int x) pure → int ∴ x + 2\n}",
-            "free",
+            "type F = (int) capture → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← (int x) capture → int ∴ x + 1\n let P ∪ string b ← (int x) pure → int ∴ x + 2\n}",
+            "capture",
             "pure",
         ),
     ] {
@@ -122,7 +122,7 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
             )
             .expect("emit")
             .code;
-        assert!(emitted.contains(&format!("x {free} →")), "{emitted}");
+        assert!(emitted.contains(&format!("x {capture} →")), "{emitted}");
         assert!(emitted.contains(&format!("x {pure} →")), "{emitted}");
         let mut reparsed = parse(lex_with_locale_pack(
             &emitted,
@@ -143,17 +143,17 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
 fn widened_closure_format_fixtures_reemit() {
     for (fixture, expected, locale, marker, count) in [
         (
-            include_str!("../../../corpus/format/modifier-free-pure.fab"),
-            include_str!("../../../corpus/format/modifier-free-pure.format.expected"),
+            include_str!("../../../corpus/format/modifier-capture-pure.fab"),
+            include_str!("../../../corpus/format/modifier-capture-pure.format.expected"),
             "en",
-            "x free pure →",
+            "x capture pure →",
             3,
         ),
         (
-            include_str!("../../../corpus/format/modifier-liber.fab"),
-            include_str!("../../../corpus/format/modifier-liber.format.expected"),
+            include_str!("../../../corpus/format/modifier-captura.fab"),
+            include_str!("../../../corpus/format/modifier-captura.format.expected"),
             "la",
-            "x liber →",
+            "x captura →",
             3,
         ),
         (

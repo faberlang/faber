@@ -19,7 +19,7 @@ import from "./util" let util
 
 main {
     mut util.Widget outer ← util.Widget { value = 10 }
-    let () pure → int f ← () pure → int ∴ do {
+    let () capture pure → int f ← () capture pure → int ∴ do {
         outer.grow()
         return outer.value
     }

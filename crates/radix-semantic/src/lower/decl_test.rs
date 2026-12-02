@@ -222,7 +222,7 @@ fn readonly_modifier_is_explicit_in_callable_qualifiers() {
     let readonly = super::callable_qualifiers_from_modifiers(&[FuncModifier::Unchanged]);
     assert!(readonly.is_readonly);
     assert!(!readonly.is_pure);
-    assert!(!readonly.is_free);
+    assert!(!readonly.is_capturing);
 }
 
 #[test]

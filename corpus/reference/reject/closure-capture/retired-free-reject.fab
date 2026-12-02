@@ -1,0 +1,21 @@
++++ toml
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "The retired free modifier is rejected with a migration diagnostic."
+syntax = "(int x) free → int ∴ x + 1 — rejected"
+related = ["captura"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E1794"
+
+[case.expect]
+check_only = true
+
++++ faber
+main {
+    let (int) free → int f ← (int x) free → int ∴ x + 1
+    print f(5)
+}

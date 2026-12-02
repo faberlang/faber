@@ -334,7 +334,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
         err: None,
         is_async: false,
         is_generator: false,
-        is_free: true,
+        is_capturing: true,
         is_pure: true,
         is_readonly: false,
     }));
@@ -362,7 +362,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(record_ty, &en), "record<a: int, b: bool>");
     assert_eq!(fmt(ref_int, &en), "ref int");
     assert_eq!(fmt(mut_str, &en), "mut string");
-    assert_eq!(fmt(func_ty, &en), "(int) free pure → bool");
+    assert_eq!(fmt(func_ty, &en), "(int) capture pure → bool");
 
     assert_eq!(fmt(list_int, &la), "lista<numerus>");
     assert_eq!(fmt(bounded_str, &la), "textus<magnitudo 64>");
@@ -380,7 +380,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(record_ty, &la), "ratio<a: numerus, b: bivalens>");
     assert_eq!(fmt(ref_int, &la), "de numerus");
     assert_eq!(fmt(mut_str, &la), "varia textus");
-    assert_eq!(fmt(func_ty, &la), "(numerus) liber purus → bivalens");
+    assert_eq!(fmt(func_ty, &la), "(numerus) captura purus → bivalens");
 }
 
 #[test]

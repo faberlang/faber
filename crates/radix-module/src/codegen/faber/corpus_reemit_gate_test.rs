@@ -293,9 +293,9 @@ fn purity_reference_modifier_reemit() {
     // These files use `+++ toml` frontmatter, so select their declared
     // reader locales explicitly rather than relying on the plain `+++` helper.
     let cases = [
-        ("liber/liber.fab", "la"),
+        ("captura/captura.fab", "la"),
         ("purus/purus.fab", "la"),
-        ("free-pure/free-pure.fab", "en"),
+        ("capture-pure/capture-pure.fab", "en"),
     ];
     let packs = std::sync::Arc::new(Mutex::new(PackCache::new()));
     let loader_packs = std::sync::Arc::clone(&packs);
@@ -348,9 +348,9 @@ fn purity_reference_modifier_reemit() {
 fn purity_format_golden() {
     let root = corpus_root().join("format");
     let cases = [
-        ("modifier-liber", "la"),
+        ("modifier-captura", "la"),
         ("modifier-purus", "la"),
-        ("modifier-free-pure", "en"),
+        ("modifier-capture-pure", "en"),
     ];
     let packs = std::sync::Arc::new(Mutex::new(PackCache::new()));
     let loader_packs = std::sync::Arc::clone(&packs);

@@ -1,0 +1,21 @@
++++ toml
+term = "captura"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "The retired liber modifier is rejected with a migration diagnostic."
+syntax = "(numerus x) liber → numerus ∴ x + 1 — rejected"
+related = ["captura"]
+locale = "la"
+no_expected = "rejects"
+diagnostic = "E1794"
+
+[case.expect]
+check_only = true
+
++++ faber
+incipit {
+    sit (numerus) liber → numerus f ← (numerus x) liber → numerus ∴ x + 1
+    nota f(5)
+}

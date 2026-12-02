@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTIFIER)? ('vel' expression)?
 # [055] func_modifier
-func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'liber' | 'optiones' IDENTIFIER | 'purus'
+func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER | 'purus'
 # [056] callable_purity
-callable_purity ::= ('immutata' | 'liber' | 'purus')+
+callable_purity ::= ('captura' | 'immutata' | 'purus')+
 # [057] callable_posture
 callable_posture ::= ('fiet' 'fiunt'?) | 'fiunt'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `bits` | raw-bits generic type parameter marker (contextual) |
 | Error | `cape` | local handler |
 | Error | `capta` | capture boundary (error channel reified as a value) |
+| Params | `captura` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `casu` | case |
 | Async | `cede` | yield |
 | Params | `ceteri` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `iuncta` | tuple type/constructor |
 | Kernel | `laxus` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `lege` | read |
-| Params | `liber` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `lineam` | line |
 | Control | `machina` | device region modifier after `fac` (en `device`); contextual |
 | Declarations | `magnitudo` | size/index generic parameter |

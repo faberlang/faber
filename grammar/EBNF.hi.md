@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'बाकी'? 'अक्ष'? type_annotation name_slot 'स्वेच्छा'? ('रूपमें' IDENTIFIER)? ('डिफ़ॉल्ट' expression)?
 # [055] func_modifier
-func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'मुक्त' | 'चयन' IDENTIFIER | 'शुद्ध'
+func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'चयन' IDENTIFIER | 'शुद्ध'
 # [056] callable_purity
-callable_purity ::= ('अपरिवर्तित' | 'मुक्त' | 'शुद्ध')+
+callable_purity ::= ('ग्रहण' | 'अपरिवर्तित' | 'शुद्ध')+
 # [057] callable_posture
 callable_posture ::= ('async' 'जनक'?) | 'जनक'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `बिट` | raw-bits generic type parameter marker (contextual) |
 | Error | `पकड़ो` | local handler |
 | Error | `जाल` | capture boundary (error channel reified as a value) |
+| Params | `ग्रहण` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `स्थिति` | case |
 | Async | `आगेबढ़ो` | yield |
 | Params | `बाकी` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `टपल` | tuple type/constructor |
 | Kernel | `शिथिल` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `पढ़ो` | read |
-| Params | `मुक्त` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `पंक्ति` | line |
 | Control | `उपकरण` | device region modifier after `करो` (en `device`); contextual |
 | Declarations | `आकार` | size/index generic parameter |

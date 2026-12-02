@@ -5,7 +5,7 @@ grammar = ["fab_file", "program"]
 category = "function"
 canonical = false
 summary = "A pure closure cannot call a receiver-mutating method on a captured list."
-syntax = "() pure → int ∴ do { xs.append(99) }"
+syntax = "() capture pure → int ∴ do { xs.append(99) }"
 related = ["purus"]
 locale = "en"
 no_expected = "rejects"
@@ -17,7 +17,7 @@ check_only = true
 +++ faber
 main {
     mut list<int> xs ← [10]
-    let () pure → int inc ← () pure → int ∴ do {
+    let () capture pure → int inc ← () capture pure → int ∴ do {
         xs.append(99)
         return xs[0]
     }

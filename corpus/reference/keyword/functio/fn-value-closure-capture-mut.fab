@@ -33,7 +33,7 @@ locale = "en"
 main {
     let int extra ← 7
     mut list<int> a ← [1, 2, 3]
-    let (mut list<int>) → void add ← mut list<int> xs ∴ xs.append(extra)
+    let (mut list<int>) capture → void add ← mut list<int> xs capture ∴ xs.append(extra)
     add(mut a)
     add(mut a)
     print a

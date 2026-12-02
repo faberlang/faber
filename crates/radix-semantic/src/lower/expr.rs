@@ -2709,7 +2709,7 @@ impl Lowerer<'_> {
         self.resolver.record_clausura_qualifiers(
             owner,
             crate::scope::CallableQualifiers {
-                is_free: closure.is_free,
+                is_capturing: closure.is_capturing,
                 is_pure: closure.is_pure,
                 is_readonly: closure.is_readonly,
             },

@@ -429,7 +429,7 @@ impl super::FaberCodegen<'_> {
         self.write_function_modifier_bindings(func, surface, writer);
         self.write_callable_purity_modifiers(
             func.is_readonly,
-            func.is_free,
+            func.is_capturing,
             func.is_pure,
             surface,
             writer,
@@ -450,18 +450,18 @@ impl super::FaberCodegen<'_> {
         self.render_state.borrow_mut().clear_parameter_names();
     }
 
-    /// Append localized `immutata`, `liber`, and `purus` qualifiers in grammar order.
+    /// Append localized `immutata`, `captura`, and `purus` qualifiers in grammar order.
     pub(super) fn write_callable_purity_modifiers(
         &self,
         is_readonly: bool,
-        is_free: bool,
+        is_capturing: bool,
         is_pure: bool,
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
         for (enabled, kind) in [
             (is_readonly, TokenKind::Immutata),
-            (is_free, TokenKind::Liber),
+            (is_capturing, TokenKind::Captura),
             (is_pure, TokenKind::Purus),
         ] {
             if enabled {
@@ -1072,7 +1072,7 @@ impl super::FaberCodegen<'_> {
                 writer.write(")");
                 self.write_callable_purity_modifiers(
                     method.is_readonly,
-                    method.is_free,
+                    method.is_capturing,
                     method.is_pure,
                     surface,
                     writer,

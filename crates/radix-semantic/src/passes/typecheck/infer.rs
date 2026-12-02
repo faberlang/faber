@@ -1407,29 +1407,29 @@ impl TypeChecker<'_> {
             self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
             return self.error_type;
         }
-        let (is_free, is_pure, is_readonly) = match policy {
+        let (is_capturing, is_pure, is_readonly) = match policy {
             UnifyPolicy::Assign => {
-                if (!sig_a.is_free && sig_b.is_free)
+                if (sig_a.is_capturing && !sig_b.is_capturing)
                     || (!sig_a.is_pure && sig_b.is_pure)
                     || (!sig_a.is_readonly && sig_b.is_readonly)
                 {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_free, sig_b.is_pure, sig_b.is_readonly)
+                (sig_b.is_capturing, sig_b.is_pure, sig_b.is_readonly)
             }
             UnifyPolicy::Invariant => {
-                if sig_a.is_free != sig_b.is_free
+                if sig_a.is_capturing != sig_b.is_capturing
                     || sig_a.is_pure != sig_b.is_pure
                     || sig_a.is_readonly != sig_b.is_readonly
                 {
                     self.error_issue(SemanticErrorKind::TypeMismatch, issue, span);
                     return self.error_type;
                 }
-                (sig_b.is_free, sig_b.is_pure, sig_b.is_readonly)
+                (sig_b.is_capturing, sig_b.is_pure, sig_b.is_readonly)
             }
             UnifyPolicy::Join => (
-                sig_a.is_free && sig_b.is_free,
+                sig_a.is_capturing || sig_b.is_capturing,
                 sig_a.is_pure && sig_b.is_pure,
                 sig_a.is_readonly && sig_b.is_readonly,
             ),
@@ -1475,7 +1475,7 @@ impl TypeChecker<'_> {
             err,
             is_async: sig_a.is_async,
             is_generator: sig_a.is_generator,
-            is_free,
+            is_capturing,
             is_pure,
             is_readonly,
         })

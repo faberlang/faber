@@ -543,7 +543,7 @@ fn imported_mutator_interface() -> crate::file_interface::FileInterface {
             is_generator: false,
             eligibility: None,
             device: None,
-            is_free: false,
+            is_capturing: false,
             is_pure: false,
             is_readonly: false,
         },

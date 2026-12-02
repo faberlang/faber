@@ -420,7 +420,7 @@ fn closure_params_preserve_sponte_and_defaults() {
         posture: radix_syntax::CallablePosture::SyncFinite,
         is_async: false,
         is_generator: false,
-        is_free: false,
+        is_capturing: false,
         is_pure: false,
         is_readonly: false,
         is_kernel: false,

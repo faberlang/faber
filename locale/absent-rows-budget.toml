@@ -169,15 +169,18 @@
 # 2026-12-01: +8 each for I0009 (deprecated API use), I0010 (deprecated @ radix),
 # E1792 (faber_directive_invalid), and E1793 (faber_policy_target_invalid) (message + help each);
 # en/la carry them, translated packs budget the absent translation.
+# 2026-12-01: +4 each for E1794 (ModifierLiberRetired, PARSE001.issues.modifier_liber_retired)
+# and E1795 (CaptureOnFunctionDecl, PARSE001.issues.capture_on_function_decl), message + help
+# each; en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 1142
-hi = 1141
-"th-TH" = 1141
-vi = 1142
-"zh-Hans" = 1147
-"zh-Hant" = 1149
-es = 2670
-"pt-BR" = 2670
-de = 2670
-fr = 2670
-ru = 2670
+ar = 1146
+hi = 1145
+"th-TH" = 1145
+vi = 1146
+"zh-Hans" = 1151
+"zh-Hant" = 1153
+es = 2674
+"pt-BR" = 2674
+de = 2674
+fr = 2674
+ru = 2674

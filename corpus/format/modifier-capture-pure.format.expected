@@ -1,17 +1,17 @@
 +++ toml
-term = "free"
+term = "capture"
 kind = "modifier"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "typus_decl", "sit_decl", "si_stmt", "equality", "equality_tail", "unary_expr", "expression", "literal", "nota_stmt"]
 category = "function"
 canonical = false
-summary = "Demonstrates free and pure postfix modifiers in English."
-syntax = "fn <name>(...) pure → <type>"
-related = ["liber", "purus"]
+summary = "Demonstrates capture and pure postfix modifiers in English."
+syntax = "(<params>) capture pure → <type>"
+related = ["captura", "purus"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# free / pure — Capture-free and effect-free callable modifiers.
+# capture / pure — Capturing and effect-free callable modifiers.
 # =============================================================================
 
 fn magic(int x) pure → int {
@@ -19,23 +19,25 @@ fn magic(int x) pure → int {
     return y + 1
 }
 
-fn apply((int) → int f, int x) → int {
+fn apply((int) capture → int f, int x) → int {
     return f(x)
 }
 
-type QualifiedCallback = (int) free pure → int
+type QualifiedCallback = (int) capture pure → int
 
 main {
-    let (int) free pure → int f ← int x free pure → int ∴ magic(x)
+    let int offset ← 0
+    let (int) capture pure → int f ← int x capture pure → int ∴ magic(x) + offset
     print f(5)
     print apply(f, 10)
-    let QualifiedCallback ∪ none opt ← int x free pure → int ∴ x + 100
+    print apply(magic, 3)
+    let QualifiedCallback ∪ none opt ← int x capture pure → int ∴ x + 100 + offset
 
     if opt not is none {
         print opt(1)
     }
 
-    let string ∪ (int) free pure → int mixed ← int x free pure → int ∴ x + 200
+    let string ∪ (int) capture pure → int mixed ← int x capture pure → int ∴ x + 200 + offset
 
     if mixed is string {
         print mixed
@@ -48,5 +50,6 @@ main {
 +++ text stdout
 11
 21
+7
 101
 202

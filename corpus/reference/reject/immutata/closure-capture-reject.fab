@@ -15,6 +15,6 @@ check_only = true
 
 +++ faber
 fn inspect(int x) → int {
-    let () → int g ← () readonly → int ∴ do { x ↑ return x }
+    let () capture → int g ← () capture readonly → int ∴ do { x ↑ return x }
     return g()
 }

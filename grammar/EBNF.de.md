@@ -119,9 +119,9 @@ dimension_tail ::= ('/' NATURAL)+ (('+' | '-') NATURAL)* | (('+' | '-') NATURAL)
 # [054] parameter
 parameter ::= 'rest'? 'achse'? type_annotation name_slot 'optional'? ('als' IDENTIFIER)? ('sonstwert' expression)?
 # [055] func_modifier
-func_modifier ::= 'argumente' IDENTIFIER | 'fehlerfälle' IDENTIFIER | 'beenden' (IDENTIFIER | NATURAL) | 'schreibgeschützt' | 'wirft' | 'frei' | 'optionen' IDENTIFIER | 'rein'
+func_modifier ::= 'argumente' IDENTIFIER | 'fehlerfälle' IDENTIFIER | 'beenden' (IDENTIFIER | NATURAL) | 'schreibgeschützt' | 'wirft' | 'optionen' IDENTIFIER | 'rein'
 # [056] callable_purity
-callable_purity ::= ('schreibgeschützt' | 'frei' | 'rein')+
+callable_purity ::= ('erfassend' | 'schreibgeschützt' | 'rein')+
 # [057] callable_posture
 callable_posture ::= ('asynchron' 'generator'?) | 'generator'
 # [058] return_clause
@@ -1080,6 +1080,7 @@ productions. It is not a second keyword authority.
 | Declarations | `bits` | raw-bits generic type parameter marker (contextual) |
 | Error | `fange` | local handler |
 | Error | `abfangen` | capture boundary (error channel reified as a value) |
+| Params | `erfassend` | capturing closure/function-type modifier (en `capture`); closures and function types are capture-free by default |
 | Control | `fall` | case |
 | Async | `liefere` | yield |
 | Params | `rest` | rest |
@@ -1139,7 +1140,6 @@ productions. It is not a second keyword authority.
 | Objects | `tupel` | tuple type/constructor |
 | Kernel | `gelockert` | kernel tier after the signature (en `relaxed`); contextual |
 | Builtin | `lies` | read |
-| Params | `frei` | capture-free closure/callable modifier (en `free`) |
 | Builtin | `zeile` | line |
 | Control | `gerät` | device region modifier after `tue` (en `device`); contextual |
 | Declarations | `größe` | size/index generic parameter |

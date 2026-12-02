@@ -1,34 +1,37 @@
 +++ toml
-term = "liber"
-explains = ["liber"]
+term = "captura"
+explains = ["captura"]
 kind = "modifier"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "function_type", "clausura_expr", "compact_clausura_expr", "clausura_signature", "clausura_joint", "incipit_stmt", "expression", "literal", "nota_stmt"]
 category = "function"
 canonical = true
-summary = "Marks a closure or function type as capture-free."
-syntax = "(<params>) liber → <type>"
+summary = "Marks a closure or function type as capturing outer bindings."
+syntax = "(<params>) captura → <type>"
 related = ["purus", "clausura"]
 locale = "la"
 
 +++ faber
 # =============================================================================
-# liber — Marks a closure or function type as capture-free.
+# captura — Marks a closure or function type as capturing outer bindings.
 # =============================================================================
 
 functio adde_unum(numerus x) purus → numerus {
     redde x + 1
 }
 
-functio applica((numerus) → numerus f, numerus v) → numerus {
+functio applica((numerus) captura → numerus f, numerus v) → numerus {
     redde f(v)
 }
 
 incipit {
-    sit (numerus) liber → numerus f ← numerus x liber → numerus ∴ adde_unum(x)
-    nota f(41)
+    sit numerus basis ← 10
+    sit (numerus) captura → numerus f ← numerus x captura → numerus ∴ x + basis
+    nota f(32)
     nota applica(f, 9)
+    nota applica(adde_unum, 9)
 }
 
 +++ text stdout
 42
+19
 10

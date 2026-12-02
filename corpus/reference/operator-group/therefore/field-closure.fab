@@ -31,13 +31,13 @@ locale = "en"
 # =============================================================================
 
 class Box {
-    let (int) → int apply
+    let (int) capture → int apply
     mut (int) → int fallback
 }
 
 main {
     mut int offset ← 10
-    mut Box box ← Box { apply = int x → int ∴ x + offset, fallback = int x → int ∴ x * 2 }
+    mut Box box ← Box { apply = int x capture → int ∴ x + offset, fallback = int x → int ∴ x * 2 }
     print box.apply(3)
     offset ← 20
     print box.apply(3)
