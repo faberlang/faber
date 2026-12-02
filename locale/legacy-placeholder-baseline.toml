@@ -38,38 +38,3 @@
 "W0040.message" = { missing = [], extra = ["type"] }
 "W0044.message" = { missing = [], extra = ["method"] }
 "W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
-[differences."zh-Hans"]
-"E0126.help" = { missing = ["operator"], extra = [] }
-"E0238.help" = { missing = [], extra = ["replacement"] }
-"E0250.help" = { missing = [], extra = ["setup"] }
-"E0288.help" = { missing = [], extra = ["keyword"] }
-"E0347.help" = { missing = [], extra = ["expected"] }
-"E0348.help" = { missing = [], extra = ["annotation"] }
-"E0434.help" = { missing = [], extra = ["sugar"] }
-"E0442.help" = { missing = [], extra = ["path"] }
-"E0511.help" = { missing = [], extra = ["suggestion"] }
-"E0807.help" = { missing = ["annotation", "field"], extra = [] }
-"E0893.help" = { missing = ["contract", "method"], extra = [] }
-"E1249.help" = { missing = ["method"], extra = [] }
-"E1503.help" = { missing = ["binding"], extra = [] }
-"E1503.message" = { missing = ["binding", "method"], extra = [] }
-"E1517.help" = { missing = ["missing"], extra = [] }
-"E1517.message" = { missing = ["missing"], extra = [] }
-"E1532.message" = { missing = ["name"], extra = [] }
-"E1533.message" = { missing = ["name"], extra = [] }
-"E1534.message" = { missing = ["name"], extra = [] }
-"E1535.message" = { missing = ["name"], extra = [] }
-"E1643.help" = { missing = ["owner"], extra = [] }
-"E1645.help" = { missing = ["owner"], extra = [] }
-"E1646.help" = { missing = ["owner"], extra = [] }
-"E1647.help" = { missing = ["owner"], extra = [] }
-"E1649.help" = { missing = ["owner"], extra = [] }
-"E1650.help" = { missing = ["owner"], extra = [] }
-"E1651.help" = { missing = ["member"], extra = [] }
-"E1654.message" = { missing = ["chain"], extra = [] }
-"E1660.help" = { missing = ["param"], extra = [] }
-"W0024.message" = { missing = [], extra = ["nil"] }
-"W0036.help" = { missing = ["console", "method"], extra = ["word"] }
-"W0040.message" = { missing = [], extra = ["type"] }
-"W0044.message" = { missing = [], extra = ["method"] }
-"W0051.message" = { missing = [], extra = ["kernel", "parameter"] }
