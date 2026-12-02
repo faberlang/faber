@@ -180,7 +180,8 @@ impl FunctionBuilder<'_> {
         loop {
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
+                Type::Primitive(Primitive::Unsigned)
+                | Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
                 | Type::ModularWord(NumericWidth::U64)
                 | Type::SaturatingWord(NumericWidth::U64)
                 | Type::RangedInt { width: NumericWidth::U64, .. }
@@ -248,3 +249,7 @@ impl FunctionBuilder<'_> {
         matches!(self.types.get(element), Type::Bits(radix_types::BitsWidth::B8))
     }
 }
+
+#[cfg(test)]
+#[path = "literal_test.rs"]
+mod literal_test;
