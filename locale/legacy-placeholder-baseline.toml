@@ -3,29 +3,6 @@
 # Consumed by `scripta/locale-pack-tool.py validate`.
 # Any growth (even on a baselined field) or stale entry (after a field is
 # fixed or removed) fails validation. New locale packs receive zero entries.
-[differences.la]
-"E0126.help" = { missing = ["operator"], extra = [] }
-"E0177.help" = { missing = [], extra = ["a"] }
-"E0238.help" = { missing = [], extra = ["replacement"] }
-"E0247.message" = { missing = ["size_param"], extra = [] }
-"E0250.help" = { missing = [], extra = ["setup"] }
-"E0288.help" = { missing = [], extra = ["keyword"] }
-"E0313.message" = { missing = ["size_param"], extra = [] }
-"E0316.message" = { missing = ["size_param"], extra = [] }
-"E0331.help" = { missing = [], extra = ["expected"] }
-"E0333.help" = { missing = [], extra = ["expected"] }
-"E0336.help" = { missing = [], extra = ["replacement"] }
-"E0347.help" = { missing = [], extra = ["expected"] }
-"E0348.help" = { missing = [], extra = ["annotation"] }
-"E0434.help" = { missing = [], extra = ["sugar"] }
-"E0442.help" = { missing = [], extra = ["path"] }
-"E0511.help" = { missing = [], extra = ["suggestion"] }
-"E0807.help" = { missing = ["annotation", "field"], extra = [] }
-"E1058.message" = { missing = ["target", "value"], extra = [] }
-"E1249.help" = { missing = ["method"], extra = [] }
-"E1652.help" = { missing = [], extra = ["captured"] }
-"W0046.message" = { missing = [], extra = ["budget", "function", "score"] }
-
 [differences."th-TH"]
 "E0126.help" = { missing = ["operator"], extra = [] }
 "E0238.help" = { missing = [], extra = ["replacement"] }
