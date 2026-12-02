@@ -31,7 +31,8 @@ impl FunctionLower<'_, '_> {
         self.render_text_at(value, rep, 0)
     }
 
-    /// Refuse tuples nested in collections; direct tuple elements retain their own static shape.
+    /// Refuse tuples nested in collections; direct tuple elements and an optional's payload
+    /// retain their own static shape, and the runtime renders the optional's tagged payload.
     pub(super) fn refuse_nested_tuple_display(&self, operand: &MirOperand) -> Lowered<()> {
         let Ok(ty) = self.operand_type(operand) else {
             return Ok(());
@@ -54,13 +55,16 @@ impl FunctionLower<'_, '_> {
                 Type::Tuple(elements) => {
                     pending.extend(elements.iter().map(|element| (*element, false)));
                 }
+                // An optional keeps its payload's own shape at the display site: the runtime
+                // renders a present payload through its tag (`none` otherwise), so a tuple
+                // directly inside an option is not nested. Deeper collections still nest.
+                Type::Option(element) => pending.push((*element, inside_collection)),
                 Type::Array(element)
                 | Type::BoundedArray { element, .. }
                 | Type::RangedArray { element, .. }
                 | Type::Queue(element)
                 | Type::Stack(element)
-                | Type::Set(element)
-                | Type::Option(element) => pending.push((*element, true)),
+                | Type::Set(element) => pending.push((*element, true)),
                 Type::Map(key, value) | Type::Ledger(key, value) => {
                     pending.push((*key, true));
                     pending.push((*value, true));
