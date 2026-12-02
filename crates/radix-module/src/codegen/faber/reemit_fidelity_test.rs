@@ -1050,7 +1050,7 @@ fn register_target_via_clause_round_trips() {
         "functio out(vector<u32, magnitudo 4> v) → lista<b8, magnitudo 16> {\n    redde v ↦ lista<b8, magnitudo 16> via le\n}\n",
     );
     assert!(
-        code.contains("↦ lista<b8, magnitudo 16> via le"),
+        code.contains("↦ lista<b8, [16]> via le"),
         "register hint must re-emit as a via clause:\n{code}"
     );
 }
@@ -2231,16 +2231,15 @@ fn first_reduction_reemits_with_meaning_intact() {
 }
 
 #[test]
-fn list_counts_re_emit_after_the_size_marker() {
-    // The count is written after
-    // `magnitudo` (en `size`). The authored bounds and glyph survive while
-    // range-glyph spacing is canonicalized: `size N`, half-open `size 2 ‥ 5`,
-    // inclusive `size 1 … ∞`.
+fn list_counts_re_emit_in_canonical_brackets() {
+    // Legacy `magnitudo` (en `size`) list counts rewrite to canonical `[...]`.
+    // The authored bounds and glyph survive while range-glyph spacing is
+    // canonicalized: `[N]`, half-open `[2 ‥ 5]`, inclusive `[1 … ∞]`.
     let source = "functio f(lista<numerus, magnitudo 4> a, lista<numerus, magnitudo 2‥5> b, lista<numerus, magnitudo 1…∞> c) → numerus { redde 0 }\n";
     let emitted = assert_idempotent(source);
-    assert!(emitted.contains("lista<numerus, magnitudo 4> a"), "{emitted}");
-    assert!(emitted.contains("lista<numerus, magnitudo 2 ‥ 5> b"), "{emitted}");
-    assert!(emitted.contains("lista<numerus, magnitudo 1 … ∞> c"), "{emitted}");
+    assert!(emitted.contains("lista<numerus, [4]> a"), "{emitted}");
+    assert!(emitted.contains("lista<numerus, [2 ‥ 5]> b"), "{emitted}");
+    assert!(emitted.contains("lista<numerus, [1 … ∞]> c"), "{emitted}");
 }
 
 #[test]

@@ -45,7 +45,7 @@ fn lower_bounded_primitive(
             Err(TypeLowerError::Issue(ISSUE_ASCII_FORMAT_HINT_NOT_CAPACITY))
         }
         [capacity] => {
-            let capacity = lower_generic_index_arg(capacity, resolver, interner, types)?;
+            let capacity = lower_bounded_capacity_arg(capacity, resolver, interner, types)?;
             match prim {
                 Primitive::Ascii => Ok(types.bounded_ascii(capacity)),
                 Primitive::String => Ok(types.bounded_textus(capacity)),
@@ -85,7 +85,7 @@ fn lower_list_type(
         }
         [elem, capacity] => {
             let elem = lower_generic_type_arg(elem, resolver, interner, types)?;
-            let capacity = lower_generic_index_arg(capacity, resolver, interner, types)?;
+            let capacity = lower_bounded_capacity_arg(capacity, resolver, interner, types)?;
             Ok(types.bounded_array(elem, capacity))
         }
         _ => Err(TypeLowerError::CollectionArity(CollectionKind::List)),
@@ -114,7 +114,7 @@ fn lower_queue_stack_type(
         }
         [elem, capacity] => {
             let elem = lower_generic_type_arg(elem, resolver, interner, types)?;
-            let capacity = lower_generic_index_arg(capacity, resolver, interner, types)?;
+            let capacity = lower_bounded_capacity_arg(capacity, resolver, interner, types)?;
             match collection {
                 CollectionKind::Queue => Ok(types.bounded_queue(elem, capacity)),
                 CollectionKind::Stack => Ok(types.bounded_stack(elem, capacity)),
@@ -213,6 +213,30 @@ pub(crate) fn is_integer_intervallum_bound(types: &TypeTable, ty: TypeId) -> boo
         types.get(ty),
         Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
     )
+}
+
+/// Lower a bounded-capacity argument (`[N]`, `[_]`, `[N + 1]`, or legacy `size N`),
+/// unwrapping a single-dimension bracket tuple into its scalar index.
+fn lower_bounded_capacity_arg(
+    arg: &GenericArgExpr,
+    resolver: &Resolver,
+    interner: &Interner,
+    types: &mut TypeTable,
+) -> Result<radix_types::IndexId, TypeLowerError> {
+    if let GenericArgExpr::Size(ShapeExpr::Tuple(dims)) = arg {
+        return match dims.as_slice() {
+            [inner] if !matches!(inner, ShapeExpr::Tuple(_) | ShapeExpr::Range(_)) => {
+                crate::lower_figura_expr(inner, resolver, types).map_err(|msg| match msg {
+                    crate::FIGURA_NOT_INDEX_PARAM_MSG | crate::FIGURA_UNKNOWN_INDEX_MSG => {
+                        TypeLowerError::Issue(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL)
+                    }
+                    other => type_lower_error_from_message(other),
+                })
+            }
+            _ => Err(TypeLowerError::Issue(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL)),
+        };
+    }
+    lower_generic_index_arg(arg, resolver, interner, types)
 }
 
 /// Lower an index-position argument, including holes and bare index parameters.

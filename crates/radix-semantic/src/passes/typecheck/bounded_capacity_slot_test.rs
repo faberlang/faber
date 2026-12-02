@@ -77,6 +77,70 @@ fn resolve_interns_capacity_holes() {
 }
 
 #[test]
+fn resolve_interns_bracketed_capacity_holes_and_bounds() {
+    for source in [
+        "typus X = ascii[_]",
+        "typus X = textus[_]",
+        "typus X = lista<b8, [_]>",
+        "typus X = lista<numerus, [_]>",
+    ] {
+        let (types, ty) = resolve_alias(source);
+        assert!(
+            interned_capacity_is_infer(&types, ty),
+            "{source} must intern Infer capacity, got {:?}",
+            types.get(ty)
+        );
+    }
+
+    let (types, ty) = resolve_alias("typus X = queue<numerus, [_]>");
+    assert!(matches!(
+        types.get(ty),
+        Type::BoundedQueue { capacity, .. }
+            if matches!(types.get_index(*capacity), IndexExpr::Infer(_))
+    ));
+
+    let (types, ty) = resolve_alias("typus X = stack<numerus, [_]>");
+    assert!(matches!(
+        types.get(ty),
+        Type::BoundedStack { capacity, .. }
+            if matches!(types.get_index(*capacity), IndexExpr::Infer(_))
+    ));
+
+    let (types, ty) = resolve_alias("typus X = vector<f32, [_]>");
+    assert!(matches!(
+        types.get(ty),
+        Type::Vector(_, width) if matches!(types.get_index(*width), IndexExpr::Infer(_))
+    ));
+
+    let (types, ty) = resolve_alias("typus X = lista<numerus, [1 … 8]>");
+    assert!(matches!(
+        types.get(ty),
+        Type::RangedArray {
+            min: 1,
+            max: Some(8),
+            ..
+        }
+    ));
+
+    let (types, ty) = resolve_alias("typus X = lista<numerus, [1 ‥ 8]>");
+    assert!(matches!(
+        types.get(ty),
+        Type::RangedArray {
+            min: 1,
+            max: Some(7),
+            ..
+        }
+    ));
+
+    let (types, ty) = resolve_alias("fixum magnitudo N = 7\ntypus X = textus[N + 1]");
+    assert!(matches!(
+        types.get(ty),
+        Type::BoundedString { capacity }
+            if matches!(types.get_index(*capacity), IndexExpr::Literal(8))
+    ));
+}
+
+#[test]
 fn list_element_and_capacity_holes() {
     let (types, ty) = resolve_alias("typus X = lista<_, magnitudo _>");
     assert!(

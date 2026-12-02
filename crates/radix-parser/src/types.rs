@@ -368,6 +368,18 @@ impl Parser {
                 && matches!(
                     head_kind,
                     Some(BuiltinTypeHead::Primitive(
+                        Primitive::String | Primitive::Ascii
+                    ))
+                )
+                && self.check(&TokenKind::LBracket)
+            {
+                head_out = head_kind;
+                let dims = self.parse_shape_dimensions()?;
+                TypeExprKind::Named(name, vec![GenericArgExpr::Size(ShapeExpr::Tuple(dims))])
+            } else if path.len() == 1
+                && matches!(
+                    head_kind,
+                    Some(BuiltinTypeHead::Primitive(
                         Primitive::Int | Primitive::Float
                     ))
                 )
@@ -635,6 +647,14 @@ impl Parser {
                 let mut range = self.parse_range_arg()?;
                 range.sized = true;
                 GenericArgExpr::Range(range)
+            } else if path.len() == 1
+                && head == Some(BuiltinTypeHead::Collection(CollectionKind::List))
+                && !params.is_empty()
+                && self.check(&TokenKind::LBracket)
+            {
+                // Bracketed list capacity or length range: `list<T, [N]>`,
+                // `list<T, [_]>`, `list<T, [lo … hi]>`, `list<T, [lo ‥ hi]>`.
+                self.parse_bracketed_list_capacity_arg()?
             } else if path.len() == 1
                 && !matches!(head, Some(BuiltinTypeHead::Tuple | BuiltinTypeHead::Record))
                 && self.looks_like_range_arg()
@@ -1570,6 +1590,29 @@ impl Parser {
         let result = self.parse_shape_expr();
         self.tensor_shape_range_context = previous;
         result
+    }
+
+    /// Parse a bracketed capacity or count range for `list<T, [...]>`.
+    ///
+    /// A single range inside `[...]` lowers as a sized `GenericArgExpr::Range`
+    /// (`list<T, [lo … hi]>`, `list<T, [lo ‥ hi]>`); all other bracket payloads
+    /// stay `GenericArgExpr::Size(ShapeExpr::Tuple(dims))` so semantic analysis
+    /// admits single-dimension capacities (`[N]`, `[_]`, `[N + 1]`) and
+    /// diagnoses empty or multi-dimension shapes.
+    fn parse_bracketed_list_capacity_arg(&mut self) -> Result<GenericArgExpr, ParseError> {
+        let previous = self.tensor_shape_range_context;
+        self.tensor_shape_range_context = true;
+        let result = self.parse_shape_dimensions();
+        self.tensor_shape_range_context = previous;
+        let mut dims = result?;
+        if dims.len() == 1
+            && matches!(dims.first(), Some(ShapeExpr::Range(_)))
+            && let Some(ShapeExpr::Range(mut range)) = dims.pop()
+        {
+            range.sized = true;
+            return Ok(GenericArgExpr::Range(range));
+        }
+        Ok(GenericArgExpr::Size(ShapeExpr::Tuple(dims)))
     }
 
     /// Parse a shape/size expression without evaluating or resolving it.

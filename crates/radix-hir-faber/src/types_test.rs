@@ -103,6 +103,8 @@ impl KeywordSurface for LatinSurface {
             TypeBindingKind::Primitive(Primitive::Bytes) => "octeti",
             TypeBindingKind::Primitive(Primitive::Instant) => "instans",
             TypeBindingKind::Collection(CollectionKind::List) => "lista",
+            TypeBindingKind::Collection(CollectionKind::Queue) => "queue",
+            TypeBindingKind::Collection(CollectionKind::Stack) => "stack",
             TypeBindingKind::Collection(CollectionKind::Map) => "tabula",
             TypeBindingKind::Collection(CollectionKind::Set) => "copia",
             TypeBindingKind::Collection(CollectionKind::Promise) => "promissum",
@@ -542,6 +544,61 @@ fn applied_user_type_size_arguments_keep_the_generic_marker() {
         FaberCodegen::new(&types, &interner).type_to_faber(applied, &names, &LatinSurface),
         "Session<magnitudo C>"
     );
+}
+
+#[test]
+fn bounded_capacities_emit_canonical_bracket_syntax() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let names = FxHashMap::default();
+    let int_ty = types.primitive(Primitive::Int);
+    let f32_ty = types.sized_numeric(Primitive::Float, radix_types::NumericWidth::F32);
+    let eight = types.intern_index(IndexExpr::Literal(8));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let hole = types.intern_index(IndexExpr::Unspecified);
+    let sym_n = interner.intern("N");
+    let param_n = types.intern_index(IndexExpr::Param(sym_n));
+    let n_plus_1 = types.intern_index(IndexExpr::Affine {
+        base: param_n,
+        offset: 1,
+    });
+
+    let cases = [
+        (types.bounded_textus(eight), "textus[8]"),
+        (types.bounded_textus(hole), "textus[_]"),
+        (types.bounded_textus(n_plus_1), "textus[N + 1]"),
+        (types.bounded_ascii(eight), "ascii[8]"),
+        (types.bounded_ascii(hole), "ascii[_]"),
+        (types.vector_with_width(f32_ty, four), "vector<f32, [4]>"),
+        (types.vector_with_width(f32_ty, hole), "vector<f32, [_]>"),
+        (
+            types.vector_with_width(f32_ty, n_plus_1),
+            "vector<f32, [N + 1]>",
+        ),
+        (types.bounded_array(int_ty, eight), "lista<numerus, [8]>"),
+        (types.bounded_array(int_ty, hole), "lista<numerus, [_]>"),
+        (
+            types.ranged_array(int_ty, 1, Some(8)),
+            "lista<numerus, [1 … 8]>",
+        ),
+        (
+            types.ranged_array(int_ty, 1, None),
+            "lista<numerus, [1 … ∞]>",
+        ),
+        (types.bounded_octeti(four), "lista<b8, [4]>"),
+        (types.bounded_queue(int_ty, eight), "queue<numerus, [8]>"),
+        (types.bounded_queue(int_ty, hole), "queue<numerus, [_]>"),
+        (types.bounded_stack(int_ty, eight), "stack<numerus, [8]>"),
+        (types.bounded_stack(int_ty, hole), "stack<numerus, [_]>"),
+        // words/pages keep legacy `<magnitudo N>` outside #5671.
+        (types.words(param_n), "verba<magnitudo N>"),
+        (types.pages(param_n), "paginae<magnitudo N>"),
+    ];
+
+    let codegen = FaberCodegen::new(&types, &interner);
+    for (ty, expected) in cases {
+        assert_eq!(codegen.type_to_faber(ty, &names, &LatinSurface), expected);
+    }
 }
 
 /// Probe surface that maps the `erratum` carrier identity to an English

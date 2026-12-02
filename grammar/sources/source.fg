@@ -1484,7 +1484,7 @@ owned_type      := ('de' | 'varia' | 'own' | 'copy')? base_type
 # There is no grouping parenthesis in type position: `(` opens a function type
 # only, so `(A ∪ B)` is a parse error. A union member that needs its own access
 # marker is written on the member (`de A ∪ B`).
-base_type       := hole_type | function_type | param_int_type | param_float_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
+base_type       := hole_type | function_type | param_int_type | param_float_type | bounded_text_type | width_type_sugar | ratio_type | failable_promissum_type | qualified_type type_arguments?
 # Parameterized signed and unsigned integers; width bounds are checked during lowering.
 param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # Parameterized binary float: `fractus[E, M]` (shorthand for `fractus[1, E, M]`) or
@@ -1494,6 +1494,11 @@ param_int_type := ('signatus' | 'insignatus') '[' figura ']'
 # `[E, M]` / `[1, E, M]` spellings. Either form may be wrapped in `exactus<...>`
 # or `saturatus<...>` (en `trapping<...>` / `saturating<...>`), with or without a range.
 param_float_type := 'fractus' '[' figura ',' figura (',' figura)? ']'
+# Bounded text and ASCII buffers: `textus[N]` / `textus[_]` (en `string[N]` /
+# `string[_]`) and `ascii[N]` / `ascii[_]`, valid in every type and `↦`
+# conversion position. The head must be the `textus` or `ascii` type name (a
+# keyword-free type spelling, so it is an IDENTIFIER here).
+bounded_text_type := IDENTIFIER '[' figura ']'
 # `promissum<T ⇥ E>` is the failable promise: the only applied type whose
 # argument list carries an alternate-exit clause. The head must be the
 # `promissum` type name (a keyword-free type spelling, so it is an IDENTIFIER
@@ -1523,11 +1528,13 @@ type_head       := IDENTIFIER | 'modulus'
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
 type_arguments  := '<' type_argument (',' type_argument)* '>'
 type_argument   := labeled_type_argument | policy_arg | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
-# A lone spelled lift is a size argument: `list<int, size 3>`, `ascii<size 8>`,
-# `queue<T, size n>`, `tensor<f32, size 4>`; the `size` marker is mandatory for a
-# capacity or count (`capacity_needs_size`, `list_count_needs_size`). In a count
-# slot, `size _` is the inference hole; bare `_` is a type hole and is refused by
-# the named `capacity_hole_requires_size` diagnostic.
+# Bounded capacities use `[...]` canonically: `textus[N]` / `textus[_]`
+# (en `string[N]` / `string[_]`), `ascii[N]` / `ascii[_]`,
+# `lista<T, [N]>` / `lista<T, [lo … hi]>` / `lista<T, [lo ‥ hi]>` / `lista<T, [_]>`,
+# `vector<T, [N]>` / `vector<T, [_]>`, `queue<T, [N]>` / `queue<T, [_]>`, and
+# `stack<T, [N]>` / `stack<T, [_]>`. Transitional `magnitudo` (en `size`) forms
+# (`lista<T, magnitudo N>`, `textus<magnitudo N>`, `lista<T, magnitudo lo … hi>`)
+# remain accepted during migration and re-emit canonically as `[...]`.
 labeled_type_argument := IDENTIFIER ':' type_annotation
 # A range argument is the second argument of a store policy: the range refines
 # the explicit width (including `numerus`, en `int`, for ranged policy types
@@ -1564,7 +1571,7 @@ spelled_lift    := 'magnitudo' lift_extent
 lift_extent     := '_' | NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 figura_product  := figura_primary ('/' NATURAL)*
 figura_primary  := '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-figura_list     := figura (',' (figura | range_argument))*
+figura_list     := (figura | range_argument) (',' (figura | range_argument))*
 function_type   := '(' type_list? ')' callable_purity? '→' type_annotation alternate_exit_clause?
 type_list       := type_annotation (',' type_annotation)*
 

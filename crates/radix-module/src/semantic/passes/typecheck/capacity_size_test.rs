@@ -100,3 +100,131 @@ fn a_bare_capacity_is_retired_by_name() {
         "capacity_needs_size",
     );
 }
+
+#[test]
+fn bracketed_capacities_accepted_for_all_six_bounded_types() {
+    accepted(
+        r#"
+const size M = 8
+
+type BoundedStr = string[8]
+type BoundedAsc = ascii[16]
+type BoundedVec = vector<f32, [4]>
+type BoundedList = list<int, [8]>
+type RangedList = list<int, [1 … 8]>
+type HalfOpenList = list<int, [1 ‥ 8]>
+type OpenList = list<int, [1 … ∞]>
+type BoundedQueue = queue<int, [8]>
+type BoundedStack = stack<int, [8]>
+
+fn holes(
+    string[_] s,
+    ascii[_] a,
+    vector<f32, [_]> v,
+    list<int, [_]> l,
+    queue<int, [_]> q,
+    stack<int, [_]> st
+) → int {
+    return 0
+}
+
+fn symbolic<size N>(
+    string[N] s,
+    string[N + 1] s1,
+    ascii[N] a,
+    vector<f32, [N]> v,
+    list<int, [N]> l,
+    queue<int, [N]> q,
+    stack<int, [N]> st
+) → int {
+    return s.length() + s1.length() + a.length() + l.length() + q.length() + st.length()
+}
+
+fn static_const(
+    string[M] s,
+    string[M + 1] s1,
+    ascii[M] a,
+    vector<f32, [4]> v,
+    list<int, [M]> l,
+    queue<int, [M]> q,
+    stack<int, [M]> st
+) → int {
+    return s.length() + s1.length() + a.length() + l.length() + q.length() + st.length()
+}
+
+fn conversions(string raw, vector<u32, [4]> v) → void ⇥ string {
+    let string[8] s ← raw ↦ string[8]
+    let ascii[8] a ← 255 ↦ ascii[8] via hex
+    let _ inferred_hex ← 255 ↦ ascii[_] via hex
+    let list<b8, [16]> raw_bytes ← v ↦ list<b8, [16]> via le
+    let vector<f32, [4]> vec ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
+    print s
+    print a
+    print inferred_hex
+    print raw_bytes.length()
+    print vec
+    print raw[0]
+}
+
+main {
+    mut list<int, [4]> xs ← [1, 2]
+    mut list<int, [1 … 4]> ys ← [1, 2]
+    mut list<int, [1 ‥ 4]> zs ← [1, 2]
+    mut queue<int, [4]> q ← empty
+    mut stack<int, [4]> st ← empty
+    let string[8] s ← "hi" ↦ string[8]
+    let ascii[8] a ← 'ok'
+    let vector<f32, [2]> v ← [1.0, 2.0] ↦ vector<f32, [2]>
+    print xs.length()
+    print ys.length()
+    print zs.length()
+    print q.length()
+    print st.length()
+    print s
+    print a
+    print v
+}
+"#,
+    );
+}
+
+#[test]
+fn bracketed_capacities_reject_invalid_shapes_and_non_naturals() {
+    for source in [
+        "fn f(string[] s) → int { return 0 }\nmain { print 1 }",
+        "fn f(string[4, 8] s) → int { return 0 }\nmain { print 1 }",
+        "fn f(ascii[] a) → int { return 0 }\nmain { print 1 }",
+        "fn f(ascii[4, 8] a) → int { return 0 }\nmain { print 1 }",
+        "fn f(list<int, []> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(list<int, [4, 8]> xs) → int { return 0 }\nmain { print 1 }",
+        "fn f(queue<int, []> q) → int { return 0 }\nmain { print 1 }",
+        "fn f(queue<int, [4, 8]> q) → int { return 0 }\nmain { print 1 }",
+        "fn f(stack<int, []> s) → int { return 0 }\nmain { print 1 }",
+        "fn f(stack<int, [4, 8]> s) → int { return 0 }\nmain { print 1 }",
+        "fn f(int n) → void { let string[n] s ← \"a\" ↦ string[n]\n print s }\nmain { print 1 }",
+        "fn f(words<[8]> w) → int { return 0 }\nmain { print 1 }",
+        "fn f(pages<[8]> p) → int { return 0 }\nmain { print 1 }",
+    ] {
+        refused(source, "bounded_capacity_not_natural");
+    }
+    refused(
+        "fn f(vector<f32, []> v) → int { return 0 }\nmain { print 1 }",
+        "vector_width_single_dim",
+    );
+    refused(
+        "fn f(vector<f32, [2, 3]> v) → int { return 0 }\nmain { print 1 }",
+        "vector_width_single_dim",
+    );
+    refused(
+        "fn f(ascii[hex] a) → int { return 0 }\nmain { print 1 }",
+        "ascii_format_hint_not_capacity",
+    );
+    refused(
+        "fn f(list<int, [-1 … 8]> xs) → int { return 0 }\nmain { print 1 }",
+        "ranged_list_bound_negative",
+    );
+    refused(
+        "fn f(list<int, [4 ‥ 4]> xs) → int { return 0 }\nmain { print 1 }",
+        "ranged_list_range_empty",
+    );
+}

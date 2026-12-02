@@ -3749,16 +3749,23 @@ fn interface_type_from_type_expr(
             }
             Some(InterfaceTypeSnapshot::Union(parts))
         }
-        TypeExprKind::Vector(element, figura) => Some(InterfaceTypeSnapshot::Vector(
-            Box::new(interface_type_from_type_expr(
-                element,
-                interner,
-                type_params,
-                nominal_kinds,
-                ctx,
-            )?),
-            interface_index_snapshot(figura, interner)?,
-        )),
+        TypeExprKind::Vector(element, figura) => {
+            let width = match figura {
+                ShapeExpr::Tuple(dims) if dims.len() == 1 => &dims[0],
+                ShapeExpr::Tuple(_) => return None,
+                other => other,
+            };
+            Some(InterfaceTypeSnapshot::Vector(
+                Box::new(interface_type_from_type_expr(
+                    element,
+                    interner,
+                    type_params,
+                    nominal_kinds,
+                    ctx,
+                )?),
+                interface_index_snapshot(width, interner)?,
+            ))
+        }
         TypeExprKind::Matrix(element, figura) => Some(InterfaceTypeSnapshot::Matrix(
             Box::new(interface_type_from_type_expr(
                 element,

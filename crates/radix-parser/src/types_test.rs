@@ -1833,3 +1833,192 @@ fn braced_and_statement_annotations_carry_typed_family_and_field_keys() {
     };
     assert_eq!(commune.family, Some(AnnotationFamily::Shared));
 }
+
+#[test]
+fn bounded_text_and_ascii_bracket_syntax_parses_in_en_and_la() {
+    use radix_syntax::{ExprKind, SyntaxBuiltinTypeHead};
+
+    struct TextBracketPack {
+        english: bool,
+    }
+    impl radix_lexer::KeywordPack for TextBracketPack {
+        fn pack_id(&self) -> &'static str {
+            if self.english { "en" } else { "la" }
+        }
+        fn keyword_token_kind(&self, _: &str) -> Option<radix_lexer::TokenKind> {
+            None
+        }
+        fn keyword_latin_key(&self, text: &str) -> Option<&str> {
+            match (self.english, text) {
+                (true, "fn") | (false, "functio") => Some("functio"),
+                (true, "let") | (false, "sit") => Some("sit"),
+                (true, "return") | (false, "redde") => Some("redde"),
+                (true, "size") | (false, "magnitudo") => Some("magnitudo"),
+                (_, "via") => Some("via"),
+                _ => None,
+            }
+        }
+        fn type_latin_key(&self, text: &str) -> Option<&str> {
+            match (self.english, text) {
+                (true, "string") | (false, "textus") => Some("textus"),
+                (_, "ascii") => Some("ascii"),
+                (true, "int") | (false, "numerus") => Some("numerus"),
+                _ => None,
+            }
+        }
+        fn type_surfaces(&self) -> Vec<(String, String)> {
+            [
+                ("textus", if self.english { "string" } else { "textus" }),
+                ("ascii", "ascii"),
+                ("numerus", if self.english { "int" } else { "numerus" }),
+            ]
+            .into_iter()
+            .map(|(a, b)| (a.into(), b.into()))
+            .collect()
+        }
+        fn keyword_suggestion(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    for (english, source) in [
+        (
+            true,
+            "fn f<size N>(string[8] a, string[_] b, string[N + 1] c, ascii[16] d, ascii[_] e) → string[8] {\n\
+                 let string[8] s ← \"ab\" ↦ string[8]\n\
+                 let ascii[4] h ← 255 ↦ ascii[4] via hex\n\
+                 let _ idx ← s[0]\n\
+                 return s\n\
+             }",
+        ),
+        (
+            false,
+            "functio f<magnitudo N>(textus[8] a, textus[_] b, textus[N + 1] c, ascii[16] d, ascii[_] e) → textus[8] {\n\
+                 sit textus[8] s ← \"ab\" ↦ textus[8]\n\
+                 sit ascii[4] h ← 255 ↦ ascii[4] via hex\n\
+                 sit _ idx ← s[0]\n\
+                 redde s\n\
+             }",
+        ),
+    ] {
+        let result = crate::parse(radix_lexer::lex_with_locale_pack(
+            source,
+            &TextBracketPack { english },
+        ));
+        assert!(result.success(), "{:?}", result.errors);
+        let StmtKind::Func(f) = &result.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected function");
+        };
+        assert_eq!(
+            f.params[0].ty.builtin_head,
+            Some(SyntaxBuiltinTypeHead::Text)
+        );
+        assert!(matches!(
+            &f.params[0].ty.kind,
+            TypeExprKind::Named(_, args)
+                if matches!(args.as_slice(), [GenericArgExpr::Size(ShapeExpr::Tuple(dims))]
+                    if matches!(dims.as_slice(), [ShapeExpr::Literal(8)]))
+        ));
+        assert!(matches!(
+            &f.params[1].ty.kind,
+            TypeExprKind::Named(_, args)
+                if matches!(args.as_slice(), [GenericArgExpr::Size(ShapeExpr::Tuple(dims))]
+                    if matches!(dims.as_slice(), [ShapeExpr::Infer]))
+        ));
+        assert!(matches!(
+            &f.params[2].ty.kind,
+            TypeExprKind::Named(_, args)
+                if matches!(args.as_slice(), [GenericArgExpr::Size(ShapeExpr::Tuple(dims))]
+                    if matches!(dims.as_slice(), [ShapeExpr::Add(_, 1)]))
+        ));
+        assert_eq!(
+            f.params[3].ty.builtin_head,
+            Some(SyntaxBuiltinTypeHead::Ascii)
+        );
+        assert!(matches!(
+            &f.params[4].ty.kind,
+            TypeExprKind::Named(_, args)
+                if matches!(args.as_slice(), [GenericArgExpr::Size(ShapeExpr::Tuple(dims))]
+                    if matches!(dims.as_slice(), [ShapeExpr::Infer]))
+        ));
+        let body = f.body.as_ref().expect("body");
+        let StmtKind::Var(binding) = &body.statements[0].kind else {
+            panic!("expected binding");
+        };
+        assert!(matches!(
+            binding.init.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Conversion(_))
+        ));
+        let StmtKind::Var(index_binding) = &body.statements[2].kind else {
+            panic!("expected index binding");
+        };
+        assert!(matches!(
+            index_binding.init.as_deref().map(|e| &e.kind),
+            Some(ExprKind::Index(_))
+        ));
+    }
+}
+
+#[test]
+fn bracketed_container_capacities_and_list_ranges_parse() {
+    let result = parse_ok_la(
+        "functio f<magnitudo N>(\n\
+             lista<numerus, [8]> a,\n\
+             lista<numerus, [_]> b,\n\
+             lista<numerus, [N + 1]> c,\n\
+             lista<numerus, [1 … 8]> d,\n\
+             lista<numerus, [1 ‥ 8]> e,\n\
+             lista<numerus, [1 … ∞]> g,\n\
+             vector<f32, [4]> h,\n\
+             vector<f32, [_]> i,\n\
+             queue<numerus, [8]> j,\n\
+             queue<numerus, [_]> k,\n\
+             stack<numerus, [8]> l,\n\
+             stack<numerus, [_]> m\n\
+         ) → vacuum {}",
+    );
+    let StmtKind::Func(f) = &result.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected functio");
+    };
+    assert!(matches!(
+        &f.params[3].ty.kind,
+        TypeExprKind::Named(_, args)
+            if matches!(args.as_slice(), [_, GenericArgExpr::Range(r)]
+                if r.sized && matches!(r.kind, radix_syntax::RangeKind::Inclusive))
+    ));
+    assert!(matches!(
+        &f.params[4].ty.kind,
+        TypeExprKind::Named(_, args)
+            if matches!(args.as_slice(), [_, GenericArgExpr::Range(r)]
+                if r.sized && matches!(r.kind, radix_syntax::RangeKind::Exclusive))
+    ));
+    assert!(matches!(
+        &f.params[6].ty.kind,
+        TypeExprKind::Vector(_, ShapeExpr::Tuple(dims))
+            if matches!(dims.as_slice(), [ShapeExpr::Literal(4)])
+    ));
+    assert!(matches!(
+        &f.params[7].ty.kind,
+        TypeExprKind::Vector(_, ShapeExpr::Tuple(dims))
+            if matches!(dims.as_slice(), [ShapeExpr::Infer])
+    ));
+
+    // Range syntax inside `[...]` is admitted for `list` and `tensor`, not for
+    // fixed-capacity `textus`, `ascii`, `vector`, `queue`, or `stack`.
+    for rejected in [
+        "functio f(textus[1 … 8] s) {}",
+        "functio f(ascii[1 … 8] s) {}",
+        "functio f(vector<f32, [1 … 4]> v) {}",
+        "functio f(queue<numerus, [1 … 8]> q) {}",
+        "functio f(stack<numerus, [1 … 8]> s) {}",
+    ] {
+        let parsed = parse_program_la(rejected);
+        assert!(
+            parsed.errors.iter().any(|err| err.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "figura_range_requires_tensor_shape"
+            })),
+            "expected figura_range_requires_tensor_shape for `{rejected}`, got {:?}",
+            parsed.errors
+        );
+    }
+}

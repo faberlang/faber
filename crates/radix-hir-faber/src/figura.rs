@@ -75,6 +75,31 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Spell a bounded capacity or vector lane count in canonical bracket form (`[N]`, `[_]`,
+    /// `[N + 1]`, `[size n]`).
+    ///
+    /// Inferred and unspecified capacities emit `[_]`. Tuple shapes delegate to `format_figura`,
+    /// runtime-origin terms keep their localized `size` lift inside `[...]`, and compile-time
+    /// literals, parameters, and arithmetic terms print bare inside `[...]`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on out-of-range visited index IDs or parameter symbols.
+    pub(super) fn bracketed_capacity_to_faber(
+        &self,
+        capacity: IndexId,
+        surface: &impl KeywordSurface,
+    ) -> String {
+        match self.types.get_index(capacity) {
+            IndexExpr::Infer(_) | IndexExpr::Unspecified => "[_]".to_owned(),
+            IndexExpr::Tuple(_) => self.format_figura(capacity, surface),
+            _ if self.index_has_runtime(capacity) => {
+                format!("[{}]", self.format_figura(capacity, surface))
+            }
+            _ => format!("[{}]", self.format_figura_term(capacity, surface)),
+        }
+    }
+
     /// Spell a lane count in a long vector head such as `vector<T, size N>`.
     ///
     /// An inferred count keeps the `size` marker; tuple shapes and runtime terms

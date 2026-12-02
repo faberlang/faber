@@ -848,9 +848,9 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | Faber      | Meaning |
 | ---------- | ------- |
 | `textus`   | Unicode string |
-| `textus<magnitudo N>` | shipped; bounded Unicode string; `N` is a `magnitudo` / `NATURAL` capacity, not a width marker. `textus<magnitudo _>` (en `string<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `textus<_>` is refused by `capacity_hole_requires_size`. |
+| `textus[N]` | shipped; bounded Unicode string (en `string[N]`); `N` is a compile-time capacity (`NATURAL`, `magnitudo` parameter, static `const size`, or affine/division term). `textus[_]` (en `string[_]`) is the capacity inference hole. Transitional `textus<magnitudo N>` / `textus<magnitudo _>` remains accepted and re-emits as `textus[N]` / `textus[_]`. |
 | `ascii`    | ASCII-only string |
-| `ascii<magnitudo N>` | shipped; bounded ASCII string; `N` is a `magnitudo` / `NATURAL` capacity, not a width marker. `ascii<magnitudo _>` (en `ascii<size _>`) is the capacity hole (infer `N`; otherwise run-time bound — admitted, scheduled (K14), not shipped); bare `ascii<_>` is refused by `capacity_hole_requires_size`. |
+| `ascii[N]` | shipped; bounded ASCII string; `N` is a compile-time capacity. `ascii[_]` is the capacity inference hole. Transitional `ascii<magnitudo N>` / `ascii<magnitudo _>` remains accepted and re-emits as `ascii[N]` / `ascii[_]`. |
 | `littera`  | en `char`; one Unicode scalar value: a 4-byte value that never allocates (Rust `char`, Go `rune`). Element of `textus` / `ascii` iteration and of `textus[i]` / `ascii[i]` indexing. Grapheme clusters are norma library work, not this type. |
 | `forma`    | captured template + params |
 | `numerus`  | integer (default `i64`) |
@@ -865,7 +865,7 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | `numquam`  | never |
 | `ignotum`  | unknown |
 
-Bare `textus` / `ascii` are unbounded; their bounded forms take one `magnitudo` / `NATURAL` capacity, not a width marker or language-wide default. In bounded list and string counts, `magnitudo _` (en `size _`) infers capacity from a same-family witness. Bare `_` is refused by `capacity_hole_requires_size` and remains the type hole in type slots. Bare `ascii` is not a hole.
+Bare `textus` / `ascii` are unbounded; their bounded forms take one bracketed capacity `textus[N]` / `ascii[N]` (or `[_]` to infer capacity from a same-family witness; transitional `textus<magnitudo N>` / `textus<magnitudo _>` remains accepted during migration). Bare `_` in an angle-bracket count slot is refused by `capacity_hole_requires_size` and remains the type hole in type slots. Bare `ascii` is not a hole.
 
 ## Character classification
 
@@ -1080,16 +1080,15 @@ parser continues to accept the earlier tight spelling.
   witness ends are compared by identity. Float ranges and kernel facts remain
   later parts of the series.
 
-**List size ranges.** After the `magnitudo` marker (en
-`size`) the same range slot is the second argument of `lista`:
-`lista<numerus, magnitudo 4 ‥ 8>` (en `list<int, size 4 ‥ 8>`) holds four to seven
-elements and `lista<numerus, magnitudo 1 … ∞>` is never empty. The marker says the
-range bounds a count: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
+**List size ranges.** A bracketed length range is the second argument of `lista`:
+`lista<numerus, [4 ‥ 8]>` (en `list<int, [4 ‥ 8]>`) holds four to seven
+elements and `lista<numerus, [1 … ∞]>` is never empty (transitional `lista<T, magnitudo lo ‥ hi>` remains accepted and re-emits in `[...]`). The brackets mark a
+count bound: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
 `lista<T, 4>` or `lista<T, 4 ‥ 8>` is retired by name
 (`SEM008 list_count_needs_size`). A list range is
 trapping only and takes no policy word: `saturatus<lista<T>, …>` and the other
 policy words around a list are `SEM008 ranged_list_policy_word`. `lista<T>` is
-`magnitudo 0 … ∞` and `lista<T, magnitudo N>` is `magnitudo 0 … N`, one type each. A push past the maximum and a
+`[0 … ∞]` and `lista<T, [N]>` is `[0 … N]`, one type each. A push past the maximum and a
 removal below the minimum report on `⇥`, a `↦` into a range checks the length
 and takes `⊥`, and `primus` / `ultimus` of a range with a floor of one return
 `T`. Both ends are integer literals or `∞` (`ranged_list_bound_not_constant`),
@@ -1366,18 +1365,18 @@ matrix and the numeric model; this file states only the language.
 | Faber          | Meaning  |
 | -------------- | -------- |
 | `lista<T>`     | array    |
-| `lista<T, magnitudo N>`  | shipped bounded array; capacity uses `magnitudo`; bare `lista<T, N>` is `SEM008 list_count_needs_size`. `lista<T, magnitudo _>` infers capacity. |
+| `lista<T, [N]>`  | shipped bounded array (en `list<T, [N]>`); capacity uses `[N]` (or `[lo … hi]` / `[lo ‥ hi]` for length ranges, `[_]` to infer capacity); transitional `lista<T, magnitudo N>` remains accepted; bare `lista<T, N>` is `SEM008 list_count_needs_size`. |
 | `queue<T>`     | shipped; unbounded FIFO queue |
-| `queue<T, magnitudo N>`  | shipped bounded FIFO queue; capacity uses `magnitudo`; `queue<T, magnitudo _>` infers capacity. |
+| `queue<T, [N]>`  | shipped bounded FIFO queue; capacity uses `[N]` (`[_]` infers capacity); transitional `queue<T, magnitudo N>` remains accepted. |
 | `stack<T>`     | shipped; unbounded LIFO stack |
-| `stack<T, magnitudo N>`  | shipped bounded LIFO stack; capacity uses `magnitudo`; `stack<T, magnitudo _>` infers capacity. |
+| `stack<T, [N]>`  | shipped bounded LIFO stack; capacity uses `[N]` (`[_]` infers capacity); transitional `stack<T, magnitudo N>` remains accepted. |
 | `tabula<K,V>`  | map      |
 | `tabulae<K,V>` | ledger: a map that keeps its entries in insertion order (en `ledger`); `tabula` and `tabulae` sit one letter apart on purpose, "two shades of the same thing" (Roman account books were `tabulae`). Parses and type-checks in every type slot a map is accepted; every operation on a ledger value is refused (`ledger_operation_not_implemented`) until the operations land. |
 | `copia<T>`     | set      |
 | `promissum<T>` | promise  |
 | `cursor<T>`    | iterator |
 | `tensor<T, Figura>` | dense homogeneous buffer whose shape `Figura` is part of the type: element type and rank are static; each extent is a compile-time size or an explicitly lifted run-time size (`size n`), checked at its store; numeric methods require numeric element types |
-| `vector<T, magnitudo N>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). The long form writes its lane count after the `magnitudo` marker, as a list writes its count: a bare `vector<T, 4>` or `vector<T, N>` is retired by name (`SEM008 vector_width_needs_size`, a clean break with no alias). The `vf32[4]` shorthand and a bracketed `vector<T, [4]>` are unchanged; `vector<T, magnitudo _>` (en `vector<T, size _>`) is the width hole, and bare `_` is refused by `SEM008 capacity_hole_requires_size` |
+| `vector<T, [N]>` | register-class numeric vector with static width `N` (single dimension, not buffer-backed). Canonical spelling uses `[N]` (matching `vf32[4]`, `tensor<T, [...]>`, and `matrix<T, [R, C]>`); `vector<T, [_]>` is the width hole. Transitional `vector<T, magnitudo N>` / `vector<T, magnitudo _>` remains accepted and re-emits as `[N]` / `[_]`; bare `vector<T, 4>` is `SEM008 vector_width_needs_size`, and bare `_` is `SEM008 capacity_hole_requires_size`. |
 | `matrix<T, [R, C]>` | register-class numeric matrix with exactly two static dimensions (not buffer-backed and not a tensor alias) |
 | `atomic<T>` | storage-sensitive atomic cell; v1 accepts `i32` / `u32` elements only and access must go through atomic methods |
 | `sparsa<T, Figura>` | sparse homogeneous buffer whose shape `Figura` is part of the type (element type, rank, and extents are compile-time); omitted coordinates equal zero; numeric methods require numeric element types |

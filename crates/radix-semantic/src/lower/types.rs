@@ -701,6 +701,34 @@ impl Lowerer<'_> {
         }
     }
 
+    /// Lower a bounded-capacity argument (`[N]`, `[_]`, `[N + 1]`, or legacy `size N`),
+    /// unwrapping a single-dimension bracket tuple into its scalar index.
+    fn lower_bounded_capacity_arg(&mut self, arg: &GenericArgExpr) -> Option<IndexId> {
+        if let GenericArgExpr::Size(ShapeExpr::Tuple(dims)) = arg {
+            let [inner] = dims.as_slice() else {
+                self.error(radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural);
+                return None;
+            };
+            if matches!(inner, ShapeExpr::Tuple(_) | ShapeExpr::Range(_)) {
+                self.error(radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural);
+                return None;
+            }
+            return match self.lower_figura_expr(inner) {
+                Ok(index) if !index_contains_runtime(self.types, index) => Some(index),
+                Ok(_)
+                | Err(crate::FIGURA_NOT_INDEX_PARAM_MSG | crate::FIGURA_UNKNOWN_INDEX_MSG) => {
+                    self.error(radix_diagnostics::DiagnosticId::BoundedCapacityNotNatural);
+                    None
+                }
+                Err(message) => {
+                    self.error_from_message(message);
+                    None
+                }
+            };
+        }
+        self.lower_generic_index_arg(arg)
+    }
+
     /// Interpret size syntax, `_`, natural spellings, or declared size parameters as index terms.
     ///
     /// `None` means no index was produced. Wrong sorts/ranges emit diagnostics, but errors from
@@ -1846,7 +1874,7 @@ impl Lowerer<'_> {
                 self.types.intern(Type::Error)
             }
             [capacity] => {
-                let Some(capacity) = self.lower_generic_index_arg(capacity) else {
+                let Some(capacity) = self.lower_bounded_capacity_arg(capacity) else {
                     return self.types.intern(Type::Error);
                 };
                 match prim {
@@ -1881,10 +1909,30 @@ fn generic_arg_is_ascii_format_hint(
             }
             _ => false,
         },
+        GenericArgExpr::Size(ShapeExpr::Tuple(dims)) => matches!(
+            dims.as_slice(),
+            [ShapeExpr::Var(ident)]
+                if crate::numeric_width::is_ascii_format_hint(interner.resolve(ident.name))
+        ),
         GenericArgExpr::Size(_)
         | GenericArgExpr::Range(_)
         | GenericArgExpr::Policy { .. }
         | GenericArgExpr::PolicyInfer { .. } => false,
+    }
+}
+
+/// Whether `index_id` references any runtime binding or parameter extent.
+fn index_contains_runtime(types: &radix_types::TypeTable, index_id: IndexId) -> bool {
+    match types.get_index(index_id) {
+        IndexExpr::Runtime(_) => true,
+        IndexExpr::Affine { base, .. } => index_contains_runtime(types, *base),
+        IndexExpr::Divide { numerator, .. } => index_contains_runtime(types, *numerator),
+        IndexExpr::Tuple(dims) => dims.iter().any(|dim| index_contains_runtime(types, *dim)),
+        IndexExpr::Literal(_)
+        | IndexExpr::Param(_)
+        | IndexExpr::LengthRange { .. }
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => false,
     }
 }
 
@@ -2120,7 +2168,7 @@ impl Lowerer<'_> {
             }
             [elem, capacity] => {
                 let elem = self.lower_generic_type_arg(elem);
-                let Some(capacity) = self.lower_generic_index_arg(capacity) else {
+                let Some(capacity) = self.lower_bounded_capacity_arg(capacity) else {
                     return self.types.intern(Type::Error);
                 };
                 self.types.bounded_array(elem, capacity)
@@ -2155,7 +2203,7 @@ impl Lowerer<'_> {
             }
             [elem, capacity] => {
                 let elem = self.lower_generic_type_arg(elem);
-                let Some(capacity) = self.lower_generic_index_arg(capacity) else {
+                let Some(capacity) = self.lower_bounded_capacity_arg(capacity) else {
                     return self.types.intern(Type::Error);
                 };
                 match collection {

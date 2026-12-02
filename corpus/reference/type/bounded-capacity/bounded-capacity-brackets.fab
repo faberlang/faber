@@ -1,0 +1,45 @@
++++ toml
+term = "bounded-capacity"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "bounded_text_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "expression", "conversio_expr", "nota_stmt"]
+category = "type"
+canonical = true
+summary = "Bounded capacities on string[N], ascii[N], list<T, [N]>, list<T, [lo … hi]>, vector<T, [N]>, queue<T, [N]>, and stack<T, [N]>."
+syntax = "string[N] / ascii[N] / list<T, [N]> / list<T, [lo … hi]> / vector<T, [N]> / queue<T, [N]> / stack<T, [N]>"
+related = ["textus", "ascii", "lista", "vector", "queue-stack"]
+locale = "en"
+
++++ faber
+main {
+    let string[8] name ← "faber" ↦ string[8]
+    let ascii[8] tag ← 'ok'
+    let _ hex ← 255 ↦ ascii[_] via hex
+    let list<int, [4]> fixed ← [1, 2, 3]
+    let list<int, [1 … 4]> ranged ← [10, 20]
+    let list<int, [1 ‥ 4]> half ← [7]
+    let vector<f32, [2]> vec ← [1.0, 2.0] ↦ vector<f32, [2]>
+    mut queue<int, [4]> q ← empty
+    q.append(9)
+    mut stack<int, [4]> st ← empty
+    st.append(4)
+    print name
+    print tag
+    print hex
+    print fixed.length()
+    print ranged.length()
+    print half.length()
+    print vec[0]
+    print q.length()
+    print st.length()
+}
+
++++ text stdout
+faber
+ok
+ff
+3
+2
+1
+1.0
+1
+1

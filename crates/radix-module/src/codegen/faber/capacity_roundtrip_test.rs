@@ -1,7 +1,7 @@
-//! Queue, stack, string and ascii capacities survive Faber re-emission with the
-//! `size` marker: `queue<int, size 4>`, `stack<int, size N>`,
-//! `string<size 8>`, `ascii<size 1>`. The count hole is `size _`; bare `_` stays a
-//! type hole. The marker is translated with the locale, and re-emitting is byte-identical.
+//! Queue, stack, string and ascii capacities rewrite from legacy `size` forms
+//! to canonical `[...]` syntax under Faber re-emission: `queue<int, [4]>`,
+//! `stack<int, [N]>`, `string[8]`, `ascii[1]`, and `[_]` holes. Re-emitting
+//! the canonical output is byte-identical across locales.
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
@@ -43,21 +43,22 @@ fn en_source() -> String {
 }
 
 #[test]
-fn en_format_keeps_the_size_marker() {
+fn en_format_rewrites_legacy_size_to_brackets() {
     let formatted = reemit(&en_source(), "en");
     for spelled in [
-        "queue<int, size 4> q,",
-        "stack<int, size 2> s,",
-        "string<size 8> t,",
-        "ascii<size 1> c)",
-        "queue<int, size N> q,",
-        "stack<int, size N> s,",
-        "string<size N> t,",
-        "ascii<size N> a)",
-        "mut queue<int, size 4> q ← empty",
-        "let string<size 8> t ←",
-        "let ascii<size 1> c ← 'x'",
-        "mut queue<int, size _> h ← empty",
+        "queue<int, [4]> q,",
+        "stack<int, [2]> s,",
+        "string[8] t,",
+        "ascii[1] c)",
+        "queue<int, [N]> q,",
+        "stack<int, [N]> s,",
+        "string[N] t,",
+        "ascii[N] a)",
+        "mut queue<int, [4]> q ← empty",
+        "let string[8] t ←",
+        "↦ string[8]",
+        "let ascii[1] c ← 'x'",
+        "mut queue<int, [_]> h ← empty",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
@@ -71,22 +72,22 @@ fn re_emission_is_a_fixed_point() {
 }
 
 #[test]
-fn en_to_la_round_trip_translates_the_marker() {
+fn en_to_la_round_trip_emits_canonical_brackets() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("queue<numerus, magnitudo 4> q"), "{la}");
-    assert!(la.contains("stack<numerus, magnitudo 2> s"), "{la}");
-    assert!(la.contains("textus<magnitudo 8> t"), "{la}");
-    assert!(la.contains("ascii<magnitudo 1> c"), "{la}");
-    assert!(la.contains("queue<numerus, magnitudo _> h"), "{la}");
+    assert!(la.contains("queue<numerus, [4]> q"), "{la}");
+    assert!(la.contains("stack<numerus, [2]> s"), "{la}");
+    assert!(la.contains("textus[8] t"), "{la}");
+    assert!(la.contains("ascii[1] c"), "{la}");
+    assert!(la.contains("queue<numerus, [_]> h"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }
 
 #[test]
-fn en_to_a_non_latin_locale_translates_the_marker() {
+fn en_to_a_non_latin_locale_emits_canonical_brackets() {
     let zh = reemit(&en_source(), "zh-Hans");
-    assert!(zh.contains("队列<整数, 维度 4> q"), "{zh}");
-    assert!(zh.contains("栈<整数, 维度 2> s"), "{zh}");
-    assert!(zh.contains("文本<维度 8> t"), "{zh}");
-    assert!(zh.contains("窄字串<维度 1> c"), "{zh}");
-    assert!(zh.contains("队列<整数, 维度 _> h"), "{zh}");
+    assert!(zh.contains("队列<整数, [4]> q"), "{zh}");
+    assert!(zh.contains("栈<整数, [2]> s"), "{zh}");
+    assert!(zh.contains("文本[8] t"), "{zh}");
+    assert!(zh.contains("窄字串[1] c"), "{zh}");
+    assert!(zh.contains("队列<整数, [_]> h"), "{zh}");
 }

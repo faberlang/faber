@@ -490,25 +490,25 @@ impl super::FaberCodegen<'_> {
                 "{}<{}, {}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 self.type_to_faber(*element, names, surface),
-                self.list_count_to_faber(*capacity, surface)
+                self.bracketed_capacity_to_faber(*capacity, surface)
             ),
             Type::RangedArray { element, min, max } => format!(
                 "{}<{}, {}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 self.type_to_faber(*element, names, surface),
-                Self::list_range_to_faber(*min, *max, surface)
+                Self::list_range_to_faber(*min, *max)
             ),
             Type::BoundedQueue { element, capacity } => format!(
                 "{}<{}, {}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Queue)),
                 self.type_to_faber(*element, names, surface),
-                self.list_count_to_faber(*capacity, surface)
+                self.bracketed_capacity_to_faber(*capacity, surface)
             ),
             Type::BoundedStack { element, capacity } => format!(
                 "{}<{}, {}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::Stack)),
                 self.type_to_faber(*element, names, surface),
-                self.list_count_to_faber(*capacity, surface)
+                self.bracketed_capacity_to_faber(*capacity, surface)
             ),
             Type::BoundedString { capacity } => {
                 self.bounded_primitive_head(Primitive::String, *capacity, surface)
@@ -520,7 +520,7 @@ impl super::FaberCodegen<'_> {
                 "{}<{}, {}>",
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 BitsWidth::B8.faber_marker(),
-                self.list_count_to_faber(*capacity, surface)
+                self.bracketed_capacity_to_faber(*capacity, surface)
             ),
             Type::Words { count } => match self.types.get_index(*count) {
                 IndexExpr::Literal(n)
@@ -1101,10 +1101,9 @@ impl super::FaberCodegen<'_> {
                     ));
                 };
                 Ok(format!(
-                    "{}<{}, {} {}>",
+                    "{}<{}, [{}]>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     self.type_form_to_faber(child, names, surface)?,
-                    surface.keyword(TokenKind::Magnitudo),
                     self.range_argument_to_faber(range)
                 ))
             }
@@ -1302,7 +1301,7 @@ impl super::FaberCodegen<'_> {
                     "{}<{}, {}>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                     element,
-                    self.list_count_to_faber(*capacity, surface)
+                    self.bracketed_capacity_to_faber(*capacity, surface)
                 ))
             }
             // An authored empty-arg array form witnesses the retired
@@ -1471,7 +1470,7 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{elem}, {}>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
-                    self.list_count_to_faber(*capacity, surface)
+                    self.bracketed_capacity_to_faber(*capacity, surface)
                 ))
             }
             Type::RangedArray { min, max, .. } => {
@@ -1479,7 +1478,7 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{elem}, {}>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
-                    Self::list_range_to_faber(*min, *max, surface)
+                    Self::list_range_to_faber(*min, *max)
                 ))
             }
             Type::BoundedQueue { capacity, .. } => {
@@ -1487,7 +1486,7 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{elem}, {}>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::Queue)),
-                    self.list_count_to_faber(*capacity, surface)
+                    self.bracketed_capacity_to_faber(*capacity, surface)
                 ))
             }
             Type::BoundedStack { capacity, .. } => {
@@ -1495,7 +1494,7 @@ impl super::FaberCodegen<'_> {
                 Ok(format!(
                     "{}<{elem}, {}>",
                     surface.type_surface(TypeBindingKind::Collection(CollectionKind::Stack)),
-                    self.list_count_to_faber(*capacity, surface)
+                    self.bracketed_capacity_to_faber(*capacity, surface)
                 ))
             }
             Type::Option(_) => match form.args.as_slice() {
@@ -1818,10 +1817,8 @@ impl super::FaberCodegen<'_> {
         figura: IndexId,
         surface: &impl KeywordSurface,
     ) -> String {
-        // The vector long form writes its lane count after the `size` marker;
-        // the other heads take a bracketed extent.
         let extent = if matches!(kind, TensorFamilyKind::Vector) {
-            self.vector_width_to_faber(figura, surface)
+            self.bracketed_capacity_to_faber(figura, surface)
         } else {
             self.format_figura(figura, surface)
         };
@@ -1831,7 +1828,7 @@ impl super::FaberCodegen<'_> {
         )
     }
 
-    /// Spell a bounded primitive head with its arena-local capacity as a list-style count.
+    /// Spell a bounded primitive head with its arena-local capacity in canonical bracket form.
     /// The caller selects the primitive family; runtime capacities share Figura's error policy.
     fn bounded_primitive_head(
         &self,
@@ -1840,9 +1837,9 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
     ) -> String {
         format!(
-            "{}<{}>",
+            "{}{}",
             surface.type_surface(TypeBindingKind::Primitive(prim)),
-            self.list_count_to_faber(capacity, surface)
+            self.bracketed_capacity_to_faber(capacity, surface)
         )
     }
 
@@ -1977,14 +1974,13 @@ impl super::FaberCodegen<'_> {
         Self::policy_type_to_faber(policy, width, Some(&range), surface)
     }
 
-    /// Render an inclusive list-length range after the localized size marker.
+    /// Render an inclusive list-length range in canonical bracket form (`[min … max]`, `[min … ∞]`).
     /// `None` means an unbounded maximum (`∞`), not an unknown bound. The caller must provide
     /// ordered bounds when `max` is present; this helper does not validate them.
-    fn list_range_to_faber(min: u64, max: Option<u64>, surface: &impl KeywordSurface) -> String {
-        let size = surface.keyword(TokenKind::Magnitudo);
+    fn list_range_to_faber(min: u64, max: Option<u64>) -> String {
         match max {
-            None => format!("{size} {min} … ∞"),
-            Some(max) => format!("{size} {min} … {max}"),
+            None => format!("[{min} … ∞]"),
+            Some(max) => format!("[{min} … {max}]"),
         }
     }
 

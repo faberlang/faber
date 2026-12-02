@@ -1,9 +1,10 @@
-//! List size ranges survive Faber re-emission with canonical spacing.
+//! List size ranges rewrite from legacy `size` syntax to canonical `[...]` syntax
+//! with canonical spacing under Faber re-emission.
 //!
-//! `list<int, size 4 ‥ 8>` keeps its half-open glyph and bounds while padding
-//! the glyph, `size 4 … 8` keeps the inclusive one, `size 0 … ∞` stays
-//! `size 0 … ∞` (it is not rewritten to the plain `list<int>`), `size 0 … 8`
-//! is not rewritten to `size 8`, and `size N` stays `size N`. Re-emitting the
+//! `list<int, size 4 ‥ 8>` rewrites to `list<int, [4 ‥ 8]>` keeping its half-open
+//! glyph and bounds while padding the glyph, `[4 … 8]` keeps the inclusive one,
+//! `[0 … ∞]` stays `[0 … ∞]` (it is not rewritten to the plain `list<int>`),
+//! `[0 … 8]` is not rewritten to `[8]`, and `[N]` stays `[N]`. Re-emitting the
 //! output is byte-identical.
 
 use crate::codegen::Target;
@@ -49,24 +50,24 @@ fn en_source() -> String {
 fn en_format_canonicalizes_range_spacing_and_keeps_authored_bounds() {
     let formatted = reemit(&en_source(), "en");
     for spelled in [
-        "list<int, size 4 ‥ 8> a,",
-        "list<int, size 4 … 8> b,",
-        "list<int, size 0 … ∞> c",
-        "list<int, size 4> d",
-        "list<int, size 0 … 8> e",
-        "list<int, size 1 … ∞> g",
-        "list<int, size 2 ‥ 3> h",
+        "list<int, [4 ‥ 8]> a,",
+        "list<int, [4 … 8]> b,",
+        "list<int, [0 … ∞]> c",
+        "list<int, [4]> d",
+        "list<int, [0 … 8]> e",
+        "list<int, [1 … ∞]> g",
+        "list<int, [2 ‥ 3]> h",
         "list<int> i,",
-        "list<b8, size 0 … 8> j,",
-        "list<b8, size 2 ‥ 6> m)",
-        "list<int, size N> xs",
-        "let list<int, size 4 ‥ 8> a ← [1, 2, 3, 4]",
-        "let list<int, size 0 … ∞> c ← [1]",
-        "let list<int, size 4> d ← [1, 2, 3, 4]",
+        "list<b8, [0 … 8]> j,",
+        "list<b8, [2 ‥ 6]> m)",
+        "list<int, [N]> xs",
+        "let list<int, [4 ‥ 8]> a ← [1, 2, 3, 4]",
+        "let list<int, [0 … ∞]> c ← [1]",
+        "let list<int, [4]> d ← [1, 2, 3, 4]",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
-    for rewritten in ["size 4 … 7", "size 2 … 2", "size 8>", "list<int> c"] {
+    for rewritten in ["[4 … 7]", "[2 … 2]", "[8]>", "list<int> c"] {
         assert!(!formatted.contains(rewritten), "`{rewritten}` appeared in:\n{formatted}");
     }
 }
@@ -79,11 +80,11 @@ fn re_emission_is_a_fixed_point() {
 }
 
 #[test]
-fn en_to_la_round_trip_keeps_the_range_and_translates_the_marker() {
+fn en_to_la_round_trip_keeps_the_range_in_canonical_brackets() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("lista<numerus, magnitudo 4 ‥ 8> a"), "{la}");
-    assert!(la.contains("lista<numerus, magnitudo 4 … 8> b"), "{la}");
-    assert!(la.contains("lista<numerus, magnitudo 0 … ∞> c"), "{la}");
-    assert!(la.contains("lista<numerus, magnitudo 0 … 8> e"), "{la}");
+    assert!(la.contains("lista<numerus, [4 ‥ 8]> a"), "{la}");
+    assert!(la.contains("lista<numerus, [4 … 8]> b"), "{la}");
+    assert!(la.contains("lista<numerus, [0 … ∞]> c"), "{la}");
+    assert!(la.contains("lista<numerus, [0 … 8]> e"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }

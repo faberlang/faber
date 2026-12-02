@@ -315,27 +315,27 @@ fn authored_ranged_float_preserves_its_bounds_and_glyph() {
     );
 }
 
-/// The canonical list length range pads its glyph, `size`/`magnitudo`
-/// included: `list<int, size 1 … 8>` and the open `size 1 … ∞`.
+/// The canonical list length range pads its glyph inside `[...]`:
+/// `list<int, [1 … 8]>` and the open `[1 … ∞]`.
 #[test]
 fn canonical_list_length_range_prints_space_padded() {
     let fx = Fixture::new();
     let codegen = fx.codegen();
     assert_eq!(
         codegen.type_to_faber(fx.ranged_list, &FxHashMap::default(), &EnSurface),
-        "list<int, size 1 … 8>"
+        "list<int, [1 … 8]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.ranged_list, &FxHashMap::default(), &LaSurface),
-        "lista<numerus, magnitudo 1 … 8>"
+        "lista<numerus, [1 … 8]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.open_list, &FxHashMap::default(), &EnSurface),
-        "list<int, size 1 … ∞>"
+        "list<int, [1 … ∞]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.open_list, &FxHashMap::default(), &LaSurface),
-        "lista<numerus, magnitudo 1 … ∞>"
+        "lista<numerus, [1 … ∞]>"
     );
 }
 

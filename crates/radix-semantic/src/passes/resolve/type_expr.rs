@@ -182,7 +182,9 @@ fn resolve_named_type_expr(
             return;
         }
         Some(BuiltinTypeHead::Collection(collection)) => {
-            resolve_collection_type_params(resolver, interner, collection, params, errors);
+            resolve_collection_type_params(
+                resolver, interner, collection, name.span, params, errors,
+            );
             return;
         }
         // Tensor-family heads report incomplete/shape errors after their
@@ -241,6 +243,8 @@ fn resolve_primitive_type_params(
                         interner,
                         capacity,
                         crate::numeric_width::WidthLowerIssue::CAPACITY_NEEDS_SIZE,
+                        true,
+                        name.span,
                         errors,
                     );
                 }
@@ -270,6 +274,8 @@ fn resolve_words_or_pages_type_params(
                 interner,
                 count,
                 crate::numeric_width::WidthLowerIssue::CAPACITY_NEEDS_SIZE,
+                false,
+                name.span,
                 errors,
             );
         }
@@ -291,6 +297,7 @@ fn resolve_collection_type_params(
     resolver: &mut Resolver,
     interner: &Interner,
     collection: CollectionKind,
+    head_span: radix_lexer::Span,
     params: &[GenericArgExpr],
     errors: &mut Vec<SemanticError>,
 ) {
@@ -303,7 +310,7 @@ fn resolve_collection_type_params(
     }
     match params {
         [elem] => resolve_generic_arg(resolver, interner, elem, errors),
-        // A count range, `lista<T, magnitudo lo‥hi>`, is not a
+        // A count range, `lista<T, magnitudo lo‥hi>` or `lista<T, [lo‥hi]>`, is not a
         // capacity: its ends fold when the type lowers. A bare
         // range bounds a value, so a list refuses it by name.
         [elem, GenericArgExpr::Range(range)] if collection == CollectionKind::List => {
@@ -322,7 +329,9 @@ fn resolve_collection_type_params(
             } else {
                 crate::numeric_width::WidthLowerIssue::CAPACITY_NEEDS_SIZE
             };
-            validate_count_param(resolver, interner, capacity, needs_size, errors);
+            validate_count_param(
+                resolver, interner, capacity, needs_size, true, head_span, errors,
+            );
         }
         _ => resolve_generic_args(resolver, interner, params, errors),
     }
@@ -647,15 +656,22 @@ fn validate_instans_precision_param(
 /// Parameterized names are not hints here; callers retain a dedicated diagnostic
 /// rather than reporting the hint as an unknown natural-capacity binding.
 pub(super) fn named_type_is_ascii_format_hint(param: &GenericArgExpr, interner: &Interner) -> bool {
+    if let GenericArgExpr::Size(ShapeExpr::Tuple(dims)) = param {
+        return matches!(
+            dims.as_slice(),
+            [ShapeExpr::Var(ident)]
+                if crate::numeric_width::is_ascii_format_hint(interner.resolve(ident.name))
+        );
+    }
     generic_arg_named_shape(param).is_some_and(|(ident, nested)| {
         !nested && crate::numeric_width::is_ascii_format_hint(interner.resolve(ident.name))
     })
 }
 
-/// A bounded head's count slot (`list<T, size 4>`, `queue<T, size 4>`,
-/// `string<size 8>`): the capacity checks of every bounded head, plus the
+/// A bounded head's count slot (`list<T, [4]>`, `list<T, size 4>`, `queue<T, [4]>`,
+/// `string[8]`): the capacity checks of every bounded head, plus the bracket or
 /// `size` marker each requires. A bare number or name (`queue<T, 4>`) is
-/// rejected with `needs_size`; a hole requires the explicit `size _` spelling.
+/// rejected with `needs_size`; a bare hole requires `[ _ ]` or `size _`.
 /// Content errors take precedence over a missing marker, so a type parameter
 /// in an index position keeps its specific diagnostic.
 fn validate_count_param(
@@ -663,8 +679,14 @@ fn validate_count_param(
     interner: &Interner,
     param: &GenericArgExpr,
     needs_size: &'static str,
+    allow_bracket_capacity: bool,
+    fallback_span: radix_lexer::Span,
     errors: &mut Vec<SemanticError>,
 ) {
+    if allow_bracket_capacity && let GenericArgExpr::Size(ShapeExpr::Tuple(dims)) = param {
+        validate_bracketed_capacity_dims(resolver, dims, fallback_span, errors);
+        return;
+    }
     let issue = match param {
         // A spelled literal count is the sugar for `size 0…N`.
         GenericArgExpr::Size(ShapeExpr::Lift(extent))
@@ -694,6 +716,106 @@ fn validate_count_param(
                 undefined_type_error(issue, span)
             },
         );
+    }
+}
+
+/// Validate a bracketed single-dimension capacity (`[8]`, `[_]`, `[N]`, `[N + 1]`).
+fn validate_bracketed_capacity_dims(
+    resolver: &Resolver,
+    dims: &[ShapeExpr],
+    fallback_span: radix_lexer::Span,
+    errors: &mut Vec<SemanticError>,
+) {
+    let [dim] = dims else {
+        let span = dims
+            .first()
+            .map(generic_figura_span)
+            .filter(|span| *span != radix_lexer::Span::default())
+            .unwrap_or(fallback_span);
+        errors.push(undefined_type_error(
+            ISSUE_BOUNDED_CAPACITY_NOT_NATURAL,
+            span,
+        ));
+        return;
+    };
+    validate_bracketed_capacity_term(resolver, dim, fallback_span, errors);
+}
+
+/// Validate one scalar capacity term inside `[...]` on a bounded type head.
+fn validate_bracketed_capacity_term(
+    resolver: &Resolver,
+    term: &ShapeExpr,
+    fallback_span: radix_lexer::Span,
+    errors: &mut Vec<SemanticError>,
+) {
+    match term {
+        ShapeExpr::Infer | ShapeExpr::Literal(_) => {}
+        ShapeExpr::Var(ident) => {
+            if resolve_static_size_for_type(resolver, ident.name).is_some() {
+                return;
+            }
+            let kind = resolver
+                .lookup(ident.name)
+                .and_then(|def_id| resolver.get_symbol(def_id))
+                .map(|symbol| symbol.kind);
+            match kind {
+                Some(SymbolKind::IndexParam) => {}
+                Some(SymbolKind::TypeParam) => {
+                    errors.push(undefined_type_error(
+                        ISSUE_FIGURA_TYPE_PARAM_IN_INDEX,
+                        ident.span,
+                    ));
+                }
+                _ => {
+                    errors.push(undefined_type_error(
+                        ISSUE_BOUNDED_CAPACITY_NOT_NATURAL,
+                        ident.span,
+                    ));
+                }
+            }
+        }
+        ShapeExpr::Add(base, _) | ShapeExpr::Subtract(base, _) | ShapeExpr::Divide(base, _) => {
+            validate_bracketed_capacity_term(resolver, base, fallback_span, errors);
+        }
+        ShapeExpr::Lift(extent) => match &**extent {
+            radix_syntax::LiftExtent::Infer | radix_syntax::LiftExtent::Literal(_) => {}
+            radix_syntax::LiftExtent::Negative { span, .. } => {
+                errors.push(SemanticError::from_id(
+                    radix_diagnostics::DiagnosticId::SizeLiftNegative,
+                    SemanticErrorKind::ConversionInvalid,
+                    *span,
+                ));
+            }
+            radix_syntax::LiftExtent::Name(ident) => {
+                validate_bracketed_capacity_term(
+                    resolver,
+                    &ShapeExpr::Var(ident.clone()),
+                    fallback_span,
+                    errors,
+                );
+            }
+            radix_syntax::LiftExtent::Paren(inner) => {
+                validate_bracketed_capacity_term(resolver, inner, fallback_span, errors);
+            }
+            radix_syntax::LiftExtent::Shape(_) => {
+                errors.push(undefined_type_error(
+                    ISSUE_BOUNDED_CAPACITY_NOT_NATURAL,
+                    fallback_span,
+                ));
+            }
+        },
+        ShapeExpr::Tuple(_) | ShapeExpr::Range(_) => {
+            let span = generic_figura_span(term);
+            let span = if span == radix_lexer::Span::default() {
+                fallback_span
+            } else {
+                span
+            };
+            errors.push(undefined_type_error(
+                ISSUE_BOUNDED_CAPACITY_NOT_NATURAL,
+                span,
+            ));
+        }
     }
 }
 

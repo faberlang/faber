@@ -1,8 +1,6 @@
-//! A vector lane count survives Faber re-emission with its `size` marker.
-//!
-//! The long form `vector<f32, size 4>` re-emits as written and the `vf32[4]`
-//! shorthand stays the shorthand. Re-emitting the output is byte-identical, and
-//! the en to la round trip translates the marker.
+//! A vector lane count rewrites from legacy `vector<T, size N>` to canonical
+//! `vector<T, [N]>` under Faber re-emission while `vf32[4]` stays the shorthand.
+//! Re-emitting the canonical output is byte-identical across locales.
 
 use crate::codegen::Target;
 use crate::driver::reemit_faber;
@@ -44,16 +42,16 @@ fn en_source() -> String {
 }
 
 #[test]
-fn en_format_keeps_the_size_marker_and_the_shorthand() {
+fn en_format_rewrites_to_canonical_brackets_and_keeps_shorthand() {
     let formatted = reemit(&en_source(), "en");
     for spelled in [
-        "vector<f32, size 4> a",
+        "vector<f32, [4]> a",
         "vf32[4] b",
-        "vector<f32, size _> c",
-        "vector<f32, size N> x",
-        "vector<f32, size (N + 1)> y",
+        "vector<f32, [_]> c",
+        "vector<f32, [N]> x",
+        "vector<f32, [N + 1]> y",
         "vf32[N] z",
-        "let vector<f32, size 3> v",
+        "let vector<f32, [3]> v",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
@@ -68,9 +66,10 @@ fn re_emission_is_a_fixed_point() {
 }
 
 #[test]
-fn en_to_la_round_trip_translates_the_marker() {
+fn en_to_la_round_trip_emits_canonical_brackets() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("vector<f32, magnitudo 4> a"), "{la}");
-    assert!(la.contains("vector<f32, magnitudo N> x"), "{la}");
+    assert!(la.contains("vector<f32, [4]> a"), "{la}");
+    assert!(la.contains("vector<f32, [N]> x"), "{la}");
+    assert!(la.contains("vector<f32, [N + 1]> y"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }
