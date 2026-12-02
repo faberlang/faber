@@ -339,7 +339,7 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(ty));
         matches!(
             self.types.get(payload),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
                 | Type::SizedNumeric(Primitive::Int, _)
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
@@ -1090,7 +1090,7 @@ impl TypeChecker<'_> {
     fn expected_number_literal_type(&self, expected: Option<TypeId>) -> Option<TypeId> {
         let expected = self.resolve_inferred_type(expected?);
         match self.types.get(expected) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -1191,7 +1191,8 @@ impl TypeChecker<'_> {
     fn literal_exceeds_signed_number_domain(&self, literal_ty: TypeId, value: u64) -> bool {
         let resolved = self.resolve_inferred_type(literal_ty);
         match self.types.get(resolved) {
-            Type::Primitive(Primitive::Int) => value > i64::MAX as u64,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => value > i64::MAX as u64,
+            Type::Primitive(Primitive::Unsigned) => false,
             // `u64` and the unbounded `inf` hold every magnitude the u64 lexer
             // carrier can spell; larger `BigInt` literals use separate exact
             // integer/float admission rather than this magnitude cap.

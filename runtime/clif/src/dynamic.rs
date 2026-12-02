@@ -22,7 +22,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
         // An instant carrier boxes as its own tag, the same present `ins_box` builds.
-        TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
+        TAG_INT | TAG_U64 | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
         | TAG_STRUCT | TAG_TENSOR_VALUE | TAG_WORDS | TAG_COMPLEX => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
@@ -130,6 +130,7 @@ fn convert_dyn_map_value(value_target: i32, value_tag: i32, value_bits: i64) -> 
         // Open-data maps retain heterogeneous payload tags, including absent values.
         // Map projection boxes these raw cells when they are read as `valor`.
         TAG_OPT => Some((value_tag, value_bits)),
+        TAG_U64 if value_tag == TAG_INT && value_bits >= 0 => Some((TAG_U64, value_bits)),
         TAG_FLOAT if value_tag == TAG_INT => Some((TAG_FLOAT, widen_int_to_f64_bits(value_bits))),
         TAG_FLOAT if value_tag == TAG_FLOAT || value_tag == TAG_FLOAT32 => {
             Some((TAG_FLOAT, value_bits))
@@ -148,6 +149,8 @@ fn convert_dyn_map_value(value_target: i32, value_tag: i32, value_bits: i64) -> 
 unsafe fn convert_dyn_list_item(target: i32, tag: i32, bits: i64, name: *const u8) -> Option<i64> {
     match target {
         TAG_INT if tag == TAG_INT => Some(bits),
+        TAG_U64 if tag == TAG_U64 => Some(bits),
+        TAG_U64 if tag == TAG_INT && bits >= 0 => Some(bits),
         TAG_FLOAT if tag == TAG_FLOAT || tag == TAG_FLOAT32 => Some(bits),
         TAG_FLOAT if tag == TAG_INT => Some(widen_int_to_f64_bits(bits)),
         TAG_FLOAT32 if tag == TAG_FLOAT || tag == TAG_FLOAT32 => {
@@ -585,6 +588,8 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_record_list(
 fn convert_json_field(kind: u8, tag: i32, bits: i64) -> Option<(i32, i64)> {
     match (kind, tag) {
         (b'i', TAG_INT) => Some((TAG_INT, bits)),
+        (b'u', TAG_U64) => Some((TAG_U64, bits)),
+        (b'u', TAG_INT) if bits >= 0 => Some((TAG_U64, bits)),
         (b'd', TAG_INT) => Some((TAG_FLOAT, widen_int_to_f64_bits(bits))),
         (b'd', TAG_FLOAT) => Some((TAG_FLOAT, bits)),
         (b'd', TAG_FLOAT32) => Some((TAG_FLOAT, narrow_f64_to_f32_carrier(bits))),

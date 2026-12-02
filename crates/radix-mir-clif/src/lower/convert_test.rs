@@ -35,11 +35,54 @@ fn bare_int_classifier_preserves_width_and_refuses_non_integers() {
         );
     }
     assert_eq!(crate::lower::bare_integer(Primitive::Float), None);
-    // Classification alone must not admit either incomplete execution path.
     let types = TypeTable::new();
     for primitive in [Primitive::Signed, Primitive::Unsigned] {
-        assert!(rep_of(&types, MirType::semantic(types.primitive(primitive))).is_err());
+        assert_eq!(
+            rep_of(&types, MirType::semantic(types.primitive(primitive))),
+            Ok(crate::lower::Rep::Int)
+        );
     }
+    let signed = types.primitive(Primitive::Signed);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let plan = numeric_conversion(&types, signed, unsigned)
+        .expect("bare signed to bare unsigned plans as an integer conversion");
+    assert!(matches!(plan.source, Num::Int(_)));
+    assert!(matches!(plan.target, Num::Int(_)));
+}
+
+#[test]
+fn bare_int_member_tests_distinguish_unsigned_tag_from_signed() {
+    let mut types = TypeTable::new();
+    let signed = types.primitive(Primitive::Signed);
+    let unsigned = types.primitive(Primitive::Unsigned);
+    let int_ty = types.primitive(Primitive::Int);
+    let u64_ty = types.sized_numeric(Primitive::Int, NumericWidth::U64);
+    let i64_ty = types.sized_numeric(Primitive::Int, NumericWidth::I64);
+    assert_eq!(
+        member_tests(&types, unsigned),
+        Some(vec![MemberTest::Tag(abi::TAG_U64)])
+    );
+    assert_eq!(
+        member_tests(&types, u64_ty),
+        Some(vec![MemberTest::Tag(abi::TAG_U64)])
+    );
+    assert_eq!(
+        member_tests(&types, signed),
+        Some(vec![MemberTest::Tag(abi::TAG_INT)])
+    );
+    assert_eq!(
+        member_tests(&types, int_ty),
+        Some(vec![MemberTest::Tag(abi::TAG_INT)])
+    );
+    assert_eq!(
+        member_tests(&types, i64_ty),
+        Some(vec![MemberTest::Tag(abi::TAG_INT)])
+    );
+    let both = types.intern(Type::Union(vec![signed, unsigned]));
+    let tests = member_tests(&types, both).expect("signed/unsigned union tests by tag");
+    assert_eq!(tests.len(), 2);
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INT)));
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_U64)));
 }
 
 #[test]

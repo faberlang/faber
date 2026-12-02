@@ -148,7 +148,7 @@ impl FunctionBuilder<'_> {
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
             | Type::WitnessRangedInt { .. }
-            | Type::Primitive(Primitive::Int) => true,
+            | Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned) => true,
             // Deliberate: a store into `inf` is total (nothing to fit), so it takes no store node;
             // `integer_range()` is `None` for `inf`.
             Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),

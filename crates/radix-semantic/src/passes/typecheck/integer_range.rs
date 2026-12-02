@@ -307,7 +307,10 @@ impl TypeChecker<'_> {
         }
         let within = |(lo, hi): IntRange| (lo..=hi).contains(&value).then_some(value);
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Int) => within((i128::from(i64::MIN), i128::from(i64::MAX))),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                within((i128::from(i64::MIN), i128::from(i64::MAX)))
+            }
+            Type::Primitive(Primitive::Unsigned) => within((0, i128::from(u64::MAX))),
             Type::SizedNumeric(Primitive::Int, width) => within(width.integer_range()?),
             Type::ModularWord(width) => {
                 // The word is the ring of 2^bits values starting at the

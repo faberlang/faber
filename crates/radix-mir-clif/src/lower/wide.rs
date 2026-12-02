@@ -85,24 +85,21 @@ pub(super) fn arithmetic(op: MirBinOp) -> bool {
 /// Whether a conversion reads a raw 64-bit pattern or a byte list as `u64`, whose upper half no
 /// `i64` carries.
 fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    let target_is_u64 = super::is_trapping_u64(resolve(table, conversion.target_ty.semantic_id()));
     conversion.store.is_none()
-        && (matches!(
+        && ((matches!(
             resolve(table, conversion.source_ty.semantic_id()),
             Type::Bits(BitsWidth::B64)
-        ) && matches!(
-            resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        ) || super::bytes_u64_read(
-            table,
-            conversion.source_ty.semantic_id(),
-            conversion.target_ty.semantic_id(),
-        ) || (matches!(
-            resolve(table, conversion.source_ty.semantic_id()),
-            Type::Primitive(Primitive::String | Primitive::Ascii)
-        ) && matches!(
-            resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        )))
+        ) && target_is_u64)
+            || super::bytes_u64_read(
+                table,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+            || (matches!(
+                resolve(table, conversion.source_ty.semantic_id()),
+                Type::Primitive(Primitive::String | Primitive::Ascii)
+            ) && target_is_u64))
 }
 
 /// A decimal/other-radix text parsed into a full-range `u64` exact carrier.
@@ -112,10 +109,7 @@ fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
             resolve(table, conversion.source_ty.semantic_id()),
             Type::Primitive(Primitive::String)
         )
-        && matches!(
-            resolve(table, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        )
+        && super::is_trapping_u64(resolve(table, conversion.target_ty.semantic_id()))
 }
 
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
@@ -200,14 +194,7 @@ fn is_u64_carried(table: &TypeTable, ty: MirType) -> bool {
 
 /// Whether a type is bare unsigned or sized `u64`, needing more than the `i64` carrier.
 pub(super) fn is_u64_sized(table: &TypeTable, ty: MirType) -> bool {
-    matches!(
-        resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-    ) || matches!(
-        resolve(table, ty.semantic_id()),
-        Type::Primitive(primitive)
-            if super::bare_integer(*primitive).is_some_and(|(_, width)| width == NumericWidth::U64)
-    )
+    super::is_trapping_u64(resolve(table, ty.semantic_id()))
 }
 
 /// Which functions hand an exact `u64` across a call as its 64-bit pattern.
@@ -828,10 +815,7 @@ fn wide_u64_bits_consumer(table: &TypeTable, statement: &radix_mir::MirStatement
     conversion.store.is_none()
         && conversion.recovery.is_none()
         && call.args.len() == 1
-        && matches!(
-            resolve(table, conversion.source_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        )
+        && super::is_trapping_u64(resolve(table, conversion.source_ty.semantic_id()))
         && matches!(
             resolve(table, conversion.target_ty.semantic_id()),
             Type::Bits(BitsWidth::B64)
@@ -906,10 +890,11 @@ fn exact_integer_list_sum(
         | Type::BoundedStack { element, .. } => *element,
         _ => return false,
     };
-    matches!(
-        resolve(table, element),
-        Type::Primitive(Primitive::Int) | Type::ModularWord(NumericWidth::U64)
-    )
+    match resolve(table, element) {
+        Type::Primitive(primitive) => super::bare_integer(*primitive).is_some(),
+        Type::ModularWord(NumericWidth::U64) => true,
+        _ => false,
+    }
 }
 
 /// Select function-local integer temporaries eligible to retain `I128` intermediates.

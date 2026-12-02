@@ -702,6 +702,8 @@ impl<'a> ClifCapability<'a> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
                 Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
                 | Primitive::Float
                 | Primitive::Decimal
                 | Primitive::Bool
@@ -1031,6 +1033,7 @@ impl<'a> ClifCapability<'a> {
             {
                 Type::Primitive(
                     Primitive::Int
+                    | Primitive::Signed
                     | Primitive::Float
                     | Primitive::Bool
                     | Primitive::String
@@ -1043,7 +1046,7 @@ impl<'a> ClifCapability<'a> {
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     matches!(
                         self.types.get(self.resolve_alias(*element)),
-                        Type::Primitive(Primitive::String | Primitive::Int)
+                        Type::Primitive(Primitive::String | Primitive::Int | Primitive::Signed)
                             | Type::Bits(BitsWidth::B8)
                     )
                 }
@@ -1853,7 +1856,7 @@ impl MirVisitor for ClifCapability<'_> {
         ) && self.type_gap(value.ty).is_none()
             && matches!(
                 self.types.get(value.ty.semantic_id()),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
                     | Type::SizedNumeric(Primitive::Int, _)
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)
@@ -1933,7 +1936,8 @@ impl MirVisitor for ClifCapability<'_> {
             ) && matches!(
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
+                Type::Primitive(Primitive::Unsigned)
+                    | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
             )) || crate::lower::bytes_u64_read(
                 self.types,
                 conversion.source_ty.semantic_id(),
@@ -1945,7 +1949,8 @@ impl MirVisitor for ClifCapability<'_> {
             ) && matches!(
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
+                Type::Primitive(Primitive::Unsigned)
+                    | Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::U64)
             )))
         {
             if !self.bit_pattern_ok {

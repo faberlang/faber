@@ -4,8 +4,8 @@
 use super::{
     Block, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
     MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
-    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth,
-    Primitive, Rep, Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
+    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Rep,
+    Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
@@ -68,12 +68,7 @@ impl FunctionLower<'_, '_> {
             }
         }
         for (index, param) in function.params.iter().enumerate() {
-            if param.mode == MirParamMode::MutRef
-                && matches!(
-                    resolve(table, param.ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                )
-            {
+            if param.mode == MirParamMode::MutRef && super::wide::is_u64_sized(table, param.ty) {
                 self.int_carriers.mark_mutable_u64_param(param.local);
             }
             if self.state.patterns.param(function.id, index) {
@@ -180,7 +175,7 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Whether a local or temporary is declared as a sized `u64`.
+    /// Whether a local or temporary is declared as bare unsigned or sized `u64`.
     fn is_u64_slot(table: &radix_types::TypeTable, function: &MirFunction, slot: Slot) -> bool {
         let ty = match slot {
             Slot::Local(id) => function
@@ -194,12 +189,7 @@ impl FunctionLower<'_, '_> {
                 .find(|temp| temp.id == id)
                 .map(|temp| temp.ty),
         };
-        ty.is_some_and(|ty| {
-            matches!(
-                resolve(table, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-            )
-        })
+        ty.is_some_and(|ty| super::wide::is_u64_sized(table, ty))
     }
 
     /// Bind hidden/explicit parameters; save mutable addresses, zero other slots.

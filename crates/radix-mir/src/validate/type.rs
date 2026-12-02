@@ -1339,6 +1339,9 @@ impl Validator<'_, '_> {
             Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Decimal) => {
                 signed.is_some() || unsigned.is_some_and(|v| i64::try_from(v).is_ok())
             }
+            Type::Primitive(Primitive::Unsigned) => {
+                unsigned.is_some() || signed.is_some_and(|v| v >= 0)
+            }
             // Bits slots accept a fitting nonnegative pattern, not a signed
             // value reinterpreted or truncated into the destination width.
             Type::Bits(width) => match (signed, unsigned) {

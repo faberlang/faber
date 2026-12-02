@@ -109,7 +109,7 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::Int) => Some(MirOperand::Constant(MirConstant::Int(0))),
             // Bare zeros have primitive types; typed temps retain sized slot types for field/local
             // validation.
-            Type::SizedNumeric(Primitive::Int, _) => {
+            Type::Primitive(Primitive::Signed | Primitive::Unsigned) | Type::SizedNumeric(Primitive::Int, _) => {
                 Some(self.assign_temp(MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(0))), mir_ty, span))
             }
             // An unranged policy-float cell zero-inits as the bare float of its width.

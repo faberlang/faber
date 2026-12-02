@@ -559,9 +559,14 @@ impl TypeChecker<'_> {
     pub(in crate::passes::typecheck) fn numeric_shape(&self, ty: TypeId) -> Option<NumericShape> {
         let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Int) => Some(NumericShape {
+            Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericShape {
                 prim: Primitive::Int,
                 width: Some(NumericWidth::I64),
+                family: IntFamily::Plain,
+            }),
+            Type::Primitive(Primitive::Unsigned) => Some(NumericShape {
+                prim: Primitive::Int,
+                width: Some(NumericWidth::U64),
                 family: IntFamily::Plain,
             }),
             Type::Primitive(Primitive::Float) => Some(NumericShape {

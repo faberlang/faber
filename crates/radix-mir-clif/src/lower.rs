@@ -288,9 +288,7 @@ impl Rep {
     }
 }
 
-/// Classify a bare host integer without admitting it to a lowering path.
-///
-/// Callers must still check that the complete path supports the selected carrier.
+/// Classify a bare host integer primitive (`int`/`signed` → `I64`, `unsigned` → `U64`).
 fn bare_integer(primitive: Primitive) -> Option<(radix_types::IntPolicy, NumericWidth)> {
     let width = match primitive {
         Primitive::Int | Primitive::Signed => NumericWidth::I64,
@@ -298,6 +296,25 @@ fn bare_integer(primitive: Primitive) -> Option<(radix_types::IntPolicy, Numeric
         _ => return None,
     };
     Some((radix_types::IntPolicy::Trapping, width))
+}
+
+/// Extract the trapping integer width for bare host integers and sized integer types.
+fn trapping_int_width(ty: &Type) -> Option<NumericWidth> {
+    match ty {
+        Type::Primitive(primitive) => bare_integer(*primitive).map(|(_, width)| width),
+        Type::SizedNumeric(Primitive::Int, width) => Some(*width),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is a trapping 64-bit unsigned integer (`unsigned` or `u64`).
+fn is_trapping_u64(ty: &Type) -> bool {
+    trapping_int_width(ty) == Some(NumericWidth::U64)
+}
+
+/// Whether `ty` is a trapping 64-bit signed integer (`int`, `signed`, or `i64`).
+fn is_trapping_i64(ty: &Type) -> bool {
+    trapping_int_width(ty) == Some(NumericWidth::I64)
 }
 
 /// Identify a read-only sized byte view (`ref list<b8, size N>`).
@@ -386,7 +403,7 @@ fn non_native_scalar_carrier(width: NumericWidth) -> Option<ClType> {
 /// Choose a carrier, refusing unsupported nested types; IDs must belong to `table`.
 pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
     match resolve(table, ty.semantic_id()) {
-        Type::Primitive(Primitive::Int) => Ok(Rep::Int),
+        Type::Primitive(primitive) if bare_integer(*primitive).is_some() => Ok(Rep::Int),
         Type::Primitive(Primitive::Float) => Ok(Rep::Float),
         Type::Primitive(Primitive::Decimal) => Ok(Rep::Dec),
         Type::Primitive(Primitive::Char) => Ok(Rep::Char),
@@ -686,7 +703,12 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
         Type::Alias(_, inner) => dense_kind_code(table, *inner),
         Type::Primitive(Primitive::Bool) => Some(device_abi::DENSE_KIND_BOOL),
         Type::Primitive(Primitive::Float) => Some(device_abi::DENSE_KIND_F64),
-        Type::Primitive(Primitive::Int) => Some(device_abi::DENSE_KIND_I64),
+        Type::Primitive(primitive) if bare_integer(*primitive).is_some() => {
+            match bare_integer(*primitive) {
+                Some((_, NumericWidth::U64)) => Some(device_abi::DENSE_KIND_U64),
+                _ => Some(device_abi::DENSE_KIND_I64),
+            }
+        }
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some(device_abi::DENSE_KIND_F32),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(device_abi::DENSE_KIND_F64),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32) => Some(device_abi::DENSE_KIND_I32),
@@ -1202,10 +1224,7 @@ impl FunctionLower<'_, '_> {
                     );
                 let unsigned_u64 = !wide
                     && self.is_wide(computed)
-                    && matches!(
-                        resolve(self.state.input.types, target_type.semantic_id()),
-                        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                    );
+                    && is_trapping_u64(resolve(self.state.input.types, target_type.semantic_id()));
                 let mutable_u64_parameter = unsigned_u64
                     && matches!(
                         &place.base,
@@ -1298,6 +1317,14 @@ impl FunctionLower<'_, '_> {
                 } else {
                     self.coerce(computed, rep, slot_rep)?
                 }
+            } else if slot_rep == Rep::Opt && rep != Rep::Opt && rep != Rep::Unit {
+                let source_ty = match &value.kind {
+                    MirValueKind::Operand(operand) => {
+                        self.operand_type(operand).unwrap_or(value.ty)
+                    }
+                    _ => value.ty,
+                };
+                self.wrap_some_typed(computed, rep, source_ty)?
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };

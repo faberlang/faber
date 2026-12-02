@@ -47,7 +47,11 @@ impl FunctionLower<'_, '_> {
             MirOptionOp::None => Ok((self.builder.ins().iconst(types::I64, 0), Rep::Opt)),
             MirOptionOp::Some(operand) => {
                 let (value, rep) = self.scalar(operand)?;
-                Ok((self.wrap_some(value, rep)?, Rep::Opt))
+                let boxed = match self.operand_type(operand) {
+                    Ok(operand_ty) => self.wrap_some_typed(value, rep, operand_ty)?,
+                    Err(_) => self.wrap_some(value, rep)?,
+                };
+                Ok((boxed, Rep::Opt))
             }
             MirOptionOp::IsNil(operand) | MirOptionOp::IsNotNil(operand) => {
                 let (value, rep) = self.optional_scalar(operand)?;
@@ -233,6 +237,19 @@ impl FunctionLower<'_, '_> {
                 ));
             }
         })
+    }
+
+    /// Allocate a tagged present box preserving type-specific cell tags (e.g. `TAG_U64`).
+    pub(super) fn wrap_some_typed(
+        &mut self,
+        value: Value,
+        rep: Rep,
+        ty: MirType,
+    ) -> Lowered<Value> {
+        let tag = self.cell_tag_value(rep, ty)?;
+        let bits = self.element_bits(value, rep);
+        self.call_runtime(&abi::OPT_SOME, &[tag, bits])?
+            .ok_or_else(|| Decline::new("optional box result"))
     }
 
     /// Allocate a tagged present box; unit payloads decline.

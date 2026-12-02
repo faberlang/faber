@@ -121,7 +121,7 @@ impl Num {
 /// Widths without an integer interval or with a lower bound outside `i64` are not represented.
 fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
     let (policy, width, range) = match resolve(table, id) {
-        Type::Primitive(primitive @ Primitive::Int) => {
+        Type::Primitive(primitive) => {
             let (_, width) = super::bare_integer(*primitive)?;
             (IntPolicy::Trap, width, None)
         }
@@ -410,10 +410,7 @@ pub(crate) fn optional_numeric_conversion(
 /// so subsequent arithmetic does not reinterpret the pattern as signed.
 pub(crate) fn wrapping_u64_to_u64(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
     matches!(resolve(table, source), Type::ModularWord(NumericWidth::U64))
-        && matches!(
-            resolve(table, target),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        )
+        && super::is_trapping_u64(resolve(table, target))
 }
 
 /// Map a fixed integer width to its bit count; all widths outside 8/16/32 use 64 here.
@@ -709,8 +706,7 @@ pub(crate) fn tensor_bytes_conversion(
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => (8, true),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => (4, true),
-        Type::Primitive(Primitive::Int)
-        | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::U64) => (8, false),
+        ty if super::is_trapping_i64(ty) || super::is_trapping_u64(ty) => (8, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::U32) => (4, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I16 | NumericWidth::U16) => (2, false),
         Type::SizedNumeric(Primitive::Int, NumericWidth::I8 | NumericWidth::U8) => (1, false),
@@ -872,10 +868,8 @@ pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: Ty
     };
     let unbounded =
         |element: &Type| matches!(element, Type::Primitive(Primitive::Int | Primitive::Float));
-    let integer = |element: &Type| match element {
-        Type::Primitive(Primitive::Int) => true,
-        Type::SizedNumeric(Primitive::Int, width) => width.integer_range().is_some(),
-        _ => false,
+    let integer = |element: &Type| {
+        super::trapping_int_width(element).is_some_and(|w| w.integer_range().is_some())
     };
     let (from, to) = (resolve(table, *from), resolve(table, *to));
     (unbounded(from) && unbounded(to)) || (integer(from) && integer(to))
@@ -940,12 +934,8 @@ pub(crate) fn tensor_integer_store(
     ) else {
         return None;
     };
-    let width = |element| match resolve(table, element) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
-            Some(*width)
-        }
-        _ => None,
+    let width = |element| {
+        super::trapping_int_width(resolve(table, element)).filter(|w| w.integer_range().is_some())
     };
     width(*from)?;
     width(*to)
@@ -967,10 +957,8 @@ pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Opti
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
 /// the full unsigned interval, so like a raw-pattern read it needs an exact (`I128`) destination.
 pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
-    matches!(
-        resolve(table, target),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-    ) && list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
+    super::is_trapping_u64(resolve(table, target))
+        && list_element(table, source).is_some_and(|element| is_byte_scalar(table, element))
 }
 
 /// The target interval when `source ↦ target` converts an exact `u64` to a trapping integer: the
@@ -1014,7 +1002,7 @@ fn bits_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
 /// one of these extras: a read of their cells would not give back the byte pattern.
 fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     match resolve(table, id) {
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => Some((64, 1)),
+        ty if super::is_trapping_u64(ty) => Some((64, 1)),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => Some((32, 3)),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some((64, 3)),
         _ => bits_cell(table, id),
@@ -1133,15 +1121,13 @@ pub(crate) fn sequence_conversion(
         (Type::Primitive(Primitive::String), Type::Primitive(Primitive::Ascii)) => {
             Some(Seq::NarrowAscii)
         }
-        (
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _),
-            Type::BoundedAscii { capacity },
-        ) => match resolve(table, source) {
-            Type::SizedNumeric(_, NumericWidth::U64) => None,
-            _ => Some(Seq::Pack {
+        (source_ty, Type::BoundedAscii { capacity })
+            if super::trapping_int_width(source_ty).is_some_and(|w| w != NumericWidth::U64) =>
+        {
+            Some(Seq::Pack {
                 capacity: literal(capacity)?,
-            }),
-        },
+            })
+        }
         (Type::BoundedString { .. }, Type::Primitive(Primitive::String))
         | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::String | Primitive::Ascii)) => {
             Some(Seq::Release)
@@ -1397,9 +1383,7 @@ pub(crate) fn dynamic_collection_kind(table: &TypeTable, target: TypeId) -> Opti
         _ => return None,
     };
     Some(match resolve(table, element) {
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
-            0
-        }
+        ty if super::is_trapping_i64(ty) => 0,
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => 1,
         Type::Primitive(Primitive::Bool) => 2,
@@ -1611,10 +1595,8 @@ impl FunctionLower<'_, '_> {
         if matches!(
             resolve(table, conversion.target_ty.semantic_id()),
             Type::BoundedBytes { .. }
-        ) && matches!(
-            resolve(table, conversion.source_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        ) {
+        ) && super::is_trapping_u64(resolve(table, conversion.source_ty.semantic_id()))
+        {
             return Ok(self.builder.ins().ireduce(types::I64, value));
         }
         if !self.is_wide(value) {
@@ -2737,7 +2719,7 @@ impl FunctionLower<'_, '_> {
                 }
                 _ => match rep_of(self.state.input.types, field_ty)? {
                     rep @ (Rep::Int | Rep::Float | Rep::Bool | Rep::Text | Rep::Char) => {
-                        let tag = Self::element_tag(rep)?;
+                        let tag = Self::cell_tag(self.state.input.types, rep, field_ty)?;
                         (self.builder.ins().iconst(types::I32, tag), bits)
                     }
                     // An instant travels as its RFC 3339 wire text.
@@ -3055,11 +3037,24 @@ impl FunctionLower<'_, '_> {
             return Ok((instant, tag, failed));
         }
         match resolve(self.state.input.types, field_ty) {
-            Type::Primitive(Primitive::Int)
-            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => {
+            ty if super::is_trapping_i64(ty) => {
                 let (present, bits) = payload(self, int_tag)?;
                 let failure = scalar_failure(self, present);
                 Ok((bits, int_tag, failure))
+            }
+            ty if super::is_trapping_u64(ty) => {
+                let u64_tag = self.builder.ins().iconst(types::I32, abi::TAG_U64);
+                let (u64_ok, bits) = payload(self, u64_tag)?;
+                let (int_ok, _) = payload(self, int_tag)?;
+                let neg = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, bits, zero_bits);
+                let bad = self.builder.ins().band(int_ok, neg);
+                let any = self.builder.ins().bor(u64_ok, int_ok);
+                let base = scalar_failure(self, any);
+                let fail = self.builder.ins().bor(base, bad);
+                Ok((bits, u64_tag, fail))
             }
             Type::SizedNumeric(Primitive::Int, NumericWidth::I32 | NumericWidth::I16) => {
                 let (present, bits) = payload(self, int_tag)?;
@@ -3345,8 +3340,8 @@ impl FunctionLower<'_, '_> {
                 .copied()
                 .ok_or_else(|| Decline::new("struct json record field type"))?;
             let kind = match resolve(self.state.input.types, field_ty.semantic_id()) {
-                Type::Primitive(Primitive::Int)
-                | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => 'i',
+                ty if super::is_trapping_i64(ty) => 'i',
+                ty if super::is_trapping_u64(ty) => 'u',
                 Type::Primitive(Primitive::Float)
                 | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => 'd',
                 Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => 'f',
@@ -3390,8 +3385,7 @@ impl FunctionLower<'_, '_> {
     /// The element kind for the scalar families supported by dynamic-list materialization.
     fn scalar_element_kind(&self, element: TypeId) -> Option<i64> {
         match resolve(self.state.input.types, element) {
-            Type::Primitive(Primitive::Int)
-            | Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => Some(0),
+            ty if super::is_trapping_i64(ty) => Some(0),
             Type::Primitive(Primitive::Float)
             | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(1),
             Type::Primitive(Primitive::Bool) => Some(2),
@@ -5349,9 +5343,8 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => {
             return None;
         }
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => {
-            MemberTest::Tag(abi::TAG_INT)
-        }
+        ty if super::is_trapping_u64(ty) => MemberTest::Tag(abi::TAG_U64),
+        ty if super::trapping_int_width(ty).is_some() => MemberTest::Tag(abi::TAG_INT),
         Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
             MemberTest::Tag(abi::TAG_FLOAT)
         }
@@ -5594,8 +5587,8 @@ fn classify_words_scalar32(table: &TypeTable, ty: TypeId) -> Option<WordsScalar3
 fn classify_words_scalar64(table: &TypeTable, ty: TypeId) -> Option<WordsScalar64> {
     let (_, peeled) = table.peel_access_marker(ty);
     match resolve(table, peeled) {
-        Type::SizedNumeric(Primitive::Int, NumericWidth::I64) => Some(WordsScalar64::I64),
-        Type::SizedNumeric(Primitive::Int, NumericWidth::U64) => Some(WordsScalar64::U64),
+        ty if super::is_trapping_i64(ty) => Some(WordsScalar64::I64),
+        ty if super::is_trapping_u64(ty) => Some(WordsScalar64::U64),
         Type::Bits(BitsWidth::B64) => Some(WordsScalar64::B64),
         Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(WordsScalar64::F64),
         _ => None,

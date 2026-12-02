@@ -376,10 +376,10 @@ impl FunctionLower<'_, '_> {
             if matches!(plan, super::convert::Seq::WriteScalar { .. })
                 && rep == Rep::Int
                 && self.is_wide(value)
-                && matches!(
-                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                )
+                && super::is_trapping_u64(resolve(
+                    self.state.input.types,
+                    conversion.source_ty.semantic_id(),
+                ))
             {
                 value = self.u64_pattern(value)?;
             }
@@ -389,10 +389,10 @@ impl FunctionLower<'_, '_> {
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Bits(BitsWidth::B64)
-        ) && matches!(
-            resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-        ) {
+        ) && super::is_trapping_u64(resolve(
+            self.state.input.types,
+            conversion.target_ty.semantic_id(),
+        )) {
             // The pattern's upper half does not fit the `i64` carrier, so the value is
             // zero-extended into an exact slot, which only a plan-checked flow may own.
             if !self.int_carriers.is_bit_pattern_active()
@@ -911,16 +911,18 @@ impl FunctionLower<'_, '_> {
                 self.int_store(site, conversion.target_ty, value, wide_slot, bounds)?
             }
             (Rep::Int, Rep::Float) => {
-                let unsigned = matches!(
-                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
-                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                        | Type::ModularWord(NumericWidth::U64)
-                        | Type::SaturatingWord(NumericWidth::U64)
-                        | Type::RangedInt {
-                            width: NumericWidth::U64,
-                            ..
-                        }
-                );
+                let resolved_source =
+                    resolve(self.state.input.types, conversion.source_ty.semantic_id());
+                let unsigned = super::is_trapping_u64(resolved_source)
+                    || matches!(
+                        resolved_source,
+                        Type::ModularWord(NumericWidth::U64)
+                            | Type::SaturatingWord(NumericWidth::U64)
+                            | Type::RangedInt {
+                                width: NumericWidth::U64,
+                                ..
+                            }
+                    );
                 let float = if unsigned {
                     let integer = if self.is_wide(value) {
                         self.builder.ins().ireduce(types::I64, value)
@@ -1283,23 +1285,26 @@ impl FunctionLower<'_, '_> {
         variable: Variable,
         destination: &MirPlace,
     ) -> Lowered<()> {
-        let width = match resolve(self.state.input.types, target.semantic_id()) {
-            Type::Primitive(Primitive::Int) => NumericWidth::I64,
-            Type::SizedNumeric(Primitive::Int, width) => *width,
-            // Ruling 51: a word or ranged slot takes the inf under the
-            // destination's own policy — the Convert lowering's exact wrap or
-            // clamp rows, neither of which fails, so no failure edge.
-            Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => {
-                let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
-                let converted = self.inf_word_store(target.semantic_id(), value, wide)?;
-                self.builder.def_var(variable, converted);
-                return Ok(());
-            }
-            _ => {
-                return Err(crate::lower::decline_not_yet!(
-                    "inf_store_into_a_non_trapping_integer_slot",
-                    "inf store into a non-trapping integer slot",
-                ));
+        let resolved = resolve(self.state.input.types, target.semantic_id());
+        let width = if let Some(width) = super::trapping_int_width(resolved) {
+            width
+        } else {
+            match resolved {
+                // Ruling 51: a word or ranged slot takes the inf under the
+                // destination's own policy — the Convert lowering's exact wrap or
+                // clamp rows, neither of which fails, so no failure edge.
+                Type::ModularWord(_) | Type::SaturatingWord(_) | Type::RangedInt { .. } => {
+                    let wide = self.int_carriers.is_wide_slot(Self::base_slot(destination));
+                    let converted = self.inf_word_store(target.semantic_id(), value, wide)?;
+                    self.builder.def_var(variable, converted);
+                    return Ok(());
+                }
+                _ => {
+                    return Err(crate::lower::decline_not_yet!(
+                        "inf_store_into_a_non_trapping_integer_slot",
+                        "inf store into a non-trapping integer slot",
+                    ));
+                }
             }
         };
         let (converted, status) = if width == NumericWidth::U64 {
@@ -1467,41 +1472,40 @@ impl FunctionLower<'_, '_> {
             };
             return self.witness_int_store(site, *policy, *width, value, keep_wide, low, high);
         }
-        let (policy, width, ranged_bounds, ranged_type) = match resolve(table, target.semantic_id())
-        {
-            Type::Primitive(Primitive::Int) => {
-                (StorePolicy::Trapping, NumericWidth::I64, None, None)
-            }
-            Type::SizedNumeric(Primitive::Int, width) => {
-                (StorePolicy::Trapping, *width, None, None)
-            }
-            Type::ModularWord(width) => (StorePolicy::Wrapping, *width, None, None),
-            Type::SaturatingWord(width) => (StorePolicy::Saturating, *width, None, None),
-            Type::RangedInt {
-                policy,
-                width,
-                lo,
-                hi,
-            } => {
-                let name = format!(
-                    "{}<{}, {lo}‥{}>",
-                    policy.word(),
-                    width.rust_type(),
-                    hi.checked_add(1)
-                        .ok_or_else(|| crate::lower::decline_not_yet!(
-                            "ranged_integer_bound",
-                            "ranged integer bound"
-                        ))?
-                );
-                let policy = match policy {
-                    radix_types::IntPolicy::Trapping => StorePolicy::Trapping,
-                    radix_types::IntPolicy::Wrapping => StorePolicy::Wrapping,
-                    radix_types::IntPolicy::Saturating => StorePolicy::Saturating,
-                };
-                (policy, *width, Some((*lo, *hi)), Some(name))
-            }
-            _ => return Err(Decline::new("store into a non-integer slot")),
-        };
+        let resolved = resolve(table, target.semantic_id());
+        let (policy, width, ranged_bounds, ranged_type) =
+            if let Some(width) = super::trapping_int_width(resolved) {
+                (StorePolicy::Trapping, width, None, None)
+            } else {
+                match resolved {
+                    Type::ModularWord(width) => (StorePolicy::Wrapping, *width, None, None),
+                    Type::SaturatingWord(width) => (StorePolicy::Saturating, *width, None, None),
+                    Type::RangedInt {
+                        policy,
+                        width,
+                        lo,
+                        hi,
+                    } => {
+                        let name = format!(
+                            "{}<{}, {lo}‥{}>",
+                            policy.word(),
+                            width.rust_type(),
+                            hi.checked_add(1)
+                                .ok_or_else(|| crate::lower::decline_not_yet!(
+                                    "ranged_integer_bound",
+                                    "ranged integer bound"
+                                ))?
+                        );
+                        let policy = match policy {
+                            radix_types::IntPolicy::Trapping => StorePolicy::Trapping,
+                            radix_types::IntPolicy::Wrapping => StorePolicy::Wrapping,
+                            radix_types::IntPolicy::Saturating => StorePolicy::Saturating,
+                        };
+                        (policy, *width, Some((*lo, *hi)), Some(name))
+                    }
+                    _ => return Err(Decline::new("store into a non-integer slot")),
+                }
+            };
         let (low, high) = if let Some(bounds) = ranged_bounds {
             bounds
         } else {

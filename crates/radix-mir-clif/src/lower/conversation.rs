@@ -70,7 +70,12 @@ impl FunctionLower<'_, '_> {
         };
         let reply = match &target {
             Type::Primitive(Primitive::Void) => Reply::Drain,
-            Type::Primitive(Primitive::Int) => Reply::Int,
+            Type::Primitive(primitive)
+                if super::bare_integer(*primitive)
+                    .is_some_and(|(_, width)| width == radix_types::NumericWidth::I64) =>
+            {
+                Reply::Int
+            }
             Type::Primitive(Primitive::Float) => Reply::Float,
             Type::Primitive(Primitive::Bool) => Reply::Bool,
             Type::Primitive(Primitive::String) => Reply::Text,
@@ -80,7 +85,12 @@ impl FunctionLower<'_, '_> {
                 match resolve(types, *element) {
                     Type::Primitive(Primitive::String) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
-                    Type::Primitive(Primitive::Int) => Reply::Ints,
+                    Type::Primitive(primitive)
+                        if super::bare_integer(*primitive)
+                            .is_some_and(|(_, width)| width == radix_types::NumericWidth::I64) =>
+                    {
+                        Reply::Ints
+                    }
                     _ => {
                         return Err(crate::lower::decline_not_yet!(
                             "sermo_materialization_target",

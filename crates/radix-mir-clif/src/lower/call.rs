@@ -5,9 +5,9 @@ use super::{
     MemberTest, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirEdgePolicy, MirFunction,
     MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
     MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
-    MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
-    Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value,
-    abi, cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
+    MirType, Module, ModuleState, NumericWidth, Rep, SemanticMutability, Signature, Slot,
+    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
+    cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
 };
 use cranelift_codegen::ir::FuncRef;
 
@@ -2437,12 +2437,12 @@ impl FunctionLower<'_, '_> {
                         })
                 })
                 .is_some_and(|ty| {
-                    matches!(
-                        resolve(self.state.input.types, ty.semantic_id()),
-                        Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                            | Type::ModularWord(NumericWidth::U64)
-                            | Type::SaturatingWord(NumericWidth::U64)
-                    )
+                    super::wide::is_u64_sized(self.state.input.types, ty)
+                        || matches!(
+                            resolve(self.state.input.types, ty.semantic_id()),
+                            Type::ModularWord(NumericWidth::U64)
+                                | Type::SaturatingWord(NumericWidth::U64)
+                        )
                 });
             // A 64-bit word parameter always crosses as its bit pattern: its exact value may be
             // above `i64::MAX`, whether the argument is a literal, a temp or a local.
@@ -2462,6 +2462,12 @@ impl FunctionLower<'_, '_> {
                 self.scalar(arg)?
             };
             let value = match param_reps.get(position) {
+                Some(&Rep::Opt) if have != Rep::Opt && have != Rep::Unit => {
+                    match self.operand_type(arg) {
+                        Ok(arg_ty) => self.wrap_some_typed(value, have, arg_ty)?,
+                        Err(_) => self.wrap_some(value, have)?,
+                    }
+                }
                 Some(want) => self.coerce(value, have, *want)?,
                 None => value,
             };

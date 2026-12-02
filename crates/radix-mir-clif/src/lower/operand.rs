@@ -42,20 +42,19 @@ impl FunctionLower<'_, '_> {
             _ => None,
         };
         ty.is_some_and(|ty| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                    | Type::RangedInt {
+            let resolved = resolve(self.state.input.types, ty.semantic_id());
+            super::is_trapping_u64(resolved)
+                || matches!(
+                    resolved,
+                    Type::RangedInt {
                         width: NumericWidth::U64,
                         ..
-                    }
-                    | Type::WitnessRangedInt {
+                    } | Type::WitnessRangedInt {
                         width: NumericWidth::U64,
                         ..
-                    }
-                    | Type::ModularWord(NumericWidth::U64)
-                    | Type::SaturatingWord(NumericWidth::U64)
-            )
+                    } | Type::ModularWord(NumericWidth::U64)
+                        | Type::SaturatingWord(NumericWidth::U64)
+                )
         })
     }
 
@@ -132,12 +131,12 @@ impl FunctionLower<'_, '_> {
             MirOperand::Constant(super::MirConstant::UInt(value)) => Some(*value as f64),
             _ => None,
         };
-        let unsigned_u64 = matches!(
-            resolve(self.state.input.types, element.semantic_id()),
-            Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                | Type::ModularWord(NumericWidth::U64)
-                | Type::SaturatingWord(NumericWidth::U64)
-        );
+        let resolved_element = resolve(self.state.input.types, element.semantic_id());
+        let unsigned_u64 = super::is_trapping_u64(resolved_element)
+            || matches!(
+                resolved_element,
+                Type::ModularWord(NumericWidth::U64) | Type::SaturatingWord(NumericWidth::U64)
+            );
         let wrapping_u64 = matches!(
             resolve(self.state.input.types, element.semantic_id()),
             Type::ModularWord(NumericWidth::U64)
@@ -671,14 +670,10 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Whether the operand is statically a sized `u64`, including through aliases.
+    /// Whether the operand is statically a bare unsigned or sized `u64`, including through aliases.
     pub(super) fn u64_sized_operand(&self, operand: &MirOperand) -> bool {
-        self.operand_type(operand).is_ok_and(|ty| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-            )
-        })
+        self.operand_type(operand)
+            .is_ok_and(|ty| super::wide::is_u64_sized(self.state.input.types, ty))
     }
 
     /// Whether the operand is statically a `wrapping<u64>`: an unsigned 64-bit pattern whose

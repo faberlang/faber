@@ -230,7 +230,7 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
                 abi::TAG_FLOAT
             }
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => abi::TAG_INT,
+            ty if super::trapping_int_width(ty).is_some() => abi::TAG_INT,
             _ => {
                 return Err(crate::lower::decline_not_yet!(
                     "sparse_element_type_is_not_numeric",

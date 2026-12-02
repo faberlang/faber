@@ -3,7 +3,7 @@
 use crate::abi;
 use crate::lower::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCollectionOp, MirOperand,
-    MirPlace, NumericWidth, Primitive, Rep, Type, Value, rep_of, resolve, trap_text, types,
+    MirPlace, NumericWidth, Rep, Type, Value, rep_of, resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -266,12 +266,7 @@ impl FunctionLower<'_, '_> {
         let wide_destination =
             destination.is_some_and(|place| self.int_carriers.is_wide_slot(Self::base_slot(place)));
         let result = match rep_of(self.state.input.types, element)? {
-            Rep::Int
-                if matches!(
-                    resolve(self.state.input.types, element.semantic_id()),
-                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                ) =>
-            {
+            Rep::Int if super::super::wide::is_u64_sized(self.state.input.types, element) => {
                 let total = self.call_runtime(&abi::LIST_SUM_U64, &[handle])?;
                 let total = total.map(|bits| {
                     if wide_destination {
@@ -283,12 +278,12 @@ impl FunctionLower<'_, '_> {
                 (total, Rep::Int)
             }
             Rep::Int if wide_destination => {
-                let unsigned = matches!(
-                    resolve(self.state.input.types, element.semantic_id()),
-                    Type::SizedNumeric(Primitive::Int, NumericWidth::U64)
-                        | Type::ModularWord(NumericWidth::U64)
-                        | Type::SaturatingWord(NumericWidth::U64)
-                );
+                let unsigned = super::super::wide::is_u64_sized(self.state.input.types, element)
+                    || matches!(
+                        resolve(self.state.input.types, element.semantic_id()),
+                        Type::ModularWord(NumericWidth::U64)
+                            | Type::SaturatingWord(NumericWidth::U64)
+                    );
                 let mode = self.builder.ins().iconst(types::I32, i64::from(unsigned));
                 let sum = self.runtime_wide(&abi::LIST_SUM_WIDE, &[handle, mode])?;
                 (Some(sum), Rep::Int)

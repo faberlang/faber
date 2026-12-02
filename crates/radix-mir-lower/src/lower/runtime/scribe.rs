@@ -174,7 +174,12 @@ impl FunctionBuilder<'_> {
         match self.normalized_type(ty.semantic_id()) {
             Type::Primitive(Primitive::String) => value,
             Type::Primitive(
-                Primitive::Bool | Primitive::Float | Primitive::Instant | Primitive::Bytes | Primitive::Value,
+                Primitive::Bool
+                | Primitive::Float
+                | Primitive::Instant
+                | Primitive::Bytes
+                | Primitive::Value
+                | Primitive::Unsigned,
             )
             | Type::SizedNumeric(_, _)
             | Type::Bits(_)
@@ -194,7 +199,7 @@ impl FunctionBuilder<'_> {
                 text_ty,
                 span,
             ),
-            Type::Primitive(Primitive::Int) => self.runtime_call_value(
+            Type::Primitive(Primitive::Int | Primitive::Signed) => self.runtime_call_value(
                 MirIntrinsic::Convert(MirConversion {
                     store: None,
                     flavor: MirConversionFlavor::Runtime,

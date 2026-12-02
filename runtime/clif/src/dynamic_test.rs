@@ -16,6 +16,88 @@ fn convert_dyn_map_value_widens_and_narrows_with_nearest_even_rounding() {
 }
 
 #[test]
+fn bare_int_unsigned_json_record_fields_preserve_high_values_and_reject_negatives() {
+    let arena = crate::test_arena_ptr();
+    let name = text_new(arena, b"Row");
+    let schema = text_new(arena, b"u0000000500000005countcount");
+    let count_key = text_new(arena, b"count") as i64;
+    let map_key = text_new(arena, b"item") as i64;
+
+    for (tag, bits, expected) in [
+        (TAG_U64, u64::MAX.cast_signed(), u64::MAX.cast_signed()),
+        (
+            TAG_U64,
+            (1_u64 << 63).cast_signed(),
+            (1_u64 << 63).cast_signed(),
+        ),
+        (TAG_INT, 0, 0),
+        (TAG_INT, 42, 42),
+    ] {
+        let source = crate::map::__faber_clif_v1_map_new(arena, 0);
+        unsafe {
+            crate::map::__faber_clif_v1_map_set(arena, source, TAG_TEXT, count_key, tag, bits)
+        };
+        let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+        let boxed_rows = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+        let decoded_list =
+            unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed_rows, name, schema) };
+        assert!(
+            !decoded_list.is_null(),
+            "u64 json record list should decode"
+        );
+        let (rec_tag, rec_bits) = unsafe { list_ref(decoded_list) }.items[0];
+        assert_eq!(rec_tag, TAG_STRUCT);
+        let record = unsafe { &*(rec_bits as *const Record) };
+        assert_eq!(record.fields[0].1, TAG_U64);
+        assert_eq!(record.fields[0].2, expected);
+
+        let index = crate::map::__faber_clif_v1_map_new(arena, 0);
+        unsafe {
+            crate::map::__faber_clif_v1_map_set(
+                arena,
+                index,
+                TAG_TEXT,
+                map_key,
+                TAG_MAP,
+                source as i64,
+            )
+        };
+        let boxed_map = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, index as i64) };
+        let decoded_map =
+            unsafe { __faber_clif_v1_dyn_json_record_map(arena, boxed_map, name, schema) };
+        assert!(!decoded_map.is_null(), "u64 json record map should decode");
+        let (_, _, entry_tag, entry_bits) = unsafe { &*decoded_map }.entries[0];
+        assert_eq!(entry_tag, TAG_STRUCT);
+        let map_record = unsafe { &*(entry_bits as *const Record) };
+        assert_eq!(map_record.fields[0].1, TAG_U64);
+        assert_eq!(map_record.fields[0].2, expected);
+    }
+
+    // Boxing a `TAG_U64` value directly into open data preserves its tag and high bits.
+    let boxed_u64 = unsafe { __faber_clif_v1_dyn_box(arena, TAG_U64, u64::MAX.cast_signed()) };
+    let present = unsafe { boxed_u64.as_ref() }.expect("boxed u64 is present");
+    assert_eq!(present.tag, TAG_U64);
+    assert_eq!(present.bits, u64::MAX.cast_signed());
+
+    // Negative signed integers and non-integer tags must fail `'u'` schema decoding.
+    for (bad_tag, bad_bits) in [(TAG_INT, -1), (TAG_TEXT, text_new(arena, b"nope") as i64)] {
+        let source = crate::map::__faber_clif_v1_map_new(arena, 0);
+        unsafe {
+            crate::map::__faber_clif_v1_map_set(
+                arena, source, TAG_TEXT, count_key, bad_tag, bad_bits,
+            )
+        };
+        let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+        let boxed_rows = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+        assert!(
+            unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed_rows, name, schema) }
+                .is_null(),
+            "invalid unsigned json field ({bad_tag}, {bad_bits}) must be rejected"
+        );
+    }
+}
+
+#[test]
 fn dynamic_module_has_no_clippy_suppressions() {
     assert!(!include_str!("dynamic.rs").contains("clippy::"));
 }
