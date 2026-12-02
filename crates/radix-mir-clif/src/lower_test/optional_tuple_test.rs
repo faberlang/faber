@@ -261,3 +261,200 @@ fn device_call_optional_rank_three_tuple_result_crosses_the_bridge() {
     assert!(names(&object, crate::abi::device::DEVICE_CALL.name));
     assert!(names(&object, crate::abi::OPT_SOME.name));
 }
+
+/// The rank-two arg case's host fold shape (`p_hi`/`p_lo`): a plain function's
+/// loop carries the `tuple<i32, i32> ∪ none` accumulator across a back edge —
+/// `none` at the entry, one `some` wrap of the tuple payload in the body — and
+/// returns the optional tuple, as the portable arg fold does.
+#[test]
+fn loop_carried_optional_tuple_returns_from_a_plain_function() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Int);
+    let boolean = ty(&types, Primitive::Bool);
+    let tuple = types.intern(Type::Tuple(vec![
+        number.semantic_id(),
+        number.semantic_id(),
+    ]));
+    let plain_tuple = MirType::semantic(tuple);
+    let optional_tuple = MirType::semantic(types.option(tuple));
+
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                local(0, optional_tuple),
+                local(1, plain_tuple),
+                local(2, number),
+            ],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: boolean,
+                span: sample_span(),
+            }],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Option(MirOptionOp::None),
+                                    ty: optional_tuple,
+                                    span: sample_span(),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Construct {
+                                destination: MirPlace::local(MirLocalId(1)),
+                                aggregate: MirAggregate {
+                                    kind: MirAggregateKind::Tuple,
+                                    ty: plain_tuple,
+                                    fields: MirAggregateFields::Ordered(vec![
+                                        MirAggregateItem::Operand(MirOperand::Constant(
+                                            MirConstant::Int(0),
+                                        )),
+                                        MirAggregateItem::Operand(MirOperand::Constant(
+                                            MirConstant::Int(0),
+                                        )),
+                                    ]),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(2)),
+                                value: MirValue {
+                                    id: MirValueId(1),
+                                    kind: MirValueKind::Operand(MirOperand::Constant(
+                                        MirConstant::Int(0),
+                                    )),
+                                    ty: number,
+                                    span: sample_span(),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(0)),
+                            value: MirValue {
+                                id: MirValueId(2),
+                                kind: MirValueKind::Binary {
+                                    op: MirBinOp::Lt,
+                                    lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                    rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                },
+                                ty: boolean,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Temp(MirTempId(0)),
+                            then_block: MirBlockId(2),
+                            else_block: MirBlockId(3),
+                        },
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: vec![
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(3),
+                                    kind: MirValueKind::Option(MirOptionOp::Some(
+                                        MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                                    )),
+                                    ty: optional_tuple,
+                                    span: sample_span(),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(2)),
+                                value: MirValue {
+                                    id: MirValueId(4),
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Add,
+                                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                                        rhs: MirOperand::Constant(MirConstant::Int(1)),
+                                    },
+                                    ty: number,
+                                    span: sample_span(),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(3),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(0),
+                        )))),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+            ],
+            return_ty: optional_tuple,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: sample_span(),
+        }],
+    };
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &Interner::new(),
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+
+    let bytes = lower_program(&input)
+        .expect("a loop-carried optional tuple accumulator returns like the host arg fold");
+    assert!(
+        bytes
+            .windows(crate::abi::OPT_SOME.name.len())
+            .any(|window| window == crate::abi::OPT_SOME.name.as_bytes()),
+        "the loop body should wrap its tuple payload through {}",
+        crate::abi::OPT_SOME.name
+    );
+}
