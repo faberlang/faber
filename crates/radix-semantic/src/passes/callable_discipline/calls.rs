@@ -29,11 +29,13 @@ pub(super) enum ResolvedCall {
     Function {
         def_id: DefId,
         is_static: bool,
+        is_pure: bool,
         param_types: Vec<TypeId>,
     },
     /// Function-typed callee (imported function, local/param binding, or expression).
     Signature {
         is_static: bool,
+        is_pure: bool,
         param_types: Vec<TypeId>,
     },
     /// Unresolved or non-callable expression (already diagnosed earlier).
@@ -45,6 +47,7 @@ pub(super) enum ResolvedMethodCall {
     /// Imported module namespace call (`ns.fn(...)`).
     Namespace {
         is_static: Option<bool>,
+        is_pure: Option<bool>,
         param_types: Vec<TypeId>,
     },
     /// Struct method (`s.method(...)`), same-module or imported.
@@ -52,16 +55,19 @@ pub(super) enum ResolvedMethodCall {
         struct_def: DefId,
         method: Symbol,
         is_static: bool,
+        is_pure: bool,
         param_types: Vec<TypeId>,
     },
     /// Callable struct field (`s.field(...)`).
     StructField {
         is_static: bool,
+        is_pure: bool,
         param_types: Vec<TypeId>,
     },
     /// Interface method (`iface.method(...)`); always signature-only.
     InterfaceMethod {
         is_static: bool,
+        is_pure: bool,
         param_types: Vec<TypeId>,
     },
     /// Unbounded collection growth/mutation intrinsic on an allocating receiver.
@@ -80,6 +86,7 @@ pub(super) fn resolve_call_target(
         return ResolvedCall::Function {
             def_id: *def_id,
             is_static: contract.is_static,
+            is_pure: contract.is_pure,
             param_types: contract.param_types.clone(),
         };
     }
@@ -101,6 +108,7 @@ pub(super) fn resolve_call_target(
     if let Some(sig) = callee_sig {
         ResolvedCall::Signature {
             is_static: sig.is_static,
+            is_pure: sig.is_pure,
             param_types: sig.params.iter().map(|p| p.ty).collect(),
         }
     } else {
@@ -128,6 +136,7 @@ pub(super) fn resolve_method_call_target(
             .namespace_export_callable_discipline(symbol.name, method)
             .map(|(_, _, is_static)| is_static);
         return ResolvedMethodCall::Namespace {
+            is_pure: ctx.resolver.namespace_export_is_pure(symbol.name, method),
             is_static,
             param_types,
         };
@@ -143,6 +152,7 @@ pub(super) fn resolve_method_call_target(
                 struct_def,
                 method,
                 is_static: contract.is_static,
+                is_pure: contract.is_pure,
                 param_types: contract.param_types.clone(),
             };
         }
@@ -151,6 +161,7 @@ pub(super) fn resolve_method_call_target(
         {
             return ResolvedMethodCall::StructField {
                 is_static: sig.is_static,
+                is_pure: sig.is_pure,
                 param_types: sig.params.iter().map(|p| p.ty).collect(),
             };
         }
@@ -161,6 +172,7 @@ pub(super) fn resolve_method_call_target(
         if let Some(contract) = ctx.contracts.interface_methods.get(&(iface_def, method)) {
             return ResolvedMethodCall::InterfaceMethod {
                 is_static: contract.is_static,
+                is_pure: contract.is_pure,
                 param_types: contract.param_types.clone(),
             };
         }
@@ -212,6 +224,7 @@ impl StaticVerifier<'_> {
             | ResolvedCall::Signature {
                 is_static,
                 param_types,
+                ..
             } => {
                 self.check_param_interface_boxing(&param_types, args);
                 if !is_static {
@@ -236,6 +249,7 @@ impl StaticVerifier<'_> {
             ResolvedMethodCall::Namespace {
                 is_static,
                 param_types,
+                ..
             } => {
                 self.check_param_interface_boxing(&param_types, args);
                 if is_static == Some(false) {
@@ -250,10 +264,12 @@ impl StaticVerifier<'_> {
             | ResolvedMethodCall::StructField {
                 is_static,
                 param_types,
+                ..
             }
             | ResolvedMethodCall::InterfaceMethod {
                 is_static,
                 param_types,
+                ..
             } => {
                 self.check_param_interface_boxing(&param_types, args);
                 if !is_static {

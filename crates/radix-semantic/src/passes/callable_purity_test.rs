@@ -448,11 +448,18 @@ main {}"#,
                 },
                 fixture.hir.as_ref().unwrap(),
             );
+            let report = super::callable_discipline::infer(
+                fixture.hir.as_ref().unwrap(),
+                &restored,
+                &fixture.types,
+                &fixture.interner,
+            );
             let diagnostics = super::callable_purity::check(
                 fixture.hir.as_ref().unwrap(),
                 &restored,
                 &fixture.types,
                 &fixture.interner,
+                &report,
             );
             assert!(
                 diagnostics
@@ -465,6 +472,10 @@ main {}"#,
             r#"import from "./lib" lib
 fn first(lib.Widget w) pure → int { return w.read() }
 fn second(lib.Contract w) pure → int { return w.read() }
+fn wrap_widget(lib.Widget w) → int { return w.read() }
+fn wrap_interface(lib.Contract w) → int { return w.read() }
+fn third(lib.Widget w) pure → int { return wrap_widget(w) }
+fn fourth(lib.Contract w) pure → int { return wrap_interface(w) }
 main {}"#,
             config,
         );
@@ -475,7 +486,7 @@ main {}"#,
             .count();
         assert_eq!(
             issues,
-            if is_pure { 0 } else { 2 },
+            if is_pure { 0 } else { 4 },
             "{:?}",
             result.diagnostics
         );
@@ -1539,5 +1550,74 @@ fn pure_rejects_loop_local_alias_declared_from_capture() {
             .iter()
             .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
         "{errors:?}"
+    );
+}
+
+#[test]
+fn pure_inferred_chain_and_impure_leaf() {
+    assert_ok_la(
+        r"
+functio folium(numerus x) → numerus { redde x + 1 }
+functio medium(numerus x) → numerus { redde folium(x) }
+functio summa(numerus x) purus → numerus { redde medium(x) }
+incipit { scribe summa(1) }
+",
+    );
+    assert_diagnostic_la(
+        r"
+functio folium(numerus x) → numerus { scribe x redde x }
+functio medium(numerus x) → numerus { redde folium(x) }
+functio summa(numerus x) purus → numerus { redde medium(x) }
+",
+        DiagnosticId::PureImpureCallForbidden,
+    );
+    assert_ok_la(
+        r"
+functio folium(numerus x) → numerus { scribe x redde x }
+functio medium(numerus x) → numerus { redde folium(x) }
+incipit { scribe medium(1) }
+",
+    );
+}
+
+#[test]
+fn pure_inferred_wrapper_respects_callable_field_contract() {
+    assert_diagnostic_la(
+        r"
+genus Capsa { sit (numerus) → numerus cb }
+functio medium(Capsa c) → numerus { redde c.cb(1) }
+functio voca(Capsa c) purus → numerus { redde medium(c) }
+",
+        DiagnosticId::PureImpureCallForbidden,
+    );
+    assert_ok_la(
+        r"
+genus Capsa { sit (numerus) purus → numerus cb }
+functio medium(Capsa c) → numerus { redde c.cb(1) }
+functio voca(Capsa c) purus → numerus { redde medium(c) }
+",
+    );
+}
+
+#[test]
+fn pure_inferred_method_chain_tracks_impure_leaf() {
+    assert_ok_la(
+        r"
+genus Capsa {
+    functio folium(numerus x) → numerus { redde x + 1 }
+    functio medium(numerus x) → numerus { redde ego.folium(x) }
+    functio voca(numerus x) purus → numerus { redde ego.medium(x) }
+}
+",
+    );
+    assert_diagnostic_la(
+        r"
+genus Capsa {
+    functio folium(numerus x) → numerus { scribe x redde x }
+    functio medium(numerus x) → numerus { redde ego.folium(x) }
+    functio voca(numerus x) purus → numerus { redde ego.medium(x) }
+}
+",
+        DiagnosticId::PureImpureCallForbidden,
     );
 }

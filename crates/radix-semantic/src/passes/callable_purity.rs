@@ -21,6 +21,7 @@
 //!   interface method contracts are consulted; callables with no recorded
 //!   contract conservatively count as mutating.
 
+use super::callable_discipline::{CallableDisciplineReport, fixed_point::CallableKey};
 use super::method_receiver_mutation::{self, MutatingMethods, class_def, place_root};
 use crate::{Resolver, SemanticError, SemanticErrorKind, SymbolKind, Type, TypeId, TypeTable};
 use handroll::{FxHashMap, FxHashSet};
@@ -47,11 +48,12 @@ const ISSUE_CLOSURE_CAPTURE_FORBIDDEN: DiagnosticId = DiagnosticId::ClosureCaptu
 /// `hir` for default capture-freedom (`captura` opt-in), `purus` (`pure`)
 /// effect-freedom, and `immutata` (`readonly`) protection.
 #[must_use]
-pub fn check(
+pub(crate) fn check(
     hir: &HirModule,
     resolver: &Resolver,
     types: &TypeTable,
     interner: &Interner,
+    report: &CallableDisciplineReport,
 ) -> Vec<SemanticError> {
     let mut func_purity: FxHashMap<DefId, bool> = FxHashMap::default();
     let mut method_readonly: FxHashSet<(DefId, Symbol)> = FxHashSet::default();
@@ -92,7 +94,13 @@ pub fn check(
     for item in &hir.items {
         match &item.kind {
             HirItemKind::Function(func) => {
-                func_purity.insert(item.def_id, func.is_pure);
+                func_purity.insert(
+                    item.def_id,
+                    func.is_pure
+                        || report
+                            .get(&CallableKey::Function(item.def_id))
+                            .is_some_and(|f| f.settled.is_pure),
+                );
             }
             HirItemKind::Struct(struct_item) => {
                 for field in &struct_item.fields {
@@ -102,7 +110,13 @@ pub fn check(
                     if resolver.is_readonly_callable(method.def_id) {
                         method_readonly.insert((item.def_id, method.func.name));
                     }
-                    method_purity.insert((item.def_id, method.func.name), method.func.is_pure);
+                    method_purity.insert(
+                        (item.def_id, method.func.name),
+                        method.func.is_pure
+                            || report
+                                .get(&CallableKey::Method(item.def_id, method.func.name))
+                                .is_some_and(|f| f.settled.is_pure),
+                    );
                 }
             }
             HirItemKind::Interface(iface) => {

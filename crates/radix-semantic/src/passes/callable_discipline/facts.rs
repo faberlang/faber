@@ -9,8 +9,6 @@
 //! strictly their signature flags (`InterfaceCallable` / HIR flags), never
 //! cross-module or dynamic body inference.
 //!
-//! Purity collection currently records local effects; call contracts are not yet
-//! included, so settled purity must not be used for admission.
 
 use super::alloc::{
     StaticExprAction, classify_static_expr, has_allocating_copy_arg, is_interface_boxing,
@@ -220,6 +218,7 @@ impl FactScanner<'_> {
             ResolvedCall::Function {
                 def_id,
                 is_static,
+                is_pure,
                 param_types,
             } => {
                 self.check_param_boxing(&param_types, args);
@@ -228,14 +227,17 @@ impl FactScanner<'_> {
                     self.record_edge(key);
                 } else {
                     self.static_ok &= is_static;
+                    self.pure_ok &= is_pure;
                 }
             }
             ResolvedCall::Signature {
                 is_static,
+                is_pure,
                 param_types,
             } => {
                 self.check_param_boxing(&param_types, args);
                 self.static_ok &= is_static;
+                self.pure_ok &= is_pure;
             }
             ResolvedCall::Unknown => {}
         }
@@ -248,9 +250,13 @@ impl FactScanner<'_> {
         match resolve_method_call_target(receiver, method, args, &self.ctx) {
             ResolvedMethodCall::Namespace {
                 is_static,
+                is_pure,
                 param_types,
             } => {
                 self.check_param_boxing(&param_types, args);
+                if is_pure == Some(false) {
+                    self.pure_ok = false;
+                }
                 if is_static == Some(false) {
                     self.static_ok = false;
                 }
@@ -259,6 +265,7 @@ impl FactScanner<'_> {
                 struct_def,
                 method,
                 is_static,
+                is_pure,
                 param_types,
             } => {
                 self.check_param_boxing(&param_types, args);
@@ -267,18 +274,22 @@ impl FactScanner<'_> {
                     self.record_edge(key);
                 } else {
                     self.static_ok &= is_static;
+                    self.pure_ok &= is_pure;
                 }
             }
             ResolvedMethodCall::StructField {
                 is_static,
+                is_pure,
                 param_types,
             }
             | ResolvedMethodCall::InterfaceMethod {
                 is_static,
+                is_pure,
                 param_types,
             } => {
                 self.check_param_boxing(&param_types, args);
                 self.static_ok &= is_static;
+                self.pure_ok &= is_pure;
             }
             ResolvedMethodCall::MutatingReceiverGrowth { .. } => {
                 self.static_ok = false;

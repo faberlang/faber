@@ -1044,3 +1044,51 @@ functio voca() generis → textus { redde fracta() }
     );
     assert_eq!(allocation_families(&errors), vec!["textus"]);
 }
+
+#[test]
+fn unlabeled_pure_wrapper_respects_imported_signature_only() {
+    for is_pure in [false, true] {
+        let callable = InterfaceCallable {
+            mutates_receiver: Some(false),
+            type_params: vec![],
+            tensor_edge_policy_requirements: vec![],
+            params: vec![],
+            ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Int)),
+            err: None,
+            is_async: false,
+            is_generator: false,
+            eligibility: None,
+            device: None,
+            is_capturing: false,
+            is_pure,
+            is_readonly: false,
+            is_static: false,
+        };
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "auxilium".into(),
+            kind: FileExportKind::Function(callable),
+        });
+        let fixture = analyze_source_with_import_contract_la(
+            r#"
+importa ex "./lib" sit lib
+functio media() → numerus { redde lib.auxilium() }
+functio voca() purus → numerus { redde media() }
+"#,
+            BTreeMap::from([(
+                "lib".into(),
+                BTreeMap::from([("auxilium".into(), VisibilityTier::Publica)]),
+            )]),
+            BTreeMap::from([("lib".into(), interface)]),
+        );
+        let errors: Vec<_> = fixture
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        assert_eq!(errors.len(), usize::from(!is_pure), "{errors:?}");
+        if !is_pure {
+            assert!(has_id(errors[0], DiagnosticId::PureImpureCallForbidden));
+        }
+    }
+}

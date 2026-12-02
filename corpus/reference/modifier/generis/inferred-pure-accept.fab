@@ -1,0 +1,34 @@
++++ toml
+term = "generis"
+kind = "modifier"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "func_modifier", "callable_purity", "return_clause", "type_annotation", "incipit_stmt", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "An authored pure static function accepts an unlabeled same-module call chain."
+syntax = "functio voca(numerus x) purus generis → numerus"
+related = ["generis", "purus"]
+locale = "la"
+
++++ faber
+# =============================================================================
+# inferred-pure-accept — Same-module purity inference across unlabeled chains.
+# =============================================================================
+
+functio folium(numerus x) → numerus {
+    redde x + 1
+}
+
+functio medium(numerus x) → numerus {
+    redde folium(x)
+}
+
+functio voca(numerus x) purus generis → numerus {
+    redde medium(x)
+}
+
+incipit {
+    nota voca(41)
+}
+
++++ text stdout
+42

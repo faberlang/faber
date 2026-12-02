@@ -1042,7 +1042,11 @@ pub fn analyze_with_cli(
     let callable_discipline_report =
         passes::callable_discipline::infer(&hir, &resolver, &types, interner);
     diagnostics.extend(passes::callable_purity::check(
-        &hir, &resolver, &types, interner,
+        &hir,
+        &resolver,
+        &types,
+        interner,
+        &callable_discipline_report,
     ));
     diagnostics.extend(passes::callable_discipline::verify(
         &hir,

@@ -56,6 +56,7 @@ pub(in crate::passes) struct AuthoredCallables {
 #[derive(Clone, Debug, Default)]
 pub(super) struct CallableContract {
     pub is_static: bool,
+    pub is_pure: bool,
     pub param_types: Vec<TypeId>,
 }
 
@@ -147,6 +148,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
         for method in methods {
             let contract = CallableContract {
                 is_static: method.sig.is_static,
+                is_pure: method.sig.is_pure,
                 param_types: method.sig.params.iter().map(|p| p.ty).collect(),
             };
             contracts
@@ -162,6 +164,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
         for method in methods {
             let contract = CallableContract {
                 is_static: method.sig.is_static,
+                is_pure: method.sig.is_pure,
                 param_types: method.sig.params.iter().map(|p| p.ty).collect(),
             };
             contracts
@@ -180,6 +183,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
                     item.def_id,
                     CallableContract {
                         is_static: func.is_static,
+                        is_pure: func.is_pure,
                         param_types: func.params.iter().map(|p| p.ty).collect(),
                     },
                 );
@@ -195,6 +199,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
                         (item.def_id, method.func.name),
                         CallableContract {
                             is_static: method.func.is_static,
+                            is_pure: method.func.is_pure,
                             param_types: method.func.params.iter().map(|p| p.ty).collect(),
                         },
                     );
@@ -206,6 +211,7 @@ pub(super) fn collect_contracts(hir: &HirModule, resolver: &Resolver) -> Callabl
                         (item.def_id, method.name),
                         CallableContract {
                             is_static: method.is_static,
+                            is_pure: method.is_pure,
                             param_types: method.params.iter().map(|p| p.ty).collect(),
                         },
                     );
