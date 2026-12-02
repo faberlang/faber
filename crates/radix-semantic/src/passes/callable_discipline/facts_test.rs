@@ -70,7 +70,8 @@ functio outer() → numerus {
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
     let hir = fixture.hir.as_ref().unwrap();
     let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
-    let allocating = allocating_bodies(hir, &fixture.types, &facts);
+    let authored = super::super::signatures::collect(hir, &fixture.resolver);
+    let allocating = allocating_bodies(hir, &fixture.types, &facts, &fixture.interner, &authored);
     for item in &hir.items {
         if let HirItemKind::Function(func) = &item.kind {
             let name = fixture.interner.resolve(func.name);
@@ -91,6 +92,39 @@ functio outer() → numerus {
                     "{name}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn allocation_sites_include_copy_arguments_and_receiver_growth() {
+    let fixture = analyze_source_la(
+        r"
+functio dup(copy lista<numerus> xs) → vacuum { nota xs.longitudo() }
+functio copied(lista<numerus> xs) → vacuum { dup(copy xs) }
+functio grow(varia lista<numerus> xs) → vacuum { xs.appende(1) }
+functio read(lista<numerus> xs) → vacuum { nota xs.longitudo() }
+functio capture(numerus x) → vacuum {
+    sit () captura → numerus f ← () captura → numerus ∴ x
+}
+functio nested() → vacuum {
+    sit () → vacuum f ← () → vacuum ∴ dup(copy [1])
+}
+",
+    );
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let hir = fixture.hir.as_ref().unwrap();
+    let facts = crate::passes::kernel_legality::collect_facts(hir, &fixture.interner);
+    let authored = super::super::signatures::collect(hir, &fixture.resolver);
+    let allocating = allocating_bodies(hir, &fixture.types, &facts, &fixture.interner, &authored);
+    for item in &hir.items {
+        if let HirItemKind::Function(func) = &item.kind {
+            let name = fixture.interner.resolve(func.name);
+            assert_eq!(
+                allocating.contains(&CallableKey::Function(item.def_id)),
+                name == "copied" || name == "grow" || name == "capture",
+                "{name}"
+            );
         }
     }
 }

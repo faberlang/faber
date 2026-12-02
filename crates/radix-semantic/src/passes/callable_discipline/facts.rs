@@ -124,18 +124,22 @@ mod tests;
 
 /// Collect allocation-family expression sites independently of callee edges.
 /// This is only one part of the static falsifier scan: callers must also account
-/// for boxing, argument copies, receiver growth, closures, and call contracts.
+/// for boxing and call contracts.
 /// Keep the expression cases in sync with `StaticVerifier::check_static_expr`.
 #[allow(dead_code)]
 pub(super) fn allocating_bodies(
     hir: &HirModule,
     types: &TypeTable,
     facts: &super::ModuleFacts,
+    interner: &radix_lexer::Interner,
+    authored: &super::AuthoredCallables,
 ) -> handroll::FxHashSet<CallableKey> {
     let mut result = handroll::FxHashSet::default();
     let mut scanner = AllocationScanner {
         types,
         facts,
+        interner,
+        authored,
         found: false,
     };
     for item in &hir.items {
@@ -169,15 +173,62 @@ pub(super) fn allocating_bodies(
 struct AllocationScanner<'a> {
     types: &'a TypeTable,
     facts: &'a super::ModuleFacts,
+    interner: &'a radix_lexer::Interner,
+    authored: &'a super::AuthoredCallables,
     found: bool,
 }
 
 impl HirVisitor for AllocationScanner<'_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         use radix_hir::{HirArgMarker, HirBinOp};
+        if matches!(expr.kind, HirExpressionKind::Closure(..)) {
+            if self
+                .authored
+                .closures
+                .get(&expr.id)
+                .is_some_and(|mark| mark.is_capturing)
+            {
+                self.found = true;
+            }
+            return;
+        }
+        let args = match &expr.kind {
+            HirExpressionKind::Call(_, _, args, _)
+            | HirExpressionKind::OptionalChain(_, HirOptionalChainKind::Call(args))
+            | HirExpressionKind::NonNull(_, HirNonNullKind::Call(args))
+            | HirExpressionKind::MethodCall(_, _, _, args, _) => Some(args),
+            _ => None,
+        };
+        if let Some(args) = args {
+            for arg in args {
+                if arg.marker == Some(HirArgMarker::Copy)
+                    && arg.expr.ty.is_some_and(|ty| {
+                        crate::passes::kernel_legality_types::allocating_family(
+                            ty, self.types, self.facts,
+                        )
+                        .is_some()
+                    })
+                {
+                    self.found = true;
+                }
+            }
+        }
+        if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+            && let Some(ty) = receiver.ty
+            && !self.is_struct_or_interface(ty)
+            && crate::passes::kernel_legality_types::allocating_family(ty, self.types, self.facts)
+                .is_some()
+            && radix_intrinsics::lookup_method_for_type_id(
+                ty,
+                self.types,
+                self.interner.resolve(*method),
+                args.len(),
+            )
+            .is_some_and(radix_intrinsics::is_mutating_receiver)
+        {
+            self.found = true;
+        }
         let ty = match &expr.kind {
-            // Closure bodies execute under their own discipline, not the enclosing one.
-            HirExpressionKind::Closure(..) => return,
             HirExpressionKind::FormatCall(..)
             | HirExpressionKind::Format { .. }
             | HirExpressionKind::Literal(_)
@@ -206,5 +257,20 @@ impl HirVisitor for AllocationScanner<'_> {
             self.found = true;
         }
         walk_expr(self, expr);
+    }
+}
+
+impl AllocationScanner<'_> {
+    // The verifier resolves struct and interface methods before intrinsic growth.
+    fn is_struct_or_interface(&self, mut ty: crate::TypeId) -> bool {
+        loop {
+            match self.types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) | Type::Applied(inner, _) => {
+                    ty = *inner
+                }
+                Type::Struct(_) | Type::Interface(_) => return true,
+                _ => return false,
+            }
+        }
     }
 }
