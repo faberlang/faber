@@ -144,6 +144,16 @@ pub trait KernelDispatcher {
     /// block is open. The default ignores the tag and is appropriate only without such faults.
     fn set_launch_owner(&mut self, _owner: Option<u64>) {}
 
+    /// Tag launches of the next dispatch with their one-based source-level call ordinal.
+    ///
+    /// The runner calls this immediately before [`Self::dispatch`] and clears it afterwards,
+    /// whether that dispatch succeeds or fails. Implementations must copy the tag onto each
+    /// launch they enqueue during that dispatch; a later dispatch's tag does not apply, and
+    /// `None` means the launch has no source-level call ordinal (for example a bridge that
+    /// dispatches directly rather than through the runner). The default ignores the tag, so
+    /// such launches carry no ordinal instead of a fabricated one.
+    fn set_call_ordinal(&mut self, _ordinal: Option<u64>) {}
+
     /// Take the first recoverable kernel error that a delivery point
     /// ([`Self::make_host_current`], [`Self::flush`], [`Self::finish`]) already
     /// surfaced, if any. This does no device work, so the runner may call it

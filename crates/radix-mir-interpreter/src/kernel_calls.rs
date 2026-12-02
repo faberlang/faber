@@ -112,9 +112,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             RunnerError::internal(span, "kernel dispatcher is busy during a dispatch")
         })?;
         dispatcher.set_launch_owner(owner);
-        Ok(dispatcher
-            .dispatch(function_id, args, span)?
-            .unwrap_or(Value::Unit))
+        // Count every dispatched call, tracing on or off, so a fault can name its source-level
+        // position. The tag is one-shot: clear it before returning, including on error, or a
+        // later direct bridge dispatch would inherit a stale ordinal.
+        self.kernel_call_ordinal += 1;
+        dispatcher.set_call_ordinal(Some(self.kernel_call_ordinal));
+        let result = dispatcher.dispatch(function_id, args, span);
+        dispatcher.set_call_ordinal(None);
+        Ok(result?.unwrap_or(Value::Unit))
     }
 
     /// Whether tracing selects this call: explicit compute-stage metadata always qualifies, while

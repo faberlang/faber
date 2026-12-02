@@ -672,3 +672,82 @@ fn claims_dispatch_does_not_authorize_a_plain_call_outside_scope() {
     assert_eq!(return_value, Some(Value::Int(PLAIN_BODY_VALUE)));
     assert!(callees.is_empty());
 }
+
+/// Records the one-shot call tag as each dispatch sees it.
+struct OrdinalRecorder {
+    tag: Option<u64>,
+    seen: Vec<Option<u64>>,
+    fail: bool,
+}
+
+impl KernelDispatcher for OrdinalRecorder {
+    fn dispatch(
+        &mut self,
+        _function: MirFunctionId,
+        _args: &mut [Value],
+        _span: Span,
+    ) -> Result<Option<Value>, RunnerError> {
+        self.seen.push(self.tag);
+        if self.fail {
+            Err(RunnerError::internal_with_issue(
+                Span::default(),
+                "stub failure",
+                "stub_failure",
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn set_call_ordinal(&mut self, ordinal: Option<u64>) {
+        self.tag = ordinal;
+    }
+}
+
+/// Every dispatched call gets the next one-based ordinal, tracing off or on, and the one-shot tag
+/// is cleared afterwards even when the dispatch returns an error.
+#[test]
+fn dispatch_counts_every_call_and_clears_the_one_shot_ordinal() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let program = kernel_program(&mut types);
+    let context = MirValidationContext::new(&types);
+    let mut host = BufferHost::default();
+    let recorder = Rc::new(RefCell::new(OrdinalRecorder {
+        tag: None,
+        seen: Vec::new(),
+        fail: false,
+    }));
+    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.kernel_policy = RunnerKernelPolicy::Dispatch;
+    runner.kernel_dispatcher = Some(recorder.clone() as kernel_dispatch::ResidencyHook);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    for _ in 0..2 {
+        runner
+            .dispatch_kernel_call(MirFunctionId(1), &mut [], Span::default())
+            .expect("a dispatched call succeeds");
+    }
+    runner.kernel_trace = Some(Vec::new());
+    for _ in 0..2 {
+        runner
+            .dispatch_kernel_call(MirFunctionId(1), &mut [], Span::default())
+            .expect("a traced dispatch succeeds");
+    }
+    assert_eq!(
+        recorder.borrow().seen,
+        vec![Some(1), Some(2), Some(3), Some(4)],
+        "tracing does not gate the ordinal count"
+    );
+    assert_eq!(recorder.borrow().tag, None, "tag cleared after a dispatch");
+    recorder.borrow_mut().fail = true;
+    let error = runner
+        .dispatch_kernel_call(MirFunctionId(1), &mut [], Span::default())
+        .expect_err("the stub fails");
+    assert_eq!(error.issue, "stub_failure");
+    assert_eq!(recorder.borrow().seen.last(), Some(&Some(5)));
+    assert_eq!(
+        recorder.borrow().tag,
+        None,
+        "an erroring dispatch must not leave a stale tag"
+    );
+}

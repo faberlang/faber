@@ -940,6 +940,9 @@ pub(crate) struct Runner<'a, H: Host + ?Sized> {
     kernel_dispatcher: Option<kernel_dispatch::ResidencyHook>,
     /// Completed outermost kernel-call snapshots; `None` disables capture and downloads.
     kernel_trace: Option<kernel_trace::KernelTrace>,
+    /// One-based ordinal of the last dispatched kernel call, counted whether or not tracing is
+    /// on. Only `dispatch_kernel_call` advances it; locally executed traced calls do not.
+    kernel_call_ordinal: u64,
     /// Nesting depth of locally executing trace-selected calls, including inferred candidates.
     /// A selected call inside another selected call contributes to the outer record, not its own.
     kernel_trace_depth: usize,
@@ -1029,6 +1032,7 @@ impl<'a, H: Host + ?Sized> Runner<'a, H> {
             kernel_policy: RunnerKernelPolicy::Refuse,
             kernel_dispatcher: None,
             kernel_trace: None,
+            kernel_call_ordinal: 0,
             kernel_trace_depth: 0,
             inferred_trace_candidates: FxHashSet::default(),
             next_block_id: 1,

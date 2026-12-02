@@ -887,7 +887,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_values::Host + ?Sized>(
 ///
 /// Preparation errors become failures with no partial run; recorded runtime failures preserve
 /// measurements. The original lowering and its bound validation clone must reach dispatch together.
-fn run_package_with_admitted_session<H: radix_mir_values::Host + ?Sized>(
+pub(crate) fn run_package_with_admitted_session<H: radix_mir_values::Host + ?Sized>(
     config: &Config,
     input: &Path,
     mut admitted: AdmittedDeviceSession,
