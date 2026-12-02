@@ -223,14 +223,14 @@ functio tempta(Prima a, Secunda b) {
 }
 
 #[test]
-fn haskell_pipeline_failable_method_bound_is_refused() {
+fn haskell_pipeline_failable_method_loop_bound_is_refused() {
     let source = r#"
 genus Mensura {
     varia numerus finis
     functio limitem() → numerus ⇥ textus { iace "bad" }
 }
 functio tempta(Mensura m) ⇥ textus {
-    nota reducta via summa ante m.limitem()
+    itera ante m.limitem() sit i { nota i }
 }
 "#;
     let session = Session::new(Config::default().with_latin_locale());
@@ -239,12 +239,113 @@ functio tempta(Mensura m) ⇥ textus {
     let surface = KeywordSurface::new(&latin);
     let error = generate_from_analyzed(Target::HirHaskell, &analysis, &surface)
         .err()
-        .expect("failable method bounds remain unsupported");
+        .expect("failable method loop bounds remain unsupported");
     assert!(
         error
             .args
             .iter()
             .any(|arg| arg.name == "construct" && arg.value == "effectful_range_bound"),
         "{error:?}"
+    );
+}
+
+#[test]
+fn haskell_pipeline_failable_method_reduction_bound() {
+    let source = r#"
+genus Mensura {
+    varia numerus finis
+    functio limitem(numerus n) → numerus ⇥ textus {
+        nota 30
+        redde n
+    }
+    functio purum(numerus n) → numerus ⇥ textus { redde n }
+    functio malum() → numerus ⇥ textus {
+        nota 40
+        iace "bad"
+    }
+}
+functio accipe(Mensura m) → Mensura { nota 10 redde m }
+functio argumentum(numerus n) → numerus { nota 20 redde n }
+functio accipe_fail(Mensura m) → Mensura ⇥ textus { nota 50 iace "receiver" }
+functio tempta_receiver(Mensura m) ⇥ textus {
+    nota reducta via summa ante accipe_fail(m).limitem(argumentum(2))
+}
+functio tempta(Mensura m, numerus n, numerus step) ⇥ textus {
+    nota reducta via summa ante accipe(m).limitem(argumentum(n)) per step
+}
+functio tempta_purum(Mensura m) ⇥ textus {
+    nota reducta via summa ante accipe(m).purum(argumentum(2))
+}
+functio tempta_fail(Mensura m) ⇥ textus {
+    nota reducta via summa ante accipe(m).malum()
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let analysis = analyze_source(&session, "method.fab", source, AnalyzeRequest::default()).expect("analyze");
+    let latin = latin_locale_pack();
+    let surface = KeywordSurface::new(&latin);
+    let radix_module::Output::Haskell(output) =
+        generate_from_analyzed(Target::HirHaskell, &analysis, &surface).expect("Haskell emit")
+    else {
+        panic!("expected Haskell output")
+    };
+    let module = output
+        .code
+        .replacen("module Faber.Romanus.Module (", "module Main (main, ", 1);
+    for (action, expected, traps) in [
+        ("tempta (Mensura 0) 2 1", "10\n20\n30\n1\nRight ()\n", false),
+        ("tempta (Mensura 0) (-3) 1", "10\n20\n30\n0\nRight ()\n", false),
+        ("tempta (Mensura 0) (-3) (-2)", "10\n20\n30\n", true),
+        ("tempta_purum (Mensura 0)", "10\n20\n1\nRight ()\n", false),
+        ("tempta_fail (Mensura 0)", "10\n40\nLeft \"bad\"\n", false),
+        ("tempta_receiver (Mensura 0)", "50\nLeft \"receiver\"\n", false),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hs = dir.path().join("Main.hs");
+        let exe = dir.path().join("main");
+        let code = format!("{module}\nmain = {action} >>= print\n");
+        std::fs::write(&hs, &code).expect("write Haskell");
+        let built = std::process::Command::new("ghc")
+            .arg("-o")
+            .arg(&exe)
+            .arg(&hs)
+            .output()
+            .expect("run GHC");
+        assert!(
+            built.status.success(),
+            "GHC: {}\n{code}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let result = std::process::Command::new(&exe)
+            .output()
+            .expect("run program");
+        assert_eq!(result.status.success(), !traps, "{}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(result.stdout, expected.as_bytes());
+        if traps {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("range step must be positive"));
+        }
+    }
+}
+
+#[test]
+fn haskell_pipeline_method_bound_incompatible_channel_is_refused() {
+    let source = r#"
+genus Mensura {
+    varia numerus finis
+    functio limitem() → numerus ⇥ textus { iace "bad" }
+}
+functio tempta(Mensura m) ⇥ numerus {
+    nota reducta via summa ante m.limitem()
+}
+"#;
+    let session = Session::new(Config::default().with_latin_locale());
+    let errors = analyze_source(&session, "method.fab", source, AnalyzeRequest::default())
+        .err()
+        .expect("incompatible channel must be refused");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.code.as_deref() == Some("E1136")),
+        "{errors:?}"
     );
 }
