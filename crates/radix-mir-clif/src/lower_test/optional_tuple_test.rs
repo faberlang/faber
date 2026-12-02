@@ -50,6 +50,135 @@ fn optional_tuple_print_lowers_through_print_opt() {
     );
 }
 
+/// The rank-two arg case's host shape: a plain call returns `tuple<i32, i32> ∪ none`, the
+/// entry coalesces it against a tuple fallback, and the plain tuple prints with its own
+/// element-typed rendering — the optional display symbol stays out, and the payload read
+/// goes through the optional bits bridge.
+#[test]
+fn host_optional_tuple_result_coalesces_against_a_tuple_fallback() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Int);
+    let tuple = types.intern(Type::Tuple(vec![
+        number.semantic_id(),
+        number.semantic_id(),
+    ]));
+    let plain_tuple = MirType::semantic(tuple);
+    let optional_tuple = MirType::semantic(types.option(tuple));
+    let vacuum = ty(&types, Primitive::Void);
+
+    // The callee answers `none` at the optional-tuple type, as an empty-source arg fold does.
+    let mut callee_program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, optional_tuple)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Option(MirOptionOp::None),
+                    ty: optional_tuple,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+            MirLocalId(0),
+        )))),
+        return_ty: optional_tuple,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut callee = callee_program.functions.remove(0);
+    callee.id = MirFunctionId(1);
+
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, optional_tuple), local(1, plain_tuple)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::local(MirLocalId(0))),
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: Vec::new(),
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tuple,
+                        ty: plain_tuple,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(9))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(9))),
+                        ]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Option(MirOptionOp::Coalesce {
+                            value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            fallback: MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                        }),
+                        ty: plain_tuple,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Print),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    program.functions.push(callee);
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &Interner::new(),
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+
+    let bytes = lower_program(&input)
+        .expect("an optional tuple call result coalesces and prints as a plain tuple");
+    assert!(
+        bytes
+            .windows(crate::abi::OPT_BITS_OR.name.len())
+            .any(|window| window == crate::abi::OPT_BITS_OR.name.as_bytes()),
+        "tuple coalesce should read the optional payload through {}",
+        crate::abi::OPT_BITS_OR.name
+    );
+    assert!(
+        !bytes
+            .windows(crate::abi::PRINT_OPT.name.len())
+            .any(|window| window == crate::abi::PRINT_OPT.name.as_bytes()),
+        "a coalesced plain tuple prints with element-typed rendering, not {}",
+        crate::abi::PRINT_OPT.name
+    );
+}
+
 /// The option is transparent for the nested-tuple display guard only: a tuple behind a list,
 /// or an optional tuple behind a list, still refuses by name.
 #[test]
