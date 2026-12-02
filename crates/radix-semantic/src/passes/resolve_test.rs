@@ -3338,6 +3338,36 @@ fn math_word_shadowed_by_binding_refuses_prefix_forms() {
 }
 
 #[test]
+fn en_converted_value_argument_list_resolves_through_the_parser() {
+    let pack =
+        crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack");
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(pack);
+    let source = r#"
+import from "norma:value"
+fn read_range(string path, int offset, int length) → int {
+    let list<value> args ← [path ↦ value, offset ↦ value, length ↦ value]
+    return offset
+}
+fn wrap(string path) → map<string, value> {
+    let map<string, value> fields ← {}
+    fields.put("path", path ↦ value)
+    return fields
+}
+"#;
+    let result = crate::test_support::analyze_source_with_config(source, config);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.hard_error),
+        "diagnostics: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn en_math_word_prefix_refusal_covers_binding_kinds() {
     let pack =
         crate::locale::LocalePack::from_toml_path(&crate::locale::workspace_locale_pack_path("en"))
