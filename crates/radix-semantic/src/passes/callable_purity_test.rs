@@ -1499,7 +1499,7 @@ fn pure_allows_loop_local_alias_reinitialization() {
             "            v ← outer\n",
         ),
         concat!(
-            "            while n ≺ 3 {\n",
+            "            for exclusive 3 {\n",
             "                mut Holder v ← Holder { value = 1 }\n",
             "                v.value ↑\n",
             "                total ← total + v.value\n",
@@ -1620,4 +1620,187 @@ genus Capsa {
 ",
         DiagnosticId::PureImpureCallForbidden,
     );
+}
+
+#[test]
+fn pure_rejects_local_receiver_alias_writes() {
+    use crate::PassConfig;
+    use crate::locale::LocalePack;
+    use crate::test_support::analyze_source_with_config;
+
+    let fixture = include_str!(
+        "../../../../corpus/reference/reject/callable-purity/pure-local-receiver-alias.fab"
+    );
+    let source = fixture.split("+++ faber\n").nth(1).unwrap();
+    let analyze = |source: &str| {
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
+        );
+        analyze_source_with_config(source, config)
+            .diagnostics
+            .clone()
+    };
+    let errors = analyze(source);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+    let field_alias = source
+        .replace(
+            "class Widget {",
+            "class Cell { mut int value }\nclass Widget {\n    mut Cell inner",
+        )
+        .replace("mut Widget alias ← self", "mut Cell alias ← self.inner")
+        .replace(
+            "Widget { value = 10 }",
+            "Widget { value = 10, inner = Cell { value = 0 } }",
+        );
+    let errors = analyze(&field_alias);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .filter(|d| d.is_error())
+            .all(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+    let forwarded = source
+        .replace(
+            "class Widget {",
+            "fn bump(mut int n) pure → void { n ↑ }\nclass Widget {",
+        )
+        .replace("alias.value ↑", "bump(mut alias.value)");
+    let errors = analyze(&forwarded);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+    let loop_carried = source.replace("mut Widget alias ← self\n        alias.value ↑", "mut Widget alias ← Widget { value = 0 }\n        for ∞ {\n            alias.value ↑\n            alias ← self\n        }");
+    let errors = analyze(&loop_carried);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+    let loop_local = source.replace(
+        "mut Widget alias ← self\n        alias.value ↑",
+        "for exclusive 3 {\n            mut Widget alias ← Widget { value = 0 }\n            alias.value ↑\n            alias ← self\n        }",
+    );
+    let errors = analyze(&loop_local);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+    let fresh = source.replace(
+        "mut Widget alias ← self",
+        "mut Widget alias ← Widget { value = 0 }",
+    );
+    let errors = analyze(&fresh);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+    let rebound = source.replace(
+        "alias.value ↑",
+        "alias ← Widget { value = 0 }\n        alias.value ↑",
+    );
+    let errors = analyze(&rebound);
+    assert!(errors.iter().all(|d| !d.is_error()), "{errors:?}");
+    let conditional = source.replace(
+        "alias.value ↑",
+        "if true { alias ← Widget { value = 0 } }\n        alias.value ↑",
+    );
+    let errors = analyze(&conditional);
+    assert!(
+        errors
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden)),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn pure_local_wrapper_uses_imported_receiver_summary() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport,
+        InterfaceStructExport, InterfaceTypeSnapshot,
+    };
+    use crate::passes::visibility_annotation::VisibilityTier;
+    use crate::{PassConfig, Primitive};
+    use std::collections::BTreeMap;
+
+    let fixture = include_str!(
+        "../../../../corpus/reference/reject/callable-purity/pure-local-imported-wrapper.fab"
+    );
+    let source = fixture.split("+++ faber\n").nth(1).unwrap();
+    for (mutates_receiver, rejected) in [(Some(true), true), (None, true), (Some(false), false)] {
+        let mut interface = FileInterface::new();
+        interface.insert(FileExport {
+            name: "Widget".into(),
+            kind: FileExportKind::Struct(InterfaceStructExport {
+                name: "Widget".into(),
+                is_json: false,
+                implements: vec![],
+                params: vec![],
+                fields: vec![],
+                methods: vec![InterfaceMethodExport {
+                    name: "grow".into(),
+                    visibility: radix_syntax::MemberVisibility::Public,
+                    unavailable: vec![],
+                    callable: InterfaceCallable {
+                        mutates_receiver,
+                        type_params: vec![],
+                        tensor_edge_policy_requirements: vec![],
+                        params: vec![],
+                        ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Void)),
+                        err: None,
+                        is_async: false,
+                        is_generator: false,
+                        eligibility: None,
+                        device: None,
+                        is_capturing: false,
+                        is_pure: true,
+                        is_readonly: false,
+                        is_static: false,
+                    },
+                }],
+                annotation_contract: None,
+            }),
+        });
+        let mut config = PassConfig::for_target(radix_target::Target::HirRust);
+        config.locale_pack = Some(
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(
+                "en",
+            ))
+            .unwrap(),
+        );
+        config.namespace_exports = BTreeMap::from([(
+            "util".into(),
+            BTreeMap::from([("Widget".into(), VisibilityTier::Publica)]),
+        )]);
+        config.file_interfaces = BTreeMap::from([("util".into(), interface)]);
+        // Remove the fixture's field initialization and read: the narrow synthetic
+        // interface provides only the method needed to isolate its write summary.
+        let source = source
+            .replace("util.Widget { value = 10 }", "util.Widget {}")
+            .replace("return outer.inner.value", "return 1");
+        let result = crate::test_support::analyze_source_with_config(&source, config);
+        let has_capture_error = result
+            .diagnostics
+            .iter()
+            .any(|d| has_diagnostic(d, DiagnosticId::PureCaptureMutationForbidden));
+        assert_eq!(has_capture_error, rejected, "{:?}", result.diagnostics);
+        if !rejected {
+            assert!(
+                result.diagnostics.iter().all(|d| !d.is_error()),
+                "{:?}",
+                result.diagnostics
+            );
+        }
+    }
 }

@@ -1,0 +1,35 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A local wrapper of an imported mutator cannot mutate captured storage."
+syntax = "outer.grow()"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0980"
+
+[case.expect]
+check_only = true
+
++++ faber
+import from "./util" let util
+
+class Wrapper {
+    mut util.Widget inner
+
+    fn grow() pure → void { self.inner.grow() }
+
+    fn grow_twice() pure → void { self.grow() }
+}
+
+main {
+    mut Wrapper outer ← Wrapper { inner = util.Widget { value = 10 } }
+    let () capture pure → int f ← () capture pure → int ∴ do {
+        outer.grow_twice()
+        return outer.inner.value
+    }
+}

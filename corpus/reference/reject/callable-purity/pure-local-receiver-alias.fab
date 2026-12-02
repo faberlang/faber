@@ -1,0 +1,34 @@
++++ toml
+embed = true
+term = "purus"
+kind = "reject"
+grammar = ["fab_file", "program"]
+category = "function"
+canonical = false
+summary = "A local receiver-writing method cannot mutate captured storage through a receiver alias."
+syntax = "outer.grow()"
+related = ["purus"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "E0980"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Widget {
+    mut int value
+
+    fn grow() pure → void {
+        mut Widget alias ← self
+        alias.value ↑
+    }
+}
+
+main {
+    mut Widget outer ← Widget { value = 10 }
+    let () capture pure → int f ← () capture pure → int ∴ do {
+        outer.grow()
+        return outer.value
+    }
+}

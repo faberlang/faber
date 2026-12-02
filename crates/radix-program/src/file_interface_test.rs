@@ -938,7 +938,20 @@ genus Capsa {
             .mutates_receiver,
         Some(false)
     );
-    for name in ["grow_alias", "via_alias", "read_local"] {
+    for name in ["grow_alias", "via_alias"] {
+        assert_eq!(
+            strukt
+                .methods
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap()
+                .callable
+                .mutates_receiver,
+            Some(true),
+            "{name}"
+        );
+    }
+    for name in ["read_local"] {
         assert_eq!(
             strukt
                 .methods
@@ -960,7 +973,7 @@ genus Capsa {
         "consumer.fab",
         r#"importa ex "model:types" model
 incipit {
-    sit () purus → numerus f ← () purus → numerus ∴ fac {
+    sit () captura purus → numerus f ← () captura purus → numerus ∴ fac {
         varia model.Capsa box ← model.Capsa { valor = 1 }
         box.grow_alias()
         redde box.valor
@@ -988,7 +1001,7 @@ incipit {
             r#"importa ex "model:types" model
 incipit {{
     varia model.Capsa box ← model.Capsa {{ valor = 1 }}
-    sit () purus → numerus f ← () purus → numerus ∴ fac {{
+    sit () captura purus → numerus f ← () captura purus → numerus ∴ fac {{
         box.{method}()
         redde box.valor
     }}
@@ -1067,6 +1080,39 @@ genus Custos {
         },
     )
     .expect("provider analysis must succeed");
+    let local_wrapper = r#"importa ex "model:types" model
+ genus Custos {
+    varia model.Capsa inner
+    functio poke() purus → vacuum { ego.inner.grow() }
+    functio poke_twice() purus → vacuum { ego.poke() }
+ }
+ functio outer(Custos box) → numerus {
+    sit () captura purus → numerus f ← () captura purus → numerus ∴ fac { box.poke_twice() redde 1 }
+    redde f()
+ }"#;
+    let local_result = analyze_source(
+        &Session::new(
+            Config::default()
+                .with_latin_locale()
+                .with_target(radix_module::codegen::Target::HirRust),
+        ),
+        "local.fab",
+        local_wrapper,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract {
+                file_interfaces: BTreeMap::from([("model".to_owned(), producer_interface.clone())]),
+                ..ModuleImportContract::default()
+            },
+        },
+    );
+    assert!(
+        local_result
+            .err()
+            .expect("captured wrapper must be rejected")
+            .iter()
+            .any(|d| d.diagnostic_id == Some(DiagnosticId::PureCaptureMutationForbidden))
+    );
     let provider_interface =
         extract_file_interface_with_identity(&provider, &["Custos".to_owned()], "wrap.fab", None)
             .expect("extract provider interface");
@@ -1079,7 +1125,7 @@ genus Custos {
         ("poke", Some(true)),
         ("poke_twice", Some(true)),
         ("bump_param", None),
-        ("via_alias", None),
+        ("via_alias", Some(true)),
         ("noop", Some(false)),
     ] {
         assert_eq!(
@@ -1101,7 +1147,7 @@ genus Custos {
         let source = format!(
             r#"importa ex "wrap:types" wrap
 functio outer(wrap.Custos box) → numerus {{
-    sit () purus → numerus f ← () purus → numerus ∴ fac {{
+    sit () captura purus → numerus f ← () captura purus → numerus ∴ fac {{
         box.{method}()
         redde 1
     }}

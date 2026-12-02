@@ -10,9 +10,9 @@
 //!
 //! `definite_assignment` uses the set to reject known mutators on write-once
 //! names; `lint` uses it to avoid advising immutability for mutated locals.
-//! This is not a complete effect or alias analysis: imported method bodies,
-//! writes through local aliases, and mutable free-function arguments are not
-//! followed. Absence from the set is not proof of purity. `collect_with_seed`
+//! This is not a complete effect or alias analysis: conditional rebinding is
+//! conservatively approximated and imported bodies are not inspected. Absence
+//! from the set is not proof of purity. `collect_with_seed`
 //! accepts caller-supplied pairs, such as imported receiver-write summaries, so
 //! a local body that calls one of them enters the same fixed point without this
 //! module reading another module's HIR. No HIR or companion state is changed, no
@@ -22,8 +22,8 @@ use crate::{Type, TypeId, TypeTable};
 use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirFunction, HirItemKind, HirModule, HirStatement,
-    HirStatementKind,
+    DefId, HirArgMarker, HirBlock, HirExpression, HirExpressionKind, HirFunction, HirItemKind,
+    HirLocal, HirModule, HirStatement, HirStatementKind,
 };
 use radix_intrinsics::{is_mutating_receiver, lookup_method_for_type_id};
 use radix_lexer::{Interner, Symbol};
@@ -84,6 +84,9 @@ pub fn collect_with_seed(
                     types,
                     interner,
                     known: &known,
+                    aliases: FxHashSet::default(),
+                    block_depth: 0,
+                    loop_analysis_depth: 0,
                     found: false,
                 };
                 scan.visit_function(&method.func);
@@ -185,13 +188,30 @@ struct SelfWriteScan<'a> {
     interner: &'a Interner,
     /// Methods proved mutating before this scan; never changed during the walk.
     known: &'a MutatingMethods,
+    aliases: FxHashSet<DefId>,
+    block_depth: usize,
+    loop_analysis_depth: usize,
     found: bool,
 }
 
 impl SelfWriteScan<'_> {
-    /// Structural receiver roots count; local aliases of those roots do not.
     fn rooted_at_self(&self, place: &HirExpression) -> bool {
-        place_root(place) == Some(self.self_def)
+        place_root(place).is_some_and(|root| root == self.self_def || self.aliases.contains(&root))
+    }
+
+    fn shares_storage(&self, ty: TypeId) -> bool {
+        if self.types.is_exclusive_value(ty) || self.types.is_ref_view(ty) {
+            return false;
+        }
+        let (_, inner) = self.types.peel_access_marker(ty);
+        if self.types.binds_by_sharing_through_option(inner) {
+            return true;
+        }
+        match self.types.get(inner) {
+            Type::Struct(_) | Type::Interface(_) => true,
+            Type::Option(inner) | Type::Alias(_, inner) => self.shares_storage(*inner),
+            _ => false,
+        }
     }
 
     /// A call is evidence only with a typed receiver and either a known local
@@ -209,6 +229,24 @@ impl SelfWriteScan<'_> {
 }
 
 impl HirVisitor for SelfWriteScan<'_> {
+    fn visit_local(&mut self, local: &HirLocal) {
+        self.aliases.remove(&local.def_id);
+        if let (Some(ty), Some(init)) = (local.ty, &local.init)
+            && self.shares_storage(ty)
+            && !init.ty.is_some_and(|ty| self.types.is_exclusive_value(ty))
+            && self.rooted_at_self(init)
+        {
+            self.aliases.insert(local.def_id);
+        }
+        radix_hir::visit::walk_local(self, local);
+    }
+
+    fn visit_block(&mut self, block: &HirBlock) {
+        self.block_depth += 1;
+        radix_hir::visit::walk_block(self, block);
+        self.block_depth -= 1;
+    }
+
     fn visit_stmt(&mut self, stmt: &HirStatement) {
         if self.found {
             return;
@@ -219,18 +257,83 @@ impl HirVisitor for SelfWriteScan<'_> {
             self.found = true;
             return;
         }
+        let rebind = if let HirStatementKind::Expr(expr) = &stmt.kind
+            && let HirExpressionKind::Assign(target, value) = &expr.kind
+            && let HirExpressionKind::Path(id) = target.kind
+            && id != self.self_def
+            && target.ty.is_some_and(|ty| self.shares_storage(ty))
+        {
+            Some((
+                id,
+                self.rooted_at_self(value)
+                    && !value.ty.is_some_and(|ty| self.types.is_exclusive_value(ty)),
+            ))
+        } else {
+            None
+        };
         radix_hir::visit::walk_stmt(self, stmt);
+        if let Some((id, aliases_self)) = rebind {
+            if aliases_self {
+                self.aliases.insert(id);
+            } else if self.block_depth == 1 {
+                self.aliases.remove(&id);
+            }
+        }
     }
 
     fn visit_expr(&mut self, expr: &HirExpression) {
         if self.found {
             return;
         }
+        if self.loop_analysis_depth == 0
+            && matches!(
+                &expr.kind,
+                HirExpressionKind::Loop(_)
+                    | HirExpressionKind::While(..)
+                    | HirExpressionKind::For { .. }
+                    | HirExpressionKind::ForLockstep { .. }
+                    | HirExpressionKind::ForFields { .. }
+                    | HirExpressionKind::ForRange { .. }
+                    | HirExpressionKind::Reduction { .. }
+                    | HirExpressionKind::CarriedReduction { .. }
+                    | HirExpressionKind::CarriedReduce { .. }
+                    | HirExpressionKind::Scan { .. }
+            )
+        {
+            loop {
+                let before = self.aliases.clone();
+                self.loop_analysis_depth += 1;
+                walk_expr(self, expr);
+                self.loop_analysis_depth -= 1;
+                self.aliases.extend(before.iter().copied());
+                if self.found || self.aliases == before {
+                    return;
+                }
+            }
+        }
         match &expr.kind {
+            HirExpressionKind::Call(_, _, args, _)
+            | HirExpressionKind::MethodCall(_, _, _, args, _)
+                if args.iter().any(|arg| {
+                    arg.marker == Some(HirArgMarker::Mut) && self.rooted_at_self(&arg.expr)
+                }) =>
+            {
+                self.found = true;
+                return;
+            }
             HirExpressionKind::Assign(target, _)
             | HirExpressionKind::ConversionAssign { target, .. }
-                if self.rooted_at_self(target) =>
+                if self.rooted_at_self(target)
+                    && !matches!(target.kind, HirExpressionKind::Path(id) if id != self.self_def) =>
             {
+                self.found = true;
+                return;
+            }
+            HirExpressionKind::CopyInto { target, .. } if self.rooted_at_self(target) => {
+                self.found = true;
+                return;
+            }
+            HirExpressionKind::SinkInto { sink, .. } if self.rooted_at_self(sink) => {
                 self.found = true;
                 return;
             }

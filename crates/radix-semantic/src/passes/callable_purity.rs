@@ -62,7 +62,7 @@ pub(crate) fn check(
     let mut interface_method_purity: FxHashMap<(DefId, Symbol), bool> = FxHashMap::default();
     let mut field_types: FxHashMap<(DefId, Symbol), TypeId> = FxHashMap::default();
 
-    let mut mutating_methods = method_receiver_mutation::collect(hir, types, interner);
+    let mut mutating_methods = FxHashSet::default();
     for (def, fields, methods, _) in resolver.imported_file_structs() {
         for field in fields {
             field_types.insert((def, field.name), field.ty);
@@ -80,6 +80,8 @@ pub(crate) fn check(
             }
         }
     }
+    let mutating_methods =
+        method_receiver_mutation::collect_with_seed(hir, types, interner, &mutating_methods);
     for (def, methods) in resolver.imported_file_interfaces() {
         for method in methods {
             interface_method_purity.insert((def, method.name), method.sig.is_pure);
