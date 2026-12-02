@@ -273,3 +273,24 @@ fn packed_int_is_an_append_only_serde_variant() {
         packed
     );
 }
+
+#[test]
+fn packed_element_width_peels_aliases_but_not_policy_wrappers() {
+    let mut types = TypeTable::new();
+    let i24 = types.sized_numeric(Primitive::Int, NumericWidth::SignedBits(24));
+    let alias = types.intern(Type::Alias(radix_types::DefId(300), i24));
+    let alias2 = types.intern(Type::Alias(radix_types::DefId(301), alias));
+    let bits = types.intern(Type::Bits(radix_types::BitsWidth::Width(13)));
+    let wrapper = types.intern(Type::ModularWord(NumericWidth::SignedBits(24)));
+    let native = types.sized_numeric(Primitive::Int, NumericWidth::I32);
+    assert_eq!(
+        crate::non_native_int_element_width(&types, alias2),
+        Some((24, true))
+    );
+    assert_eq!(
+        crate::non_native_int_element_width(&types, bits),
+        Some((13, false))
+    );
+    assert_eq!(crate::non_native_int_element_width(&types, wrapper), None);
+    assert_eq!(crate::non_native_int_element_width(&types, native), None);
+}

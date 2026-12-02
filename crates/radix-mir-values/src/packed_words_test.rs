@@ -603,3 +603,16 @@ fn packed_float_words_roundtrip_straddles_and_padding() {
         assert_eq!(storage8.get(idx), Some(expected.clone()), "ue8m0 idx {idx}");
     }
 }
+
+#[test]
+fn packed_type_detection_matches_layout_for_aliases_and_wrappers() {
+    use radix_types::{BitsWidth, DefId, NumericWidth, Primitive, Type, TypeTable};
+    let mut types = TypeTable::new();
+    let int = types.sized_numeric(Primitive::Int, NumericWidth::UnsignedBits(6));
+    let alias = types.intern(Type::Alias(DefId(321), int));
+    let bits = types.intern(Type::Bits(BitsWidth::Width(33)));
+    let wrapper = types.intern(Type::SaturatingWord(NumericWidth::UnsignedBits(6)));
+    assert_eq!(super::packed_int_of_type(&types, alias), Some((6, false)));
+    assert_eq!(super::packed_int_of_type(&types, bits), Some((33, false)));
+    assert_eq!(super::packed_int_of_type(&types, wrapper), None);
+}

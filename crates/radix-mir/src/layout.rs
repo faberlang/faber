@@ -1362,7 +1362,11 @@ fn tensor_layout_kind(
 /// The admitted non-native integer width of an alias-peeled element type
 /// (`tensor<uK|iK>`'s element); `None` for every other element, so the SIMD
 /// and sparse families can refuse it by name and the tensor family can pack it.
-fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option<(u8, bool)> {
+///
+/// # Panics
+/// Panics for invalid type IDs; alias cycles are not detected.
+#[must_use]
+pub fn non_native_int_element_width(types: &TypeTable, element_ty: TypeId) -> Option<(u8, bool)> {
     let mut ty = element_ty;
     loop {
         match types.get(ty) {

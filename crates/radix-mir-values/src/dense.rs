@@ -504,19 +504,10 @@ fn float_kind(width: NumericWidth) -> Option<DenseKind> {
 /// # Panics
 ///
 /// Panics if a referenced type ID is outside `types`. Alias cycles are not
-/// detected and recurse without a termination guard.
+/// detected and do not terminate.
 #[must_use]
 pub fn packed_int_of_type(types: &TypeTable, ty: TypeId) -> Option<(u8, bool)> {
-    match types.get(ty) {
-        Type::Alias(_, inner) => packed_int_of_type(types, *inner),
-        Type::SizedNumeric(Primitive::Int, width) => radix_mir::non_native_int_width(*width),
-        Type::Bits(radix_types::BitsWidth::Width(bits)) if (1..=63).contains(bits) =>
-        {
-            #[expect(clippy::cast_possible_truncation, reason = "guarded by (1..=63)")]
-            Some((*bits as u8, false))
-        }
-        _ => None,
-    }
+    radix_mir::non_native_int_element_width(types, ty)
 }
 
 /// Parameterized binary float format for bit-packed tensor storage
