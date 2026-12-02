@@ -159,6 +159,7 @@ fn bounded_explicit_values_neither_alias_nor_bind_by_sharing() {
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Int);
     let n = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![n]));
     let bounded_family = [
         types.bounded_array(int, n),
         types.ranged_array(int, 1, Some(4)),
@@ -206,6 +207,9 @@ fn bounded_explicit_values_neither_alias_nor_bind_by_sharing() {
         types.pages(n),
         types.map(int, int),
         types.set(int),
+        types.ledger(int, int),
+        types.tensor_with_shape(int, shape),
+        types.sparsa_with_shape(int, shape),
     ];
     for (i, ty) in shareable.into_iter().enumerate() {
         let alias = types.intern(crate::Type::Alias(crate::DefId(100 + i as u32), ty));

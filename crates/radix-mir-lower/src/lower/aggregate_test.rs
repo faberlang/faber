@@ -315,6 +315,154 @@ fn record_copy_with_changes_projects_unchanged_collection_fields_from_the_source
     assert!(!copied, "record copy must not duplicate an unchanged collection field");
 }
 
+/// Genus copy-with-changes rebuilds an inherited field of the ruled bounded
+/// explicit-value family through `Duplicate` instead of projecting the
+/// source place, so the copy never shares the source's storage even though
+/// the family no longer classifies as an aliasing container. A `ref`-marked
+/// view field keeps its view semantics and stays a direct projection.
+#[test]
+fn struct_copy_with_changes_duplicates_inherited_bounded_explicit_value_fields() {
+    use radix_types::AccessMarker;
+
+    let span = Span::default();
+    let cases: [(&'static str, fn(&mut TypeTable, TypeId, IndexId) -> TypeId); 7] = [
+        ("bounded list", |types, int, n| types.bounded_array(int, n)),
+        ("ranged list with a maximum", |types, int, n| {
+            types.ranged_array(int, 1, Some(4))
+        }),
+        ("bounded bytes", |types, _, n| types.bounded_octeti(n)),
+        ("bounded string", |types, _, n| types.bounded_textus(n)),
+        ("bounded ascii", |types, _, n| types.bounded_ascii(n)),
+        ("bounded queue", |types, int, n| types.bounded_queue(int, n)),
+        ("bounded stack", |types, int, n| types.bounded_stack(int, n)),
+    ];
+    for (case, build) in cases {
+        for marked in [false, true] {
+            let mut types = TypeTable::new();
+            let int = types.primitive(Primitive::Int);
+            let n = types.intern_index(IndexExpr::Literal(4));
+            let mut field_ty = build(&mut types, int, n);
+            if marked {
+                field_ty = types.access_marker(AccessMarker::Ref, field_ty);
+            }
+            let struct_def = DefId(80);
+            let struct_ty = types.intern(Type::Struct(struct_def));
+            let tag = Symbol(901);
+            let buf = Symbol(902);
+            let fields = [
+                HirField {
+                    def_id: DefId(81),
+                    name: tag,
+                    ty: int,
+                    modifier: None,
+                    sponte: false,
+                    annotations: Vec::new(),
+                    init: None,
+                    span,
+                },
+                HirField {
+                    def_id: DefId(82),
+                    name: buf,
+                    ty: field_ty,
+                    modifier: None,
+                    sponte: false,
+                    annotations: Vec::new(),
+                    init: None,
+                    span,
+                },
+            ];
+            let mut structs: FxHashMap<DefId, Vec<&HirField>> = FxHashMap::default();
+            structs.insert(struct_def, fields.iter().collect());
+            let mut builder = FunctionBuilder::new(&types);
+            builder.context.body_tables_mut().structs = structs;
+            let entry = builder.fresh_block(span);
+            builder.switch_to(entry);
+            let source_def = DefId(83);
+            let source_local = builder.add_test_binding(source_def, MirType::semantic(struct_ty), false);
+            let source =
+                HirExpression { id: HirId(1), kind: HirExpressionKind::Path(source_def), ty: Some(struct_ty), span };
+            let override_value = HirExpression {
+                id: HirId(2),
+                kind: HirExpressionKind::Literal(HirLiteral::Int(9)),
+                ty: Some(int),
+                span,
+            };
+            let entries = vec![
+                HirObjectField { key: HirObjectKey::Ident(tag), value: Some(override_value) },
+                HirObjectField { key: HirObjectKey::Spread(source.clone()), value: None },
+            ];
+            let expr = HirExpression {
+                id: HirId(3),
+                kind: HirExpressionKind::Ascribe {
+                    source: Box::new(source.clone()),
+                    target: struct_ty,
+                    entries: Some(entries.clone()),
+                },
+                ty: Some(struct_ty),
+                span,
+            };
+            builder
+                .lower_verte(&source, struct_ty, Some(&entries), &expr)
+                .unwrap_or_else(|| panic!("{case} copy-with-changes lowers"));
+            assert!(builder.errors.is_empty(), "{case}: {:?}", builder.errors);
+
+            let duplicated = builder
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::RuntimeCall { call, .. }
+                            if call.intrinsic == MirIntrinsic::Duplicate
+                                && matches!(
+                                    call.args.first(),
+                                    Some(MirOperand::Place(place))
+                                        if place.base == MirPlaceBase::Local(source_local)
+                                            && place.projections
+                                                == vec![MirProjection::Field(buf)]
+                                )
+                    )
+                });
+            assert_eq!(
+                duplicated, !marked,
+                "{case}: the inherited bounded field is duplicated unmarked, projected as a ref view"
+            );
+
+            let construct = builder
+                .blocks
+                .iter()
+                .flat_map(|block| &block.statements)
+                .find_map(|statement| match &statement.kind {
+                    MirStatementKind::Construct { aggregate, .. }
+                        if matches!(aggregate.kind, MirAggregateKind::Struct(_)) =>
+                    {
+                        Some(aggregate)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{case}: struct construct"));
+            let MirAggregateFields::Named(items) = &construct.fields else {
+                panic!("{case}: named struct fields")
+            };
+            let inherited = items
+                .iter()
+                .find(|item| item.name == buf)
+                .unwrap_or_else(|| panic!("{case}: inherited bounded field"));
+            let projects_source = matches!(
+                &inherited.value,
+                MirOperand::Place(place)
+                    if place.base == MirPlaceBase::Local(source_local)
+                        && place.projections == vec![MirProjection::Field(buf)]
+            );
+            assert_eq!(
+                projects_source, marked,
+                "{case}: a marked view field keeps its view semantics, an unmarked value is rebuilt"
+            );
+        }
+    }
+}
+
 #[test]
 fn alias_named_record_construction_lowers_through_alias_chain() {
     let mut types = TypeTable::new();
