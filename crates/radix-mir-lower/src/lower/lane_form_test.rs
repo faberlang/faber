@@ -712,6 +712,15 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
     let y_ty = tensor(a, b);
     let x_ty = tensor(a, k_extent);
     let w_ty = tensor(k_extent, b);
+    let square_ty = tensor(a, a);
+    let wrong_rows_ty = tensor(b, k_extent);
+    let wrong_columns_ty = tensor(k_extent, a);
+    let integer_shape = types.intern_index(IndexExpr::Tuple(vec![a, b]));
+    let integer_ty = types.intern(Type::Tensor(i32_ty, integer_shape));
+    let integer_x_shape = types.intern_index(IndexExpr::Tuple(vec![a, k_extent]));
+    let integer_x_ty = types.intern(Type::Tensor(i32_ty, integer_x_shape));
+    let integer_w_shape = types.intern_index(IndexExpr::Tuple(vec![k_extent, b]));
+    let integer_w_ty = types.intern(Type::Tensor(i32_ty, integer_w_shape));
     let (p, q, k, y, x, w) = (
         radix_hir::DefId(1),
         radix_hir::DefId(2),
@@ -1001,6 +1010,161 @@ fn contraction_recognition_declines_carried_fields_and_keeps_supported_loops() {
         FunctionBuilder::new(&types)
             .contraction(&accumulator_loop)
             .is_some()
+    );
+    // Keep all dimensions valid in the alias controls, so only ownership declines them.
+    let mut square = accumulator_loop.clone();
+    let HirExpressionKind::For { iter, body, .. } = &mut square.kind else {
+        unreachable!()
+    };
+    iter.ty = Some(square_ty);
+    let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::For { iter, body, .. } = &mut inner.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Range { end, .. } = &mut iter.kind else {
+        unreachable!()
+    };
+    end.kind = HirExpressionKind::Literal(HirLiteral::Int(3));
+    let HirStatementKind::Expr(update) = &mut body.statements[0].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Assign(_, sum) = &mut update.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Binary(_, _, term) = &mut sum.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Binary(_, lhs, rhs) = &mut term.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Index(left, _) = &mut lhs.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Index(right, _) = &mut rhs.kind else {
+        unreachable!()
+    };
+    left.ty = Some(square_ty);
+    right.ty = Some(square_ty);
+    assert!(FunctionBuilder::new(&types).contraction(&square).is_some());
+    for alias_left in [true, false] {
+        let mut alias = square.clone();
+        let HirExpressionKind::For { body, .. } = &mut alias.kind else {
+            unreachable!()
+        };
+        let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::For { body, .. } = &mut inner.kind else {
+            unreachable!()
+        };
+        let HirStatementKind::Expr(update) = &mut body.statements[0].kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Assign(_, sum) = &mut update.kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Binary(_, _, term) = &mut sum.kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Binary(_, lhs, rhs) = &mut term.kind else {
+            unreachable!()
+        };
+        let factor = if alias_left { lhs } else { rhs };
+        let HirExpressionKind::Index(object, _) = &mut factor.kind else {
+            unreachable!()
+        };
+        object.kind = HirExpressionKind::Path(y);
+        assert!(FunctionBuilder::new(&types).contraction(&alias).is_none());
+    }
+    for change_left in [true, false] {
+        let mut mismatch = accumulator_loop.clone();
+        let HirExpressionKind::For { body, .. } = &mut mismatch.kind else {
+            unreachable!()
+        };
+        let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::For { body, .. } = &mut inner.kind else {
+            unreachable!()
+        };
+        let HirStatementKind::Expr(update) = &mut body.statements[0].kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Assign(_, sum) = &mut update.kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Binary(_, _, term) = &mut sum.kind else {
+            unreachable!()
+        };
+        let HirExpressionKind::Binary(_, lhs, rhs) = &mut term.kind else {
+            unreachable!()
+        };
+        let factor = if change_left { lhs } else { rhs };
+        let HirExpressionKind::Index(object, _) = &mut factor.kind else {
+            unreachable!()
+        };
+        object.ty = Some(if change_left { wrong_rows_ty } else { wrong_columns_ty });
+        assert!(
+            FunctionBuilder::new(&types)
+                .contraction(&mismatch)
+                .is_none()
+        );
+    }
+    let mut integer = accumulator_loop.clone();
+    let HirExpressionKind::For { iter, body, .. } = &mut integer.kind else {
+        unreachable!()
+    };
+    iter.ty = Some(integer_ty);
+    let HirStatementKind::Local(local) = &mut body.statements[0].kind else {
+        unreachable!()
+    };
+    local.ty = Some(i32_ty);
+    local.init.as_mut().unwrap().ty = Some(i32_ty);
+    let HirStatementKind::Expr(store) = &mut body.statements[2].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Assign(_, value) = &mut store.kind else {
+        unreachable!()
+    };
+    value.ty = Some(i32_ty);
+    let HirStatementKind::Expr(inner) = &mut body.statements[1].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::For { body, .. } = &mut inner.kind else {
+        unreachable!()
+    };
+    let HirStatementKind::Expr(update) = &mut body.statements[0].kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Assign(_, sum) = &mut update.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Binary(_, _, term) = &mut sum.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Binary(_, lhs, rhs) = &mut term.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Index(left, _) = &mut lhs.kind else {
+        unreachable!()
+    };
+    let HirExpressionKind::Index(right, _) = &mut rhs.kind else {
+        unreachable!()
+    };
+    left.ty = Some(integer_x_ty);
+    right.ty = Some(integer_w_ty);
+    assert!(FunctionBuilder::new(&types).contraction(&integer).is_none());
+    let mut extra_store = accumulator_loop.clone();
+    let HirExpressionKind::For { body, .. } = &mut extra_store.kind else {
+        unreachable!()
+    };
+    body.statements.push(body.statements[2].clone());
+    assert!(
+        FunctionBuilder::new(&types)
+            .contraction(&extra_store)
+            .is_none()
     );
     let mut nonzero = accumulator_loop.clone();
     let HirExpressionKind::For { body, .. } = &mut nonzero.kind else {
