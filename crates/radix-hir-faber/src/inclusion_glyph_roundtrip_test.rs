@@ -64,6 +64,8 @@ impl KeywordSurface for InclusionLocale {
                 TokenKind::Et => "et",
                 TokenKind::Non => "non",
                 TokenKind::Verum => "verum",
+                TokenKind::Incipit => "incipit",
+                TokenKind::Finge => "finge",
                 _ => "?",
             };
         }
@@ -278,6 +280,7 @@ incipit {
     let emitted = roundtrip(source, false);
     assert!(emitted.contains("a = n"), "{emitted}");
     assert!(emitted.contains("b ← n"), "{emitted}");
+    assert_eq!(roundtrip(&emitted, false), emitted);
 }
 
 #[test]
@@ -296,4 +299,5 @@ incipit {
     let emitted = roundtrip(source, false);
     assert!(emitted.contains("res = n"), "{emitted}");
     assert!(emitted.contains("alia ← n"), "{emitted}");
+    assert_eq!(roundtrip(&emitted, false), emitted);
 }
