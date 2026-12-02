@@ -2567,6 +2567,33 @@ fn list_type_receiver_uses_localized_type_identity() {
         panic!("expected member")
     };
     assert!(member.type_receiver);
+
+    // An applied type cannot become a static-method receiver, even when the
+    // list type word is supplied by a non-Latin reader pack.
+    let applied = crate::parse(radix_lexer::lex_with_locale_pack(
+        "let _ x ← list<number>.prefill(3, 7)",
+        &EnglishPack,
+    ));
+    assert!(!applied.success(), "applied receiver must be rejected");
+
+    // Method-side type arguments are preserved for semantic rejection, not
+    // consumed as an applied receiver or silently discarded.
+    let generic = crate::parse(radix_lexer::lex_with_locale_pack(
+        "let _ x ← list.prefill<number>(3, 7)",
+        &EnglishPack,
+    ));
+    assert!(generic.success(), "{:?}", generic.errors);
+    let StmtKind::Var(var) = &generic.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected binding")
+    };
+    let ExprKind::Call(call) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected call")
+    };
+    let ExprKind::Member(member) = &call.callee.kind else {
+        panic!("expected member")
+    };
+    assert!(member.type_receiver);
+    assert_eq!(call.type_args.len(), 1);
 }
 
 #[test]

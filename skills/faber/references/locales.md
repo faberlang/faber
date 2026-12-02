@@ -328,8 +328,14 @@ continet = "contains"
 
 Semantic lookup applies these mappings within receiver families. The same
 surface can have meaning only after the receiver type is known. The `en` and
-all translated packs have intrinsic tables; `la` has no table and uses the
-canonical names.
+all translated packs have intrinsic tables; `la` uses the canonical names.
+
+The list type-receiver constructor has the catalog key `praeimple`, spelled
+`prefill` in English and `praeimple` in Latin. Its specified form is
+`list.prefill(count, value)` / `lista.praeimple(count, value)`; frontend support
+is pending. The count is an integer and the value determines the element type.
+Put an explicit element type on the binding, not on the receiver or method:
+`list<T>.prefill(...)` and `list.prefill<T>(...)` are not permitted.
 
 ### `[[library_members]]`
 
