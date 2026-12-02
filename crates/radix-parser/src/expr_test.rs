@@ -1529,6 +1529,75 @@ fn glyph_comparison_parses_as_lt() {
     assert_eq!(binary.op, BinOp::Lt);
 }
 
+/// `≼`/`≽` are the canonical inclusive comparison glyphs; they parse as
+/// LtEq/GtEq. A retired spelling (`≤`/`≥`) here would record
+/// `PARSE030 ordering_glyph_retired` and fail the clean parse.
+#[test]
+fn inclusive_comparison_glyphs_parse_as_lt_eq_gt_eq() {
+    let result = parse_ok_la("sit _ a ← x ≼ y et z ≽ w");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let expr = var.init.as_deref().expect("initializer");
+    let ExprKind::Binary(and) = &expr.kind else {
+        panic!("expected and root, got {:?}", expr.kind);
+    };
+    assert_eq!(and.op, BinOp::And);
+    let ExprKind::Binary(lt_eq) = &and.lhs.kind else {
+        panic!("expected comparison LHS, got {:?}", and.lhs.kind);
+    };
+    assert_eq!(lt_eq.op, BinOp::LtEq);
+    let ExprKind::Binary(gt_eq) = &and.rhs.kind else {
+        panic!("expected comparison RHS, got {:?}", and.rhs.kind);
+    };
+    assert_eq!(gt_eq.op, BinOp::GtEq);
+}
+
+/// The dense-attention kernel fixture's ordering comparisons parse clean on
+/// the canonical glyphs: `j ≻ prefix + ii or prefix ≺ 0` beside the geometry
+/// assert shape `prefix ≽ 0 and prefix ≺ C`, with no retired-glyph refusal.
+#[test]
+fn dense_attention_ordering_comparisons_parse_clean() {
+    let branch = parse_ok_la("sit _ arm ← j ≻ prefix + ii aut prefix ≺ 0");
+    let program = branch.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let expr = var.init.as_deref().expect("initializer");
+    let ExprKind::Binary(or) = &expr.kind else {
+        panic!("expected or root, got {:?}", expr.kind);
+    };
+    assert_eq!(or.op, BinOp::Or);
+    let ExprKind::Binary(gt) = &or.lhs.kind else {
+        panic!("expected comparison LHS, got {:?}", or.lhs.kind);
+    };
+    assert_eq!(gt.op, BinOp::Gt);
+    let ExprKind::Binary(lt) = &or.rhs.kind else {
+        panic!("expected comparison RHS, got {:?}", or.rhs.kind);
+    };
+    assert_eq!(lt.op, BinOp::Lt);
+
+    let geometry = parse_ok_la("sit _ geo ← prefix ≽ 0 et prefix ≺ C");
+    let program = geometry.program.as_ref().expect("program");
+    let StmtKind::Var(var) = &program.statements[0].kind else {
+        panic!("expected variable declaration");
+    };
+    let expr = var.init.as_deref().expect("initializer");
+    let ExprKind::Binary(and) = &expr.kind else {
+        panic!("expected and root, got {:?}", expr.kind);
+    };
+    assert_eq!(and.op, BinOp::And);
+    let ExprKind::Binary(gt_eq) = &and.lhs.kind else {
+        panic!("expected comparison LHS, got {:?}", and.lhs.kind);
+    };
+    assert_eq!(gt_eq.op, BinOp::GtEq);
+    let ExprKind::Binary(lt) = &and.rhs.kind else {
+        panic!("expected comparison RHS, got {:?}", and.rhs.kind);
+    };
+    assert_eq!(lt.op, BinOp::Lt);
+}
+
 // =============================================================================
 // CDA-U2 — ↤ (U+21A4) conversion-directed assignment: red parser tests
 // =============================================================================
