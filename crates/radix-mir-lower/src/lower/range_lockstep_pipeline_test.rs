@@ -210,53 +210,60 @@ fn range_lockstep_refuses_overflowing_indexed_offsets() {
 }
 
 #[test]
-fn invalid_lockstep_stride_does_not_suppress_dynamic_bound_in_pipeline() {
-    let source = "main { let int n ← 3
- for exclusive 0 step -2 with exclusive n let a with b { print a, b } }";
-    let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
-    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
-    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
-    let mut config = PassConfig::for_target(Target::MirClif);
-    config.locale_pack = Some(pack);
-    let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
-    assert!(analysis.success(), "{:?}", analysis.diagnostics);
-    let libraries = LibraryRegistry::default();
-    let function_facts = FunctionFactTable::default();
-    let resolved_uses = ResolvedUseIndex::default();
-    let qualified_identities = QualifiedIdentityTable::default();
-    let provenance = FunctionProvenanceTable::default();
-    let display_tokens = DisplayTokens::latin();
-    let view = AnalyzedModuleApplicationView {
-        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
-        hir: analysis.hir.as_ref().unwrap(),
-        types: &analysis.types,
-        shape_obligations: &analysis.shape_obligations,
-        kernel_requirements: &analysis.kernel_requirements,
-        kernel_eligibility: &analysis.kernel_eligibility,
-        tensor_edge_policies: &analysis.tensor_edge_policies,
-        resolver: &analysis.resolver,
-        annotation_contracts: &analysis.annotation_contracts,
-        libraries: &libraries,
-        function_facts: &function_facts,
-        resolved_uses: &resolved_uses,
-        qualified_identities: &qualified_identities,
-        package_import_identities: None,
-        provenance: &provenance,
-        radix_lanes: &analysis.radix_lanes,
-        gpu_builtins: &analysis.gpu_builtins,
-        cli_program: None,
-        display_tokens: &display_tokens,
-        interner: &parsed.interner,
-    };
-    let errors = match lower_analyzed_unit(view, MirLoweringOptions::default()) {
-        Ok(_) => panic!("a later dynamic bound must not be skipped"),
-        Err(errors) => errors,
-    };
-    assert!(
-        errors.iter().any(|error| error.issue
-            == "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet"),
-        "{errors:?}"
-    );
+fn invalid_lockstep_stride_does_not_suppress_dynamic_axis_in_pipeline() {
+    for (source, expected) in [
+        (
+            "main { let int n ← 3
+ for exclusive 0 step -2 with exclusive n let a with b { print a, b } }",
+            "unsupported_mir_lowering_iteration_lockstep_range_bound_before_mir_lowering_not_yet",
+        ),
+        (
+            "main { let int n ← 3
+ for exclusive 0 step -2 with exclusive 3 step n let a with b { print a, b } }",
+            "unsupported_mir_lowering_iteration_lockstep_range_stride_before_mir_lowering_not_yet",
+        ),
+    ] {
+        let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
+        let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(&source, &pack));
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(pack);
+        let analysis = radix_semantic::analyze(parsed.program.as_ref().unwrap(), &config, &mut parsed.interner);
+        assert!(analysis.success(), "{:?}", analysis.diagnostics);
+        let libraries = LibraryRegistry::default();
+        let function_facts = FunctionFactTable::default();
+        let resolved_uses = ResolvedUseIndex::default();
+        let qualified_identities = QualifiedIdentityTable::default();
+        let provenance = FunctionProvenanceTable::default();
+        let display_tokens = DisplayTokens::latin();
+        let view = AnalyzedModuleApplicationView {
+            stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+            hir: analysis.hir.as_ref().unwrap(),
+            types: &analysis.types,
+            shape_obligations: &analysis.shape_obligations,
+            kernel_requirements: &analysis.kernel_requirements,
+            kernel_eligibility: &analysis.kernel_eligibility,
+            tensor_edge_policies: &analysis.tensor_edge_policies,
+            resolver: &analysis.resolver,
+            annotation_contracts: &analysis.annotation_contracts,
+            libraries: &libraries,
+            function_facts: &function_facts,
+            resolved_uses: &resolved_uses,
+            qualified_identities: &qualified_identities,
+            package_import_identities: None,
+            provenance: &provenance,
+            radix_lanes: &analysis.radix_lanes,
+            gpu_builtins: &analysis.gpu_builtins,
+            cli_program: None,
+            display_tokens: &display_tokens,
+            interner: &parsed.interner,
+        };
+        let errors = match lower_analyzed_unit(view, MirLoweringOptions::default()) {
+            Ok(_) => panic!("a later dynamic axis must not be skipped"),
+            Err(errors) => errors,
+        };
+        assert!(errors.iter().any(|error| error.issue == expected), "{errors:?}");
+    }
 }
 
 #[test]
