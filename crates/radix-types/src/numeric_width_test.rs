@@ -2000,8 +2000,11 @@ fn constant_marker_recognizes_only_ruled_widths() {
     }
     for marker in [
         "i1", "i0", "i65", "u0", "u65", "i07", "u01", "f8", "tf32", "b8", "d64", "inf", "int",
-        "float", "I", "",
+        "float", "I", "", "i128", "i256", "i512", "u128", "u256", "u512",
     ] {
         assert_eq!(W::constant_marker(marker), None, "{marker}");
     }
+    // Wider markers remain available to ordinary type parsing.
+    assert!(W::from_marker("i128", crate::Primitive::Int).is_ok());
+    assert!(W::from_marker("u128", crate::Primitive::Int).is_ok());
 }

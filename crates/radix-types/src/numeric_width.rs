@@ -1119,13 +1119,17 @@ impl NumericWidth {
             | Self::U16
             | Self::U32
             | Self::U64
-            | Self::SignedBits(_)
-            | Self::UnsignedBits(_)
             | Self::F16
             | Self::BF16
             | Self::F32
             | Self::F64 => Some(width),
-            Self::D64 | Self::DecimalBits(_) | Self::Inf | Self::FloatBits(_) => None,
+            Self::SignedBits(bits) | Self::UnsignedBits(bits) if bits <= 64 => Some(width),
+            Self::SignedBits(_)
+            | Self::UnsignedBits(_)
+            | Self::D64
+            | Self::DecimalBits(_)
+            | Self::Inf
+            | Self::FloatBits(_) => None,
         }
     }
 
