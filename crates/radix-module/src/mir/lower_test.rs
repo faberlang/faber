@@ -7447,3 +7447,72 @@ fn lowers_range_inclusion_methods_and_glyphs_to_validated_mir() {
         );
     }
 }
+
+#[test]
+fn lowers_specialized_conversion_policy_corpus_cases() {
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!("../../../../corpus/behavior/conversion-policy-param/en/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/behavior/conversion-policy-param/la/main.fab"),
+        ),
+    ] {
+        let source = fixture
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split_once("\n+++ text stdout\n")
+            .unwrap()
+            .0;
+        let pack =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let config = Config::default()
+            .with_target(Target::MirClif)
+            .with_resolved_locale_pack(pack);
+        let session = Session::new(config.clone());
+        let mut unit =
+            crate::driver::analyze_source(&session, "conversion_policy.fab", source, AnalyzeRequest::default())
+                .expect("analysis succeeds");
+        crate::driver::qualify_for_target(&mut unit, &config, "conversion_policy.fab", source)
+            .expect("qualification specializes policy bindings");
+        let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
+        assert!(dump.contains("runtime convert runtime"), "{locale}: {dump}");
+    }
+}
+
+#[test]
+fn rejects_specialized_conversion_policy_corpus_cases() {
+    for (locale, fixture) in [
+        (
+            "en",
+            include_str!("../../../../corpus/reference/reject/conversion-policy-param/en/main.fab"),
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/reference/reject/conversion-policy-param/la/main.fab"),
+        ),
+    ] {
+        let source = fixture.split_once("+++ faber\n").unwrap().1;
+        let pack =
+            crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale)).unwrap();
+        let config = Config::default()
+            .with_target(Target::MirClif)
+            .with_resolved_locale_pack(pack);
+        let session = Session::new(config.clone());
+        let errors =
+            match crate::driver::analyze_source(&session, "conversion_policy.fab", source, AnalyzeRequest::default()) {
+                Ok(_) => panic!("wrong-family policy must be rejected"),
+                Err(errors) => errors,
+            };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.code == Some("SEM016")
+                    && error.issue() == Some("conversio_via_policy_param_mismatch")),
+            "{locale}: {errors:?}"
+        );
+    }
+}

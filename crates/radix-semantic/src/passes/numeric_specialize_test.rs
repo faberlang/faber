@@ -1319,3 +1319,69 @@ functio bad<via Bits>(f32 x) → u32 {
         fixture.diagnostics
     );
 }
+
+#[test]
+fn conversion_policy_param_corpus_sources_specialize_in_both_locales() {
+    let cases = [
+        (
+            "en",
+            include_str!("../../../../corpus/behavior/conversion-policy-param/en/main.fab"),
+            false,
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/behavior/conversion-policy-param/la/main.fab"),
+            false,
+        ),
+        (
+            "en",
+            include_str!("../../../../corpus/reference/reject/conversion-policy-param/en/main.fab"),
+            true,
+        ),
+        (
+            "la",
+            include_str!("../../../../corpus/reference/reject/conversion-policy-param/la/main.fab"),
+            true,
+        ),
+    ];
+    for (locale, case, rejects) in cases {
+        let source = case
+            .split_once("+++ faber\n")
+            .unwrap()
+            .1
+            .split("\n+++ text stdout")
+            .next()
+            .unwrap();
+        let pack = crate::locale::LocalePack::from_toml_path(
+            crate::locale::workspace_locale_pack_path(locale),
+        )
+        .unwrap();
+        let mut config = PassConfig::for_target(Target::MirClif);
+        config.locale_pack = Some(pack.clone());
+        let mut fixture = crate::test_support::analyze_source_with_config(source, config);
+        assert!(fixture.success(), "{locale}: {:?}", fixture.diagnostics);
+        let result = super::specialize_with_options_and_locale(
+            &mut fixture.hir.take().expect("typed HIR"),
+            &fixture.resolver,
+            &mut fixture.radix_lanes.clone(),
+            &mut fixture.types.clone(),
+            &mut fixture.interner.clone(),
+            true,
+            false,
+            true,
+            Some(&pack),
+        );
+        if rejects {
+            let errors = result.expect_err(locale);
+            assert!(
+                errors.iter().any(|error| error.diagnostic_id
+                    == Some(DiagnosticId::ConversionViaPolicyParamMismatch)
+                    && error.args.iter().any(|arg| arg.name == "hint"
+                        && arg.value == if locale == "en" { "sum" } else { "summa" })),
+                "{locale}: {errors:?}"
+            );
+        } else {
+            assert!(result.is_ok(), "{locale}: {result:?}");
+        }
+    }
+}
