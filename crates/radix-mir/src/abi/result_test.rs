@@ -114,6 +114,24 @@ fn a_plain_scalar_result_still_has_no_presence_carrier_when_derived() {
 }
 
 #[test]
+fn a_boolean_quantifier_result_is_a_scalar_layout() {
+    let mut types = TypeTable::new();
+    let value = types.primitive(Primitive::Bool);
+    let validation = MirValidationContext::new(&types);
+    for op in [crate::MirReduceOp::All, crate::MirReduceOp::Any] {
+        let layout =
+            MirKernelResultLayout::for_result_type(op, 1, MirType::semantic(value), &validation)
+                .unwrap_or_else(|error| panic!("{op:?}: {error:?}"))
+                .unwrap_or_else(|| panic!("{op:?}: a bool result has a layout"));
+        assert_eq!(
+            layout,
+            MirKernelResultLayout::scalar(MirType::semantic(value)),
+            "{op:?}"
+        );
+    }
+}
+
+#[test]
 fn an_optional_result_payload_that_is_not_a_scalar_is_refused_by_name() {
     let mut types = TypeTable::new();
     let element = types.sized_numeric(
