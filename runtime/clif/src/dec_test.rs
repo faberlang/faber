@@ -317,3 +317,84 @@ fn scales_beyond_the_i128_power_of_ten_still_compare_and_store() {
     let float = unsafe { __faber_clif_v1_dec_to_float(arena, product, 0) };
     assert!(float > 0.0 && float < 1e-60);
 }
+
+#[test]
+fn canonical_matches_naive_trailing_zero_reduction_across_edge_cases() {
+    fn naive(mut carrier: i128, mut scale: u32) -> (i128, u32) {
+        while scale > STORED_SCALE && carrier % 10 == 0 {
+            carrier /= 10;
+            scale -= 1;
+        }
+        if scale <= STORED_SCALE
+            && let Some(factor) = 10_i128.checked_pow(STORED_SCALE - scale)
+            && let Some(stored) = carrier.checked_mul(factor)
+            && i64::try_from(stored).is_ok()
+        {
+            return (stored, STORED_SCALE);
+        }
+        (carrier, scale)
+    }
+
+    let bases: [i128; 10] = [
+        0,
+        1,
+        -1,
+        7,
+        -7,
+        99_999,
+        -99_999,
+        i128::from(i64::MAX),
+        i128::from(i64::MIN),
+        i128::MIN,
+    ];
+    for base in bases {
+        for zeros in 0..=18_u32 {
+            let Some(factor) = 10_i128.checked_pow(zeros) else {
+                continue;
+            };
+            let Some(carrier) = base.checked_mul(factor) else {
+                continue;
+            };
+            for scale in [0, 1, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 20, 24, 30] {
+                assert_eq!(
+                    canonical(carrier, scale),
+                    naive(carrier, scale),
+                    "carrier={carrier} scale={scale} zeros={zeros}"
+                );
+            }
+        }
+    }
+    for carrier in [i128::MIN, i128::MAX, i128::MIN + 8, i128::MAX - 7] {
+        for scale in [0, 8, 9, 12, 16, 25] {
+            assert_eq!(
+                canonical(carrier, scale),
+                naive(carrier, scale),
+                "extreme carrier={carrier} scale={scale}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dec_store_preserves_destination_arena_ownership_and_rejects_overflow() {
+    let dest = crate::arena::Arena::new();
+    let dest_ptr = std::ptr::from_ref(&dest);
+    let stored = {
+        let source = crate::arena::Arena::new();
+        let source_ptr = std::ptr::from_ref(&source);
+        let value = __faber_clif_v1_dec_stored(source_ptr, 123_456_789);
+        // SAFETY: `value` is live in `source`, and the result must live in `dest`.
+        let copied = unsafe { __faber_clif_v1_dec_store(dest_ptr, value) };
+        assert!(!copied.is_null());
+        assert_ne!(copied, value);
+        copied
+    };
+    // `source` has been dropped; reading `stored` from `dest` must stay valid.
+    assert_eq!(unsafe { text(stored) }, "1.23456789");
+
+    // Out-of-range scale-8 handle still rejects with null without allocating in `dest`.
+    let overflowed = make(dest_ptr, i128::from(i64::MAX) + 1, 8);
+    let before_overflow = dest.allocations();
+    assert!(unsafe { __faber_clif_v1_dec_store(dest_ptr, overflowed) }.is_null());
+    assert_eq!(dest.allocations(), before_overflow);
+}

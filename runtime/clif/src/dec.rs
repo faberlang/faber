@@ -101,8 +101,60 @@ fn division<T>() -> T {
     exit_contract_trap(Trap::NumerusDivisionByZero, TrapKind::ProgramLogic)
 }
 
+/// Precomputed `10^0..=10^38` carriers that fit `i128`.
+const POW10: [i128; 39] = {
+    let mut table = [1_i128; 39];
+    let mut index = 1;
+    while index < 39 {
+        table[index] = table[index - 1] * 10;
+        index += 1;
+    }
+    table
+};
+
+/// Modular inverse of an odd `u128` modulo `2^128` via Newton-Raphson iteration.
+const fn mod_inv_odd_u128(odd: u128) -> u128 {
+    let mut inv = 1_u128;
+    let mut step = 0;
+    while step < 7 {
+        inv = inv.wrapping_mul(2_u128.wrapping_sub(odd.wrapping_mul(inv)));
+        step += 1;
+    }
+    assert!(odd.wrapping_mul(inv) == 1);
+    inv
+}
+
+const FIVE_POW_1: u128 = 5;
+const FIVE_POW_2: u128 = 25;
+const FIVE_POW_4: u128 = 625;
+const FIVE_POW_8: u128 = 390_625;
+
+const INV_FIVE_POW_1: u128 = mod_inv_odd_u128(FIVE_POW_1);
+const INV_FIVE_POW_2: u128 = mod_inv_odd_u128(FIVE_POW_2);
+const INV_FIVE_POW_4: u128 = mod_inv_odd_u128(FIVE_POW_4);
+const INV_FIVE_POW_8: u128 = mod_inv_odd_u128(FIVE_POW_8);
+
+#[inline]
 fn pow10(digits: u32) -> Option<i128> {
-    10_i128.checked_pow(digits)
+    POW10.get(digits as usize).copied()
+}
+
+/// Exact division by `10^K = 2^K * 5^K` without a 128-bit division instruction.
+/// Returns `Some(value / 10^K)` iff `10^K` divides `value` evenly.
+#[inline]
+fn try_div_exact_pow10_u128<const K: u32, const FIVE_K: u128, const INV_FIVE_K: u128>(
+    value: u128,
+) -> Option<u128> {
+    if (value & ((1_u128 << K) - 1)) != 0 {
+        return None;
+    }
+    let shifted = value >> K;
+    let quotient = shifted.wrapping_mul(INV_FIVE_K);
+    if quotient <= u128::MAX / FIVE_K {
+        Some(quotient)
+    } else {
+        None
+    }
 }
 
 /// `10^digits` as an unbounded integer.
@@ -119,19 +171,64 @@ fn digits_bound(value: &Magnus) -> u64 {
 
 /// The exact value of `carrier x 10^-scale`, as a scale-8 carrier when it is
 /// exactly one.
-fn canonical(mut carrier: i128, mut scale: u32) -> (i128, u32) {
-    while scale > STORED_SCALE && carrier % 10 == 0 {
-        carrier /= 10;
-        scale -= 1;
+#[inline]
+fn canonical(carrier: i128, mut scale: u32) -> (i128, u32) {
+    if carrier == 0 {
+        return (0, STORED_SCALE);
     }
-    if scale <= STORED_SCALE
-        && let Some(factor) = pow10(STORED_SCALE - scale)
+    if scale == STORED_SCALE {
+        return (carrier, STORED_SCALE);
+    }
+    if scale > STORED_SCALE {
+        let negative = carrier < 0;
+        let mut mag = carrier.unsigned_abs();
+        if (mag & 1) == 0 {
+            while scale >= STORED_SCALE + 8
+                && let Some(q) = try_div_exact_pow10_u128::<8, FIVE_POW_8, INV_FIVE_POW_8>(mag)
+            {
+                mag = q;
+                scale -= 8;
+            }
+            if scale >= STORED_SCALE + 4
+                && let Some(q) = try_div_exact_pow10_u128::<4, FIVE_POW_4, INV_FIVE_POW_4>(mag)
+            {
+                mag = q;
+                scale -= 4;
+            }
+            if scale >= STORED_SCALE + 2
+                && let Some(q) = try_div_exact_pow10_u128::<2, FIVE_POW_2, INV_FIVE_POW_2>(mag)
+            {
+                mag = q;
+                scale -= 2;
+            }
+            if scale > STORED_SCALE
+                && let Some(q) = try_div_exact_pow10_u128::<1, FIVE_POW_1, INV_FIVE_POW_1>(mag)
+            {
+                mag = q;
+                scale -= 1;
+            }
+        }
+        let signed = if negative {
+            mag.wrapping_neg().cast_signed()
+        } else {
+            mag.cast_signed()
+        };
+        return (signed, scale);
+    }
+    if let Some(factor) = pow10(STORED_SCALE - scale)
         && let Some(stored) = carrier.checked_mul(factor)
         && i64::try_from(stored).is_ok()
     {
         return (stored, STORED_SCALE);
     }
     (carrier, scale)
+}
+
+#[inline]
+fn make_stored(arena: *const super::Arena, carrier: i64) -> *const u8 {
+    arena
+        .put(Dec::narrow(i128::from(carrier), STORED_SCALE))
+        .cast::<u8>()
 }
 
 fn make(arena: *const super::Arena, carrier: i128, scale: u32) -> *const u8 {
@@ -193,11 +290,19 @@ pub(crate) unsafe fn num(handle: *const u8) -> Num {
 
 /// Quotient rounded half to even.
 fn round_half_even_quotient(numerator: i128, denominator: i128) -> Option<i128> {
-    if denominator == 0 {
+    if denominator == 0 || (numerator == i128::MIN && denominator == -1) {
         return None;
     }
-    let quotient = numerator / denominator;
-    let remainder = numerator % denominator;
+    let (quotient, remainder) = if let (Ok(num), Ok(den)) =
+        (i64::try_from(numerator), i64::try_from(denominator))
+        && !(num == i64::MIN && den == -1)
+    {
+        let q = num / den;
+        (i128::from(q), i128::from(num - q * den))
+    } else {
+        let q = numerator / denominator;
+        (q, numerator - q * denominator)
+    };
     if remainder == 0 {
         return Some(quotient);
     }
@@ -317,10 +422,16 @@ fn compare(a: &Num, b: &Num) -> Ordering {
 pub(crate) unsafe fn order(a: *const u8, b: *const u8) -> Ordering {
     let (x, y) = (unsafe { load(a) }, unsafe { load(b) });
     if x.wide.is_null() && y.wide.is_null() {
+        if x.scale == y.scale {
+            return x.carrier.cmp(&y.carrier);
+        }
         let scale = x.scale.max(y.scale);
         let up = |carrier: i128, from: u32| {
             if carrier == 0 {
                 return Some(0);
+            }
+            if from == scale {
+                return Some(carrier);
             }
             pow10(scale - from).and_then(|f| carrier.checked_mul(f))
         };
@@ -365,7 +476,7 @@ pub extern "C" fn __faber_clif_v1_dec_stored(
     arena: *const super::Arena,
     carrier: i64,
 ) -> *const u8 {
-    make(arena, i128::from(carrier), STORED_SCALE)
+    make_stored(arena, carrier)
 }
 
 /// A stored carrier at an explicit `scale` (`decimal[W, S]`) as a decimal.
@@ -390,10 +501,16 @@ pub extern "C" fn __faber_clif_v1_dec_int(arena: *const super::Arena, value: i64
 #[inline(always)]
 fn binary_narrow(op: i32, a: (i128, u32), b: (i128, u32)) -> Option<(i128, u32)> {
     let align = |a: (i128, u32), b: (i128, u32)| -> Option<(i128, i128, u32)> {
+        if a.1 == b.1 {
+            return Some((a.0, b.0, a.1));
+        }
         let scale = a.1.max(b.1);
         let up = |(carrier, from): (i128, u32)| -> Option<i128> {
             if carrier == 0 {
                 return Some(0);
+            }
+            if from == scale {
+                return Some(carrier);
             }
             pow10(scale - from).and_then(|factor| carrier.checked_mul(factor))
         };
@@ -574,14 +691,16 @@ fn carrier_range_for_bits(bits: i32) -> Option<(i128, i128)> {
 /// The `(bits, target_scale)` carrier of a narrow value rounded half-even, if it fits.
 fn stored_narrow_ws(carrier: i128, scale: u32, bits: i32, target_scale: u32) -> Option<i64> {
     let (lo, hi) = carrier_range_for_bits(bits)?;
-    let rounded = if scale > target_scale {
-        match pow10(scale - target_scale) {
-            Some(divisor) => round_half_even_quotient(carrier, divisor),
-            None => Some(0),
+    let rounded = match scale.cmp(&target_scale) {
+        Ordering::Equal => carrier,
+        Ordering::Greater => match pow10(scale - target_scale) {
+            Some(divisor) => round_half_even_quotient(carrier, divisor)?,
+            None => 0,
+        },
+        Ordering::Less => {
+            pow10(target_scale - scale).and_then(|factor| carrier.checked_mul(factor))?
         }
-    } else {
-        pow10(target_scale - scale).and_then(|factor| carrier.checked_mul(factor))
-    }?;
+    };
     if !(lo..=hi).contains(&rounded) {
         return None;
     }
@@ -643,8 +762,21 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_store(
     arena: *const super::Arena,
     value: *const u8,
 ) -> *const u8 {
-    match unsafe { stored_handle(value) } {
-        Some(stored) => make(arena, i128::from(stored), STORED_SCALE),
+    let dec = unsafe { load(value) };
+    if dec.wide.is_null() {
+        if dec.scale == STORED_SCALE {
+            return match i64::try_from(dec.carrier) {
+                Ok(stored) => make_stored(arena, stored),
+                Err(_) => std::ptr::null(),
+            };
+        }
+        return match stored_narrow_ws(dec.carrier, dec.scale, 64, STORED_SCALE) {
+            Some(stored) => make_stored(arena, stored),
+            None => std::ptr::null(),
+        };
+    }
+    match stored_carrier_ws(&unsafe { num(value) }, 64, STORED_SCALE) {
+        Some(stored) => make_stored(arena, stored),
         None => std::ptr::null(),
     }
 }
@@ -957,7 +1089,16 @@ fn from_carrier_scaled(
 }
 
 fn from_carrier(arena: *const super::Arena, result: Result<i64, i32>) -> *const u8 {
-    from_carrier_scaled(arena, result, STORED_SCALE)
+    match result {
+        Ok(carrier) => {
+            set_status(0);
+            make_stored(arena, carrier)
+        }
+        Err(status) => {
+            set_status(status);
+            std::ptr::null()
+        }
+    }
 }
 
 /// An integer converted to a stored `decimal[bits, scale]`; null (status 2)
