@@ -455,6 +455,7 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
         "corpus/behavior/duplicability/own-of-sermo-stays-legal/main.fab",
         "corpus/behavior/element-relaxation/tensor-textus-construction-and-accipe-typecheck/main.fab",
         "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
+        "corpus/behavior/dynamic-ranged-tensor-gather/main.fab",
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["corpus", case, "--target", "clif-jit"])
