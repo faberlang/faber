@@ -109,6 +109,33 @@ impl Parser {
         result
     }
 
+    /// Parse an expression that immediately precedes a statement body block
+    /// (`if`, `while`, `for` source/guards, `switch`, `case`, `guard`).
+    ///
+    /// Prevents `ident { field ← expr }` at the outer expression depth from
+    /// swallowing the statement's own braced body as a typed constructor;
+    /// parenthesized expressions enter a deeper context and stay unrestricted.
+    pub(super) fn parse_expression_before_block(&mut self) -> Result<Expr, ParseError> {
+        let previous = self.block_brace_barred_at;
+        self.block_brace_barred_at = Some(self.expression_contexts.saturating_add(1));
+        let result = self.parse_expression();
+        self.block_brace_barred_at = previous;
+        result
+    }
+
+    /// Run a sub-parser (such as an implied range or conversion tail) at the
+    /// current expression depth while reserving `{` for the enclosing block body.
+    pub(super) fn with_block_brace_barred<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        let previous = self.block_brace_barred_at;
+        self.block_brace_barred_at = Some(self.expression_contexts);
+        let result = parse(self);
+        self.block_brace_barred_at = previous;
+        result
+    }
+
     /// Fold one left-associative binary node.
     ///
     /// The fold charges the operator budget here so every tier that folds in a
@@ -3627,6 +3654,7 @@ impl Parser {
                 } else if let Some(constructor) = self.try_parse_complex_call_constructor(&ident)? {
                     constructor
                 } else if self.check(&TokenKind::LBrace)
+                    && !self.typed_constructor_brace_barred()
                     && !self.empty_brace_starts_loop_body()
                     && self.looks_like_typed_constructor_fields()
                 {
@@ -3699,12 +3727,13 @@ impl Parser {
                 self.finish_inferred_field_constructor(hole_span, false)?
             }
 
-            // Bare `name = value` fields imply an omitted type slot. Keep
-            // that authorship distinct from an explicit `_ { … }` hole so
-            // checking can apply the bare record default when needed.
+            // Bare `name ← value` / `name ↤ value` / legacy `name = value` fields
+            // imply an omitted type slot. Keep that authorship distinct from an
+            // explicit `_ { … }` hole so checking can apply the bare record default
+            // when needed.
             TokenKind::LBrace
                 if matches!(self.peek_at(1).kind, TokenKind::Ident(_))
-                    && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
+                    && Self::is_field_value_separator(&self.peek_at(2).kind) =>
             {
                 let hole_span = self.peek().span;
                 self.advance();
@@ -3949,6 +3978,7 @@ impl Parser {
         let keyed_entries = self.looks_like_keyed_constructor_entries();
         if (path.len() == 1 && type_params.is_empty() && !keyed_entries)
             || !self.check(&TokenKind::LBrace)
+            || (!keyed_entries && self.typed_constructor_brace_barred())
             || !(keyed_entries || self.looks_like_typed_constructor_fields())
         {
             self.restore(checkpoint);
@@ -4193,10 +4223,17 @@ impl Parser {
             while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
                 let field_start = self.current_span();
                 let name = self.parse_ident()?;
-                self.expect_field_value_separator()?;
-                let value = Box::new(self.parse_expression()?);
+                let op = self.expect_field_value_separator()?;
+                let (value, via, recovery) = self.parse_field_init_value(op)?;
                 let span = field_start.merge(self.previous_span());
-                fields.push(VariantFieldInit { name, value, span });
+                fields.push(VariantFieldInit {
+                    name,
+                    op,
+                    value,
+                    via,
+                    recovery,
+                    span,
+                });
                 if !self.consume_item_separator(&TokenKind::RBrace, "variant_field_initializers")? {
                     break;
                 }
@@ -4908,7 +4945,10 @@ impl Parser {
         let span = start.merge(self.previous_span());
         fields.push(ObjectField {
             key: ObjectKey::Spread(Box::new(source)),
+            op: None,
             value: None,
+            via: None,
+            recovery: None,
             span,
         });
         Ok(())
@@ -4916,11 +4956,12 @@ impl Parser {
 
     /// Read construction fields after `{`, leaving the closing brace to the caller.
     ///
-    /// Identifier keys may omit `= value`; `value: None` records shorthand for
-    /// later name resolution. Quoted and computed keys require `=` and a value.
-    /// Computed keys retain expressions, not evaluated property names. Duplicate
-    /// keys are retained in source order for later checking, not rejected here.
-    /// A trailing construction source is handled separately after the closing brace.
+    /// Identifier keys may omit `← value` / `↤ value` / legacy `= value`; `value: None`
+    /// records shorthand for later name resolution. Quoted and computed keys require a
+    /// field-value separator and a value. Computed keys retain expressions, not evaluated
+    /// property names. Duplicate keys are retained in source order for later checking,
+    /// not rejected here. A trailing construction source is handled separately after the
+    /// closing brace.
     fn parse_object_fields(&mut self) -> Result<Vec<ObjectField>, ParseError> {
         let mut fields = Vec::new();
 
@@ -4937,37 +4978,48 @@ impl Parser {
                 ));
             } else if let TokenKind::String(s) = self.peek().kind {
                 self.advance();
-                self.expect_field_value_separator()?;
-                let value = Some(Box::new(self.parse_expression()?));
+                let op = self.expect_field_value_separator()?;
+                let (value, via, recovery) = self.parse_field_init_value(op)?;
                 let span = start.merge(self.previous_span());
                 fields.push(ObjectField {
                     key: ObjectKey::String(s),
-                    value,
+                    op: Some(op),
+                    value: Some(value),
+                    via,
+                    recovery,
                     span,
                 });
             } else if self.check(&TokenKind::LBracket) {
                 self.advance();
                 let key_expr = Box::new(self.parse_expression()?);
                 self.expect_issue(&TokenKind::RBracket, DiagnosticId::ComputedKeyEnd)?;
-                self.expect_field_value_separator()?;
-                let value = Some(Box::new(self.parse_expression()?));
+                let op = self.expect_field_value_separator()?;
+                let (value, via, recovery) = self.parse_field_init_value(op)?;
                 let span = start.merge(self.previous_span());
                 fields.push(ObjectField {
                     key: ObjectKey::Computed(key_expr),
-                    value,
+                    op: Some(op),
+                    value: Some(value),
+                    via,
+                    recovery,
                     span,
                 });
             } else {
                 let ident = self.parse_ident()?;
-                let value = if self.eat(&TokenKind::Eq) {
-                    Some(Box::new(self.parse_expression()?))
+                let (op, value, via, recovery) = if let Some(op) = self.eat_field_value_separator()
+                {
+                    let (value, via, recovery) = self.parse_field_init_value(op)?;
+                    (Some(op), Some(value), via, recovery)
                 } else {
-                    None
+                    (None, None, None, None)
                 };
                 let span = start.merge(self.previous_span());
                 fields.push(ObjectField {
                     key: ObjectKey::Ident(ident),
+                    op,
                     value,
+                    via,
+                    recovery,
                     span,
                 });
             }
@@ -5221,6 +5273,34 @@ impl Parser {
             && self.peek_at(1).kind == TokenKind::RBrace
     }
 
+    /// Whether the current expression depth reserves `{` for an enclosing
+    /// statement's body block (`if`, `while`, `for`, `switch`, `guard`).
+    fn typed_constructor_brace_barred(&self) -> bool {
+        self.block_brace_barred_at == Some(self.expression_contexts)
+    }
+
+    /// Whether a token is a legal runtime construction field-value separator:
+    /// canonical `←`, conversion-directed `↤`, or legacy `=`.
+    fn is_field_value_separator(kind: &TokenKind) -> bool {
+        matches!(
+            kind,
+            TokenKind::Assign | TokenKind::ConversioAssign | TokenKind::Eq
+        )
+    }
+
+    /// Consume a runtime construction field-value separator (`←`, `↤`, or legacy `=`)
+    /// if present at the cursor.
+    fn eat_field_value_separator(&mut self) -> Option<FieldInitOp> {
+        let op = match self.peek().kind {
+            TokenKind::Assign => FieldInitOp::Assign,
+            TokenKind::ConversioAssign => FieldInitOp::ConversionAssign,
+            TokenKind::Eq => FieldInitOp::LegacyEq,
+            _ => return None,
+        };
+        self.advance();
+        Some(op)
+    }
+
     /// Apply field-list lookahead at the current brace, without consuming it.
     fn looks_like_typed_constructor_fields(&self) -> bool {
         self.looks_like_typed_constructor_fields_at(0)
@@ -5229,9 +5309,10 @@ impl Parser {
     /// Test field-list starts after an assumed `{` at non-trivia offset `brace`.
     ///
     /// The caller must establish the brace. This only inspects the following
-    /// tokens: empty braces, a retired spread, or an identifier/string plus `=`.
-    /// It is intentionally narrower than `parse_object_fields`, which can parse
-    /// shorthand and computed keys after constructor dispatch has committed.
+    /// tokens: empty braces, a retired spread, or an identifier/string plus
+    /// `←`, `↤`, or legacy `=`. It is intentionally narrower than
+    /// `parse_object_fields`, which can parse shorthand and computed keys after
+    /// constructor dispatch has committed.
     fn looks_like_typed_constructor_fields_at(&self, brace: usize) -> bool {
         // A leading `sparge` routes here so retired construction spread gets
         // its named diagnostic instead of a generic parse error.
@@ -5240,16 +5321,59 @@ impl Parser {
             || matches!(
                 self.peek_at(brace + 1).kind,
                 TokenKind::Ident(_) | TokenKind::String(_)
-            ) && matches!(self.peek_at(brace + 2).kind, TokenKind::Eq)
+            ) && Self::is_field_value_separator(&self.peek_at(brace + 2).kind)
     }
 
-    /// Require and consume `=` for a construction field; `:` is not an alias.
-    fn expect_field_value_separator(&mut self) -> Result<(), ParseError> {
-        if self.eat(&TokenKind::Eq) {
-            return Ok(());
+    /// Require and consume `←`, `↤`, or legacy `=` for a construction field;
+    /// `:` is not an alias.
+    fn expect_field_value_separator(&mut self) -> Result<FieldInitOp, ParseError> {
+        if let Some(op) = self.eat_field_value_separator() {
+            return Ok(op);
         }
 
         Err(self.expected_expression_error(DiagnosticId::FieldValueSeparator))
+    }
+
+    /// Parse the RHS (plus optional `via` / `⊥` tails on `↤`) of one runtime
+    /// construction field initializer.
+    fn parse_field_init_value(
+        &mut self,
+        op: FieldInitOp,
+    ) -> Result<(Box<Expr>, Option<PolicyClause>, Option<Box<Expr>>), ParseError> {
+        if !matches!(op, FieldInitOp::ConversionAssign) {
+            return Ok((Box::new(self.parse_expression()?), None, None));
+        }
+        let start = self.current_span();
+        if self.expression_contexts == 0 {
+            self.folded_operators = 0;
+        }
+        let previous_conversion_postfix_enabled = self.conversion_postfix_enabled;
+        let previous_allows_via = self.conversion_rhs_allows_via_at;
+        self.conversion_postfix_enabled = true;
+        self.expression_contexts = self.expression_contexts.saturating_add(1);
+        self.conversion_rhs_allows_via_at = Some(self.expression_contexts);
+        let value_result = self.nested(
+            ParseErrorKind::ExpressionInvalid,
+            start,
+            Self::parse_assignment_open,
+        );
+        self.expression_contexts = self.expression_contexts.saturating_sub(1);
+        self.conversion_rhs_allows_via_at = previous_allows_via;
+        self.conversion_postfix_enabled = previous_conversion_postfix_enabled;
+        let value = Box::new(value_result?);
+
+        if self.check(&TokenKind::ExitArrow) {
+            return Err(self.invalid_expression_error(DiagnosticId::RecoveryUsesExitArrow));
+        }
+        let via = self.parse_policy_clause()?;
+        if via.is_some() && self.check(&TokenKind::ExitArrow) {
+            return Err(self.invalid_expression_error(DiagnosticId::RecoveryUsesExitArrow));
+        }
+        let recovery = self.parse_inline_default()?;
+        if self.check(&TokenKind::UpTack) {
+            return Err(self.invalid_expression_error(DiagnosticId::DefaultRequiresFailable));
+        }
+        Ok((value, via, recovery))
     }
 
     /// Parse `< typeArgument (, typeArgument)* >` after the opening `<` has been consumed.

@@ -74,7 +74,7 @@ fn variant_constructions_use_the_token_keyword_with_and_without_fields() {
                 let mut writer = CodeWriter::new();
                 codegen.write_expr(&construction, &names, &VariantSurface(keyword), &mut writer);
                 let path = spelling.unwrap_or("Done");
-                let suffix = if with_fields { " { value = 1 }" } else { "" };
+                let suffix = if with_fields { " { value ← 1 }" } else { "" };
                 assert_eq!(writer.as_str(), format!("{keyword} {path}{suffix}"));
             }
         }

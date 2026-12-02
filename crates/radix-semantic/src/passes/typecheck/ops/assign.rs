@@ -291,7 +291,7 @@ impl TypeChecker<'_> {
     /// queue/stack elements and function signatures are among the unvisited edges.
     /// Thus `false` is this probe's result, not proof that every kind of inference
     /// state in an arbitrary type graph is resolved.
-    fn destination_type_has_inference_hole(&self, ty: TypeId) -> bool {
+    pub(in super::super) fn destination_type_has_inference_hole(&self, ty: TypeId) -> bool {
         let mut seen = FxHashSet::default();
         self.destination_type_has_inference_hole_inner(ty, &mut seen)
     }

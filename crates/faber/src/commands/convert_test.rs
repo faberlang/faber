@@ -295,8 +295,8 @@ main {
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn convert_generic_class_revalidates_constructor_fields() {
     let converted = convert_corpus_fixture_to_latin("reference/concept/generic-class/class.fab");
-    assert!(converted.contains("redde Pair<B, A> { a = ego.b, b = ego.a }"));
-    assert!(converted.contains("redde Box<T> { v = x }"));
+    assert!(converted.contains("redde Pair<B, A> { a ← ego.b, b ← ego.a }"));
+    assert!(converted.contains("redde Box<T> { v ← x }"));
 }
 
 #[test]
@@ -1311,7 +1311,7 @@ fn convert_round_trip_retains_named_conversion_fn_en_la_en() {
         "canonical en emit must keep the named conversion fn with its marker:\n{canonical_en}"
     );
     assert!(
-        canonical_en.contains("return variant Wrapped { payload = detail }"),
+        canonical_en.contains("return variant Wrapped { payload ← detail }"),
         "canonical en emit must keep the conversion body:\n{canonical_en}"
     );
     assert!(
@@ -1335,7 +1335,7 @@ fn convert_round_trip_retains_named_conversion_fn_en_la_en() {
         "la emit must keep the named conversion fn with its marker:\n{la_source}"
     );
     assert!(
-        la_source.contains("redde finge Wrapped { payload = detail }"),
+        la_source.contains("redde finge Wrapped { payload ← detail }"),
         "la emit must keep the conversion body:\n{la_source}"
     );
     assert!(

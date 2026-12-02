@@ -1,0 +1,63 @@
++++ toml
+term = "const-store-policy-folding"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "fixum_decl", "genus_decl", "genus_const_decl", "genus_field_decl", "type_annotation", "typed_constructor", "sit_decl", "incipit_stmt", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "Compile-time `=` initializers on `const` declarations and class field defaults apply destination `saturating` and `wrapping` store policies identically to runtime `←`."
+syntax = "const saturating<u8> K = 100 + 200"
+related = ["saturating", "wrapping", "trapping", "const"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# Unified compile-time `=` store-policy folding (saturating and wrapping)
+# =============================================================================
+
+const int BASE = 100
+const saturating<u8> SAT = BASE + 200
+const wrapping<u8> WRAP = BASE + 200
+const saturating<u8, 10 … 200> RANGED_SAT = 250
+const wrapping<u8, 10 ‥ 20> RANGED_WRAP = 25
+const saturating<f32, 0.0 … 1.0> CLAMPED_F32 = 2.5
+
+class Defaults {
+    const saturating<u8> CLASS_SAT = 100 + 200
+    const wrapping<u8> CLASS_WRAP = 100 + 200
+    mut saturating<u8> sat = 100 + 200
+    let wrapping<u8> wrap = 100 + 200
+    mut saturating<f32, 0.0 … 1.0> clamped = 2.5
+}
+
+main {
+    const saturating<u8> LOCAL_SAT = 100 + 200
+    const wrapping<u8> LOCAL_WRAP = 100 + 200
+    let Defaults d ← Defaults {}
+
+    print SAT
+    print WRAP
+    print RANGED_SAT
+    print RANGED_WRAP
+    print CLAMPED_F32
+    print Defaults.CLASS_SAT
+    print Defaults.CLASS_WRAP
+    print d.sat
+    print d.wrap
+    print d.clamped
+    print LOCAL_SAT
+    print LOCAL_WRAP
+}
+
++++ text stdout
+255
+44
+200
+15
+1.0
+255
+44
+255
+44
+1.0
+255
+44

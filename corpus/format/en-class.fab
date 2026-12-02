@@ -12,7 +12,7 @@ class Point {
 }
 
 fn make(int x, float y) → Point {
-    return Point { x = x, y = y }
+    return Point { x ← x, y ← y }
 }
 
 fn show() → string {

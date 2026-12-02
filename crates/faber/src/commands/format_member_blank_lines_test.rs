@@ -75,7 +75,7 @@ main {
 }
 
 main {
-    mut Point p ← Point { x = 1, y = 2, z = 3 }
+    mut Point p ← Point { x ← 1, y ← 2, z ← 3 }
     print p.doubled()
 }
 ";
@@ -94,7 +94,7 @@ fn class_fields_without_blank_lines_stay_tight() {
 }
 
 main {
-    mut Point p ← Point { x = 1, y = 2 }
+    mut Point p ← Point { x ← 1, y ← 2 }
     print p.doubled()
 }
 ";
@@ -126,7 +126,7 @@ main {
 }
 
 main {
-    mut Point p ← Point { x = 1 }
+    mut Point p ← Point { x ← 1 }
     print p.doubled()
 }
 ";
@@ -194,7 +194,7 @@ fn a_comment_between_members_keeps_its_own_blank_lines() {
 }
 
 main {
-    mut Point p ← Point { x = 1, y = 2 }
+    mut Point p ← Point { x ← 1, y ← 2 }
     print p.x
 }
 ";

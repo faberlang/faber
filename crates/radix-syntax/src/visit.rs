@@ -683,6 +683,9 @@ fn walk_object_expr<V: Visitor>(visitor: &mut V, obj: &ObjectExpr) {
         if let Some(value) = &field.value {
             visitor.visit_expr(value);
         }
+        if let Some(recovery) = &field.recovery {
+            visitor.visit_expr(recovery);
+        }
     }
 }
 
@@ -903,6 +906,9 @@ fn walk_finge_expr<V: Visitor>(visitor: &mut V, finge: &VariantExpr) {
     }
     for field in &finge.fields {
         visitor.visit_expr(&field.value);
+        if let Some(recovery) = &field.recovery {
+            visitor.visit_expr(recovery);
+        }
     }
     if let Some(cast) = &finge.cast {
         visitor.visit_type_expr(cast);

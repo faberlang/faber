@@ -564,10 +564,21 @@ fn row_17_generis_constant_must_fit() {
 }
 
 #[test]
-fn row_17_generis_constant_must_fit_whatever_the_policy() {
-    // A saturating or wrapping slot does not reduce an `=` constant.
-    assert_rejected("fixum saturatus<u8> W = 300\nincipit {\nnota W\n}\n");
-    assert_rejected("fixum modulus<u8> W = 300\nincipit {\nnota W\n}\n");
+fn row_17_generis_constant_applies_destination_policy() {
+    // Unified store-policy law (#5632): compile-time `=` applies `saturating`
+    // clamping and `wrapping` modular reduction identically to runtime `←`.
+    let (stores, result) = stores_of("fixum saturatus<u8> W = 300\nincipit {\nnota W\n}\n");
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        stores.is_empty(),
+        "module const folds away its implicit store"
+    );
+    let (stores, result) = stores_of("fixum modulus<u8> W = 300\nincipit {\nnota W\n}\n");
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    assert!(
+        stores.is_empty(),
+        "module const folds away its implicit store"
+    );
 }
 
 #[test]
@@ -969,5 +980,76 @@ fn a_local_size_witness_shadowing_a_size_parameter_is_a_different_witness() {
         kinds_en(source),
         vec![HirStoreKind::Declaration, HirStoreKind::Declaration],
         "the local witness shadows the size parameter, so the copy is checked"
+    );
+}
+
+#[test]
+fn class_field_defaults_and_const_members_apply_destination_store_policy() {
+    let source = "\
+class Box {
+    mut saturating<u8> sat = 100 + 200
+    let wrapping<u8> wrap = 100 + 200
+    const saturating<u8> K_SAT = 100 + 200
+    const wrapping<u8> K_WRAP = 100 + 200
+    mut saturating<f32, 0.0 … 1.0> clamped = 2.5
+}
+
+main {
+    let Box b ← Box {}
+    print b.sat
+    print b.wrap
+    print Box.K_SAT
+    print Box.K_WRAP
+    print b.clamped
+}
+";
+    assert!(kinds_en(source).is_empty());
+
+    // Trapping/bare defaults and saturating float NaN defaults remain compile errors.
+    let bad_trapping = "genus Bad {\n    varia u8 v = 300\n}\n";
+    assert_issue(bad_trapping, "store_constant_out_of_range");
+    let bad_nan = "genus BadNan {\n    varia saturatus<f32> v = nonnumerus\n}\n";
+    assert_issue(bad_nan, "store_constant_out_of_range");
+}
+
+#[test]
+fn runtime_field_construction_arrows_check_stores_and_conversions() {
+    let source = "\
+class Box {
+    let int a
+    let u8 b
+    let u16 c
+    let int d
+}
+
+union Res {
+    Ok { int v }
+}
+
+main {
+    let int n ← 7
+    let list<b8> raw ← |01 02|
+    let Box b ← Box { a ← n, b ↤ \"200\" ⊥ 0, c ↤ raw via be, d ↤ 3.9 via floor }
+    let Box inferred ← _ { a ← 1, b ↤ \"5\" ⊥ 0, c ← 3, d ← 4 }
+    let record<x: int, y: u8> r ← { x ← 1, y ↤ \"42\" ⊥ 0 }
+    let Res ok ← variant Ok { v ↤ \"99\" ⊥ 0 }
+    print b.a
+    print inferred.b
+    print r.y
+    print ok
+}
+";
+    let _ = stores_of_en(source);
+
+    // Bare untyped `{ v ↤ "42" ⊥ 0 }` has no concrete destination type for `↤`.
+    assert_issue(
+        "incipit {\n    sit _ r ← { v ↤ \"42\" ⊥ 0 }\n    nota r\n}\n",
+        "conversio_assign_inference_hole_destination",
+    );
+
+    // Unhandled failable `↤` in a construction field outside `main` requires a handler.
+    assert_issue(
+        "genus Box {\n    sit numerus v\n}\nfunctio f(textus s) → Box {\n    redde Box { v ↤ s }\n}\n",
+        "failable_conversio_requires_handler",
     );
 }

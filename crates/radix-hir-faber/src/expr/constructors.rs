@@ -111,7 +111,7 @@ impl crate::FaberCodegen<'_> {
         writer.write("]");
     }
 
-    /// Emit a struct literal `Name { field = value, ... }`.
+    /// Emit a struct literal `Name { field ← value, ... }`.
     pub(super) fn write_struct_expr<S: KeywordSurface>(
         &self,
         def_id: DefId,
@@ -136,8 +136,7 @@ impl crate::FaberCodegen<'_> {
                 writer.write(", ");
             }
             writer.write(&self.symbol_to_string(*field_name));
-            writer.write(" = ");
-            self.write_expr_env(value, env, writer);
+            self.write_runtime_field_value(value, env.names, env.surface, writer);
         }
         writer.write(" }");
     }

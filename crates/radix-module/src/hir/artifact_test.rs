@@ -2668,6 +2668,79 @@ fn conversion_assign_fhir_artifact_round_trip_preserves_operator() {
     );
 }
 
+#[test]
+fn field_construction_arrows_survive_fhir_roundtrip_and_canonicalize_legacy_eq() {
+    let source = "\
+@ annotation { target = fn }
+class Tag {
+    let int level
+}
+
+class Box {
+    let int a
+    let int b
+    let u16 c
+}
+
+union Res {
+    Ok { int v }
+}
+
+@ Tag { level = 1 }
+fn build(int x, list<b8> raw) → Box {
+    let Box legacy ← Box { a = x, b ↤ \"42\" ⊥ 0, c ↤ raw via be }
+    let Res ok ← variant Ok { v ↤ \"7\" ⊥ 0 }
+    print ok
+    return legacy
+}
+";
+    let en = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+        .expect("load English locale pack");
+    let session = crate::driver::Session::new(crate::driver::Config::default().with_locale_pack(en.clone()));
+    let unit = crate::driver::analyze_source(&session, "field-arrows.fab", source, AnalyzeRequest::default())
+        .expect("analyze field construction arrows fixture");
+
+    let surface = crate::locale::KeywordSurface::new(&en);
+
+    let mut artifact = build_artifact_from_unit(&unit);
+    crate::hir::presentation_witness::normalize_presentation_witnesses(
+        &artifact.hir,
+        &mut artifact.presentation,
+        &unit.types,
+    );
+    let bytes = postcard::to_allocvec(&artifact).expect("serialize field arrows artifact");
+    let loaded = load_fhir(&bytes).expect("load_fhir validates field arrows artifact");
+
+    use crate::codegen::{Target, generate_from_analyzed};
+    let crate::Output::Faber(faber) =
+        generate_from_analyzed(Target::HirFaber, &loaded, &surface).expect("faber re-emit")
+    else {
+        panic!("expected faber output");
+    };
+    assert!(
+        faber.code.contains("@ annotation { target = functio }"),
+        "compile-time annotation metadata keeps `=`:\n{}",
+        faber.code
+    );
+    assert!(
+        faber.code.contains("@ Tag { level = 1 }"),
+        "compile-time annotation application keeps `=`:\n{}",
+        faber.code
+    );
+    assert!(
+        faber
+            .code
+            .contains("Box { a ← x, b ↤ \"42\" ⊥ 0, c ↤ raw via be }"),
+        "runtime struct construction emits canonical `←` and `↤` (with `via` and `⊥`):\n{}",
+        faber.code
+    );
+    assert!(
+        faber.code.contains("variant Ok { v ↤ \"7\" ⊥ 0 }"),
+        "runtime variant construction emits canonical `↤`:\n{}",
+        faber.code
+    );
+}
+
 // EOT-1 baseline: the current artifact loader remains a clean round-trip
 // boundary while selective imports and transfer are still absent from the
 // source/HIR contract. The positive source fixture is owned by the later EOT

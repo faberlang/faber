@@ -11,7 +11,7 @@ genus Punctum {
 }
 
 functio structa(numerus x) → Punctum {
-    redde Punctum { x = x }
+    redde Punctum { x ← x }
 }
 
 functio narra() → textus {

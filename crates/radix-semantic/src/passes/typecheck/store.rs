@@ -374,6 +374,9 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        if let Some(ty) = self.check_field_conversion_assign(expr, slot_ty) {
+            return ty;
+        }
         // A slot that is still an inference variable is a generic witness or
         // an open `_`, not a declared type: it binds instead of narrowing.
         // Only a reassignment reaches a `_` slot after its type is settled.
@@ -405,10 +408,73 @@ impl TypeChecker<'_> {
         if let Some(ty) = self.constant_store(expr, slot_ty, site) {
             return ty;
         }
+        if let Some(ty) = self.constant_float_store(expr, slot_ty, site) {
+            return ty;
+        }
         self.store_state.pending = Some(site);
         let ty = self.check_expr_with_expected(expr, Some(slot_ty));
         self.store_state.pending = None;
         ty
+    }
+
+    /// Type-check a conversion-directed construction field initializer
+    /// (`field ↤ expr [via ...] [⊥ ...]`) by filling the placeholder target
+    /// with the resolved destination field type and routing through `check_conversion`.
+    pub(super) fn check_field_conversion_assign(
+        &mut self,
+        expr: &mut HirExpression,
+        slot_ty: TypeId,
+    ) -> Option<TypeId> {
+        if !self.field_conversion_assigns.contains(&expr.id) {
+            return None;
+        }
+        let span = expr.span;
+        let HirExpressionKind::Conversion {
+            source,
+            target,
+            params,
+            recovery,
+            route,
+            ..
+        } = &mut expr.kind
+        else {
+            return None;
+        };
+        let target_resolved = self.resolve_inferred_type(slot_ty);
+        if target_resolved == self.error_type {
+            self.check_expr(source);
+            if let Some(fallback) = recovery.as_deref_mut() {
+                self.check_expr(fallback);
+            }
+            expr.ty = Some(self.error_type);
+            return Some(self.error_type);
+        }
+        if self.destination_type_has_inference_hole(target_resolved) {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                super::ops::ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                span,
+            );
+            self.check_expr(source);
+            if let Some(fallback) = recovery.as_deref_mut() {
+                self.check_expr(fallback);
+            }
+            expr.ty = Some(self.error_type);
+            return Some(self.error_type);
+        }
+        *target = HirConversionTarget::Type(slot_ty);
+        let result_ty = self.check_conversion_with_id(
+            expr.id,
+            source,
+            target,
+            params,
+            recovery.as_deref_mut(),
+            route,
+            false,
+            span,
+        );
+        expr.ty = Some(result_ty);
+        Some(result_ty)
     }
 
     /// Check `expr` on its own type, then apply the store rule: a constant is
@@ -426,8 +492,14 @@ impl TypeChecker<'_> {
         slot_ty: TypeId,
         site: StoreSite,
     ) -> TypeId {
+        if let Some(ty) = self.check_field_conversion_assign(expr, slot_ty) {
+            return ty;
+        }
         if self.is_declared_slot(slot_ty) {
             if let Some(ty) = self.constant_store(expr, slot_ty, site) {
+                return ty;
+            }
+            if let Some(ty) = self.constant_float_store(expr, slot_ty, site) {
                 return ty;
             }
             let ty = self.check_expr(expr);
@@ -1146,6 +1218,13 @@ impl TypeChecker<'_> {
                 return Some(target);
             }
             if self.is_plain_float(ty) {
+                if let Some((radix_types::FloatPolicy::Saturating, ..)) =
+                    self.types.ranged_float_parts(target)
+                    && self.numeric_shape(ty).map(|shape| shape.width)
+                        == self.numeric_shape(target).map(|shape| shape.width)
+                {
+                    return Some(target);
+                }
                 let origin = self.trapping_float_origin(expr)?;
                 return self.types.equals(origin, target_base).then_some(target);
             }
@@ -1561,7 +1640,7 @@ impl TypeChecker<'_> {
         {
             return self.fold_word_slot_constant(expr, value, slot_int_ty, slot);
         }
-        if site.compile_time || slot.family == IntFamily::Plain {
+        if slot.family == IntFamily::Plain {
             self.check_const_operand(expr);
             self.errors.push(
                 SemanticError::from_id(
@@ -1575,12 +1654,21 @@ impl TypeChecker<'_> {
             expr.ty = Some(slot_int_ty);
             return Some(slot_int_ty);
         }
-        // `←` into a `wrapping` or `saturating` slot: the constant follows the
-        // slot's policy. A value outside every 64-bit carrier has nothing to
-        // convert from, so the policy is applied here, exactly.
-        if !exact
-            .to_i128()
-            .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
+        // `saturating` or `wrapping` slot (compile-time `=` and runtime `←`
+        // share the same destination store-policy law):
+        // - Outside the 64-bit carrier, or for compile-time field defaults /
+        //   class `const` members on non-source-preserving targets, fold the
+        //   policy directly to the target literal.
+        // - Otherwise wrap in an implicit store so `statics` folds module/local
+        //   `const` declarations while preserving `statica.authored`, and runtime
+        //   stores / `faber format` keep the authored tree.
+        let fold_field_default = site.compile_time
+            && site.kind == HirStoreKind::Field
+            && !self.config.preserves_authored_hir();
+        if fold_field_default
+            || !exact
+                .to_i128()
+                .is_some_and(|v| radix_types::numeric_range::fits_container((v, v)))
         {
             let applied = Self::apply_slot_policy(&exact, slot);
             return self.rewrite_as_slot_literal(expr, applied, slot_int_ty);
@@ -1588,6 +1676,142 @@ impl TypeChecker<'_> {
         // It is checked as a plain `int` and wrapped.
         let ty = self.check_const_operand(expr);
         Some(self.wrap_implicit_store(expr, ty, slot_int_ty, site))
+    }
+
+    /// Compile-time half of the store rule for a constant in a `trapping` or
+    /// `saturating` binary float slot (`const` declarations and field defaults).
+    ///
+    /// Rejects `NaN` (under both `trapping` and `saturating`) and any `trapping`
+    /// out-of-range or non-finite constant with `SEM010:store_constant_out_of_range`.
+    /// Clamps `saturating` overflow / `±∞` / out-of-range constants at compile time.
+    fn constant_float_store(
+        &mut self,
+        expr: &mut HirExpression,
+        slot_ty: TypeId,
+        site: StoreSite,
+    ) -> Option<TypeId> {
+        if !site.compile_time {
+            return None;
+        }
+        let slot_float_ty = self.trapping_float_slot(slot_ty)?;
+        let value = Self::const_float_exact(expr)?;
+        let verdict =
+            crate::passes::statics::apply_float_store_policy(self.types, slot_float_ty, value)?;
+        match verdict {
+            Err(slot_spelling) => {
+                let bare_ty = self
+                    .numeric_shape(slot_float_ty)
+                    .and_then(|s| s.width)
+                    .map_or(slot_float_ty, |w| self.bare_float_type(w));
+                self.check_expr_with_expected(expr, Some(bare_ty));
+                let value_text = if value.is_nan() {
+                    "NaN".to_owned()
+                } else if value.is_infinite() {
+                    if value.is_sign_negative() {
+                        "-∞".to_owned()
+                    } else {
+                        "∞".to_owned()
+                    }
+                } else {
+                    value.to_string()
+                };
+                self.errors.push(
+                    SemanticError::from_id(
+                        radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
+                        SemanticErrorKind::TypeMismatch,
+                        expr.span,
+                    )
+                    .with_arg("value", value_text)
+                    .with_arg("slot", slot_spelling),
+                );
+                expr.ty = Some(slot_float_ty);
+                Some(slot_float_ty)
+            }
+            Ok(folded) => {
+                let fold_field_default =
+                    site.kind == HirStoreKind::Field && !self.config.preserves_authored_hir();
+                if fold_field_default {
+                    return Some(self.rewrite_as_float_slot_literal(expr, folded, slot_float_ty));
+                }
+                if value.is_infinite() || folded.to_bits() != value.to_bits() {
+                    let bare_ty = self
+                        .numeric_shape(slot_float_ty)
+                        .and_then(|s| s.width)
+                        .map_or(slot_float_ty, |w| self.bare_float_type(w));
+                    let ty = self.check_expr_with_expected(expr, Some(bare_ty));
+                    return Some(self.wrap_implicit_store(expr, ty, slot_float_ty, site));
+                }
+                None
+            }
+        }
+    }
+
+    /// Evaluate a literal-only float expression tree to an `f64` carrier for
+    /// compile-time `=` policy checking (`trapping`/`saturating` floats).
+    fn const_float_exact(expr: &HirExpression) -> Option<f64> {
+        match &expr.kind {
+            HirExpressionKind::Literal(
+                HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+            ) => Some(*v),
+            HirExpressionKind::Literal(HirLiteral::Infinity) => Some(f64::INFINITY),
+            HirExpressionKind::Literal(HirLiteral::NaN) => Some(f64::NAN),
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => {
+                Some(-Self::const_float_exact(inner)?)
+            }
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let a = Self::const_float_exact(lhs)?;
+                let b = Self::const_float_exact(rhs)?;
+                match op {
+                    radix_hir::HirBinOp::Add => Some(a + b),
+                    radix_hir::HirBinOp::Sub => Some(a - b),
+                    radix_hir::HirBinOp::Mul => Some(a * b),
+                    radix_hir::HirBinOp::Div | radix_hir::HirBinOp::TrueDiv => Some(a / b),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Replace a constant float expression by the literal of `value`, typed as `slot_ty`.
+    fn rewrite_as_float_slot_literal(
+        &mut self,
+        expr: &mut HirExpression,
+        value: f64,
+        slot_ty: TypeId,
+    ) -> TypeId {
+        let span = expr.span;
+        expr.kind = if value.is_nan() {
+            HirExpressionKind::Literal(HirLiteral::NaN)
+        } else if value.is_infinite() {
+            if value.is_sign_negative() {
+                HirExpressionKind::Unary(
+                    radix_hir::HirUnOp::Neg,
+                    Box::new(HirExpression {
+                        id: self.fresh_hir_id(),
+                        kind: HirExpressionKind::Literal(HirLiteral::Infinity),
+                        ty: Some(slot_ty),
+                        span,
+                    }),
+                )
+            } else {
+                HirExpressionKind::Literal(HirLiteral::Infinity)
+            }
+        } else if value.is_sign_negative() {
+            HirExpressionKind::Unary(
+                radix_hir::HirUnOp::Neg,
+                Box::new(HirExpression {
+                    id: self.fresh_hir_id(),
+                    kind: HirExpressionKind::Literal(HirLiteral::Float(-value)),
+                    ty: Some(slot_ty),
+                    span,
+                }),
+            )
+        } else {
+            HirExpressionKind::Literal(HirLiteral::Float(value))
+        };
+        expr.ty = Some(slot_ty);
+        slot_ty
     }
 
     /// Apply a word slot's inclusive range policy to an arbitrary-precision constant.

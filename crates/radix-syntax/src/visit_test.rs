@@ -783,12 +783,18 @@ fn visitor_walks_assignment_recovery_and_object_sources() {
             fields: vec![
                 crate::ObjectField {
                     key: crate::ObjectKey::Computed(Box::new(lit_expr(5))),
+                    op: Some(crate::FieldInitOp::Assign),
                     value: Some(Box::new(lit_expr(6))),
+                    via: None,
+                    recovery: None,
                     span: Span::new(0, 1),
                 },
                 crate::ObjectField {
                     key: crate::ObjectKey::Spread(Box::new(lit_expr(7))),
+                    op: None,
                     value: None,
+                    via: None,
+                    recovery: None,
                     span: Span::new(0, 1),
                 },
             ],

@@ -257,6 +257,7 @@ fn witness_bitflags_keep_every_flag_bit_independent() {
         ExprWitnessFlags::NUMERIC_TWIN,
         ExprWitnessFlags::EMPTY_DENSE,
         ExprWitnessFlags::INFERRED_CONSTRUCTOR,
+        ExprWitnessFlags::FIELD_CONVERSION_ASSIGN,
     ];
     for mask in 0u16..(1u16 << expr_bits.len()) {
         let mut flags = ExprWitnessFlags::default();

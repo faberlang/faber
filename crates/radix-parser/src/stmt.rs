@@ -95,7 +95,7 @@ impl Parser {
     ///
     /// Each catch belongs to the immediately preceding branch, not the whole chain.
     fn parse_if_tail(&mut self) -> Result<IfStmt, ParseError> {
-        let cond = Box::new(self.parse_expression()?);
+        let cond = Box::new(self.parse_expression_before_block()?);
         let then = self.parse_then_body()?;
         let catch = self.try_parse_catch_stmt()?;
 
@@ -213,7 +213,7 @@ impl Parser {
     pub(super) fn parse_while_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Dum)?;
 
-        let cond = Box::new(self.parse_expression()?);
+        let cond = Box::new(self.parse_expression_before_block()?);
         let body = self.parse_then_body()?;
         let catch = self.try_parse_catch_stmt()?;
 
@@ -312,7 +312,7 @@ impl Parser {
             if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
                 let kw_span = self.current_span();
                 self.advance();
-                let cond = self.parse_expression()?;
+                let cond = self.parse_expression_before_block()?;
                 if filter.is_some() {
                     self.errors.push(ParseError::from_id(
                         DiagnosticId::ForLoopUntilAfterFilter,
@@ -330,7 +330,7 @@ impl Parser {
                 }
             } else if self.eat_keyword_ident(TokenKind::Si) {
                 let kw_span = self.previous_span();
-                let cond = self.parse_expression()?;
+                let cond = self.parse_expression_before_block()?;
                 if filter.is_some() {
                     self.errors.push(ParseError::from_id(
                         DiagnosticId::ForLoopDuplicateFilter,
@@ -354,11 +354,11 @@ impl Parser {
         let mut filters = Vec::new();
         loop {
             if self.eat_keyword_ident(TokenKind::Si) {
-                filters.push(self.parse_expression()?);
+                filters.push(self.parse_expression_before_block()?);
             } else if self.is_keyword_key(radix_lexer::KeywordId::Donec) {
                 let kw_span = self.current_span();
                 self.advance();
-                self.parse_expression()?;
+                self.parse_expression_before_block()?;
                 self.errors.push(ParseError::from_id(
                     DiagnosticId::ReduceUntilRefused,
                     ParseErrorKind::Expected,
@@ -422,9 +422,9 @@ impl Parser {
                     return Err(error);
                 }
                 let first_source = if unbounded_range_clause {
-                    self.parse_unbounded_range(false)?
+                    self.with_block_brace_barred(|p| p.parse_unbounded_range(false))?
                 } else if implied_range_clause {
-                    self.parse_implied_range(false)?
+                    self.with_block_brace_barred(|p| p.parse_implied_range(false))?
                 } else {
                     self.parse_for_source()?
                 };
@@ -433,7 +433,7 @@ impl Parser {
                     let source = if self.check_keyword_ident(TokenKind::Ante)
                         || self.check_keyword_ident(TokenKind::Usque)
                     {
-                        self.parse_implied_range(false)?
+                        self.with_block_brace_barred(|p| p.parse_implied_range(false))?
                     } else {
                         self.parse_for_source()?
                     };
@@ -554,7 +554,9 @@ impl Parser {
                                 // context; reserve empty braces for this loop's body.
                                 let previous_sort_bar = self.sort_body_barred_at;
                                 self.sort_body_barred_at = Some(self.expression_contexts);
-                                let tail = self.parse_conversion_tail(arrow_span);
+                                let tail = self.with_block_brace_barred(|p| {
+                                    p.parse_conversion_tail(arrow_span)
+                                });
                                 self.sort_body_barred_at = previous_sort_bar;
                                 Some(tail?)
                             }
@@ -620,7 +622,7 @@ impl Parser {
         let previous_sort_bar = self.sort_body_barred_at;
         let barrier = self.expression_contexts.saturating_add(1);
         self.sort_body_barred_at = Some(barrier);
-        let result = self.parse_expression();
+        let result = self.parse_expression_before_block();
         self.sort_body_barred_at = previous_sort_bar;
         result
     }
@@ -661,7 +663,7 @@ impl Parser {
     pub(super) fn parse_switch_stmt(&mut self) -> Result<StmtKind, ParseError> {
         self.expect_keyword_ident(TokenKind::Elige)?;
 
-        let expr = Box::new(self.parse_expression()?);
+        let expr = Box::new(self.parse_expression_before_block()?);
 
         self.expect_issue(&TokenKind::LBrace, DiagnosticId::SwitchBodyStart)?;
 
@@ -671,9 +673,9 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             if self.eat_keyword_ident(TokenKind::Casu) {
                 let start = self.current_span();
-                let mut values = vec![self.parse_expression()?];
+                let mut values = vec![self.parse_expression_before_block()?];
                 while self.eat(&TokenKind::Comma) {
-                    values.push(self.parse_expression()?);
+                    values.push(self.parse_expression_before_block()?);
                 }
                 let body = self.parse_then_body()?;
                 let span = start.merge(self.previous_span());
@@ -841,7 +843,7 @@ impl Parser {
             }
             self.restore(checkpoint);
         }
-        let expr = self.parse_expression()?;
+        let expr = self.parse_expression_before_block()?;
         self.errors.push(ParseError::from_id(
             DiagnosticId::MatchSubjectNotPath,
             ParseErrorKind::StatementInvalid,
@@ -925,7 +927,7 @@ impl Parser {
         while !self.check(&TokenKind::RBrace) && !self.is_at_end() {
             self.expect_keyword_ident(TokenKind::Si)?;
             let start = self.current_span();
-            let cond = Box::new(self.parse_expression()?);
+            let cond = Box::new(self.parse_expression_before_block()?);
             let body = self.parse_then_body()?;
             let span = start.merge(self.previous_span());
             clauses.push(GuardClause { cond, body, span });

@@ -2511,3 +2511,107 @@ fn square_comparison_glyphs_parse_at_comparison_precedence() {
     assert!(matches!(eq_expr.lhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::SquareBelow));
     assert!(matches!(eq_expr.rhs.kind, ExprKind::Binary(ref b) if b.op == BinOp::SquareAboveEq));
 }
+
+#[test]
+fn field_init_admits_assign_conversion_and_legacy_eq_across_constructors() {
+    use radix_syntax::FieldInitOp;
+
+    // Struct/typed constructor with `←`, `↤` (+ `via` / `⊥`), and legacy `=`.
+    let parsed = parse_ok_la(
+        "sit _ b ← Box { a ← 1, b ↤ \"300\" ⊥ 0, c ↤ raw via be, d ↤ f via trunc ⊥ 0, e = 5 }",
+    );
+    let StmtKind::Var(var) = &parsed.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected var binding");
+    };
+    let ExprKind::Ascribe(verte) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected typed constructor");
+    };
+    let ExprKind::Object(obj) = &verte.expr.kind else {
+        panic!("expected object fields");
+    };
+    assert_eq!(obj.fields.len(), 5);
+    assert_eq!(obj.fields[0].op, Some(FieldInitOp::Assign));
+    assert!(obj.fields[0].via.is_none() && obj.fields[0].recovery.is_none());
+    assert_eq!(obj.fields[1].op, Some(FieldInitOp::ConversionAssign));
+    assert!(obj.fields[1].via.is_none() && obj.fields[1].recovery.is_some());
+    assert_eq!(obj.fields[2].op, Some(FieldInitOp::ConversionAssign));
+    assert!(obj.fields[2].via.is_some() && obj.fields[2].recovery.is_none());
+    assert_eq!(obj.fields[3].op, Some(FieldInitOp::ConversionAssign));
+    assert!(obj.fields[3].via.is_some() && obj.fields[3].recovery.is_some());
+    assert_eq!(obj.fields[4].op, Some(FieldInitOp::LegacyEq));
+
+    // Variant constructor with `←`, `↤` (+ `via` / `⊥`), and legacy `=`.
+    let variant =
+        parse_ok_la("sit _ v ← finge Ok { a ← 1, b ↤ \"42\" ⊥ 0, c ↤ raw via le, d = 4 }");
+    let StmtKind::Var(var) = &variant.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected var binding");
+    };
+    let ExprKind::Variant(finge) = &var.init.as_deref().unwrap().kind else {
+        panic!("expected variant constructor");
+    };
+    assert_eq!(finge.fields.len(), 4);
+    assert_eq!(finge.fields[0].op, FieldInitOp::Assign);
+    assert_eq!(finge.fields[1].op, FieldInitOp::ConversionAssign);
+    assert!(finge.fields[1].recovery.is_some());
+    assert_eq!(finge.fields[2].op, FieldInitOp::ConversionAssign);
+    assert!(finge.fields[2].via.is_some());
+    assert_eq!(finge.fields[3].op, FieldInitOp::LegacyEq);
+
+    // Bare and inferred field literals admit `←` and `↤`.
+    for src in [
+        "sit _ r ← { x ← 1, y ↤ \"2\" ⊥ 0 }",
+        "sit _ r ← _ { x ← 1, y ↤ \"2\" ⊥ 0 }",
+    ] {
+        let bare = parse_ok_la(src);
+        let StmtKind::Var(var) = &bare.program.as_ref().unwrap().statements[0].kind else {
+            panic!("expected var binding for {src}");
+        };
+        let ExprKind::Ascribe(verte) = &var.init.as_deref().unwrap().kind else {
+            panic!("expected inferred constructor for {src}");
+        };
+        let ExprKind::Object(obj) = &verte.expr.kind else {
+            panic!("expected object fields for {src}");
+        };
+        assert_eq!(obj.fields[0].op, Some(FieldInitOp::Assign));
+        assert_eq!(obj.fields[1].op, Some(FieldInitOp::ConversionAssign));
+        assert!(obj.fields[1].recovery.is_some());
+    }
+}
+
+#[test]
+fn statement_blocks_starting_with_arrow_assign_do_not_parse_as_typed_constructors() {
+    let source = "\
+incipit {
+    si cond {
+        x ← 1
+    }
+    si a.b {
+        y ↤ \"2\" ⊥ 0
+    }
+    dum running {
+        z ← z + 1
+    }
+    itera ex xs {
+        w ← 1
+    }
+    elige tag {
+        casu a {
+            q ← 2
+        }
+    }
+}
+";
+    let parsed = parse_ok_la(source);
+    let StmtKind::Entry(entry) = &parsed.program.as_ref().unwrap().statements[0].kind else {
+        panic!("expected entry block");
+    };
+    let radix_syntax::IfBody::Block(body) = &entry.body else {
+        panic!("expected block body");
+    };
+    assert_eq!(body.statements.len(), 5);
+    assert!(matches!(body.statements[0].kind, StmtKind::If(_)));
+    assert!(matches!(body.statements[1].kind, StmtKind::If(_)));
+    assert!(matches!(body.statements[2].kind, StmtKind::While(_)));
+    assert!(matches!(body.statements[3].kind, StmtKind::For(_)));
+    assert!(matches!(body.statements[4].kind, StmtKind::Switch(_)));
+}

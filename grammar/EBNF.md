@@ -517,7 +517,7 @@ typed_constructor ::= type_annotation '{' field_list? '}' construction_source? |
 # [253] field_list
 field_list ::= field_init (',' field_init)*
 # [254] field_init
-field_init ::= (field_key '=' expression) | IDENTIFIER
+field_init ::= (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
 # [255] field_key
 field_key ::= IDENTIFIER | STRING | '[' expression ']'
 # [256] construction_source

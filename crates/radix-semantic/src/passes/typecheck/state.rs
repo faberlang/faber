@@ -1113,6 +1113,12 @@ pub(crate) struct CheckerConfig<'a> {
 }
 
 impl CheckerConfig<'_> {
+    /// Whether the configured target preserves authored expressions (Faber/FHIR).
+    #[must_use]
+    pub(crate) const fn preserves_authored_hir(&self) -> bool {
+        crate::PassConfig::target_preserves_authored_hir(self.target)
+    }
+
     /// Default configuration for `target` with backend checks enabled and no locale/source.
     #[must_use]
     pub(crate) const fn for_target(target: Target) -> Self {

@@ -219,6 +219,11 @@ pub struct Parser {
     /// belongs to an enclosing conversion assignment (`↤` / `↞`) or conversion
     /// target (`↦`), rather than being a disallowed trailing policy on a call.
     conversion_rhs_allows_via_at: Option<u32>,
+    /// Expression-context depth at which `Ident { ... }` / `path { ... }` may
+    /// not claim `{` as a typed construction literal because `{` introduces the
+    /// enclosing statement's body block (`if`, `while`, `for`, `switch`, `guard`).
+    /// Parenthesized expressions open a deeper context and stay unrestricted.
+    block_brace_barred_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
     /// body.
@@ -507,6 +512,7 @@ impl Parser {
             conversion_postfix_enabled: true,
             sort_body_barred_at: None,
             conversion_rhs_allows_via_at: None,
+            block_brace_barred_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,
             budget_exhausted: false,

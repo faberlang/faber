@@ -589,6 +589,24 @@ impl TypeChecker<'_> {
         let mut fields = Vec::with_capacity(named.len());
         let mut seen = Vec::with_capacity(named.len());
         for (name, value) in named {
+            if self.field_conversion_assigns.contains(&value.id) {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    super::ops::ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION,
+                    value.span,
+                );
+                if let HirExpressionKind::Conversion {
+                    source, recovery, ..
+                } = &mut value.kind
+                {
+                    self.check_expr(source);
+                    if let Some(fallback) = recovery {
+                        self.check_expr(fallback);
+                    }
+                }
+                value.ty = Some(self.error_type);
+                return Some(self.error_type);
+            }
             let checked = self.check_expr(value);
             let value_ty = self.resolve_inferred_type(checked);
             if self.is_infer(value_ty) {

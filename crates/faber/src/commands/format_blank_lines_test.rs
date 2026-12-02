@@ -133,7 +133,7 @@ fn match_statements_are_blocks_but_value_conditionals_stay_inline() {
     let source = "union Choice {\n    A {\n        int n\n    },\n    B\n}\n\nmain {\n    let Choice first ← variant A { n = 1 } ∷ Choice\n    match first {\n        case A let n { print n }\n        case B { print 2 }\n    }\n    let int number ← true ✓ 1 ✗ 2\n    print number\n}\n";
     let formatted = format_idempotent(source);
     assert!(
-        formatted.contains("let Choice first ← variant A { n = 1 } ∷ Choice\n\n    match first {"),
+        formatted.contains("let Choice first ← variant A { n ← 1 } ∷ Choice\n\n    match first {"),
         "{formatted}"
     );
     assert!(

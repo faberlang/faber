@@ -282,7 +282,7 @@ fn expression_item_lists_emit_between_only() {
     };
     assert_eq!(
         render_expr(&FaberCodegen::new(&types, &interner), &typed_object),
-        "def_10 { a = 1, b = 2, c = 3 }"
+        "def_10 { a ← 1, b ← 2, c ← 3 }"
     );
 
     let json = HirExpression {
@@ -509,7 +509,7 @@ fn expression_item_lists_emit_between_only() {
         .mark(DefId(30), crate::state::ModuleDefFlags::VARIANT_DEF);
     assert_eq!(
         render_expr(&finge_codegen, &finge),
-        "finge def_30 { x = 1, y = 2 }"
+        "finge def_30 { x ← 1, y ← 2 }"
     );
 
     let discerne = HirExpression {
@@ -528,13 +528,13 @@ fn expression_item_lists_emit_between_only() {
     for output in [
         "0 ∇ [1, 2, 3]",
         "[1, 2, 3]",
-        "def_10 { a = 1, b = 2, c = 3 }",
+        "def_10 { a ← 1, b ← 2, c ← 3 }",
         "{ \"a\": 1, \"b\": 2 }",
         "def_20(1, 2)",
         "[1, 2, 3]",
         "nota 1, 2, 3",
         "scriptum(\"message\", 1, 2)",
-        "finge def_30 { x = 1, y = 2 }",
+        "finge def_30 { x ← 1, y ← 2 }",
     ] {
         assert_no_trailing_separator(output);
     }

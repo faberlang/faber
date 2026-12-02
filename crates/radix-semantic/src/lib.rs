@@ -568,12 +568,26 @@ pub struct PassConfig {
 }
 
 impl PassConfig {
+    /// Whether `target` is a source-preserving one (Faber re-emit, FHIR
+    /// serialization) that keeps authored expressions intact.
+    #[must_use]
+    pub const fn target_preserves_authored_hir(target: Target) -> bool {
+        matches!(target, Target::HirFaber | Target::HirFhir)
+    }
+
+    /// Whether the target is a source-preserving one (Faber re-emit, FHIR
+    /// serialization) that keeps authored expressions intact.
+    #[must_use]
+    pub fn preserves_authored_hir(&self) -> bool {
+        Self::target_preserves_authored_hir(self.target)
+    }
+
     /// Whether analysis folds literal-only float expressions: on unless the
     /// caller opted out or the target is a source-preserving one (Faber
     /// re-emit, FHIR serialization), which keep the author's expression.
     #[must_use]
     pub fn folds_literal_floats(&self) -> bool {
-        self.fold_literal_floats && !matches!(self.target, Target::HirFaber | Target::HirFhir)
+        self.fold_literal_floats && !self.preserves_authored_hir()
     }
 
     /// Construct the shared-analysis baseline with no import or source context.
@@ -1033,9 +1047,15 @@ pub fn analyze_with_cli(
     // top-level stores are rejected instead of becoming implicit runtime state.
     diagnostics.extend(passes::statics::reject_top_level_bindings(&hir, interner));
     if !diagnostics.iter().any(SemanticError::is_error) {
-        diagnostics.extend(passes::statics::fold_with_imports(
-            &mut hir, &types, interner, &resolver,
-        ));
+        diagnostics.extend(
+            passes::statics::fold_with_imports_preserving_field_defaults(
+                &mut hir,
+                &types,
+                interner,
+                &resolver,
+                config.preserves_authored_hir(),
+            ),
+        );
         // Local constants share the evaluator so they obey the same static
         // expression policy as module constants.
         if !diagnostics.iter().any(SemanticError::is_error) {

@@ -89,6 +89,6 @@ fn struct_instance_nonempty_gets_inner_brace_spaces() {
     let fields = vec![ctx.field("position", lit(0)), ctx.field("context", lit(0))];
     assert_eq!(
         ctx.render(&expr(HirExpressionKind::Struct(def_id, fields))),
-        "Session { position = 0, context = 0 }"
+        "Session { position ← 0, context ← 0 }"
     );
 }

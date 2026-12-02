@@ -403,6 +403,9 @@ fn resolve_finge_expr(
     resolve_variant_path(resolver, &finge.variant, errors);
     for field in &finge.fields {
         resolve_expr(resolver, interner, &field.value, errors);
+        if let Some(recovery) = &field.recovery {
+            resolve_expr(resolver, interner, recovery, errors);
+        }
     }
     if let Some(cast) = &finge.cast {
         resolve_type_expr(resolver, interner, cast, errors);
@@ -622,6 +625,9 @@ fn resolve_object_expr(
         }
         if let Some(value) = &field.value {
             resolve_expr(resolver, interner, value, errors);
+        }
+        if let Some(recovery) = &field.recovery {
+            resolve_expr(resolver, interner, recovery, errors);
         }
     }
 }

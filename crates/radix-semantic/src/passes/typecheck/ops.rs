@@ -72,7 +72,7 @@ const NUMERIC_VALUE_EQUALITY_OPERANDS_REQUIRED: &str = "numeric_value_equality_o
 /// Conversion-assignment issue for an enum route that its HIR node cannot retain.
 const ISSUE_CONVERSION_ASSIGN_ROUTE_UNSUPPORTED: &str = "conversio_assign_route_unsupported";
 /// Conversion-assignment issue when the destination probe finds a monomorphic hole.
-const ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
+pub(super) const ISSUE_CONVERSION_ASSIGN_INFERENCE_HOLE_DESTINATION: &str =
     "conversio_assign_inference_hole_destination";
 
 // Scalar and lifted paths share these issue keys to report the same failed contract.

@@ -504,3 +504,187 @@ fn const_set_with_non_constant_element_is_rejected() {
         "constant_initializer_not_constant",
     );
 }
+
+#[test]
+fn const_saturating_and_wrapping_integer_fold_at_compile_time() {
+    use crate::file_interface::InterfaceConstValue;
+
+    let (sat, _) = static_const("fixum saturatus<u8> K = 100 + 200\n", "K");
+    assert_eq!(int_value(&sat.value), 255);
+    assert!(
+        sat.statica.as_ref().is_some_and(|s| s.authored.is_some()),
+        "authored expression survives folding for re-emission"
+    );
+
+    let (wrap, _) = static_const("fixum modulus<u8> K = 100 + 200\n", "K");
+    assert_eq!(int_value(&wrap.value), 44);
+    assert!(wrap.statica.as_ref().is_some_and(|s| s.authored.is_some()));
+
+    // Chained constant references fold under the destination store policy and export.
+    let chain =
+        "fixum numerus A = 100\nfixum saturatus<u8> S = A + 200\nfixum modulus<u8> W = A + 200\n";
+    let (sat_chain, interner) = static_const(chain, "S");
+    assert_eq!(int_value(&sat_chain.value), 255);
+    let fixture = analyze_source_la(chain);
+    assert_eq!(
+        super::statics::export_value(&sat_chain.value, sat_chain.ty, &fixture.types, &interner),
+        Some(InterfaceConstValue::Int(255))
+    );
+    let (wrap_chain, interner) = static_const(chain, "W");
+    assert_eq!(int_value(&wrap_chain.value), 44);
+    assert_eq!(
+        super::statics::export_value(&wrap_chain.value, wrap_chain.ty, &fixture.types, &interner),
+        Some(InterfaceConstValue::Int(44))
+    );
+
+    // Ranged integer policies: saturating clamps, wrapping reduces, trapping errors.
+    let (ranged_sat, _) = static_const("fixum saturatus<u8, 10 … 200> K = 250\n", "K");
+    assert_eq!(int_value(&ranged_sat.value), 200);
+    let (ranged_wrap, _) = static_const("fixum modulus<u8, 10 ‥ 20> K = 25\n", "K");
+    assert_eq!(int_value(&ranged_wrap.value), 15);
+    assert_rejects_with_issue_la(
+        "fixum capiens<u8, 10 … 200> K = 250\n",
+        "store_constant_out_of_range",
+    );
+}
+
+#[test]
+fn const_float_store_policy_clamps_saturating_and_rejects_nan_and_trapping_overflow() {
+    let (sat_inf, _) = static_const("fixum saturatus<f32> K = ∞\n", "K");
+    assert_eq!(
+        float_value(&sat_inf.value).to_bits(),
+        f64::from(f32::MAX).to_bits()
+    );
+    assert!(
+        sat_inf
+            .statica
+            .as_ref()
+            .is_some_and(|s| s.authored.is_some())
+    );
+
+    let (sat_ranged, _) = static_const("fixum saturatus<f32, 0.0 … 1.0> K = 2.5\n", "K");
+    assert_eq!(float_value(&sat_ranged.value).to_bits(), 1.0_f64.to_bits());
+
+    let (sat_half_open, _) = static_const("fixum saturatus<f32, 0.0 ‥ 1.0> K = 2.5\n", "K");
+    assert_eq!(
+        float_value(&sat_half_open.value).to_bits(),
+        f64::from(f32::from_bits(0x3f7f_ffff)).to_bits()
+    );
+
+    // NaN on saturating float and out-of-range/non-finite on trapping float error at compile time.
+    assert_rejects_with_issue_la(
+        "fixum saturatus<f32> K = nonnumerus\n",
+        "store_constant_out_of_range",
+    );
+    assert_rejects_with_issue_la(
+        "fixum saturatus<f32, 0.0 … 1.0> K = nonnumerus\n",
+        "store_constant_out_of_range",
+    );
+    assert_rejects_with_issue_la("fixum capiens<f32> K = ∞\n", "store_constant_out_of_range");
+    assert_rejects_with_issue_la(
+        "fixum capiens<f32, 0.0 … 1.0> K = 2.5\n",
+        "store_constant_out_of_range",
+    );
+}
+
+#[test]
+fn class_field_defaults_fold_non_literal_constants_and_reject_constant_derived_nan() {
+    let source = r"
+fixum f32 X32 = 2.5
+fixum fractus X64 = 2.5
+fixum numerus N = 300
+
+genus C {
+    sit saturatus<f32, 0.0 … 1.0> v32 = X32
+    sit saturatus<f64, 0.0 … 1.0> v64 = X64
+    sit saturatus<u8> sat = N
+    sit modulus<u8> wrap = N
+    fixum saturatus<u8> CSAT = N
+    fixum modulus<u8> CWRAP = N
+}
+";
+    let result = analyze_source_for_target_la(source, Target::HirRust);
+    assert!(
+        result.is_ok(),
+        "non-literal constant field defaults should fold cleanly: {:?}",
+        result.diagnostics
+    );
+    let hir = result.hir.as_ref().expect("hir");
+    let struct_item = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Struct(s) => Some(s),
+            _ => None,
+        })
+        .expect("struct C");
+    let field_init = |name: &str| {
+        struct_item
+            .fields
+            .iter()
+            .find(|f| result.interner.resolve(f.name) == name)
+            .and_then(|f| f.init.as_ref())
+            .expect("field init")
+    };
+    assert_eq!(float_value(field_init("v32")).to_bits(), 1.0_f64.to_bits());
+    assert_eq!(float_value(field_init("v64")).to_bits(), 1.0_f64.to_bits());
+    assert_eq!(int_value(field_init("sat")), 255);
+    assert_eq!(int_value(field_init("wrap")), 44);
+    assert_eq!(int_value(field_init("CSAT")), 255);
+    assert_eq!(int_value(field_init("CWRAP")), 44);
+
+    // Source-preserving target (HirFaber) keeps the authored expression while validating.
+    let faber_result = analyze_source_for_target_la(source, Target::HirFaber);
+    assert!(
+        faber_result.is_ok(),
+        "HirFaber should accept non-literal constant field defaults: {:?}",
+        faber_result.diagnostics
+    );
+    let faber_hir = faber_result.hir.as_ref().expect("faber hir");
+    let faber_struct = faber_hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Struct(s) => Some(s),
+            _ => None,
+        })
+        .expect("faber struct C");
+    let faber_v32 = faber_struct
+        .fields
+        .iter()
+        .find(|f| faber_result.interner.resolve(f.name) == "v32")
+        .and_then(|f| f.init.as_ref())
+        .expect("faber v32 init");
+    assert!(
+        !matches!(faber_v32.kind, HirExpressionKind::Literal(_)),
+        "HirFaber preserves authored field default expression instead of overwriting with literal"
+    );
+
+    // Constant-derived NaN on saturating float field defaults fails at compile time with E1069.
+    assert_rejects_with_issue_la(
+        "fixum f32 Z = 0.0\ngenus Bad { sit saturatus<f32> v = Z / Z }\n",
+        "store_constant_out_of_range",
+    );
+    assert_rejects_with_issue_la(
+        "fixum fractus Z = 0.0\ngenus Bad { sit saturatus<f64, 0.0 … 1.0> v = Z / Z }\n",
+        "store_constant_out_of_range",
+    );
+    // Non-literal out-of-range trapping integer field default fails at compile time with E1069.
+    assert_rejects_with_issue_la(
+        "fixum numerus X = 300\ngenus Bad { sit u8 v = X }\n",
+        "store_constant_out_of_range",
+    );
+    // HirFaber still diagnoses constant-derived NaN even while preserving authored HIR.
+    let faber_nan = analyze_source_for_target_la(
+        "fixum f32 Z = 0.0\ngenus Bad { sit saturatus<f32> v = Z / Z }\n",
+        Target::HirFaber,
+    );
+    assert!(
+        faber_nan.diagnostics.iter().any(|d| d
+            .args
+            .iter()
+            .any(|a| a.name == "issue" && a.value == "store_constant_out_of_range")),
+        "HirFaber must still reject constant-derived NaN field defaults: {:?}",
+        faber_nan.diagnostics
+    );
+}

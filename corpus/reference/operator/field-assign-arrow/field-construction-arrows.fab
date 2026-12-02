@@ -1,0 +1,59 @@
++++ toml
+term = "field-construction-arrows"
+kind = "operator"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_field_decl", "discretio_decl", "variant", "typed_constructor", "field_list", "field_init", "field_key", "finge_expr", "via_clause", "inline_default", "sit_decl", "incipit_stmt", "nota_stmt"]
+category = "class"
+canonical = false
+summary = "Runtime class, record, and variant construction literals use `←` and `↤` (with `via` and `⊥` tails), while legacy `=` stays accepted during migration."
+syntax = "Box { a ← expr, b ↤ \"300\" ⊥ 0, c ↤ raw via be }"
+related = ["←", "↤", "genus", "ratio", "finge"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# Runtime { field ← expr } and { field ↤ expr [via ...] [⊥ ...] } construction
+# =============================================================================
+
+class Box {
+    let int a
+    let u8 b
+    let u16 c
+    let int d
+}
+
+union Res {
+    Ok { int v }
+}
+
+main {
+    let list<b8> raw ← |01 02|
+    let Box b ← Box { a ← 10, b ↤ "200" ⊥ 0, c ↤ raw via be, d ↤ 3.9 via floor }
+    let Box fallback ← Box { a ← 1, b ↤ "bad" ⊥ 7, c ← 2, d ← 3 }
+    let Box inferred ← _ { a ← 5, b ↤ "9" ⊥ 0, c ← 6, d ← 7 }
+    let Box legacy ← Box { a = 11, b = 12, c = 13, d = 14 }
+    let record<x: int, y: u8> rec ← { x ← 20, y ↤ "42" ⊥ 0 }
+    let Res ok ← variant Ok { v ↤ "99" ⊥ 0 }
+
+    print b.a
+    print b.b
+    print b.c
+    print b.d
+    print fallback.b
+    print inferred.b
+    print legacy.a
+    print rec.x
+    print rec.y
+    print ok
+}
+
++++ text stdout
+10
+200
+258
+3
+7
+9
+11
+20
+42
+Res.Ok { v = 99 }

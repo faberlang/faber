@@ -12,16 +12,20 @@
 //! perform no I/O, including for `insere`: they print its path without reading the file.
 //! Module-level rejection and final error handling live in `module::FaberCodegen::generate`.
 
+use crate::state::ExprWitnessFlags;
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
-use radix_hir::{DefId, HirLiteral, HirObjectField, HirObjectKey};
+use radix_hir::{
+    DefId, HirExpression, HirExpressionKind, HirLiteral, HirObjectField, HirObjectKey,
+};
 use radix_lexer::{Symbol, TokenKind};
 use radix_types::Primitive;
 
 /// Key/value separator for genus vs JSON object-field spellings.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ObjectFieldStyle {
-    /// Genus struct construction: `field = value`.
+    /// Genus/record construction: `field ← value` (or `field ↤ value`).
     Genus,
     /// JSON value / tabula ascribes: `"key": value`.
     Json,
@@ -31,7 +35,7 @@ impl ObjectFieldStyle {
     /// Keep separator spacing centralized so genus and JSON field forms cannot drift.
     fn value_separator(self) -> &'static str {
         match self {
-            Self::Genus => " = ",
+            Self::Genus => " ← ",
             Self::Json => ": ",
         }
     }
@@ -138,9 +142,46 @@ impl super::FaberCodegen<'_> {
         writer: &mut CodeWriter,
     ) {
         if let Some(value) = &field.value {
-            writer.write(style.value_separator());
-            self.write_expr(value, names, surface, writer);
+            if style == ObjectFieldStyle::Genus {
+                self.write_runtime_field_value(value, names, surface, writer);
+            } else {
+                writer.write(style.value_separator());
+                self.write_expr(value, names, surface, writer);
+            }
         }
+    }
+
+    /// Emit the separator and value of one runtime construction field
+    /// (`← value` or `↤ source [via hint] [⊥ recovery]`).
+    pub(super) fn write_runtime_field_value(
+        &self,
+        value: &HirExpression,
+        names: &FxHashMap<DefId, Symbol>,
+        surface: &impl KeywordSurface,
+        writer: &mut CodeWriter,
+    ) {
+        if self
+            .presentation
+            .expr_surface
+            .has_flag(value.id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
+            && let HirExpressionKind::Conversion {
+                source,
+                params,
+                recovery,
+                ..
+            } = &value.kind
+        {
+            writer.write(" ↤ ");
+            self.write_expr_prec(source, 1, names, surface, writer);
+            self.write_conversion_assign_via(params, surface, writer);
+            if let Some(recovery) = recovery {
+                writer.write(" ⊥ ");
+                self.write_expr_prec(recovery, 12, names, surface, writer);
+            }
+            return;
+        }
+        writer.write(" ← ");
+        self.write_expr(value, names, surface, writer);
     }
 
     /// Append one HIR literal using source-level Faber keywords and sigils.

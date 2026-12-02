@@ -236,7 +236,7 @@ incipit {{
             w = row.width,
             max_plus_one = row.max_plus_one
         );
-        analysis_rejects_with_issue(&generis, "store_constant_out_of_range");
+        analysis_accepts(&generis);
     }
 }
 

@@ -2404,13 +2404,30 @@ pub struct VariantExpr {
     pub cast: Option<TypeExpr>,
 }
 
+/// Field-initializer operator in runtime struct, record, and variant construction literals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldInitOp {
+    /// Legacy `=` separator (temporarily accepted until Phase 2 migration completes).
+    LegacyEq,
+    /// Canonical runtime store arrow `←`.
+    Assign,
+    /// Conversion-directed field store arrow `↤` (with optional `via` / `⊥` tails).
+    ConversionAssign,
+}
+
 /// One named variant payload initializer.
 #[derive(Debug)]
 pub struct VariantFieldInit {
     /// Unresolved name of the variant payload field being initialized.
     pub name: Ident,
+    /// Authored field initializer operator (`←`, `↤`, or legacy `=`).
+    pub op: FieldInitOp,
     /// Authored value expression, not a constant-folded or typechecked result.
     pub value: Box<Expr>,
+    /// Optional `via` policy hint on `↤` conversion-directed initialization.
+    pub via: Option<PolicyClause>,
+    /// Optional `⊥` inline recovery default on `↤` conversion-directed initialization.
+    pub recovery: Option<Box<Expr>>,
     /// Source byte span covering this construct.
     pub span: Span,
 }
@@ -2497,8 +2514,14 @@ pub struct ObjectExpr {
 pub struct ObjectField {
     /// Named/computed key or a trailing copy-source carrier.
     pub key: ObjectKey,
+    /// Authored field initializer operator (`←`, `↤`, or legacy `=`), or `None` for shorthand/spread.
+    pub op: Option<FieldInitOp>,
     /// Explicit field expression, or `None` for shorthand and copy-source entries.
     pub value: Option<Box<Expr>>, // None for shorthand
+    /// Optional `via` policy hint on `↤` conversion-directed initialization.
+    pub via: Option<PolicyClause>,
+    /// Optional `⊥` inline recovery default on `↤` conversion-directed initialization.
+    pub recovery: Option<Box<Expr>>,
     /// Source byte span covering this construct.
     pub span: Span,
 }

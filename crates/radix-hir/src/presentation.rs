@@ -433,6 +433,8 @@ pub enum HirExprMarkKind {
     EmptyDense,
     /// Authored inferred constructor `_ { … }` desugared to a typed constructor or literal.
     InferredConstructor,
+    /// Authored conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
+    FieldConversionAssign,
 }
 
 /// One boolean authored-surface mark attached to an expression [`HirId`].
@@ -457,6 +459,8 @@ pub enum HirExprMark {
     EmptyDense(HirId),
     /// Authored inferred constructor `_ { … }` desugared to a typed constructor or literal.
     InferredConstructor(HirId),
+    /// Authored conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
+    FieldConversionAssign(HirId),
 }
 
 impl HirExprMark {
@@ -472,6 +476,7 @@ impl HirExprMark {
             HirExprMarkKind::NumericTwin => Self::NumericTwin(id),
             HirExprMarkKind::EmptyDense => Self::EmptyDense(id),
             HirExprMarkKind::InferredConstructor => Self::InferredConstructor(id),
+            HirExprMarkKind::FieldConversionAssign => Self::FieldConversionAssign(id),
         }
     }
 
@@ -486,7 +491,8 @@ impl HirExprMark {
             | Self::FourthRoot(id)
             | Self::NumericTwin(id)
             | Self::EmptyDense(id)
-            | Self::InferredConstructor(id) => id,
+            | Self::InferredConstructor(id)
+            | Self::FieldConversionAssign(id) => id,
         }
     }
 
@@ -502,6 +508,7 @@ impl HirExprMark {
             Self::NumericTwin(_) => HirExprMarkKind::NumericTwin,
             Self::EmptyDense(_) => HirExprMarkKind::EmptyDense,
             Self::InferredConstructor(_) => HirExprMarkKind::InferredConstructor,
+            Self::FieldConversionAssign(_) => HirExprMarkKind::FieldConversionAssign,
         }
     }
 }

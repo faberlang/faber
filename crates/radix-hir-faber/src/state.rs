@@ -73,9 +73,9 @@ pub(crate) struct ImportedSpellings {
 
 /// Bitflag set of boolean presentation witnesses attached to a single [`HirId`].
 ///
-/// Collapses eight parallel `FxHashSet<HirId>` tables into one bitmask per witnessed node.
+/// Collapses parallel `FxHashSet<HirId>` tables into one bitmask per witnessed node.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ExprWitnessFlags(u8);
+pub(crate) struct ExprWitnessFlags(u16);
 
 impl ExprWitnessFlags {
     /// `Si` expression lowered from a `requirit`/`reice` guard statement.
@@ -94,6 +94,8 @@ impl ExprWitnessFlags {
     pub(crate) const EMPTY_DENSE: Self = Self(1 << 6);
     /// Expression authored with an inferred constructor head `_`.
     pub(crate) const INFERRED_CONSTRUCTOR: Self = Self(1 << 7);
+    /// Conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`).
+    pub(crate) const FIELD_CONVERSION_ASSIGN: Self = Self(1 << 8);
 
     /// Record a flag bit in this mask.
     pub(crate) fn insert(&mut self, flag: Self) {
@@ -274,6 +276,9 @@ impl PresentationIndex {
                 HirExprMark::EmptyDense(id) => (id, ExprWitnessFlags::EMPTY_DENSE),
                 HirExprMark::InferredConstructor(id) => {
                     (id, ExprWitnessFlags::INFERRED_CONSTRUCTOR)
+                }
+                HirExprMark::FieldConversionAssign(id) => {
+                    (id, ExprWitnessFlags::FIELD_CONVERSION_ASSIGN)
                 }
             };
             expr_surface.insert_flag(id, flag);

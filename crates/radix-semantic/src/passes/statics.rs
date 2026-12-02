@@ -41,7 +41,101 @@ use radix_hir::{
     HirLiteral, HirModule, HirObjectKey, HirUnOp,
 };
 use radix_lexer::{Interner, Span, Symbol};
-use radix_types::{Primitive, TypeId};
+use radix_types::{FloatPolicy, IntPolicy, Primitive, TypeId};
+
+/// Apply a `trapping` or `saturating` float store policy (ranged or unranged) to
+/// a compile-time `f64` value.
+///
+/// Returns `None` when `ty` is not a policy/ranged binary float type, `Some(Ok(v))`
+/// with the rounded/clamped value when the store succeeds, or `Some(Err(slot))`
+/// with the slot spelling when the store must fail (any `NaN`, or a `trapping`
+/// non-finite / out-of-range value).
+pub(crate) fn apply_float_store_policy(
+    types: &TypeTable,
+    mut ty: TypeId,
+    value: f64,
+) -> Option<Result<f64, String>> {
+    ty = types.peel_access_marker(ty).1;
+    while let Type::Alias(_, inner) = types.get(ty) {
+        ty = types.peel_access_marker(*inner).1;
+    }
+    match types.get(ty) {
+        Type::PolicyFloat(policy, width) => {
+            let fmt = width.float_format()?;
+            let policy_word = match policy {
+                FloatPolicy::Trapping => "trapping",
+                FloatPolicy::Saturating => "saturating",
+            };
+            let slot = format!("{policy_word}<{}>", width.faber_spelling("float"));
+            Some(match policy {
+                FloatPolicy::Trapping => {
+                    if fmt.trapping_store_fails(value) {
+                        Err(slot)
+                    } else {
+                        Ok(fmt.round_f64(value))
+                    }
+                }
+                FloatPolicy::Saturating => {
+                    if value.is_nan() {
+                        Err(slot)
+                    } else {
+                        Ok(fmt.finite_saturating_round_f64(value))
+                    }
+                }
+            })
+        }
+        Type::RangedFloat {
+            policy,
+            width,
+            lo,
+            hi,
+            hi_inclusive,
+        } => {
+            let fmt = width.float_format()?;
+            let slot = radix_types::ranged_float_display(*policy, *width, *lo, *hi, *hi_inclusive);
+            if value.is_nan() {
+                return Some(Err(slot));
+            }
+            let lo_f = f64::from_bits(*lo);
+            let hi_f = f64::from_bits(*hi);
+            Some(match policy {
+                FloatPolicy::Trapping => {
+                    let rounded = fmt.round_f64(value);
+                    let in_range = !rounded.is_nan()
+                        && rounded >= lo_f
+                        && if *hi_inclusive {
+                            rounded <= hi_f
+                        } else {
+                            rounded < hi_f
+                        };
+                    if in_range { Ok(rounded) } else { Err(slot) }
+                }
+                FloatPolicy::Saturating => {
+                    let rounded = fmt.saturating_round_f64(value);
+                    if rounded.is_nan() {
+                        return Some(Err(slot));
+                    }
+                    let hi_clamp = if *hi_inclusive {
+                        hi_f
+                    } else {
+                        match fmt.next_below(hi_f) {
+                            Some(upper) => upper,
+                            None => return Some(Err(slot)),
+                        }
+                    };
+                    if rounded < lo_f {
+                        Ok(fmt.round_f64(lo_f))
+                    } else if rounded > hi_clamp {
+                        Ok(fmt.round_f64(hi_clamp))
+                    } else {
+                        Ok(rounded)
+                    }
+                }
+            })
+        }
+        _ => None,
+    }
+}
 
 use radix_diagnostics::DiagnosticId;
 
@@ -122,7 +216,7 @@ pub fn reject_top_level_bindings(hir: &HirModule, interner: &Interner) -> Vec<Se
 /// exhaustion may panic in overflow-checked builds or wrap otherwise. Callers
 /// must leave ID headroom even when no replacement ultimately needs a child.
 pub fn fold(hir: &mut HirModule, types: &TypeTable, interner: &mut Interner) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, None)
+    fold_inner(hir, types, interner, None, false)
 }
 
 /// Fold module constants with imported scalar values from installed interfaces.
@@ -150,7 +244,27 @@ pub fn fold_with_imports(
     interner: &mut Interner,
     resolver: &Resolver,
 ) -> Vec<SemanticError> {
-    fold_inner(hir, types, interner, Some(resolver))
+    fold_inner(hir, types, interner, Some(resolver), false)
+}
+
+/// Fold module constants and class field defaults with imported scalar values,
+/// optionally keeping authored field-default HIR intact for source-preserving
+/// targets while still validating constant store policies (such as `NaN` or
+/// trapping out-of-range refusals).
+pub fn fold_with_imports_preserving_field_defaults(
+    hir: &mut HirModule,
+    types: &TypeTable,
+    interner: &mut Interner,
+    resolver: &Resolver,
+    preserve_field_defaults: bool,
+) -> Vec<SemanticError> {
+    fold_inner(
+        hir,
+        types,
+        interner,
+        Some(resolver),
+        preserve_field_defaults,
+    )
 }
 
 /// Extract the interface payload of a typed, normally already-folded initializer.
@@ -185,9 +299,13 @@ pub fn export_value(
         imports: None,
         inits: FxHashMap::default(),
         state: FxHashMap::default(),
+        allow_nonfinite_float: false,
     };
-    let folded = evaluator
-        .eval(value, interner)
+    let allow_nonfinite = declared.is_some_and(|ty| evaluator.is_policy_float(ty));
+    evaluator.allow_nonfinite_float = allow_nonfinite;
+    let eval_res = evaluator.eval(value, interner);
+    evaluator.allow_nonfinite_float = false;
+    let folded = eval_res
         .and_then(|folded| evaluator.fit_slot(folded, declared, value.span))
         .ok()?;
     match folded {
@@ -246,20 +364,28 @@ fn fold_inner(
     types: &TypeTable,
     interner: &mut Interner,
     imports: Option<&Resolver>,
+    preserve_field_defaults: bool,
 ) -> Vec<SemanticError> {
     // Snapshotting lets dependency evaluation remain independent of source order
     // and prevents a rewritten initializer from changing another evaluation.
     let mut inits = FxHashMap::default();
     let mut order = Vec::new();
+    let mut has_field_defaults = false;
     for item in &hir.items {
-        if let HirItemKind::Constant(konst) = &item.kind
-            && konst.statica.is_some()
-        {
-            inits.insert(item.def_id, (konst.name, konst.value.clone(), konst.ty));
-            order.push(item.def_id);
+        match &item.kind {
+            HirItemKind::Constant(konst) if konst.statica.is_some() => {
+                inits.insert(item.def_id, (konst.name, konst.value.clone(), konst.ty));
+                order.push(item.def_id);
+            }
+            HirItemKind::Struct(struct_item)
+                if struct_item.fields.iter().any(|f| f.init.is_some()) =>
+            {
+                has_field_defaults = true;
+            }
+            _ => {}
         }
     }
-    if order.is_empty() {
+    if order.is_empty() && !has_field_defaults {
         return Vec::new();
     }
 
@@ -268,6 +394,7 @@ fn fold_inner(
         imports,
         inits,
         state: FxHashMap::default(),
+        allow_nonfinite_float: false,
     };
     // Keep a source-order list alongside the lookup map: DFS may evaluate a
     // later declaration first, but diagnostic ordering must not depend on the
@@ -294,6 +421,128 @@ fn fold_inner(
         return errors;
     }
 
+    // Evaluate constant expressions in class field defaults and class `const`
+    // members against their declared destination store policies (`trapping`,
+    // `saturating`, `wrapping`), so non-literal constant trees (such as
+    // `const f32 X = 2.5` or `Z / Z`) fold and diagnose identically to literals.
+    let mut folded_field_defaults: Vec<(usize, usize, Value, TypeId)> = Vec::new();
+    for (item_idx, item) in hir.items.iter().enumerate() {
+        let HirItemKind::Struct(struct_item) = &item.kind else {
+            continue;
+        };
+        for (field_idx, field) in struct_item.fields.iter().enumerate() {
+            let Some(init) = &field.init else {
+                continue;
+            };
+            let (eval_expr, slot_ty) = field_default_store_slot(init, field.ty);
+            let Some(class) = evaluator.class(Some(slot_ty)) else {
+                continue;
+            };
+            if !matches!(
+                class,
+                Class::Int { .. } | Class::Float { policy_ty: Some(_) }
+            ) {
+                continue;
+            }
+            let prev_nonfinite = evaluator.allow_nonfinite_float;
+            if evaluator.is_policy_float(slot_ty) {
+                evaluator.allow_nonfinite_float = true;
+            }
+            let eval_res = evaluator.eval(eval_expr, interner);
+            evaluator.allow_nonfinite_float = prev_nonfinite;
+            match eval_res {
+                Err(fault)
+                    if matches!(
+                        fault.issue,
+                        ISSUE_NOT_CONSTANT | ISSUE_DEPENDENCY | ISSUE_DEFERRED | ISSUE_CYCLE
+                    ) => {}
+                Err(fault) => {
+                    errors.push(
+                        SemanticError::from_id(
+                            fault.issue,
+                            SemanticErrorKind::StaticInitializerInvalid,
+                            fault.span,
+                        )
+                        .with_arg("name", interner.resolve(field.name)),
+                    );
+                }
+                Ok(value) => match (value, class) {
+                    (Value::Int(v), Class::Int { policy, lo, hi }) => match policy {
+                        IntPolicy::Trapping => {
+                            if v < lo || v > hi {
+                                errors.push(
+                                    SemanticError::from_id(
+                                        DiagnosticId::StoreConstantOutOfRange,
+                                        SemanticErrorKind::TypeMismatch,
+                                        init.span,
+                                    )
+                                    .with_arg("value", v.to_string())
+                                    .with_arg("slot", int_slot_spelling(types, slot_ty)),
+                                );
+                            } else {
+                                folded_field_defaults.push((
+                                    item_idx,
+                                    field_idx,
+                                    Value::Int(v),
+                                    slot_ty,
+                                ));
+                            }
+                        }
+                        IntPolicy::Saturating => {
+                            folded_field_defaults.push((
+                                item_idx,
+                                field_idx,
+                                Value::Int(v.clamp(lo, hi)),
+                                slot_ty,
+                            ));
+                        }
+                        IntPolicy::Wrapping => {
+                            let span_len = hi - lo + 1;
+                            let wrapped = lo + (v - lo).rem_euclid(span_len);
+                            folded_field_defaults.push((
+                                item_idx,
+                                field_idx,
+                                Value::Int(wrapped),
+                                slot_ty,
+                            ));
+                        }
+                    },
+                    (
+                        Value::Float(v),
+                        Class::Float {
+                            policy_ty: Some(policy_ty),
+                        },
+                    ) => match apply_float_store_policy(types, policy_ty, v) {
+                        Some(Err(slot_spelling)) => {
+                            errors.push(
+                                SemanticError::from_id(
+                                    DiagnosticId::StoreConstantOutOfRange,
+                                    SemanticErrorKind::TypeMismatch,
+                                    init.span,
+                                )
+                                .with_arg("value", format_float_diagnostic_value(v))
+                                .with_arg("slot", slot_spelling),
+                            );
+                        }
+                        Some(Ok(folded)) => {
+                            folded_field_defaults.push((
+                                item_idx,
+                                field_idx,
+                                Value::Float(folded),
+                                slot_ty,
+                            ));
+                        }
+                        None => {}
+                    },
+                    _ => {}
+                },
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return errors;
+    }
+
     // Reuse every cached result, including quiet failures. Empty `inits` is safe
     // here because all module constants have already reached a cached state.
     let state = std::mem::take(&mut evaluator.state);
@@ -303,6 +552,7 @@ fn fold_inner(
             imports,
             inits: FxHashMap::default(),
             state,
+            allow_nonfinite_float: false,
         },
         next_id: max_hir_id(hir) + 1,
     };
@@ -314,11 +564,100 @@ fn fold_inner(
             continue;
         };
         let authored = konst.value.clone();
-        if rewriter.rewrite(&mut konst.value, interner) {
+        if rewriter.rewrite_root(&mut konst.value, konst.ty, interner) {
             statica.authored = Some(Box::new(authored));
         }
     }
+    if !preserve_field_defaults {
+        for (item_idx, field_idx, folded, slot_ty) in folded_field_defaults {
+            if folded == Value::Int(i128::from(i64::MIN)) {
+                continue;
+            }
+            if let HirItemKind::Struct(struct_item) = &mut hir.items[item_idx].kind
+                && let Some(init) = struct_item.fields[field_idx].init.as_mut()
+            {
+                if is_literal_form(init) && literal_matches_value(init, &folded) {
+                    continue;
+                }
+                *init = rewriter.materialize_with_type(folded, init, slot_ty, interner);
+            }
+        }
+    }
     Vec::new()
+}
+
+/// Peel an outer implicit store conversion on a class field default so the
+/// underlying constant expression can be evaluated and checked directly against
+/// its destination slot type.
+fn field_default_store_slot<'a>(
+    expr: &'a HirExpression,
+    field_ty: TypeId,
+) -> (&'a HirExpression, TypeId) {
+    if let HirExpressionKind::Conversion {
+        source,
+        target: radix_hir::HirConversionTarget::Type(target),
+        route: None,
+        recovery: None,
+        implicit: Some(_),
+        ..
+    } = &expr.kind
+    {
+        (source, *target)
+    } else {
+        (expr, field_ty)
+    }
+}
+
+/// Diagnostic spelling for a bounded integer slot (`u8`, `trapping<u8, 10 … 200>`, etc.).
+fn int_slot_spelling(types: &TypeTable, mut ty: TypeId) -> String {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Primitive(Primitive::Int) => return "int".to_owned(),
+            Type::SizedNumeric(Primitive::Int, width) => {
+                return format!("{width:?}").to_lowercase();
+            }
+            Type::SaturatingWord(width) => {
+                return format!("saturating<{}>", format!("{width:?}").to_lowercase());
+            }
+            Type::ModularWord(width) => {
+                return format!("wrapping<{}>", format!("{width:?}").to_lowercase());
+            }
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                let word = match policy {
+                    IntPolicy::Trapping => "trapping",
+                    IntPolicy::Saturating => "saturating",
+                    IntPolicy::Wrapping => "wrapping",
+                };
+                return format!(
+                    "{word}<{}, {lo} … {hi}>",
+                    format!("{width:?}").to_lowercase()
+                );
+            }
+            _ => return "int".to_owned(),
+        }
+    }
+}
+
+/// Diagnostic spelling for an evaluated float value in `StoreConstantOutOfRange`.
+fn format_float_diagnostic_value(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value.is_sign_negative() {
+            "-∞".to_owned()
+        } else {
+            "∞".to_owned()
+        }
+    } else {
+        value.to_string()
+    }
 }
 
 // EVALUATION
@@ -379,10 +718,15 @@ enum State {
 /// The scalar class a node's type folds as, if any.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Class {
-    /// Inclusive store bounds, not the per-expression intermediate bounds.
-    Int(i128, i128),
+    /// Inclusive store bounds and destination store policy (not intermediate bounds).
+    Int {
+        policy: IntPolicy,
+        lo: i128,
+        hi: i128,
+    },
     /// Binary floating-point operations use the evaluator's `f64` carrier.
-    Float,
+    /// `policy_ty` is `Some(ty)` for `PolicyFloat` / `RangedFloat` cells.
+    Float { policy_ty: Option<TypeId> },
     /// Boolean scalar class.
     Bool,
     /// Text scalar class.
@@ -401,9 +745,20 @@ struct Evaluator<'a> {
     inits: FxHashMap<DefId, (Symbol, HirExpression, Option<TypeId>)>,
     /// Absence means not visited; a cached fault remains attached to its owner.
     state: FxHashMap<DefId, State>,
+    /// When true, non-finite float intermediates pass through `fit` so the
+    /// enclosing policy float slot (`fit_slot`) can clamp `±∞` or reject `NaN`.
+    allow_nonfinite_float: bool,
 }
 
 impl Evaluator<'_> {
+    /// Whether `ty` (peeling aliases and access markers) is a policy/ranged binary float.
+    fn is_policy_float(&self, ty: TypeId) -> bool {
+        matches!(
+            self.class(Some(ty)),
+            Some(Class::Float { policy_ty: Some(_) })
+        )
+    }
+
     /// Evaluate one known constant, caching its own success or fault.
     /// The definition must occur in `inits` unless a completed state is cached;
     /// an unknown definition would panic at the initializer-map index.
@@ -416,9 +771,13 @@ impl Evaluator<'_> {
         };
         let declared = self.inits.get(&def_id).and_then(|entry| entry.2);
         self.state.insert(def_id, State::InProgress);
-        let result = self
-            .eval(&init, interner)
-            .and_then(|value| self.fit_slot(value, declared, init.span));
+        let prev_nonfinite = self.allow_nonfinite_float;
+        if declared.is_some_and(|ty| self.is_policy_float(ty)) {
+            self.allow_nonfinite_float = true;
+        }
+        let eval_res = self.eval(&init, interner);
+        self.allow_nonfinite_float = prev_nonfinite;
+        let result = eval_res.and_then(|value| self.fit_slot(value, declared, init.span));
         // Cache the owner's original fault before any reference maps it to a
         // quiet dependency fault. Otherwise a forward dependent could consume
         // the only reportable error before the outer item-order loop sees it.
@@ -426,37 +785,98 @@ impl Evaluator<'_> {
         result
     }
 
-    /// Range-check an integer store against its declared scalar class.
+    /// Apply a declared store's integer or float policy (`trapping`, `saturating`,
+    /// `wrapping`) to an evaluated constant value.
     /// `None` or an unclassified type adds no check; other value kinds pass
     /// through. Expression intermediates use `fit`'s wider bounds instead.
     fn fit_slot(&self, value: Value, declared: Option<TypeId>, span: Span) -> Result<Value, Fault> {
-        match (&value, self.class(declared)) {
-            (Value::Int(v), Some(Class::Int(lo, hi))) if *v < lo || *v > hi => {
-                Err(Fault::at(ISSUE_OVERFLOW, span))
-            }
-            _ => Ok(value),
+        match (value, self.class(declared)) {
+            (Value::Int(v), Some(Class::Int { policy, lo, hi })) => match policy {
+                IntPolicy::Trapping => {
+                    if v < lo || v > hi {
+                        Err(Fault::at(ISSUE_OVERFLOW, span))
+                    } else {
+                        Ok(Value::Int(v))
+                    }
+                }
+                IntPolicy::Saturating => Ok(Value::Int(v.clamp(lo, hi))),
+                IntPolicy::Wrapping => {
+                    let span_len = hi - lo + 1;
+                    Ok(Value::Int(lo + (v - lo).rem_euclid(span_len)))
+                }
+            },
+            (
+                Value::Float(v),
+                Some(Class::Float {
+                    policy_ty: Some(ty),
+                }),
+            ) => match apply_float_store_policy(self.types, ty, v) {
+                Some(Ok(folded)) => Ok(Value::Float(folded)),
+                Some(Err(_)) => Err(Fault::at(ISSUE_OVERFLOW, span)),
+                None => Ok(Value::Float(v)),
+            },
+            (value, _) => Ok(value),
         }
     }
 
-    /// Peel aliases to identify supported scalar carriers and integer bounds.
+    /// Peel aliases to identify supported scalar carriers, bounds, and store policies.
     /// Missing types, unbounded integer widths, and unsupported kinds yield
     /// `None`. Alias chains are assumed to be well formed by earlier analysis.
     fn class(&self, ty: Option<TypeId>) -> Option<Class> {
         let mut ty = ty?;
         loop {
+            ty = self.types.peel_access_marker(ty).1;
             match self.types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
                 Type::Primitive(Primitive::Int) => {
-                    return Some(Class::Int(i128::from(i64::MIN), i128::from(i64::MAX)));
+                    return Some(Class::Int {
+                        policy: IntPolicy::Trapping,
+                        lo: i128::from(i64::MIN),
+                        hi: i128::from(i64::MAX),
+                    });
                 }
                 Type::SizedNumeric(Primitive::Int, width) => {
                     // Deliberate: `inf` has no range and no constant class yet.
                     let (lo, hi) = width.integer_range()?;
-                    return Some(Class::Int(lo, hi));
+                    return Some(Class::Int {
+                        policy: IntPolicy::Trapping,
+                        lo,
+                        hi,
+                    });
                 }
-                Type::Primitive(Primitive::Float) => return Some(Class::Float),
+                Type::SaturatingWord(width) => {
+                    let (lo, hi) = width.integer_range()?;
+                    return Some(Class::Int {
+                        policy: IntPolicy::Saturating,
+                        lo,
+                        hi,
+                    });
+                }
+                Type::ModularWord(width) => {
+                    let (lo, hi) = width.integer_range()?;
+                    return Some(Class::Int {
+                        policy: IntPolicy::Wrapping,
+                        lo,
+                        hi,
+                    });
+                }
+                Type::RangedInt { policy, lo, hi, .. } => {
+                    return Some(Class::Int {
+                        policy: *policy,
+                        lo: *lo,
+                        hi: *hi,
+                    });
+                }
+                Type::Primitive(Primitive::Float) => return Some(Class::Float { policy_ty: None }),
                 Type::SizedNumeric(Primitive::Float, width) if width.is_float() => {
-                    return Some(Class::Float);
+                    return Some(Class::Float { policy_ty: None });
+                }
+                Type::PolicyFloat(_, width) | Type::RangedFloat { width, .. }
+                    if width.is_float() =>
+                {
+                    return Some(Class::Float {
+                        policy_ty: Some(ty),
+                    });
                 }
                 Type::Primitive(Primitive::Bool) => return Some(Class::Bool),
                 Type::Primitive(Primitive::String) => return Some(Class::Text),
@@ -569,7 +989,13 @@ impl Evaluator<'_> {
                 || ((self.is_static_tensor_target(*target) || self.is_set_target(*target))
                     && self.is_list_type(source.ty)) =>
             {
-                let value = self.eval(source, interner)?;
+                let prev_nonfinite = self.allow_nonfinite_float;
+                if self.is_policy_float(*target) {
+                    self.allow_nonfinite_float = true;
+                }
+                let eval_res = self.eval(source, interner);
+                self.allow_nonfinite_float = prev_nonfinite;
+                let value = eval_res?;
                 self.fit_slot(value, Some(*target), expr.span)?
             }
             // Widening evaluates the operand, but an unclassified result type
@@ -661,20 +1087,22 @@ impl Evaluator<'_> {
         let class = self.class(expr.ty);
         match literal {
             HirLiteral::Int(v) => match class {
-                Some(Class::Float) => Value::Float(radix_types::Magnus::from_u64(*v).to_f64()),
-                Some(Class::Int(..)) => Value::Int(i128::from(*v)),
+                Some(Class::Float { .. }) => {
+                    Value::Float(radix_types::Magnus::from_u64(*v).to_f64())
+                }
+                Some(Class::Int { .. }) => Value::Int(i128::from(*v)),
                 _ => Value::Opaque,
             },
             HirLiteral::Infinity => match class {
-                Some(Class::Float) => Value::Float(f64::INFINITY),
+                Some(Class::Float { .. }) => Value::Float(f64::INFINITY),
                 _ => Value::Opaque,
             },
             HirLiteral::NaN => match class {
-                Some(Class::Float) => Value::Float(f64::NAN),
+                Some(Class::Float { .. }) => Value::Float(f64::NAN),
                 _ => Value::Opaque,
             },
             HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. } => match class {
-                Some(Class::Float) => Value::Float(*v),
+                Some(Class::Float { .. }) => Value::Float(*v),
                 _ => Value::Opaque,
             },
             HirLiteral::Bool(b) => Value::Bool(*b),
@@ -691,7 +1119,7 @@ impl Evaluator<'_> {
     /// compatibility checking or per-operation rounding to a narrow float width.
     fn fit(&self, value: Value, expr: &HirExpression) -> Result<Value, Fault> {
         match (value, self.class(expr.ty)) {
-            (Value::Int(v), Some(Class::Int(..))) => {
+            (Value::Int(v), Some(Class::Int { .. })) => {
                 // Wider intermediates allow cancellation before the declared
                 // store is checked by `fit_slot`, without unbounded arithmetic.
                 if v < i128::from(i64::MIN) || v > i128::from(u64::MAX) {
@@ -700,10 +1128,12 @@ impl Evaluator<'_> {
                     Ok(Value::Int(v))
                 }
             }
-            (Value::Int(v), Some(Class::Float)) => {
+            (Value::Int(v), Some(Class::Float { .. })) => {
                 Ok(Value::Float(radix_types::Magnus::from_i128(v).to_f64()))
             }
-            (Value::Float(v), Some(Class::Float)) if !v.is_finite() => {
+            (Value::Float(v), Some(Class::Float { .. }))
+                if !v.is_finite() && !self.allow_nonfinite_float =>
+            {
                 Err(Fault::at(ISSUE_OVERFLOW, expr.span))
             }
             // A numeric value on a node whose type does not fold (a decimal
@@ -844,7 +1274,7 @@ fn float_binary(op: HirBinOp, a: f64, b: f64) -> Option<Value> {
         HirBinOp::Add => Value::Float(a + b),
         HirBinOp::Sub => Value::Float(a - b),
         HirBinOp::Mul => Value::Float(a * b),
-        HirBinOp::Div => Value::Float(a / b),
+        HirBinOp::Div | HirBinOp::TrueDiv => Value::Float(a / b),
         HirBinOp::Lt => Value::Bool(a < b),
         HirBinOp::Gt => Value::Bool(a > b),
         HirBinOp::LtEq => Value::Bool(a <= b),
@@ -864,6 +1294,36 @@ struct Rewriter<'a> {
 }
 
 impl Rewriter<'_> {
+    /// Rewrite a root constant initializer with its declared store policy applied.
+    fn rewrite_root(
+        &mut self,
+        expr: &mut HirExpression,
+        declared: Option<TypeId>,
+        interner: &mut Interner,
+    ) -> bool {
+        let prev_nonfinite = self.evaluator.allow_nonfinite_float;
+        if declared.is_some_and(|ty| self.evaluator.is_policy_float(ty)) {
+            self.evaluator.allow_nonfinite_float = true;
+        }
+        let eval_res = self.evaluator.eval(expr, interner);
+        self.evaluator.allow_nonfinite_float = prev_nonfinite;
+        let Ok(value) = eval_res.and_then(|v| self.evaluator.fit_slot(v, declared, expr.span))
+        else {
+            return false;
+        };
+        if value != Value::Opaque {
+            if value == Value::Int(i128::from(i64::MIN)) {
+                return false;
+            }
+            if is_literal_form(expr) && literal_matches_value(expr, &value) {
+                return false;
+            }
+            *expr = self.materialize(value, expr, interner);
+            return true;
+        }
+        self.rewrite_children(expr, interner)
+    }
+
     /// Rewrite a scalar root or descend through an accepted collection.
     /// Returns whether any node changed, including a collection child. Failure
     /// to evaluate leaves the entire subtree untouched; quiet deferred/dependent
@@ -883,6 +1343,11 @@ impl Rewriter<'_> {
             *expr = self.materialize(value, expr, interner);
             return true;
         }
+        self.rewrite_children(expr, interner)
+    }
+
+    /// Descend through structural collection/ascription/conversion children.
+    fn rewrite_children(&mut self, expr: &mut HirExpression, interner: &mut Interner) -> bool {
         let mut changed = false;
         match &mut expr.kind {
             HirExpressionKind::Array(elements) => {
@@ -920,6 +1385,19 @@ impl Rewriter<'_> {
         let id = HirId(self.next_id);
         self.next_id += 1;
         id
+    }
+
+    /// Materialize a folded scalar value using an explicit destination type.
+    fn materialize_with_type(
+        &mut self,
+        value: Value,
+        original: &HirExpression,
+        ty: TypeId,
+        interner: &mut Interner,
+    ) -> HirExpression {
+        let mut typed = original.clone();
+        typed.ty = Some(ty);
+        self.materialize(value, &typed, interner)
     }
 
     /// Keep the original outer identity/type/span, with fresh children for unary
@@ -976,6 +1454,37 @@ impl Rewriter<'_> {
             Value::Text(text) => literal(HirLiteral::String(interner.intern(&text)), original.id),
             Value::Opaque => original.clone(),
         }
+    }
+}
+
+/// Whether `expr` (already recognized by `is_literal_form`) already represents
+/// `value` without needing policy-folded materialization.
+fn literal_matches_value(expr: &HirExpression, value: &Value) -> bool {
+    match (&expr.kind, value) {
+        (HirExpressionKind::Literal(HirLiteral::Int(v)), Value::Int(n)) => i128::from(*v) == *n,
+        (HirExpressionKind::Unary(HirUnOp::Neg, inner), Value::Int(n)) => match inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Int(v)) => -i128::from(v) == *n,
+            _ => false,
+        },
+        (
+            HirExpressionKind::Literal(
+                HirLiteral::Float(v) | HirLiteral::FloatText { value: v, .. },
+            ),
+            Value::Float(target),
+        ) => v.to_bits() == target.to_bits(),
+        (HirExpressionKind::Literal(HirLiteral::Infinity), Value::Float(target)) => {
+            target.to_bits() == f64::INFINITY.to_bits()
+        }
+        (HirExpressionKind::Unary(HirUnOp::Neg, inner), Value::Float(target)) => match inner.kind {
+            HirExpressionKind::Literal(HirLiteral::Float(v)) => (-v).to_bits() == target.to_bits(),
+            HirExpressionKind::Literal(HirLiteral::Infinity) => {
+                target.to_bits() == f64::NEG_INFINITY.to_bits()
+            }
+            _ => false,
+        },
+        (HirExpressionKind::Literal(HirLiteral::Bool(b)), Value::Bool(target)) => b == target,
+        (HirExpressionKind::Literal(HirLiteral::String(_)), Value::Text(_)) => true,
+        _ => false,
     }
 }
 

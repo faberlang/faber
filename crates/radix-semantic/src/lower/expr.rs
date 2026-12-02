@@ -2400,8 +2400,49 @@ impl Lowerer<'_> {
         HirExpressionKind::Tuple(elements, type_args)
     }
 
+    /// Lower one conversion-directed field initializer (`field ↤ expr [via ...] [⊥ ...]`)
+    /// into a `Conversion` expression whose destination type is filled from the
+    /// resolved field slot during typechecking.
+    fn lower_field_conversion_assign(
+        &mut self,
+        value: &radix_syntax::Expr,
+        via: Option<&radix_syntax::PolicyClause>,
+        recovery: Option<&radix_syntax::Expr>,
+        span: radix_lexer::Span,
+    ) -> HirExpression {
+        let source = lower_expr(self, value);
+        let recovery = recovery.map(|fallback| Box::new(lower_expr(self, fallback)));
+        let mut params = Vec::new();
+        if let Some(via) = via {
+            let authored = self.interner.resolve(via.word.name).to_owned();
+            let issue = self.unclaimed_via_hint_issue(via, &authored);
+            self.apply_via_hint_verdict(issue, authored, via, &mut params);
+        }
+        let infer_id = self.next_def_id().0;
+        let infer_ty = self
+            .types
+            .intern(crate::Type::Infer(radix_types::InferVar(infer_id)));
+        let id = self.next_hir_id();
+        self.presentation
+            .exprs
+            .mark(id, radix_hir::HirExprMarkKind::FieldConversionAssign);
+        HirExpression {
+            id,
+            kind: HirExpressionKind::Conversion {
+                source: Box::new(source),
+                target: HirConversionTarget::Type(infer_ty),
+                params,
+                recovery,
+                route: None,
+                implicit: None,
+            },
+            ty: None,
+            span,
+        }
+    }
+
     /// Lower one object-literal field. An identifier key with no value is
-    /// shorthand for `key = key`, so the value lowers as a name read of the
+    /// shorthand for `key ← key`, so the value lowers as a name read of the
     /// key's own name. String, computed, and spread keys have no shorthand;
     /// a missing value there stays `None`, and the legality of that absence
     /// belongs to the consumer of the key's kind.
@@ -2416,6 +2457,14 @@ impl Lowerer<'_> {
         };
 
         let value = match &field.value {
+            Some(value) if field.op == Some(radix_syntax::FieldInitOp::ConversionAssign) => {
+                Some(self.lower_field_conversion_assign(
+                    value,
+                    field.via.as_ref(),
+                    field.recovery.as_deref(),
+                    field.span,
+                ))
+            }
             Some(value) => Some(lower_expr(self, value)),
             None => match &field.key {
                 radix_syntax::ObjectKey::Ident(ident) => Some(HirExpression {
@@ -2517,12 +2566,24 @@ impl Lowerer<'_> {
         let args = finge
             .fields
             .iter()
-            .map(|field| HirCallArg {
-                name: Some(field.name.name),
-                spread: false,
-                marker: None,
-                expr: lower_expr(self, &field.value),
-                span: field.span,
+            .map(|field| {
+                let expr = if field.op == radix_syntax::FieldInitOp::ConversionAssign {
+                    self.lower_field_conversion_assign(
+                        &field.value,
+                        field.via.as_ref(),
+                        field.recovery.as_deref(),
+                        field.span,
+                    )
+                } else {
+                    lower_expr(self, &field.value)
+                };
+                HirCallArg {
+                    name: Some(field.name.name),
+                    spread: false,
+                    marker: None,
+                    expr,
+                    span: field.span,
+                }
             })
             .collect();
 

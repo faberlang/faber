@@ -204,7 +204,7 @@ glyph = "←"
 codepoint = "U+2190"
 unicode_name = "LEFTWARDS ARROW"
 role = "assignment"
-claiming_slots = ["array_destruct", "assignment", "object_destruct", "ref_decl", "sit_decl", "fixum_decl"]
+claiming_slots = ["array_destruct", "assignment", "field_init", "object_destruct", "ref_decl", "sit_decl", "fixum_decl"]
 
 [[glyphs]]
 glyph = "↑"
@@ -232,7 +232,7 @@ glyph = "↤"
 codepoint = "U+21A4"
 unicode_name = "LEFTWARDS ARROW FROM BAR"
 role = "assignment"
-claiming_slots = ["assignment", "fixum_decl", "sit_decl"]
+claiming_slots = ["assignment", "field_init", "fixum_decl", "sit_decl"]
 
 [[glyphs]]
 glyph = "↞"
@@ -1862,7 +1862,7 @@ iuncta_expr := 'iuncta' type_arguments '[' argument_list? ']'
 # field-list hole: `record<*>` (la `ratio<*>`) is the whole field list, solved
 # from the shape. It is legal only as the sole argument of `record<...>`;
 # `record<g: f32, *>` is `ratio_field_list_hole_not_sole`, and `record<_>`
-# stays `ratio_type_arg_label_required`. A bare `{ field = value }` with no
+# stays `ratio_type_arg_label_required`. A bare `{ field ← value }` with no
 # typed cell is `record<*>` (a record), while `_ { ... }` has no default
 # (operator ruling 2026-10-14).
 # The stated bracket constructor takes only collection words: `lista<…> [ … ]`
@@ -1874,10 +1874,10 @@ json_literal := '{' (json_member (',' json_member)*)? '}'
 json_member  := STRING ':' json_value
 typed_constructor := type_annotation '{' field_list? '}' construction_source? | hole_type '{' field_list? '}' construction_source? | type_annotation json_literal | hole_type json_literal | '{' field_list '}' construction_source? | type_annotation '[' array_element_list? ']'
 field_list := field_init (',' field_init)*
-field_init := (field_key '=' expression) | IDENTIFIER
+field_init := (field_key ('←' | '=') expression) | (field_key '↤' expression via_clause? inline_default?) | IDENTIFIER
 field_key := IDENTIFIER | STRING | '[' expression ']'
 # `construction_source` (D15.1-D15.3): "copy with changes" — a new genus
-# value from braced overrides and one source, `Genus { field = value, … } ex
+# value from braced overrides and one source, `Genus { field ← value, … } ex
 # source`. Braced fields override; every other field copies from the source.
 # Both `Genus { … }` and `Genus { … } ex source` are legal only where every
 # instance field of `Genus` is visible (`SEM063` `member_private_construct` /

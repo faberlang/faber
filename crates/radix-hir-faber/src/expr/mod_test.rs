@@ -404,9 +404,11 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
     names.insert(forma_def, sym_forma);
     names.insert(DefId(12), sym_base);
 
+    let int_ty = types.intern(radix_types::Type::Primitive(radix_types::Primitive::Int));
+    let sym_raw = interner.intern("300");
     let codegen = FaberCodegen::new(&types, &interner);
 
-    // Struct constructor with field + copy-with-changes spread (`Point { x = 1 } ex base`)
+    // Struct constructor with field + copy-with-changes spread (`Point { x ← 1 } ex base`)
     let struct_ctor = expr(
         1,
         HirExpressionKind::Ascribe {
@@ -426,7 +428,42 @@ fn verte_constructors_emit_struct_spread_template_and_ascription() {
     );
     assert_eq!(
         render(&codegen, &struct_ctor, &names),
-        "Point { x = 1 } ex base"
+        "Point { x ← 1 } ex base"
+    );
+
+    // Conversion-directed struct field (`Point { x ↤ "300" ⊥ 0 }`)
+    let mut conv_codegen = FaberCodegen::new(&types, &interner);
+    conv_codegen
+        .presentation
+        .expr_surface
+        .insert_flag(HirId(30), ExprWitnessFlags::FIELD_CONVERSION_ASSIGN);
+    let conv_field_ctor = expr(
+        31,
+        HirExpressionKind::Ascribe {
+            source: Box::new(expr(32, HirExpressionKind::Empty)),
+            target: point_ty,
+            entries: Some(vec![HirObjectField {
+                key: HirObjectKey::Ident(sym_x),
+                value: Some(expr(
+                    30,
+                    HirExpressionKind::Conversion {
+                        source: Box::new(expr(
+                            33,
+                            HirExpressionKind::Literal(HirLiteral::String(sym_raw)),
+                        )),
+                        target: radix_hir::HirConversionTarget::Type(int_ty),
+                        params: Vec::new(),
+                        recovery: Some(Box::new(int_expr(34, 0))),
+                        route: None,
+                        implicit: None,
+                    },
+                )),
+            }]),
+        },
+    );
+    assert_eq!(
+        render(&conv_codegen, &conv_field_ctor, &names),
+        "Point { x ↤ \"300\" ⊥ 0 }"
     );
 
     // `forma` template capture (`hi §`(42))

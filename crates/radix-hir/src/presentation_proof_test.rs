@@ -109,6 +109,7 @@ fn expr_mark_tag(kind: HirExprMarkKind) -> u8 {
         HirExprMarkKind::NumericTwin => 5,
         HirExprMarkKind::EmptyDense => 6,
         HirExprMarkKind::InferredConstructor => 7,
+        HirExprMarkKind::FieldConversionAssign => 8,
     }
 }
 

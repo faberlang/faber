@@ -583,16 +583,26 @@ impl TypeChecker<'_> {
                 params,
                 recovery,
                 ..
-            } => self.check_conversion_with_id(
-                expr.id,
-                source,
-                target,
-                params,
-                recovery.as_deref_mut(),
-                route,
-                false,
-                expr.span,
-            ),
+            } => {
+                if self.field_conversion_assigns.contains(&expr.id) {
+                    self.check_expr(source);
+                    if let Some(fallback) = recovery.as_deref_mut() {
+                        self.check_expr(fallback);
+                    }
+                    self.error_type
+                } else {
+                    self.check_conversion_with_id(
+                        expr.id,
+                        source,
+                        target,
+                        params,
+                        recovery.as_deref_mut(),
+                        route,
+                        false,
+                        expr.span,
+                    )
+                }
+            }
             HirExpressionKind::Tuple(items, type_args) => {
                 self.check_tuple(items, type_args.as_ref(), expected)
             }

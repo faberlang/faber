@@ -515,9 +515,10 @@ impl crate::FaberCodegen<'_> {
             }
             if let Some(name) = field.name {
                 writer.write(&self.symbol_to_string(name));
-                writer.write(" = ");
+                self.write_runtime_field_value(&field.expr, env.names, env.surface, writer);
+            } else {
+                self.write_expr_env(&field.expr, env, writer);
             }
-            self.write_expr_env(&field.expr, env, writer);
         }
         writer.write(" }");
     }

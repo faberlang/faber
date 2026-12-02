@@ -501,7 +501,7 @@ Type forms:
 - type holes: `_` fills a type or shape slot (`let _ name`, `_ { … }`, `tf32[_]`, `_ /pattern/`); `∪` is a standalone finite-union hole. Bounded capacity slots use `[_]` (`string[_]`, `ascii[_]`, `list<T, [_]>`, `queue<T, [_]>`, `stack<T, [_]>`, `vector<T, [_]>`). A policy generic slot uses `via _` as its inference hole (`heap<int, size _, via _>`, `f<via _>(x)`): solved from initializer/expected or call-argument witnesses, unsolved it is `SEM008 policy_hole_unsolved`, conflicting witnesses are `SEM008 policy_hole_conflict`, in a parameter/return signature `SEM008 policy_hole_in_signature`, and bare `_` there is `SEM008 policy_hole_requires_via`. `_` also remains the catch-all match pattern (`case _`).
 - name hole: `?` fills a positional name slot and binds nothing: `let int ? ← value`, `fn f(int ?) { … }`, array destructuring `[first, ?]`, a variant payload binder `case V let a, ?`, and a loop name `for from xs let ?`. It cannot be read, may repeat in one scope, and does not raise an unused warning. `_` is refused as a loop binder, as a lone typed binding (`let int _ ← e`) and as an array-pattern element; `?` fills those name slots. `mut ?`, `const ?` and `ref ?` are refused by name (`name_hole_writable_refused`). `T?` as a type suffix is refused (write `T ∪ none`); `int ?` in a name slot is the hole. These holes are not interchangeable.
 - loop binders: every written `for` or carried-`reduce` binder series opens with `let` or `mut` (`let mut` makes every head binder mutable); the entire binder series may be omitted (`for from xs { … }`) to discard values, while a written series covers the complete head. A `for` name may carry an ordinary `↦` conversion tail, including `via` and `⊥`, applied to each value before the body; each lockstep name has its own tail. Array and object patterns take none; carried reductions currently refuse binder tails (`PARSE001 reducta_carry_binder_conversio_refused`).
-- inferred constructor: `_ { x = 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x = 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x = 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/reference/keyword/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
+- inferred constructor: `_ { x ← 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x ← 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x ← 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/reference/keyword/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
 - width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`;
   `lb8`, `lb16`, `lb32`, `lb64` = `list<b8>`, `list<b16>`, `list<b32>`, `list<b64>`;
@@ -520,7 +520,7 @@ Type forms:
 Banned:
 
 - postfix `T[]` array syntax
-- `Type(...)` construction for tensors, vectors, matrices, or scalars — use `↦`, named constructors, or `Class { field = value }`
+- `Type(...)` construction for tensors, vectors, matrices, or scalars — use `↦`, named constructors, or `Class { field ← value }`
 
 `empty` (la `vacua`) needs an explicit collection type. `empty` is the DEFAULT EMPTY INSTANCE of the declared type on the left: an empty collection for lists, maps and sets, one default slot for a rank-0 tensor, an all-zero sparse tensor, and for a tensor, vector or matrix the ZERO, so `mut tf32[2, 3] blank ← empty` means exactly `mut tf32[2, 3] blank ← tf32[2, 3] {}`. A tensor with an unresolved `_` extent is refused by name (`SEM011 vacua_requires_resolved_extents`). `faber format` keeps writing `empty` as authored. The typed zero `Type {}` stays the explicit spelling.
 
@@ -674,11 +674,11 @@ Posture words go after the parameters; a posture annotation above the declaratio
 - `` `...` `` — backtick string token: `capture-pending` in the grammar (reserved; it does not parse as an expression today)
 - `[ ... ]` — list
 - `{ "key": constant }` — JSON document (`json`); values are JSON constants only
-- `Type { field = expr }` — class / variant construction
+- `Type { field ← expr }` / `Type { field ↤ expr [via ...] [⊥ ...] }` — class / record / variant construction
 - `∞` — positive infinity; the named NaN literal is `nan` in every shipped pack except the Latin (`la`) pack, where it is `nonnumerus`. Both are contextual floating-point literals: a surrounding `f32` or `f64` supplies the width, bare `float` remains unsized, and neither form has a width suffix. `-∞` is unary negation of `∞`, not a separate literal. An `int` context rejects either form (fail-closed); neither maps to an integer.
 - `"pattern" ↦ regex` — compiled regex from dynamic text, failable at run time; `regex /pattern/` and `_ /pattern/` — inline regex literal (the locale regex type word or `_`, then a raw slash-delimited body; `\/` is the only escape and a slash inside a character class needs it too, so write `[\/]`; no suffix flags, use the inline `(?i)` form)
 
-Bare `{ key = expr }` field literals are legal: they use the expected type or default to an inferred record. They are not the colon-keyed JSON-literal form.
+Bare `{ key ← expr }` / `{ key ↤ expr [via ...] [⊥ ...] }` field literals are legal: they use the expected type or default to an inferred record. They are not the colon-keyed JSON-literal form.
 
 **Format (`¶`) and default (`⊥`):** `value ¶ "spec"` renders a value to `string` — the value is the
 value, `¶` says how it is shown (`"§"(price ¶ ".2")`). Same glyph in every locale (no word twin);
