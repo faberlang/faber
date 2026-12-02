@@ -973,6 +973,13 @@ impl FunctionBuilder<'_> {
         source_type_id: TypeId,
         target: TypeId,
     ) -> MirType {
+        // A checked byte view converts off its own record: keep the unpeeled
+        // `ref list<b8, size N>` in the conversion's source type so validation matches the
+        // operand and the CLIF planner selects the zero-copy `BYTE_VIEW_*` helpers instead of the
+        // owned byte-list plans.
+        if let Some(view) = self.byte_view_conversio_source(source) {
+            return MirType::semantic(view);
+        }
         if matches!(
             (&source.kind, self.normalized_type(target)),
             (
@@ -1022,6 +1029,27 @@ impl FunctionBuilder<'_> {
             }
         }
         MirType::semantic(source_type_id)
+    }
+
+    /// The unpeeled `ref list<b8, size N>` type of a checked byte-view conversion source, or
+    /// `None` for every other source.
+    ///
+    /// The view's bounded byte payload is what makes it a view; a mutable reference or an owned
+    /// byte buffer keeps the peeled payload path.
+    fn byte_view_conversio_source(&mut self, source: &HirExpression) -> Option<TypeId> {
+        let id = self.expr_ty(source)?.semantic_id();
+        let inner = match self.normalized_type(id) {
+            Type::Ref(SemanticMutability::Immutable, inner) => *inner,
+            _ => return None,
+        };
+        let bytes = match self.normalized_type(inner) {
+            Type::BoundedBytes { .. } => true,
+            Type::BoundedArray { element, .. } => {
+                matches!(self.normalized_type(*element), Type::Bits(radix_types::BitsWidth::B8))
+            }
+            _ => false,
+        };
+        bytes.then_some(id)
     }
 
     fn operand_storage_ty(&self, operand: &MirOperand) -> Option<MirType> {

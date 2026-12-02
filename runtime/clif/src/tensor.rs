@@ -2766,7 +2766,18 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
     let kind = kind_from_code(kind);
     // SAFETY: live list handle for the call.
     let shape = unsafe { index_list(shape, ERR_ACCIPE_INVALID_INDEX) };
-    let image = unsafe { &*view }.window_items(size as usize);
+    let Some(count) = tensor_shape_element_count(&shape) else {
+        exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
+    };
+    let Ok(size) = usize::try_from(size) else {
+        return 0;
+    };
+    // The view's declared window must be exactly the tensor image: a longer window must not
+    // silently drop its trailing bytes, which is what the Rust path's equality check refuses.
+    if count.checked_mul(dense_element_width(kind)) != Some(size) {
+        return 0;
+    }
+    let image = unsafe { &*view }.window_items(size);
     // SAFETY: live arena for the call.
     unsafe {
         tensor_from_image(
@@ -2777,6 +2788,15 @@ pub unsafe extern "C" fn __faber_clif_v1_byte_view_tensor(
             kind,
             flags,
         )
+    }
+}
+
+/// The storage width in bytes of one dense element kind.
+fn dense_element_width(kind: DenseKind) -> usize {
+    match kind {
+        DenseKind::F32 | DenseKind::I32 | DenseKind::U32 => 4,
+        DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
+        DenseKind::U8 | DenseKind::Bool => 1,
     }
 }
 
@@ -2797,11 +2817,7 @@ unsafe fn tensor_from_image(
     let Some(count) = tensor_shape_element_count(&shape) else {
         exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic)
     };
-    let width = match kind {
-        DenseKind::F32 | DenseKind::I32 | DenseKind::U32 => 4,
-        DenseKind::F64 | DenseKind::I64 | DenseKind::U64 => 8,
-        DenseKind::U8 | DenseKind::Bool => 1,
-    };
+    let width = dense_element_width(kind);
     if count > image_len / width {
         return 0;
     }

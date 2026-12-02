@@ -2781,6 +2781,13 @@ fn byte_view_conversion_tensor_reads_window_and_rejects_short_input() {
         super::__faber_clif_v1_byte_view_tensor(arena, view, 4, shape_list(arena, &[2]), 5, 0)
     };
     assert_eq!(short, 0);
+    let oversized = unsafe {
+        super::__faber_clif_v1_byte_view_tensor(arena, view, 4, shape_list(arena, &[0]), 5, 0)
+    };
+    assert_eq!(
+        oversized, 0,
+        "a window longer than the tensor image must not ignore its trailing bytes"
+    );
 }
 
 #[test]

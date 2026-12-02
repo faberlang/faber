@@ -537,6 +537,8 @@ impl<'a> ClifCapability<'a> {
                         crate::lower::tensor_bytes_conversion(types, source, target).is_some()
                             || crate::lower::bytes_tensor_conversion(types, source, target)
                                 .is_some()
+                            || crate::lower::bytes_view_tensor_conversion(types, source, target)
+                                .is_some()
                             || crate::lower::flat_tensor_conversion(types, source, target)
                                 .is_some()
                             || crate::lower::tensor_array_conversion(types, source, target)
@@ -2205,6 +2207,14 @@ impl MirVisitor for ClifCapability<'_> {
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::bytes_tensor_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::bytes_view_tensor_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),
                         conversion.target_ty.semantic_id(),

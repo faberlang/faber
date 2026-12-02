@@ -6,9 +6,10 @@ use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion,
     MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, Slot, StorePolicy,
     TrapCode, Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
-    dynamic_collection_conversion, flat_tensor_conversion, is_byte_list, numeric_conversion,
-    rep_of, resolve, sequence_conversion, tensor_array_conversion, tensor_bytes_conversion,
-    tensor_integer_store, trap_text, types, u64_to_trapping_int, wrapping_u64_to_u64,
+    bytes_view_tensor_conversion, dynamic_collection_conversion, flat_tensor_conversion,
+    is_byte_list, numeric_conversion, rep_of, resolve, sequence_conversion,
+    tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store, trap_text, types,
+    u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 /// Unbounded `numerus <-> fractus` tensor retags keep the shared handle contract.
@@ -193,6 +194,24 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("tensor identity source"));
             }
             return self.finish_collection(destination, (Some(handle), rep));
+        }
+        if conversion.store.is_none()
+            && let Some(plan) = bytes_view_tensor_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.bytes_view_to_tensor_convert(
+                destination,
+                conversion,
+                plan,
+                argument,
+                shape,
+            );
         }
         if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(
@@ -419,7 +438,7 @@ impl FunctionLower<'_, '_> {
                 value = self.u64_pattern(value)?;
             }
             let (variable, _) = self.place_slot(destination)?;
-            return self.sequence_convert(plan, conversion, value, variable);
+            return self.sequence_convert(plan, conversion, value, variable, rep);
         }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
@@ -805,7 +824,7 @@ impl FunctionLower<'_, '_> {
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
         ) {
-            return self.sequence_convert(plan, conversion, value, variable);
+            return self.sequence_convert(plan, conversion, value, variable, rep);
         }
         if let Some(plan) = numeric_conversion(
             self.state.input.types,

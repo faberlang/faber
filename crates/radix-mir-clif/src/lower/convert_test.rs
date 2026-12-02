@@ -2085,6 +2085,61 @@ fn record_byte_tensor_conversion_is_boxed_and_booleans_stay_declined() {
 }
 
 #[test]
+fn byte_view_conversion_plans_a_decode_and_a_copy_out_but_no_view_target() {
+    let mut table = TypeTable::new();
+    let byte = table.bits(BitsWidth::B8);
+    let size = table.intern_index(radix_types::IndexExpr::Literal(4));
+    let bounded = table.bounded_array(byte, size);
+    let view = table.reference(radix_types::SemanticMutability::Immutable, bounded);
+    let list = table.array(byte);
+    let u32_ty = table.sized_numeric(Primitive::Int, NumericWidth::U32);
+    assert_eq!(
+        sequence_conversion(&table, view, u32_ty),
+        Some(Seq::ViewReadScalar {
+            bytes: 4,
+            signed: false,
+            float: false,
+        })
+    );
+    assert_eq!(
+        sequence_conversion(&table, view, list),
+        Some(Seq::ViewBytes)
+    );
+    // The owned byte list keeps its existing copy plan, untouched by the view arms.
+    assert_eq!(
+        sequence_conversion(&table, bounded, list),
+        Some(Seq::Copy { capacity: None })
+    );
+    // A read-only source-bound window is not a conversion result.
+    assert_eq!(sequence_conversion(&table, u32_ty, view), None);
+    assert_eq!(sequence_conversion(&table, list, view), None);
+}
+
+#[test]
+fn byte_view_tensor_conversion_plans_dense_cells_only() {
+    let mut table = TypeTable::new();
+    let byte = table.bits(BitsWidth::B8);
+    let size = table.intern_index(radix_types::IndexExpr::Literal(2));
+    let bounded = table.bounded_array(byte, size);
+    let view = table.reference(radix_types::SemanticMutability::Immutable, bounded);
+    let list = table.array(byte);
+    let element = table.sized_numeric(Primitive::Int, NumericWidth::U32);
+    let extent = table.intern_index(radix_types::IndexExpr::Literal(1));
+    let shape = table.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = table.intern(Type::Tensor(element, shape));
+    let record = table.intern(Type::Struct(radix_hir::DefId(7)));
+    let record_tensor = table.intern(Type::Tensor(record, shape));
+    assert_eq!(
+        super::bytes_view_tensor_conversion(&table, view, tensor),
+        super::bytes_tensor_conversion(&table, list, tensor)
+    );
+    assert!(super::bytes_view_tensor_conversion(&table, view, tensor).is_some());
+    // Only a byte view plans the view twin, and only dense cells decode from one.
+    assert!(super::bytes_view_tensor_conversion(&table, list, tensor).is_none());
+    assert!(super::bytes_view_tensor_conversion(&table, view, record_tensor).is_none());
+}
+
+#[test]
 fn text_tensors_use_boxed_storage_not_a_numeric_byte_decoder() {
     let mut table = TypeTable::new();
     let text = table.primitive(Primitive::String);

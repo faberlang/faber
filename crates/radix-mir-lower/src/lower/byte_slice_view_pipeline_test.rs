@@ -1,0 +1,141 @@
+//! Checked byte-view conversions through the real compile pipeline: a corpus
+//! `+++ faber` body must reach validated MIR with the view's reference type as
+//! the conversion source, so the CLIF planner can pick the zero-copy helpers.
+
+use super::*;
+use radix_hir::LibraryRegistry;
+use radix_runtime_contract::display_tokens::DisplayTokens;
+use radix_semantic::locale::{LocalePack, workspace_locale_pack_path};
+use radix_semantic::{
+    FunctionFactTable, PassConfig, QualifiedIdentityTable, ResolvedUseIndex, capability::FunctionProvenanceTable,
+};
+use radix_target::Target;
+
+/// The `+++ faber` section of a behavior case.
+fn case_body(source: &str) -> &str {
+    source
+        .split_once("+++ faber\n")
+        .and_then(|(_, body)| body.split_once("\n+++ "))
+        .map(|(body, _)| body)
+        .expect("behavior case has a Faber source section")
+}
+
+/// Conversion source types of a lowered program that are byte views, as the
+/// `(reference type, static window)` pairs the CLIF planner reads.
+fn lowered_view_sources(validated: &ValidatedMir<'_>, types: &TypeTable) -> Vec<(TypeId, Option<u64>)> {
+    let mut found = Vec::new();
+    for function in &validated.program().functions {
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    continue;
+                };
+                let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                    continue;
+                };
+                let source = types.get(conversion.source_ty.semantic_id());
+                let Type::Ref(radix_types::SemanticMutability::Immutable, inner) = source else {
+                    continue;
+                };
+                let window = match types.get(*inner) {
+                    Type::BoundedArray { capacity, .. } | Type::BoundedBytes { capacity } => Some(capacity),
+                    _ => None,
+                };
+                let literal = window.and_then(|capacity| match types.get_index(*capacity) {
+                    radix_types::IndexExpr::Literal(size) => u64::try_from(*size).ok(),
+                    _ => None,
+                });
+                found.push((conversion.source_ty.semantic_id(), literal));
+            }
+        }
+    }
+    found
+}
+
+/// Parse, analyze, lower and validate one case body, then hand the validated MIR
+/// and the type table to `inspect`. Requires an analysis success and no lowering
+/// errors, and requires the CLIF capability walk to find no gap.
+fn with_lowered_case<R>(source: &str, locale: &str, inspect: impl FnOnce(&ValidatedMir<'_>, &TypeTable) -> R) -> R {
+    let pack = LocalePack::from_toml_path(workspace_locale_pack_path(locale)).expect("locale pack");
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.errors.is_empty(), "source parse failed: {:?}", parsed.errors);
+    let program = parsed.program.as_ref().expect("parsed source");
+    let mut config = PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(pack);
+    let analysis = radix_semantic::analyze(program, &config, &mut parsed.interner);
+    assert!(analysis.success(), "semantic analysis failed: {:?}", analysis.diagnostics);
+    let hir = analysis.hir.as_ref().expect("analyzed HIR");
+    let libraries = LibraryRegistry::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: radix_semantic::analyzed_application::AnalysisStamp::from_persisted(1),
+        hir,
+        types: &analysis.types,
+        shape_obligations: &analysis.shape_obligations,
+        kernel_requirements: &analysis.kernel_requirements,
+        kernel_eligibility: &analysis.kernel_eligibility,
+        tensor_edge_policies: &analysis.tensor_edge_policies,
+        resolver: &analysis.resolver,
+        annotation_contracts: &analysis.annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &analysis.radix_lanes,
+        gpu_builtins: &analysis.gpu_builtins,
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &parsed.interner,
+    };
+    let lowered = lower_analyzed_unit(view, MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("byte-view conversion MIR failed: {errors:?}"));
+    inspect(&lowered.validated, &analysis.types)
+}
+
+/// The endian scalar accept lowers to validated MIR whose conversion source is
+/// the unpeeled view reference with a literal window, and the CLIF capability
+/// walk finds no gap for it.
+#[test]
+fn byte_slice_view_scalar_conversion_lowers_through_the_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-scalar-clif/main.fab");
+    let (sources, capability) = with_lowered_case(case_body(case), "en", |validated, types| {
+        let sources = lowered_view_sources(validated, types);
+        let capability = radix_mir_clif::capability::classify_with_interner(
+            validated.program(),
+            types,
+            &radix_lexer::Interner::new(),
+        );
+        (sources, capability)
+    });
+    assert!(
+        sources.iter().any(|(_, window)| window.is_some()),
+        "the case must lower a byte-view conversion with a static window: {sources:?}"
+    );
+    assert!(
+        matches!(capability, radix_types::vocabulary::Lowerability::Capable),
+        "CLIF capability: {capability:?}"
+    );
+}
+
+/// The endian tensor accept lowers to validated MIR whose conversion source is
+/// the unpeeled view reference. Its capability verdict needs a device route the
+/// fixture cannot build, so tensor emission is proven by the CLIF lowering test.
+#[test]
+fn byte_slice_view_tensor_conversion_lowers_through_the_pipeline() {
+    let case = include_str!("../../../../corpus/behavior/byte-slice-view/byte-slice-view-endian-tensor-clif/main.fab");
+    let sources = with_lowered_case(case_body(case), "en", |validated, types| lowered_view_sources(validated, types));
+    assert!(
+        sources
+            .iter()
+            .filter(|(_, window)| window.is_some())
+            .count()
+            >= 2,
+        "the tensor case must lower both endian byte-view conversions with a static window: {sources:?}"
+    );
+}

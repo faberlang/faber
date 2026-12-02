@@ -2126,5 +2126,13 @@ mod scriptum_optional_test;
 mod lane_coordinate_test;
 
 #[cfg(test)]
+#[path = "byte_view_conversio_test.rs"]
+mod byte_view_conversio_test;
+
+#[cfg(test)]
+#[path = "byte_slice_view_pipeline_test.rs"]
+mod byte_slice_view_pipeline_test;
+
+#[cfg(test)]
 #[path = "extremum_width_test.rs"]
 mod extremum_width_test;

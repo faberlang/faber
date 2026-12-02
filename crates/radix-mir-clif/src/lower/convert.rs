@@ -37,7 +37,7 @@ use radix_types::FloatPolicy;
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
     MirConversion, MirOperand, MirType, NumericWidth, Primitive, Rep, TrapCode, Type, TypeId,
-    TypeTable, Value, Variable, abi, rep_of, resolve, trap_text, types,
+    TypeTable, Value, Variable, abi, byte_view_size, rep_of, resolve, trap_text, types,
 };
 
 /// How an integer cell treats an out-of-range value.
@@ -475,6 +475,18 @@ pub(crate) enum Seq {
         /// Decode IEEE bits to an `f64` carrier instead of returning integer bits.
         float: bool,
     },
+    /// A scalar decoded straight off a checked byte view's window in the byte order of the
+    /// conversion's `via` hint. The window holds the view type's static length, so no owned byte
+    /// list is materialized; `bytes`, `signed` and `float` mean what they do for
+    /// [`Seq::ReadScalar`].
+    ViewReadScalar {
+        bytes: u32,
+        signed: bool,
+        float: bool,
+    },
+    /// A checked byte view's window copied into a fresh owned byte list: the view→owned
+    /// `list<b8>` copy-out. No intermediate byte list is built before the copy.
+    ViewBytes,
     /// A scalar written as its own bytes in the byte order of the conversion's
     /// `via` hint, into a byte buffer of exactly that capacity. `bytes` is the output length;
     /// `float` requests IEEE encoding rather than integer bits.
@@ -739,6 +751,28 @@ pub(crate) fn bytes_tensor_conversion(
     if !matches!(resolve(table, element), Type::Bits(BitsWidth::B8)) {
         return None;
     }
+    bytes_tensor_target(table, target)
+}
+
+/// Plan `ref list<b8, size N> ↦ tensor<E, dims>`: the view's window decoded as the tensor's
+/// row-major elements, the view-source twin of [`bytes_tensor_conversion`]. Record rows stay
+/// unplanned, so a view decodes only into dense scalar cells.
+pub(crate) fn bytes_view_tensor_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<BytesTensor> {
+    if !super::is_byte_view_ref(table, source) {
+        return None;
+    }
+    match bytes_tensor_target(table, target)? {
+        plan @ BytesTensor::Dense { .. } => Some(plan),
+        BytesTensor::Record { .. } => None,
+    }
+}
+
+/// The tensor half of a byte-image conversion: the dense cell code, or the record element.
+fn bytes_tensor_target(table: &TypeTable, target: TypeId) -> Option<BytesTensor> {
     let Type::Tensor(element, _) = resolve(table, target) else {
         return None;
     };
@@ -1127,6 +1161,28 @@ pub(crate) fn sequence_conversion(
         radix_types::IndexExpr::Literal(bound) => Some(*bound),
         _ => None,
     };
+    // A checked byte view is decoded off its own record and never through an owned byte list, so
+    // its plans lead. View targets stay unplanned: a read-only source-bound window is not a
+    // conversion result.
+    if super::is_byte_view_ref(table, source) {
+        return match target_type {
+            Type::Array(to) if matches!(resolve(table, *to), Type::Bits(BitsWidth::B8)) => {
+                Some(Seq::ViewBytes)
+            }
+            scalar => read_scalar(scalar).map(|plan| match plan {
+                Seq::ReadScalar {
+                    bytes,
+                    signed,
+                    float,
+                } => Seq::ViewReadScalar {
+                    bytes,
+                    signed,
+                    float,
+                },
+                other => other,
+            }),
+        };
+    }
     match (resolve(table, source), target_type) {
         (
             Type::Array(_)
@@ -1779,6 +1835,7 @@ impl FunctionLower<'_, '_> {
     /// capacity, malformed input, or sentinel failures use the conversion's recovery/error route.
     /// Copies and retags create runtime lists before testing the original list's length; their
     /// runtime allocation is not undone when recovery is selected. `Release` reuses a text handle.
+    /// `rep` is the operand's carrier, which the byte-view plans require to be the view record.
     ///
     /// # Errors
     ///
@@ -1790,6 +1847,7 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
         variable: Variable,
+        rep: Rep,
     ) -> Lowered<()> {
         let region = self.recovery_region(conversion);
         let recovery = match (&conversion.recovery, region) {
@@ -1904,6 +1962,26 @@ impl FunctionLower<'_, '_> {
                 signed,
                 float,
             } => self.sequence_read_scalar(conversion, value, bytes, signed, float)?,
+            Seq::ViewReadScalar {
+                bytes,
+                signed,
+                float,
+            } => {
+                if rep != Rep::ByteView {
+                    return Err(Decline::new("byte view read source"));
+                }
+                self.sequence_view_read_scalar(conversion, value, bytes, signed, float)?
+            }
+            Seq::ViewBytes => {
+                if rep != Rep::ByteView {
+                    return Err(Decline::new("byte view copy source"));
+                }
+                let size = self.static_byte_view_size(conversion, "byte view copy")?;
+                let copied = self
+                    .call_runtime(&abi::BYTE_VIEW_BYTES, &[value, size])?
+                    .ok_or_else(|| Decline::new("byte view copy result"))?;
+                (copied, None, Rep::List)
+            }
             Seq::WriteScalar { bytes, float } => {
                 self.sequence_write_scalar(conversion, value, bytes, float)?
             }
@@ -2084,6 +2162,71 @@ impl FunctionLower<'_, '_> {
             }
         }
         .ok_or_else(|| Decline::new("tensor from bytes result"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+        let converted = self.finish_conversion(
+            handle,
+            Some((
+                failed,
+                Failure::Static(trap_text::BYTES_TENSOR_LENGTH_MISMATCH),
+            )),
+            recovery,
+            Rep::Tensor,
+            region,
+        )?;
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Tensor {
+            return Err(Decline::new("result representation mismatch"));
+        }
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
+    /// Decode a checked byte view's window into a bridge tensor without an owned byte list.
+    ///
+    /// The declared window length rides the call, so the decode reads the view's own window; a
+    /// wrong byte count still surfaces as the shared zero-handle length failure, and a symbolic
+    /// length declines. Wide elements need a byte-order hint.
+    ///
+    /// # Errors
+    ///
+    /// A non-view operand, a missing hint, a symbolic window length, or a non-tensor destination
+    /// declines.
+    pub(super) fn bytes_view_to_tensor_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        plan: BytesTensor,
+        argument: &MirOperand,
+        shape: Option<&MirOperand>,
+    ) -> Lowered<()> {
+        let BytesTensor::Dense { kind, wide } = plan else {
+            return Err(Decline::new("byte view record tensor"));
+        };
+        let region = self.recovery_region(conversion);
+        let recovery = match (&conversion.recovery, region) {
+            (Some(operand), None) => Some(self.scalar(operand)?),
+            _ => None,
+        };
+        let (view, rep) = self.scalar(argument)?;
+        if rep != Rep::ByteView {
+            return Err(Decline::new("tensor from byte view source"));
+        }
+        let big = if wide {
+            self.byte_order_flag(conversion, "tensor from bytes without a byte order")?
+        } else {
+            0
+        };
+        let size = self.static_byte_view_size(conversion, "tensor from byte view")?;
+        let extents = self.tensor_extents(conversion.target_ty, shape, "tensor from bytes")?;
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let flags = self.builder.ins().iconst(types::I32, big);
+        let handle = self
+            .call_runtime(
+                &abi::device::BYTE_VIEW_TENSOR,
+                &[view, size, extents, kind, flags],
+            )?
+            .ok_or_else(|| Decline::new("tensor from byte view result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
         let converted = self.finish_conversion(
@@ -3602,6 +3745,86 @@ impl FunctionLower<'_, '_> {
                 (bits, failure, Rep::Int)
             }
         })
+    }
+
+    /// Decode a scalar straight off a checked byte view's window.
+    ///
+    /// The view type carries the window length statically, so the generated length check owns the
+    /// width mismatch: a declared window that is not the decoded width traps here without reading
+    /// past it, exactly as the Rust path's `try_into` does. A symbolic length declines. Byte order
+    /// is required and runtime import/result failures decline.
+    fn sequence_view_read_scalar(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+        bytes: u32,
+        signed: bool,
+        float: bool,
+    ) -> Lowered<SequenceValue> {
+        Ok({
+            let window = self.static_byte_view_len(conversion, "byte view read")?;
+            let want = if float { Rep::Float } else { Rep::Int };
+            if window != u64::from(bytes) {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, zero, zero);
+                let value = if float {
+                    self.builder
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), zero)
+                } else {
+                    zero
+                };
+                (
+                    value,
+                    Some((
+                        failed,
+                        Failure::Static(trap_text::BYTES_ENDIAN_WIDTH_MISMATCH),
+                    )),
+                    want,
+                )
+            } else {
+                let big = self.byte_order_flag(conversion, "byte read without a byte order")?;
+                let flags = big | if signed { 2 } else { 0 } | if float { 4 } else { 0 };
+                let width = self.builder.ins().iconst(types::I32, i64::from(bytes));
+                let flags = self.builder.ins().iconst(types::I32, flags);
+                let bits = self
+                    .call_runtime(&abi::BYTE_VIEW_READ_SCALAR, &[value, width, flags])?
+                    .ok_or_else(|| Decline::new("byte view read result"))?;
+                if float {
+                    let float = self
+                        .builder
+                        .ins()
+                        .bitcast(types::F64, MemFlagsData::new(), bits);
+                    (float, None, want)
+                } else {
+                    (bits, None, want)
+                }
+            }
+        })
+    }
+
+    /// The view type's statically known window length as a constant, or a decline.
+    ///
+    /// The byte-view helpers read the declared window, so a length the instantiated type does not
+    /// pin down cannot be emitted.
+    fn static_byte_view_size(
+        &mut self,
+        conversion: &MirConversion,
+        shape: &'static str,
+    ) -> Lowered<Value> {
+        let size = self.static_byte_view_len(conversion, shape)?;
+        let size = i64::try_from(size).map_err(|_| Decline::new(shape))?;
+        Ok(self.builder.ins().iconst(types::I64, size))
+    }
+
+    /// The view type's statically known window length, or a decline when it is symbolic.
+    fn static_byte_view_len(
+        &mut self,
+        conversion: &MirConversion,
+        shape: &'static str,
+    ) -> Lowered<u64> {
+        byte_view_size(self.state.input.types, conversion.source_ty.semantic_id())
+            .ok_or_else(|| Decline::new(shape))
     }
 
     /// Emit a fixed-length byte list, passing integer bits or IEEE bits to the runtime encoder.
