@@ -293,6 +293,10 @@ tuus = "tuus"
 [intrinsics]
 praeimple = "praeimple"
 
+[diagnostics.E0001]
+message = "annotatio nuclei non est declarationi nuclei adnexa"
+help = "pone annotationes nuclei directe supra declarationem nuclei"
+
 [diagnostics.E0002]
 message = "codicis iterata scriptio defecit"
 help = "errorem iteratae scriptionis corrige antequam formam mutas aut convertis"
@@ -397,6 +401,98 @@ help = "hic scopus emissorem iterationis intervalli infiniti nondum habet"
 message = "praeludia conversionis ligaminum reductionis in depressione MIR nondum sustinentur"
 help = "hic scopus conversiones ligaminis reductionis nondum deprimit"
 
+[diagnostics.E0028]
+message = "generatio codicis CLI solum in scopo Rust sustinetur"
+help = "compila programma CLI cum scopo Rust"
+
+[diagnostics.E0029]
+message = "vinculum exitus CLI in Go non sustinetur"
+help = "rescribe vinculum exitus CLI aut elige scopum qui id sustinet"
+
+[diagnostics.E0030]
+message = "expressio exitus CLI in Go non sustinetur"
+help = "simplifica expressionem exitus CLI aut utere scopo sustentato"
+
+[diagnostics.E0031]
+message = "campus exitus CLI in Go non sustinetur"
+help = "utere forma campi exitus CLI aut scopo sustentato"
+
+[diagnostics.E0032]
+message = "valor praedefinitus operandi CLI in Go non sustinetur"
+help = "remove valorem praedefinitum operandi non sustentatum aut muta scopum"
+
+[diagnostics.E0033]
+message = "typus operandi CLI in Go non sustinetur"
+help = "utere typo operandi CLI a scopo Go sustentato"
+
+[diagnostics.E0034]
+message = "optiones CLI in Go non sustinentur"
+help = "rescribe optiones CLI aut elige scopum qui eas sustinet"
+
+[diagnostics.E0035]
+message = "scopus Go hanc structuram CLI non sustinet"
+help = "utere structura CLI sustentata aut alio scopo"
+
+[diagnostics.E0036]
+message = "scopus compilationis postulatus non praesto est"
+help = "elige scopum in hac editione compilatri activatum"
+
+[diagnostics.E0037]
+message = "demissio CLI declarationem programmatis requirit"
+help = "declara programma CLI antequam codicem CLI emittas"
+
+[diagnostics.E0038]
+message = "demissio CLI in Go declarationem programmatis requirit"
+help = "declara programma CLI antequam codicem Go CLI emittas"
+
+[diagnostics.E0039]
+message = "expressio exitus CLI non sustinetur"
+help = "utere expressione exitus CLI sustentata"
+
+[diagnostics.E0040]
+message = "structura exitus CLI in Python non sustinetur"
+help = "rescribe structuram exitus CLI aut utere scopo sustentato"
+
+[diagnostics.E0041]
+message = "typus operandi CLI non sustinetur"
+help = "utere typo operandi CLI sustentato"
+
+[diagnostics.E0042]
+message = "typus optionis CLI non sustinetur"
+help = "utere typo optionis CLI sustentato"
+
+[diagnostics.E0043]
+message = "structura AST inter re-emissionem fontis amissa est"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0044]
+message = "numerus formarum typi scriptarum post re-emissionem fontis discessit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0045]
+message = "tabula formarum typi scriptarum post re-emissionem fontis discessit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0046]
+message = "significatio HIR post re-emissionem fontis discessit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0047]
+message = "verificatio structurae post re-emissionem fontis defecit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0048]
+message = "multicopia scripturae semitae variantis post re-emissionem fontis discessit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0049]
+message = "re-analysis inter verificationem scripturae semitae variantis defecit"
+help = "refer hunc defectum internum formatoris"
+
+[diagnostics.E0050]
+message = "tabula definitionum inter emissionem codicis deest"
+help = "cura ut analysis semantica ante emissionem codicis perficiatur"
+
 [diagnostics.E0051]
 message = "exsecutio in interprete MIR recusatur: {detail}"
 help = "praebe `--device interpreter` ut in interprete MIR exsequatur"
@@ -412,6 +508,34 @@ help = "analysin moduli sororis vel bibliothecae connexae per coniunctionem fasc
 [diagnostics.E0054]
 message = "importatio bibliothecae connexae pro instantia AIR generica deest"
 help = "ligamen importationis bibliothecae restitue antequam instantias AIR genericas disponas"
+
+[diagnostics.E0055]
+message = "modulus bibliothecae importatus perscrutari non potuit"
+help = "corrige errores syntaxis in modulo bibliothecae importato"
+
+[diagnostics.E0056]
+message = "exitus perscrutationis arbore programmatis caret"
+help = "solve errores perscrutationis priores antequam pergas"
+
+[diagnostics.E0057]
+message = "exitus semanticus factis accessus caret"
+help = "solve errores semanticos priores ante demissionem"
+
+[diagnostics.E0058]
+message = "exitus semanticus exitu HIR caret"
+help = "solve errores semanticos priores ante generationem codicis"
+
+[diagnostics.E0059]
+message = "fasciculus fontis legi non potuit"
+help = "verifica semitam fasciculi exsistere et legibilem UTF-8 esse"
+
+[diagnostics.E0060]
+message = "gradus onerationis fontis defecit"
+help = "corrige errores fasciculi fontis aut sectionis supra relatos"
+
+[diagnostics.E0061]
+message = "fons ex ingressu ordinario legi non potuit"
+help = "verifica ingressum ordinarium textum UTF-8 validum praebere"
 
 [diagnostics.E0062]
 message = "litterale regex vacuum"
@@ -508,6 +632,10 @@ help = "pone `#` post sententiam perfectam vel uncum aperientem; numquam intra e
 [diagnostics.E0085]
 message = "commentaria `#` lineam finire possunt quae sententiam finit vel partem aperit"
 help = "pone commentarium post sententiam perfectam vel uncum aperientem; intra expressionem imperfectam ne posueris"
+
+[diagnostics.E0086]
+message = "fasciculus localis bibliothecae onerari non potuit"
+help = "verifica fasciculum localem bibliothecae exsistere et TOML validum continere"
 
 [diagnostics.E0087]
 message = "locus `{locale_id}` in frontispicio identificator loci validus non est; identificatores loci simplicia nomina directoriorum esse debent"
@@ -1964,6 +2092,78 @@ help = "utere `{ex}`, `{visibilitas}`, `{nomen}`, `{ut}`, aut `{omnia}`"
 [diagnostics.E0450]
 message = "campus importationis `{field}` in hac superficie lectoris declaratus non est"
 help = "utere `{expected}` pro lingua lectoris huius fasciculi"
+
+[diagnostics.E0451]
+message = "summa SHA-256 sectionis base64 cum contento non congruit"
+help = "recomputa summam `sha256:` pro contento sectionis base64"
+
+[diagnostics.E0452]
+message = "caput sectionis base64 summa `sha256:` caret"
+help = "adde tesserae `+++ base64` summam `sha256:<hex>`"
+
+[diagnostics.E0453]
+message = "fasciculus fontis cum nota ordinis octeti UTF-8 incipit"
+help = "serva fasciculum fontis ut UTF-8 simplex sine nota ordinis octeti"
+
+[diagnostics.E0454]
+message = "nota sectionis duplicata in fasciculo fontis"
+help = "remove aut coniunge sectionem `+++` duplicatam"
+
+[diagnostics.E0455]
+message = "sectio `+++ faber` vacua"
+help = "adde codicem intra sectionem `+++ faber` aut remove sectionem vacuam"
+
+[diagnostics.E0456]
+message = "sectio `+++ faber test` vacua"
+help = "adde probationes intra sectionem `+++ faber test` aut remove sectionem vacuam"
+
+[diagnostics.E0457]
+message = "contentum base64 invalidum in sectione"
+help = "cura ut corpus sectionis data base64 valida contineat"
+
+[diagnostics.E0458]
+message = "caput frontmatter TOML invalidum"
+help = "corrige syntaxin TOML intra sectionem frontmatter"
+
+[diagnostics.E0459]
+message = "nota sectionis `+++` male formata"
+help = "utere nota valida ut `+++ toml`, `+++ faber`, aut `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "nota sectionis intra caput `+++` vetus non licet"
+help = "claude caput `+++` antequam aliam sectionem incipias"
+
+[diagnostics.E0461]
+message = "fasciculus multisectionalis sectione `+++ faber` caret"
+help = "adde sectionem `+++ faber` codicem programmatis continentem"
+
+[diagnostics.E0462]
+message = "fasciculus fontis magnitudinem maximam sustentatam excedit"
+help = "divide fasciculum fontis in modulos minores"
+
+[diagnostics.E0463]
+message = "nota nuda `+++` errans extra caput"
+help = "remove lineam nudam `+++` aut substitue eam nota sectionis nominata"
+
+[diagnostics.E0464]
+message = "sectio `+++ toml` nota nuda `+++` claudi non potest"
+help = "incipe sectionem proximam nota nominata ut `+++ faber`"
+
+[diagnostics.E0465]
+message = "caput `+++ toml` in prima linea apparere debet"
+help = "move sectionem `+++ toml` ad lineam 1 fasciculi"
+
+[diagnostics.E0466]
+message = "forma fluminis ignota in nota sectionis"
+help = "utere una ex `text`, `json`, `jsonl`, aut `base64`"
+
+[diagnostics.E0467]
+message = "nomen sectionis ignotum in nota `+++`"
+help = "utere sectione agnita ut `toml`, `faber`, `faber test`, aut sectione fluminis"
+
+[diagnostics.E0468]
+message = "caput `+++` vetus non terminatum"
+help = "adde lineam claudentem `+++` aut muta ad `+++ toml` cum `+++ faber`"
 
 [diagnostics.E0469]
 message = "commentarium in loco adhaesionis legitimo non est"
@@ -6749,6 +6949,166 @@ help = "bufferi finiti sunt valores expliciti: liga per `{copy}`, `{own}`, aut `
 message = "valorem bufferi finiti ex loco nominato `{name}` sine acquisitione explicita adhibere non licet"
 help = "bufferi finiti sunt valores expliciti: liga per `{copy}`, `{own}`, aut `{de}`"
 
+[diagnostics.E1667]
+message = "executio tramitis scopum MIR fultum requirit"
+help = "compila cum scopo MIR fulto pro executione tramitis"
+
+[diagnostics.E1668]
+message = "compilatio fasciculi per `faber` invocanda est"
+help = "utere instrumento `faber` potius quam compilatione moduli singularis"
+
+[diagnostics.E1669]
+message = "compilatio fasciculi semitam in systemate fasciculorum requirit"
+help = "trade directorium fasciculi aut semitam `faber.toml` pro ingressu ordinario"
+
+[diagnostics.E1670]
+message = "varians unionis campum communem unionis iterum declarat"
+help = "remove campum duplicatum ex variante aut renominato"
+
+[diagnostics.E1671]
+message = "declarationes columnarum nidificatae in schemate non licent"
+help = "declara quamque columnam directe in summo gradu schematis"
+
+[diagnostics.E1672]
+message = "expressio post operatorem lectionis lineae exspectabatur"
+help = "praebe expressionem fontis ingressus ex qua linea legatur"
+
+[diagnostics.E1673]
+message = "index membrorum dominii regulae non terminatus"
+help = "claude indicem membrorum dominii regulae delimitatore congruenti"
+
+[diagnostics.E1674]
+message = "operator intervalli exspectabatur"
+help = "separa fines intervalli operatore intervalli"
+
+[diagnostics.E1675]
+message = "operator reductionis ignotus"
+help = "utere nomine operatoris reductionis sustentato"
+
+[diagnostics.E1676]
+message = "expressio post operatorem formationis exspectabatur"
+help = "praebe expressionem exemplaris formationis"
+
+[diagnostics.E1677]
+message = "exemplar importationis selectivae non terminatum"
+help = "claude indicem importationis selectivae cum `}`"
+
+[diagnostics.E1678]
+message = "expressio ordinationis collectionem fontem requirit"
+help = "praebe collectionem ordinandam"
+
+[diagnostics.E1679]
+message = "expressio ordinationis clausulam comparatoris requirit"
+help = "adde clausulam comparatoris quae ordinem elementorum definit"
+
+[diagnostics.E1680]
+message = "directio ordinationis ignota"
+help = "utere directione ordinationis ascendente aut descendente valida"
+
+[diagnostics.E1681]
+message = "index elementorum constructoris typati non terminatus"
+help = "claude indicem elementorum constructoris typati delimitatore congruenti"
+
+[diagnostics.E1682]
+message = "declaratio campi invalida intra nucleum"
+help = "declara solum campos nuclei validos aut move declarationem extra nucleum"
+
+[diagnostics.E1683]
+message = "arithmetica figurae constantem numeri naturalis requirit"
+help = "utere constante integra non negativa in arithmetica figurae"
+
+[diagnostics.E1684]
+message = "intervallum figurae figuram tensoris requirit"
+help = "adhibe intervalla figurae solum expressionibus figurae tensoris"
+
+[diagnostics.E1685]
+message = "nomen vinculi in importatione selectiva exspectabatur"
+help = "nomina symbolum importatum intra `{ ... }`"
+
+[diagnostics.E1686]
+message = "nomen membri in importatione selectiva deest"
+help = "indica nomen membri importandi"
+
+[diagnostics.E1687]
+message = "exemplar residui in importationibus selectivis non licet"
+help = "enumera quodque symbolum importatum explicite aut importa modulum"
+
+[diagnostics.E1688]
+message = "comma finale in indice importationis selectivae non licet"
+help = "remove comma finale ante `}`"
+
+[diagnostics.E1689]
+message = "non licet misceri importationem universalem et nominatam"
+help = "utere aut importatione universali aut indice selectivo nominato"
+
+[diagnostics.E1690]
+message = "interfacies fasciculi importari non potuit"
+help = "cura ut fasciculus importatus sine erroribus compilatus sit"
+
+[diagnostics.E1691]
+message = "revocatio regulae nuclei deest"
+help = "praebe revocationem regulae nuclei requisitam"
+
+[diagnostics.E1692]
+message = "importatio selectiva universalis pro nucleis non sustinetur"
+help = "importa quodque symbolum nuclei explicite per nomen"
+
+[diagnostics.E1693]
+message = "argumentum magnitudinis genericae in loco parametri typi tradi non potest"
+help = "trade argumentum typi in hoc loco generico"
+
+[diagnostics.E1694]
+message = "exemplar typi nomen vinculi requirit"
+help = "adde identificatorem vinculi exemplari typi"
+
+[diagnostics.E1695]
+message = "numerus vinculorum exemplaris typi non congruit"
+help = "adaequa numerum vinculorum ad contentum typi congrui"
+
+[diagnostics.E1696]
+message = "litterale expressionis regularis ut exemplar non licet"
+help = "vinci valorem et proba expressionem regularem in custodia potius"
+
+[diagnostics.E1697]
+message = "notae accessus nidificatae non licent"
+help = "indica summum unam notam accessus in typo aut vinculo"
+
+[diagnostics.E1698]
+message = "foramen typi `_` in signatura declarationis non licet"
+help = "scribe typum concretum explicitum in signatura"
+
+[diagnostics.E1699]
+message = "argumentum typi generici in loco parametri magnitudinis tradi non potest"
+help = "trade argumentum magnitudinis temporis compilationis in hoc loco"
+
+[diagnostics.E1700]
+message = "numerus argumentorum genericorum falsus"
+help = "praebe unum argumentum genericum pro quoque parametro generico declarato"
+
+[diagnostics.E1701]
+message = "genus argumenti generici cum genere parametri non congruit"
+help = "trade argumentum typi, magnitudinis, aut regulae parametro congruens"
+
+[diagnostics.E1702]
+message = "typus tuplae formam argumentorum typi invalidam habet"
+help = "praebe typos elementorum validos pro tupla"
+
+[diagnostics.E1703]
+message = "typus `{ratio}` formam argumentorum typi invalidam habet"
+help = "indica argumenta typi campi valida pro typo `{ratio}`"
+
+[diagnostics.E1704]
+message = "varians unionis ignota inter demissionem typi"
+help = "utere variante in typo unionis declarata"
+
+[diagnostics.E1705]
+message = "expressio magnitudinis negativa inter demissionem typi"
+help = "utere expressione magnitudinis non negativa temporis compilationis"
+
+[diagnostics.E1706]
+message = "circulus coordinatarum tensorem aut collectionem fontem requirit"
+help = "praebe valorem fontem cuius coordinatae iterantur"
+
 [diagnostics.E1707]
 message = "discretio consilii tempore compilationis dominium circumscriptum requirit"
 help = "dominium definitum in parametro consilii declara, velut `via P ∈ Dominium` aut `{via} P ∈ [a, b]`"
@@ -6757,6 +7117,42 @@ help = "dominium definitum in parametro consilii declara, velut `via P ∈ Domin
 message = "casus discretionis consilii solum membrum nudum dominii aut `_` nominare debet"
 help = "nomen membri nudum (non viam qualificatam, litterale, aut ligationem) vel `_` scribe"
 
+[diagnostics.E1709]
+message = "declarationes retrogradiae repugnantes in eodem vocabili"
+help = "serva summum unam declarationem retrogradiam pro hoc vocabili"
+
+[diagnostics.E1710]
+message = "declaratio retrograda vocabile AIR differentiabile requirit"
+help = "nota vocabile pro differentiatione AIR aut remove attributum retrogradum"
+
+[diagnostics.E1711]
+message = "attributum retrogradum nomine vocabilis scopi caret"
+help = "praebe nomen textuale vocabilis retrogradi"
+
+[diagnostics.E1712]
+message = "attributum retrogradum solum unum argumentum accipit"
+help = "remove argumenta addita ex attributo retrogrado"
+
+[diagnostics.E1713]
+message = "argumentum attributi retrogradi litterale textuale esse debet"
+help = "trade nomen vocabilis retrogradi ut litterale textuale"
+
+[diagnostics.E1714]
+message = "suspensio aut emissio intra vocabile AIR differentiabile non licet"
+help = "remove operationes suspensionis aut emissionis ex corpore differentiato"
+
+[diagnostics.E1715]
+message = "alias typi cyclicus inter demissionem detectus"
+help = "rumpe cyclum introducendo typum nominalem structurae aut unionis"
+
+[diagnostics.E1716]
+message = "capacitas finita constans numeri naturalis esse debet"
+help = "indica capacitatem integram positivam temporis compilationis"
+
+[diagnostics.E1717]
+message = "parametrum typi figurae directe in expressione indicis adhiberi non potest"
+help = "utere parametro magnitudinis aut extensione integra in expressione indicis"
+
 [diagnostics.E1718]
 message = "magnitudines sociatae implendi nondum sustinentur"
 help = "magnitudinem sociatam remove donec probatio conformitatis eam sustineat"
@@ -6764,6 +7160,30 @@ help = "magnitudinem sociatam remove donec probatio conformitatis eam sustineat"
 [diagnostics.E1719]
 message = "testes consilii `{existing}` et `{incoming}` pro uno cavo `{via} _` pugnant"
 help = "consilia congruentia praebe aut consilium explicitum scribe; testes pugnantes unum cavum `{via} _` solvere non possunt"
+
+[diagnostics.E1720]
+message = "typus unionis inferri non potest"
+help = "adde annotationem typi unionis explicitam"
+
+[diagnostics.E1721]
+message = "segmentum tensoris nuclei rimam aut axem probatum apud {slot} requirit"
+help = "utere finibus intervalli litteralibus et extensione basi statica, et indica segmentum solum coordinatis probatis"
+
+[diagnostics.E1722]
+message = "typi incompatibiles"
+help = "da ambobus valoribus typum communem, alterum explicite cum `↦` convertendo ubi convenit"
+
+[diagnostics.E1723]
+message = "argumentum magnitudinis negativum"
+help = "utere valore non negativo post `{magnitudo}`"
+
+[diagnostics.E1724]
+message = "notae regulae marginis tensoris sunt argumenta typi, non valores temporis executionis"
+help = "utere clamp, reflect, aut wrap solum ut argumento typi ad {limes}"
+
+[diagnostics.E1725]
+message = "aritas typi expressionis cum typo exspectato non congruit"
+help = "adapta expressionem ut numerum valorum exspectatum producat"
 
 [diagnostics.E1726]
 message = "operator `{op}` saltem unum aggregatum numericum formatum ({tensor}, {vector}, aut {matrix}) requirit"
@@ -6785,9 +7205,145 @@ help = "compara duo aggregata formata eiusdem familiae aequalis figurae, aut con
 message = "operanda operatoris `{op}` diversos typos elementorum numericorum habent"
 help = "alterum operandum per `↦` converte ut ambo eundem typum elementi numerici habeant"
 
+[diagnostics.E1731]
+message = "munus contractus umbratoris ignotum"
+help = "utere munere contractus umbratoris agnito"
+
+[diagnostics.E1732]
+message = "structura codicis contractus umbratoris non sustentata"
+help = "rescribe contractum umbratoris utens operationibus sustentatis"
+
+[diagnostics.E1733]
+message = "argumentum contractus umbratoris constans temporis compilationis esse debet"
+help = "substitue argumentum expressione constante"
+
+[diagnostics.E1734]
+message = "facta contractus umbratoris repugnantia"
+help = "remove aut concilia declarationes contractus umbratoris repugnantes"
+
+[diagnostics.E1735]
+message = "numerus argumentorum contractus umbratoris falsus"
+help = "trade numerum exactum argumentorum a contractu umbratoris requisitum"
+
+[diagnostics.E1736]
+message = "tabula partitionis machinae invalida"
+help = "verifica metadata partitionis et restrictiones dispositionis tensoris"
+
+[diagnostics.E1737]
+message = "tabula partitionis machinae serializari non potuit"
+help = "verifica campos tabulae partitionis in forma exitus repraesentabiles esse"
+
 [diagnostics.E1738]
 message = "editio Faber non sustenta `{edition}`"
 help = "pone `edition` ad unum ex: {accepted}"
+
+[diagnostics.E1739]
+message = "modulus bibliothecae ignotus in importatione fasciculi"
+help = "verifica nomen moduli et fasciculum bibliothecae installatum esse"
+
+[diagnostics.E1740]
+message = "fasciculus solum probationes continet et corpore programmatis caret"
+help = "exsequere hunc fasciculum cum `faber test` pro `faber run` aut `faber build`"
+
+[diagnostics.E1741]
+message = "facultas fasciculi nondum sustinetur"
+help = "utere configuratione fasciculi aut scopo qui hanc facultatem sustinet"
+
+[diagnostics.E1742]
+message = "superficies CLI MIR pro hoc fasciculo non sustinetur"
+help = "aedifica fasciculum CLI cum scopo qui generationem codicis CLI sustinet"
+
+[diagnostics.E1743]
+message = "demissio MIR usum segmenti tensoris nuclei ut valoris non sustinet"
+help = "indica segmentum tensoris nuclei directe potius quam ut valorem tradas"
+
+[diagnostics.E1744]
+message = "demissio MIR hanc vocationem methodi ante praebitorem temporis executionis nondum sustinet"
+help = "rescribe vocationem utens operatione aut scopo sustentato"
+
+[diagnostics.E1745]
+message = "emissor Rust hoc vinculum contenti mutabile non sustinet"
+help = "revinci contentum in variabile locale mutabile separatum ante mutationem"
+
+[diagnostics.E1746]
+message = "scopus `{target}` in hac editione faber non compilatus est"
+help = "exsequere `faber targets` ut scopos in hac editione activatos videas"
+
+[diagnostics.E1747]
+message = "descriptor machinae invalidus"
+help = "verifica campos descriptoris machinae et facultates scopi"
+
+[diagnostics.E1748]
+message = "violatio ABI in limite machinae"
+help = "utere typis in machina repraesentabilibus trans limitem nuclei"
+
+[diagnostics.E1749]
+message = "operatio intra regionem executionis machinae non licet"
+help = "move operationes hospitis aut effectuum lateralium extra nucleum machinae"
+
+[diagnostics.E1750]
+message = "rima gradientis tabulae exercitationis nondum sustinetur"
+help = "utere dispositione parametrorum sustentata pro gradientibus exercitationis"
+
+[diagnostics.E1751]
+message = "fasciculus nullum programma machinae exsequendum continet"
+help = "declara nucleum aut introitum machinae, aut exsequere in scopo hospitis"
+
+[diagnostics.E1752]
+message = "executio multipartita in hac machina AMD non sustinetur"
+help = "exsequere cum una partitione aut elige machinam partitiones extensas sustinentem"
+
+[diagnostics.E1753]
+message = "applicatio analysata incompleta est"
+help = "solve errores analysis fasciculi priores ante emissionem artefactuum"
+
+[diagnostics.E1754]
+message = "signatura interfaciei exportatae trans limites modulorum repraesentari non potest"
+help = "substitue typos non repraesentabiles typis concretis exportatis"
+
+[diagnostics.E1755]
+message = "directorium domus bibliothecae resolvi non potuit"
+help = "constitue semitam domus bibliothecae aut installa bibliothecas requisitas"
+
+[diagnostics.E1756]
+message = "fragmentum nuclei effectus continet qui demitti non possunt"
+help = "serva fragmenta nuclei pura et move effectus laterales ad vocatorem hospitis"
+
+[diagnostics.E1757]
+message = "`--threads` solum in machina CPU sustinetur"
+help = "elige `--device cpu` aut omitte `--threads`"
+
+[diagnostics.E1758]
+message = "unitas probationis ex fasciculo analysato deest"
+help = "cura ut fasciculus fontis probationis in structura fasciculi includatur"
+
+[diagnostics.E1759]
+message = "emissor Go conversionem nudam in contextu fallibili non sustinet"
+help = "tracta errorem conversionis explicite antequam exitu utaris"
+
+[diagnostics.E1760]
+message = "emissor Go valorem magnitudinis non vinctum resolvere non potest"
+help = "trade valorem magnitudinis explicitum aut monomorphiza vocationem genericam"
+
+[diagnostics.E1761]
+message = "emissor Rust conversionem perscrutationis typatam tractatam nondum sustinet"
+help = "perscrutare in valorem simplicem primum et converte explicite"
+
+[diagnostics.E1762]
+message = "demissio parallela nuclei emissi pro hoc scopo non praesto est"
+help = "utere scopo cum demissione parallela nuclei aut exsequere seriatim"
+
+[diagnostics.E1763]
+message = "scopus generationis codicis postulatus in hac editione non praesto est"
+help = "elige scopum generationis codicis activatum aut reaedifica cum eius facultate"
+
+[diagnostics.E1764]
+message = "involucrum vinculi bibliothecae emitti non potuit"
+help = "verifica declarationem vinculi bibliothecae et compatibilitatem scopi"
+
+[diagnostics.E1765]
+message = "structura scopi nondum sustinetur"
+help = "rescribe structuram operationibus sustentatis aut elige scopum qui eam implementat"
 
 [diagnostics.E1766]
 message = "`{donec}` ante `{si}` in capite `{itera}` scribi debet"
@@ -6825,9 +7381,69 @@ help = "operandis `{copia}<T>` aut `{intervallum}<T>` cum `{op}` utere, aut `∈
 message = "operator inclusionis `{op}` typos operandorum concordantes requirit, exspectatum est `{expected}`, inventum est `{found}`"
 help = "compara duos valores `{copia}` eiusdem typi elementi aut duos valores `{intervallum}` eiusdem typi termini"
 
+[diagnostics.E1775]
+message = "emissor Swift axes magnitudinis solum in reditu nondum sustinet"
+help = "vinci axem magnitudinis parametro ingressus aut utere alio scopo"
+
+[diagnostics.E1776]
+message = "emissor Swift vocationem functionum cum axibus magnitudinis solum in reditu nondum sustinet"
+help = "trade argumentum magnitudinis explicitum aut vinci axem parametro ingressus"
+
+[diagnostics.E1777]
+message = "emissor Swift argumenta CLI cum axibus magnitudinis solum in reditu nondum sustinet"
+help = "vinci axem magnitudinis parametro ingressus aut utere alio scopo"
+
+[diagnostics.E1778]
+message = "emissor Swift methodos cum axibus magnitudinis solum in reditu nondum sustinet"
+help = "vinci axem magnitudinis parametro methodi aut utere alio scopo"
+
+[diagnostics.E1779]
+message = "annotatio tramitis nuclei valore nominis tramitis caret"
+help = "praebe nomen textuale tramitis in annotatione nuclei"
+
+[diagnostics.E1780]
+message = "valor annotationis tramitis nuclei litterale textuale esse debet"
+help = "scribe nomen tramitis nuclei ut litterale textuale"
+
+[diagnostics.E1781]
+message = "configuratio praebitoris machinae invalida in manifesto fasciculi"
+help = "verifica introitus praebitoris machinae in `faber.toml`"
+
+[diagnostics.E1782]
+message = "configuratio graduum machinae fasciculi abrogata est"
+help = "remove sectionem abrogatam graduum machinae ex `faber.toml`"
+
+[diagnostics.E1783]
+message = "coniunctio fasciculi Swift collisionem symbolorum offendit"
+help = "renomina symbolum collidens aut separa id in modulum distinctum"
+
+[diagnostics.E1784]
+message = "operatio effusionis in receptaculum pro hoc scopo aut typo non sustinetur"
+help = "utere buffero destinationis explicito aut typo receptaculi sustentato"
+
+[diagnostics.E1785]
+message = "nomen tramitis nuclei duplicatum cum alio nucleo collidit"
+help = "elige nomen tramitis distinctum pro quoque nucleo"
+
+[diagnostics.E1786]
+message = "annotationes tramitis nuclei repugnantes in eadem declaratione"
+help = "indica summum unam annotationem tramitis pro declaratione nuclei"
+
+[diagnostics.E1787]
+message = "nomen tramitis nuclei non est identificator validus"
+help = "utere identificatore ASCII pro nomine tramitis nuclei"
+
 [diagnostics.E1788]
 message = "conversio cum parametro consilii `{via}` non circumscripto canalem erroris continentem aut foramen captionis inferre non potest"
 help = "valorem recuperationis `⊥` in linea adde, aut conversionem in canali erroris explicito `⇥ E` vel `cape` typificato include"
+
+[diagnostics.E1789]
+message = "parametro magnitudinis assignari non potest"
+help = "parametra magnitudinis sunt constantes temporis compilationis; vinci locale mutabile potius"
+
+[diagnostics.E1790]
+message = "litterale integrum extra limitem latitudinis verbi modularis est"
+help = "utere valore intra limitem latitudinis modularis aut converte explicite cum `↦`"
 
 [diagnostics.E1791]
 message = "reductio vel `scan` cum parametro consilii `{via}` typum resultati exspectatum explicitum requirit"
@@ -6952,6 +7568,22 @@ help = "localem in frontispicio `+++ locale = \"{detected}\" +++` declara aut `-
 [diagnostics.W0003]
 message = "identificatorium `{identifier}` scripturas miscet: {scripts}"
 help = "inspice num sint litterae similes ex alio alphabeto; nomen ut scriptum accipitur"
+
+[diagnostics.W0004]
+message = "nota sectionis monitum formatoris excitavit"
+help = "normaliza dispositionem notae sectionis aut supprime hoc monitum si consulto factum est"
+
+[diagnostics.W0005]
+message = "linea sectionis base64 latitudinem commendatam excedit"
+help = "frange lineas sectionis base64 ad 76 characteres aut pauciores"
+
+[diagnostics.W0006]
+message = "sectio base64 limitem magnitudinis in linea commendatum excedit"
+help = "move magna data binaria ad fasciculum externum aut agnosce limitem"
+
+[diagnostics.W0007]
+message = "verificatio permissiva errores semanticos ad monita depressit"
+help = "corrige errores semanticos subiacentes ante aedificationem aut executionem"
 
 [diagnostics.W0008]
 message = "variabilis non adhibita"

@@ -183,25 +183,6 @@ fn sem008_comment_and_callable_posture_rows_exist_in_every_installed_pack() {
     }
 }
 
-/// Pre-existing scaffold-only diagnostic codes registered in `DIAGNOSTIC_CODES`
-/// that do not yet carry a dedicated `locale/en/pack.toml` row. Ratcheted:
-/// adding an English row for any code here requires removing it from this list.
-const EN_PACK_SCAFFOLD_ONLY_CODES: &[&str] = &[
-    "E0001", "E0028", "E0029", "E0030", "E0031", "E0032", "E0033", "E0034", "E0035", "E0036", "E0037", "E0038",
-    "E0039", "E0040", "E0041", "E0042", "E0043", "E0044", "E0045", "E0046", "E0047", "E0048", "E0049", "E0050",
-    "E0055", "E0056", "E0057", "E0058", "E0059", "E0060", "E0061", "E0086", "E0451", "E0452", "E0453", "E0454",
-    "E0455", "E0456", "E0457", "E0458", "E0459", "E0460", "E0461", "E0462", "E0463", "E0464", "E0465", "E0466",
-    "E0467", "E0468", "E1667", "E1668", "E1669", "E1670", "E1671", "E1672", "E1673", "E1674", "E1675", "E1676",
-    "E1677", "E1678", "E1679", "E1680", "E1681", "E1682", "E1683", "E1684", "E1685", "E1686", "E1687", "E1688",
-    "E1689", "E1690", "E1691", "E1692", "E1693", "E1694", "E1695", "E1696", "E1697", "E1698", "E1699", "E1700",
-    "E1701", "E1702", "E1703", "E1704", "E1705", "E1706", "E1709", "E1710", "E1711", "E1712", "E1713", "E1714",
-    "E1715", "E1716", "E1717", "E1725", "E1731", "E1732", "E1733", "E1734", "E1735", "E1736", "E1737", "E1739",
-    "E1740", "E1742", "E1743", "E1744", "E1745", "E1746", "E1747", "E1748", "E1749", "E1750", "E1751", "E1752",
-    "E1753", "E1754", "E1755", "E1756", "E1757", "E1758", "E1759", "E1760", "E1761", "E1762", "E1763", "E1764",
-    "E1775", "E1776", "E1777", "E1778", "E1779", "E1780", "E1781", "E1782", "E1783", "E1784", "E1785", "E1786",
-    "E1787", "W0004", "W0005", "W0006", "W0007",
-];
-
 #[test]
 fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
     let path = crate::locale::workspace_locale_pack_path("en");
@@ -215,7 +196,6 @@ fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
 
     let missing: Vec<&'static str> = radix_diagnostics::DIAGNOSTIC_CODES
         .iter()
-        .filter(|entry| !EN_PACK_SCAFFOLD_ONLY_CODES.contains(&entry.code))
         .filter(|entry| {
             diagnostics
                 .get(entry.code)
@@ -229,15 +209,6 @@ fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
         missing.is_empty(),
         "English pack needs nonempty messages for registered diagnostic codes: {}",
         missing.join(", ")
-    );
-
-    let healed: Vec<&&str> = EN_PACK_SCAFFOLD_ONLY_CODES
-        .iter()
-        .filter(|code| diagnostics.contains_key(**code))
-        .collect();
-    assert!(
-        healed.is_empty(),
-        "remove healed codes from EN_PACK_SCAFFOLD_ONLY_CODES: {healed:?}"
     );
 }
 

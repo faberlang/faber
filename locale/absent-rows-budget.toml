@@ -191,15 +191,18 @@
 # dropped from all 13 packs (no absent-rows budget changes needed).
 # 2026-12-02: +18 each for E1720..E1724, E1741, E1765, E1789, E1790 (message +
 # help each) added to en in #8114; translated packs budget the absent translations.
+# 2026-12-02: +298 each for the 149 remaining registered diagnostic codes added
+# to en and la for exact 1-to-1 DIAGNOSTIC_CODES parity (#7577); translated
+# packs budget the absent translations.
 [budget]
-ar = 18
-hi = 18
-"th-TH" = 18
-vi = 18
-"zh-Hans" = 18
-"zh-Hant" = 18
-es = 18
-"pt-BR" = 18
-de = 18
-fr = 18
-ru = 18
+ar = 316
+hi = 316
+"th-TH" = 316
+vi = 316
+"zh-Hans" = 316
+"zh-Hant" = 316
+es = 316
+"pt-BR" = 316
+de = 316
+fr = 316
+ru = 316

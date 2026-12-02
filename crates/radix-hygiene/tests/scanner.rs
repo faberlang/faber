@@ -144,9 +144,28 @@ fn non_renderer_tests_do_not_assert_diagnostic_text() {
 
     assert!(
         violations.is_empty(),
-        "non-renderer tests must assert diagnostic code/issue/args, not message/help text:\n{}",
+        "non-renderer tests must assert diagnostic code/id/args, not message/help text:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn diagnostic_code_token_scanner_catches_flat_and_legacy_codes() {
+    assert!(contains_diagnostic_code_token(
+        "assert!(rendered.contains(\"E0820\"));"
+    ));
+    assert!(contains_diagnostic_code_token(
+        "assert!(rendered.contains(\"W0010\"));"
+    ));
+    assert!(contains_diagnostic_code_token(
+        "assert!(rendered.contains(\"I0001\"));"
+    ));
+    assert!(contains_diagnostic_code_token(
+        "assert!(rendered.contains(\"SEM010\"));"
+    ));
+    assert!(!contains_diagnostic_code_token(
+        "assert!(rendered.contains(\"ITEM0001\"));"
+    ));
 }
 
 #[test]
@@ -524,21 +543,21 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
     let rel = display_relative(root, path);
     rel == "crates/radix-hygiene/tests/scanner.rs"
         // Renderer contract: diagnostic render tests and pack-template
-        // interpolation (issue-vs-code fallback, localized row resolution).
+        // interpolation (flat-code missing-row degradation, localized row resolution).
         || rel == "crates/radix-module/src/diagnostics/render_test.rs"
         || rel == "crates/radix-module/src/locale_test.rs"
-        // Renderer contract (locale-pack surface): the queue/stack and lista
-        // operator tests render the SEM011 template through the installed en
+        // Renderer contract (locale-pack surface): the queue/stack and list
+        // operator tests render flat [EWI]nnnn templates through the installed en
         // and la packs and pin the localized prose, the same pack-template
         // contract as `crates/radix-module/src/locale_test.rs`.
         || rel == "crates/radix-semantic/src/passes/typecheck/queue_stack_test.rs"
         || rel == "crates/radix-semantic/src/passes/typecheck/list_operator_test.rs"
-        // Renderer contract (PKG001 empty-message regression): pins that the
-        // interface_export_unrepresentable template resolves to non-empty prose
+        // Renderer contract (package empty-message regression): pins that the
+        // InterfaceExportUnrepresentable template resolves to non-empty prose
         // in default `faber check` output; the machine identity is asserted via
-        // issue() in the same test.
+        // diagnostic_id in the same test.
         || rel == "crates/radix-program/src/bounded_param_pkg001_test.rs"
-        // Renderer contract (PKG001 empty-message regression): pins that the
+        // Renderer contract (package empty-message regression): pins that the
         // target gate's message and help reach the terminal; the structured
         // identity is asserted in the same test.
         || rel == "crates/faber/tests/target_gate_message_test.rs"
@@ -572,12 +591,11 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         // HostError `Display` contract: `{code}: {message}` rendering, pinned
         // in its own file; every other HostError test asserts code and args.
         || rel == "crates/radix-device-core/src/error_display_test.rs"
-        // Schema contract: locale pack scaffold envelope uses its diagnostic
-        // code as the message with no help; issue-only parents may omit a
-        // message, and parsed issue messages are preserved verbatim.
+        // Schema contract: locale pack scaffold envelope uses its flat diagnostic
+        // code as the message with no help, and rejects retired nested `.issues` tables.
         || rel == "crates/radix-semantic/src/locale_schema_test.rs"
-        // Renderer contract: the eligibility report's INFO001 issue row must
-        // resolve to nonempty localized message text in both installed packs.
+        // Renderer contract: the eligibility report's flat informational diagnostic
+        // row must resolve to nonempty localized message text in both installed packs.
         || rel == "crates/faber/src/package/device_eligibility_report_test.rs"
 }
 

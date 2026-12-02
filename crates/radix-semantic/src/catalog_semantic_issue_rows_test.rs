@@ -151,15 +151,6 @@ fn emitted_issue_slugs(source: &str) -> BTreeSet<String> {
 
 const LA_PACK: &str = "../../locale/la/pack.toml";
 
-/// Pre-existing semantic/lowering helper diagnostics whose flat rows exist in
-/// `locale/la/pack.toml` but not yet in `locale/en/pack.toml`. Shrink-only:
-/// remove an entry as soon as its `en` row lands.
-const EN_PACK_PREEXISTING_SCAFFOLD_ONLY: &[&str] = &[
-    "E0050", "E1690", "E1691", "E1692", "E1693", "E1694", "E1695", "E1696", "E1697", "E1698",
-    "E1699", "E1700", "E1701", "E1702", "E1703", "E1704", "E1705", "E1706", "E1709", "E1710",
-    "E1711", "E1712", "E1713", "E1714", "E1715", "E1716", "E1717",
-];
-
 fn pack_flat_codes(rel_path: &str) -> BTreeSet<String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = fs::read_to_string(manifest.join(rel_path)).expect("read pack");
@@ -226,7 +217,7 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
             if !la_rows.contains(code) {
                 missing_la.push(format!("DiagnosticId::{variant} ({code})"));
             }
-            if !en_rows.contains(code) && !EN_PACK_PREEXISTING_SCAFFOLD_ONLY.contains(&code) {
+            if !en_rows.contains(code) {
                 missing_en.push(format!("DiagnosticId::{variant} ({code})"));
             }
         }
@@ -238,14 +229,6 @@ fn every_emitted_semantic_issue_slug_has_an_en_message_row() {
     assert!(
         missing_en.is_empty(),
         "diagnostics emitted by radix-semantic with no en pack row (locale/en/pack.toml): {missing_en:?}"
-    );
-    let healed: Vec<&&str> = EN_PACK_PREEXISTING_SCAFFOLD_ONLY
-        .iter()
-        .filter(|code| en_rows.contains(**code))
-        .collect();
-    assert!(
-        healed.is_empty(),
-        "remove healed codes from EN_PACK_PREEXISTING_SCAFFOLD_ONLY: {healed:?}"
     );
 }
 

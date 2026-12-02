@@ -572,6 +572,10 @@ munita = "escape"
 # pack owns the canonical templates explicitly now. la stays byte-unchanged.
 # -----------------------------------------------------------------------------
 
+[diagnostics.E0001]
+message = "kernel annotation is not attached to a kernel declaration"
+help = "place kernel annotations directly above a kernel declaration"
+
 [diagnostics.E0002]
 message = "source re-emission failed"
 help = "repair the source re-emission issue before formatting or conversion"
@@ -676,16 +680,110 @@ help = "this target has no unbounded range loop emitter yet"
 message = "reduction binder conversion preludes are not supported in MIR lowering yet"
 help = "this target does not lower reduction binder conversions yet"
 
+[diagnostics.E0028]
+message = "CLI code generation is only supported on the Rust target"
+help = "compile the CLI program with the Rust target"
+
+[diagnostics.E0029]
+message = "Go CLI exit binding is not supported"
+help = "rewrite the CLI exit binding or select a target that supports it"
+
+[diagnostics.E0030]
+message = "Go CLI exit expression is not supported"
+help = "simplify the CLI exit expression or use a supported target"
+
+[diagnostics.E0031]
+message = "Go CLI exit field is not supported"
+help = "use a supported CLI exit field shape or target"
+
+[diagnostics.E0032]
+message = "Go CLI operand default value is not supported"
+help = "remove the unsupported operand default or use a supported target"
+
+[diagnostics.E0033]
+message = "Go CLI operand type is not supported"
+help = "use a CLI operand type supported by the Go target"
+
+[diagnostics.E0034]
+message = "Go CLI options are not supported"
+help = "rewrite the CLI options or select a target that supports them"
+
+[diagnostics.E0035]
+message = "Go target does not support this CLI construct"
+help = "use a supported CLI construct or target"
+
+[diagnostics.E0036]
+message = "requested compilation target is unavailable"
+help = "select a target enabled in this compiler build"
+
+[diagnostics.E0037]
+message = "CLI lowering requires a program declaration"
+help = "declare a CLI program before emitting CLI code"
+
+[diagnostics.E0038]
+message = "Go CLI lowering requires a program declaration"
+help = "declare a CLI program before emitting Go CLI code"
+
+[diagnostics.E0039]
+message = "CLI exit expression is not supported"
+help = "use a supported CLI exit expression"
+
+[diagnostics.E0040]
+message = "Python CLI exit construct is not supported"
+help = "rewrite the CLI exit construct or use a target that supports it"
+
+[diagnostics.E0041]
+message = "CLI operand type is not supported"
+help = "use a supported CLI operand type"
+
+[diagnostics.E0042]
+message = "CLI option type is not supported"
+help = "use a supported CLI option type"
+
+[diagnostics.E0043]
+message = "AST construct was dropped during source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0044]
+message = "authored type-form count diverged after source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0045]
+message = "authored type-form map diverged after source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0046]
+message = "HIR meaning diverged after source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0047]
+message = "structure verification failed after source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0048]
+message = "variant path spelling multiset diverged after source re-emission"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0049]
+message = "re-analysis failed while verifying variant path spellings"
+help = "report this internal formatter invariant failure"
+
+[diagnostics.E0050]
+message = "definition table is missing during code emission"
+help = "ensure semantic analysis completed before running code emission"
+
 [diagnostics.E0051]
 message = "refusing to run on the MIR interpreter: {detail}"
 
 help = "pass `--device interpreter` to run on the MIR interpreter"
+
 [diagnostics.E0052]
 message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
 
 # Stable runtime fault-code explanations.
 
 help = "pass `--device interpreter` or select a compiled kernel device"
+
 [diagnostics.E0053]
 message = "the analyzed provider for a generic AIR instance is missing"
 help = "keep the sibling module or linked-library analysis available through package linking"
@@ -693,6 +791,34 @@ help = "keep the sibling module or linked-library analysis available through pac
 [diagnostics.E0054]
 message = "the linked-library import for a generic AIR instance is missing"
 help = "restore the library import binding before planning generic AIR instances"
+
+[diagnostics.E0055]
+message = "imported library module failed to parse"
+help = "fix the syntax errors in the imported library module"
+
+[diagnostics.E0056]
+message = "parse result is missing a program tree"
+help = "resolve preceding parse errors before continuing compilation"
+
+[diagnostics.E0057]
+message = "semantic result is missing access facts"
+help = "resolve preceding semantic errors before lowering"
+
+[diagnostics.E0058]
+message = "semantic result is missing HIR output"
+help = "resolve preceding semantic errors before code generation"
+
+[diagnostics.E0059]
+message = "failed to read source file"
+help = "verify the file path exists and is readable UTF-8"
+
+[diagnostics.E0060]
+message = "source loading stage failed"
+help = "fix the source file or section errors reported above"
+
+[diagnostics.E0061]
+message = "failed to read source from standard input"
+help = "check that standard input provides valid UTF-8 source text"
 
 [diagnostics.E0062]
 message = "empty regex literal"
@@ -789,6 +915,10 @@ help = "put # after a complete statement or opening brace; never inside an unfin
 [diagnostics.E0085]
 message = "# comments may end a line that ends a statement or opens a block"
 help = "place the comment after a complete statement or opening brace; do not put it inside an unfinished expression"
+
+[diagnostics.E0086]
+message = "failed to load library locale pack"
+help = "verify the library locale pack file exists and contains valid TOML"
 
 [diagnostics.E0087]
 message = "frontmatter locale `{locale_id}` is not a valid locale identifier; locale ids must be simple directory names"
@@ -2249,6 +2379,78 @@ help = "use {ex}, {visibilitas}, {nomen}, {ut}, or {omnia}"
 message = "import field `{field}` is not declared on this reader surface"
 help = "use `{expected}` for this file's reader locale"
 
+[diagnostics.E0451]
+message = "base64 section SHA-256 digest does not match payload"
+help = "recompute the `sha256:` digest for the base64 section payload"
+
+[diagnostics.E0452]
+message = "base64 section header is missing its `sha256:` digest"
+help = "add a `sha256:<hex>` digest token to the `+++ base64` section marker"
+
+[diagnostics.E0453]
+message = "source file starts with a UTF-8 byte order mark"
+help = "save the source file as plain UTF-8 without a byte order mark"
+
+[diagnostics.E0454]
+message = "duplicate section marker in source file"
+help = "remove or merge the duplicate `+++` section"
+
+[diagnostics.E0455]
+message = "empty `+++ faber` section"
+help = "add source code inside the `+++ faber` section or remove the empty section"
+
+[diagnostics.E0456]
+message = "empty `+++ faber test` section"
+help = "add tests inside the `+++ faber test` section or remove the empty section"
+
+[diagnostics.E0457]
+message = "invalid base64 payload in section"
+help = "ensure the section body contains valid base64 data"
+
+[diagnostics.E0458]
+message = "invalid TOML frontmatter header"
+help = "fix the TOML syntax inside the frontmatter section"
+
+[diagnostics.E0459]
+message = "malformed `+++` section marker"
+help = "use a valid marker such as `+++ toml`, `+++ faber`, or `+++ text stdout`"
+
+[diagnostics.E0460]
+message = "section marker is not allowed inside a legacy `+++` header"
+help = "close the `+++` header before starting another section"
+
+[diagnostics.E0461]
+message = "multi-section source file is missing a `+++ faber` section"
+help = "add a `+++ faber` section containing the program source"
+
+[diagnostics.E0462]
+message = "source file exceeds the maximum supported size"
+help = "split the source file into smaller modules"
+
+[diagnostics.E0463]
+message = "stray bare `+++` marker outside a header"
+help = "remove the bare `+++` line or replace it with a named section marker"
+
+[diagnostics.E0464]
+message = "`+++ toml` section cannot be closed by a bare `+++` marker"
+help = "start the next section with a named marker such as `+++ faber`"
+
+[diagnostics.E0465]
+message = "`+++ toml` header must appear on the first line"
+help = "move the `+++ toml` section to line 1 of the file"
+
+[diagnostics.E0466]
+message = "unknown stream format in section marker"
+help = "use one of `text`, `json`, `jsonl`, or `base64`"
+
+[diagnostics.E0467]
+message = "unknown section name in `+++` marker"
+help = "use a recognized section such as `toml`, `faber`, `faber test`, or a stream section"
+
+[diagnostics.E0468]
+message = "unterminated legacy `+++` header"
+help = "add a closing `+++` line or switch to `+++ toml` followed by `+++ faber`"
+
 [diagnostics.E0469]
 message = "comment is not in a legal attachment position"
 help = "place comments before a statement, declaration, or member; or immediately before a block's closing '}' or end of file"
@@ -2257,6 +2459,7 @@ help = "place comments before a statement, declaration, or member; or immediatel
 message = "package build failed"
 
 help = "inspect the preceding package build diagnostic and fix the failing module or manifest entry"
+
 [diagnostics.E0471]
 message = "device operation {code} failed: {detail}"
 help = "check the named device, worker, resource, or budget facts before retrying"
@@ -7056,6 +7259,166 @@ help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{d
 message = "cannot use bounded-buffer value from named place `{name}` without an explicit acquisition"
 help = "bounded buffers are explicit values: bind with `{copy}`, `{own}`, or `{de}`"
 
+[diagnostics.E1667]
+message = "lane execution requires a MIR-backed target"
+help = "compile with a MIR-backed target for lane execution"
+
+[diagnostics.E1668]
+message = "package compilation must be invoked through `faber`"
+help = "use the `faber` CLI instead of invoking single-module compilation on a package"
+
+[diagnostics.E1669]
+message = "package compilation requires a filesystem path input"
+help = "pass a package directory or `faber.toml` path instead of standard input"
+
+[diagnostics.E1670]
+message = "union variant redeclares a shared union field"
+help = "remove the duplicate field from the variant or rename it"
+
+[diagnostics.E1671]
+message = "nested column declarations are not allowed in a schema"
+help = "declare each column directly at the top level of the schema"
+
+[diagnostics.E1672]
+message = "expected an expression after read-line operator"
+help = "provide the input source expression to read a line from"
+
+[diagnostics.E1673]
+message = "unterminated policy domain member list"
+help = "close the policy domain member list with the matching delimiter"
+
+[diagnostics.E1674]
+message = "expected a range operator"
+help = "separate range bounds with a range operator"
+
+[diagnostics.E1675]
+message = "unknown reduction operator"
+help = "use a supported reduction operator name"
+
+[diagnostics.E1676]
+message = "expected an expression after format operator"
+help = "provide the format template expression"
+
+[diagnostics.E1677]
+message = "unterminated selective import pattern"
+help = "close the selective import list with `}`"
+
+[diagnostics.E1678]
+message = "sort expression requires a source collection"
+help = "provide the collection to sort"
+
+[diagnostics.E1679]
+message = "sort expression requires a comparator clause"
+help = "add the comparator clause specifying how elements are ordered"
+
+[diagnostics.E1680]
+message = "unknown sort direction"
+help = "use a valid ascending or descending sort direction"
+
+[diagnostics.E1681]
+message = "unterminated typed constructor element list"
+help = "close the typed constructor element list with the matching delimiter"
+
+[diagnostics.E1682]
+message = "invalid field declaration inside a kernel"
+help = "declare only valid kernel fields or move the declaration out of the kernel"
+
+[diagnostics.E1683]
+message = "shape arithmetic requires a natural-number constant"
+help = "use a non-negative integer constant in shape arithmetic"
+
+[diagnostics.E1684]
+message = "shape range requires a tensor shape"
+help = "apply shape ranges only to tensor shape expressions"
+
+[diagnostics.E1685]
+message = "expected a binding name in selective import"
+help = "name the imported symbol inside `{ ... }`"
+
+[diagnostics.E1686]
+message = "missing member name in selective import"
+help = "specify the member name to import"
+
+[diagnostics.E1687]
+message = "rest pattern is not allowed in selective imports"
+help = "list each imported symbol explicitly or import the module"
+
+[diagnostics.E1688]
+message = "trailing comma is not allowed in selective import list"
+help = "remove the trailing comma before `}`"
+
+[diagnostics.E1689]
+message = "cannot mix wildcard and named entries in a selective import"
+help = "use either a wildcard import or a named selective import list"
+
+[diagnostics.E1690]
+message = "failed to import file interface"
+help = "ensure the imported file compiled cleanly and exposes a valid interface"
+
+[diagnostics.E1691]
+message = "kernel policy callback is missing"
+help = "provide the required kernel policy callback"
+
+[diagnostics.E1692]
+message = "wildcard selective import is not supported for kernels"
+help = "import each kernel symbol explicitly by name"
+
+[diagnostics.E1693]
+message = "generic size argument cannot be passed in a type parameter position"
+help = "pass a type argument in this generic position"
+
+[diagnostics.E1694]
+message = "type pattern requires a binding name"
+help = "add a binding identifier to the type pattern"
+
+[diagnostics.E1695]
+message = "type pattern binding arity mismatch"
+help = "match the number of bindings to the matched type's payload"
+
+[diagnostics.E1696]
+message = "regex literal cannot be used as a match pattern"
+help = "bind the value and test the regex in a guard expression instead"
+
+[diagnostics.E1697]
+message = "nested access markers are not allowed"
+help = "specify at most one access marker on a type or binding"
+
+[diagnostics.E1698]
+message = "type hole `_` is not allowed in a declaration signature"
+help = "write an explicit concrete type in the signature"
+
+[diagnostics.E1699]
+message = "generic type argument cannot be passed in a size parameter position"
+help = "pass a compile-time size argument in this generic position"
+
+[diagnostics.E1700]
+message = "wrong number of generic arguments"
+help = "supply one generic argument for each declared generic parameter"
+
+[diagnostics.E1701]
+message = "generic argument kind does not match parameter kind"
+help = "pass a type, size, or policy argument matching the generic parameter"
+
+[diagnostics.E1702]
+message = "tuple type has invalid type-argument shape"
+help = "provide valid element types for the tuple"
+
+[diagnostics.E1703]
+message = "`{ratio}` type has invalid type-argument shape"
+help = "specify valid field type arguments for the `{ratio}` type"
+
+[diagnostics.E1704]
+message = "unknown union variant during type lowering"
+help = "use a variant declared on the target union type"
+
+[diagnostics.E1705]
+message = "negative size expression during type lowering"
+help = "use a non-negative compile-time size expression"
+
+[diagnostics.E1706]
+message = "coordinate loop requires a source tensor or collection"
+help = "provide the source value whose coordinates are iterated"
+
 [diagnostics.E1707]
 message = "compile-time policy dispatch requires a bounded policy domain"
 help = "declare a scoped domain on the policy parameter, such as `via P ∈ Domain` or `via P ∈ [a, b]`"
@@ -7063,6 +7426,42 @@ help = "declare a scoped domain on the policy parameter, such as `via P ∈ Doma
 [diagnostics.E1708]
 message = "policy match arm must name a bare domain member or `_`"
 help = "write a bare member identifier (not a qualified path, literal, or binding) or `_`"
+
+[diagnostics.E1709]
+message = "conflicting backward declarations on the same callable"
+help = "keep at most one backward declaration for this callable"
+
+[diagnostics.E1710]
+message = "backward declaration requires an AIR-differentiable callable"
+help = "mark the callable for AIR differentiation or remove the backward attribute"
+
+[diagnostics.E1711]
+message = "backward attribute is missing the target callable name"
+help = "provide the string name of the backward callable"
+
+[diagnostics.E1712]
+message = "backward attribute accepts only one argument"
+help = "remove the extra arguments from the backward attribute"
+
+[diagnostics.E1713]
+message = "backward attribute argument must be a string literal"
+help = "pass the backward callable name as a quoted string literal"
+
+[diagnostics.E1714]
+message = "suspend or yield is not allowed inside an AIR-differentiable callable"
+help = "remove suspend/yield operations from the differentiated body"
+
+[diagnostics.E1715]
+message = "cyclic type alias detected during lowering"
+help = "break the cycle by introducing a nominal struct or union type"
+
+[diagnostics.E1716]
+message = "bounded capacity must be a natural-number constant"
+help = "specify a positive compile-time integer capacity"
+
+[diagnostics.E1717]
+message = "shape type parameter cannot be used directly in an index expression"
+help = "use a size parameter or integer extent in the index expression"
 
 [diagnostics.E1718]
 message = "interface associated sizes are not supported yet"
@@ -7092,6 +7491,10 @@ help = "use a non-negative value after `{magnitudo}`"
 message = "tensor edge-policy markers are type arguments, not runtime values"
 help = "use clamp, reflect, or wrap only as the type argument to {limes}"
 
+[diagnostics.E1725]
+message = "expression type arity does not match expected type"
+help = "adjust the expression to produce the expected number of values"
+
 [diagnostics.E1726]
 message = "operator {op} requires at least one shaped numeric aggregate ({tensor}, {vector}, or {matrix})"
 help = "use ⊏/⊑/⊐/⊒ on numeric {tensor}, {vector}, or {matrix} operands; use ≺/≼/≻/≽ for scalars or subset/subseteq/supset/supseteq for sets"
@@ -7112,13 +7515,141 @@ help = "compare two same-family shaped aggregates of equal shape, or broadcast a
 message = "operator {op} operands have different numeric element types"
 help = "convert one operand with `↦` so both operands share the same numeric element type"
 
+[diagnostics.E1731]
+message = "unknown shader contract role"
+help = "use a recognized shader contract role"
+
+[diagnostics.E1732]
+message = "unsupported shader contract code construct"
+help = "rewrite the shader contract using supported operations"
+
+[diagnostics.E1733]
+message = "shader contract argument must be a compile-time constant"
+help = "replace the argument with a constant expression"
+
+[diagnostics.E1734]
+message = "conflicting shader contract facts"
+help = "remove or reconcile the conflicting shader contract declarations"
+
+[diagnostics.E1735]
+message = "wrong number of shader contract arguments"
+help = "pass the exact number of arguments required by the shader contract"
+
+[diagnostics.E1736]
+message = "invalid device partition record"
+help = "check the partition metadata and tensor layout constraints"
+
+[diagnostics.E1737]
+message = "failed to serialize device partition record"
+help = "verify the partition record fields are representable in the output format"
+
 [diagnostics.E1738]
 message = "unsupported Faber edition `{edition}`"
 help = "set `edition` to one of: {accepted}"
 
+[diagnostics.E1739]
+message = "unknown library module in package import"
+help = "check the module name and verify the library package is installed"
+
+[diagnostics.E1740]
+message = "file contains only tests and has no runnable program body"
+help = "run this file with `faber test` instead of `faber run` or `faber build`"
+
 [diagnostics.E1741]
 message = "package feature is not yet supported"
 help = "use a supported package configuration or target for this feature"
+
+[diagnostics.E1742]
+message = "MIR CLI surface is not supported for this package"
+help = "build the CLI package with a target that supports CLI code generation"
+
+[diagnostics.E1743]
+message = "MIR lowering does not support using a kernel tensor slice as a value"
+help = "index the kernel tensor slice directly instead of passing it as a value"
+
+[diagnostics.E1744]
+message = "MIR lowering does not yet support this method call before runtime provider lowering"
+help = "rewrite the call using a supported operation or target"
+
+[diagnostics.E1745]
+message = "Rust emitter does not support this mutable payload binding"
+help = "rebind the payload into a separate mutable local before mutating it"
+
+[diagnostics.E1746]
+message = "target `{target}` is not compiled into this faber build"
+help = "run `faber targets` to list the targets enabled in this build"
+
+[diagnostics.E1747]
+message = "invalid device descriptor"
+help = "check the device descriptor fields and target capabilities"
+
+[diagnostics.E1748]
+message = "device boundary ABI violation"
+help = "use device-representable types across the host/device kernel boundary"
+
+[diagnostics.E1749]
+message = "operation is not permitted inside a device execution region"
+help = "move host-only or side-effecting operations outside the device kernel"
+
+[diagnostics.E1750]
+message = "training record gradient slot is not yet supported"
+help = "use a supported parameter layout for device training gradients"
+
+[diagnostics.E1751]
+message = "package contains no device program to run"
+help = "declare a kernel or device entry point, or run on the host target"
+
+[diagnostics.E1752]
+message = "multi-partition execution is not supported on this AMD device"
+help = "run with a single partition or select a device that supports spanned partitions"
+
+[diagnostics.E1753]
+message = "analyzed application is incomplete"
+help = "resolve preceding package analysis errors before emitting artifacts"
+
+[diagnostics.E1754]
+message = "exported interface signature is not representable across module boundaries"
+help = "replace unrepresentable parameter or return types with concrete exported types"
+
+[diagnostics.E1755]
+message = "library home directory could not be resolved"
+help = "set the library home path or install the required libraries"
+
+[diagnostics.E1756]
+message = "kernel fragment contains effects that cannot be lowered"
+help = "keep kernel fragments pure and move side effects to the host caller"
+
+[diagnostics.E1757]
+message = "`--threads` is only supported on the CPU device"
+help = "select `--device cpu` or omit `--threads`"
+
+[diagnostics.E1758]
+message = "test unit is missing from the analyzed package"
+help = "ensure the test source file is included in the package layout"
+
+[diagnostics.E1759]
+message = "Go emitter does not support bare conversion in a fallible context"
+help = "handle the conversion error explicitly before using the result"
+
+[diagnostics.E1760]
+message = "Go emitter cannot resolve unbound size value"
+help = "pass an explicit size value or monomorphize the generic call"
+
+[diagnostics.E1761]
+message = "Rust emitter does not yet support typed handled parse conversion"
+help = "parse into a plain value first and convert explicitly"
+
+[diagnostics.E1762]
+message = "emitted kernel parallel lowering is unavailable for this target"
+help = "use a target with parallel kernel lowering or run sequentially"
+
+[diagnostics.E1763]
+message = "requested codegen target is not available in this build"
+help = "select an enabled codegen target or rebuild with the target feature enabled"
+
+[diagnostics.E1764]
+message = "failed to emit library binding wrapper"
+help = "check the library binding declaration and target compatibility"
 
 [diagnostics.E1765]
 message = "target construct is not yet supported"
@@ -7159,6 +7690,58 @@ help = "use `{copia}<T>` or `{intervallum}<T>` operands with `{op}`, or use `∈
 [diagnostics.E1774]
 message = "inclusion operator `{op}` requires matching operand types, expected `{expected}`, found `{found}`"
 help = "compare two `{copia}` values with the same element type or two `{intervallum}` values with the same bound type"
+
+[diagnostics.E1775]
+message = "Swift emitter does not yet support return-only size axes"
+help = "bind the size axis to an input parameter or use another target"
+
+[diagnostics.E1776]
+message = "Swift emitter does not yet support calling functions with return-only size axes"
+help = "pass an explicit size argument or bind the axis to an input parameter"
+
+[diagnostics.E1777]
+message = "Swift emitter does not yet support CLI arguments with return-only size axes"
+help = "bind the size axis to an input parameter or use another target"
+
+[diagnostics.E1778]
+message = "Swift emitter does not yet support methods with return-only size axes"
+help = "bind the size axis to a method parameter or use another target"
+
+[diagnostics.E1779]
+message = "kernel lane annotation is missing a lane name value"
+help = "provide a string lane name on the kernel annotation"
+
+[diagnostics.E1780]
+message = "kernel lane annotation value must be a string literal"
+help = "write the kernel lane name as a quoted string literal"
+
+[diagnostics.E1781]
+message = "invalid device provider configuration in package manifest"
+help = "check the device provider entries in `faber.toml`"
+
+[diagnostics.E1782]
+message = "package device steps configuration has been retired"
+help = "remove the retired device steps section from `faber.toml`"
+
+[diagnostics.E1783]
+message = "Swift package merge encountered a symbol collision"
+help = "rename the colliding symbol or isolate it in a separate module"
+
+[diagnostics.E1784]
+message = "sink-into operation is not supported for this target or type"
+help = "use an explicit destination buffer or a supported sink type"
+
+[diagnostics.E1785]
+message = "duplicate kernel lane name collides with another kernel"
+help = "choose a distinct lane name for each kernel"
+
+[diagnostics.E1786]
+message = "conflicting kernel lane annotations on the same declaration"
+help = "specify at most one lane annotation per kernel declaration"
+
+[diagnostics.E1787]
+message = "kernel lane name is not a valid identifier"
+help = "use an ASCII identifier for the kernel lane name"
 
 [diagnostics.E1788]
 message = "a conversion with an unbounded via policy parameter cannot infer an enclosing error channel or trap hole"
@@ -7248,6 +7831,7 @@ help = "use distinct widths or a single integer member with the store policy at 
 message = "kernel `{kernel}` runs serialized on the {device} device"
 
 help = "no action required; select a parallel device or remove serial dependencies to run lanes concurrently"
+
 [diagnostics.I0002]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
 help = "follow the audit reason to find the dependency; keep partitioned reads and writes lane-local and use matching buffer layouts where possible"
@@ -7295,6 +7879,22 @@ help = "declare the locale with `+++ locale = \"{detected}\" +++` frontmatter or
 [diagnostics.W0003]
 message = "identifier `{identifier}` mixes scripts: {scripts}"
 help = "check for look-alike characters from another alphabet; the name is accepted as written"
+
+[diagnostics.W0004]
+message = "section marker triggered a formatter warning"
+help = "normalize the section marker layout or suppress this warning if intended"
+
+[diagnostics.W0005]
+message = "base64 section line exceeds recommended width"
+help = "wrap base64 section lines to 76 characters or fewer"
+
+[diagnostics.W0006]
+message = "base64 section exceeds recommended inline size cap"
+help = "move large binary payloads to an external file or acknowledge the size cap"
+
+[diagnostics.W0007]
+message = "permissive check downgraded semantic errors to warnings"
+help = "fix the underlying semantic errors before building or running"
 
 [diagnostics.W0008]
 message = "unused variable"
